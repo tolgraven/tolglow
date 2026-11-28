@@ -36,6 +36,7 @@
    :dim {:id :dim :version 1 :effect-id :dim :priority 5}
    :pinned {:id :pinned :version 1 :effect-id :pinned}
    :pair {:id :pair :version 1 :effect-id :dim :selector {:fixture-ids [(rgb 1) (rgb 3)]}}
+   :front {:id :front :version 1 :effect-id :dim :selector {:group-id :front}}
    :rgbs {:id :rgbs :version 1 :effect-id :wash :selector {:group-id :rgbs}}})
 
 (defn- show-model []
@@ -73,7 +74,7 @@
         frames (atom [])
         {:keys [submit run!]} (held-tasks)
         rt (show/create-runtime {:model (show-model) :workspace-options nil :effect-log! (fn [_]) :workers 2
-                                 :prepare-launches (when prepare? submit)
+                                 :prepare-launches (case prepare? :sync (fn [task] (task)) false nil submit)
                                  :sink {:send! (fn [universes _]
                                                  (reset! output (into (sorted-map) (map (fn [[u b]] [u (mapv #(bit-and 255 %) b)])) universes)))}})]
     (try
@@ -82,7 +83,7 @@
                 (show/tick! rt t)
                 (swap! frames conj {:t t :output @output :instances (instances rt)
                                     :beat (get-in @(:state rt) [:model :transport :beat])}))
-              (if prepare? run! (constantly 0)))
+              (if (true? prepare?) run! (constantly 0)))
       {:frames @frames :counts (some-> (:launch-prep rt) launch-prep/counts)
        :prep-state (some-> (:launch-prep rt) :state deref (select-keys [:submitted :prepared]))
        :model (:model @(:state rt))}
@@ -107,9 +108,11 @@
 (defn- ticks [step! from to] (doseq [t (range from (inc to) 25)] (step! t)))
 
 (defn- launch-frame
-  "The first frame with launched instances, and the beat of the one before."
+  "The first frame with instances the test's grid launches started, and the
+  beat of the frame before (a scene's own instance does not count)."
   [{:keys [frames]}]
-  (let [i (first (keep-indexed #(when (seq (:instances %2)) %1) frames))]
+  (let [launched? #(= "prep" (get-in % [:source :session-id]))
+        i (first (keep-indexed #(when (some launched? (:instances %2)) %1) frames))]
     (when i [(nth frames i) (:beat (nth frames (dec i)))])))
 
 (deftest prepared-launches-install-at-the-beat-and-match-inline-admission
@@ -164,63 +167,120 @@
     (is (= {:submitted #{} :prepared {}} (:prep-state prepared)) "The late result was never kept")))
 
 (defn- basis-change
-  "Schedule the launches, prepare them, apply `change!` before the beat and
-  play past it."
-  [change!]
-  (twins (fn [rt step! prepare!]
-           (step! 0)
-           (submit-all! rt (launches "basis" {:beats 1}))
-           (step! 25)
-           (prepare!)
-           (step! 50)
-           (change! rt step!)
-           (ticks step! 100 900))))
+  "Schedule `commands`, prepare them, then send `change!` so it commits in
+  the beat frame itself, after the last preparation and before admission."
+  ([change!] (basis-change (launches "basis" {:beats 1}) change!))
+  ([commands change!]
+   (twins (fn [rt step! prepare!]
+            (step! 0)
+            (show/submit! rt :lighting-scene {:op :apply :group-id :front :fixture-ids [(rgb 0) (rgb 1) (rgb 2)] :target 0.5})
+            (submit-all! rt commands)
+            (step! 25)
+            (prepare!)
+            (ticks step! 50 475)
+            (change! rt)
+            (ticks step! 500 900)))))
+
+(defn- landed [prepared cue-id]
+  (mapv :targets (filter #(= cue-id (:cue-id %)) (:instances (first (launch-frame prepared))))))
 
 (deftest every-basis-change-between-prepare-and-beat-falls-back
   (testing "rig edit: every launch resolves and checks against the new rig"
     ;; The sixth head leaves the group the :rgbs cue selects.
-    (let [[inline prepared] (basis-change (fn [rt step!]
+    (let [[inline prepared] (basis-change (fn [rt]
                                             (show/submit! rt :rig (-> (get-in @(:state rt) [:model :rig])
                                                                       (assoc-in [:fixtures 6 :position] [7 2 0])
-                                                                      (assoc-in [:fixtures 5 :groups] [:stage])))
-                                            (step! 75)))]
+                                                                      (assoc-in [:fixtures 5 :groups] [:stage])))))]
       (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
-      (is (= (mapv rgb (range 5)) (:targets (first (filter #(= :rgbs (:cue-id %)) (:instances (first (launch-frame prepared))))))))
+      (is (= [(mapv rgb (range 5))] (landed prepared :rgbs)))
       (is (= {:prepared 11 :stale 11} (:counts prepared)))))
+  (testing "scene group edit: a launch selecting the group lands on its new members"
+    (let [[inline prepared] (basis-change (conj (launches "basis" {:beats 1})
+                                                {:op :cue/launch :cue-id :front :command-id "basis-front" :grid {:beats 1}
+                                                 :source {:adapter :repl :session-id "prep"}})
+                                          (fn [rt]
+                                            (show/submit! rt :lighting-scene {:op :apply :group-id :front
+                                                                              :fixture-ids [(rgb 0) (rgb 1)] :target 0.5})))]
+      (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
+      (is (= [[(rgb 0) (rgb 1)]] (landed prepared :front)))
+      (is (= {:prepared 12 :stale 12} (:counts prepared)))))
+  (testing "cue selector edit: the cue's launch lands on its new selection"
+    (let [[inline prepared] (basis-change (fn [rt]
+                                            (show/submit! rt {:op :cue/put :cue (-> (:pair cues) (dissoc :version)
+                                                                                    (assoc :selector {:fixture-ids [(rgb 4) (rgb 5)]}))})))]
+      (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
+      (is (= [[(rgb 4) (rgb 5)]] (landed prepared :pair)))
+      (is (= {:prepared 11 :installed 10 :stale 1} (:counts prepared)))))
   (testing "definition publish: targets are reused, the capability verdict is worked out again"
-    (let [[inline prepared] (basis-change (fn [rt step!]
+    (let [[inline prepared] (basis-change (fn [rt]
                                             (show/submit! rt :definition {:kind :effects :definition
-                                                                          (assoc (:wash effects) :version 2 :outputs {:dimmer 0.7})})
-                                            (step! 75)))]
+                                                                          (assoc (:wash effects) :version 2 :outputs {:dimmer 0.7})})))]
       (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
       (is (= {:prepared 11 :installed 8 :verdict-stale 3} (:counts prepared)))
       (is (= [[2 nil] [2 nil] [2 nil]] (keep #(when (= :wash (:effect-id %)) [(:effect-version %) (:target-resolution %)])
                                      (:instances (first (launch-frame prepared)))))
           "The new revision writes only dimmers, so no head is skipped or refused")))
   (testing "parameter change on a cue: its launches resolve inline and take the new value"
-    (let [[inline prepared] (basis-change (fn [rt step!]
-                                            (show/submit! rt {:op :cue/put :cue (-> (:dim cues) (dissoc :version) (assoc :params {:level 0.2}))})
-                                            (step! 75)))]
+    (let [[inline prepared] (basis-change (fn [rt]
+                                            (show/submit! rt {:op :cue/put :cue (-> (:dim cues) (dissoc :version) (assoc :params {:level 0.2}))})))]
       (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
       (is (= {:prepared 11 :installed 5 :stale 6} (:counts prepared)))
       (is (= [0.2 0.2 0.2 0.2 0.2 0.2]
              (keep #(when (= :dim (:cue-id %)) (get-in % [:params :level])) (:instances (first (launch-frame prepared))))))))
   (testing "launch cancel: the cancelled launch never fires and its preparation is dropped"
-    (let [[inline prepared] (basis-change (fn [rt step!]
-                                            (show/submit! rt :cue-cancel {:command-id "basis-3" :reason :operator-cancel})
-                                            (step! 75)
-                                            (when-let [prep (:launch-prep rt)]
-                                              (is (not (contains? (:submitted @(:state prep)) "basis-3"))))))]
+    (let [[inline prepared] (basis-change (fn [rt] (show/submit! rt :cue-cancel {:command-id "basis-3" :reason :operator-cancel})))]
       (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
-      (is (= {:prepared 11 :installed 10} (:counts prepared)))))
+      (is (= {:prepared 11 :installed 10} (:counts prepared)))
+      (is (= {:submitted #{} :prepared {}} (:prep-state prepared)))))
   (testing "epoch change: a restart misses every waiting launch"
-    (let [[inline prepared] (basis-change (fn [rt step!]
-                                            (show/submit! rt {:op :show/restart})
-                                            (step! 75)))]
+    ;; A new epoch invalidates the grid queue, and its command IDs cannot be
+    ;; scheduled again, so no prepared launch reaches admission in another
+    ;; epoch; the basis check on the epoch is a guard (see the unit test).
+    (let [[inline prepared] (basis-change (fn [rt] (show/submit! rt {:op :show/restart})))]
       (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
       (is (empty? (:instances (peek (:frames prepared)))))
       (is (= {:prepared 11} (:counts prepared)))
       (is (= {:submitted #{} :prepared {}} (:prep-state prepared))))))
+
+(deftest stale-work-is-prepared-again-before-its-beat
+  ;; A launch on the next bar (beat 4, t = 2000) made stale at beat 1 by a rig
+  ;; edit is prepared again from the edited rig and installs on its beat.
+  (let [tasks (atom [])
+        [inline prepared]
+        (twins (fn [rt step! prepare!]
+                 (step! 0)
+                 (submit-all! rt (launches "bar" {:bars 1}))
+                 (step! 25)
+                 (swap! tasks conj (prepare!))
+                 (ticks step! 50 475)
+                 (show/submit! rt :rig (assoc-in (get-in @(:state rt) [:model :rig]) [:fixtures 5 :groups] [:stage]))
+                 (step! 500)
+                 (swap! tasks conj (prepare!))
+                 (ticks step! 525 2400)))]
+    (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
+    (is (= [0 0 1 1] @tasks) "One task on scheduling, one after the edit")
+    (let [[frame before] (launch-frame prepared)]
+      (is (< before 4.0))
+      (is (<= 4.0 (:beat frame))))
+    (is (= [(mapv rgb (range 5))] (landed prepared :rgbs)))
+    (is (= {:prepared 22 :installed 11} (:counts prepared)))))
+
+(deftest one-malformed-launch-leaves-the-rest-of-its-batch-prepared
+  ;; Preparing a launch whose targets are not a vector throws on the worker.
+  ;; With tasks run synchronously in the owner's cycle the failure must not
+  ;; escape it either. Inline admission refuses that launch as before.
+  (let [bad {:op :cue/launch :cue-id :dim :command-id "bad" :grid {:beats 1}
+             :source {:adapter :repl :session-id "prep"} :launch {:targets :foo}}
+        script (fn [rt step! _]
+                 (step! 0)
+                 (submit-all! rt (conj (launches "batch" {:beats 1}) bad))
+                 (ticks step! 25 700))
+        inline (run-show false script)
+        prepared (run-show :sync script)]
+    (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
+    (is (= {:prepared 12 :installed 11 :unpreparable 1} (:counts prepared)))
+    (is (= :missed (:status (cue-timing/receipt (:model prepared) "bad"))))
+    (is (nil? (get-in (:model prepared) [:status :error])))))
 
 (deftest a-transport-seek-misses-prepared-launches-as-it-does-inline
   (let [run (fn [prepare?]
@@ -333,3 +393,15 @@
     (is (= inline ahead))
     (is (= 0.3 (get-in instance [:params :level])))
     (is (= [(rgb 1) (rgb 3)] (:targets instance)))))
+
+(deftest work-prepared-in-another-epoch-is-never-installed
+  (let [model (show-model)
+        command {:op :cue/launch :cue-id :pair :command-id "e" :source {:adapter :repl :session-id "prep"} :time-ms 0}
+        prepared (spatial/prepare-launch model command)
+        restarted (assoc model :epoch 1)
+        fired (assoc command :show-id (:show-id restarted) :epoch 1)
+        outcomes (atom [])
+        ahead (binding [spatial/*prepared-launches* {:lookup {"e" prepared} :outcome (fn [_ o] (swap! outcomes conj o))}]
+                (spatial/apply-command restarted fired))]
+    (is (= [:stale] @outcomes))
+    (is (= (spatial/apply-command restarted fired) ahead))))

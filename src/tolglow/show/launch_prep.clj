@@ -44,28 +44,57 @@
                                   (contains? submitted id) :not-ready)))
                     :outcome (fn [_ outcome] (swap! state update-in [:counts outcome] (fnil inc 0)))}}))))
 
+(defn- prepare-one
+  "One launch's prepared work, or :unpreparable. Any failure, a malformed
+  launch included, leaves only that launch to inline admission, which
+  reports it; the rest of its batch is still prepared."
+  [model command index]
+  (try (or (spatial/prepare-launch model command index) :unpreparable)
+       (catch Throwable _ :unpreparable)))
+
 (defn- prepare-batch
   "Prepare `commands` against one committed `model`, sharing one rig index."
   [model commands]
   (let [index (delay (capability/rig-index (get-in model [:rig :fixtures])))]
-    (into {} (map (fn [command]
-                    [(:command-id command) (or (spatial/prepare-launch model command index) :unpreparable)]))
-          commands)))
+    (into {} (map (fn [command] [(:command-id command) (prepare-one model command index)])) commands)))
 
 (defn submit!
   "On the owner after a frame commits: forget work for launches that no
   longer wait (fired, cancelled, missed or restarted away) and hand the
-  newly scheduled ones, with this immutable `model`, to the worker. A result
-  the worker finishes after its launch stopped waiting is dropped."
+  newly scheduled ones, with this immutable `model`, to the worker, together
+  with any whose prepared work this model has made stale (a rig, group, cue
+  or definition edit), so a launch waiting several bars is prepared again
+  before its beat. A result the worker finishes after its launch stopped
+  waiting is dropped."
   [{:keys [submit state]} model]
   (let [scheduled (cue-timing/scheduled-commands model)]
     (when (or (seq scheduled) (seq (:submitted @state)))
       (let [waiting (into #{} (keep :command-id) scheduled)
-            known (:submitted @state)
-            fresh (into [] (filter #(and (some? (:command-id %)) (not (contains? known (:command-id %))))) scheduled)]
+            {known :submitted prepared :prepared seen :basis} @state
+            ;; What prepared work reads from the model; only when one of these
+            ;; changed can a prepared launch have gone stale.
+            groups (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {})
+            basis [(:epoch model) (get-in model [:rig :fixtures]) (:registry model) groups]
+            changed? (not (and seen (= (first seen) (first basis))
+                               (identical? (nth seen 1) (nth basis 1)) (identical? (nth seen 2) (nth basis 2))
+                               ;; A scene's feedback rewrites its group every frame; members are what matter.
+                               (or (identical? (nth seen 3) groups)
+                                   (= (update-vals (nth seen 3) :fixture-ids) (update-vals groups :fixture-ids)))))
+            fresh (into [] (filter (fn [{:keys [command-id] :as command}]
+                                     (and (some? command-id)
+                                          (or (not (contains? known command-id))
+                                              ;; Still preparing against an older model, or prepared and now stale.
+                                              (and changed?
+                                                   (let [ahead (get prepared command-id)]
+                                                     (or (nil? ahead)
+                                                         (and (map? ahead) (spatial/prepared-stale? ahead model command)))))))))
+                        scheduled)
+            again (into #{} (map :command-id) fresh)]
         (swap! state (fn [s] (-> s
-                                 (assoc :submitted (into (into #{} (filter waiting) (:submitted s)) (map :command-id) fresh))
-                                 (update :prepared select-keys waiting))))
+                                 (assoc :basis basis)
+                                 (assoc :submitted (into (into #{} (filter waiting) (:submitted s)) again))
+                                 ;; Stale work is forgotten; its launch is not ready until prepared again.
+                                 (update :prepared #(apply dissoc (select-keys % waiting) again)))))
         (when (seq fresh)
           (try
             (submit (fn prepare-launches []
@@ -80,8 +109,10 @@
 (defn counts
   "Launches prepared, and how admission used them: :installed, :verdict-stale
   (targets reused, capability worked out again), :stale (inline: something it
-  read changed), :not-ready (inline: the worker had not finished) and
-  :unpreparable (inline: admission reads more than the snapshot)."
+  read changed after its last preparation), :not-ready (inline: the worker
+  had not finished), :unpreparable (inline: admission reads more than the
+  snapshot, or preparing it failed) and :rejected (Afterglow refused the
+  launch)."
   [context]
   (:counts @(:state context)))
 

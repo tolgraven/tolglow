@@ -114,10 +114,11 @@
 
 (defn- launch-basis
   "What target resolution reads besides the command: the show epoch, the
-  rig, the scene groups and the cue. Compared by identity."
+  rig and the cue, compared by identity, and the scene groups' members,
+  compared by value (a scene's feedback rewrites its group every frame)."
   [model command]
-  [(:epoch model) (get-in model [:rig :fixtures]) (get-in model [:extensions :tolglow.lighting-scenes/control :groups])
-   (get-in model [:registry :cues (:cue-id command)])])
+  [(:epoch model) (get-in model [:rig :fixtures]) (get-in model [:registry :cues (:cue-id command)])
+   (update-vals (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {}) :fixture-ids)])
 
 (defn- launch-key
   "What resolution and the capability verdict read from the command itself.
@@ -161,9 +162,24 @@
           :verdict (capability/launch-verdict definition (get-in scoped [:launch :targets]) scoped
                                               (get-in model [:rig :fixtures]) index)})))))
 
-(defn- basis-current? [prepared current]
-  (and (= (first prepared) (first current))
-       (every? true? (map identical? (rest prepared) (rest current)))))
+(defn- basis-current? [[epoch fixtures cue members] [epoch' fixtures' cue' members']]
+  (and (= epoch epoch') (identical? fixtures fixtures') (identical? cue cue') (= members members')))
+
+(defn- resolution-current?
+  "True when a prepare-launch result's target resolution read exactly what
+  admitting `command` against `model` reads."
+  [prepared model command]
+  (and (nil? (get-in model [:control :history (:command-id command)]))
+       (= (:key prepared) (launch-key command))
+       (basis-current? (:basis prepared) (launch-basis model command))))
+
+(defn prepared-stale?
+  "True when a prepare-launch result no longer matches `model` as a whole:
+  its resolution basis changed, or the cue now runs another definition than
+  its verdict read. A host prepares such a launch again (#918)."
+  [prepared model command]
+  (or (not (resolution-current? prepared model command))
+      (not (identical? (get-in prepared [:verdict :definition]) (launched-definition model command)))))
 
 (defn- prepared-launch
   "The launch of `command` as prepared ahead (#918), when the owner bound
@@ -176,9 +192,7 @@
         (cond
           (nil? ahead) nil
           (keyword? ahead) (do (outcome id ahead) nil)
-          (and (nil? (get-in model [:control :history id]))
-               (= (:key ahead) (launch-key command))
-               (basis-current? (:basis ahead) (launch-basis model command)))
+          (resolution-current? ahead model command)
           {:command (if-let [{:keys [selector targets]} (:resolved ahead)]
                       (update command :launch assoc :selector selector :targets targets)
                       command)
@@ -186,13 +200,16 @@
           :else (do (outcome id :stale) nil))))))
 
 (defn- note-prepared!
-  "Report whether a prepared launch was installed whole, or its capability
-  verdict was worked out again because the definition or rig changed."
+  "Report whether a prepared launch was installed whole, its capability
+  verdict was worked out again because the definition or rig changed, or
+  Afterglow rejected the launch it was prepared for."
   [command scoped result verdict]
   (let [instance (get-in result [:model :instances (get-in result [:ack :instance-id])])]
     ((:outcome *prepared-launches*) (:command-id command)
-     (if (or (nil? instance) (capability/verdict-applies? verdict instance scoped (get-in result [:model :rig :fixtures])))
-       :installed :verdict-stale))))
+     (cond
+       (or (not= :accepted (get-in result [:ack :status])) (nil? instance)) :rejected
+       (capability/verdict-applies? verdict instance scoped (get-in result [:model :rig :fixtures])) :installed
+       :else :verdict-stale))))
 
 (defn- captured [model effect]
   (if (contains? effect :imported-prefabs) effect (prefabs/capture (prefabs/catalog model) effect)))

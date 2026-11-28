@@ -363,6 +363,8 @@
                                    ;; ticks every frame, so Studio gets only whether it repeated;
                                    ;; the count and ex-data stay with the REPL record.
                                    :response-sample-faults (response-sample-fault-view runtime)
+                                   ;; How grid launches used work prepared off the frame (#918).
+                                   :prepared-launches (some-> (:launch-prep runtime) launch-prep/counts)
                                    :compute (compute/status (:compute runtime))
                                    :movement (compute/movement-status (:compute runtime) output)
                                    :effect-logs (effect-faults/status (:effect-logs runtime))
