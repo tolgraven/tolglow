@@ -702,7 +702,22 @@
   (when previous
     {:from (second (sample-ramp model previous beat now))}))
 
-(declare ramp-command submit-command)
+(declare submit-command)
+
+(defn- ramp-command
+  "The reducer command that writes `value` to a ramp's destination as the ramp's source."
+  [model ramp now value suffix]
+  (let [{:keys [target instance-id param variable]} (:destination ramp)]
+    (merge (case target
+             :param {:op :param/set :instance-id instance-id :param param :value value}
+             :opacity {:op :instance/opacity-set :instance-id instance-id :value value}
+             :master {:op :master/set :value value}
+             :variable {:op :variable/set :variable variable :value value})
+           {:show-id (:show-id model) :epoch (:epoch model) :time-ms now
+            :source (:source ramp)
+            :command-id (str "ramp/" (:epoch model) "/" (:event-id ramp) "/"
+                             (pr-str (destination-key (:destination ramp))) "/" (:start ramp)
+                             suffix)})))
 
 (defn- admit-bound-ramp
   "Refuse an agent's ramp that would land a budget limit bound to a cue
@@ -779,21 +794,6 @@
        (control/apply-domain-command model cmd handler)
        {:model model :ack {:status :rejected :message "Only the show owner can apply this action"}})
      :else (spatial/apply-command model cmd))))
-
-(defn- ramp-command
-  "The reducer command that writes `value` to a ramp's destination as the ramp's source."
-  [model ramp now value suffix]
-  (let [{:keys [target instance-id param variable]} (:destination ramp)]
-    (merge (case target
-             :param {:op :param/set :instance-id instance-id :param param :value value}
-             :opacity {:op :instance/opacity-set :instance-id instance-id :value value}
-             :master {:op :master/set :value value}
-             :variable {:op :variable/set :variable variable :value value})
-           {:show-id (:show-id model) :epoch (:epoch model) :time-ms now
-            :source (:source ramp)
-            :command-id (str "ramp/" (:epoch model) "/" (:event-id ramp) "/"
-                             (pr-str (destination-key (:destination ramp))) "/" (:start ramp)
-                             suffix)})))
 
 (defn- commit-ramp
   "Write a ramp's value to its destination through the shared reducer: the
