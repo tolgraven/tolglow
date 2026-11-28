@@ -171,6 +171,30 @@
   [schema quantize]
   (boolean (or (#{:enum :boolean :integer} (type-of schema)) (some? quantize))))
 
+(defn form-quantize
+  "The link :quantize the form's Steps choice means for a destination schema,
+  or nil for continuous."
+  [schema form]
+  (case (:quantize form)
+    "integer" :integer "preferred" {:ratios :preferred} "free" {:ratios :free}
+    "step" (when (number? (:step schema)) {:step (:step schema)})
+    nil))
+
+(defn accelerate-offered?
+  "Whether the form offers Accelerate: only for a continuous destination, by
+  the same test the payload refuses it with."
+  [schema form]
+  (not (stepped-form? schema (form-quantize schema form))))
+
+(defn envelope-warning
+  "A note when only one of attack and release is set: moves the other way are
+  not smoothed and jump at once, also out of an accelerating follower."
+  [form]
+  (let [set? (fn [k] (let [n (parse-number (str/trim (str (get form k))))] (and (number? n) (pos? n))))]
+    (cond
+      (and (set? :attack) (not (set? :release))) "Only attack is set: falling moves jump at once."
+      (and (set? :release) (not (set? :attack))) "Only release is set: rising moves jump at once.")))
+
 (defn link-payload
   "Build a :knob/link link from the add form, or {:error message}. The form's
   endpoints are read for the destination's type."
@@ -191,10 +215,7 @@
         destination (if (= "variable" choice)
                       {:kind :variable :variable (keyword (str/trim (str variable)))}
                       (:destination choice))
-        quantize (case (:quantize form)
-                   "integer" :integer "preferred" {:ratios :preferred} "free" {:ratios :free}
-                   "step" (when (number? (:step schema)) {:step (:step schema)})
-                   nil)]
+        quantize (form-quantize schema form)]
     (cond
       (and (= "variable" choice) (str/blank? (str variable))) {:error "Name the show variable."}
       (nil? destination) {:error "Choose a destination."}
@@ -205,6 +226,8 @@
       {:error "Attack, release and acceleration are beats from 0 to 64, such as 1 or 1/2, or blank for none."}
       (and (contains? envelope :accelerate) (stepped-form? schema quantize))
       {:error "Acceleration smooths a continuous destination; leave it blank for a stepped one."}
+      (and (contains? envelope :accelerate) (not (or (contains? envelope :attack) (contains? envelope :release))))
+      {:error "Acceleration needs an attack or release: it is the time the level takes to reach their speed."}
       :else
       {:link (cond-> {:id link-id :destination destination :range [from to]
                       :direction (keyword (:direction form "up")) :curve (keyword (:curve form "linear"))
@@ -457,9 +480,10 @@
                                         :value (:attack form) :on-change (edit! :attack)}]]
       [:label "Release (beats)" [:input {:type "text" :inputMode "decimal" :aria-label "Release" :placeholder "none"
                                          :value (:release form) :on-change (edit! :release)}]]
-      (when-not (stepped-form? schema (seq (:quantize form)))
+      (when (accelerate-offered? schema form)
         [:label "Accelerate (beats)" [:input {:type "text" :inputMode "decimal" :aria-label "Accelerate" :placeholder "none"
                                               :value (:accelerate form) :on-change (edit! :accelerate)}]])
+      (when-let [warning (envelope-warning form)] [:p.small.muted {:role "note"} warning])
       [:label "Knob start" [:input {:type "text" :inputMode "decimal" :aria-label "Knob start" :value (:input-low form) :on-change (edit! :input-low)}]]
       [:label "Knob end" [:input {:type "text" :inputMode "decimal" :aria-label "Knob end" :value (:input-high form) :on-change (edit! :input-high)}]]]
      [:button.button {:type "button" :disabled (or (not connected?) (str/blank? (str choice-key)))

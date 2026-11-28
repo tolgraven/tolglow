@@ -166,3 +166,64 @@
           (is (= :rejected (:status ack)))
           (is (re-find #"(?i)acceleration" (str (:message ack))))))
       (finally (show/stop! rt)))))
+
+(deftest a-quick-reversal-brakes-at-the-faster-envelope
+  ;; Fast attack (a quarter beat), slow release (4 beats): the rising level is
+  ;; turned back after 0.12 beats. Braking at the slow release's limit would
+  ;; fling it to the top; it brakes at the attack's own limit and turns at once.
+  (let [env {:attack {:beats 1/4} :release {:beats 4} :accelerate {:beats 1/2}}
+        rt (runtime)]
+    (try
+      (submit! rt 0 {:op :knob/create :knob-id "k" :name "K" :links [(link env)]})
+      (turn! rt 20 0.0)
+      (turn! rt 100 1.0)
+      (mapv #(frame! rt %) (range 120 160 20))
+      (turn! rt 160 0.0)
+      (let [entry (get-in (model-of rt) [:knobs :knobs "k" :motion "level"])
+            rows (mapv #(frame! rt %) (range 180 6000 20))
+            peak (apply max (map #(nth % 2) rows))
+            top (some #(when (= peak (nth % 2)) (first %)) rows)]
+        (is (= 8.0 (:brake entry)) "the attack's limit, 1 / (1/4 x 1/2)")
+        (is (< peak 0.15) (str "it turns near where it was reversed, not at the top: " peak))
+        (is (< top 300) "within a few frames")
+        (is (= 0.0 (nth (peek rows) 2)) "and settles at the bottom")
+        (is (every? #(<= (Math/abs %) (+ (* 8.0 0.04 0.04) 1.0e-9)) (second-differences rows))
+            "never accelerating beyond the faster limit"))
+      (finally (show/stop! rt)))))
+
+(deftest a-follower-brakes-into-the-end-of-the-range
+  ;; A fast linear move near the top is edited into a follower: it carries 4
+  ;; per beat towards 1.0 with 0.2 to go, more than its limit can stop. It
+  ;; brakes into the end instead of hitting it at speed.
+  (let [fast {:attack {:beats 1/4} :release {:beats 1/4}}
+        rt (runtime)]
+    (try
+      (submit! rt 0 {:op :knob/create :knob-id "k" :name "K" :links [(link fast)]})
+      (turn! rt 20 0.0)
+      (turn! rt 100 1.0)
+      (mapv #(frame! rt %) (range 120 200 20))
+      (let [before (level rt)
+            _ (submit! rt 200 {:op :knob/link :knob-id "k" :link (link (assoc fast :accelerate {:beats 1/2}))})
+            at-edit (level rt)]
+        (let [rows (mapv #(frame! rt %) (range 220 800 20))
+              xs (list* before at-edit (map #(nth % 2) rows))
+              steps (map - (rest xs) xs)
+              arrive (count (take-while #(< % 1.0) xs))]
+          (is (< 0.75 at-edit 0.85) (str at-edit))
+          (is (every? #(<= % 1.0) xs))
+          (is (= 1.0 (last xs)))
+          (is (apply > (take 3 (drop (- arrive 3) steps))) "the last steps before the end shrink: it decelerates")
+          (is (< (apply max (map #(Math/abs %) (second-differences (map (fn [x] [nil nil x]) xs)))) 0.1)
+              "no dead stop, which would drop 0.16 in one frame")))
+      (finally (show/stop! rt)))))
+
+(deftest acceleration-alone-is-refused
+  (let [rt (runtime)]
+    (try
+      (let [reply (show/submit! rt :command {:source studio :op :knob/create :knob-id "k" :name "K"
+                                             :links [(link {:accelerate {:beats 1/2}})]})]
+        (show/tick! rt 0)
+        (let [ack (deref reply 5000 ::missing)]
+          (is (= :rejected (:status ack)))
+          (is (re-find #"needs an attack or release" (str (:message ack))))))
+      (finally (show/stop! rt)))))

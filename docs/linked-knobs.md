@@ -158,16 +158,23 @@ looks, recipes and agent `set` reproduce the same output.
   ranges per beat². A takeover keeps the level's position and velocity: a
   knob turned back while the level rises carries on up a little, turns and
   comes back, and a level moving faster than the new stage allows slows down
-  to it. Each move is planned when it starts as a few constant-acceleration
+  to it. A velocity that points away from or past the new target brakes at
+  the outgoing move's limit when that is higher (`:brake`), so with a fast
+  attack and a slow release a quick reversal turns about as fast as the
+  attack could stop. Braking fits inside the 0–1 range: a move that cannot
+  stop before an end within its limits brakes harder, just enough to come to
+  rest at the end, instead of hitting it at speed. Each move is planned when it starts as a few constant-acceleration
   pieces (`tolglow.composition.follower`), so its level is a closed form of
   the transport beat: it freezes on stop, resumes without catching up, keeps
   its remaining musical time across a rebase and gives the same values at the
-  same beats at any frame rate. Moves keep `:velocity` (range per beat) and
-  `:accel` (range per beat²) in `:motion`, which a backup restores and
-  validates. The level stays on the 0–1 range, where a carried overshoot is
-  held. The settling frame writes the exact plain value at the knob position.
-  Stepped links keep the linear slew and its scheduled crossings, and a
-  stepped link with `:accelerate` is refused.
+  same beats at any frame rate. Moves keep `:velocity` (range per beat),
+  `:accel` and `:brake` (range per beat²) in `:motion`, which a backup
+  restores and validates. The settling frame writes the exact plain value at
+  the knob position. `:accelerate` needs an attack or release, as it is the
+  time to reach their speed; alone it is refused. A stage of zero still moves
+  at once that way, so attack without release jumps when falling (Studio
+  says so under the fields). Stepped links keep the linear slew and its
+  scheduled crossings, and a stepped link with `:accelerate` is refused.
 - **Scheduled crossings.** A stepped link's move knows the beat of each step
   crossing (`knobs/step-boundaries` along the move). The owner skips the link
   until the transport reaches the next one, then commits every crossing
@@ -338,7 +345,8 @@ separated by spaces. **Steps** offers the parameter's own grid when it declares
 `:step`. A choice, a switch, an integer and a beat-ratio period start with an
 **Attack** and **Release** of 1 beat; clear them for none. A continuous
 destination also offers **Accelerate** (beats to full speed, blank for the
-linear slew). A link row shows a
+linear slew), shown by the same test that refuses it for a stepped one, and
+a note appears when only one of attack and release is set. A link row shows a
 choice or switch range as values (`dot → wave`, `off → on`) and its envelope.
 The same picker adds a destination to a generated candidate, so it can be
 swept in the Room before it is kept ([generated knobs](generated-knobs.md#using-it-from-studio)).

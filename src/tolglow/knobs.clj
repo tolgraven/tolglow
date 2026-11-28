@@ -139,12 +139,18 @@
   position and velocity."
   [envelope]
   (when (some? envelope)
-    (when-not (and (map? envelope) (every? #{:attack :release :accelerate} (keys envelope))
-                   (every? (fn [d] (and (map? d) (= 1 (count d)) (envelope-units (key (first d)))
-                                        (time/finite-number? (val (first d))) (not (neg? (val (first d))))
-                                        (<= (val (first d)) 64)))
-                           (vals envelope)))
-      "An envelope is {:attack {:beats n} :release {:beats n}}, optionally with :accelerate {:beats n}: musical durations from 0 to 64 (beats, bars or phrases)")))
+    (let [positive? (fn [k] (when-let [d (get envelope k)] (pos? (val (first d)))))]
+      (cond
+        (not (and (map? envelope) (every? #{:attack :release :accelerate} (keys envelope))
+                  (every? (fn [d] (and (map? d) (= 1 (count d)) (envelope-units (key (first d)))
+                                       (time/finite-number? (val (first d))) (not (neg? (val (first d))))
+                                       (<= (val (first d)) 64)))
+                          (vals envelope))))
+        "An envelope is {:attack {:beats n} :release {:beats n}}, optionally with :accelerate {:beats n}: musical durations from 0 to 64 (beats, bars or phrases)"
+
+        ;; Acceleration is the time to reach the attack or release speed, so it needs one.
+        (and (positive? :accelerate) (not (or (positive? :attack) (positive? :release))))
+        "Acceleration needs an attack or release: it is the time the level takes to reach their speed"))))
 
 (defn following?
   "Whether a link's moves follow with bounded acceleration (#914): a positive
@@ -185,10 +191,11 @@
   [{:keys [from start beats turn commits segment crossings next source velocity accel] :as entry}]
   (and (map? entry)
        (every? #{:from :start :beats :turn :commits :segment :crossings :next :written :source :own :mark
-                 :velocity :accel} (keys entry))
+                 :velocity :accel :brake} (keys entry))
        ;; A follower move (#914): its starting velocity and acceleration limit, with a speed limit.
        (or (nil? velocity) (time/finite-number? velocity))
        (or (nil? accel) (and (time/finite-number? accel) (pos? accel) (time/finite-number? beats) (pos? beats)))
+       (or (nil? (:brake entry)) (and accel (time/finite-number? (:brake entry)) (>= (:brake entry) accel)))
        (or (nil? (:own entry)) (and (vector? (:own entry)) (<= (count (:own entry)) 256) (every? string? (:own entry))))
        (or (nil? (:mark entry)) (and (integer? (:mark entry)) (not (neg? (:mark entry)))))
        (unit-fraction? from) (time/finite-number? start)
@@ -623,13 +630,17 @@
 
 (defn- follower-plan
   "A follower move's segments towards target: its speed limit is the whole
-  range per :beats, its acceleration limit :accel, both fixed when it started."
-  [{:keys [from velocity beats accel]} target]
-  (follower/plan from (or velocity 0.0) target (/ 1.0 (double beats)) accel))
+  range per :beats and its acceleration limit :accel, both fixed when it
+  started. A velocity that points away from or past the target brakes at
+  :brake, the outgoing move's limit when that is higher, so a quick reversal
+  turns as fast as the move it reverses could stop; braking also fits inside
+  the knob's 0-1 range, so the level never runs into an end at speed."
+  [{:keys [from velocity beats accel brake]} target]
+  (follower/plan from (or velocity 0.0) target (/ 1.0 (double beats)) accel (or brake accel) 0.0 1.0))
 
 (defn- follower-motion
-  "[level velocity] of a follower move at beat. The level stays on the knob's
-  0-1 range: a carried overshoot is held at the end, where it does not move."
+  "[level velocity] of a follower move at beat, kept on the knob's 0-1 range
+  (the plan already brakes inside it)."
   [{:keys [from velocity start] :as entry} target beat]
   (let [[x v] (follower/state from (or velocity 0.0) target (follower-plan entry target)
                               (- (double beat) (double start)))]
@@ -862,7 +873,11 @@
       ;; A follower (#914) takes over the outgoing velocity and reaches full speed,
       ;; one range per beats, in accelerate beats from rest.
       (and (following? link) (pos? beats) (pos? accelerate))
-      (assoc :velocity (double (or velocity 0.0)) :accel (/ 1.0 (* beats accelerate)))
+      (as-> entry
+        (let [accel (/ 1.0 (* beats accelerate))]
+          (assoc entry :velocity (double (or velocity 0.0)) :accel accel
+                 ;; Braking the outgoing velocity may use the outgoing move's own limit.
+                 :brake (max accel (double (or (:accel previous) 0.0))))))
       (move-source source) (assoc :source (move-source source))
       (contains? previous :written) (assoc :written (:written previous)))))
 
@@ -892,7 +907,7 @@
   [model link entry target schema current]
   (let [stepped (stepped? link schema)
         ;; A stepped move's crossings are those of a linear move (#914 leaves them so).
-        entry (if stepped (dissoc entry :velocity :accel) entry)
+        entry (if stepped (dissoc entry :velocity :accel :brake) entry)
         crossings (if stepped (crossing-beats link schema entry target) [])
         now (beat model)
         segment (count (filter #(<= % now) crossings))
@@ -1414,7 +1429,7 @@
     (not-empty (into {} (for [[id entry] motion
                               :when (and (enveloped id) (motion-entry? entry))
                               :let [start (if (and (time/finite-number? beat) (> (:start entry) beat)) (double beat) (:start entry))]]
-                          [id (-> (select-keys entry (if (following id) [:from :beats :written :velocity :accel] [:from :beats :written]))
+                          [id (-> (select-keys entry (if (following id) [:from :beats :written :velocity :accel :brake] [:from :beats :written]))
                                   (assoc :start start :turn (str "restore/" epoch "/" start)))])))))
 
 (defn- sanitized-motion

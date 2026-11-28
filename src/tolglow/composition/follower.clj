@@ -11,14 +11,43 @@
   speed limit is range per beat and the acceleration range per beat². Every
   function here is pure and samples any instant without previous frames.")
 
+(def ^:private min-room
+  "The least room a brake plans for, so a move that starts at a bound moving
+  out of it stops there at once instead of dividing by zero."
+  1.0e-12)
+
 (defn- toward
   "Segments [[duration acceleration]] that bring a move dist (>= 0) ahead,
-  starting at velocity u along that direction, to rest there."
-  [dist u v a]
-  (let [stop (/ (* u u) (* 2.0 a))]
-    (if (and (pos? u) (> stop dist))
-      ;; Too fast to stop in time: brake to rest past the target, then come back.
-      (into [[(/ u a) (- a)]] (map (fn [[dt acc]] [dt (- acc)])) (toward (- stop dist) 0.0 v a))
+  starting at velocity u along that direction, to rest there. a limits the
+  acceleration towards the target; b, at least a, limits braking a velocity
+  that would carry the move away from or past it. ahead and behind are the
+  room to the bounds either way: braking that the limits cannot fit before a
+  bound is raised just enough to stop there, so the move never runs into it
+  at speed."
+  [dist u v a b ahead behind]
+  (let [stop-a (/ (* u u) (* 2.0 a))]
+    (cond
+      ;; Moving away: brake to rest, inside the room behind, then come back from rest.
+      (neg? u)
+      ;; Already at the bound behind, it stops there within a vanishing instant.
+      (let [brake (max b a (/ (* u u) (* 2.0 (max behind min-room))))
+            back (/ (* u u) (* 2.0 brake))]
+        (into [[(/ (- u) brake) brake]] (toward (+ dist back) 0.0 v a b (+ ahead back) (- behind back))))
+
+      ;; Too fast to stop at the target within a: brake harder, up to b.
+      (and (pos? u) (> stop-a dist))
+      (let [brake (max b a)
+            stop (/ (* u u) (* 2.0 brake))]
+        (if (<= stop dist)
+          [[(/ (- dist stop) u) 0.0] [(/ u brake) (- brake)]]
+          ;; Still past it: stop inside the room ahead, then come back from rest.
+          (let [brake (max brake (/ (* u u) (* 2.0 (max ahead dist min-room))))
+                over (- (/ (* u u) (* 2.0 brake)) dist)]
+            (into [[(/ u brake) (- brake)]]
+                  (map (fn [[dt acc]] [dt (- acc)]))
+                  (toward over 0.0 v a b (+ dist over behind) (- ahead dist over))))))
+
+      :else
       (let [peak (Math/sqrt (+ (* a dist) (/ (* u u) 2.0)))]
         (if (<= peak v)
           [[(/ (- peak u) a) a] [(/ peak a) (- a)]]
@@ -29,16 +58,22 @@
 
 (defn plan
   "The segments [[duration acceleration] ...] of a move from x0 at velocity v0
-  to target with speed limit v (> 0) and acceleration limit a (> 0). Empty
-  when it is already at rest on the target."
-  [x0 v0 target v a]
-  (let [x0 (double x0) v0 (double v0) target (double target) v (double v) a (double a)
-        d (- target x0)]
-    (if (and (zero? d) (zero? v0))
-      []
-      (let [s (if (zero? d) (if (pos? v0) 1.0 -1.0) (Math/signum d))]
-        (into [] (comp (remove (fn [[dt _]] (<= dt 0.0))) (map (fn [[dt acc]] [dt (* s acc)])))
-              (toward (Math/abs d) (* s v0) v a))))))
+  to target with speed limit v (> 0) and acceleration limit a (> 0). brake (at
+  least a) limits slowing a velocity that points away from or past the target,
+  and lo/hi bound the position: the move brakes into a bound rather than
+  running into it. Empty when it is already at rest on the target."
+  ([x0 v0 target v a] (plan x0 v0 target v a a Double/NEGATIVE_INFINITY Double/POSITIVE_INFINITY))
+  ([x0 v0 target v a brake lo hi]
+   (let [x0 (double x0) v0 (double v0) target (double target) v (double v) a (double a)
+         brake (max a (double brake))
+         d (- target x0)]
+     (if (and (zero? d) (zero? v0))
+       []
+       (let [s (if (zero? d) (if (pos? v0) 1.0 -1.0) (Math/signum d))
+             ahead (if (pos? s) (- (double hi) x0) (- x0 (double lo)))
+             behind (if (pos? s) (- x0 (double lo)) (- (double hi) x0))]
+         (into [] (comp (remove (fn [[dt _]] (<= dt 0.0))) (map (fn [[dt acc]] [dt (* s acc)])))
+               (toward (Math/abs d) (* s v0) v a brake ahead behind)))))))
 
 (defn duration
   "How long a planned move takes."

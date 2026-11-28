@@ -91,6 +91,16 @@
              (payload "tint · shape" :accelerate "1/2")))
       (is (= {:error "Attack, release and acceleration are beats from 0 to 64, such as 1 or 1/2, or blank for none."}
              (payload "tint · saturation" :accelerate "soon")))
+      (is (= {:error "Acceleration needs an attack or release: it is the time the level takes to reach their speed."}
+             (payload "tint · saturation" :accelerate "1/2")))
+      (testing "the field is offered by the test the payload refuses it with"
+        (let [centre (choice "tint · centre")]
+          (is (knobs/accelerate-offered? (:schema centre) (assoc (knobs/default-form centre) :quantize "")))
+          (is (not (knobs/accelerate-offered? (:schema centre) (knobs/default-form centre))) "a grid vector steps")
+          (is (not (knobs/accelerate-offered? (:schema (choice "tint · shape")) {})))))
+      (is (= "Only attack is set: falling moves jump at once." (knobs/envelope-warning {:attack "1" :release ""})))
+      (is (= "Only release is set: rising moves jump at once." (knobs/envelope-warning {:attack "0" :release "2"})))
+      (is (nil? (knobs/envelope-warning {:attack "1" :release "1/2"})))
       (is (= "smooths 1 beats up · 1 beats down · full speed in 0.5 beats"
              (knobs/envelope-text {:envelope {:attack {:beats 1} :release {:beats 1} :accelerate {:beats 0.5}}}))))))
 

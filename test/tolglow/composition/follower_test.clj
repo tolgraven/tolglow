@@ -47,3 +47,21 @@
 (deftest a-move-at-rest-on-its-target-has-no-plan
   (is (= [] (follower/plan 0.4 0.0 0.4 1.0 2.0)))
   (is (seq (follower/plan 0.4 0.5 0.4 1.0 2.0)) "moving through the target, it brakes and comes back"))
+
+(deftest a-reversal-brakes-at-the-outgoing-limit-and-every-move-stays-in-bounds
+  (testing "moving away at 1 per beat, braking at 8 instead of the new direction's 0.5"
+    (let [[[dt acc] & _] (follower/plan 0.5 1.0 0.0 0.25 0.5 8.0 0.0 1.0)]
+      (is (close? 0.125 dt 1.0e-12))
+      (is (close? -8.0 acc 1.0e-12))
+      (is (<= (apply max (map #(first (follower/state 0.5 1.0 0.0 (follower/plan 0.5 1.0 0.0 0.25 0.5 8.0 0.0 1.0) %))
+                              (range 0.0 2.0 0.01)))
+              (+ 0.5 (/ 1.0 16.0) 1.0e-9))
+          "it swings on only as far as the outgoing limit stops it")))
+  (doseq [[x0 v0 target speed accel :as c] cases
+          brake [accel (* 4 accel)]
+          :let [segments (follower/plan x0 v0 target speed accel brake 0.0 1.0)
+                positions (map #(first (follower/state x0 v0 target segments %))
+                               (range 0.0 (+ (follower/duration segments) 0.01) 0.002))]]
+    (testing (pr-str c brake)
+      (is (every? #(<= -1.0e-9 % (+ 1.0 1.0e-9)) positions) "it brakes into a bound rather than through it")
+      (is (= [target 0.0] (follower/state x0 v0 target segments (follower/duration segments)))))))
