@@ -53,7 +53,9 @@
 
 (def ^:private ramp-limit 256)
 
-(def ^:private recent-limit 64)
+(def recent-limit
+  "How many outcomes the shared recent list keeps, across every source."
+  64)
 
 (def event-types
   {:spatial [:spatial/enter :spatial/exit :spatial/bounce :spatial/invalid-volume]
@@ -803,6 +805,17 @@
                 (map? (:source command)) (assoc :source (select-keys (:source command) [:adapter :session-id :device-id]))))))
         (take 64 (rseq (vec (get-in model [:control :history-order] []))))))
 
+(defn- last-ender
+  "The latest committed command that ended or removed this destination's
+  instance, from the shared receipt history, as last-writer reports a writer."
+  [model {:keys [instance-id]}]
+  (some (fn [id]
+          (let [command (get-in model [:control :history id :command])]
+            (when (and command (#{:instance/end :instance/remove} (:op command)) (= instance-id (:instance-id command)))
+              (cond-> {:op (:op command) :command-id id}
+                (map? (:source command)) (assoc :source (select-keys (:source command) [:adapter :session-id :device-id]))))))
+        (take 64 (rseq (vec (get-in model [:control :history-order] []))))))
+
 (defn same-value?
   "Committed-value equality for override detection: numbers by ==, so an
   integer re-coerced to a double (1 vs 1.0) is not a write; vectors and maps
@@ -863,7 +876,13 @@
                 (and (#{:param :opacity} (:target destination))
                      (or (nil? (get-in model [:instances (:instance-id destination)]))
                          (and (= :param (:target destination)) (nil? (schema-of model destination)))))
-                (recur (remember model (ramp-entry model ramp :cancelled {:reason :destination-removed} now)) more kept)
+                (recur (remember model (ramp-entry model ramp :cancelled
+                                                   ;; Who ended the instance, when a command did, so its
+                                                   ;; poster can tell its own stop from someone else's.
+                                                   (cond-> {:reason :destination-removed}
+                                                     (last-ender model destination) (assoc :by (last-ender model destination)))
+                                                   now))
+                       more kept)
 
                 (not (same-value? (current-value model destination) (:base ramp)))
                 (let [by (last-writer model destination)]

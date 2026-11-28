@@ -110,21 +110,30 @@ A reply passes, in order:
    reply that is `:late` (the transport reached the record's deadline beat, which
    holds while the transport is stopped) or whose epoch, auto session or own plan
    changed (`:stale-basis`). The recorded plan is the source's pending events
-   (ID, op, anchor, due beat and posted action), its running ramps and the own
-   outcomes already in the schedule's recent list. The plan simply proceeding is
-   not a change: an event firing, a ramp starting or completing, a forward clock
-   rebase moving relative due beats (a Link nudge), and an outcome leaving the
-   64-entry recent list after its due beat passed. A change is reported with its
-   event ID: `:removed` when an own event or running ramp ends cancelled,
-   overridden, missed or rejected (even after it started) or vanishes before its
-   due beat, `:added` for an own event the record did not know (even one that
-   already fired), and `:changed` when a pending event's action or an absolute
-   event's due beat moved. An own event posted and finished entirely outside the
-   recent window between request and check is not seen. The transport moving
-   back behind the request's beat by more than a phase nudge (a backward seek or
-   a loop wrap) is also stale, so it cannot push a deadline out; a backward seek
-   that still lands after the request's beat is not detected, and deadlines
-   across discontinuities are left to #826. Unrelated commands only bump the show
+   (ID, op, anchor, due beat and posted action), its running ramps, the own
+   outcomes already in the schedule's recent list, and the request's beat and
+   model time. The plan simply proceeding is not a change: an event firing, a
+   ramp starting or completing, a takeover within the source's own plan (a ramp
+   superseded by its own later event, or ended by its own write or its own stop
+   of the instance, as the owner's `:by` names), and a clock rebase moving
+   relative due beats (a Link nudge). A change is reported with its event ID:
+   `:removed` when an own event or running ramp is cancelled or overridden by
+   anyone else, missed or rejected (even after it started), `:added` for an
+   own event the record did not know (even one that already finished), and
+   `:changed` when a pending event's action or an absolute event's due beat
+   moved. An own event that is gone with no outcome in the recent list is
+   `:unknown`, never proceeding: with `:reason :history-overflow` when the
+   list (64 outcomes, shared by every source) is full and keeps nothing from
+   before the request, so newer outcomes may have left it; `:no-outcome`
+   otherwise. A busy show between request and check therefore stales a basis
+   rather than guessing. The owner keeps no mark of a move, so moving a relative
+   event to the same timing spec at another beat is not seen, and an own event
+   posted and finished after the request whose outcome then left the list is
+   not seen as added. The transport moving back behind the request's beat by
+   more than a phase nudge (a backward seek or a loop wrap) is also stale, so it
+   cannot push a deadline out; a backward seek that still lands after the
+   request's beat is not detected, and deadlines across discontinuities are
+   left to #826. Unrelated commands only bump the show
    revision and do not make it stale. Then
    `post-proposal!` posts one atomic batch through `show/dispatch-tool!` with the
    **arbitrated snapshot's revision** as the expected revision, so a command that

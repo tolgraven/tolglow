@@ -214,7 +214,7 @@
   (let [agent {:adapter :agent :session-id "run-1" :run-id "turn-4"}
         model {:epoch 3 :revision 40 :auto {:state {:owner-id "auto/3/17"}} :transport {:beat 12.0}}
         record (wire/request-record "w-1" (wire/request-basis model agent "o-1"))]
-    (is (= {:obs "o-1" :revision 40 :epoch 3 :auto-session "auto/3/17" :beat 12.0
+    (is (= {:obs "o-1" :revision 40 :epoch 3 :auto-session "auto/3/17" :beat 12.0 :time-ms nil
             :source {:adapter :agent :session-id "run-1"} :pending {:upcoming [] :ramps [] :settled []}}
            (:basis record))
         "the record keeps the source it was taken for, so request and check cannot disagree")
@@ -444,6 +444,9 @@
                                                     :events (conj (vec (butlast events))
                                                                   {:type :error :error {:code :malformed-stream-event}})}))
                           [:code])))))
+  (testing "a failed non-streamed call is not mistaken for a cut-off stream"
+    (is (= {:ok? false :code :provider-error :errors [{:path [] :message "The provider call failed"}] :error nil}
+           (wire/read-reply {:ok? false}))))
   (testing "a reply request is still not streamed unless asked"
     (is (false? (get (body (wire/reply-request {:provider :anthropic :model "claude-haiku-5-5" :max-tokens 4096}
                                                :proposal messages placeholder-credential))

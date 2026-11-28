@@ -291,21 +291,97 @@
             (is (= [[:stale-basis "swell" :removed]] (changes record (model rt)))))
           (finally (show/stop! rt)))))))
 
-(deftest a-fired-event-leaving-the-recent-window-is-not-removed
-  (let [[rt] (planned-runtime)]
-    (try
-      (let [record (record-now rt "w-0030")]
-        (advance-to-beat! rt 4.5)
-        (is (= [] (wire/check-basis record (model rt))))
-        (doseq [batch (partition 32 (range 64))]
-          (is (= :accepted (:status (submit-and-tick! rt (show/post-events! rt (vec (for [i batch]
-                                                                                      {:id (str "h" i) :op :variable/set :variable :section
-                                                                                       :value "x" :in {:beats 0.05}}))))))))
-        (advance-to-beat! rt 5.5)
-        (is (not-any? #(= "launch-wash" (:event-id %)) (:recent (show/schedule rt))) "64 other outcomes pushed it out")
-        (is (= [] (wire/check-basis record (model rt)))
-            "gone with no outcome after its recorded due beat passed is the plan proceeding"))
-      (finally (show/stop! rt)))))
+(defn- evict-recent!
+  "Fill the shared recent list with 64 outcomes of another source."
+  [rt]
+  (doseq [batch (partition 32 (range 64))]
+    (is (= :accepted (:status (submit-and-tick! rt (show/post-events! rt (vec (for [i batch]
+                                                                                {:id (str "h" i) :op :variable/set :variable :section
+                                                                                 :value "x" :in {:beats 0.05}})))))))))
+
+(defn- changes+ [record snapshot]
+  (mapv (juxt :code :event-id :change :reason) (wire/check-basis record snapshot)))
+
+(deftest an-own-outcome-lost-from-the-recent-window-is-never-read-as-proceeding
+  (testing "a fired event whose outcome left the window is unknown, not current"
+    (let [[rt] (planned-runtime)]
+      (try
+        (let [record (record-now rt "w-0030")]
+          (advance-to-beat! rt 4.5)
+          (is (= [] (wire/check-basis record (model rt))))
+          (evict-recent! rt)
+          (advance-to-beat! rt 5.5)
+          (is (not-any? #(= "launch-wash" (:event-id %)) (:recent (show/schedule rt))) "64 other outcomes pushed it out")
+          (is (= [[:stale-basis "launch-wash" :unknown :history-overflow]] (changes+ record (model rt)))))
+        (finally (show/stop! rt)))))
+  (testing "an event cancelled before its due beat stays stale after its outcome is evicted, before and after that beat"
+    (let [[rt] (planned-runtime)]
+      (try
+        (let [record (record-now rt "w-0031")]
+          (is (= :accepted (:status (submit-and-tick! rt (show/cancel-events! rt {:event-ids ["launch-wash"]})))))
+          (is (= [[:stale-basis "launch-wash" :removed nil]] (changes+ record (model rt))))
+          (evict-recent! rt)
+          (advance-to-beat! rt 2.0)
+          (is (= [[:stale-basis "launch-wash" :unknown :history-overflow]] (changes+ record (model rt))))
+          (advance-to-beat! rt 4.5)
+          (is (= [[:stale-basis "launch-wash" :unknown :history-overflow]] (changes+ record (model rt))))
+          (testing "and after a forward rebase (which also misses the absolute swell)"
+            (is (= [[:stale-basis "launch-wash" :unknown :history-overflow] [:stale-basis "swell" :removed nil]]
+                   (changes+ record (clock/rebase (model rt) {:beat 40.0}))))))
+        (finally (show/stop! rt)))))
+  (testing "a running ramp cancelled mid-ramp stays stale after its outcomes are evicted, before its end"
+    (let [[rt] (planned-runtime)]
+      (try
+        (advance-to-beat! rt 6.0)
+        (let [record (record-now rt "w-0032")]
+          (advance-to-beat! rt 8.3)
+          (is (= :accepted (:status (submit-and-tick! rt (show/cancel-events! rt {:event-ids ["swell"]})))))
+          (is (= [[:stale-basis "swell" :removed nil]] (changes+ record (model rt))))
+          (evict-recent! rt)
+          (advance-to-beat! rt 9.0)
+          (is (not-any? #(= "swell" (:event-id %)) (:recent (show/schedule rt))))
+          (is (= [[:stale-basis "swell" :unknown :history-overflow]] (changes+ record (model rt)))))
+        (finally (show/stop! rt)))))
+  (testing "a window that still reaches back before the request does not overflow"
+    (let [[rt] (planned-runtime)]
+      (try
+        (let [record (record-now rt "w-0033")]
+          (is (= :accepted (:status (submit-and-tick! rt (show/cancel-events! rt {:event-ids ["launch-wash"]})))))
+          (is (= [[:stale-basis "launch-wash" :removed nil]] (changes+ record (model rt)))))
+        (finally (show/stop! rt))))))
+
+(deftest a-takeover-within-the-source-s-own-plan-is-the-plan-proceeding
+  (doseq [[how takeover!]
+          [["its own later ramp on the same parameter supersedes the swell"
+            (fn [_ dispatch!]
+              (dispatch! "schedule_events" {:events [{:id "swell2" :op "param/ramp" :target "param" :param "level" :to 0.1
+                                                      :over {:beats 2} :at {:beat 9}
+                                                      :select {:categories ["intensity"] :pick "all"}}]}
+                         {:command-id "wire/9" :run-id "wire-run"}))]
+           ["its own scheduled write lands on the ramped parameter"
+            (fn [_ dispatch!]
+              (dispatch! "schedule_events" {:events [{:id "set-level" :op "param/set" :target "param" :param "level" :value 0.2
+                                                      :at {:beat 9} :select {:categories ["intensity"] :pick "all"}}]}
+                         {:command-id "wire/9" :run-id "wire-run"}))]
+           ["its own scheduled stop ends the ramped instance"
+            (fn [_ dispatch!]
+              (dispatch! "schedule_events" {:events [{:id "stop-wash" :op "instance/kill" :at {:beat 9}
+                                                      :select {:categories ["intensity"] :pick "all"}}]}
+                         {:command-id "wire/9" :run-id "wire-run"}))]]]
+    (testing how
+      (let [[rt dispatch!] (planned-runtime)]
+        (try
+          (is (= :accepted (:status (takeover! rt dispatch!))))
+          (advance-to-beat! rt 6.0)
+          (let [record (record-now rt "w-0050")]
+            (advance-to-beat! rt 8.5)
+            (is (= ["swell"] (mapv :event-id (:ramps (show/schedule rt)))))
+            (advance-to-beat! rt 9.5)
+            (let [outcome (last (filter #(= "swell" (:event-id %)) (:recent (show/schedule rt))))]
+              (is (= :cancelled (:status outcome)))
+              (is (some? (:by outcome)) "the owner names what took the ramp over"))
+            (is (= [] (wire/check-basis record (model rt)))))
+          (finally (show/stop! rt)))))))
 
 (deftest an-own-event-posted-and-fired-after-the-request-is-added
   (let [[rt dispatch!] (planned-runtime)]
