@@ -33,6 +33,7 @@
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.controllers.page-overview :as page-overview]
             [tolglow.controllers.push-knobs :as push-knobs]
+            [tolglow.param-nudge :as param-nudge]
             [tolglow.controllers.push-variations :as push-variations]
             [tolglow.surface.link :as surface]
             [tolglow.surface.push-2 :as push-2-surface]
@@ -173,9 +174,12 @@
 
 (defn- new-device-retirement-state
   "Retired device sessions (#226): :closing holds the session IDs whose close
-  has not returned, :abandoned those still open when stop! stopped waiting."
+  has not returned, :abandoned those still open when stop! stopped waiting.
+  :refused counts connects refused with :device/closing (#907), and
+  :last-refusal is the latest one, from whichever surface asked, until that
+  ID next connects."
   []
-  {:pending 0 :retired 0 :failed 0 :reopen-failed 0 :abandoned 0 :late 0 :closing #{}})
+  {:pending 0 :retired 0 :failed 0 :reopen-failed 0 :abandoned 0 :late 0 :refused 0 :closing #{}})
 
 (defn- device-session-id [device] (get-in device [:options :session-id]))
 
@@ -466,15 +470,56 @@
                 demanded?))
           false (some-> (:response-sample-readers runtime) deref)))
 
+(def ^:private ^:dynamic *pure-bindings*
+  "Collects the pure bindings one program compile creates, or nil."
+  nil)
+
+(defn- bind-pure
+  "reuse/evaluator, recording the binding in the compile that created it."
+  [declaration calculate]
+  (let [bound (reuse/evaluator declaration calculate)]
+    (when-let [^java.util.List collected *pure-bindings*]
+      (.add collected bound))
+    bound))
+
+(defn- recording-bindings
+  "Wrap a definition -> step compiler so each step carries, as ::pure-bindings
+  metadata, the pure bindings its compile created (#875)."
+  [compiler]
+  (fn [definition]
+    (let [collected (java.util.ArrayList.)
+          step (binding [*pure-bindings* collected] (compiler definition))]
+      (if (and (seq collected) (instance? clojure.lang.IObj step))
+        (vary-meta step assoc ::pure-bindings (vec collected))
+        step))))
+
+(defn- release-pure-bindings!
+  "A pure binding keeps its last output while its program stays cached, even
+  after every instance running it has released. Clear the bindings of
+  programs the previous frame ran and this frame did not, so a released or
+  replaced cue retains nothing (#875). Runs on the frame owner, outside any
+  CAS retry."
+  [runtime used]
+  (when-let [frame-bindings (:pure-bindings runtime)]
+    (doseq [bound @frame-bindings :when (not (contains? used bound))]
+      (reuse/clear! bound))
+    (reset! frame-bindings used)))
+
+(defn retained-pure-bindings
+  "Pure bindings of the programs the last frame ran that still retain a value.
+  For tests and diagnostics."
+  [runtime]
+  (filterv reuse/retains? (some-> (:pure-bindings runtime) deref)))
+
 (defn- compiler-context
   "The rig's compiler and program cache. `submit` runs compiles off the frame
   owner (see tolglow.show.programs). GPU expression groups prepare against
   the show's compute session, so a show using them compiles on the owner."
   [fixtures batch? compute-owner submit]
   (let [gpu? (compute/expressions-enabled? compute-owner)
-        options (cond-> {:enabled? batch? :bind-pure reuse/evaluator}
+        options (cond-> {:enabled? batch? :bind-pure bind-pure}
                   gpu? (assoc :prepare-group (compute/group-preparer compute-owner)))]
-    (assoc (programs/context (batch/compiler-for-rig fixtures options) (when-not gpu? submit))
+    (assoc (programs/context (recording-bindings (batch/compiler-for-rig fixtures options)) (when-not gpu? submit))
            :fixtures fixtures)))
 
 (defn- cached-compile [compiler-context]
@@ -693,6 +738,8 @@
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
+      ;; Owner only: pure bindings of the programs the last frame ran (#875).
+      :pure-bindings (atom #{})
       :independent-output? (boolean (:independent-output? options))
       :preview-only (preview-only-options (:preview-only options))
       :show-folder (show-folder-options (:show-folder options))
@@ -727,11 +774,11 @@
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
       :connections owned :devices (atom {}) :device-reconnects (atom {}) :surface-refusals (atom {}) :development development
-      ;; Sessions a restore or epoch change retires close here, off the render thread (#226).
-      :device-retirement-worker (delay (java.util.concurrent.Executors/newSingleThreadExecutor
-                                        (reify java.util.concurrent.ThreadFactory
-                                          (newThread [_ task]
-                                            (doto (Thread. ^Runnable task "tolglow-device-retirement") (.setDaemon true))))))
+      ;; Sessions a restore or epoch change retires close on one serial lane
+      ;; per session ID, off the render thread (#226, #905). A lane's thread
+      ;; exits once its queue is empty; the monitor wakes stop!'s bounded wait.
+      :device-retirement-lanes (atom {:lanes {} :stopped? false})
+      :device-retirement-idle (Object.)
       :device-retirement-state (atom (new-device-retirement-state))
       :rdm (rdm/create (merge (:rdm-options options)
                              {:state rdm-state :model! #(get @(:state @runtime-ref) :model)
@@ -916,7 +963,10 @@
          time-ms (or (:time-ms previous) time-ms)
          payload (cond-> (prefabs/prepare-command model payload)
                    (::group-channels/text-addresses? (meta payload))
-                   (group-channels/resolve-text-address model previous))
+                   (group-channels/resolve-text-address model previous)
+                   ;; A relative edit resolves against the committed value and commits as param/set (#813).
+                   (= :param/nudge (:op payload))
+                   (as-> p (param-nudge/as-set model p previous)))
          ;; Declarative code may use string identities (generated pages do).
          ;; JSON keyword normalization must still address those existing objects.
          payload (reduce (fn [p [field entries]]
@@ -931,9 +981,13 @@
                          payload {:time-ms time-ms})
          operation (:op envelope)
          variation? (variations/operations operation)
+         unchanged-nudge? (and (= :param/nudge operation) (::param-nudge/unchanged envelope))
          admit (fn [model]
                  (cond
                    variation? (variations/apply-command model envelope)
+                   ;; A nudge as-set could not resolve: rejected with its reason.
+                   (= :param/nudge operation)
+                   (control/apply-domain-command model envelope param-nudge/refuse!)
                    (group-channels/operation? operation)
                    (control/apply-domain-command model envelope group-channels/apply-operation)
                    (surface/operations operation)
@@ -961,13 +1015,18 @@
                 (subscribers/hold model [{:target :param :instance-id (:instance-id envelope) :param (:param envelope)}]
                                   time-ms)
                 model)
-         result (let [result (admit held)]
+         result (if unchanged-nudge?
+                  ;; A nudge at a bound changes nothing and commits nothing.
+                  {:model model :events [] :ack (param-nudge/unchanged-receipt model envelope)}
+                  (let [result (admit held)]
                   ;; A refused gesture leaves the ramp and its destination untouched.
                   (if (or (identical? held model) (= :accepted (get-in result [:ack :status])))
                     result
-                    (admit model)))
+                    (admit model))))
          accepted? (= :accepted (get-in result [:ack :status]))]
      (cond
+       unchanged-nudge? result
+
        (and accepted? (= (:revision model) (get-in result [:model :revision])))
        (assoc result :replayed? true)
 
@@ -1097,6 +1156,7 @@
      :variable-plan (volatile! nil) :scene-plans (volatile! {})
      :optics-plan (atom (reflections/plan (:rig model)))
      :compiler-context context :compile (cached-compile context) :compile-worker nil
+     :pure-bindings (atom #{})
      :state-migrations (atom {})
      :compute nil :executor nil :spatial-sampling nil}))
 
@@ -1697,8 +1757,15 @@
                   (update :revision inc))
        :ack (assoc (select-keys result [:placements :collisions :overflow]) :status :accepted :page-id id)})
     (:modulation-bind :modulation-unbind)
-    (let [edit (if (= type :modulation-bind) parameter-sources/bind parameter-sources/unbind)
-          updated (update (edit model payload) :revision inc)]
+    (let [;; Validate against the definitions the last frame sampled: its
+          ;; deferred compiles keep their captured definition (#774).
+          hold (when runtime (:program-hold @(:state runtime)))
+          updated (update (if (= type :modulation-bind)
+                            ;; A move to another activation carries its phase at this command's clock.
+                            (parameter-sources/bind model payload {:time-ms time-ms :transport (:transport model)}
+                                                    (when hold (programs/frame-view model hold)))
+                            (parameter-sources/unbind model payload))
+                          :revision inc)]
       {:model updated
        :ack {:status :accepted :instance-id (:instance-id payload) :param (:param payload)
              :revision (:revision updated)}})
@@ -2847,18 +2914,63 @@
       (swap! state update :closing into (map device-session-id detached)))
     detached))
 
+(defn- run-retirement-lane!
+  "Run one session ID's queued retirement tasks in order until its queue is
+  empty, then drop the lane and wake stop!. Each task records its own errors."
+  [runtime id]
+  (let [lanes (:device-retirement-lanes runtime)]
+    (loop []
+      (when-let [task (peek (get-in @lanes [:lanes id]))]
+        (try ((:run! task)) (catch Throwable _))
+        (let [after (swap! lanes (fn [s]
+                                   (let [queue (pop (get-in s [:lanes id]))]
+                                     (if (seq queue) (assoc-in s [:lanes id] queue) (update s :lanes dissoc id)))))]
+          (if (contains? (:lanes after) id)
+            (recur)
+            (let [^Object idle (:device-retirement-idle runtime)]
+              (locking idle (.notifyAll idle)))))))))
+
+(defn- start-lane-thread!
+  "Start the daemon thread that runs session ID id's retirement lane."
+  [runtime id]
+  (.start (doto (Thread. ^Runnable #(run-retirement-lane! runtime id) (str "tolglow-device-retirement " id))
+            (.setDaemon true))))
+
+(defn- enqueue-retirement!
+  "Append tasks, {:run! f :unstarted! g} maps, to session ID id's lane. The
+  first task of an idle lane starts that lane's daemon thread, so a lane
+  exists only while it has work and holds at most one thread. If no thread
+  can start, the lane is dropped and each of its tasks records that it never
+  ran; a close never runs on the caller, which may be the render thread.
+  Returns whether stop! had already run."
+  [runtime id tasks]
+  (let [lanes (:device-retirement-lanes runtime)
+        [before] (swap-vals! lanes update-in [:lanes id] (fnil into clojure.lang.PersistentQueue/EMPTY) tasks)]
+    (when-not (contains? (:lanes before) id)
+      (try (start-lane-thread! runtime id)
+           (catch Throwable error
+             (let [[dropped] (swap-vals! lanes update :lanes dissoc id)]
+               (doseq [task (get-in dropped [:lanes id])]
+                 (try ((:unstarted! task) error) (catch Throwable _))))
+             (let [^Object idle (:device-retirement-idle runtime)]
+               (locking idle (.notifyAll idle))))))
+    (:stopped? before)))
+
 (defn- retire-devices!
-  "Close retired device sessions in order on the retirement worker, then run
-  then! there. A display or MIDI write that blocks holds only that worker,
-  never the render thread that committed the retirement (#226). then! follows
-  every earlier retirement, so a restored device reopens after its old port
-  and display have closed. Until its close returns, a session ID stays in
-  :closing and connect-device! refuses it. The status :device-retirement
-  counts sessions :pending, :retired, :failed (close threw, :last-error has
-  :stage :close) and :reopen-failed (:stage :reopen). After stop! the closes
-  run on a :late daemon thread instead."
-  [runtime devices then!]
-  (when (or (seq devices) then!)
+  "Close retired device sessions off the render thread that committed the
+  retirement (#226), on one serial lane per session ID (#905). A display or
+  MIDI write that never returns holds only its own session's lane: other
+  sessions close and other restored devices reopen without waiting for it.
+  reopen, {:session-id id :run! f}, queues f on id's lane after that ID's
+  close, so a restored device reopens once the session it replaces has
+  closed. Until its close returns, a session ID stays in :closing and
+  connect-device! refuses it. The status :device-retirement counts sessions
+  :pending, :retired, :failed (close threw, :last-error has :stage :close,
+  or no lane thread could start, :stage :lane) and :reopen-failed (:stage
+  :reopen). A retirement queued after stop! is counted as :late; its lane
+  is still a daemon thread of its own."
+  [runtime devices {reopen-id :session-id reopen! :run! :as reopen}]
+  (when (or (seq devices) reopen)
     (let [state (or (:device-retirement-state runtime) (atom (new-device-retirement-state)))
           ids (mapv device-session-id devices)
           failed! (fn [state counter stage error]
@@ -2866,25 +2978,30 @@
                         (assoc :last-error {:stage stage
                                             :message (or (.getMessage ^Throwable error) (.getName (class error)))
                                             :class (.getName (class error))})))
-          task (fn []
-                 (doseq [[device id] (map vector devices ids)]
-                   (let [error (try (devices/close! device) nil
-                                    (catch Throwable error error))]
-                     (swap! state (fn [s] (cond-> (-> s (update :pending dec) (update :closing disj id))
-                                            error (failed! :failed :close error)
-                                            (nil? error) (update :retired inc))))))
-                 (when then!
-                   (try (then!)
-                        (catch Throwable error (swap! state failed! :reopen-failed :reopen error)))))]
+          close-task (fn [device id]
+                       {:run! (fn []
+                                (let [error (try (devices/close! device) nil
+                                                 (catch Throwable error error))]
+                                  (swap! state (fn [s] (cond-> (-> s (update :pending dec) (update :closing disj id))
+                                                         error (failed! :failed :close error)
+                                                         (nil? error) (update :retired inc))))))
+                        ;; The session was never closed: it keeps its ID in :closing.
+                        :unstarted! (fn [error]
+                                      (swap! state #(-> % (update :pending dec) (failed! :failed :lane error))))})
+          reopen-task {:run! (fn []
+                               (try (reopen!)
+                                    (catch Throwable error (swap! state failed! :reopen-failed :reopen error))))
+                       :unstarted! (fn [error] (swap! state failed! :reopen-failed :lane error))}
+          ;; Grouped by ID in their original order; the reopen joins its own ID's lane.
+          lanes (cond-> (reduce (fn [lanes [device id]] (update lanes id (fnil conj []) (close-task device id)))
+                                {} (map vector devices ids))
+                  reopen (update reopen-id (fnil conj []) reopen-task))]
       (swap! state #(-> % (update :pending + (count devices)) (update :closing into ids)))
-      (if-let [worker (:device-retirement-worker runtime)]
-        (try (.execute ^java.util.concurrent.ExecutorService @worker ^Runnable task)
-             ;; stop! shut the worker down: close on a thread of its own, never the caller's.
-             (catch java.util.concurrent.RejectedExecutionException _
-               (swap! state update :late (fnil inc 0))
-               (.start (doto (Thread. ^Runnable task "tolglow-device-retirement-late") (.setDaemon true)))))
-        ;; A runtime created before a REPL reload has no retirement worker.
-        (task)))))
+      (if (:device-retirement-lanes runtime)
+        (when (some true? (mapv (fn [[id tasks]] (enqueue-retirement! runtime id tasks)) lanes))
+          (swap! state update :late (fnil inc 0)))
+        ;; A runtime created before a REPL reload has no retirement lanes.
+        (doseq [task (mapcat val lanes)] ((:run! task)))))))
 
 (defn- finish-resource-work! [runtime retired candidates restored-generation restarted-generation]
   (when (and restarted-generation @(:running runtime))
@@ -3214,8 +3331,12 @@
                    (let [dry (modulation-middleware context)]
                      (waveforms/capture-response dry (response dry))))
                  (comp response modulation-middleware))
+        used-bindings (java.util.concurrent.ConcurrentHashMap/newKeySet)
         compile-step (fn [definition]
-                       (let [step (spatial-cues/with-aims definition ((:compile runtime) definition))]
+                       (let [compiled ((:compile runtime) definition)
+                             _ (when-let [bindings (::pure-bindings (meta compiled))]
+                                 (.addAll used-bindings bindings))
+                             step (spatial-cues/with-aims definition compiled)]
                          ;; Certified literals have no parameter schemas, and
                          ;; these transforms touch only declared parameters.
                          ;; :migrate reloads call this pure transform once, at takeover.
@@ -3239,6 +3360,7 @@
                                        ;; An audition evaluates serially, off the live worker pool.
                                        (if audition? mapv (executor/mapper (:executor runtime))))
                        :model subscribers/without-frame-overlays model engine-ramps)
+        _ (release-pure-bindings! runtime (set used-bindings))
         manual-aim (surface-aim/contribution model patch)
         pause-layer (pause-layer! runtime model)
         meter-opts (get-in model [:settings :lighting-capacity])
@@ -3358,6 +3480,8 @@
                                :live-routing (when-not audition? (live-sync/parameter-routing (connections/sync (:connections runtime)))))
      :resolved-param-overrides input-overrides
      :reload-waits (:waits programs)
+     ;; The definitions this frame sampled; binds validate against the same view.
+     :program-hold (select-keys programs [:deferred :downgraded])
      :modulation-view (select-keys modulation-result [:overrides :diagnostics])
      :status (let [failures (programs/repeated-failures @(:compiler-context runtime))]
                (cond-> {:frame-ms (/ (- (System/nanoTime) started) 1.0e6) :last-intents (:intents result)}
@@ -3565,7 +3689,7 @@
   and selection controls, knobs, audio LFOs and control-surface links. Any
   command not listed here waits, so a new command is safe until classified."
   #{:blackout/set :master/set :transport/set
-    :param/set :param/ramp :variable/set
+    :param/set :param/nudge :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel
     :history/undo :history/redo :history/select
     :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
@@ -3935,11 +4059,11 @@
          (effect-faults/offer! (:effect-logs runtime) @committed-fault-events)
          (finish-resource-work! runtime @retired @candidates
                                 @restored-generation @restarted-generation)
-         ;; Queued behind those closes on the same worker.
+         ;; Queued on the restored device's own lane, behind only its old session's close.
          (retire-devices! runtime []
-                          (when-let [{:keys [receipt] :as device} @restoring-device]
+                          (when-let [{:keys [receipt session-id] :as device} @restoring-device]
                             (when (and (realized? receipt) (= :accepted (:status @receipt)))
-                              #(reopen-restoring-device! runtime device))))
+                              {:session-id session-id :run! #(reopen-restoring-device! runtime device)})))
          (rdm/reconcile! (:rdm runtime))
          (let [model (:model @(:state runtime))]
            (when @(:running runtime)
@@ -4216,17 +4340,24 @@
                               ;; Queued retirements still run, for up to one second. A close that
                               ;; is still blocked after that keeps its device claimed until its
                               ;; write returns; it is reported as :abandoned. A late tick's
-                              ;; retirement is rejected and closes on that thread instead.
-                              (fn [] (when-let [worker (:device-retirement-worker runtime)]
-                                 (let [^java.util.concurrent.ExecutorService executor @worker]
-                                   (.shutdown executor)
-                                   (when-not (.awaitTermination executor device-retirement-stop-ms
-                                                                java.util.concurrent.TimeUnit/MILLISECONDS)
-                                     (let [{:keys [pending closing]}
-                                           (swap! (:device-retirement-state runtime) #(assoc % :abandoned (:pending %)))]
-                                       (swap! (:state runtime) assoc-in [:status :cleanup-error]
-                                              {:message "Retired device sessions were still closing when the show stopped"
-                                               :details {:pending pending :closing closing}}))))))
+                              ;; retirement still closes on a lane thread and counts as :late.
+                              (fn [] (when-let [lanes (:device-retirement-lanes runtime)]
+                                 (swap! lanes assoc :stopped? true)
+                                 (let [^Object idle (:device-retirement-idle runtime)
+                                       deadline (+ (System/nanoTime) (* 1000000 device-retirement-stop-ms))]
+                                   ;; Lanes notify under this monitor, so no wakeup is lost.
+                                   (locking idle
+                                     (loop []
+                                       (let [remaining (quot (- deadline (System/nanoTime)) 1000000)]
+                                         (when (and (seq (:lanes @lanes)) (pos? remaining))
+                                           (.wait idle remaining)
+                                           (recur))))))
+                                 (when (seq (:lanes @lanes))
+                                   (let [{:keys [pending closing]}
+                                         (swap! (:device-retirement-state runtime) #(assoc % :abandoned (:pending %)))]
+                                     (swap! (:state runtime) assoc-in [:status :cleanup-error]
+                                            {:message "Retired device sessions were still closing when the show stopped"
+                                             :details {:pending pending :closing closing}})))))
 
                               #(.close ^java.io.Closeable (:executor runtime))
                               #(some-> ^java.io.Closeable (:spatial-sampling runtime) .close)
@@ -4277,7 +4408,9 @@
                          [:source :command-id :epoch :show-id :expected-epoch])
         ;; An agent owns what its conversation posted, across runs (turns), so it
         ;; can cancel or stop a change it scheduled in an earlier turn (#767).
-        envelope (merge (select-keys metadata [:epoch :show-id :expected-epoch])
+        ;; :expected-revision carries a proposer reply's basis revision (#863):
+        ;; the owner refuses the command as :stale-revision once the show moved on.
+        envelope (merge (select-keys metadata [:epoch :show-id :expected-epoch :expected-revision])
                         {:command-id (:command-id metadata)
                          :source (if-let [conversation (:conversation-id metadata)]
                                    {:adapter :agent :session-id conversation :run-id (:run-id metadata)}
@@ -4495,6 +4628,16 @@
   Solo/Mute and the other layout state are committed per logical surface,
   see surface-layout!. :color-match (:hue, :rgb or :off) picks how strip
   colours map to the eight scribble colours.
+  Vector encoders (#813): with :vector-encoders, touching the encoder of a
+  ring, XY or XY+Z vector parameter spreads its components over
+  neighbouring encoders, one each, even over a full bank, until no taken
+  encoder has been touched for :linger-ms (1000). Each detent sends
+  {:op :param/nudge :component i :detents n}, which the owner resolves
+  against the committed vector and commits as param/set. On Push 2 pass
+  true (or {:linger-ms :buttons :leds}); the upper-row buttons under the
+  taken encoders light in component colours from the device's palette. On Push 3 pass {:encoders
+  [captured encoder IDs, left to right] :buttons [captured IDs]} and bind
+  the vector to an encoder with :encoder-bindings {id {:param k}}.
   Linked knobs: on Push 3 bind a captured encoder with :encoder-bindings
   {id {:target :knob :knob-id k}}; on Push 2 set :knob-page {:button cc
   :knob-ids [k ...]} to toggle the track encoders onto up to eight knobs;
@@ -4509,7 +4652,12 @@
         (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id})))
         ;; A retired session with this ID may still own its port or display (#226).
         (when (contains? (some-> (:device-retirement-state runtime) deref :closing) id)
-          (throw (ex-info "Previous device session is still closing" {:session-id id :code :device/closing})))
+          (let [message "Previous device session is still closing"
+                data {:session-id id :code :device/closing}]
+            ;; Studio shows the latest refusal from any surface the way the REPL reads it (#907).
+            (swap! (:device-retirement-state runtime)
+                   #(-> % (update :refused (fnil inc 0)) (assoc :last-refusal (assoc data :message message))))
+            (throw (ex-info message data))))
         (if reconnect-lease
           (when-not (identical? reconnect-lease (get @(:device-reconnects runtime) id))
             (throw (ex-info "Device reconnect was retired" {:session-id id})))
@@ -4531,7 +4679,8 @@
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
             push-3-surface? (and (= :push-3 kind)
-                                 (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))))
+                                 (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
+                                     (some? (:vector-encoders options))))
             surface-grid? (or push-2-grid? push-3-grid?)
             push-source (when (#{:push-2 :push-3} kind)
                           {:adapter kind :session-id id})
@@ -4615,6 +4764,9 @@
                              (identical? reconnect-lease (get @(:device-reconnects runtime) id))))
                 (swap! (:devices runtime) assoc id device)
                 (swap! (:device-reconnects runtime) dissoc id)
+                ;; A refusal of this ID is answered once it connects again.
+                (some-> (:device-retirement-state runtime)
+                        (swap! (fn [s] (cond-> s (= id (get-in s [:last-refusal :session-id])) (dissoc :last-refusal)))))
                 true))
           (do (when x-touch?
                 (surface-command! runtime epoch id
