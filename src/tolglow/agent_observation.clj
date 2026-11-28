@@ -28,6 +28,7 @@
   research links to it).
   Guide: docs/agent-observation.md."
   (:require [afterglow.render.frame :as render]
+            [clojure.string :as str]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.registry :as registry])
   (:import [java.math BigDecimal RoundingMode]
@@ -114,20 +115,22 @@
 
 (defn- type-rank [x] (cond (keyword? x) 0 (string? x) 1 (integer? x) 2 :else 3))
 
+(defn tagged-id
+  "The wire ID of `x` when `wire-id` alone would collide: `~` and the digest
+  of its type and name. Stable whatever other IDs exist."
+  [x]
+  (short-digest (str (type-tag x) ":" (sort-name x))))
+
 (defn wire-names
   "Wire IDs for one kind of ID (all cues, all instances, the keys of one
   parameter map) where `wire-id` alone would collide: a keyword and a string
-  with the same name, say, or two long IDs whose digests agree. Within each
-  colliding set the keyword, then the string, then the integer keeps the
-  plain wire ID (ties by name); each other member is sent as `~` and the
-  digest of its type and name. Returns only those overrides, {real-id wire},
-  usually empty. The result depends only on the set of IDs."
+  with the same name, say, or two long IDs whose digests agree. Every member
+  of a colliding set is sent as its `tagged-id`, so no plain name ever means
+  one of several IDs. Returns only those overrides, {real-id wire}, usually
+  empty. The result depends only on the set of IDs."
   [ids]
   (into {}
-        (mapcat (fn [[_ group]]
-                  (when (next group)
-                    (for [x (rest (sort-by (juxt type-rank sort-name) group))]
-                      [x (short-digest (str (type-tag x) ":" (sort-name x)))]))))
+        (mapcat (fn [[_ group]] (when (next group) (for [x group] [x (tagged-id x)]))))
         (group-by wire-id (distinct (remove nil? ids)))))
 
 (defn- wid
@@ -667,9 +670,12 @@
       :else adapter)))
 
 (defn- viewer
-  "Who reads a section: the consumer session and the store's alias salt."
-  [session-or-viewer]
-  (if (map? session-or-viewer) session-or-viewer {:session session-or-viewer}))
+  "Who reads a section: {:session (the consumer, or nil) :salt (the store's
+  owner alias salt, required)}."
+  [reader]
+  (when-not (and (map? reader) (string? (:salt reader)))
+    (throw (ex-info "A section reader names its session and the store's alias salt" {:reader-keys (when (map? reader) (keys reader))})))
+  reader)
 
 (defn instance-names
   "Disambiguated wire IDs of the running instances (`wire-names`)."
@@ -696,8 +702,8 @@
     (not (and (musical? (:definition instance)) (or (nil? cue) (musical? cue))))))
 
 (defn run-section
-  "Running instances by ID. `reader` is the consumer session, or a map of
-  :session and the store's alias :salt."
+  "Running instances by ID. `reader` is {:session :salt}: the consumer
+  session and the store's owner alias salt (`create-store` makes it)."
   [model reader]
   (let [reader (viewer reader)
         names (merge (registry-names (:registry model)) (instance-names model))]
@@ -736,8 +742,8 @@
 
 (defn sched-section
   "Upcoming events and ramps by ID with their owners, and recent outcomes.
-  Event labels are free text and are not projected. Unpaged. `reader` as for
-  `run-section`."
+  Event labels are free text and are not projected. Unpaged. `reader` is
+  {:session :salt}, as for `run-section`."
   [model reader]
   (let [reader (viewer reader)
         {:keys [upcoming recent] :as view} (subscribers/schedule-view model)
@@ -921,7 +927,7 @@
   keeps its first items (the schedule is in due order)."
   [section]
   (case section
-    "rig" [["fixtures"]]
+    "rig" [["fixtures"] ["groups"]]
     "catalog" [["cues"] ["effects"]]
     "run" [[]]
     "sched" [["upcoming"] ["ramps"]]
@@ -1038,12 +1044,15 @@
   :frame-rate :state}, where :state is the committed state reference. `cache`
   (an atom) memoises slow sections by input identity; pass (atom {}) for a
   one-off projection. Options: :session (the consumer, for `self` owners),
-  :salt (the store's owner alias salt) and :scale (section budgets are
+  :salt (the store's owner alias salt; a random one kept in `cache` when
+  absent) and :scale (section budgets are
   multiplied by it; default 1)."
   ([cache input profile] (document cache input profile {}))
   ([cache input profile {:keys [session salt scale] :or {scale 1.0}}]
    (when-not (profiles profile) (throw (ex-info "Unknown observation profile" {:profile profile})))
    (let [{:keys [state frame-rate]} input
+         ;; Without the store's salt, aliases are salted once per cache.
+         salt (or salt (::salt (swap! cache update ::salt #(or % (str (UUID/randomUUID))))))
          model (:model state)
          output (:output state)
          slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
@@ -1243,8 +1252,11 @@
   holds the base for the same profile, show and epoch, otherwise a snapshot.
   Every envelope is held under its profile's token cap: a delta over the cap
   is replaced by a snapshot (wake `overflow`), and a snapshot over the cap is
-  paged harder, down to every pageable table cut to nothing; past that the
-  observation is refused rather than sent over its cap. Options: :session
+  paged harder, down to every pageable table cut to nothing. A snapshot still
+  over its cap then sends the slow blocks by digest alone, as for `have`
+  (wake gains `overflow`), so a fresh consumer can always observe and reads
+  their tables with `inspect`; only if even that is over the cap is the
+  observation refused. Options: :session
   (a short identifier; without one the reader gets snapshots, nothing is
   kept for it and a :base is refused), :profile (:tick, :compact or :full;
   default :compact), :base (token), :have (block digests the consumer
@@ -1274,11 +1286,20 @@
                 (swap! (:sessions store) remember session profile doc (when prior base)
                        (:per-session store) (:max-sessions store)))
               envelope)
-          ;; Below a fifth of the budgets, every pageable table is cut to
-          ;; nothing; the fixed sections alone are far under every cap.
+          ;; Below a fifth of the budgets, every pageable table is cut to nothing.
           (pos? scale) (recur (if (< scale 0.2) 0.0 (* scale 0.7)))
-          :else (throw (ex-info "Observation exceeds its profile cap with every table paged"
-                                {:profile profile :cap cap :tokens (estimate-tokens (encode envelope))})))))))
+          :else
+          ;; Unpageable parts of the slow blocks (rig types, catalogue
+          ;; parameter maps) can still exceed the cap on a large show: send
+          ;; the blocks by digest.
+          (let [lean (snapshot-envelope doc (vec (distinct (conj (get envelope "wake" []) "overflow"))) (vals (:blocks doc)))]
+            (when-not (fits? lean)
+              (throw (ex-info "Observation exceeds its profile cap with every table paged and every block by digest"
+                              {:profile profile :cap cap :tokens (estimate-tokens (encode lean))})))
+            (when session
+              (swap! (:sessions store) remember session profile doc (when prior base)
+                     (:per-session store) (:max-sessions store)))
+            lean))))))
 
 (defn inspect
   "Rows `offset`..`offset+limit` of one table or schedule array, read from the
@@ -1368,52 +1389,117 @@
   [value]
   (boolean (and (or (string? value) (keyword? value)) (re-matches digest-id-pattern (wire-name value)))))
 
-(def ^:private must-exist
-  "Kinds whose plain IDs must name something in the committed show when the
-  command arrives: an event's `select.ids`, which the owner otherwise checks
-  only when the event is due. Plain cue, effect, instance, event, parameter,
-  fixture and group IDs keep the command's own validation and its messages."
-  #{:selector})
+;; A plain selector ID on an instance action names a running instance, cue or
+;; effect the owner otherwise matches only when the event is due.
+(def ^:private instance-ops #{"instance/end" "instance/kill" "instance/opacity" "param/set" "param/ramp"})
+
+(defn- op-name [op] (when (or (string? op) (keyword? op)) (str/lower-case (wire-name op))))
 
 (defn resolve-id
   "The real ID that the wire ID `value` names among the IDs of `kind` (:cue,
   :effect, :instance, :selector, :fixture, :group, :event or :param) in the
   committed `model`, inverting exactly the naming the projection used.
   `context` names the :instance-id, :cue-id or :effect-id a :param belongs
-  to.
+  to, and the :op of the event a :selector belongs to.
 
-  A digest names the one ID whose wire form it is. A plain ID names the ID
-  whose wire form it is, else the ID whose own name it is (the show's ID as
-  `inspect_show` gives it), keyword first: so the text `\"wash\"` names the
-  cue `:wash`. Returns {:id real}; {:reason :unknown-id} for a digest that
-  names nothing (it ended, was removed or renamed, or was never shown) and
-  for a plain selector ID that names nothing;
-  {:reason :ambiguous-id} for a digest two IDs share. Any other plain value
-  is returned unchanged for the command's own validation."
+  A digest names the one ID whose wire form, or whose `tagged-id`, it is (so
+  a tagged ID stays valid after its collision is gone). A plain ID names the
+  ID whose wire form it is, else the ID whose own name it is (the show's ID
+  as `inspect_show` gives it), so the text `\"wash\"` names the cue
+  `:wash`. Returns {:id real}; {:reason :unknown-id} for a digest that names
+  nothing (it ended, was removed or renamed, or was never shown) and for a
+  plain selector ID on an instance action that names nothing; {:reason
+  :ambiguous-id} when two different IDs answer: a keyword and a string with
+  that name, a shared digest, or a selector naming both an instance and a
+  cue. Any other plain value that names nothing is returned unchanged for
+  the command's own validation."
   ([model kind value] (resolve-id model kind value {}))
   ([model kind value context]
    (let [text (when (or (string? value) (keyword? value) (integer? value)) (wire-name value))
          forms (when text (wire-forms model kind context))
-         by-wire (distinct (keep (fn [[real wire]] (when (= wire text) real)) forms))
-         by-name (keep (fn [[real]] (when (= text (sort-name real)) real)) forms)]
+         by-wire (distinct (keep (fn [[real wire]] (when (or (= wire text) (and (observed-id? text) (= text (tagged-id real)))) real))
+                                 forms))
+         by-name (distinct (keep (fn [[real]] (when (= text (sort-name real)) real)) forms))]
      (cond
        (nil? text) {:id value}
        (= 1 (count by-wire)) {:id (first by-wire)}
-       (and (seq by-wire) (observed-id? value)) {:reason :ambiguous-id}
-       (seq by-wire) {:id (first by-wire)}
+       (seq by-wire) {:reason :ambiguous-id}
        ;; The show's own name for an ID (also a real ID that looks like a digest).
-       (seq by-name) {:id (first by-name)}
-       (or (observed-id? value) (must-exist kind)) {:reason :unknown-id}
+       (= 1 (count by-name)) {:id (first by-name)}
+       (seq by-name) {:reason :ambiguous-id}
+       (observed-id? value) {:reason :unknown-id}
+       (and (= :selector kind) (instance-ops (op-name (:op context)))) {:reason :unknown-id}
        :else {:id value}))))
 
-(def ^:private id-fields
-  "Command fields that carry an ID, by name, and the kind of ID."
-  {"cue-id" :cue "cue-ids" :cue "effect-id" :effect "effect-ids" :effect "instance-id" :instance
-   "ids" :selector "fixture-ids" :fixture "fixture-order" :fixture "group-id" :group "event-ids" :event "param" :param})
+;; Declared reference paths ---------------------------------------------------------------------------
+;;
+;; A spec is [[item-path fields] ...]. An item path leads from the command to
+;; the maps that carry references (`:*` steps into every element of a
+;; vector); each field is [path kind], resolved in order inside one item, so
+;; the context fields come first. A field path ending in `:keys` resolves the
+;; keys of the map there (parameter maps). Keys match by name, keyword or string.
 
-(def ^:private context-fields ["instance-id" "cue-id" "effect-id"])
+(def ^:private event-fields
+  [[[:cue-id] :cue] [[:effect-id] :effect] [[:instance-id] :instance] [[:select :ids :*] :selector]
+   [[:param] :param] [[:launch :params :keys] :param] [[:request :scope :cue-ids :*] :cue]])
+
+(def ^:private destination-fields [[[:instance-id] :instance] [[:param] :param]])
+
+(def tool-references
+  "Where each studio tool carries references to show IDs."
+  {"launch_cue" [[[] [[[:cue-id] :cue] [[:launch :params :keys] :param]]]]
+   "stop_instance" [[[] [[[:instance-id] :instance]]]]
+   "set_parameter" [[[] [[[:instance-id] :instance] [[:param] :param]]]]
+   "schedule_events" [[[:events :*] event-fields]]
+   "cancel_scheduled" [[[] [[[:event-ids :*] :event]]] [[:destination] destination-fields]]
+   "knob_candidate" [[[] [[[:cue-ids :*] :cue]]]]
+   "put_cue" [[[:cue] [[[:effect-id] :effect] [[:params :keys] :param]]]]
+   "set_lighting_scene" [[[] [[[:group-id] :group] [[:fixture-ids :*] :fixture] [[:effect-ids :*] :effect]
+                              [[:params :keys] :param]]]]
+   "set_lighting_budget" [[[] [[[:group-id] :group] [[:fixture-order :*] :fixture]]]]
+   "configure_energy_autopilot" [[[] [[[:group-id] :group]]]]
+   "configure_energy_scene" [[[] [[[:group-id] :group]]]]
+   "inspect_lighting" [[[] [[[:group-id] :group]]]]
+   "configure_auto" [[[:configuration] [[[:scope :cue-ids :*] :cue]]]
+                     [[:configuration :sections :* :config] [[[:scope :cue-ids :*] :cue]]]]})
 
 (defn- field-name [k] (cond (keyword? k) (name k) (string? k) k :else nil))
+
+(defn- inspect-kind [item]
+  (case (some-> (some (fn [[k v]] (when (= "what" (field-name k)) v)) item) wire-name)
+    "cue" :cue "effect" :effect "instance" :instance "fixtures" :fixture nil))
+
+(def decision-references
+  "Where a `tolglow-agent-act/1` decision carries references to show IDs."
+  [[[:post :* :events :*] event-fields]
+   [[:post :* :guard :* :human_idle] [[[:dest] :dest]]]
+   [[:cancel :*] [[[:ids :*] :event]]]
+   [[:cancel :* :destination] destination-fields]
+   [[:move :*] [[[:id] :event]]]
+   [[:configure :*] [[[:configuration :scope :cue-ids :*] :cue]
+                     [[:configuration :sections :* :config :scope :cue-ids :*] :cue]]]
+   [[:author :* :cue] [[[:effect-id] :effect] [[:params :keys] :param]]]
+   [[:inspect :*] [[[:id] inspect-kind]]]])
+
+(defn- entry
+  "The [key value] of the entry of map `m` named `step`, keyword or string."
+  [m step]
+  (when (map? m) (first (filter #(= (name step) (field-name (key %))) m))))
+
+(defn- item-context
+  "What a parameter or selector in this item belongs to: its (resolved)
+  instance, cue or effect, else the first ID its selector names, and its op."
+  [model item]
+  (let [v #(some-> (entry item %) val)
+        selected (first (some-> (entry item :select) val (entry :ids) val))]
+    (cond-> {:op (v :op)}
+      (v :instance-id) (assoc :instance-id (v :instance-id))
+      (v :cue-id) (assoc :cue-id (v :cue-id))
+      (v :effect-id) (assoc :effect-id (v :effect-id))
+      (and selected (not (or (v :instance-id) (v :cue-id) (v :effect-id))))
+      (merge (cond (contains? (:instances model) selected) {:instance-id selected}
+                   (contains? (get-in model [:registry :cues]) selected) {:cue-id selected}
+                   :else {:effect-id selected})))))
 
 (defn- observed-digests
   "Every digest-form ID an observation document showed."
@@ -1427,51 +1513,77 @@
     @seen))
 
 (defn- kind-label [kind]
-  (case kind :selector "running instance, cue or effect" :instance "running instance" (name kind)))
+  (case kind :selector "running instance, cue or effect" :instance "running instance"
+        :dest "destination" (name kind)))
 
-(defn- id-error [path kind value reason basis-seen]
-  (let [text (wire-name value)
-        reason (if (and (= :unknown-id reason) (contains? basis-seen text)) :stale-id reason)]
-    {:path path :kind kind :id text :reason reason
-     :message (case reason
-                :stale-id (str text " was in the basis observation but names no " (kind-label kind)
-                               " in the show now: it ended, was removed or was renamed")
-                :unknown-id (str text " names no " (kind-label kind) " in the committed show: it ended, was removed or renamed,"
-                                 " or no observation showed it")
-                :ambiguous-id (str text " names more than one " (kind-label kind) "; inspect the show for the full ID"))}))
+(defn- id-error [path kind text reason]
+  {:path path :kind kind :id text :reason reason
+   :message (case reason
+              :stale-id (str text " was in the basis observation but names no " (kind-label kind)
+                             " in the show now: it ended, was removed or was renamed")
+              :unknown-id (str text " names no " (kind-label kind) " in the committed show: it ended, was removed or renamed,"
+                               " or no observation showed it")
+              :ambiguous-id (str text " names more than one " (kind-label kind) "; inspect the show for the full ID"))})
 
-(defn- resolve-in
-  "Resolve every ID field of the map or vector `data`, depth first, with
-  context fields of a map resolved before its parameter. Returns [data errors]."
-  [model data path fields seen]
-  (cond
-    (map? data)
-    (let [ordered (sort-by (fn [[k]] (let [n (field-name k)]
-                                       (cond (some #{n} context-fields) 0 (= "param" n) 1 :else 2)))
-                           data)]
-      (reduce (fn [[m errors] [k v]]
-                (let [kind (get fields (field-name k))
-                      p (conj path k)
-                      context (into {} (keep (fn [f] (when-let [entry (first (filter #(= f (field-name (key %))) m))]
-                                                       [(keyword f) (val entry)])))
-                                    context-fields)
-                      one (fn [x p]
-                            (let [{:keys [id reason]} (resolve-id model kind x context)]
-                              (if reason [x [(id-error p kind x reason seen)]] [id []])))]
-                  (cond
-                    (and kind (vector? v))
-                    (let [results (map-indexed (fn [i x] (one x (conj p i))) v)]
-                      [(assoc m k (mapv first results)) (into errors (mapcat second results))])
-                    (and kind (or (string? v) (keyword? v)))
-                    (let [[x errs] (one v p)] [(assoc m k x) (into errors errs)])
-                    (coll? v)
-                    (let [[x errs] (resolve-in model v p fields seen)] [(assoc m k x) (into errors errs)])
-                    :else [m errors])))
-              [data []] ordered))
-    (sequential? data)
-    (let [results (map-indexed (fn [i x] (resolve-in model x (conj path i) fields seen)) data)]
-      [(mapv first results) (vec (mapcat second results))])
-    :else [data []]))
+(defn- check-basis
+  "A resolution `result` judged against the basis: an unknown digest the
+  basis observation showed is :stale-id."
+  [{:keys [seen]} text result]
+  (if (and (= :unknown-id (:reason result)) (contains? seen text)) {:reason :stale-id} result))
+
+(defn- resolve-dest
+  "An `<instance>/<param>` destination string with each part resolved."
+  [model text]
+  (if-let [[_ inst param] (and (string? text) (re-matches #"(.+)/([^/]+)" text))]
+    (if (= "var" inst) {:id text}
+      (let [i (resolve-id model :instance inst)]
+        (if (:reason i) i
+          (let [p (if (= "opacity" param) {:id param} (resolve-id model :param param {:instance-id (:id i)}))]
+            (if (:reason p) p {:id (str (:id i) "/" (sort-name (:id p)))})))))
+    {:id text}))
+
+(defn- resolve-field
+  "Resolve `field` [path kind] inside `item`. Returns [item errors]."
+  [model basis item item-path [path kind]]
+  (let [kind (if (fn? kind) (kind item) kind)
+        one (fn [x p context]
+              (let [text (when (or (string? x) (keyword? x) (integer? x)) (wire-name x))
+                    result (if (= :dest kind) (resolve-dest model x) (resolve-id model kind x context))
+                    result (if (and basis text) (check-basis basis text result) result)]
+                (if (:reason result) [x [(id-error p kind text (:reason result))]] [(:id result) []])))
+        walk (fn walk [node [step & more] p]
+               (cond
+                 (nil? step) (one node p (item-context model item))
+                 (= :* step) (if (vector? node)
+                               (let [rs (map-indexed (fn [i x] (walk x more (conj p i))) node)]
+                                 [(mapv first rs) (vec (mapcat second rs))])
+                               [node []])
+                 (= :keys step) (if (map? node)
+                                  (let [context (item-context model item)
+                                        rs (map (fn [[k v]] (let [[k' errs] (one k (conj p k) context)] [[k' v] errs])) node)]
+                                    [(into (empty node) (map first rs)) (vec (mapcat second rs))])
+                                  [node []])
+                 :else (if-let [[k v] (entry node step)]
+                         (let [[v' errs] (walk v more (conj p k))] [(assoc node k v') errs])
+                         [node []])))]
+    (if kind (walk item path item-path) [item []])))
+
+(defn- resolve-items
+  "Resolve `fields` in every item `item-path` leads to from `data`."
+  [model basis data item-path fields]
+  (letfn [(walk [node [step & more] p]
+            (cond
+              (nil? step) (reduce (fn [[item errors] field]
+                                    (let [[item' errs] (resolve-field model basis item p field)] [item' (into errors errs)]))
+                                  [node []] fields)
+              (= :* step) (if (vector? node)
+                            (let [rs (map-indexed (fn [i x] (walk x more (conj p i))) node)]
+                              [(mapv first rs) (vec (mapcat second rs))])
+                            [node []])
+              :else (if-let [[k v] (entry node step)]
+                      (let [[v' errs] (walk v more (conj p k))] [(assoc node k v') errs])
+                      [node []])))]
+    (walk data item-path [])))
 
 (defn- held-doc
   "The observation `token` a session holds in `store`, in any profile."
@@ -1480,62 +1592,59 @@
     (some (fn [[[s _] entry]] (when (= s session) (get-in entry [:docs token])))
           (:entries @(:sessions store)))))
 
-(defn resolve-ids
-  "Resolve the observed IDs in command data at the agent action boundary:
-  each field that names a cue, effect, running instance, fixture, group,
-  scheduled event or parameter (`cue-id`, `cue-ids`, `effect-id`,
-  `effect-ids`, `instance-id`, `fixture-ids`, `fixture-order`, `group-id`,
-  `event-ids`, `param`, at any depth, keys as keywords or strings) is mapped
-  back from its wire form to the real ID in the committed `model`. A
-  parameter resolves among the parameters of the instance, cue or effect
-  named beside it.
+(defn- basis-of [store session token]
+  (when-let [doc (held-doc store session token)]
+    {:seen (observed-digests doc)}))
 
-  Returns {:value resolved-data :errors []}. Each error is {:path :kind :id
-  :reason :message}, with reason :unknown-id, :stale-id (the basis
-  observation showed it, the show no longer has it) or :ambiguous-id; the
-  whole command should be refused when there are any. Options:
-  :fields extra {field-name kind} entries, and :store, :session and :basis
-  (an observation token) to tell a stale ID from one never observed. Pure:
-  it reads `model` and the store and changes neither."
-  ([model data] (resolve-ids model data {}))
-  ([model data {:keys [fields store session basis]}]
-   (let [seen (or (some-> (held-doc store session basis) observed-digests) #{})
-         [value errors] (resolve-in model data [] (merge id-fields fields) seen)]
-     {:value value :errors errors})))
+(defn resolve-references
+  "Resolve the show IDs `spec` declares in `data` (`tool-references` for a
+  tool's arguments, `decision-references` for a decision) against the
+  committed `model`. Returns {:value resolved-data :errors [{:path :kind :id
+  :reason :message}]}; the whole command should be refused when there are
+  any. Reasons: :unknown-id, :ambiguous-id, and with a basis :stale-id (the
+  basis showed it, the show no longer has it). Options: :store, :session and :basis (an observation
+  token that session holds). Pure: it reads `model` and the store and
+  changes neither."
+  ([model spec data] (resolve-references model spec data {}))
+  ([model spec data {:keys [store session basis]}]
+   (let [basis (basis-of store session basis)]
+     (reduce (fn [{:keys [value errors]} [item-path fields]]
+               (let [[v errs] (resolve-items model basis value item-path fields)]
+                 {:value v :errors (into errors errs)}))
+             {:value data :errors []} spec))))
+
+(defn resolve-tool
+  "The ID resolution step of a studio tool call: `resolve-references` with
+  the tool's declared reference paths. A tool without references passes."
+  ([model tool arguments] (resolve-tool model tool arguments {}))
+  ([model tool arguments options]
+   (resolve-references model (get tool-references tool []) arguments options)))
 
 (defn- part [decision k] (if (contains? decision k) [k (get decision k)] (let [s (name k)] (when (contains? decision s) [s (get decision s)]))))
 
 (defn resolve-decision
   "The ID resolution step of lowering one `tolglow-agent-act/1` decision
-  (#853): resolve observed IDs in `post` events, `cancel` selectors (`ids`
-  are event IDs, `destination` names an instance and parameter) and `move`
-  (`id` is a pending event), keys as keywords or strings, against the
-  committed `model`. When :store and :session are given and the decision
-  names a basis (`basis.obs`), the basis must be an observation that session
-  still holds, for the same show and epoch, or the decision is refused with
-  :stale-basis at [basis obs]. Scopes, quotas and the rest of lowering
-  belong to the caller. Returns {:value decision :errors [...]} as
-  `resolve-ids`."
+  (#853): resolve its `decision-references` (post events and guards, cancel
+  selectors, move, configure scopes, authored cues and inspect requests),
+  keys as keywords or strings, against the committed `model`. A decision
+  naming `basis.obs` needs :store and :session, and the basis must be an
+  observation that session still holds, for the same show and epoch;
+  otherwise it is refused with :stale-basis at [basis obs]. Scopes, quotas
+  and the rest of lowering belong to the caller. Returns {:value decision
+  :errors [...]} as `resolve-references`."
   [model decision {:keys [store session] :as options}]
   (let [[basis-key basis] (part decision :basis)
         [obs-key token] (when (map? basis) (part basis :obs))
         doc (held-doc store session token)
-        stale (when (and store session token)
-                (cond (nil? doc) "names no observation this session holds"
+        stale (when token
+                (cond (not (and store session)) "cannot be checked: name the observing session"
+                      (nil? doc) "names no observation this session holds"
                       (not= [(get-in doc [:id "show"]) (get-in doc [:id "epoch"])]
                             [(or (wire-id (:show-id model)) "show") (or (:epoch model) 0)])
                       "belongs to an earlier show or epoch"))
-        options (assoc options :basis token)
-        step (fn [[value errors] k fields]
-               (if-let [[pk pv] (part value k)]
-                 (let [{v :value e :errors} (resolve-ids model pv (assoc options :fields fields))]
-                   [(assoc value pk v) (into errors (map #(update % :path (fn [p] (into [pk] p))) e))])
-                 [value errors]))
-        [value errors] (-> [decision []]
-                           (step :post {})
-                           (step :cancel {"ids" :event})
-                           (step :move {"id" :event}))]
+        {:keys [value errors]} (resolve-references model decision-references decision
+                                                   (assoc options :basis (when-not stale token)))]
     {:value value
      :errors (cond-> errors
-               stale (conj {:path [basis-key obs-key] :reason :stale-basis :id token
+               stale (conj {:path [basis-key obs-key] :kind :observation :reason :stale-basis :id token
                             :message (str "The decision's basis " token " " stale)}))}))

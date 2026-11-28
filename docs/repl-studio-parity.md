@@ -1460,22 +1460,23 @@ reasons for the same token the REPL reads
 ([issue #849](https://github.com/tolgraven/tolglow/issues/849)).
 
 Observed IDs act through one step (#923). An agent's tool call goes through
-`show/dispatch-tool!` whether it came from Studio's chat or the REPL, and that
-call first resolves `~` digest IDs and disambiguated keyword/string IDs to
-the real cue, effect, instance, fixture, group, event and parameter, with
-`tolglow.agent-observation/resolve-ids`. A call naming an unknown or
-ambiguous one is refused whole with each path. The REPL checks the same
-mapping without dispatching:
+`show/dispatch-tool!` whether it came from Studio's chat, the wire proposer
+(`agent-wire/post-proposal!`) or the REPL. That call resolves `~` digest IDs
+and textual IDs at each tool's declared reference paths
+(`tolglow.agent-observation/resolve-tool`) to the real cue, effect, instance,
+fixture, group, event and parameter. A call naming an unknown or ambiguous
+one is refused whole with the owner's refusal shape and each path. The REPL
+checks the same mapping without dispatching:
 
 ```clojure
-(show/resolve-observed-ids runtime {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis (get snap "token")})
+(show/resolve-observed-ids runtime "launch_cue" {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis (get snap "token")})
 ```
 
-Feedback both ways: Studio's chat shows the refused tool result with its
-errors; the REPL gets the same map. **Tracked gap.** Studio has no form of its
-own that takes observation IDs (operators pick real cues), so only the agent
-paths exercise it; `resolve-decision` waits for #853's `show/agent-decide!`
-([issue #923](https://github.com/tolgraven/tolglow/issues/923)).
+Feedback goes both ways: Studio's chat shows the refused tool result with its
+errors, and the REPL gets the same map. **Tracked gap.** Studio has no form
+of its own that takes observation IDs (operators pick real cues), so only
+agent paths exercise it. `resolve-decision` is waiting for #853's
+`show/agent-decide!` ([issue #923](https://github.com/tolgraven/tolglow/issues/923)).
 
 ## Reviewing a show feature
 

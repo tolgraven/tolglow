@@ -4374,9 +4374,10 @@
         _ (when (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model)))
             (throw (ex-info "Agent run belongs to a previous show session" {})))
         ;; The envelope below names the agent; a tool argument cannot.
+        ;; dispatch-tool! normalized and resolved the arguments already.
         arguments (apply dissoc (if (= "set_lighting_scene" tool)
                                   (venue-tools/scene-request model arguments)
-                                  (data/normalize-json arguments))
+                                  arguments)
                          [:source :command-id :epoch :show-id :expected-epoch])
         ;; An agent owns what its conversation posted, across runs (turns), so it
         ;; can cancel or stop a change it scheduled in an earlier turn (#767).
@@ -4420,6 +4421,19 @@
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       (deref (submit! runtime type payload) 5000 {:status :pending :message "Command remains queued"}))))
 
+(defn- unresolved-refusal
+  "An owner-style refusal for a tool call naming IDs that do not resolve: the
+  :status, :code and :message of an owner refusal, :details {:index} for an
+  event of a batch (as the schedule's own refusals give it), and every
+  error with its path."
+  [errors]
+  (let [[root index] (:path (first errors))
+        event? (and (= :events root) (integer? index))]
+    {:status :rejected :code :unresolved-id
+     :message (str (when event? (str "Event " index ": ")) (:message (first errors)))
+     :details (cond-> {:errors errors} event? (assoc :index index))
+     :errors errors}))
+
 (defn dispatch-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI.
   IDs an agent observation sent as `~` digests (#923) are first resolved to
@@ -4429,28 +4443,35 @@
   or ambiguous one is refused whole, with the path of each, before anything
   is submitted."
   [runtime tool arguments metadata]
-  (let [{:keys [value errors]} (if (= "publish_effect" tool)
-                                 {:value arguments} ; definition data, not references
-                                 (agent-observation/resolve-ids (:model @(:state runtime)) arguments))]
+  (let [model (:model @(:state runtime))
+        _ (when (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model)))
+            (throw (ex-info "Agent run belongs to a previous show session" {})))
+        ;; Resolve after the textual normalization, so a resolved string ID is
+        ;; not turned into a keyword of the same name afterwards. Venue tools
+        ;; translate their own arguments and get them as sent.
+        arguments (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
+        {:keys [value errors]} (agent-observation/resolve-tool model tool arguments)]
     (if (seq errors)
-      {:ok? false :error :unresolved-id :message (:message (first errors)) :errors errors}
+      (unresolved-refusal errors)
       (dispatch-resolved-tool! runtime tool value metadata))))
 
 (defn resolve-observed-ids
-  "Resolve the `~` digest IDs an agent observation sent, in command data,
-  back to real IDs of the latest committed show (#923). The same step
-  dispatch-tool! takes; #853's decision lowering calls
-  agent-observation/resolve-decision. With :session and :basis (a token
-  that session observed), an ID the basis showed but the show no longer has
-  is reported :stale-id.
+  "Resolve the show IDs in one tool call's arguments as dispatch-tool! does
+  (#923), without dispatching: `~` digests from an agent observation and
+  textual IDs, at the tool's declared reference paths, against the latest
+  committed show. With :session and :basis (a token that session observed),
+  an ID the basis showed and the show no longer has is :stale-id. #853's
+  decision lowering calls
+  agent-observation/resolve-decision.
 
-    (show/resolve-observed-ids runtime {:cue-id \"~5e7cb0d6de07\"})
+    (show/resolve-observed-ids runtime \"launch_cue\" {:cue-id \"~5e7cb0d6de07\"})
     ;; => {:value {:cue-id <the real cue ID>} :errors []}"
-  ([runtime data] (resolve-observed-ids runtime data {}))
-  ([runtime data options]
-   (agent-observation/resolve-ids (:model @(:state runtime)) data
-                                  (assoc (select-keys options [:session :basis :fields])
-                                         :store (:agent-observations runtime)))))
+  ([runtime tool arguments] (resolve-observed-ids runtime tool arguments {}))
+  ([runtime tool arguments options]
+   (agent-observation/resolve-tool (:model @(:state runtime)) tool
+                                   (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
+                                   (assoc (select-keys options [:session :basis])
+                                          :store (:agent-observations runtime)))))
 
 (defn start-chat!
   "Start a chat on this show. The initial snapshot and tool calls are bound to

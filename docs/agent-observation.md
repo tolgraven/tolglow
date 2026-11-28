@@ -146,67 +146,6 @@ in another runtime, and it cannot be turned back into the conversation ID.
 Human surfaces are named by adapter only. No session or conversation ID is
 projected.
 
-## IDs in the observation and in commands
-
-An ID that is a short identifier is sent as it is. Any other ID (one with a
-space or a non-ASCII letter, such as a cue `Röd tvätt`, an event
-`phrase 3 drop`, or one longer than 64 characters) is sent as `~` and twelve
-hex digits of its digest. Within each kind of ID (cues, effects, running
-instances, fixtures, groups, events, and the parameters of one definition or
-instance) two IDs that would share a wire ID, a keyword `:a` and a string
-`"a"` say, are told apart deterministically: the keyword, then the string,
-then the integer keeps the plain wire ID, and each other is sent as `~` and
-the digest of its type and name (`wire-names`). The observation no longer
-fails on such a pair.
-
-An agent names what it saw. `show/dispatch-tool!`, the agent and REPL tool
-boundary, resolves every ID field of a tool call (`cue-id`, `cue-ids`,
-`effect-id`, `effect-ids`, `instance-id`, an event's `select.ids`,
-`fixture-ids`, `fixture-order`, `group-id`, `event-ids` and `param`, at any
-depth, so scheduled events and cancel destinations too) from its wire form
-back to the real ID of the latest committed show, inverting exactly the
-naming above. A plain ID resolves by its wire form, else by the show's own
-name for it (keyword first), so the text `"wash"` names the cue `:wash`.
-That matters for `select.ids` on an instance action (a `param/ramp` that
-selects a cue, say): the owner matches running instances against the
-keyword cue ID when the event is due, so before this step such a ramp was
-accepted and then always rejected. A selector ID may name a running
-instance, a cue or an effect. A parameter resolves among the parameters of
-the instance, cue or effect named beside it. A digest that names nothing,
-or a plain `select.ids` entry that names nothing (which the owner would
-otherwise only find when the event is due), refuses the whole call before
-anything is submitted (`publish_effect` definitions are authored data and
-are not resolved):
-
-```clojure
-(show/dispatch-tool! runtime "schedule_events"
-                     {:events [{:id "gone" :op "cue/launch" :cue-id "~000000000000" :in {:bars 1}}]} metadata)
-;; => {:ok? false :error :unresolved-id :message "~000000000000 names no cue in the committed show: ..."
-;;     :errors [{:path [:events 0 :cue-id] :kind :cue :id "~000000000000" :reason :unknown-id
-;;               :message "~000000000000 names no cue in the committed show: ..."}]}
-
-(show/resolve-observed-ids runtime {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis token})
-```
-
-Reasons are `:unknown-id`, `:stale-id` (the session's basis observation
-showed it and the show no longer has it; needs `:session` and `:basis`) and
-`:ambiguous-id` (two IDs share a digest). Other plain IDs that name nothing
-(cues, effects, instances, events, parameters, fixtures, groups) keep the
-command's own validation and its messages, as before. A real ID that itself looks like a digest names
-itself.
-
-`agent-observation/resolve-decision` is the same step for one
-`tolglow-agent-act/1` decision ([#853](https://github.com/tolgraven/tolglow/issues/853)):
-it resolves `post` events, `cancel` selectors (`ids` are event IDs) and
-`move` (`id` is a pending event), and refuses a decision whose `basis.obs` is
-not an observation that session still holds for the same show and epoch
-(`:stale-basis`). Scopes, quotas, the `rev`/`strict` check and the rest of
-the lowering belong to #853.
-
-Known limit: the tool boundary keywordizes `cue-id`, `effect-id` and `param`
-strings after resolution, as it always has, so a cue registered under a
-string key is still addressed as the keyword of the same name.
-
 Units follow research decision D7 (an engineering default): a parameter's
 `unit` is its declared `:unit` when the schema has one, `rgb` for colours and
 gradients, `norm` for a number that drives a 0…1 output attribute directly,
@@ -233,6 +172,84 @@ Palette, luminance and rhythm statistics (L2), coverage maps (L3) and
 rendered views (L4, [#851](https://github.com/tolgraven/tolglow/issues/851))
 are not implemented.
 
+## IDs in the observation and in commands
+
+An ID that is a short identifier is sent as it is. Any other ID (one with a
+space or a non-ASCII letter, such as a cue `Röd tvätt`, an event
+`phrase 3 drop`, or one longer than 64 characters) is sent as `~` and twelve
+hex digits of its digest. Within each kind of ID (cues, effects, running
+instances, fixtures, groups, events, and the parameters of one definition or
+instance), when two IDs would share a wire ID (a keyword `:a` and a string
+`"a"`, say), both are sent as `~` and the digest of their type and name
+(`tagged-id`, through `wire-names`). No plain name is ever shown for one of
+several IDs, and the observation no longer fails on such a pair. A tagged ID
+stays valid after its twin is removed.
+
+An agent names what it saw. `show/dispatch-tool!`, the agent and REPL tool
+boundary, first checks `:expected-epoch`, then normalises the arguments as it
+always has, then resolves the references each tool declares
+(`agent-observation/tool-references`) against the latest committed show,
+inverting exactly the naming above. Only declared paths are read: a cue,
+effect, instance, event, fixture or group ID; an event's `select.ids`; a
+`param`; the keys of a parameter map (`launch.params`, a cue's `params`, a
+lighting scene's `params`); and an auto configuration's `scope.cue-ids`. A
+`~` digest resolves to the ID it names. A plain ID resolves by its wire form,
+else by the show's own name for it, so the text `"wash"` names the cue
+`:wash`. A parameter resolves among the parameters of the instance, cue or
+effect named beside it. Resolving after normalisation keeps a resolved
+string-keyed ID from being turned into the keyword of the same name.
+
+`select.ids` matters on an instance action (a `param/ramp` that selects a
+cue, say): the owner matches running instances against the keyword cue ID
+when the event is due, so before this step such a ramp was accepted and then
+always rejected. A selector ID may name a running instance, a cue or an
+effect.
+
+A call is refused whole, before anything is submitted, when:
+- a digest names nothing;
+- a plain name means two different IDs (a keyword and a string, or an
+  instance and a cue);
+- a plain `select.ids` entry on an instance action names nothing.
+
+Other plain IDs that name nothing keep the command's own validation and its
+messages (`select.ids` on a launch, which the owner checks at once, among
+them). The refusal has the owner's refusal shape, so callers such as
+`agent-wire/post-proposal!` map it to their own paths:
+
+```clojure
+(show/dispatch-tool! runtime "schedule_events"
+                     {:events [{:id "gone" :op "cue/launch" :cue-id "~000000000000" :in {:bars 1}}]} metadata)
+;; => {:status :rejected :code :unresolved-id
+;;     :message "Event 0: ~000000000000 names no cue in the committed show: ..."
+;;     :details {:index 0 :errors [...]}
+;;     :errors [{:path [:events 0 :cue-id] :kind :cue :id "~000000000000" :reason :unknown-id :message "..."}]}
+
+(show/resolve-observed-ids runtime "launch_cue" {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis token})
+```
+
+Reasons are `:unknown-id`, `:ambiguous-id` and `:stale-id`. `:stale-id` means
+the session's basis observation showed the ID and the show no longer has it;
+it needs `:session` and `:basis`. Venue tools (`set_lighting_scene`,
+`set_lighting_budget`) pass an identity the boundary resolved through
+unchanged instead of looking it up by name again.
+
+`agent-observation/resolve-decision` is the same step for one
+`tolglow-agent-act/1` decision ([#853](https://github.com/tolgraven/tolglow/issues/853)),
+over `decision-references`:
+- `post` events, with `select.ids` and `launch.params` keys;
+- `post` guards' `human_idle.dest`, given as `<instance>/<param>`;
+- `cancel` selectors (`ids` are event IDs) and destinations;
+- `move[].id`;
+- `configure` scopes;
+- authored cues' `effect-id` and parameter keys;
+- `inspect[].id` for a cue, effect, instance or fixture.
+
+A decision that names `basis.obs` must also name the observing session. Its
+basis must be an observation that session still holds, for the same show
+and epoch; otherwise the decision is refused with `:stale-basis` at
+`[basis obs]`. Scopes, quotas, the `rev`/`strict` check and the rest of the
+lowering belong to #853.
+
 ## Profiles and caps
 
 | Profile | Contents | Cap (estimated tokens) |
@@ -257,9 +274,13 @@ set of fields and is not measured.
 The cap is then checked on the encoded envelope. A delta over its cap is sent
 as a snapshot (`wake: ["overflow"]`); a snapshot over its cap is paged again
 with budgets scaled by 0.7, and below a fifth of the budgets with every
-pageable table cut to nothing. If even that is over the cap the observation
-is refused instead of sent; the fixed sections alone are far below every
-cap, so this does not happen in practice.
+pageable table cut to nothing (the rig's fixtures and groups, the catalogue's
+cues and effects, run rows, the schedule, look rows). A snapshot whose slow
+blocks are still too large (rig types and catalogue parameter maps are not
+paged, so a rig with hundreds of fixture types can get there) sends those
+blocks by digest alone, as for `have`, with wake `overflow`. A fresh consumer
+can therefore always observe, and reads the tables with `inspect`. Only if
+even that is over the cap is the observation refused.
 
 Tokens are estimated as UTF-8 bytes divided by three, the research estimate
 for number-heavy JSON. The pinned model-lab tokenizers have not been run on

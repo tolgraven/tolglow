@@ -10,6 +10,7 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.agent-observation :as ao]
             [tolglow.agents :as agents]
+            [tolglow.agents.venue :as venue]
             [tolglow.automation.red-show :as red-show]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.json-schema :as schema]
@@ -538,15 +539,17 @@
                 refused (tool! rt clock "schedule_events" {:events [{:id "ok" :op "cue/launch" :cue-id red :in {:bars 1}}
                                                                     {:id "gone" :op "cue/launch" :cue-id "~000000000000"
                                                                      :in {:bars 1}}]})]
-            (is (= {:ok? false :error :unresolved-id} (select-keys refused [:ok? :error])))
-            (is (str/starts-with? (:message refused) "~000000000000 names no cue"))
+            (is (= {:status :rejected :code :unresolved-id :details-index 1}
+                   (assoc (select-keys refused [:status :code]) :details-index (get-in refused [:details :index]))))
+            (is (str/starts-with? (:message refused) "Event 1: ~000000000000 names no cue"))
             (is (= [{:path [:events 1 :cue-id] :kind :cue :id "~000000000000" :reason :unknown-id}]
                    (map #(dissoc % :message) (:errors refused))))
             (is (= (count (:history before)) (count (get-in @(:state rt) [:model :control :history])))
                 "the valid event in the same call was not posted either")))
         (testing "the REPL resolves the same IDs"
-          (is (= {:value {:cue-id red-cue :cue-ids [long-cue :spot]} :errors []}
-                 (show/resolve-observed-ids rt {:cue-id red :cue-ids [long-wire "spot"]})))))
+          (is (= {:value {:cue-id red-cue} :errors []} (show/resolve-observed-ids rt "launch_cue" {:cue-id red})))
+          (is (= {:value {:op :generate :cue-ids [long-cue :spot]} :errors []}
+                 (show/resolve-observed-ids rt "knob_candidate" {:op "generate" :cue-ids [long-wire "spot"]})))))
       (finally (show/stop! rt)))))
 
 (deftest a-stale-observed-id-is-told-from-one-never-observed
@@ -557,19 +560,27 @@
         red (ao/wire-id red-cue)
         removed (update-in model [:registry :cues] dissoc red-cue)
         options {:store store :session "planner" :basis (get snap "token")}]
-    (is (= {:value {:cue-id red-cue} :errors []} (ao/resolve-ids model {:cue-id red} options)))
-    (is (= [:stale-id] (map :reason (:errors (ao/resolve-ids removed {:cue-id red} options))))
+    (is (= {:value {:cue-id red-cue} :errors []} (ao/resolve-tool model "launch_cue" {:cue-id red} options)))
+    (is (= [:stale-id] (map :reason (:errors (ao/resolve-tool removed "launch_cue" {:cue-id red} options))))
         "the basis showed it; the show no longer has it")
-    (is (= [:unknown-id] (map :reason (:errors (ao/resolve-ids removed {:cue-id red} {})))) "without a basis")
-    (is (= [:unknown-id] (map :reason (:errors (ao/resolve-ids removed {:cue-id red} (assoc options :session "other")))))
+    (is (= [:unknown-id] (map :reason (:errors (ao/resolve-tool removed "launch_cue" {:cue-id red} {})))) "without a basis")
+    (is (= [:unknown-id] (map :reason (:errors (ao/resolve-tool removed "launch_cue" {:cue-id red} (assoc options :session "other")))))
         "a basis is the observing session's own")
     (testing "a plain cue ID resolves by its name"
-      (is (= {:value {:cue-id :spot} :errors []} (ao/resolve-ids model {:cue-id "spot"})))
-      (is (= {:value {:cue-id red-cue} :errors []} (ao/resolve-ids model {:cue-id "Röd tvätt"})) "the show's own name"))
+      (is (= {:value {:cue-id :spot} :errors []} (ao/resolve-tool model "launch_cue" {:cue-id "spot"})))
+      (is (= {:value {:cue-id red-cue} :errors []} (ao/resolve-tool model "launch_cue" {:cue-id "Röd tvätt"})) "the show's own name"))
     (testing "a plain ID that names nothing keeps the command's own validation, except in a selector"
-      (is (= {:value {:cue-id "no-such-cue" :event-ids ["later"] :param "nope"} :errors []}
-             (ao/resolve-ids model {:cue-id "no-such-cue" :event-ids ["later"] :param "nope"})))
-      (is (= [[[:select :ids 0] :unknown-id]] (map (juxt :path :reason) (:errors (ao/resolve-ids model {:select {:ids ["no-such-cue"]}}))))))))
+      (is (= {:value {:cue-id "no-such-cue"} :errors []} (ao/resolve-tool model "launch_cue" {:cue-id "no-such-cue"})))
+      (is (= {:value {:event-ids ["later"]} :errors []} (ao/resolve-tool model "cancel_scheduled" {:event-ids ["later"]})))
+      (is (= {:value {:instance-id "nope" :param "nope"} :errors []} (ao/resolve-tool model "set_parameter" {:instance-id "nope" :param "nope"})))
+      (is (= [] (:errors (ao/resolve-tool model "schedule_events" {:events [{:op "cue/launch" :select {:ids ["later-cue"]}}]})))
+          "a launch selector is checked by the owner's own launch validation")
+      (is (= [[[:events 0 :select :ids 0] :unknown-id]]
+             (map (juxt :path :reason) (:errors (ao/resolve-tool model "schedule_events" {:events [{:op :param/ramp :select {:ids ["no-such-cue"]}}]}))))
+          "an instance action's selector, which the owner would only check when due"))
+    (testing "only declared reference paths are read"
+      (is (= [] (:errors (ao/resolve-tool model "put_cue" {:cue {:id "new" :effect-id :wash-color :params {:ids ["a"]}}}))))
+      (is (= {:value {:anything {:cue-id "~000000000000"}} :errors []} (ao/resolve-tool model "inspect_show" {:anything {:cue-id "~000000000000"}}))))))
 
 (deftest a-keyword-and-a-string-id-with-one-name-are-told-apart
   (let [model (-> (red-show/model)
@@ -579,20 +590,27 @@
         snap (wire (ao/observe (ao/create-store) input {:profile :full}))
         cues (get-in snap ["catalog" "cues" "rows"])
         fixtures (get-in snap ["rig" "fixtures" "rows"])
-        tagged (get (ao/wire-names [:wash-color "wash-color"]) "wash-color")]
-    (testing "the observation does not fail; the keyword keeps the plain ID and the string is digested"
+        tagged (get (ao/wire-names [:wash-color "wash-color"]) "wash-color")
+        tagged-keyword (get (ao/wire-names [:wash-color "wash-color"]) :wash-color)]
+    (testing "the observation does not fail; both are digested by type, and the plain name is not shown"
       (is (re-matches #"~[0-9a-f]{12}" tagged))
-      (is (contains? cues "wash-color"))
+      (is (not= tagged tagged-keyword))
+      (is (not (contains? cues "wash-color")))
       (is (contains? cues tagged))
-      (is (contains? fixtures "moving-1"))
+      (is (contains? cues tagged-keyword))
+      (is (contains? cues "spot") "IDs without a twin keep their plain wire ID")
+      (is (not (contains? fixtures "moving-1")))
       (is (contains? fixtures (get (ao/wire-names [:moving-1 "moving-1"]) "moving-1"))))
     (testing "deterministically, whatever the order"
       (is (= (ao/wire-names [:wash-color "wash-color"]) (ao/wire-names ["wash-color" :wash-color])))
       (is (= {} (ao/wire-names [:a :b "c"]))))
-    (testing "each wire ID resolves back to its own real ID"
-      (is (= {:id :wash-color} (ao/resolve-id model :cue "wash-color")))
+    (testing "each wire ID resolves back to its own real ID, and the shared name is refused"
+      (is (= {:id :wash-color} (ao/resolve-id model :cue tagged-keyword)))
       (is (= {:id "wash-color"} (ao/resolve-id model :cue tagged)))
+      (is (= {:reason :ambiguous-id} (ao/resolve-id model :cue "wash-color")))
       (is (= {:id "moving-1"} (ao/resolve-id model :fixture (get (ao/wire-names [:moving-1 "moving-1"]) "moving-1")))))
+    (testing "a tagged ID stays valid after its twin is gone"
+      (is (= {:id "wash-color"} (ao/resolve-id (update-in model [:registry :cues] dissoc :wash-color) :cue tagged))))
     (testing "an ID of another type is digested, not printed or refused"
       (is (re-matches #"~[0-9a-f]{12}" (ao/wire-id (java.util.UUID/fromString "00000000-0000-0000-0000-000000000001")))))))
 
@@ -606,14 +624,26 @@
         param (ao/wire-id warm)]
     (is (re-matches #"~[0-9a-f]{12}" param))
     (is (= {:value {:instance-id "1:7" :param warm} :errors []}
-           (ao/resolve-ids model {:instance-id "1:7" :param param})))
-    (is (= {:value {:cue-id :wash-color :param warm} :errors []}
-           (ao/resolve-ids model {:cue-id "wash-color" :param param})))
-    (is (= {:value {:target "param" :instance-id "1:7" :param warm} :errors []}
-           (ao/resolve-ids model {:target "param" :instance-id "1:7" :param param})) "a cancel destination")
-    (is (= [[:param] :unknown-id] ((juxt (comp :path first) (comp :reason first))
-                                   (:errors (ao/resolve-ids model {:cue-id "spot" :param param}))))
-        "a parameter of another effect is not this cue's")))
+           (ao/resolve-tool model "set_parameter" {:instance-id "1:7" :param param})))
+    (is (= warm (get-in (ao/resolve-tool model "schedule_events" {:events [{:op :param/set :cue-id :wash-color :param param}]})
+                        [:value :events 0 :param])))
+    (is (= {:value {:destination {:target "param" :instance-id "1:7" :param warm}} :errors []}
+           (ao/resolve-tool model "cancel_scheduled" {:destination {:target "param" :instance-id "1:7" :param param}})) "a cancel destination")
+    (is (= [[:events 0 :param] :unknown-id]
+           ((juxt (comp :path first) (comp :reason first))
+            (:errors (ao/resolve-tool model "schedule_events" {:events [{:op :param/set :cue-id :spot :param param}]}))))
+        "a parameter of another effect is not this cue's")
+    (testing "parameter keys in parameter maps"
+      (is (= {warm 0.9} (get-in (ao/resolve-tool model "launch_cue" {:cue-id :wash-color :launch {:params {param 0.9}}})
+                                [:value :launch :params])))
+      (is (= {warm 0.9} (get-in (ao/resolve-tool model "put_cue" {:cue {:id "new" :effect-id :wash-color :params {param 0.9}}})
+                                [:value :cue :params])))
+      (is (= {warm 0.9} (get-in (ao/resolve-tool model "schedule_events" {:events [{:op :cue/launch :cue-id :wash-color
+                                                                                    :launch {:params {param 0.9}}}]})
+                                [:value :events 0 :launch :params])))
+      (is (= [[:launch :params "~000000000000"] :unknown-id]
+             ((juxt (comp :path first) (comp :reason first))
+              (:errors (ao/resolve-tool model "launch_cue" {:cue-id :wash-color :launch {:params {"~000000000000" 1}}}))))))))
 
 (deftest a-decision-resolves-its-ids-and-refuses-a-stale-basis
   (let [instance (fn [id cue] {:id id :cue-id cue :effect-id :wash-color
@@ -648,8 +678,30 @@
           "an observation of an earlier epoch"))
     (testing "an unknown event in a cancel selector is refused at its path"
       (is (= [[["cancel" 0 "ids" 0] :unknown-id]]
-             (map (juxt :path :reason) (:errors (ao/resolve-decision model (assoc decision "cancel" [{"ids" ["~0123456789ab"]}])
-                                                                     {}))))))))
+             (map (juxt :path :reason) (:errors (ao/resolve-decision model (-> decision (dissoc "basis") (assoc "cancel" [{"ids" ["~0123456789ab"]}]))
+                                                                     {}))))))
+    (testing "a named basis without a session to check it against is refused, not skipped"
+      (is (= [[["basis" "obs"] :stale-basis]] (map (juxt :path :reason) (:errors (ao/resolve-decision model decision {}))))))
+    (testing "configure scopes, authored cues, inspect requests, guard destinations and launch parameters"
+      (let [ghost "~000000000000"
+            d {"configure" [{"kind" "auto" "configuration" {"scope" {"cue-ids" [red "spot"]}
+                                                            "sections" [{"config" {"scope" {"cue-ids" [ghost]}}}]}}]
+               "author" [{"kind" "cue" "cue" {"id" "new" "effect-id" "wash-color" "params" {"level" 0.3}}}]
+               "inspect" [{"what" "cue" "id" red} {"what" "schedule" "id" ghost}]
+               "post" [{"guard" [{"human_idle" {"dest" "2:21/level" "for" {"bars" 1}}}
+                                 {"human_idle" {"dest" (str ghost "/level") "for" {"bars" 1}}}]
+                        "events" [{"id" "e" "op" "cue/launch" "cue-id" "chase" "launch" {"params" {"level" 0.4}} "in" {"bars" 1}}]}]}
+            {:keys [value errors]} (ao/resolve-decision model d {})]
+        (is (= [red-cue :spot] (get-in value ["configure" 0 "configuration" "scope" "cue-ids"])))
+        (is (= :wash-color (get-in value ["author" 0 "cue" "effect-id"])))
+        (is (= {:level 0.3} (get-in value ["author" 0 "cue" "params"])))
+        (is (= red-cue (get-in value ["inspect" 0 "id"])))
+        (is (= ghost (get-in value ["inspect" 1 "id"])) "an inspect of the schedule names no show ID")
+        (is (= "2:21/level" (get-in value ["post" 0 "guard" 0 "human_idle" "dest"])))
+        (is (= {:level 0.4} (get-in value ["post" 0 "events" 0 "launch" "params"])))
+        (is (= [["configure" 0 "configuration" "sections" 0 "config" "scope" "cue-ids" 0]
+                ["post" 0 "guard" 1 "human_idle" "dest"]]
+               (sort-by str (map :path errors))))))))
 
 (deftest agent-owners-are-opaque-per-session-aliases
   (let [rt (runtime)]
@@ -729,3 +781,54 @@
             (is (= "no-such-cue names no running instance, cue or effect in the committed show: it ended, was removed or renamed, or no observation showed it"
                    (:message (first (:errors refused))))))))
       (finally (show/stop! rt)))))
+
+(deftest a-digest-of-a-string-id-launches-that-cue-not-the-keyword-one
+  (let [model (assoc-in (red-show/model) [:registry :cues "wash-color"] {:id "wash-color" :effect-id :wash-color :version 1})
+        rt (runtime {:model model}) clock (atom 0.0)
+        names (ao/wire-names [:wash-color "wash-color"])]
+    (try
+      (show/tick! rt 0.0)
+      (is (contains? (get-in (show/agent-observation rt {:profile :full}) ["catalog" "cues" "rows"]) (get names "wash-color")))
+      (let [string-launch (tool! rt clock "launch_cue" {:cue-id (get names "wash-color") :launch {:mode "persistent"}})
+            keyword-launch (tool! rt clock "launch_cue" {:cue-id (get names :wash-color) :launch {:mode "persistent"}})
+            plain (tool! rt clock "launch_cue" {:cue-id "wash-color" :launch {:mode "persistent"}})
+            cue-of #(get-in @(:state rt) [:model :instances (:instance-id %) :cue-id])]
+        (is (= :accepted (:status string-launch)) (pr-str string-launch))
+        (is (= "wash-color" (cue-of string-launch)) "the digest names the string-keyed cue, after normalisation")
+        (is (= :wash-color (cue-of keyword-launch)))
+        (is (= [:rejected :unresolved-id [:ambiguous-id]] [(:status plain) (:code plain) (map :reason (:errors plain))])
+            "the shared plain name is refused rather than guessed"))
+      (finally (show/stop! rt)))))
+
+(deftest a-name-taken-over-since-it-was-observed-is-refused
+  (let [model (assoc-in (red-show/model) [:registry :cues "dup"] {:id "dup" :effect-id :wash-color :version 1})
+        later (assoc-in model [:registry :cues :dup] {:id :dup :effect-id :wash-color :version 1})]
+    (is (= {:value {:cue-id "dup"} :errors []} (ao/resolve-tool model "launch_cue" {:cue-id "dup"})))
+    (is (= [:ambiguous-id] (map :reason (:errors (ao/resolve-tool later "launch_cue" {:cue-id "dup"}))))
+        "\"dup\" meant the string cue when observed; once a keyword :dup exists the name is refused, never re-bound")))
+
+(deftest venue-tools-keep-a-resolved-identity
+  (let [model (update-in (red-show/model) [:rig :fixtures] conj
+                         {:id "moving-1" :groups [:moving] :position [1.0 2.0 3.0] :channels {:red 1 :green 2 :blue 3}})
+        names (ao/wire-names [:moving-1 "moving-1"])
+        {:keys [value errors]} (ao/resolve-tool model "set_lighting_scene" {:op "apply" :group-id "moving"
+                                                                           :fixture-ids [(get names "moving-1") (get names :moving-1)]})]
+    (is (= [] errors))
+    (is (= ["moving-1" :moving-1] (:fixture-ids value)))
+    (is (= ["moving-1" :moving-1] (:fixture-ids (venue/scene-request model value)))
+        "no second lookup by name, so no ambiguity error for the string fixture")))
+
+(deftest a-fresh-consumer-can-observe-a-rig-too-large-for-the-cap
+  (let [fixtures (mapv (fn [i] {:id (format "f-%04d" i) :fixture-type-id (keyword (str "type-" i)) :groups [(keyword (str "g-" i))]
+                                :position [(double (mod i 30)) 0.0 (double (quot i 30))] :channels {:red 1 :green 2 :blue 3 :dimmer 4}})
+                       (range 600))
+        input {:runtime-id "r" :frame-rate 40 :state {:model (assoc (red-show/model) :rig {:fixtures fixtures}) :output {}}}
+        store (ao/create-store)
+        snap (ao/observe store input {:profile :compact :session "fresh"})]
+    (is (<= (tokens snap) (ao/caps :compact)) (str (tokens snap)))
+    (is (some #{"overflow"} (get snap "wake")))
+    (is (not (contains? snap "rig")) "the rig block is sent by its digest")
+    (is (string? (get-in snap ["blocks" "rig"])))
+    (is (empty? (schema-errors snap)))
+    (testing "and reads its tables page by page"
+      (is (= 600 (get (ao/inspect store input ["rig" "groups"] {:limit 10}) "total"))))))
