@@ -71,6 +71,10 @@
     (tick!)
     (deref reply 1000 ::missing)))
 
+(defn- tool-as! [h conversation tool arguments]
+  (driven h #(show/dispatch-tool! (:rt h) tool arguments {:conversation-id conversation :run-id (str (random-uuid))
+                                                          :command-id (str (random-uuid))})))
+
 (defn- tool! [h tool arguments]
   (driven h #(show/dispatch-tool! (:rt h) tool arguments (assoc agent-meta :run-id (str (random-uuid))
                                                                 :command-id (str (random-uuid))))))
@@ -139,10 +143,15 @@
           (is (empty? (get-in (model h) [:event-subscribers :ramps])))
           (dotimes [_ 60] ((:tick! h)))
           (is (= 0.2 (effective h))))
-        (testing "a ramp down whose curve overshoots past the operator's value is refused"
-          (let [outcome (schedule! h {:id "dip" :op "param/ramp" :instance-id id :param "level" :to 0.0
-                                      :over {:beats 2} :curve {:type :cubic-bezier :points [0.1 -6.0 0.5 1.0]}})]
-            (is (= :rejected (:status outcome)) (pr-str outcome))))
+        (testing "a ramp down whose curve overshoots is admitted: the allocator reads only committed values"
+          (let [ack (tool! h "schedule_events" {:events [{:id "dip" :op "param/ramp" :instance-id id :param "level" :to 0.0
+                                                           :over {:beats 2} :in {:beats 1}
+                                                           :curve {:type :cubic-bezier :points [0.1 -6.0 0.5 1.0]}}]})
+                seen (vec (repeatedly 80 #(effective h)))]
+            (is (= :accepted (:status ack)))
+            (is (not= :rejected (:status (recent-status h "dip"))))
+            (is (<= (apply max seen) 0.2) "The overshoot never reaches the limit")
+            (is (= 0.0 (level h id)))))
         (testing "a ramp down is admitted and lands"
           (let [outcome (schedule! h {:id "fade" :op "param/ramp" :instance-id id :param "level" :to 0.1
                                       :over {:beats 1}})]
@@ -158,6 +167,84 @@
         (testing "the operator's write is the new ceiling"
           (is (refused? (tool! h "set_parameter" {:instance-id id :param "level" :value 1.0})))
           (is (= :accepted (:status (tool! h "set_parameter" {:instance-id id :param "level" :value 0.9}))))))
+      (finally (show/stop! (:rt h))))))
+
+(deftest a-relaxed-agent-cap-cannot-unmask-a-raised-parameter
+  (let [h (harness)]
+    (try
+      (let [id (operator-limit! h)]
+        (testing "the agent caps the operator's binding at 0.3"
+          (is (= :accepted (:status (tool! h "set_lighting_budget" {:limit 0.3}))))
+          (is (= 0.3 (effective h))))
+        (testing "raising the bound parameter under its own cap is still refused"
+          (is (refused? (tool! h "set_parameter" {:instance-id id :param "level" :value 0.95})))
+          (is (= 0.5 (level h id))))
+        (testing "relaxing the cap returns the operator's value, not more"
+          (is (= :accepted (:status (tool! h "set_lighting_budget" {:limit 1.0}))))
+          (is (= 0.5 (effective h)))))
+      (finally (show/stop! (:rt h))))))
+
+(deftest masked-parameters-cannot-be-raised
+  (let [h (harness)]
+    (try
+      (testing "an older operator instance under a newer one"
+        (let [older (:instance-id (send! h studio {:op :cue/launch :cue-id :limit-cue :launch {:params {:level 0.4}}}))
+              newer (:instance-id (send! h studio {:op :cue/launch :cue-id :limit-cue :launch {:params {:level 0.5}}}))]
+          (is (= 0.5 (effective h)))
+          (is (refused? (tool! h "set_parameter" {:instance-id older :param "level" :value 0.95})))
+          (is (= :accepted (:status (send! h studio {:op :instance/end :instance-id newer}))))
+          (dotimes [_ 10] ((:tick! h)))
+          (is (= 0.4 (effective h)) "Ending the newer one exposes the operator's own value")))
+      (testing "an operator :min of two bindings"
+        (is (= :accepted (:status (send! h studio {:op :cue/launch :cue-id :other :launch {:params {:level 0.6}}}))))
+        (let [reply (show/submit! (:rt h) :settings
+                                  {:scope :lighting-budget
+                                   :values {:enabled? true
+                                            :global {:limit {:op :min :default 0.9
+                                                             :args [bound {:cue-id :other :param :level :default 0.9}]}}}})]
+          ((:tick! h))
+          (is (= :accepted (:status (deref reply 1000 ::missing)))))
+        (is (= 0.4 (effective h)))
+        (let [other (some (fn [[k v]] (when (= :other (:cue-id v)) k)) (:instances (model h)))]
+          (is (refused? (tool! h "set_parameter" {:instance-id other :param "level" :value 1.0}))
+              "The masked binding cannot be raised either")
+          (is (= 0.6 (level h other)))))
+      (finally (show/stop! (:rt h))))))
+
+(deftest another-conversation-keeps-an-agents-own-lowering
+  (let [h (harness)]
+    (try
+      (operator-limit! h)
+      (let [own (tool-as! h "A" "launch_cue" {:cue-id "limit-cue" :launch {:params {:level 0.3}}})]
+        (is (= :accepted (:status own)))
+        (is (= 0.3 (effective h)))
+        (is (= :accepted (:status (tool-as! h "B" "launch_cue" {:cue-id "other" :launch {:params {:level 0.1}}}))))
+        (is (= :accepted (:status (tool-as! h "B" "set_parameter" {:instance-id (:instance-id own) :param "level" :value 0.3})))
+            "B writes the same value: nothing moves")
+        (is (= :accepted (:status (tool-as! h "A" "stop_instance" {:instance-id (:instance-id own)})))
+            "A may still end its own lowering")
+        (dotimes [_ 10] ((:tick! h)))
+        (is (= 0.5 (effective h))))
+      (finally (show/stop! (:rt h))))))
+
+(deftest an-agent-cannot-cut-short-an-operator-fade
+  (let [h (harness)]
+    (try
+      (let [id (operator-limit! h)
+            fade (send! h studio {:op :param/ramp :instance-id id :param :level :to 0.1 :over {:beats 8}})]
+        (is (= :accepted (:status fade)))
+        (dotimes [_ 20] ((:tick! h)))
+        (is (= 1 (count (get-in (model h) [:event-subscribers :ramps]))))
+        (testing "a write above the fade's target would cancel it, so it is refused"
+          (is (refused? (tool! h "set_parameter" {:instance-id id :param "level" :value 0.45})))
+          (is (= 1 (count (get-in (model h) [:event-subscribers :ramps])))))
+        (testing "a scheduled write is refused the same way when it fires"
+          (let [outcome (schedule! h {:id "cut" :op "param/set" :instance-id id :param "level" :value 0.3})]
+            (is (= :rejected (:status outcome)) (pr-str outcome))))
+        (testing "a write at or below the target is a tightening"
+          (is (= :accepted (:status (tool! h "set_parameter" {:instance-id id :param "level" :value 0.05}))))
+          (dotimes [_ 200] ((:tick! h)))
+          (is (= 0.05 (effective h)))))
       (finally (show/stop! (:rt h))))))
 
 (deftest launches-and-stops-cannot-raise-a-bound-limit
@@ -243,6 +330,13 @@
           (is (= :accepted (:status staged)))
           (is (refused? applied) (pr-str applied))
           (is (= 0.5 (effective h)))
+          (testing "a grid apply by the agent is refused at the boundary and reported as rejected"
+            (is (= :scheduled (:status (send! h agent-source {:op :scene-draft/apply :draft-id "room" :grid {:beats 1}
+                                                              :expected-draft-revision (:draft-revision staged)}))))
+            (dotimes [_ 40] ((:tick! h)))
+            (is (= :rejected (get-in (show/scene-draft (:rt h)) [:last-outcome :status])))
+            (is (= :agent-budget-loosening (get-in (show/scene-draft (:rt h)) [:last-outcome :code])))
+            (is (= 0.5 (effective h))))
           (testing "and accepted from Studio"
             (is (= :accepted (:status (send! h studio {:op :scene-draft/apply :draft-id "room"
                                                        :expected-draft-revision (:draft-revision staged)}))))
@@ -284,13 +378,26 @@
 
 ;; Classification ------------------------------------------------------------
 
-(defn- source-forms [resource]
-  (with-open [reader (java.io.PushbackReader. (io/reader (io/resource resource)))]
-    (binding [*read-eval* false *ns* (the-ns 'tolglow.show)]
-      (doall (take-while #(not= ::eof %) (repeatedly #(read {:eof ::eof :read-cond :allow} reader)))))))
+(defn- source-forms
+  ([resource] (source-forms resource 'tolglow.show))
+  ([resource ns-name]
+   (with-open [reader (java.io.PushbackReader. (io/reader (io/resource resource)))]
+     (binding [*read-eval* false *ns* (the-ns ns-name)]
+       (doall (take-while #(not= ::eof %) (repeatedly #(read {:eof ::eof :read-cond :allow} reader))))))))
 
-(defn- defn-body [resource name]
-  (some #(when (and (seq? %) ('#{defn defn-} (first %)) (= name (second %))) %) (source-forms resource)))
+(defn- calls? [form sym]
+  (boolean (some #(and (seq? %) (= sym (first %))) (tree-seq coll? seq form))))
+
+(defn- callers
+  "The names of the top-level defns in resource whose bodies call sym."
+  [resource ns-name sym]
+  (into #{} (keep #(when (and (seq? %) ('#{defn defn-} (first %)) (calls? (drop 2 %) sym)) (second %)))
+        (source-forms resource ns-name)))
+
+(defn- defn-body* [resource ns-name name]
+  (some #(when (and (seq? %) ('#{defn defn-} (first %)) (= name (second %))) %) (source-forms resource ns-name)))
+
+(defn- defn-body [resource name] (defn-body* resource 'tolglow.show name))
 
 (defn- case-keys
   "The dispatch values of the first (case <sym> ...) inside form."
@@ -342,7 +449,7 @@
   with how it meets the check. A new call site fails this test until it is
   classified here."
   {"tolglow/spatial.clj" [4 "the reducer front itself; its callers are classified"]
-   "tolglow/event_subscribers.clj" [3 "submit-command: guard-result over every scheduled step and ramp commit"]
+   "tolglow/event_subscribers.clj" [3 "inside submit-command, whose callers are counted above"]
    "tolglow/composition.clj" [1 "macro launches as :composition; an agent may not start a run with a bound member"]
    "tolglow/show/scene_draft.clj" [2 "staged steps on a private copy; apply-draft runs guard-result for its applier"]
    "tolglow/knob_candidates.clj" [1 "audition writes on the private Room model only"]
@@ -374,6 +481,19 @@
                           (tree-seq coll? seq cycle))]
       (is (= 1 (count calls)) "The owner applies messages in one place")
       (is (= 1 (count checked)) "and checks each one there")))
+  (testing "inside show.clj only the checking `command` wrapper calls `command*`, and only `command*` calls the reducer"
+    (is (= '#{command command*} (callers "tolglow/show.clj" 'tolglow.show 'command*))
+        "A path switched to command* skips the bound-limit check")
+    (doseq [reducer '[control/apply-command control/apply-domain-command spatial/apply-command]]
+      (is (every? '#{command*} (callers "tolglow/show.clj" 'tolglow.show reducer))
+          (str "A direct " reducer " call in show.clj skips `command`'s check"))))
+  (testing "every caller of the scheduler's submit-command runs the check"
+    (let [submitters (callers "tolglow/event_subscribers.clj" 'tolglow.event-subscribers 'submit-command)]
+      (is (= '#{submit-command admit-bound-ramp commit-ramp apply-step} submitters)
+          "Classify a new submit-command caller and check its result with guard-result")
+      (doseq [caller (disj submitters 'submit-command)]
+        (is (calls? (defn-body* "tolglow/event_subscribers.clj" 'tolglow.event-subscribers caller) 'budget-policy/guard-result)
+            (str caller " submits without the bound-limit check")))))
   (testing "every direct call into the shared reducer is classified"
     (let [root (io/file "src")
           pattern #"\((?:spatial|control)/apply-(?:domain-)?command\b"

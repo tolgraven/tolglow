@@ -3486,7 +3486,9 @@
           (do (reset! state {:last-outcome (outcome :applied {:revision (:revision ack) :time-ms at :beat at-beat})})
               (assoc applied :transport transport))
           (do (swap! state #(-> % (dissoc :pending-apply)
-                                (assoc :last-outcome (outcome :missed (select-keys ack [:code :message])))))
+                                ;; A refusal is not a missed boundary (#901).
+                                (assoc :last-outcome (outcome (if (= :agent-budget-loosening (:code ack)) :rejected :missed)
+                                                              (select-keys ack [:code :message])))))
               model))))))
 
 (def ^:private owner-draft-keys

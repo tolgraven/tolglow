@@ -149,11 +149,14 @@
 
 ;; Limits bound to a cue parameter ------------------------------------------
 
+;; Limits bound to a cue parameter ------------------------------------------
+
 (def ^:private bound-key
-  "Model extension for the bound limits an agent has tightened:
-  {path {:ceiling <value before> :applied <value it left> :session ..}}. A
-  record applies only to its agent session and only while the limit still
-  reads :applied, so the agent may relax its own tightening back to :ceiling."
+  "Model extension for the bound-limit readings an agent has lowered:
+  {reading {:ceiling <value before> :applied <value it left> :session ..}}.
+  A record applies only to its agent session and only while the reading is
+  still :applied, so that session may relax its own lowering back to
+  :ceiling. Another session's write that leaves the reading alone keeps it."
   ::bound-ceiling)
 
 (def ^:private epsilon 1e-9)
@@ -174,6 +177,11 @@
 (defn- leaves [limit]
   (filter :cue-id (tree-seq #(and (map? %) (vector? (:args %))) :args limit)))
 
+(defn- bound-leaves
+  "Each cue parameter the limits read, as {:cue-id :param :default}."
+  [limits]
+  (into [] (comp (mapcat leaves) (map #(select-keys % [:cue-id :param :default])) (distinct)) (vals limits)))
+
 (defn bound-cues
   "The cue IDs the model's bound budget limits read."
   [model]
@@ -183,6 +191,13 @@
   "The effective limit as the allocator resolves it, or nil if it cannot be read."
   [model limit]
   (try (-> (double (signal/value model limit)) (min 1.0) (max 0.0))
+       (catch Exception _ nil)))
+
+(defn- leaf-value
+  "What one bound cue parameter reads: the latest running instance's, or with
+  :instance-id that instance's."
+  [model leaf options]
+  (try (double (signal/value model leaf options))
        (catch Exception _ nil)))
 
 (defn- without-agent-instances
@@ -202,20 +217,77 @@
                  (try (params/resolve-values (:params effect {}) (merge (:params cue {}) (:saved-params cue {})))
                       (catch Exception _ nil)))
         value (get values param)]
-    (if (number? value) value (:default leaf 0))))
+    (double (if (number? value) value (:default leaf 0)))))
 
-(defn- substitute [limit f]
-  (cond (:cue-id limit) (f limit)
-        (and (map? limit) (vector? (:args limit))) (update limit :args (partial mapv #(substitute % f)))
-        :else limit))
+(defn- bound-instances [model cues]
+  (into {} (filter (fn [[_ instance]] (contains? cues (:cue-id instance)))) (:instances model)))
 
-(defn- probes
-  "What a bound limit reads now (:current), once agent-launched instances end
-  (:latent) and on a fresh launch of each cue it reads (:launch)."
-  [model limit]
-  {:current (limit-value model limit)
-   :latent (limit-value (without-agent-instances model) limit)
-   :launch (limit-value model (substitute limit #(launch-value model %)))})
+(defn- narrowed
+  "The model with only the bound cues' instances, which is all a bound limit
+  reads, so each reading scans a handful of instances instead of the show.
+  Parameter responses resolve against the whole show and keep it."
+  [model cues]
+  (if (seq (:responses model)) model (assoc model :instances (bound-instances model cues))))
+
+(defn- same-bound-instances?
+  "Is every instance of a bound cue the identical object in both models?"
+  [before after cues]
+  (let [a (:instances after)
+        bound (fn [n _ instance] (if (contains? cues (:cue-id instance)) (inc n) n))
+        kept (reduce-kv (fn [n id instance]
+                          (cond (not (contains? cues (:cue-id instance))) n
+                                (identical? instance (get a id)) (inc n)
+                                :else (reduced -1)))
+                        0 (:instances before))]
+    (and (not= -1 kept) (= kept (reduce-kv bound 0 a)))))
+
+(defn- readings
+  "Everything a bound limit can come to read, as {reading value}:
+  [:limit path] each limit as its own rule resolves it; for each cue
+  parameter it reads, [:current leaf] now, [:latent leaf] once agent
+  launches end, [:launch leaf] on a later launch, and [:instance id leaf]
+  for every running instance of the cue, masked or not, since ending a newer
+  one or an operator `:min` of two bindings can expose it."
+  [model limits leaves]
+  (let [model (narrowed model (into #{} (map :cue-id) leaves))
+        stripped (without-agent-instances model)]
+    (into (into {} (map (fn [[path limit]] [[:limit path] (limit-value model limit)])) limits)
+          (mapcat (fn [leaf]
+                    (into [[[:current leaf] (leaf-value model leaf {})]
+                           [[:latent leaf] (leaf-value stripped leaf {})]
+                           [[:launch leaf] (launch-value model leaf)]]
+                          (for [[id instance] (:instances model)
+                                :when (and (= (:cue-id leaf) (:cue-id instance)) (= :running (:phase instance)))]
+                            [[:instance id leaf] (leaf-value model leaf {:instance-id id})]))))
+          leaves)))
+
+(defn- same? [x y]
+  (or (= x y) (and (number? x) (number? y) (< (Math/abs (- (double x) (double y))) epsilon))))
+
+(defn- touched?
+  "Could the write have moved anything a bound limit reads? False when every
+  input is the identical object, so most writes skip the readings entirely."
+  [before after cues]
+  (let [same (fn [path] (identical? (get-in before path) (get-in after path)))]
+    (not (and (same [:settings :lighting-budget]) (same [:composition-runs]) (same [:event-subscribers :ramps])
+              (same [:responses]) (or (empty? (:responses after)) (same [:variables]))
+              (or (same [:registry])
+                  (every? (fn [cue-id]
+                            (let [b (get-in before [:registry :cues cue-id]) a (get-in after [:registry :cues cue-id])]
+                              (and (identical? b a)
+                                   (identical? (registry/cue-effect (:registry before) b)
+                                               (registry/cue-effect (:registry after) a)))))
+                          cues))
+              (or (same [:instances]) (same-bound-instances? before after cues))))))
+
+(defn- operator-limit
+  "The limit at path under the setting the agent may not loosen past
+  (`ceiling`), resolved on `model`: a relaxed agent cap may come back up to it."
+  [model path ceiling-settings]
+  (let [limit (if (map? ceiling-settings) (get-in ceiling-settings (conj path :limit)) nil)]
+    (cond (map? limit) (limit-value model limit)
+          (number? limit) (double limit)
+          :else 1.0)))
 
 (defn- started-runs
   "Composition runs the write started, as {id definition}."
@@ -235,75 +307,108 @@
         :when (contains? cues (:cue-id slot))]
     {:path [:compositions id :slots (:id slot)] :reads (:cue-id slot) :probe :macro}))
 
-(defn- same-probes? [a b]
-  (every? (fn [k] (let [x (get a k) y (get b k)]
-                    (or (= x y) (and (number? x) (number? y) (< (Math/abs (- (double x) (double y))) epsilon)))))
-          [:current :latent :launch]))
-
-(defn- bound-problems
-  "Each probe of each bound limit that the write raises past its ceiling: the
-  value before the write, or for the agent session that tightened it, the
-  value before that tightening. Returns {:problems [..] :starts {path [start now]}}."
-  [before after source limits records]
-  (let [owner (session source)]
-    (reduce-kv
-     (fn [result path limit]
-       (let [was (probes before limit) now (probes after limit)
-             {:keys [ceiling applied] record-owner :session} (get records path)
-             start (if (and applied (= owner record-owner) (same-probes? applied was)) ceiling was)
-             reads (mapv #(select-keys % [:cue-id :param]) (leaves limit))
-             raised (fn [probe]
-                      (let [ceiling (get start probe) proposed (get now probe)]
-                        (when (and (some? ceiling) (some? proposed) (> proposed (+ ceiling epsilon)))
-                          {:path (conj path :limit) :reads reads :probe probe :ceiling ceiling :proposed proposed})))]
-         (-> result
-             (update :problems into (keep raised [:current :latent :launch]))
-             (assoc-in [:starts path] [start now]))))
-     {:problems [] :starts {}} limits)))
+(defn- ramp-problems
+  "An operator's ramp of a bound parameter that the write cancels counts as
+  arriving: the agent may leave the parameter at or below the ramp's target,
+  not above it."
+  [before after leaves]
+  (let [kept (into #{} (map (juxt :event-id :destination)) (get-in after [:event-subscribers :ramps]))]
+    (for [{:keys [destination to source] :as ramp} (get-in before [:event-subscribers :ramps])
+          :when (and (= :param (:target destination)) (number? to) (not (agent-source? source))
+                     (not (kept [(:event-id ramp) destination])))
+          :let [instance (get-in after [:instances (:instance-id destination)])]
+          leaf leaves
+          :when (and instance (= :running (:phase instance)) (= (:cue-id leaf) (:cue-id instance))
+                     (= (:param leaf) (:param destination)))
+          :let [value (leaf-value after leaf {:instance-id (:id instance)})]
+          :when (and (some? value) (> value (+ (double to) epsilon)))]
+      {:path [:instances (:id instance) (:param leaf)] :reads (:cue-id leaf) :probe :ramp
+       :ceiling (double to) :proposed value})))
 
 (defn- refuse-bound! [problems policy]
   (throw (ex-info (str "An agent may not raise a lighting budget limit bound to a cue parameter: "
                        (pr-str (mapv (juxt :path :probe) problems)))
                   {:code :agent-budget-loosening :policy policy :loosened problems})))
 
+(defn- reading-path [[kind a b]]
+  (case kind
+    :limit (conj a :limit)
+    :instance [:instances a (:param b)]
+    [:cues (:cue-id a) (:param a)]))
+
+(defn- agent-admit
+  "Refuse an agent write that raises any reading past its ceiling, and return
+  the updated records. A reading's ceiling is its value before the write, or
+  for the session that lowered it, the value before that lowering. A limit
+  may also come back up to what the operator's own setting reads now."
+  [before after source policy limits leaves]
+  (let [owner (session source)
+        records (or (get-in before [:extensions bound-key]) {})
+        was (readings before limits leaves)
+        now (readings after (bound-limits after) leaves)
+        operator-settings (ceiling before source)
+        narrowed-after (narrowed after (into #{} (map :cue-id) leaves))
+        starts (into {} (keep (fn [[k value]]
+                                (when (contains? was k)
+                                  (let [{:keys [ceiling applied] record-owner :session} (get records k)
+                                        start (if (and (some? applied) (= owner record-owner) (same? applied (get was k)))
+                                                ceiling (get was k))
+                                        start (if (and (= :limit (first k)) (some? start))
+                                                (max start (or (operator-limit narrowed-after (second k) operator-settings) 0.0))
+                                                start)]
+                                    [k [start value]]))))
+                     now)
+        problems (concat (for [[k [start value]] starts
+                               :when (and (some? start) (some? value) (> value (+ start epsilon)))]
+                           {:path (reading-path k) :reading k :probe (first k) :ceiling start :proposed value})
+                         (macro-problems before after (set (map :cue-id leaves)))
+                         (ramp-problems before after leaves))]
+    (when (seq problems) (refuse-bound! (vec problems) policy))
+    (reduce-kv (fn [result k [start value]]
+                 (let [{record-owner :session :as record} (get records k)]
+                   (cond
+                     ;; Another session's lowering stays while this write leaves it alone.
+                     (and record (not= owner record-owner))
+                     (if (same? (get was k) value) (assoc result k record) result)
+
+                     (or (nil? start) (nil? value) (same? start value)) result
+
+                     :else (assoc result k {:ceiling start :applied value :session owner}))))
+               {} starts)))
+
 (defn admit-bound
   "Commit-time check for any write that can move a cue parameter a budget
   limit reads. `before` is the model the write applies to and `after` the
   result. Under :tighten-only an agent write throws (code
-  :agent-budget-loosening) when it raises such a limit now, once its own
-  launches end, or on a later launch of the cue, or when it starts a macro
-  with a bound member. An admitted agent write that lowers a limit records
-  its session's ceiling, so the same session may relax it again. A write by
-  anyone else drops the record of each limit whose value it moves."
+  :agent-budget-loosening) when it raises any reading of a bound limit (see
+  `readings`), starts a macro with a bound member, or cancels an operator's
+  ramp of a bound parameter and leaves it above the ramp's target. An
+  admitted agent write that lowers a reading records its session's ceiling,
+  so the same session may relax it again. A write by anyone else drops the
+  record of each reading it moves."
   ([before after source] (admit-bound before after source policy))
   ([before after source policy]
    (let [limits (bound-limits before)
-         records (get-in after [:extensions bound-key])]
+         leaves (bound-leaves limits)
+         records (get-in after [:extensions bound-key])
+         store (fn [records]
+                 (if (empty? records)
+                   (cond-> after (contains? (:extensions after) bound-key) (update :extensions dissoc bound-key))
+                   (assoc-in after [:extensions bound-key] records)))]
      (cond
        (empty? limits) after
 
+       (and (not (agent-source? source)) (empty? records)) after
+
+       (not (touched? before after (set (map :cue-id leaves)))) after
+
        (not (agent-source? source))
-       (if-let [moved (seq (remove #(or (not (contains? limits %))
-                                        (same-probes? (probes before (get limits %)) (probes after (get limits %))))
-                                   (keys records)))]
-         (let [left (apply dissoc records moved)]
-           (if (empty? left) (update after :extensions dissoc bound-key) (assoc-in after [:extensions bound-key] left)))
-         after)
+       (let [was (readings before limits leaves) now (readings after (bound-limits after) leaves)]
+         (store (into {} (filter (fn [[k _]] (and (contains? now k) (same? (get was k) (get now k))))) records)))
 
        (not= :tighten-only policy) after
 
-       :else
-       (let [{:keys [problems starts]} (bound-problems before after source limits (get-in before [:extensions bound-key]))
-             problems (into problems (macro-problems before after (bound-cues before)))
-             _ (when (seq problems) (refuse-bound! problems policy))
-             records (reduce-kv (fn [records path [start now]]
-                                  (if (same-probes? start now)
-                                    (dissoc records path)
-                                    (assoc records path {:ceiling start :applied now :session (session source)})))
-                                (or records {}) starts)]
-         (if (empty? records)
-           (cond-> after (contains? (:extensions after) bound-key) (update :extensions dissoc bound-key))
-           (assoc-in after [:extensions bound-key] records)))))))
+       :else (store (agent-admit before after source policy limits leaves))))))
 
 (defn bound-refusal
   "A rejected command result for an :agent-budget-loosening error, in the
