@@ -60,3 +60,17 @@
                   (handover/fraction from to :linear m0 p) 1.0e-12)))
     (is (nil? (handover/fraction 0.4 0.4 :linear 1.0 0.5)) "no direction to project on")
     (is (close? 0.5 (handover/fraction [0.0 0.0] [1.0 1.0] :linear nil 0.5) 1.0e-12))))
+
+(deftest a-decay-fraction-sheds-the-carried-velocity-early-and-keeps-the-end
+  (doseq [curve [:linear :ease-in-out {:type :spring}] q [0.125 0.5 1.0]]
+    (let [from 0.5 to 0.0 m0 8.0
+          v #(handover/value from to curve m0 q %)]
+      (testing (pr-str curve q)
+        (is (close? m0 (handover/velocity from to curve m0 q 0.0) 1.0e-9) "it still leaves with the carried velocity")
+        (is (= to (v 1.0)))
+        (is (close? (* (- to from) (handover/slope curve 1.0)) (handover/velocity from to curve m0 q 1.0) 1.0e-9))
+        (doseq [p (filter #(>= % q) [q (min 1.0 (+ q 0.1)) 0.99])]
+          (is (close? (+ from (* (- to from) (easing/sample curve p))) (v p) 1.0e-9)
+              "from progress q on it is the authored curve"))
+        (is (<= (- (apply max (map v (range 0.0 1.0 0.001))) from) (+ (* q m0 4/27) 1.0e-9))
+            "the swing past the start is at most q·m0·4/27")))))

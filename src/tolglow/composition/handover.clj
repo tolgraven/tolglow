@@ -2,14 +2,17 @@
   "Velocity-continuous takeover for eased moves (#896). A move that takes over
   from another keeps its authored easing e(p) and adds a decaying Hermite term:
 
-    v(p) = from + (to - from)·e(p) + (m0 - (to - from)·e'(0))·h(p)
-    h(p) = p(1 - p)²
+    v(p) = from + (to - from)·e(p) + (m0 - (to - from)·e'(0))·g(p)
+    g(p) = q·h(p/q) for p < q, else 0;  h(s) = s(1 - s)²
 
-  h is zero at both ends, has unit slope at 0 and zero slope at 1, so the move
-  starts with slope m0 and still reaches to at p = 1 with its authored end
-  slope. m0 is the incoming velocity per unit of the new move's progress (the
-  outgoing slope times the new span), so it does not depend on tempo, frame
-  rate or a clock rebase.
+  g has unit slope at 0 and is zero, with zero slope, from p = q on, so the
+  move starts with slope m0, sheds the carried velocity within the first q of
+  its span and still reaches to at p = 1 with its authored end slope. m0 is
+  the incoming velocity per unit of the new move's progress (the outgoing
+  slope times the new span) and q a fraction of that span, so neither depends
+  on tempo, frame rate or a clock rebase. The caller bounds q by a musical
+  interval of the outgoing move, so a long incoming move does not turn a
+  carried velocity into a long overshoot.
 
   Values are numbers, numeric vectors (colours, positions, ranges) or vectors
   of {:position n :color [...]} gradient stops: every leaf moves on its own.
@@ -133,42 +136,66 @@
   [from to e0 m0]
   (zip-with (fn [a b m] (- (double m) (* (- (double b) (double a)) e0))) from to m0))
 
+(defn- decay
+  "The decay fraction q in (0, 1]: nil means the whole span."
+  ^double [q]
+  (if (and (number? q) (< 0.0 (double q) 1.0)) (double q) 1.0))
+
+(defn term
+  "The handover basis g(p) = q·h(p/q) before p = q and 0 after: unit slope at
+  0, and zero value and slope from q on."
+  ^double [q ^double p]
+  (let [q (decay q)] (if (< p q) (* q (hermite (/ p q))) 0.0)))
+
+(defn term-slope
+  "dg/dp: h'(p/q) before p = q, 0 after."
+  ^double [q ^double p]
+  (let [q (decay q)] (if (< p q) (hermite-slope (/ p q)) 0.0)))
+
 (defn value
   "The unconstrained value at progress p of a move from -> to on curve, taking
-  over with incoming velocity m0 (per unit progress; nil for none). At p = 1 it
-  is exactly to. Bounds and integer rounding belong to the destination schema."
-  [from to curve m0 p]
-  (let [p (max 0.0 (min 1.0 (double p)))
-        e (double (easing/sample curve p))]
-    (cond
-      (>= p 1.0) to
-      (nil? m0) (zip-with (fn [a b] (+ (double a) (* e (- (double b) (double a))))) from to)
-      :else (let [h (hermite p) e0 (double (start-slope curve))]
-              (zip-with (fn [a b c] (+ (double a) (* e (- (double b) (double a))) (* h (double c))))
-                        from to (correction from to e0 m0))))))
+  over with incoming velocity m0 (per unit progress; nil for none) that decays
+  by progress q (nil for the whole span). At p = 1 it is exactly to. Bounds and
+  integer rounding belong to the destination schema."
+  ([from to curve m0 p] (value from to curve m0 nil p))
+  ([from to curve m0 q p]
+   (let [p (max 0.0 (min 1.0 (double p)))
+         e (double (easing/sample curve p))]
+     (cond
+       (>= p 1.0) to
+       (nil? m0) (zip-with (fn [a b] (+ (double a) (* e (- (double b) (double a))))) from to)
+       :else (let [g (term q p) e0 (double (start-slope curve))]
+               (zip-with (fn [a b c] (+ (double a) (* e (- (double b) (double a))) (* g (double c))))
+                         from to (correction from to e0 m0)))))))
 
 (defn velocity
   "dv/dp at progress p, leaf by leaf, or nil where the curve has no finite
   slope there."
-  [from to curve m0 p]
-  (when-let [e' (slope curve p)]
-    (let [p (max 0.0 (min 1.0 (double p)))]
-      (if (nil? m0)
-        (zip-with (fn [a b] (* (double e') (- (double b) (double a)))) from to)
-        (let [h' (hermite-slope p) e0 (double (start-slope curve))]
-          (zip-with (fn [a b c] (+ (* (double e') (- (double b) (double a))) (* h' (double c))))
-                    from to (correction from to e0 m0)))))))
+  ([from to curve m0 p] (velocity from to curve m0 nil p))
+  ([from to curve m0 q p]
+   (when-let [e' (slope curve p)]
+     (let [p (max 0.0 (min 1.0 (double p)))]
+       (if (nil? m0)
+         (zip-with (fn [a b] (* (double e') (- (double b) (double a)))) from to)
+         (let [g' (term-slope q p) e0 (double (start-slope curve))]
+           (zip-with (fn [a b c] (+ (* (double e') (- (double b) (double a))) (* g' (double c))))
+                     from to (correction from to e0 m0))))))))
 
-(defn fraction
-  "The move's progress along from -> to as one number per p, for a display that
-  draws a single curve: the value's projection on the from -> to direction,
-  (v - from)·(to - from) / |to - from|². For a scalar this is the eased
-  fraction plus the handover term; nil when from equals to."
-  [from to curve m0 p]
-  (let [leaves (fn leaves [x] (cond (number? x) [(double x)] (vector? x) (mapcat leaves x)
-                                    :else (mapcat leaves (map x (sort (keys x))))))
-        a (leaves from) b (leaves to) v (leaves (value from to curve m0 p))
+(defn- leaves [x]
+  (cond (number? x) [(double x)] (vector? x) (mapcat leaves x) :else (mapcat leaves (map x (sort (keys x))))))
+
+(defn fraction-of
+  "Where value v lies along from -> to as one number, for a display that draws
+  a single curve: its projection on that direction, (v - from)·(to - from) /
+  |to - from|². nil when from and to are equal within rounding."
+  [from to v]
+  (let [a (leaves from) b (leaves to) v (leaves v)
         d (map - b a)
         norm (reduce + (map * d d))]
-    (when (pos? norm)
+    (when (> norm 1.0e-18)
       (/ (reduce + (map * (map - v a) d)) norm))))
+
+(defn fraction
+  "fraction-of the unconstrained value at progress p."
+  ([from to curve m0 p] (fraction from to curve m0 nil p))
+  ([from to curve m0 q p] (fraction-of from to (value from to curve m0 q p))))

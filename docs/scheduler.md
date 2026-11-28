@@ -178,28 +178,35 @@ place of a top-level timing key.
   from rest. It keeps its authored easing `e(p)` and adds a decaying Hermite
   term:
 
-  `v(p) = from + (to − from)·e(p) + (m0 − (to − from)·e′(0))·p(1 − p)²`
+  `v(p) = from + (to − from)·e(p) + (m0 − (to − from)·e′(0))·g(p)`, with
+  `g(p) = q·h(p/q)` before `p = q`, 0 after, and `h(s) = s(1 − s)²`
 
-  The term is zero at both ends, so the ramp still reaches its exact target at
+  `g` leaves with unit slope and is gone, with zero slope, from `p = q`, so the
+  ramp sheds the carried velocity early and still reaches its exact target at
   its planned end, with its curve's own end slope. `m0` is stored on the ramp
   as `:handover`: the old ramp's slope at the handover frame, per beat (or per
   millisecond for an `:ms` ramp), converted through the transport tempo when
-  the two ramps use different units, times the new ramp's span. It is a
-  velocity per unit of the new ramp's progress, so a tempo change, a clock
-  rebase or a stopped transport leaves it valid, and a backup restores it.
-  Numbers, colours, vectors, ranges and gradients with equal stop counts carry
-  one velocity per component. An eased integer ramp carries the velocity of its
-  unrounded track and still rounds. A linear integer ramp is a stepped move,
-  where only the step crossings show, so it takes over from the position alone
-  and keeps a linear move's crossings. A component its bounds hold carries no velocity,
-  and the destination's bounds still clamp an overshoot. No velocity is
-  carried when the new curve cannot start with a finite slope (`:step`,
-  `:power` below 1, a bezier with a vertical start), into or out of a gradient
-  whose stop counts differ, or across beat and millisecond ramps without a
-  transport tempo. Gesture takeover, modulation precedence and motion speed
-  are unchanged: nothing is clamped or refused for how fast a destination
-  moves. `takeover` in `event_subscribers.clj` decides what a newcomer
-  inherits; the term itself is `tolglow.composition.handover`.
+  the two ramps use different units, times the new ramp's span. `q` is stored
+  as `:handover-decay`: the old ramp's span as a fraction of the new one, at
+  most 1. A long fade that cuts a short move therefore swings only as far as
+  the short move would have (at most `q·m0·4/27` past its start) and turns
+  within the old ramp's span: an 8-beat fade to black that cuts a 1-beat rise
+  at its midpoint peaks near 0.64 about 0.3 beats later and then falls.
+  Both values are per unit of the new ramp's progress, so a tempo change, a
+  clock rebase or a stopped transport leaves them valid, and a backup
+  restores them. Numbers, colours, vectors and ranges carry one velocity per
+  component. A component its bounds hold carries no velocity, and the
+  destination's bounds still clamp an overshoot. Integers carry none: an
+  integer is a stepped destination, where only the step crossings show, so it
+  takes over from the position alone (a linear integer ramp keeps a linear
+  move's crossings). Gradients carry none either, so their colours and stops
+  stay valid. No velocity is carried when the new curve cannot start with a
+  finite slope (`:step`, `:power` below 1, a bezier with a vertical start) or
+  across beat and millisecond ramps without a transport tempo. Gesture
+  takeover, modulation precedence and motion speed are unchanged: nothing is
+  clamped or refused for how fast a destination moves. `takeover` in
+  `event_subscribers.clj` decides what a newcomer inherits; the term itself
+  is `tolglow.composition.handover`.
 - **Override at the domain layer.** Any committed write to the destination
   cancels the ramp. This covers a gesture, a Studio control, a macro, routing,
   automation or another agent. The command hook catches `:gesture/begin` and
@@ -532,16 +539,20 @@ real owner tick and captures ArtDmx packets from the output sink:
 
 [`ramp_handover_test.clj`](../test/tolglow/ramp_handover_test.clj) captures
 16-bit ArtDmx while an ease-in-out ramp is superseded at its fastest point,
-for beat/beat, beat/ms, ms/beat and ms/ms pairs. The change in first
-difference around the handover stays within one 8-bit DMX step (about 0.4
-measured), against 6 to 8 steps with the position-only takeover. The new ramp
-reaches its exact target at its planned end, the timeline `:shape` matches the
-captured output at all 17 samples, a replay is byte-identical and a backup
-keeps `:handover`. Colours carry one velocity per component, an eased integer its
-unrounded velocity (a linear one none), a level held at its bound none, and a `:power 0.5` curve
-keeps its authored start.
+for beat/beat, beat/ms, ms/beat and ms/ms pairs. The velocity jump at the
+handover, from second-order one-sided slopes, is under 0.01 of an 8-bit DMX
+step per frame (tolerance one step), against 6 to 8 steps with the
+position-only takeover. The new ramp reaches its exact target at its planned
+end, the timeline `:shape` matches the captured output at all 17 samples, a
+replay is byte-identical and a backup keeps `:handover` and
+`:handover-decay`. An 8-beat fade that cuts a 1-beat rise stays below 0.7,
+is falling within the rise's span and has no velocity jump. Colours carry
+one velocity per component; integers, gradients and a `:power 0.5` curve
+carry none; a gradient's third ramp and a cancel's hold stay valid; a level
+held at its bound carries no velocity, and its timeline shape shows the clip
+the output has; a ramp to its own position has no shape.
 [`handover_test.clj`](../test/tolglow/composition/handover_test.clj) checks the
-term itself on every curve type.
+term itself on every curve type, with and without a decay fraction.
 
 [`modulation_reload_test.clj`](../test/tolglow/effects/modulation_reload_test.clj)
 covers ramps on a frame with a pending hot reload: a running ramp composes
@@ -561,6 +572,7 @@ a completion the destination refuses is recorded as `:commit-refused`.
 - Push 3 does not yet display the projection. Its pages read the same snapshot
   when one is added.
 - Hardware-timed output and physical device evidence are outside these tests.
-- Studio's Timeline clips a ramp curve to a tenth beyond its box, so the
-  overshoot of a large carried velocity (#896) is cut off on the bar. The
+- Studio's Timeline clips a ramp curve to a tenth beyond its box, so a
+  carried swing (#896) past a ramp's start is cut off on the bar, and a ramp
+  to its own position, which has no `:shape`, draws no curve. The
   projection's `:shape` holds the whole curve.

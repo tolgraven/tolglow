@@ -3,6 +3,7 @@
   velocity (#896), observed through captured 16-bit ArtDmx packets from the
   real owner tick."
   (:require [afterglow.control.model :as control]
+            [afterglow.control.params :as params]
             [afterglow.output.artnet :as artnet]
             [clojure.test :refer [deftest is testing]]
             [tolglow.event-subscribers :as subscribers]
@@ -13,7 +14,8 @@
   {:id :wash :version 1 :category :light
    :params {:level {:type :number :default 0.0 :bounds [0.0 1.0]}
             :tint {:type :color :default [0.0 0.0 0.0]}
-            :steps {:type :integer :default 0 :bounds [0 40]}}
+            :steps {:type :integer :default 0 :bounds [0 40]}
+            :g {:type :gradient :default [{:position 0.0 :color [0.0 0.0 0.0]} {:position 1.0 :color [0.0 0.0 0.0]}]}}
    :outputs {:dimmer {:op :param :key :level}}})
 
 (defn- live-model []
@@ -40,10 +42,12 @@
         sink {:send! (fn [universes _] (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}]
     {:rt (show/create-runtime {:model (live-model) :sink sink :workspace-options nil}) :packets packets}))
 
-(defn- at! [rt time payload]
-  (let [reply (show/submit! rt :command payload nil)]
-    (show/tick! rt time)
-    (deref reply 1000 ::missing)))
+(defn- at!
+  ([rt time payload] (at! rt time payload nil))
+  ([rt time payload authority]
+   (let [reply (show/submit! rt :command payload authority)]
+     (show/tick! rt time)
+     (deref reply 1000 ::missing))))
 
 (defn- ramps [rt] (get-in @(:state rt) [:model :event-subscribers :ramps]))
 
@@ -84,15 +88,19 @@
          :packets @packets})
       (finally (show/stop! rt)))))
 
-(defn- first-differences [frames] (mapv - (rest (map second frames)) (map second frames)))
+(defn- velocity-jump
+  "The jump in velocity, in DMX steps per frame, at the frame at index:
+  second-order one-sided estimates from the two frames before and the two
+  after, so the new curve's acceleration does not count, only a discontinuity
+  in its slope."
+  [xs index]
+  (let [x #(double (nth xs %))
+        before (/ (+ (* 3.0 (x index)) (* -4.0 (x (dec index))) (x (- index 2))) 2.0)
+        after (/ (+ (* -3.0 (x index)) (* 4.0 (x (inc index))) (- (x (+ index 2)))) 2.0)]
+    (Math/abs (- after before))))
 
-(defn- kink
-  "The largest change in first difference on the frames around the handover:
-  a velocity jump shows here, as smooth curvature is far below a DMX step."
-  [frames]
-  (let [index (first (keep-indexed #(when (= handover-ms (first %2)) %1) frames))
-        d (first-differences frames)]
-    (apply max (for [i (range (- index 3) (+ index 3))] (Math/abs (double (- (d (inc i)) (d i))))))))
+(defn- kink [frames]
+  (velocity-jump (mapv second frames) (first (keep-indexed #(when (= handover-ms (first %2)) %1) frames))))
 
 (def ^:private pairs
   [[:beats :beats :linear] [:beats :ms :smoothstep] [:ms :beats :ease-out] [:ms :ms :linear]])
@@ -108,7 +116,7 @@
         ;; the newcomer spans 4 beats, so it leaves at 2.0 per unit of its progress.
         (is (< (Math/abs (- 2.0 (:handover ramp))) 1.0e-6) (pr-str (:handover ramp)))
         (is (<= (kink frames) step-tolerance)
-            (str "no first-difference jump beyond one DMX step at the handover: " (kink frames))))
+            (str "no velocity jump beyond one DMX step per frame at the handover: " (kink frames))))
       (testing (str "the target is reached exactly at the planned end " context)
         (is (= 0.2 level))
         (is (= 0.2 (:value (some #(when (and (= "down" (:event-id %)) (= :completed (:status %))) %) recent))))
@@ -160,17 +168,16 @@
         (first (ramps rt)))
       (finally (show/stop! rt)))))
 
-(deftest colours-and-integers-carry-velocity-per-component-on-the-continuous-track
+(deftest colours-carry-velocity-per-component-and-integers-and-gradients-carry-none
   (let [ramp (simple-scenario :tint [1.0 0.5 0.0] :linear [0.0 0.0 1.0])]
     (is (every? true? (map #(< (Math/abs (- %1 %2)) 1.0e-9) [0.5 0.25 0.0] (:from ramp))))
     ;; Linear over 4 beats at [0.25 0.125 0] per beat, into a 2-beat ramp.
-    (is (every? true? (map #(< (Math/abs (- %1 %2)) 1.0e-9) [0.5 0.25 0.0] (:handover ramp))) (pr-str (:handover ramp))))
-  (let [ramp (simple-scenario :steps 20 :linear 0 :ease-out)]
-    (is (= 10 (:from ramp)) "an integer starts from its rounded value")
-    (is (< (Math/abs (- 10.0 (:handover ramp))) 1.0e-9) "and carries its unrounded velocity: 5 per beat over 2 beats"))
-  (let [ramp (simple-scenario :steps 20 :linear 0)]
-    (is (= 10 (:from ramp)))
-    (is (not (contains? ramp :handover)) "a linear integer ramp is a stepped move and keeps linear crossings"))
+    (is (every? true? (map #(< (Math/abs (- %1 %2)) 1.0e-9) [0.5 0.25 0.0] (:handover ramp))) (pr-str (:handover ramp)))
+    (is (= 1.0 (:handover-decay ramp)) "the outgoing span is longer than the incoming one"))
+  (doseq [curve [:ease-out :linear]]
+    (let [ramp (simple-scenario :steps 20 :linear 0 curve)]
+      (is (= 10 (:from ramp)))
+      (is (not (contains? ramp :handover)) (str "an integer is a stepped destination: " curve))))
   (testing "a curve that cannot start with a finite slope keeps its authored start"
     (let [{:keys [rt]} (harness)]
       (try
@@ -181,23 +188,102 @@
           (is (not (contains? (first (ramps rt)) :handover))))
         (finally (show/stop! rt))))))
 
-(deftest a-value-held-at-its-bound-carries-no-velocity
-  ;; a's midpoint moves at 1 per beat; b, to 0.9 over 4 beats, carries that
-  ;; into an overshoot that the [0 1] bounds hold at 1.0 by beat 2.5, where c
-  ;; takes over: the held level is not moving, so c starts at rest.
+(deftest a-long-fade-sheds-the-carried-velocity-within-the-outgoing-span
+  ;; A 1-beat rise is cut at its midpoint (0.5, rising 1 per beat) by an 8-beat
+  ;; fade to black. The fade keeps the rise's velocity but sheds it within one
+  ;; beat, the outgoing span: the light swings a little higher and is falling
+  ;; well inside that beat, never pinned at full.
   (let [{:keys [rt packets]} (harness)]
     (try
       (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
-            ramp! (fn [t event-id to beats curve]
+            frame (fn [t] [t (/ (dmx-steps (peek @packets)) 255.0)])]
+        (at! rt 250 {:op :param/ramp :event-id "rise" :instance-id id :param :level :to 1.0 :over {:beats 1} :source poster})
+        (let [before (mapv (fn [t] (show/tick! rt t) (frame t)) (range 275 500 frame-ms))
+              _ (at! rt 500 {:op :param/ramp :event-id "fade" :instance-id id :param :level :to 0.0 :over {:beats 8} :source poster})
+              fade (first (ramps rt))
+              handover (frame 500)
+              after (mapv (fn [t] (show/tick! rt t) (frame t)) (range 525 4600 frame-ms))
+              peak (apply max (map second (concat before [handover] after)))
+              falling-from (some (fn [[[_ a] [t b]]] (when (< b a) t)) (partition 2 1 (cons handover after)))]
+          (is (< (Math/abs (- 8.0 (:handover fade))) 1.0e-9) "the rise's 1 per beat over an 8-beat span")
+          (is (= 0.125 (:handover-decay fade)) "shed within the 1-beat outgoing span")
+          (is (< peak 0.7) (str "the swing stays near where the rise was cut, not at full: " peak))
+          (is (<= falling-from 1000) (str "the light is falling within one outgoing span of the handover: " falling-from))
+          (is (apply >= (map second (drop-while #(< (first %) 1000) after))) "and keeps falling")
+          (is (= 0.0 (second (last after))) "it reaches black at its planned end")
+          (is (<= (velocity-jump (mapv #(* 255.0 (second %)) (concat before [handover] after)) (count before))
+                  step-tolerance)
+              "and the handover has no velocity kink")))
+      (finally (show/stop! rt)))))
+
+(deftest a-gradient-takes-over-from-its-position-and-stays-valid
+  (let [{:keys [rt]} (harness)
+        schema (get-in effect [:params :g])
+        white [{:position 0.0 :color [1.0 1.0 1.0]} {:position 1.0 :color [1.0 1.0 1.0]}]
+        black [{:position 0.0 :color [0.0 0.0 0.0]} {:position 1.0 :color [0.0 0.0 0.0]}]
+        g (fn [id] (get-in @(:state rt) [:model :instances id :params :g]))]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+            ramp! (fn [t event-id to beats] (at! rt t {:op :param/ramp :event-id event-id :instance-id id :param :g
+                                                       :to to :over {:beats beats} :source poster}))]
+        (ramp! 250 "a" white 1)
+        (doseq [t (range 275 500 frame-ms)] (show/tick! rt t))
+        (is (= :accepted (:status (ramp! 500 "b" white 8))))
+        (is (not (contains? (first (ramps rt)) :handover)) "a gradient carries no velocity")
+        (doseq [t (range 525 1500 frame-ms)] (show/tick! rt t))
+        (is (params/valid-value? schema (get-in (subscribers/frame-overlays (:model @(:state rt)) 1500) [:params id :g])))
+        (is (= :accepted (:status (ramp! 1500 "c" black 2))) "a third ramp takes over a valid value")
+        (doseq [t (range 1525 1750 frame-ms)] (show/tick! rt t))
+        ;; A cancel holds the frame value through the same path a gesture takes over by.
+        (is (= :accepted (:status (at! rt 1750 {:op :schedule/cancel :event-ids ["c"] :source poster}))))
+        (is (params/valid-value? schema (g id)) (str "the hold commits a valid frame value: " (pr-str (g id))))
+        (is (not= black (g id)) "where the ramp was, not its target"))
+      (finally (show/stop! rt)))))
+
+(deftest a-ramp-to-its-own-position-swings-and-has-no-shape
+  (let [{:keys [rt]} (harness)]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))]
+        (at! rt 250 {:op :param/ramp :event-id "a" :instance-id id :param :level :to 1.0 :over {:beats 4} :source poster})
+        (doseq [t (range 275 handover-ms frame-ms)] (show/tick! rt t))
+        (at! rt handover-ms {:op :param/ramp :event-id "b" :instance-id id :param :level :to 0.5 :over {:beats 4} :source poster})
+        (let [b (first (ramps rt))
+              view (show/timeline rt {:bars 2})]
+          (is (< (Math/abs (- 0.5 (:from b))) 1.0e-9))
+          (is (pos? (:handover b)) "it keeps the rise's velocity, so it swings up and returns")
+          (is (nil? (:shape (some #(when (= "b" (:event-id %)) %) (:ramps view))))
+              "with :from equal to :to there is no direction to draw a shape along")))
+      (finally (show/stop! rt)))))
+
+(deftest a-value-held-at-its-bound-carries-no-velocity-and-the-shape-shows-the-clip
+  ;; a rises 1 per beat; cut at 0.9 by b, to 0.95 over 1 beat, it swings past
+  ;; 1.0, which the [0 1] bounds hold, and c takes over there: the held level
+  ;; is not moving, so c starts at rest. b's timeline shape is clipped as the
+  ;; output is.
+  (let [{:keys [rt packets]} (harness)]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+            ramp! (fn [t event-id to beats]
                     (at! rt t {:op :param/ramp :event-id event-id :instance-id id :param :level :to to
-                               :over {:beats beats} :curve curve :source poster}))]
-        (ramp! 250 "a" 1.0 2 :ease-in-out)
-        (doseq [t (range 275 750 frame-ms)] (show/tick! rt t))
-        (ramp! 750 "b" 0.9 4 :linear)
-        (is (< (Math/abs (- 4.0 (:handover (first (ramps rt))))) 1.0e-9))
-        (doseq [t (range 775 handover-ms frame-ms)] (show/tick! rt t))
-        (ramp! handover-ms "c" 0.0 2 :linear)
+                               :over {:beats beats} :source poster}))
+            level (fn [] (/ (dmx-steps (peek @packets)) 255.0))]
+        (ramp! 250 "a" 1.0 1)
+        (doseq [t (range 275 700 frame-ms)] (show/tick! rt t))
+        (ramp! 700 "b" 0.95 1)
+        (let [b (first (ramps rt))
+              shape (:shape (some #(when (= "b" (:event-id %)) %) (:ramps (show/timeline rt {:bars 2}))))
+              frames (into {700 (level)} (map (fn [t] (show/tick! rt t) [t (level)])) (range 725 1000 frame-ms))]
+          (is (< (Math/abs (- 0.9 (:from b))) 1.0e-9))
+          (is (< (Math/abs (- 1.0 (:handover b))) 1.0e-9))
+          ;; b spans 500 ms, so samples 0, 4 and 8 land on frames 700, 825 and 950.
+          (doseq [i [0 4 8]
+                  :let [t (+ 700 (* i 125/4))]]
+            (is (< (Math/abs (- (frames t) (+ 0.9 (* (shape i) 0.05)))) 2.0e-4) (pr-str {:i i :t t :shape (shape i)})))
+          (is (= 1.0 (frames 825)) "the swing is held at the bound")
+          (is (< (Math/abs (- 2.0 (shape 4))) 1.0e-9) "and drawn there"))
+        (ramp! 1000 "c" 0.0 2)
         (let [c (first (ramps rt))]
           (is (= 255.0 (dmx-steps (peek @packets))) "b is held at the upper bound")
-          (is (= [1.0 0.0] [(:from c) (:handover c)]) (pr-str c))))
+          (is (== 1.0 (:from c)))
+          (is (== 0.0 (:handover c)) (pr-str c))))
       (finally (show/stop! rt)))))
