@@ -85,6 +85,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [3D rig editor](rig-editor.md) | Draft fixture/truss placement, direct musical aim paths, explicit cue creation and saved-path editing |
 | [Auto show](auto-show.md) | Seeded cue selection on the beat: typed parameter domains and palettes, musical section plans, quiet and strobe contrast, and handing looks to a performer |
 | [Rehearsal with the agent](rehearsal.md) | Recorded club and Push-led concert passages played by one agent through the real show, reviewed for phrasing, repetition, contrast, stops, anchors kept and what varied between takes; a Room-only real-time path |
+| [Agent wire form](agent-wire.md) | Normative schemas a model emits, the static structured-output limit count, and the path from a recorded reply through validation and lowering to the show owner |
 | [Energy autopilot](energy-autopilot.md) | Steer brightness and visual activity over musical time, admit and retire cues, and overdrive or whiten nearby fixtures |
 | [Group lighting scenes](group-lighting-scenes.md) | Match unequal fixtures to a common brightness and cap the number and wattage of active sources |
 | [Output response](output-response.md) | Set attack and release for fixture light and for the conductor’s changing targets |
@@ -118,6 +119,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Show authoring](product/show-authoring.md) | Definitions, sequences, envelopes, randomization and auto show |
 | [Integrations](product/integrations.md) | Live, audio, agents, fixture sources, simulator and robotics |
 | [Local model lab](model-lab/README.md) | Prepared show, Clojure and GLSL corpora, model choices, tokenizer audit, hardware scenarios and release gates |
+| [Native show-control agent research](research/native-agent/README.md) | Proposed model strategy, observation and action interface with wire schemas, orchestration, learning loop and cross-rig translation for #821 and #861: architecture, phased plan with gates, issue map, operator decisions and engineering defaults (research only) |
 | [Roadmap](roadmap.md) | Completed v1 milestones and remaining dependency order |
 | [GitHub Issues](https://github.com/tolgraven/tolglow/issues) | Open work, completed changes, acceptance criteria and verification |
 | [Work log](work-log.md) | Dated evidence and decisions |

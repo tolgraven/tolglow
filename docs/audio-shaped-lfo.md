@@ -407,14 +407,19 @@ jitter and bound, and ten-minute ±100 ppm and out-of-bound capture runs.
   seamless input: an early version of the QA source that re-read the passage
   at each block's transport beat put a seam in every block, and every cycle
   window reported low confidence while envelopes were unaffected.
-- Cycle mode's YIN reads the last 2 × max-lag samples before the tail guard
-  (67 ms on the full band at 48 kHz); refining the period and averaging the
-  shape read up to eight periods before it. Before the guard, input 1.5–2 ms
-  ahead of the transport put the next bar's first note in the tail (the QA
-  source did this until it reported its own start time,
-  [#878](https://github.com/tolgraven/tolglow/issues/878)); the guard and the
-  drift correction above now cover a clock up to about the guard late and a
-  device clock up to 250 ppm off. A real interface and a beat follower have
-  not been qualified: their latency, jitter and drift are synthetic here.
+- Cycle mode finds the period with YIN on the last 2 × max-lag samples
+  before the tail guard (67 ms on the full band at 48 kHz), then refines it
+  and averages the shape over up to eight periods ending there. Before the
+  guard, replaying the delayed synth 50 samples (1 ms) ahead of the transport
+  still gave 0.91–0.93 confidence; 100 samples ahead gave 0.62–0.66 and 300
+  gave 0, because the next bar's first note was in the analysed tail. The QA
+  source started its passage 4–7 ms ahead of the capture's timestamps and
+  failed this way until it reported its own start time
+  ([#878](https://github.com/tolgraven/tolglow/issues/878)). A real line is
+  timestamped from its own sample counter and hears the music after the beat,
+  which is safe. The guard and the drift correction above now cover a clock
+  up to about the guard late and a device clock up to 250 ppm off. A real
+  interface and a beat follower have not been qualified: their latency,
+  jitter and drift are synthetic here.
 - Ship/defer: the slice is ready to try on real material; the decision on
   defaults per instrument waits for the recordings above.
