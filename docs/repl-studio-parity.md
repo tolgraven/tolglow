@@ -735,7 +735,8 @@ frame or more.
 
 A quantized apply fires where grid cue launches fire, after the cycle's queued
 input, so an earlier Discard or instance end is applied first. A clock source
-change or a backward beat jump reports the apply as missed. The audition itself
+change or a backward beat jump reports the apply as missed; a phase nudge of
+at most 1/4 beat keeps it on its boundary. The audition itself
 follows the jump: its private musical anchors take the same rebase as the live
 show's. While an apply is scheduled, Discard is the only way to cancel it.
 

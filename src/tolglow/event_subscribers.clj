@@ -1428,9 +1428,16 @@
 ;; Clock discontinuities, restart and restore -------------------------------
 
 (def phase-tolerance
-  "A forward clock correction at most this many beats (a Link phase nudge)
-  is continuous: absolute events it crosses fire now instead of being missed."
+  "A clock correction of at most this many beats in either direction (a Link
+  phase nudge) is continuous: absolute and grid events keep their musical
+  targets, and those a forward one crosses fire now instead of being missed."
   1/4)
+
+(defn phase-nudge?
+  "Whether a clock rebase of offset beats is a phase nudge rather than a seek
+  or loop: at most phase-tolerance either way."
+  [offset]
+  (<= (- phase-tolerance) offset phase-tolerance))
 
 (defn- rebase-outcome
   "Move one recent outcome's beat coordinates by a clock rebase offset."
@@ -1449,8 +1456,13 @@
   "Apply a seek, loop or clock-source change. Relative waits and beat ramps keep
   their remaining musical time. :grid steps re-quantize to the next boundary
   from the new position. Absolute (:at) events before the new beat are
-  reported missed and dropped, so a later return cannot fire them twice. A
-  small forward correction (<= phase-tolerance) leaves them due now.
+  reported missed and dropped, so a later return cannot fire them twice.
+
+  A phase nudge (phase-nudge?, either direction) moves neither: :grid and
+  :at events keep their due beats. A forward one leaves those it crosses due
+  now; after a backward one each still fires once, when the transport reaches
+  it again. Re-quantizing after a backward nudge just past a bar line would
+  instead move a next-bar event onto the bar just crossed (#936).
 
   Recent outcomes are history on the old timeline. Their beat coordinates
   (:at-beat, :due-beat and a beat ramp's :start/:end) take the same shared
@@ -1464,7 +1476,7 @@
   (let [runs (get-in model [:event-subscribers :runs] [])
         meter (get-in model [:transport :meter])
         now (get-in model [:transport :time-ms] (:time-ms model))
-        small? (<= 0 offset phase-tolerance)
+        small? (phase-nudge? offset)
         step #(get (:steps %) (:index %))
         grid? #(and (= :absolute (:anchor %)) (contains? (step %) :grid))
         missed? #(and (= :absolute (:anchor %)) (not (grid? %)) (not small?) (< (:due-beat %) new-beat))

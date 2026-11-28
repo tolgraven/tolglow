@@ -192,7 +192,13 @@ before merging a discontinuous captured clock, once per source/epoch/backwards
 transition. A selected external source that has not supplied a clock pauses local
 musical progress until its first capture arrives.
 
-A backward beat with the same source is also a discontinuity. A forward seek
+A backward beat with the same source is also a discontinuity. One of at most
+`subscribers/phase-tolerance` (1/4 beat), such as a Link phase nudge, still
+rebases and fences output presentation, but it is not a seek for grid events:
+scheduled `:grid` and `:at` events, pending grid cue launches and a scheduled Room
+apply keep their musical targets and fire once when the transport reaches them
+again (#936). A larger backward jump re-quantizes `:grid` events and misses the
+pending launches and apply. A forward seek
 needs the source to change its epoch or explicitly signal that event; a large
 number alone cannot tell whether time genuinely elapsed. The host should invoke
 rebasing before composition, modulation, routing and engine advancement so none

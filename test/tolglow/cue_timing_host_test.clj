@@ -237,6 +237,45 @@
       (is (empty? (:instances (model runtime))))
       (finally (show/stop! runtime)))))
 
+(deftest a-phase-nudge-keeps-a-pending-grid-launch-and-a-backward-seek-misses-it
+  ;; #936: a backward correction of at most 1/4 beat from the same source still
+  ;; rebases and fences presentation, but grid launches keep their boundary.
+  (let [runtime (show/create-runtime {:workspace-options nil})
+        manager (connections/sync (:connections runtime))
+        clock! (fn [position at]
+                 (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms at
+                                                    :beat position :bpm 120 :playing? true :confidence 1
+                                                    :discontinuity? false})
+                 (show/tick! runtime at))
+        launches (fn [] (count (filter #(= :ember (:cue-id %)) (vals (:instances (model runtime))))))]
+    (try
+      (sync/select-source! manager :midi-clock)
+      (clock! 4.04 100)
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "next-bar" :ember {:bars 1}) 100))))
+      (is (= 8 (:due-beat (show/quantized-cue-status runtime "next-bar"))))
+      (let [generation @(:presentation-clock runtime)]
+        (clock! 3.94 130)
+        (is (= 3.94 (get-in (model runtime) [:transport :beat])))
+        (is (= (inc generation) @(:presentation-clock runtime)) "output presentation is still fenced"))
+      (is (= :pending (:status (show/quantized-cue-status runtime "next-bar")))
+          "a nudge back across bar 1 keeps the launch on bar 2")
+      (clock! 4.1 160)
+      (clock! 7.9 200)
+      (is (zero? (launches)))
+      (clock! 8.02 230)
+      (is (= [:fired 1] [(:status (show/quantized-cue-status runtime "next-bar")) (launches)]))
+      (clock! 7.96 260)
+      (clock! 8.1 290)
+      (is (= 1 (launches)) "re-crossing the boundary after a nudge does not launch twice")
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "seek" :ember {:bars 1}) 290))))
+      (clock! 7.8 320)
+      (is (= :missed (:status (show/quantized-cue-status runtime "seek")))
+          "a backward seek beyond 1/4 beat misses the boundary, as before")
+      (is (= :clock-changed (:reason (show/quantized-cue-status runtime "seek"))))
+      (clock! 12.1 400)
+      (is (= 1 (launches)))
+      (finally (show/stop! runtime)))))
+
 (deftest one-clock-fence-projects-every-pending-miss-in-order
   (let [runtime (show/create-runtime {:workspace-options nil})
         manager (connections/sync (:connections runtime))

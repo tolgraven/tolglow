@@ -735,6 +735,9 @@
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
+      ;; Owner only: counts the clock discontinuities that move grid launches,
+      ;; every presentation-clock step except a phase nudge (#936).
+      :grid-clock (volatile! 0)
       ;; Owner only: pure bindings of the programs the last frame ran (#875).
       :pure-bindings (atom #{})
       :independent-output? (boolean (:independent-output? options))
@@ -1108,9 +1111,12 @@
                              :receipts (if evicted (subvec receipts 1) receipts)})
            :ack ack})))))
 
-(defn- cue-clock-identity [runtime {:keys [show-id epoch transport]}]
+(defn- cue-clock-identity
+  "The clock a pending grid launch or scheduled Room apply belongs to. A seek,
+  loop or source change replaces it; a phase nudge does not (#936)."
+  [runtime {:keys [show-id epoch transport]}]
   [show-id epoch (:source transport) (:source-epoch transport)
-   (:source-selection-epoch transport) @(:presentation-clock runtime)])
+   (:source-selection-epoch transport) @(:grid-clock runtime)])
 
 (defn- push-gesture-terminal? [payload {::keys [push-source]}]
   (and (#{:gesture/end :gesture/cancel} (:op payload))
@@ -2484,16 +2490,22 @@
                           (and (false? follow-transport?) (false? (get-in model [:transport :playing?])))
                           (assoc :beat (get-in model [:transport :beat]))))]
       (let [before (:transport model)
-            discontinuity? (or (not= (:source before :manual) (:source captured))
-                               (not= (:source-epoch before 0) (:source-epoch captured))
-                               (< (:beat captured) (:beat before))
-                               (and (some? follow-transport?) (:playing? captured)
-                                    (or (false? (:playing? before)) (:link-phase-held? before))))
+            moved-on? (or (not= (:source before :manual) (:source captured))
+                          (not= (:source-epoch before 0) (:source-epoch captured))
+                          (and (some? follow-transport?) (:playing? captured)
+                               (or (false? (:playing? before)) (:link-phase-held? before))))
+            backward? (< (:beat captured) (:beat before))
+            discontinuity? (or moved-on? backward?)
+            ;; A small backward correction from the same running source is a
+            ;; phase nudge (#936): it rebases, but grid launches keep their target.
+            nudge? (and backward? (not moved-on?)
+                        (subscribers/phase-nudge? (- (:beat captured) (:beat before))))
             confidence (:confidence captured)
             captured (select-keys captured [:time-ms :beat :bpm :playing? :meter :source :source-epoch])
             ;; Rebase from the original model once, before applying the captured beat.
             model (if discontinuity? (show-clock/rebase model captured) (update model :transport merge captured))]
         (when discontinuity? (vswap! (:presentation-clock runtime) inc))
+        (when (and discontinuity? (not nudge?)) (vswap! (:grid-clock runtime) inc))
         ;; A local Play command may already have flipped :playing? before the
         ;; subsequent Link sample arrives. Remember that musical anchors were
         ;; frozen until we have the resumed peer phase to rebase them against.
@@ -3441,7 +3453,7 @@
   Steps commit at the boundary's logical time and beat when the cycle allows
   it, otherwise at the earliest consistent time and beat after it; the
   sampled transport is then restored. A clock change or a backward beat jump
-  misses the boundary. Edits go to the cycle's draft view."
+  misses the boundary; a phase nudge keeps it. Edits go to the cycle's draft view."
   [runtime state model time-ms]
   (let [{:keys [draft pending-apply]} @state
         {:keys [command due-beat clock grid last-beat]} pending-apply
@@ -3457,7 +3469,8 @@
 
       (not= clock (cue-clock-identity runtime model)) (missed :clock-changed)
 
-      (and (number? last-beat) (< beat last-beat)) (missed :clock-moved-back)
+      (and (number? last-beat) (< beat last-beat) (not (subscribers/phase-nudge? (- beat last-beat))))
+      (missed :clock-moved-back)
 
       (or (not playing?) (< beat due-beat))
       (do (swap! state assoc-in [:pending-apply :last-beat] beat) model)

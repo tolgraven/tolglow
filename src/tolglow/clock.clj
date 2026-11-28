@@ -134,8 +134,10 @@
   Shift active instance beat anchors and beat timers, frame beat bookkeeping,
   responses, beat sequence positions/windows, relative subscriber and scheduled waits, beat
   ramps, recent scheduler outcomes, auto beat schedules, signal routing and modulation
-  schedules/glides/holds and audio-shaped LFO morphs. Absolute :at/:grid events behind the new beat are reported
-  missed. Private system clock anchors and beat gate timers shift;
+  schedules/glides/holds and audio-shaped LFO morphs. Absolute :at events behind the new beat are reported
+  missed and :grid events re-quantize, except after a phase nudge of at most
+  subscribers/phase-tolerance either way, which keeps both on their musical
+  targets. Private system clock anchors and beat gate timers shift;
   elapsed pause offsets do not. Millisecond anchors/timers, durations, IDs/tokens,
   canonical parameters, captured definitions and arbitrary effect state stay as
   they were. Absolute oscillators intentionally read the new transport beat.

@@ -23,8 +23,8 @@ the same action vocabulary. Each step accepts one timing key:
 | --- | --- | --- |
 | `:delay {:beats 2}` | After the preceding step of the same sequence | Keeps its remaining musical wait |
 | `:in {:bars 4}` | After the triggering event, or after the posting beat for a scheduled event | Keeps its remaining musical wait |
-| `:at {:bar 64}` | At an absolute transport position: `:beat`, `:bar` and/or `:phrase`, added together. A position already behind the transport is rejected when posted | Reported as missed if the new position is past it. It is then dropped and never fires twice. A forward correction of at most 1/4 beat, such as a Link phase nudge, leaves it due now instead |
-| `:grid {:phrases 1}` | At the next boundary at or after the preceding step. An exact boundary is due now, as in `cue_timing` | Re-quantized to the next boundary from the new position |
+| `:at {:bar 64}` | At an absolute transport position: `:beat`, `:bar` and/or `:phrase`, added together. A position already behind the transport is rejected when posted | Reported as missed if the new position is past it. It is then dropped and never fires twice. A phase nudge (a correction of at most 1/4 beat either way, such as Link's) keeps it: a forward one it crosses leaves it due now, and after a backward one it fires once when the transport reaches it again |
+| `:grid {:phrases 1}` | At the next boundary at or after the preceding step. An exact boundary is due now, as in `cue_timing` | Re-quantized to the next boundary from the new position. A phase nudge keeps its boundary, so a backward nudge just past a bar line does not move a next-bar event onto the bar just crossed |
 
 Positions are **zero-based** transport coordinates, matching
 `[:clock/bar]` in [reactive clock subscriptions](reactive.md#musical-subscriptions-and-effect-watchers):
