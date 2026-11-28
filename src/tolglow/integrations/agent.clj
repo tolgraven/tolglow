@@ -241,7 +241,8 @@
         response (transport req
                             (fn [chunk]
                               (require-running! cancelled?)
-                              (when (< (.length raw) max-logged-reply-chars) (.append raw ^String chunk))
+                              (when (and (:on-decision options) (< (.length raw) max-logged-reply-chars))
+                                (.append raw ^String chunk))
                               (let [parsed (providers/stream-feed @stream chunk)]
                                 (reset! stream (:state parsed))
                                 (consume! (remove #(= :done (:type %)) (:events parsed)))))
@@ -254,7 +255,10 @@
       (reset! stream (:state finished))
       (consume! (:events finished)))
     (when (seq @errors) (throw (ex-info "Provider stream failed" {:agent/error :provider-stream :errors @errors})))
-    {:text (str text) :raw (str raw) :tools (providers/completed-tools @stream)}))
+    {:text (str text) :raw (when (:on-decision options) (str raw))
+     ;; Accumulated argument JSON per call, whole even when streamed in fragments.
+     :argument-texts (mapv #(str (:arguments %)) (vals (:tools @stream)))
+     :tools (providers/completed-tools @stream)}))
 
 (defn- execute-tool! [call definitions executed dispatch! emit! cancelled? metadata]
   (require-running! cancelled?)
@@ -284,14 +288,26 @@
               :result result :replayed? (boolean same-call?)}}))
 
 (defn- log-decision!
-  "Hand one round's decision to the caller's :on-decision (#856), with the
-  credential scrubbed. A failing logger never changes the run."
-  [on-decision credential decision]
+  "Hand one round's decision to the caller's :on-decision (#856). The
+  credential is replaced in every string. Streamed text can split it across
+  events, where no string holds it whole: when the reply's assembled text or
+  tool arguments contain it, the raw reply is dropped (:reply-redacted?).
+  :redacted? marks any replacement. A failing logger never changes the run."
+  [on-decision credential decision response]
   (when on-decision
     (try
-      (on-decision (if (str/blank? credential) decision
-                       (walk/postwalk #(if (string? %) (str/replace % ^String credential "[REDACTED]") %) decision)))
-      (catch Exception _ nil))))
+      (on-decision
+       (if (str/blank? credential)
+         decision
+         (let [^String credential credential
+               in-reply? (some #(str/includes? (str %) credential)
+                               (into [(:text response) (:raw response)] (:argument-texts response)))
+               anywhere? (or in-reply? (str/includes? (pr-str (dissoc decision :raw)) credential))]
+           (cond-> (walk/postwalk #(if (string? %) (str/replace % credential "[REDACTED]") %) (dissoc decision :raw))
+             (not in-reply?) (assoc :raw (:raw decision))
+             in-reply? (assoc :raw nil :reply-redacted? true)
+             anywhere? (assoc :redacted? true)))))
+      (catch Throwable _ nil))))
 
 (defn run!
   "Run a bounded provider/tool conversation. Tools are generic declarations.
@@ -308,8 +324,12 @@
   after its tools ran (#856): :run-id, :round, :conversation-id, :provider,
   :model, :messages (as sent), :tools (declarations), :raw (the streamed reply
   text), :text, :results (per call :id :name :arguments :command-id :problems
-  :result :replayed?), :error for a reply rejected before dispatch, and
-  :timing {:policy-ms :admit-ms}. The credential is scrubbed first. It runs on
+  :result :replayed?), :error for a reply rejected before dispatch,
+  :timing {:policy-ms :admit-ms} and :basis, the value of :decision-basis (a
+  function of no arguments, called on this thread before each round's
+  request, so a round records the show it asked about). The credential is
+  replaced first; a reply that held it keeps no :raw (:reply-redacted?). The
+  raw reply is only captured when :on-decision is supplied. The hook runs on
   this thread, so it must hand off and return (tolglow.agent-log.writer)."
   ([config credential messages tools dispatch! emit!]
    (run! config credential messages tools dispatch! emit! {}))
@@ -320,7 +340,8 @@
          transport (get options :transport providers/http-transport!)
          definitions (into {} (map (juxt :name identity)) tools)
          on-decision (:on-decision options)
-         decision (fn [round sent response started dispatched results & [error]]
+         decision-basis (:decision-basis options)
+         decision (fn [round sent basis response started dispatched results & [error]]
                     (log-decision! on-decision credential
                                    (cond-> {:run-id run-id :round round :conversation-id (:conversation-id options)
                                             :provider (:provider config) :model (:model config)
@@ -328,7 +349,9 @@
                                             :results results
                                             :timing {:policy-ms (/ (- dispatched started) 1e6)
                                                      :admit-ms (/ (- (System/nanoTime) dispatched) 1e6)}}
-                                     error (assoc :error error))))
+                                     basis (assoc :basis basis)
+                                     error (assoc :error error))
+                                   response))
          progress (atom {:messages messages :rounds 0 :tool-calls 0})]
      (when-not (and (every? #(and (integer? %) (pos? %)) [max-rounds max-tools])
                     (instance? clojure.lang.IAtom cancelled?) (ifn? dispatch!) (ifn? emit!)
@@ -341,20 +364,22 @@
          (require-running! cancelled?)
          (when (>= round max-rounds)
            (throw (ex-info "Agent round limit reached" {:agent/error :round-limit})))
-         (let [started (System/nanoTime)
+         (let [basis (when (and on-decision decision-basis)
+                       (try (decision-basis) (catch Throwable _ nil)))
+               started (System/nanoTime)
                sent conversation
                response (provider-round! config credential conversation tools transport emit! cancelled? options round)
                dispatched (System/nanoTime)
                calls (:tools response)
                _ (when (some #(or (:error %) (not (and (string? (:id %)) (not (str/blank? (:id %)))))) calls)
-                   (decision round sent response started dispatched [] :invalid-tool-call)
+                   (decision round sent basis response started dispatched [] :invalid-tool-call)
                    (throw (ex-info "Provider returned invalid tool JSON or identity" {:agent/error :invalid-tool-call})))
                assistant {:role :assistant :content (:text response)
                           :tool-calls (mapv (fn [call] {:id (:id call) :name (:name call) :arguments (:input call)}) calls)}
                conversation (conj (vec conversation) assistant)]
            (reset! progress {:messages conversation :rounds (inc round) :tool-calls tool-count})
            (if (empty? calls)
-             (let [_ (decision round sent response started dispatched [])
+             (let [_ (decision round sent basis response started dispatched [])
                    result {:status :completed :run-id run-id :text (:text response)
                            :messages conversation :rounds (inc round) :tool-calls tool-count}]
                (emit-event! emit! cancelled? {:type :agent/done :run-id run-id :status :completed})
@@ -370,7 +395,7 @@
                                            {:executed (:executed result) :messages (conj messages (:message result))
                                             :records (conj records (:record result))}))
                                        {:executed executed :messages [] :records []} calls)]
-                 (decision round sent response started dispatched (:records processed))
+                 (decision round sent basis response started dispatched (:records processed))
                  (reset! progress {:messages (into conversation (:messages processed))
                                    :rounds (inc round) :tool-calls (+ tool-count (count calls))})
                  (recur (:messages @progress) (inc round)

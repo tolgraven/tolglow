@@ -10,7 +10,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [tolglow.agent-log :as agent-log])
-  (:import [java.io File]
+  (:import [java.io File RandomAccessFile]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files StandardCopyOption StandardOpenOption OpenOption CopyOption]
            [java.util.concurrent ArrayBlockingQueue TimeUnit]
@@ -23,8 +23,20 @@
     (when-not hex (throw (ex-info "Not a blob reference" {:ref ref})))
     (io/file (.getParentFile (.getAbsoluteFile (io/file path))) "blobs" "sha256" hex)))
 
-(defn- append-line! [path ^String line]
-  (let [file (io/file path)]
+(defn- ends-mid-line?
+  "True when file is not empty and its last byte is not a newline: a torn
+  line from an interrupted append."
+  [^File file]
+  (and (.exists file) (pos? (.length file))
+       (with-open [f (RandomAccessFile. file "r")]
+         (.seek f (dec (.length f)))
+         (not= 10 (.read f)))))
+
+(defn- append-line!
+  "Append line, starting on a fresh line after a torn one."
+  [path ^String line]
+  (let [file (io/file path)
+        line (if (ends-mid-line? file) (str "\n" line) line)]
     (io/make-parents file)
     (Files/write (.toPath file) (.getBytes line StandardCharsets/UTF_8)
                  ^"[Ljava.nio.file.OpenOption;"
@@ -62,7 +74,8 @@
                  ^Runnable
                  (fn []
                    (loop []
-                     (let [entry (.take queue)]
+                     ;; An interrupt stops the thread; log! then refuses.
+                     (let [entry (try (.take queue) (catch InterruptedException _ stop))]
                        (when-not (identical? entry stop)
                          (try
                            (doseq [[ref text] (:blobs entry)] (put-blob! path ref text))
@@ -79,11 +92,13 @@
 
 (defn log!
   "Queue entry ({:record :blobs}, from agent-log/decision-record) for the
-  writer thread. Returns true when queued, false when the writer is closed or
-  its queue is full; never blocks."
+  writer thread. Returns true when queued, false when the writer is closed,
+  its thread has stopped or its queue is full; never blocks."
   [writer entry]
-  (let [{:keys [queue counters closed?]} writer]
-    (if (and (not @closed?) (.offer ^ArrayBlockingQueue queue entry))
+  (let [{:keys [queue counters closed? ^Thread thread last-error]} writer
+        alive? (.isAlive thread)]
+    (when-not (or alive? @closed?) (reset! last-error "The writer thread stopped"))
+    (if (and (not @closed?) alive? (.offer ^ArrayBlockingQueue queue entry))
       (do (.incrementAndGet ^AtomicLong (:accepted counters)) true)
       (do (.incrementAndGet ^AtomicLong (:dropped counters)) false))))
 
@@ -120,10 +135,19 @@
      (assoc (stats writer) :drained? (not (.isAlive thread))))))
 
 (defn read-records
-  "Every record in the log at path, in order, as keyword-keyed data."
+  "Every record in the log at path, in order, as keyword-keyed data. A line
+  that does not parse (torn by an interrupted append) is skipped; the
+  result's metadata lists such lines by number under :torn."
   [path]
   (with-open [reader (io/reader path)]
-    (into [] (comp (remove str/blank?) (map #(json/read-str % :key-fn keyword))) (line-seq reader))))
+    (let [parsed (keep-indexed (fn [i line]
+                                 (when-not (str/blank? line)
+                                   (try [:record (json/read-str line :key-fn keyword)]
+                                        (catch Exception _ [:torn (inc i)]))))
+                               (line-seq reader))
+          parsed (vec parsed)]
+      (with-meta (into [] (keep (fn [[kind value]] (when (= :record kind) value))) parsed)
+        {:torn (into [] (keep (fn [[kind value]] (when (= :torn kind) value))) parsed)}))))
 
 (defn blob-loader
   "A function from blob ref to its text for the log at path. It returns nil

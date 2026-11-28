@@ -77,6 +77,8 @@
       "properties": {
         "observed_beat": {"type": "number"}, "frame": {"type": "integer"}, "rev": {"type": "integer"},
         "decided_beat": {"type": "number"}, "admitted_beat": {"type": "number"}, "admitted_frame": {"type": "integer"},
+        "basis": {"type": "string", "enum": ["round", "run"],
+                  "description": "round: observed_beat, frame and rev were taken before this round's request (run!'s :decision-basis, or round 0). run: they were taken before the run, so a later round cannot be replayed against them."},
         "latency_ms": {"type": "object", "additionalProperties": false,
                        "properties": {"observe": {"type": "number", "minimum": 0}, "policy": {"type": "number", "minimum": 0},
                                       "validate": {"type": "number", "minimum": 0}, "admit": {"type": "number", "minimum": 0}}}
@@ -103,10 +105,11 @@
                        "op": {"type": "string", "maxLength": 128},
                        "valid": {"type": "boolean"},
                        "replayed": {"type": "boolean"},
+                       "redacted": {"type": "boolean", "description": "Its arguments needed redaction; replay refuses to re-apply it."},
                        "arguments": {"type": "object"},
                        "arguments_ref": {"type": "string", "maxLength": 128},
                        "arguments_digest": {"type": "string", "maxLength": 128},
-                       "receipt": {"type": "object"}}
+                       "receipt": {"type": "object", "description": "The bounded receipt, or status, code, digest and the ref of a blob holding it when the record had to spill."}}
       }
     },
     "outcomes": {
@@ -138,7 +141,7 @@
       }
     },
     "omitted": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 64},
-                "description": "Fields whose blob exceeded the blob bound and was not written. Replay refuses a record without its reply."},
-    "redacted": {"type": "boolean", "description": "True when secret-shaped text was scrubbed from a logged value."}
+                "description": "Fields whose blob was not written: request, raw or parsed when over the blob bound, raw-redacted when the decoded reply needed redaction. Replay refuses a record without its reply."},
+    "redacted": {"type": "boolean", "description": "True when the credential or secret-shaped text was replaced in a logged value."}
   }
 }
