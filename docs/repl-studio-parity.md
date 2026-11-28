@@ -1467,6 +1467,18 @@ bad role, the same receipt on either side. Checked by
 `tolglow.rig.roles-test` through the show owner, with Studio's text IDs
 simulated; Studio itself was not opened. [Fixture roles](fixture-roles.md)
 
+A lighting scene (**Perform → Lighting scenes**, `:lighting-scene` from the
+REPL) on a role-named group takes the role's fixtures. A role-shaped group ID
+the rig does not declare, or one that names other fixtures, is refused, so a
+controlled group never redefines a role. The controlled group keeps the
+fixtures it took; a later role edit does not move a running lighting scene
+until it is applied again, and while it runs its group answers the role's
+selector (controlled groups take precedence in target resolution).
+
+A Studio rig save sends the editor's draft. A draft that was already dirty
+before roles were declared from the REPL does not hold `:roles`, and saving it
+drops them; reload the rig in Studio before editing after declaring roles.
+
 **Tracked gap.** Studio cannot show a proposal, edit or confirm roles, read
 the role report, or run and review a retargeting; those are REPL operations
 in `tolglow.rig.roles` and `tolglow.rig.retarget`. Close this when an operator

@@ -80,7 +80,14 @@
     (testing "a role never shadows a patch group"
       (let [tagged (update base :fixtures (fn [fs] (mapv #(update % :groups conj :front.wash) fs)))]
         (is (= [:role-group-collision]
-               (map :code (rig/errors (assoc tagged :roles {:version 1 :assignment {:front.wash.1 [:wash-1]}})))))))
+               (map :code (rig/errors (assoc tagged :roles {:version 1 :assignment {:front.wash.1 [:wash-1]}}))))))
+      (testing "a group tag Studio sent back as text is the same group"
+        (let [tagged (update base :fixtures (fn [fs] (mapv #(update % :groups conj "front.wash") fs)))]
+          (is (= [:role-group-collision]
+                 (map :code (rig/errors (assoc tagged :roles {:version 1 :assignment {:front.wash [:wash-1]}}))))))))
+    (testing "text group tags still propose blinders"
+      (let [shown (update (showcase-rig/rig) :fixtures (fn [fs] (mapv #(update % :groups (partial mapv name)) fs)))]
+        (is (= showcase-proposal (into {} (:assignment (roles/propose shown)))))))
     (testing "a deleted fixture never blocks an edit; the report names it"
       (let [edited (-> (roles/assign base gig-proposal) (update :fixtures #(vec (remove (comp #{:moving-1} :id) %))))]
         (is (= [] (rig/errors edited)))
@@ -152,13 +159,34 @@
           (is (= [[:roles :assignment :stage.wash]] (map :path (get-in refusal [:details :errors]))))
           (is (= [:unknown-role] (map :code (get-in refusal [:details :errors])))))
         (is (= gig-proposal (get-in @(:state rt) [:model :rig :roles :assignment])))
-        (testing "an edit from Studio's rig editor names fixtures by text and keeps their types"
-          (let [shown (update-in (get-in @(:state rt) [:model :rig]) [:roles :assignment]
-                                 update-vals #(mapv name %))
+        (testing "an edit from Studio's rig editor shows every ID and group as text and keeps their types"
+          (let [shown (-> (get-in @(:state rt) [:model :rig])
+                          (update-in [:roles :assignment] update-vals #(mapv name %))
+                          (update :fixtures (partial mapv #(-> % (update :id name) (update :groups (partial mapv name))))))
                 reply (show/submit! rt :rig shown)]
             (show/tick! rt 50.0)
             (is (= :accepted (:status (deref reply 5000 nil))))
-            (is (= gig-proposal (get-in @(:state rt) [:model :rig :roles :assignment])))))
+            (is (= gig-proposal (get-in @(:state rt) [:model :rig :roles :assignment])))
+            (is (= (:front.wash gig-proposal) (roles/members (get-in @(:state rt) [:model :rig]) :front.wash)))
+            (is (every? keyword? (map :id (get-in @(:state rt) [:model :rig :fixtures]))))))
         (let [saved (persistence/read-string (show/export-show-source rt))]
           (is (= {:version 1 :assignment gig-proposal} (get-in saved [:model :rig :roles])))))
+      (finally (show/stop! rt)))))
+
+
+(deftest a-lighting-scene-on-a-role-takes-the-role-and-may-not-redefine-it
+  (let [model (-> (gig/model) (assoc :rig (roles/assign (gig/rig) gig-proposal)))
+        rt (show/create-runtime {:model model :sink (capture-sink (atom nil)) :workspace-options nil})
+        clock (atom 0.0)
+        issue (fn [payload] (let [ack (show/submit! rt :lighting-scene payload)] (show/tick! rt (swap! clock + 25.0)) @ack))]
+    (try
+      (show/tick! rt 0.0)
+      (is (= :accepted (:status (issue {:op :apply :group-id :front.wash :target 0.5})))
+          "a lighting scene resolves a declared role like a patch group")
+      (is (= (:front.wash gig-proposal)
+             (:fixture-ids (some #(when (= :front.wash (:group-id %)) %) (get-in (show/snapshot rt) [:lighting-scenes :groups])))))
+      (is (re-find #"role-named lighting group" (str (:message (issue {:op :apply :group-id :front.beam :target 0.5 :fixture-ids [:moving-1]}))))
+          "a role-named group cannot name other fixtures")
+      (is (re-find #"role-named lighting group" (str (:message (issue {:op :apply :group-id :back.wash :target 0.5 :fixture-ids [:moving-1]}))))
+          "a role-shaped name the rig does not declare is reserved")
       (finally (show/stop! rt)))))

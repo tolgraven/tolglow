@@ -6,11 +6,18 @@
   cues to fixture roles (tolglow.rig.roles): a cue whose fixtures are exactly
   one role on the source rig becomes a cue on that role, with no fixture ID in
   it, and resolves through the ordinary target narrowing on the target rig.
-  The decisions' tool calls are then rewritten to name only cues that were
-  carried. The policy is report, do not substitute: a cue on a fixture set no
-  role matches, a world-space aim or volume, a role the target lacks, or a
-  call that names fixtures or instances is listed with its reason, never
-  guessed. Signals, capability substitution and in-role fixture assignment
+
+  The policy is report, do not substitute, and what cannot be carried stays
+  dark. A cue on a fixture set no role matches, a world-space aim, volume or
+  position, or a role the target lacks becomes a dark slot: a cue with the
+  same ID, categories and parameters that writes to no head. The decisions'
+  tool calls keep naming it, so an auto plan picks exactly as often as on the
+  source and a dropped cue's turns stay dark instead of passing to the cues
+  that were carried. A carried cue that lights more heads on the source than a
+  configuration's :max-lit allows (so that configuration could never light it
+  there) is held dark in that configuration the same way. A call that names
+  fixtures or instances is refused. Every one of these is listed with its
+  reason. Signals, capability substitution and in-role fixture assignment
   belong to cross-rig translation (#861, #883) and are not attempted here.
 
     (require '[tolglow.rig.retarget :as retarget]
@@ -19,7 +26,7 @@
     (def p (passage/club 670))
     (def decisions (mapv #(script/suggestion p %) (range (count (:sections p)))))
     (def record (retarget/retarget (passage/model (:bpm p)) :movers-pars decisions))
-    (:report record)                ; every refused or unmappable item, with reasons
+    (println (retarget/summary record))   ; every refused or held item, with reasons
     (retarget/target-model (retarget/prepare (passage/model (:bpm p)) :movers-pars))
 
   The record holds no fixture ID, address or position of either rig. Its
@@ -38,21 +45,80 @@
 
 (defn- label [x] (cond (keyword? x) (subs (str x) 1) (string? x) x :else (str x)))
 
-(defn- same-id? [a b] (= (label a) (label b)))
+(defn- by-label [a b] (compare (label a) (label b)))
 
-(defn- source-identifiers
+;; What must never leave the source rig ---------------------------------------
+
+(def ^:private identifier-keys
+  "Keys whose values name fixtures, heads, pixel layouts or groups."
+  #{:targets :fixture-ids :fixture-id :head-id :pixel-layout-id :reference-id :strip-id :members})
+
+(defn- identifier-values
+  "Every keyword or string in x held under an identifier key, as text."
+  [x]
+  (into (sorted-set)
+        (comp (filter #(and (map-entry? %) (identifier-keys (key %))))
+              (mapcat #(tree-seq coll? seq (val %)))
+              (filter #(or (keyword? %) (string? %)))
+              (map label))
+        (tree-seq coll? seq x)))
+
+(defn- rig-identifiers
   "Labels of everything that names a physical thing on rig: fixture, head and
   pixel layout IDs."
   [rig]
   (into #{} (comp (mapcat (juxt :id :fixture-id :pixel-layout-id)) (remove nil?) (map label))
         (:fixtures rig)))
 
-(defn- identifiers-in
-  "Labels of the identifiers in x that are in ids."
-  [ids x]
-  (into (sorted-set)
-        (comp (filter #(or (keyword? %) (string? %))) (map label) (filter ids))
-        (tree-seq coll? seq x)))
+(defn- vec3? [v] (and (vector? v) (= 3 (count v)) (every? number? v)))
+
+(defn- point [v] (mapv double v))
+
+(defn- position-param?
+  "A parameter that holds a place in world space rather than a colour."
+  [schema]
+  (and (map? schema)
+       (not= :color (:type schema))
+       (or (#{:vector :position :point :vec3} (:type schema))
+           (vec3? (:default schema)))))
+
+(defn- source-positions
+  "Every world position the source show holds: fixture and volume :position
+  values, and the defaults and cue values of position parameters."
+  [model]
+  (let [registry (:registry model)
+        effects (vals (:effects registry))
+        position-keys (fn [effect] (set (keep (fn [[k s]] (when (position-param? s) k)) (:params effect))))]
+    (into #{}
+          (map point)
+          (concat
+           (for [entry (tree-seq coll? seq (select-keys model [:rig :registry]))
+                 :when (and (map-entry? entry) (= :position (key entry)) (vec3? (val entry)))]
+             (val entry))
+           (for [effect effects [_ schema] (:params effect) :when (position-param? schema)
+                 :let [d (:default schema)] :when (vec3? d)]
+             d)
+           (for [cue (vals (:cues registry))
+                 :let [effect (registry/cue-effect registry cue) keys (position-keys effect)]
+                 [k v] (merge (:params cue) (:saved-params cue)) :when (and (keys k) (vec3? v))]
+             v)))))
+
+(defn- positions-in
+  "Numeric triples in x equal to one of positions, skipping colours."
+  [positions x]
+  (letfn [(walk [x]
+            (cond
+              (map? x) (mapcat (fn [[k v]]
+                                 (cond (#{:color :palette} k) []
+                                       (and (map? v) (= :color (:type v))) []
+                                       :else (walk v)))
+                               x)
+              (vec3? x) (when (positions (point x)) [x])
+              (coll? x) (mapcat walk x)
+              :else []))]
+    (vec (walk x))))
+
+;; Roles --------------------------------------------------------------------------
 
 (defn- role-of
   "The role whose members on the source are exactly heads, preferring a role
@@ -69,13 +135,21 @@
   (let [heads (set heads)]
     (vec (sort-by label (for [[r members] role-groups :when (some heads members)] r)))))
 
-(defn- world-space? [effect]
-  (or (some #(= :aim (:attribute %)) (registry/output-entries (:outputs effect)))
-      (some #(and (map? %) (#{:position :surface-uv} (:op %))) (tree-seq coll? seq (:outputs effect)))))
+(defn- world-space
+  "Why effect is tied to source space, or nil."
+  [effect]
+  (cond
+    (contains? effect :spatial-volume) "a spatial volume placed in source metres"
+    (some (comp position-param? val) (:params effect)) "a position parameter in source metres"
+    (some #(= :aim (:attribute %)) (registry/output-entries (:outputs effect))) "aims at a point in source metres"
+    (some #(and (map? %) (#{:position :surface-uv} (:op %))) (tree-seq coll? seq (:outputs effect)))
+    "samples head positions in source metres"))
+
+;; Lifting cues ---------------------------------------------------------------------
 
 (defn- lift-cue
-  "{:cue :effect :role} for cue lifted to roles, or {:refused reason-map}."
-  [source role-groups target-groups ids cue]
+  "{:cue :effect :role :heads} for cue lifted to roles, or {:refused reason-map}."
+  [{:keys [source role-groups target-groups ids]} cue]
   (let [registry (:registry source)
         effect (registry/cue-effect registry cue)
         selector (:selector cue)
@@ -83,8 +157,9 @@
         refuse (fn [reason & {:as more}] {:refused (merge subject {:reason reason} more)})]
     (cond
       (nil? effect) (refuse :missing-effect)
-      (world-space? effect) (refuse :world-space :detail "aims at a point or samples positions in source metres")
+      (world-space effect) (refuse :world-space :detail (world-space effect))
       (:volume-id selector) (refuse :world-space :detail "selects a volume in source space")
+      (or (:show-control? effect) (:show-control? cue)) (refuse :show-control)
       (some #(contains? % :targets) (registry/output-entries (:outputs effect))) (refuse :named-fixtures)
       :else
       (let [heads (cond (= :all selector) :all
@@ -96,30 +171,95 @@
             lifted-cue (cond-> (dissoc cue :selector :effect-version)
                          role (assoc :selector (roles/selector role))
                          (= :all heads) (assoc :selector :all))
-            leftover (identifiers-in ids [lifted-cue lifted-effect])]
+            leftover (filter ids (identifier-values [lifted-cue lifted-effect]))]
         (cond
           (= ::unknown heads) (refuse :unknown-selector)
           (and (sequential? heads) (nil? role))
           (refuse :no-matching-role :heads (count heads) :overlaps (overlapping role-groups heads))
           (seq leftover) (refuse :fixture-reference :count (count leftover))
           (and role (not (contains? target-groups (keyword (name role))))) (refuse :role-absent :role role)
-          :else {:cue lifted-cue :effect lifted-effect :role role})))))
+          :else {:cue lifted-cue :effect lifted-effect :role role
+                 :heads (when (sequential? heads) (count heads))})))))
 
-(defn- lift-definitions [source role-groups target-groups ids]
-  (reduce (fn [acc cue]
-            (let [{:keys [refused cue effect role]} (lift-cue source role-groups target-groups ids cue)
+(defn- neutral [attribute]
+  (case attribute
+    :color [0.0 0.0 0.0]
+    (:aim :direction) [0.0 0.0 1.0]
+    0.0))
+
+(defn- dark-slot
+  "A cue with id that keeps cue's categories, parameters (less any position)
+  and duration but writes to no head, with its effect, or nil when none
+  validates."
+  [registry cue id effect-id]
+  (let [effect (registry/cue-effect registry cue)
+        params (into {} (remove (comp position-param? val)) (:params effect))
+        attributes (or (seq (distinct (map :attribute (registry/output-entries (:outputs effect))))) [:dimmer])
+        dark-effect (cond-> {:id effect-id :version 1 :targets []
+                             :categories (vec (registry/definition-categories effect))
+                             :outputs (into {} (map (fn [a] [a (neutral a)])) attributes)}
+                      (seq params) (assoc :params params)
+                      (:duration effect) (assoc :duration (:duration effect)))
+        dark-cue (cond-> (merge (select-keys cue [:auto? :categories :category :priority])
+                                {:id id :effect-id effect-id})
+                   (map? (:params cue)) (assoc :params (select-keys (:params cue) (keys params))))]
+    (when (and effect
+               (empty? (compiler/definition-errors :effects dark-effect {:publication? true}))
+               (empty? (compiler/definition-errors :cues dark-cue {:publication? true})))
+      {:effect dark-effect :cue dark-cue})))
+
+(defn- unused-id [taken base]
+  (some #(when-not (taken (label %)) %)
+        (cons base (map #(keyword (str (label base) "-" %)) (range 2 1000)))))
+
+(defn- lift-definitions [{:keys [source] :as env}]
+  (reduce (fn [acc source-cue]
+            (let [{:keys [refused cue effect role heads]} (lift-cue env source-cue)
                   prior (get-in acc [:effects (:id effect)])]
               (cond
-                refused (update acc :report conj refused)
+                refused (-> acc (update :report conj refused) (update :refused conj (:id source-cue)))
                 (and prior (not= prior effect))
-                (update acc :report conj {:kind :cue :id (:id cue) :reason :effect-revision-conflict})
+                (-> acc (update :report conj {:kind :cue :id (:id source-cue) :reason :effect-revision-conflict})
+                    (update :refused conj (:id source-cue)))
                 :else (-> acc (assoc-in [:effects (:id effect)] effect) (assoc-in [:cues (:id cue)] cue)
+                          (cond-> heads (assoc-in [:heads (label (:id cue))] heads))
                           (cond-> role (update :roles conj role))))))
-          {:effects (sorted-map-by #(compare (label %1) (label %2)))
-           :cues (sorted-map-by #(compare (label %1) (label %2)))
-           :roles (sorted-set-by #(compare (label %1) (label %2)))
-           :report []}
+          {:effects (sorted-map-by by-label) :cues (sorted-map-by by-label)
+           :roles (sorted-set-by by-label) :heads {} :refused [] :report []}
           (sort-by (comp label :id) (vals (get-in source [:registry :cues])))))
+
+(defn- check-on-target
+  "Drop lifted cues whose definitions do not validate; they become refused."
+  [lifted]
+  (reduce (fn [acc [id cue]]
+            (let [effect (get-in lifted [:effects (:effect-id cue)])
+                  errors (concat (compiler/definition-errors :effects effect {:publication? true})
+                                 (compiler/definition-errors :cues cue {:publication? true}))]
+              (if (seq errors)
+                (-> acc (update :cues dissoc id) (update :refused conj id)
+                    (update :report conj {:kind :cue :id id :reason :invalid-on-target
+                                          :messages (mapv :message errors)}))
+                acc)))
+          lifted (:cues lifted)))
+
+(defn- dark-slots
+  "Dark slots for every refused cue (under its own ID, with a new effect ID)
+  and, for :max-lit, a held-dark twin of every carried cue that lights a
+  role (new cue and effect IDs ending in -held-dark)."
+  [registry {:keys [refused cues] :as lifted}]
+  (let [taken-cues (set (map label (keys (:cues registry))))
+        taken-effects (into (set (map label (keys (:effects registry)))) (map label (keys (:effects lifted))))
+        slot (fn [[cues effects out] [kind source-id]]
+               (let [suffix (if (= :dark kind) "-dark" "-held-dark")
+                     effect-id (unused-id effects (keyword (str (label source-id) suffix)))
+                     id (if (= :dark kind) source-id (unused-id cues (keyword (str (label source-id) suffix))))
+                     made (dark-slot registry (get-in registry [:cues source-id]) id effect-id)]
+                 [(conj cues (label id)) (conj effects (label effect-id))
+                  (cond-> out made (assoc-in [kind (label source-id)] made))]))
+        [_ _ out] (reduce slot [taken-cues taken-effects {}]
+                          (concat (map (fn [id] [:dark id]) refused)
+                                  (keep (fn [id] (when (get-in lifted [:heads (label id)]) [:twin id])) (keys cues))))]
+    (assoc lifted :dark (:dark out) :twins (:twin out))))
 
 (defn- target-model-of [target]
   (if (keyword? target) (reference/model target) target))
@@ -131,77 +271,100 @@
   (let [target-model (target-model-of target)
         source-rig (:rig source-model)
         role-map (roles/role-map source-rig)
-        target-groups (roles/groups (:rig target-model))
-        ids (source-identifiers source-rig)
-        lifted (lift-definitions source-model (:groups role-map) target-groups ids)
-        checked (reduce (fn [acc [id cue]]
-                          (let [effect (get-in lifted [:effects (:effect-id cue)])
-                                errors (concat (compiler/definition-errors :effects effect {:publication? true})
-                                               (compiler/definition-errors :cues cue {:publication? true}))]
-                            (if (seq errors)
-                              (-> acc (update :cues dissoc id)
-                                  (update :report conj {:kind :cue :id id :reason :invalid-on-target
-                                                        :messages (mapv :message errors)}))
-                              acc)))
-                        lifted (:cues lifted))
-        used-effects (set (map :effect-id (vals (:cues checked))))]
+        ids (into (rig-identifiers source-rig) (rig-identifiers (:rig target-model)))
+        lifted (->> (lift-definitions {:source source-model :role-groups (:groups role-map)
+                                       :target-groups (roles/groups (:rig target-model)) :ids ids})
+                    check-on-target
+                    (dark-slots (:registry source-model)))
+        held (set (keys (:dark lifted)))
+        report (mapv #(if (and (= :cue (:kind %)) (held (label (:id %)))) (assoc % :held :dark) %) (:report lifted))
+        used-effects (set (map :effect-id (vals (:cues lifted))))]
     {:source {:roles (:source role-map) :class (:class (reference/classify source-rig))}
      :target (cond-> {:class (:class (reference/classify (:rig target-model)))}
                (keyword? target) (assoc :reference target))
      :target-model target-model
-     :identifiers (into ids (source-identifiers (:rig target-model)))
-     :roles {:used (vec (:roles checked))
-             :absent (vec (sort-by label (distinct (keep #(when (= :role-absent (:reason %)) (:role %)) (:report checked)))))}
-     :definitions {:effects (vec (keep (fn [[id e]] (when (used-effects id) e)) (:effects checked)))
-                   :cues (vec (vals (:cues checked)))}
-     :carried (into #{} (map (comp label :id)) (vals (:cues checked)))
-     :report (:report checked)}))
-
-(defn target-model
-  "The target show model with the lifted effects and cues published."
-  [{:keys [target-model definitions]}]
-  (as-> target-model m
-    (reduce #(update %1 :registry registry/publish :effects %2) m (:effects definitions))
-    (reduce #(update %1 :registry registry/publish :cues %2) m (:cues definitions))))
+     :source-cues (into {} (map (fn [id] [(label id) id])) (keys (get-in source-model [:registry :cues])))
+     :source-pages (:pages source-model)
+     :identifiers ids
+     :positions (source-positions source-model)
+     :roles {:used (vec (:roles lifted))
+             :absent (vec (sort-by label (distinct (keep #(when (= :role-absent (:reason %)) (:role %)) report))))}
+     :definitions {:effects (vec (keep (fn [[id e]] (when (used-effects id) e)) (:effects lifted)))
+                   :cues (vec (vals (:cues lifted)))}
+     :heads (:heads lifted)
+     :carried (into #{} (map (comp label :id)) (vals (:cues lifted)))
+     :dark (:dark lifted)
+     :twins (:twins lifted)
+     :report report}))
 
 ;; Decisions -------------------------------------------------------------------
 
-(defn- carried? [ctx cue-id] (contains? (:carried ctx) (label cue-id)))
-
-(defn- filter-scope
-  "[scope dropped-cue-ids] for an auto scope, or [::refused reason]."
+(defn- scope-ids
+  "The cue IDs an auto scope names on the source, or nil for an unknown form."
   [ctx scope]
   (cond
-    (or (nil? scope) (#{:all "all"} scope)) [scope []]
-    (some? (or (:page-id scope) (get scope "page-id"))) [::refused :page-scope]
-    :else (let [k (if (contains? scope :cue-ids) :cue-ids "cue-ids")
-                ids (get scope k)
-                kept (filterv #(carried? ctx %) ids)
-                dropped (filterv #(not (carried? ctx %)) ids)]
-            (if (empty? kept) [::refused :no-carried-cue] [(assoc scope k kept) dropped]))))
+    (or (nil? scope) (#{:all "all"} scope)) (vec (sort-by label (vals (:source-cues ctx))))
+    (some? (or (:page-id scope) (get scope "page-id")))
+    (let [page (get-in ctx [:source-pages (or (:page-id scope) (get scope "page-id"))])]
+      (vec (if (map? page) (or (:cue-ids page) (vals (:cells page))) page)))
+    :else (or (:cue-ids scope) (get scope "cue-ids"))))
+
+(defn- place
+  "How cue-id plays on the target under limit: [:carried id], [:dark id],
+  [:twin id] (held dark: it lights more source heads than limit) or [:dropped]."
+  [ctx limit cue-id]
+  (let [l (label cue-id)
+        heads (get-in ctx [:heads l])]
+    (cond
+      (and (contains? (:carried ctx) l) limit heads (> heads limit) (get-in ctx [:twins l]))
+      [:twin (get-in ctx [:twins l :cue :id])]
+      (contains? (:carried ctx) l) [:carried cue-id]
+      (get-in ctx [:dark l]) [:dark cue-id]
+      :else [:dropped])))
+
+(defn- retarget-scope
+  "[scope reports lit?] for an auto scope under limit; scope is nil when it
+  names nothing the target can hold."
+  [ctx where limit scope]
+  (let [ids (scope-ids ctx scope)
+        placed (map #(vector % (place ctx limit %)) ids)
+        of (fn [k] (vec (keep (fn [[id [p]]] (when (= k p) id)) placed)))
+        kept (vec (keep (fn [[_ [p id]]] (when-not (= :dropped p) id)) placed))
+        converted? (not (and (map? scope) (or (contains? scope :cue-ids) (contains? scope "cue-ids"))))
+        reports (cond-> []
+                  (seq (of :dark)) (conj (assoc where :reason :slot-held-dark :cues (of :dark)))
+                  (seq (of :twin)) (conj (assoc where :reason :exceeds-max-lit-on-source :max-lit limit :cues (of :twin)))
+                  (seq (of :dropped)) (conj (assoc where :reason :cue-not-carried :cues (of :dropped)))
+                  (and converted? (seq kept)) (conj (assoc where :reason :scope-listed)))]
+    [(when (seq kept) {:cue-ids kept}) reports (boolean (seq (of :carried)))]))
 
 (defn- configure-auto [ctx where {:keys [configuration] :as arguments}]
-  (let [[scope dropped] (filter-scope ctx (:scope configuration))]
-    (if (= ::refused scope)
-      [nil [(assoc where :reason dropped)]]
-      (let [sections (:sections configuration)
-            results (map-indexed
-                     (fn [i section]
-                       (if-let [s (get-in section [:config :scope])]
-                         (let [[s d] (filter-scope ctx s)]
-                           (if (= ::refused s)
-                             [nil [(assoc where :section (:id section i) :reason d)]]
-                             [(assoc-in section [:config :scope] s)
-                              (when (seq d) [(assoc where :section (:id section i) :reason :cue-not-carried :cues d)])]))
-                         [section nil]))
-                     sections)
-            kept (into [] (keep first) results)
-            reports (cond-> (vec (mapcat second results))
-                      (seq dropped) (conj (assoc where :reason :cue-not-carried :cues dropped))
-                      (and (seq sections) (empty? kept)) (conj (assoc where :reason :no-section-carried)))
-            configuration (cond-> (if (some? (:scope configuration)) (assoc configuration :scope scope) configuration)
-                            (seq sections) (#(if (seq kept) (assoc % :sections kept) (dissoc % :sections))))]
-        [(assoc arguments :configuration configuration) reports]))))
+  (if (false? (:enabled? configuration))
+    [arguments []]
+    (let [top-limit (:max-lit configuration)
+          [scope top-reports top-lit?] (retarget-scope ctx where top-limit (:scope configuration))
+          sections (:sections configuration)
+          results (mapv (fn [i section]
+                          (let [where (assoc where :section (:id section i))
+                                limit (get-in section [:config :max-lit] top-limit)]
+                            (if (contains? (:config section) :scope)
+                              (let [[s r lit?] (retarget-scope ctx where limit (get-in section [:config :scope]))]
+                                [(when s (assoc-in section [:config :scope] s)) r lit? (nil? s)])
+                              [section [] top-lit? false])))
+                        (range) sections)
+          hold (fn [reports]
+                 [(cond-> {:configuration {:enabled? false}} (contains? arguments :at) (assoc :at (:at arguments)))
+                  (conj reports (assoc where :reason :held-dark :detail "nothing in scope plays on the target; auto is disabled"))])]
+      (cond
+        (or (nil? scope) (some #(nth % 3) results))
+        (hold (into top-reports (mapcat second) results))
+        :else
+        (let [reports (into top-reports (mapcat second) results)
+              lit? (or top-lit? (some #(nth % 2) results))]
+          [(assoc arguments :configuration
+                  (cond-> (assoc configuration :scope scope)
+                    (seq sections) (assoc :sections (mapv first results))))
+           (cond-> reports (not lit?) (conj (assoc where :reason :all-slots-dark)))])))))
 
 (defn- launch-event
   "[event reports] for one scheduled event or launch_cue arguments; event is
@@ -209,9 +372,10 @@
   [ctx where source event]
   (let [where (cond-> where (:id event) (assoc :event (:id event)))
         cue-id (:cue-id event)
-        selector (get-in event [:launch :selector])]
+        selector (get-in event [:launch :selector])
+        [placed _] (when cue-id (place ctx nil cue-id))]
     (cond
-      (and cue-id (not (carried? ctx cue-id))) [nil [(assoc where :reason :cue-not-carried :cues [cue-id])]]
+      (= :dropped placed) [nil [(assoc where :reason :cue-not-carried :cues [cue-id])]]
       (some? (get-in event [:launch :targets])) [nil [(assoc where :reason :named-fixtures)]]
       (map? selector)
       (let [heads (try (targets/resolve-ids source selector) (catch clojure.lang.ExceptionInfo _ nil))
@@ -219,6 +383,7 @@
         (if (and role (contains? (roles/groups (get-in ctx [:target-model :rig])) (keyword (name role))))
           [(assoc-in event [:launch :selector] (roles/selector role)) []]
           [nil [(assoc where :reason (if role :role-absent :no-matching-role))]]))
+      (= :dark placed) [event [(assoc where :reason :slot-held-dark :cues [cue-id])]]
       :else [event []])))
 
 (def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting" "cancel_scheduled"})
@@ -241,10 +406,12 @@
               [(dissoc arguments :group-id) [(assoc where :reason :group-filter-dropped)]]
               [arguments []])
             [nil [(assoc where :reason :unsupported-tool)]]))
-        leftover (when arguments (identifiers-in (:identifiers ctx) arguments))]
-    (if (seq leftover)
-      [nil (conj reports (assoc where :reason :fixture-reference :count (count leftover)))]
-      [(when arguments (assoc call :arguments arguments)) reports])))
+        leftover (when arguments (seq (filter (:identifiers ctx) (identifier-values arguments))))
+        placed (when (and arguments (not leftover)) (seq (positions-in (:positions ctx) arguments)))]
+    (cond
+      leftover [nil (conj reports (assoc where :reason :fixture-reference :count (count leftover)))]
+      placed [nil (conj reports (assoc where :reason :world-space :detail "names a position in source metres"))]
+      :else [(when arguments (assoc call :arguments arguments)) reports])))
 
 (defn retarget-decision
   "{:decision {:id :calls} :report [...]} for decision ({:id or :run-id,
@@ -261,10 +428,26 @@
   [ctx source suggestion]
   (assoc suggestion :calls (get-in (retarget-decision ctx source suggestion) [:decision :calls])))
 
-(defn- strip-ids [ctx record]
-  (let [leaked (identifiers-in (:identifiers ctx) record)]
-    (when (seq leaked)
-      (throw (ex-info "A retargeted record would carry rig identifiers" {:count (count leaked)})))
+(defn- all-definitions [{:keys [definitions dark twins]}]
+  (let [slots (concat (vals dark) (vals twins))]
+    {:effects (into (vec (:effects definitions)) (map :effect) slots)
+     :cues (into (vec (:cues definitions)) (map :cue) slots)}))
+
+(defn target-model
+  "The target show model with the lifted effects and cues and every dark
+  slot published."
+  [ctx]
+  (let [{:keys [effects cues]} (all-definitions ctx)]
+    (as-> (:target-model ctx) m
+      (reduce #(update %1 :registry registry/publish :effects %2) m effects)
+      (reduce #(update %1 :registry registry/publish :cues %2) m cues))))
+
+(defn- check-private [ctx record]
+  (let [ids (seq (filter (:identifiers ctx) (identifier-values record)))
+        places (seq (positions-in (:positions ctx) record))]
+    (when (or ids places (some #(and (map-entry? %) (#{:position :spatial-volume} (key %))) (tree-seq coll? seq record)))
+      (throw (ex-info "A retargeted record would carry rig identifiers or source positions"
+                      {:identifiers (count ids) :positions (count places)})))
     record))
 
 (defn retarget
@@ -273,23 +456,27 @@
   [source-model target decisions]
   (let [ctx (prepare source-model target)
         results (mapv #(retarget-decision ctx source-model %) decisions)
+        {:keys [effects cues]} (all-definitions ctx)
         record {:schema schema
                 :vocabulary (:version roles/vocabulary)
                 :signature-version reference/signature-version
                 :source (:source ctx)
                 :target (:target ctx)
                 :roles (:roles ctx)
-                :definitions (:definitions ctx)
+                :definitions {:effects (vec (sort-by (comp label :id) effects))
+                              :cues (vec (sort-by (comp label :id) cues))
+                              :dark (vec (sort-by label (map (comp :id :cue) (concat (vals (:dark ctx)) (vals (:twins ctx))))))}
                 :decisions (mapv :decision results)
                 :report (into (vec (:report ctx)) (mapcat :report) results)}]
-    (strip-ids ctx (assoc record :digest (replay/digest record)))))
+    (check-private ctx (assoc record :digest (replay/digest record)))))
 
 (defn summary
   "One line per report entry, for the REPL and a review."
   [record]
-  (str/join "\n" (for [{:keys [kind id decision call section reason cues role]} (:report record)]
+  (str/join "\n" (for [{:keys [kind id decision call section reason cues role held]} (:report record)]
                    (str (clojure.core/name kind) " " (label (or id call)) (when decision (str " in " decision))
                         (when section (str " section " (label section)))
                         ": " (clojure.core/name reason)
                         (when role (str " " (label role)))
+                        (when held " (held dark)")
                         (when (seq cues) (str " (" (str/join ", " (map label cues)) ")"))))))

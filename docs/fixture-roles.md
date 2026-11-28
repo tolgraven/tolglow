@@ -127,24 +127,46 @@ nearest reference rig. The learning lane may cluster by it later (#847).
 any show model) and recorded decisions (`{:id :calls [{:id :name :arguments}]}`,
 the tool calls a provider streams). It lifts the source show's cues to roles: a
 cue whose fixtures are exactly one role on the source rig becomes a cue on that
-role, and its effect loses its fixture targets. It then rewrites the calls so
-they name only carried cues. The policy is report, do not substitute. Each of
-these is listed with its reason, never guessed:
+role, and its effect loses its fixture targets.
+
+The policy is report, do not substitute, and what cannot be carried stays
+dark. A cue that cannot be lifted becomes a **dark slot**: a cue with the same
+ID, categories, parameters (less any position) and duration whose effect
+writes to no head. The calls keep naming it, so an auto plan picks from the
+same pool, with the same seed, as on the source: a dropped cue's turns stay
+dark and never pass to the cues that were carried. A carried cue that lights
+more heads on the source than a configuration's `:max-lit`, so that
+configuration could never choose it there, is replaced in that configuration
+by a held-dark twin (`<id>-held-dark`). A scope of `:all` or a page is listed
+out as the source's cue IDs. A change whose scope holds nothing the target can
+play becomes `{:enabled? false}` on the same line. Each of these is listed
+with its reason:
 
 | Reason | Meaning |
 | --- | --- |
 | `:no-matching-role` | the cue's fixtures are not exactly one role (with the count and the roles they overlap) |
-| `:world-space` | an aim point, position sampling or volume in source metres |
-| `:role-absent` | the target does not declare the role; the cue stays dark |
+| `:world-space` | a spatial volume, position parameter, aim point or position sampling in source metres, or a call that names a source position |
+| `:role-absent` | the target does not declare the role |
+| `:show-control` | a show-control cue |
+| `:held :dark` on a cue | it plays as a dark slot |
+| `:slot-held-dark` | a call names dark slots; their turns stay dark |
+| `:exceeds-max-lit-on-source` | a carried cue is held dark under this `:max-lit` |
+| `:all-slots-dark` | nothing in this change lights on the target |
+| `:held-dark` | nothing in scope exists on the target; auto is disabled on the same line |
 | `:named-fixtures`, `:fixture-reference` | a call or definition names fixtures |
 | `:instance-reference` | a call names a running instance |
-| `:cue-not-carried`, `:no-carried-cue`, `:no-section-carried`, `:page-scope` | what is left of an auto configuration or schedule |
+| `:cue-not-carried`, `:no-event-carried`, `:scope-listed` | what is left of a schedule or scope |
 | `:unsupported-tool` | a tool retargeting does not handle yet |
 
-The record (`tolglow-retarget/1`) holds the role-addressed definitions, the
-rewritten decisions, the report, whether the source roles were declared or
-proposed, the source and target classes, and a digest. It holds no fixture ID,
-address or position of either rig.
+Whether a dropped cue's turns should instead pass to the carried cues is an
+open operator decision (raised on PR #943); stay-dark is the default.
+
+The record (`tolglow-retarget/1`) holds the role-addressed definitions and the
+dark slots, the rewritten decisions, the report, whether the source roles were
+declared or proposed, the source and target classes, and a digest. It holds no
+fixture ID, address or position of either rig, and refuses to emit if an
+identifier field names a fixture of either rig or any value repeats a source
+position.
 
 ```clojure
 (require '[tolglow.rehearsal.retarget :as rr] '[tolglow.rig.retarget :as retarget]
@@ -157,9 +179,12 @@ address or position of either rig.
 
 The #670 club take carries its wash and strobe cues (`front.wash` on every
 reference rig). The movers' cues, the accent, the stem hits and the spotlight
-use fixture sets no gig role matches and are reported, and the quiet section's
-change has nothing left to carry. Replays on each reference rig light only the
-front washes and give identical output digests run to run.
+use fixture sets no gig role matches and play as dark slots. Replayed on each
+reference rig, the wash look launches in exactly the turns it had on the
+source (37 in the groove, 35 in the return, none in the breakdown), the
+breakdown and the quiet section stay dark, only the front washes ever light,
+the target lights only on frames where the source lit its washes, and the
+output digest is identical run to run.
 
 ## Not yet
 

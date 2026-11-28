@@ -104,6 +104,12 @@
   (let [n (count points)]
     (mapv #(/ (double %) n) (apply mapv + points))))
 
+(defn- group-key
+  "A patch group or role name as a keyword. A Studio rig save sends group
+  tags back as text, so \"blinder\" and :blinder are the same group."
+  [g]
+  (if (string? g) (keyword g) g))
+
 (defn units
   "The rig's fixtures as units, in patch order: an ordinary fixture is one
   unit; every head of one pixel layout (or multi-head fixture) is one unit
@@ -121,7 +127,7 @@
                :heads (mapv :id heads)
                :position (when (seq points) (centroid points))
                :channels (into #{} (mapcat (comp keys :channels)) heads)
-               :groups (into #{} (mapcat :groups) heads)
+               :groups (into #{} (comp (mapcat :groups) (map group-key)) heads)
                :beam-angle (some :beam-angle heads)
                :pixel? (boolean (some #(or (:pixel-layout-id %) (:fixture-id %)) heads))}))
           order)))
@@ -207,7 +213,7 @@
           {} fixtures))
 
 (defn- patch-groups [fixtures]
-  (into #{} (mapcat :groups) fixtures))
+  (into #{} (comp (mapcat :groups) (map group-key)) fixtures))
 
 (defn- identifier? [v] (or (keyword? v) (and (string? v) (not (str/blank? v)))))
 
@@ -239,7 +245,7 @@
                             (not (role? r)) [[[:assignment r] :unknown-role "Not a role in the vocabulary"]]
                             (not (and (vector? ids) (every? identifier? ids)))
                             [[[:assignment r] :invalid-role-members "Role members must be a vector of IDs"]]
-                            (or (groups r) (groups (base-role r)))
+                            (or (groups (group-key r)) (groups (base-role r)))
                             [[[:assignment r] :role-group-collision "A patch group already uses this role's name"]])]
               (apply err problem))
             (for [[head rs] (group-by first claimed)
