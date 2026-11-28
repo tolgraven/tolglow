@@ -281,14 +281,8 @@
   [rig assignment]
   (validate (assoc rig :roles {:version (:version vocabulary) :assignment assignment})))
 
-(defn groups
-  "Role -> head IDs in patch order for rig's declared roles, including the
-  base role of ordinal roles the rig does not declare itself. IDs the rig no
-  longer has are left out, and a role left without heads does not resolve."
-  [rig]
-  (let [assignment (get-in rig [:roles :assignment])
-        fixtures (:fixtures rig)
-        index (head-index fixtures)
+(defn- declared-groups [fixtures assignment]
+  (let [index (head-index fixtures)
         order (into {} (map-indexed (fn [i f] [(:id f) i])) fixtures)
         heads (fn [ids] (vec (sort-by order (distinct (mapcat #(get index % []) ids)))))
         declared (into {} (for [[r ids] assignment
@@ -300,6 +294,16 @@
                              (if (or (= b r) (contains? declared b)) m (update m b (fnil into []) hs))))
                          {} declared)]
     (merge (update-vals bases (fn [hs] (vec (sort-by order (distinct hs))))) declared)))
+
+(defn groups
+  "Role -> head IDs in patch order for rig's declared roles, including the
+  base role of ordinal roles the rig does not declare itself. IDs the rig no
+  longer has are left out, and a role left without heads does not resolve."
+  [rig]
+  (let [assignment (get-in rig [:roles :assignment])]
+    (if (or (not (map? assignment)) (empty? assignment))
+      {}
+      (declared-groups (:fixtures rig) assignment))))
 
 (defn members
   "Head IDs of role on rig, in patch order; nil when the rig does not declare it."
