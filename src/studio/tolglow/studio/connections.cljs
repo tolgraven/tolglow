@@ -905,6 +905,18 @@
            ^{:key [cue-id param]} [:p.small (str cue-id (when param (str " / " param)) " · " reason)])])
       [mapping-editor s :notes cues disabled?] [mapping-editor s :parameters cues disabled?]]]))
 
+(defn drift-text
+  "The capture's device clock against the host clock (#912), as the REPL's
+  [:metrics :clock-drift] reads: ppm and the correction applied, or why there
+  is none."
+  [{:keys [tracking? state ppm correction-ms]}]
+  (let [state (some-> state name)]
+    (cond (not tracking?) "host clock"
+          (= "measuring" state) "measuring"
+          (not (number? ppm)) "—"
+          :else (str (when (pos? ppm) "+") (.toFixed ppm 0) " ppm · " (.toFixed correction-ms 2) " ms"
+                     (case state "out-of-bound" " · out of bound · timing invalid" "behind" " · catching up · timing invalid" "")))))
+
 (defn- audio-level []
   (let [features (:features (:audio (with-live {:audio {}} @(rf/subscribe [:connections/live]))))]
     [:div.audio-level [:label {:html-for "audio-level"} "Signal energy · RMS"] [:meter#audio-level {:min 0 :max 1 :value (max 0 (min 1 (:rms features 0)))}]]))
@@ -920,7 +932,8 @@
       [:div [:span "Level"] [:strong (value-text (:energy-dbfs features) 1) [:small " dBFS"]]]
       [:div [:span "Confidence"] [:strong (if (number? (:confidence features)) (str (js/Math.round (* 100 (:confidence features))) "%") "—")]]
       [:div [:span "Events"] [:strong (value-text (or (:received-event-count audio) (:events metrics)))]]
-      [:div [:span "Blocks"] [:strong (value-text (:blocks metrics))]]]
+      [:div [:span "Blocks"] [:strong (value-text (:blocks metrics))]]
+      [:div [:span "Clock drift"] [:strong (drift-text (:clock-drift metrics))]]]
      (when features [:p.small.muted (str "Energy: " (:energy-class features) " · " (if (:breakdown? features) "low-energy passage" "normal passage")
                                        " · input age " (value-text (:input-age-ms features)) " ms")])]))
 

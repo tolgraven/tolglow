@@ -58,17 +58,30 @@
   (doseq [options [{:mode "unknown"} {:mode "hold-fade" :fade-ms 0} {:mode "buffered-interpolation" :latency-ms 51}]]
     (is (thrown? js/Error (connections/output-payload (assoc base :connections {:output-form options}))))))
 
+(deftest the-capture-clock-drift-reads-as-the-repl-reports-it
+  (is (= "host clock" (connections/drift-text {:tracking? false :sample-clock "host"})))
+  (is (= "host clock" (connections/drift-text nil)))
+  (is (= "measuring" (connections/drift-text {:tracking? true :state "measuring"})))
+  (is (= "-97 ppm · 60.08 ms" (connections/drift-text {:tracking? true :state "locked" :ppm -96.93 :correction-ms 60.0848})))
+  (is (= "-12 ppm · 3.10 ms · catching up · timing invalid"
+         (connections/drift-text {:tracking? true :state "behind" :ppm -12.0 :correction-ms 3.1})))
+  (is (= "+1004 ppm · -72.34 ms · out of bound · timing invalid"
+         (connections/drift-text {:tracking? true :state "out-of-bound" :ppm 1004.2 :correction-ms -72.344}))))
+
 (deftest live-capture-fields-come-from-the-connections-lane
   (frame-stream/reset-all!)
   (try
     (reset! db/app-db (assoc base :connections {:visible? true :audio {:running? true :state "running"}
                                                 :sync {:state "idle" :config {:selected-source "midi-clock"}}}))
     (frame-stream/install! :connections {:token "t" :value {:audio-waveform waveform :audio-features {:rms 0.25}
+                                                            :audio-metrics {:blocks 9 :clock-drift {:tracking? true :state "locked" :ppm 12.0 :correction-ms 0.5}}
                                                             :sync-clock {:status :locked :clock {:bpm 128}}}})
     (frame-stream/notify! :connections)
     (let [live @(rf/subscribe [:connections/live])
           merged (connections/with-live (connections/state @db/app-db) live)]
       (is (= {:rms 0.25} (get-in merged [:audio :features])))
+      (is (= "+12 ppm · 0.50 ms" (connections/drift-text (get-in merged [:audio :metrics :clock-drift])))
+          "the capture clock drift arrives with the lane's metrics (#912)")
       (is (= {:status "locked" :clock {:bpm 128}} (get-in merged [:sync :clock])) "presented as the projection presents")
       (is (= {:running? true :state "running"} (:audio (connections/state @db/app-db))) "app-db keeps only the committed status")
       (is (= {:audio nil} (connections/with-live {:audio nil} live)) "an absent status stays absent")
