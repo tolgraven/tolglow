@@ -5,7 +5,12 @@
   (:require [afterglow.control.model :as control]
             [afterglow.output.artnet :as artnet]
             [clojure.test :refer [deftest is testing]]
+            [afterglow.sync :as sync]
+            [afterglow.sync.session :as session]
+            [tolglow.composition :as composition]
+            [tolglow.connections :as connections]
             [tolglow.event-subscribers :as subscribers]
+            [tolglow.lighting-scenes-test :as lighting]
             [tolglow.persistence :as files]
             [tolglow.show :as show]))
 
@@ -96,7 +101,8 @@
         (is (= :accepted (:status before)))
         (is (= :accepted (:status pushed)))
         (testing "the hold is in the shared schedule projection, the Studio snapshot and the agent's compact view"
-          (is (= [{:destination destination :touched? false :touched-beat 2.0 :until-beat 8.0 :source push}]
+          (is (= [{:destination destination :touched? false :touched-beat 2.0 :released-beat 2.0 :until-beat 8.0
+                   :source push}]
                  (:holds held)))
           (is (= (:holds held) snapshot-holds))
           (is (= [[(str id "/level") 8.0]] (:holds compact))))
@@ -261,9 +267,24 @@
         (is (== 0.9 level))
         (is (= 230 (bit-and 255 (nth (peek packets) 18))))
         (is (= :fired (get-in outcomes ["human" :status])))
+        ;; The human's write also starts a hold, which keeps later agent events off the line.
         (doseq [event-id ["a-set" "b-set"]
                 :when (> (position event-id) (position "human"))]
-          (is (= {:event-id event-id :status :cancelled :reason :superseded :by "human"} (get outcomes event-id))))))))
+          (is (= {:event-id event-id :status :cancelled :reason :human-held :held-by repl} (get outcomes event-id)))))))
+  (testing "with no grace the human's event holds nothing past itself; later agent events are superseded by it"
+    (let [{:keys [rt]} (harness)]
+      (try
+        (let [id (launch! rt)
+              _ (show/submit! rt :settings {:scope :agent-holds :values {:grace-bars 0} :source repl})
+              post! (fn [t source event-id value]
+                      (at! rt t {:op :param/set :event-id event-id :instance-id id :param :level :value value
+                                 :at {:bar 1} :source source}))]
+          (post! 250 repl "human" 0.9)
+          (post! 300 agent-a "a-set" 0.2)
+          (doseq [t (range 1000 2750 250)] (show/tick! rt t))
+          (is (== 0.9 (get-in @(:state rt) [:model :instances id :params :level])))
+          (is (= {:event-id "a-set" :status :cancelled :reason :superseded :by "human"} (outcome rt "a-set"))))
+        (finally (show/stop! rt))))))
 
 (deftest concurrent-human-and-agent-writes-never-let-the-agent-write-inside-the-hold
   (dotimes [_ 12]
@@ -354,4 +375,213 @@
           (is (seq (get-in model [:event-subscribers :holds])))
           (is (nil? (get-in restored [:event-subscribers :holds])) "a restored show starts untouched")
           (is (empty? (:holds (subscribers/schedule-view restored))))))
+      (finally (show/stop! rt)))))
+
+(deftest holds-keep-their-musical-time-across-seeks-with-an-empty-queue
+  (doseq [[to expected] [[50.0 [56.0]] [0.0 [4.0]]]]
+    (let [{:keys [rt]} (harness)
+          manager (connections/sync (:connections rt))
+          clock! (fn [position at discontinuity?]
+                   (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms at :beat position
+                                                      :bpm 120 :playing? true :confidence 1
+                                                      :discontinuity? discontinuity?}))]
+      (try
+        (sync/select-source! manager :midi-clock)
+        (clock! 0.0 0 false)
+        (let [id (launch! rt)
+              _ (clock! 2.0 1000 false)
+              _ (at! rt 1000 {:op :param/set :instance-id id :param :level :value 0.4 :source push})
+              before (mapv :until-beat (:holds (show/schedule rt)))]
+          (is (= [8.0] before))
+          (is (empty? (get-in @(:state rt) [:model :event-subscribers :runs])) "nothing is queued")
+          (clock! to 1250 true)
+          (show/tick! rt 1250)
+          (is (= to (get-in @(:state rt) [:model :transport :beat])))
+          (is (= expected (mapv :until-beat (:holds (show/schedule rt))))
+              (str "a seek from beat 2 to beat " to " keeps the hold's place relative to its release, on the bar grid")))
+        (finally (show/stop! rt))))))
+
+(defn- many-scenario
+  "Launch 130 washes, hold the instances at held with Push writes and let an
+  agent set every wash at once; the selection fires over two owner cycles."
+  [held]
+  (let [{:keys [rt]} (harness)]
+    (try
+      (let [ids (vec (for [i (range 130)] (:instance-id (at! rt (inc i) {:op :cue/launch :cue-id :wash :launch {:mode :persistent}
+                                                                          :source repl}))))
+            _ (doseq [i held] (at! rt 200 {:op :param/set :instance-id (ids i) :param :level :value 0.4 :source push}))
+            posted (at! rt 250 {:op :param/set :event-id "all" :cue-id :wash :param :level :value 0.9
+                                :in {:beats 1} :source agent-a})]
+        (doseq [t (range 500 1500 50)] (show/tick! rt t))
+        (let [levels (mapv #(get-in @(:state rt) [:model :instances % :params :level]) ids)
+              entry (last (filter #(= "all" (:event-id %)) (recent rt)))]
+          {:posted (:status posted) :entry entry :fired (count (filter #(== 0.9 %) levels))
+           :held (mapv levels held) :ids ids}))
+      (finally (show/stop! rt)))))
+
+(deftest a-selection-over-two-cycles-counts-every-yield
+  (doseq [held [[0 1] [128 129]]]
+    (testing (str "held instances " held)
+      (let [{:keys [posted entry fired ids] held-levels :held} (many-scenario held)]
+        (is (= :accepted posted))
+        (is (= 128 fired))
+        (is (every? #(== 0.4 %) held-levels))
+        (is (= :fired (:status entry)) "128 targets fired, so the run is not cancelled")
+        (is (= (set (map ids held)) (set (map (comp :instance-id :destination) (:yielded entry))))
+            "the yields from either cycle are listed")
+        (is (every? #(= :human-held (:reason %)) (:yielded entry))))))
+  (testing "a selection whose every target is held over two cycles is cancelled"
+    (let [{:keys [entry fired]} (many-scenario (range 130))]
+      (is (zero? fired))
+      (is (= [:cancelled :human-held] [(:status entry) (:reason entry)])))))
+
+(deftest a-humans-ramp-holds-its-destination-until-it-ends-and-the-grace
+  (let [{:keys [rt packets]} (harness)]
+    (try
+      (let [id (launch! rt)
+            ;; Beat 0.5 to 16.5; the grace ends on bar line 24.
+            human (at! rt 250 {:op :param/ramp :event-id "human-fade" :instance-id id :param :level :to 1.0
+                               :over {:bars 4} :source repl})
+            _ (doseq [t (range 500 1500 250)] (show/tick! rt t))
+            holds (:holds (show/schedule rt))
+            agent (at! rt 1500 {:op :param/set :event-id "agent-set" :instance-id id :param :level :value 0.0
+                                :in {:beats 1} :source agent-a})
+            agent-ramp (at! rt 1500 (ramp id "agent-ramp" {:in {:beats 2}} 0.0 {:beats 1} agent-b))
+            later (at! rt 1500 {:op :param/set :event-id "after" :instance-id id :param :level :value 0.2
+                                :at {:bar 6} :source agent-a})]
+        (is (= :accepted (:status human)))
+        (is (= [{:destination {:target :param :instance-id id :param :level} :released-beat 16.5 :until-beat 24.0
+                 :source repl}]
+               (mapv #(select-keys % [:destination :released-beat :until-beat :source]) holds)))
+        (is (= [:rejected :human-held] ((juxt :status :code) agent)))
+        (is (= [:rejected :human-held] ((juxt :status :code) agent-ramp)))
+        (is (= :accepted (:status later)))
+        (doseq [t (range 1750 12750 250)] (show/tick! rt t))
+        (is (= {:event-id "human-fade" :status :completed} (select-keys (outcome rt "human-fade") [:event-id :status]))
+            "the human's ramp runs to its end")
+        (is (= {:event-id "after" :status :fired} (select-keys (outcome rt "after") [:event-id :status])))
+        (is (= 51 (dimmer packets))))
+      (finally (show/stop! rt)))))
+
+(defn- macro-model []
+  (composition/save (live-model) {:id :lift :mode :macro :slots [{:cue-id :wash :params {}}]}))
+
+(deftest an-agent-cannot-stop-a-macro-whose-instance-a-performer-holds
+  (let [packets (atom [])
+        rt (show/create-runtime {:model (macro-model) :workspace-options nil
+                                 :sink {:send! (fn [universes _] (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}})]
+    (try
+      (is (= :accepted (:status (at! rt 0 {:op :macro/run :macro-id :lift :source repl}))))
+      (let [id (first (keys (get-in @(:state rt) [:model :instances])))
+            phase #(get-in @(:state rt) [:model :instances id :phase])]
+        (at! rt 500 {:op :param/set :instance-id id :param :level :value 0.6 :source push})
+        (let [direct (at! rt 750 {:op :macro/stop :macro-id :lift :source agent-a})
+              scheduled (at! rt 750 {:op :schedule/post :source agent-a
+                                     :events [{:id "stop-lift" :op :macro/stop :macro-id :lift :in {:beats 1}}]})]
+          (is (= [:rejected :human-held] ((juxt :status :code) direct)))
+          (is (= :accepted (:status scheduled)))
+          (doseq [t (range 1000 2000 250)] (show/tick! rt t))
+          (is (= {:event-id "stop-lift" :status :cancelled :reason :human-held :held-by push} (outcome rt "stop-lift")))
+          (is (= :running (phase)) "the held instance keeps running")
+          (is (= 153 (dimmer packets))))
+        (testing "after the grace the agent's stop releases it"
+          (is (= :accepted (:status (at! rt 4500 {:op :macro/stop :macro-id :lift :source agent-a}))))
+          (is (not= :running (phase)))))
+      (finally (show/stop! rt)))))
+
+(deftest an-agent-scene-change-cannot-replace-a-held-scene-instance
+  (let [rt (lighting/local true) t (atom 0)]
+    (try
+      (is (= :accepted (:status (lighting/issue! rt t :lighting-scene {:op :apply :group-id :wash :target 0.72 :effect-ids []
+                                                                         :source repl}))))
+      (lighting/ticks! rt t 10)
+      (let [id (:instance-id (lighting/group! rt :wash))]
+        (is (some? id))
+        (is (= :accepted (:status (lighting/issue! rt t :command {:op :instance/opacity-set :instance-id id :value 0.5
+                                                                   :source x-touch}))))
+        (let [vary (lighting/issue! rt t :lighting-scene {:op :vary :group-id :wash :target 0.4 :effect-ids []
+                                                           :source agent-a})]
+          (is (= [:rejected :human-held] ((juxt :status :code) vary)))
+          (is (= id (:instance-id (lighting/group! rt :wash))) "the held scene instance is not replaced"))
+        (testing "an operator may still vary it"
+          (is (= :accepted (:status (lighting/issue! rt t :lighting-scene {:op :vary :group-id :wash :target 0.4 :effect-ids []
+                                                                             :source repl}))))
+          (is (not= id (:instance-id (lighting/group! rt :wash))))))
+      (finally (show/stop! rt)))))
+
+(deftest operators-clear-holds-and-a-detached-surface-releases-its-gestures
+  (let [{:keys [rt]} (harness)]
+    (try
+      (let [id (launch! rt)
+            gesture {:instance-id id :param :level :control-id :encoder-1 :gesture-id :g1 :source x-touch}]
+        (at! rt 500 (assoc gesture :op :gesture/begin) operator)
+        (at! rt 500 {:op :variable/set :variable :section :value 1 :source push})
+        (is (= [true false] (mapv :touched? (:holds (show/schedule rt)))))
+        (testing "a surface session that goes away releases the gestures it left open into the grace"
+          (is (= :accepted (:status (at! rt 750 {:op :holds/release-session :session-id "x-touch"
+                                                 :source {:adapter :studio :session-id "device-disconnect"}}))))
+          (is (= [{:touched? false :released-beat 1.5 :until-beat 8.0}]
+                 (mapv #(select-keys % [:touched? :released-beat :until-beat])
+                       (filter #(= :param (get-in % [:destination :target])) (:holds (show/schedule rt)))))))
+        (testing "an agent cannot clear holds"
+          (is (= :rejected (:status (at! rt 800 {:op :holds/clear :source agent-a}))))
+          (is (= 2 (count (:holds (show/schedule rt))))))
+        (testing "an operator clears one hold, then all"
+          (is (= :accepted (:status (at! rt 900 {:op :holds/clear :destination {:target "variable" :variable "section"}
+                                                 :source {:adapter :web :session-id "tab"}}))))
+          (is (= [:param] (mapv (comp :target :destination) (:holds (show/schedule rt)))))
+          (let [reply (show/clear-holds! rt)]
+            (show/tick! rt 1000)
+            (is (= :accepted (:status (deref reply 1000 ::missing)))))
+          (is (empty? (:holds (show/schedule rt))))
+          (is (= :accepted (:status (at! rt 1250 {:op :param/set :instance-id id :param :level :value 0.1
+                                                  :source agent-a}))))))
+      (finally (show/stop! rt)))))
+
+(deftest a-meter-change-moves-a-holds-end-to-the-new-bar-lines
+  (let [{:keys [rt]} (harness)]
+    (try
+      (let [id (launch! rt)]
+        (at! rt 1000 {:op :param/set :instance-id id :param :level :value 0.4 :source push})
+        (is (= [8.0] (mapv :until-beat (:holds (show/schedule rt)))))
+        (is (= :accepted (:status (at! rt 1250 {:op :transport/set :transport {:meter {:beats-per-bar 3 :bars-per-phrase 4}}
+                                                :source repl}))))
+        (is (= [6.0] (mapv :until-beat (:holds (show/schedule rt))))
+            "released at beat 2, one bar of three beats later is beat 5; the next bar line is 6"))
+      (finally (show/stop! rt)))))
+
+(deftest the-actor-on-a-source-is-bounded-text
+  (let [{:keys [rt]} (harness)]
+    (try
+      (let [id (launch! rt)
+            post! (fn [event-id actor]
+                    (at! rt 250 {:op :param/set :event-id event-id :instance-id id :param :level :value 0.4 :in {:bars 4}
+                                 :source (assoc agent-a :actor actor)}))
+            actor-of (fn [event-id] (some #(when (= event-id (:event-id %)) (get-in % [:source :actor]))
+                                          (:upcoming (show/schedule rt))))]
+        (is (= :accepted (:status (post! "named" "profile/strobe-tamer"))))
+        (is (= :accepted (:status (post! "huge" {:big (vec (range 2000))}))))
+        (is (= :accepted (:status (post! "long" (apply str (repeat 129 "x"))))))
+        (is (= "profile/strobe-tamer" (actor-of "named")))
+        (is (nil? (actor-of "huge")))
+        (is (nil? (actor-of "long"))))
+      (finally (show/stop! rt)))))
+
+(deftest inspect-schedule-lists-yields-and-caps-holds
+  (let [{:keys [rt]} (harness)]
+    (try
+      (let [id (launch! rt)]
+        (at! rt 250 {:op :param/set :event-id "agent-set" :instance-id id :param :level :value 0.2 :at {:beat 3}
+                     :source agent-a})
+        (at! rt 500 {:op :param/set :instance-id id :param :level :value 0.4 :source push})
+        (doseq [t (range 750 2000 250)] (show/tick! rt t))
+        (is (= ["agent-set" :cancelled :human-held]
+               (last (:recent (show/dispatch-tool! rt "inspect_schedule" {} {:run-id "r"}))))))
+      (let [model (reduce (fn [m i] (assoc-in m [:event-subscribers :holds {:target :variable :variable (keyword (str "v" i))}]
+                                              {:destination {:target :variable :variable (keyword (str "v" i))}
+                                               :touched-beat 0.0 :released-beat 100.0}))
+                          (update (:model @(:state rt)) :event-subscribers dissoc :holds) (range 70))
+            compact (subscribers/compact-view model)]
+        (is (= 64 (count (:holds compact))))
+        (is (= 70 (:holds-total compact))))
       (finally (show/stop! rt)))))

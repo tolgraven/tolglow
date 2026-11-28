@@ -912,9 +912,18 @@ shows:
 ;; => [["<ember-id>/level" 136.0]]
 ```
 
-In **Perform**, the cue panel's **Scheduled** list shows **Held from agents:
-<instance> level · until beat 136**, or **· while touched** while a gesture is
-still open, such as a Push 3 encoder being turned. An agent's
+While an agent works the show (this tab's chat, or an agent's event in the
+schedule), the cue panel's **Scheduled** list in **Perform** has a collapsed
+**Held from agents (N)** entry. Open it to see **Held from agents: <instance>
+level · until beat 136**, or **· while touched** while a gesture is still open,
+such as a Push 3 encoder being turned. **Clear** removes one hold and **Clear
+all** removes every hold; both send `{:op :holds/clear}`, as the REPL does:
+
+```clojure
+@(show/clear-holds! runtime)                          ; every hold
+@(show/clear-holds! runtime {:target :param :instance-id ember-id :param :level})
+```
+ An agent's
 `schedule_events` or `set_parameter` on that parameter before beat 136 is
 refused with `:code :human-held`, and an event it posted earlier that falls due
 inside the hold records `{:status :cancelled :reason :human-held}` in
@@ -930,6 +939,10 @@ in the REPL projection, and one started from the REPL or a Push appears in
 Studio's list, because both read the owner's projection. Two agent sessions
 posting to the same parameter on the same beat resolve by admission order; the
 later one's outcome names the winner in `:by`.
+
+A human's ramp holds its parameter until it ends and then for the grace, and an
+agent cannot end a held instance through a macro stop or a lighting scene
+change either.
 
 **Tracked gaps.** Studio has no control for the grace yet; use the REPL or a
 settings request ([#835](https://github.com/tolgraven/tolglow/issues/835) adds

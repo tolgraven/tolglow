@@ -230,8 +230,12 @@
                  ((juxt :status :code) (submit! rt 250 {:op :param/ramp :event-id "agent-fade" :instance-id tint
                                                         :param :saturation :to 0.0 :over {:beats 8}
                                                         :source {:adapter :agent :session-id "a"}}))))
+          ;; With no grace, a knob write holds nothing past itself: the agent's ramp runs
+          ;; and the next linked knob write cancels it as a human override.
+          (is (= :accepted (:status (message! rt 255 :settings {:scope :agent-holds :values {:grace-bars 0}
+                                                                :source studio}))))
           (let [posted (submit! rt 260 {:op :param/ramp :event-id "fade" :instance-id tint :param :saturation
-                                        :to 0.0 :over {:beats 8} :source {:adapter :repl :session-id "fod"}})]
+                                        :to 0.0 :over {:beats 8} :source {:adapter :agent :session-id "a"}})]
             (is (= :accepted (:status posted)))
             (show/tick! rt 500)
             (is (= 1 (count (get-in (show/snapshot rt) [:schedule :ramps]))))

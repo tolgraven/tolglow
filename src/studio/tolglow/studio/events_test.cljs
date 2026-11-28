@@ -677,7 +677,7 @@
 
 (deftest schedule-projection-lists-events-and-ramps-with-cancel-by-id
   (let [schedule {:beat 2.0 :upcoming [{:event-id "drop" :origin :scheduled :op :cue/launch :category :cue
-                                        :label "Drop" :due-beat 8.0}
+                                        :label "Drop" :due-beat 8.0 :source {:adapter "agent" :session-id "c"}}
                                        {:event-id "subscriber/kicks/3" :origin :subscriber :op :cue/launch
                                         :category :cue :due-beat 2.5}]
                   :ramps [{:event-id "swell" :label "Swell" :to 0.8 :start 2.0 :end 10.0 :unit :beats
@@ -706,10 +706,18 @@
     (is (str/includes? html "Stop ramp Swell"))
     (is (str/includes? html "Held from agents: 1:1 level · until beat 8"))
     (is (str/includes? html "Held from agents: 1:2 opacity · while touched"))
-    (is (str/includes? (renderToStaticMarkup (r/as-element [views/scheduled-events
-                                                            (update-in installed [:show :schedule] assoc :upcoming [] :ramps [])]))
-                       "Held from agents")
-        "holds keep the section visible without scheduled events")
+    (is (str/includes? html "Held from agents (2)") "holds collapse under a count")
+    (is (str/includes? html "Clear hold on 1:1 level"))
+    (let [clear (first-command (transition installed [:studio/command "holds/clear"
+                                                      {:destination {:target :param :instance-id "1:1" :param :level}}]))]
+      (is (= "holds/clear" (:op clear)))
+      (is (= {:target :param :instance-id "1:1" :param :level} (get-in clear [:fields :destination]))))
+    (let [no-agent (update-in installed [:show :schedule] assoc :upcoming [] :ramps [])]
+      (is (nil? (views/scheduled-events no-agent))
+          "with no agent working the show, holds do not open the Scheduled list")
+      (is (str/includes? (renderToStaticMarkup (r/as-element [views/scheduled-events (assoc-in no-agent [:chat :conversation-id] "c")]))
+                         "Held from agents (2)")
+          "this tab's agent chat shows them"))
     (is (= "schedule/cancel" (:op cancel)))
     (is (= {:event-ids ["drop"]} (select-keys (:fields cancel) [:event-ids])))
     (is (nil? (views/scheduled-events (assoc-in installed [:show :schedule] {:upcoming [] :ramps []}))))))

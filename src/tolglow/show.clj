@@ -961,7 +961,7 @@
   cancel releasing it into the grace, and any other human write for the grace
   alone. The gesture's owner is the one modulation holds use."
   [result {:keys [op source instance-id param control-id gesture-id] :as envelope} authority]
-  (if-not (human-write? envelope authority)
+  (if-not (human-holds/starts-hold? source (human-write? envelope authority))
     result
     (let [owner (when (and (gesture-ops op) instance-id) [(:operator-id authority) control-id gesture-id])]
       (case op
@@ -985,6 +985,16 @@
     (:instance/end :instance/kill :instance/release) (when instance-id [{:target :instance :instance-id instance-id}])
     :variable/set [{:target :variable :variable variable}]
     nil))
+
+(defn- held-refusal
+  "The rejected receipt for an agent command a performer's hold refuses."
+  [model envelope hold]
+  (control/apply-domain-command
+   model envelope
+   (fn [_ _]
+     (throw (ex-info (str "A performer holds " (pr-str (:destination hold))
+                          "; agents stay off it until the control is released and its grace ends")
+                     {:control/error :human-held :details (human-holds/refusal model hold)})))))
 
 (defn- held-against-agent
   "The performer's hold, if any, that refuses this direct agent command now."
@@ -1065,15 +1075,7 @@
                                   time-ms)
                 model)
          hold (when-not previous (held-against-agent model envelope))
-         admit (if hold
-                 (fn [model]
-                   (control/apply-domain-command
-                    model envelope
-                    (fn [_ _]
-                      (throw (ex-info (str "A performer holds " (pr-str (:destination hold))
-                                           "; agents stay off it until the control is released and its grace ends")
-                                      {:control/error :human-held :details (human-holds/refusal hold)})))))
-                 admit)
+         admit (if hold (fn [model] (held-refusal model envelope hold)) admit)
          result (if unchanged-nudge?
                   ;; A nudge at a bound changes nothing and commits nothing.
                   {:model model :events [] :ack (param-nudge/unchanged-receipt model envelope)}
@@ -1097,6 +1099,13 @@
                    (as-> m (staging/collect (staging/begin m) :control
                                             {:kind :command :id (or (get-in payload [:source :adapter]) :studio)}
                                             (:events result))))))
+
+       ;; An agent command that would end, release or replace a held instance
+       ;; (a macro stop, an instance end through any op) is refused (#854).
+       (and accepted? (human-holds/agent-source? (:source envelope))
+            (human-holds/ended-held-instance model (:model result) (double (get-in model [:transport :beat] 0))))
+       (held-refusal model envelope
+                     (human-holds/ended-held-instance model (:model result) (double (get-in model [:transport :beat] 0))))
 
        (and accepted? (not variation?))
        (-> (hold-manual-params model result payload authority)
@@ -1648,8 +1657,16 @@
     :cue-cancel (cue-timing/cancel model (cue-clock-identity runtime model) payload)
     :spatial-cue (spatial-cues/spawn model payload time-ms command)
     :autopilot-authored (autopilot/accept-authored model payload time-ms command)
-    :lighting-scene {:model (budget-policy/admit-scene model (lighting-scenes/apply-request model payload time-ms) (:source payload))
-                     :ack {:status :accepted}}
+    :lighting-scene
+    (let [updated (budget-policy/admit-scene model (lighting-scenes/apply-request model payload time-ms) (:source payload))
+          ;; A scene change that relaunches or ends a held instance is refused to an agent (#854).
+          hold (when (human-holds/agent-source? (:source payload))
+                 (human-holds/ended-held-instance model updated (double (get-in model [:transport :beat] 0))))]
+      (if hold
+        {:model model
+         :ack {:status :rejected :code :human-held :details (human-holds/refusal model hold)
+               :message (str "A performer holds " (pr-str (:destination hold)) "; this scene change would replace it")}}
+        {:model updated :ack {:status :accepted}}))
     :video-mapping (if (= :surface-cue (:op payload))
                      (video-surface-cues/spawn model payload time-ms command)
                     (do
@@ -4207,6 +4224,18 @@
   [runtime command-id]
   (cue-timing/receipt (:model @(:state runtime)) command-id))
 
+(defn clear-holds!
+  "Clear performer holds at once so agents may write again (#854): every hold,
+  or the one on destination. Studio's Clear in the Scheduled list sends the
+  same command. Returns the receipt promise.
+
+    @(clear-holds! runtime)
+    @(clear-holds! runtime {:target :param :instance-id \"1:3\" :param :level})"
+  ([runtime] (clear-holds! runtime nil))
+  ([runtime destination]
+   (submit! runtime (cond-> {:op :holds/clear :source {:adapter :repl :session-id "repl"}}
+                      destination (assoc :destination destination)))))
+
 (defn schedule
   "Read the beat-clock schedule Studio shows: upcoming events (scheduled and
   subscriber steps), active ramps and recent outcomes. Pass :compact for the
@@ -4798,6 +4827,10 @@
                         (swap! (:device-reconnects runtime) dissoc id)
                         (get (first (swap-vals! (:devices runtime) dissoc id)) id))]
       (devices/close! device)
+      ;; Gestures this session left open no longer hold their controls (#854).
+      (when @(:running runtime)
+        (submit! runtime {:op :holds/release-session :session-id id
+                          :source {:adapter :studio :session-id "device-disconnect"}}))
       (when (and (::surface-id device) @(:running runtime))
         (surface-command! runtime (get-in @(:state runtime) [:model :epoch]) id
                           {:op :control-surface/detach :surface-id id})))))

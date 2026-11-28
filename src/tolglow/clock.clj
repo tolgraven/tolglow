@@ -181,7 +181,9 @@
             (map? (:composition-runs model))
             (update :composition-runs #(into {} (map (fn [[id run]] [id (shift-run id run offset)])) %))
             (or (seq (get-in model [:event-subscribers :runs])) (seq (get-in model [:event-subscribers :ramps]))
-                (seq (get-in model [:event-subscribers :recent])))
+                (seq (get-in model [:event-subscribers :recent]))
+                ;; Performer holds keep their remaining musical time (#854).
+                (seq (get-in model [:event-subscribers :holds])))
             (subscribers/rebase-clock offset beat)
             (:auto model) (update :auto shift-auto offset)
             (get-in model [:audio-lfos :lfos]) (update :audio-lfos audio-lfo/rebase-clock offset)

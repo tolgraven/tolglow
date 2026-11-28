@@ -261,7 +261,10 @@ The writes that start a hold are the ones that record `:human-override` on a
 ramp: a gesture, trusted operator authority, or a Studio, web, Push, X-Touch,
 Seaboard, MPE, MIDI, OSC, sensor or REPL source. The show applies one rule to
 both: `show/override-ramps` cancels the ramp and `human-holds/touch` starts the
-hold, from the same destinations.
+hold, from the same destinations. Whether a human write holds at all is one
+policy function, `human-holds/starts-hold?`; today every human write does.
+Whether Studio and REPL writes should hold while the operator directs the
+Studio chat agent is an open operator decision, and it changes only there.
 
 - **What is held.** A parameter, an instance's opacity (a group opacity action
   holds each member) or a show variable. A hold on any of an instance's
@@ -273,10 +276,23 @@ hold, from the same destinations.
   modulation hold. Release starts the grace. A write with no gesture (a button,
   a typed value, a REPL command, a generic MIDI encoder tick) is released at
   once, so only the grace follows it; a write while another surface's gesture
-  holds the destination leaves that gesture's hold in place.
+  holds the destination leaves that gesture's hold in place. A human's
+  scheduled write (a `:param/set` with `:at`, `:in` or `:grid`) holds from the
+  frame it lands, and a human's ramp (scheduled or direct) holds from the frame
+  it starts until it ends, then for the grace. A millisecond ramp's end is
+  converted to beats at the tempo when it starts.
+- **Lost gesture ends.** When a device session disconnects
+  (`show/disconnect-device!`), the gestures it left open are released into the
+  grace (`:holds/release-session`), so a pulled cable or a crash does not hold a
+  control forever. An operator can clear holds at once: `{:op :holds/clear}`
+  for all of them, or with `:destination` for one. The REPL helper is
+  `show/clear-holds!`, and Studio's **Clear** sends the same command. Agents
+  cannot clear holds.
 - **The grace** ends on the first bar line at least `:grace-bars` bars after
   release, counted from beat zero in the current meter as `:grid {:bars 1}`
-  counts it. The default is one bar (operator decision D8). It is a show
+  counts it. A hold keeps its release beat and computes its end from the
+  current setting and meter, so a meter change moves the end to the new bar
+  lines and a grace change applies to holds already released. The default is one bar (operator decision D8). It is a show
   setting, `{:scope :agent-holds :values {:grace-bars n}}`, a whole number from
   0 to 16. Zero ends the hold at release. The hold while touched cannot be
   switched off. An agent cannot change the setting.
@@ -289,13 +305,24 @@ hold, from the same destinations.
   `:held-by`, `:until-beat`). While the control is still touched the hold's end
   is unknown: a post due before the grace that a release now would give is
   refused, and a later one is accepted and checked again when due. A direct
-  agent `:param/set`, opacity, `:variable/set`, `:instance/end`, `:kill` or
-  `:release` on a held destination is rejected the same way.
+  agent `:param/set`, `:param/nudge`, opacity, `:variable/set`,
+  `:instance/end`, `:kill` or `:release` on a held destination is rejected the
+  same way.
+- **Ending a held instance by other means.** Any agent command that would end,
+  release or replace a held instance is refused with `:human-held`. This covers
+  a macro stop or restart (`composition/stop` releases the macro's instances)
+  and a lighting scene change (`set_lighting_scene`, a `:vary`, or a new fixture
+  or effect set relaunches the scene's instance). The show compares the
+  instances before and after the command, so new commands are covered too. A
+  scheduled agent `:macro/run`, `:macro/stop` or `:lighting/scene` stands down
+  the same way when due.
 - **Checked again when due.** When an agent's event falls due, each target
   whose hold covers the due beat stands down. A run whose every target stood
   down records `{:status :cancelled :reason :human-held :held-by <source>}`; one
   that wrote some targets records `:fired` with the rest under `:yielded`. Cue
-  and category selectors are resolved and checked here.
+  and category selectors are resolved and checked here. A selection of more
+  than 128 targets fires over several owner cycles and carries its yields to
+  the end, so the outcome counts every target.
 
 **Same-line order.** Events due on one beat fire in admission order, as
 before. On one destination and beat:
@@ -304,16 +331,18 @@ before. On one destination and beat:
   admitted stands. The later one records
   `{:status :cancelled :reason :superseded :by <winner's event ID>}`. Replaying
   the same command log gives the same outcome.
-- A human's scheduled event stands over both. If it fires first, a later agent
-  event records `:superseded` by the human's event ID; if an agent event fired
-  first, the human's write replaces it.
+- A human's scheduled event stands over both. If it fires first, it also holds
+  the destination, so a later agent event records `:human-held` (with a zero
+  grace, `:superseded` by the human's event ID). If an agent event fired first,
+  the human's write replaces it.
 - One session's own later event still supersedes its earlier one.
 - The scheduler carries no `rank`: an event with one is refused, so nothing an
   agent sends can raise its write. An orchestrator orders its own subagents'
   proposals before posting ([#827](https://github.com/tolgraven/tolglow/issues/827)).
 
 An agent source may carry `:actor`, the subagent or profile whose proposal the
-session posted. It is kept on the event and its outcomes for attribution. The
+session posted. It is kept on the event and its outcomes for attribution when
+it is text of 1 to 128 characters, from any source; anything else is dropped. The
 session stays the poster: cancel, move and same-line order compare only the
 adapter and session.
 
@@ -456,8 +485,9 @@ a low-token view:
  :beat 130.25 :bar 32 :beats-per-bar 4 :bpm 124.0
  :upcoming [[256.0 "drop" :cue/launch "Drop"] [256.0 "swell" :param/ramp]]
  :ramps [["swell" "1:3/level" 0.313 0.41 0.8 288.0]]
- :recent [["outro" :missed :clock-discontinuity]]
- :holds [["1:4/level" 136.0] ["1:5/opacity" :touched]]}
+ :recent [["outro" :missed :clock-discontinuity]
+          ["all" :fired nil ["1:4/level"]]]       ; targets that yielded
+ :holds [["1:4/level" 136.0] ["1:5/opacity" :touched]]}  ; at most 64; :holds-total when more
 ```
 
 ## Agent example: plan the next phrase
@@ -598,6 +628,21 @@ holds and same-line order through the owner command path with captured ArtDmx:
   by the owner's admission order.
 - The grace setting, an agent's refused attempt to change it, holds only from
   human writes (opacity, REPL variable) and none after a backup round trip.
+- With an empty queue, a seek from beat 2 to 50 moves a hold's end to 56 and a
+  seek back to 0 moves it to 4. A meter change to 3/4 moves an end from 8 to 6.
+- 130 washes set by one agent event over two owner cycles: with two held in
+  either cycle the outcome is `:fired` and lists both under `:yielded`; with all
+  held it is cancelled.
+- A human's four-bar ramp holds its parameter to bar line 24, so agent sets and
+  ramps due before then are refused, and one due after fires.
+- An agent's direct and scheduled `:macro/stop` cannot release a macro's held
+  instance, and its stop works after the grace. An agent's lighting scene
+  `:vary` cannot replace a held scene instance; an operator's can.
+- A detached surface session releases its open gesture into the grace; an
+  operator clears one hold and then all (REPL and web sources), and an agent
+  cannot clear them.
+- `:actor` keeps bounded text and drops anything else. `inspect_schedule`
+  shows yields and caps holds at 64 with `:holds-total`.
 
 [`modulation_reload_test.clj`](../test/tolglow/effects/modulation_reload_test.clj)
 covers ramps on a frame with a pending hot reload: a running ramp composes
@@ -621,8 +666,15 @@ a completion the destination refuses is recorded as `:commit-refused`.
   encoder holds while touched only if its session sends gestures; plain value
   writes hold for the grace after each write. No hardware run has checked this.
 - The grace has no Studio control yet; [#835](https://github.com/tolgraven/tolglow/issues/835)
-  owns lanes and the grace as operator controls. Studio lists the holds in the
-  Scheduled section.
+  owns lanes and the grace as operator controls. Studio lists the holds,
+  collapsed under a count, in the Scheduled section while an agent works the
+  show (this tab's chat, or an agent's event in the schedule), each with
+  **Clear**.
+- Releasing a session's gestures relies on `show/disconnect-device!` running.
+  A device that vanishes without that call keeps its gesture holds until an
+  operator clears them.
+- An agent's `auto` configuration is not checked against holds; auto already
+  hands over an instance a performer touched (`:performer-took-over`).
 - Same-line order is decided when events fire in one owner cycle. A line whose
   due events exceed the 128-action cycle budget continues on the next cycle
   with the same line record, so the order still holds.

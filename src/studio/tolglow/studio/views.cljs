@@ -288,12 +288,22 @@
     "variable" (str "variable " (events/wire-id variable))
     (str (events/wire-id target))))
 
+(defn- agent-present?
+  "Holds matter only while an agent works the show: this tab's chat has a
+  conversation, or an agent posted something the schedule lists."
+  [db {:keys [upcoming ramps recent]}]
+  (boolean (or (get-in db [:chat :conversation-id]) (get-in db [:chat :running?])
+               (some #(= "agent" (events/wire-id (get-in % [:source :adapter]))) (concat upcoming ramps recent)))))
+
 (defn scheduled-events
   "Beat-clock schedule from the shared :schedule projection (docs/scheduler.md):
   pending scheduled events and running ramps, each cancellable by event ID,
-  and the controls a performer holds against agents (#854)."
+  and, while an agent works the show, the controls a performer holds against
+  agents (#854) in a collapsed list, each clearable."
   [db]
-  (let [{:keys [upcoming ramps holds]} (get-in db [:show :schedule])
+  (let [schedule (get-in db [:show :schedule])
+        {:keys [upcoming ramps]} schedule
+        holds (when (agent-present? db schedule) (:holds schedule))
         ;; Ramp progress follows the per-frame clock; only this list re-renders.
         show (clock/with-clock (:show db) (when (seq ramps) @(rf/subscribe [:studio/clock])))
         ms? (fn [ramp] (= "ms" (events/wire-id (:unit ramp))))
@@ -332,14 +342,25 @@
            [:button.text-button {:type "button" :aria-label (str "Stop ramp " title)
                                  :disabled (not connected?) :on-click (cancel! event-id)} "Stop"]])
         ;; Agents stay off these until the performer lets go and the grace ends.
-        (for [{:keys [destination until-beat touched?]} holds
-              :let [title (held-destination-label destination)]]
-          ^{:key (str "hold-" (pr-str destination))}
-          [:li.agent-hold {:data-held (events/wire-id (:target destination))}
-           [:span (str "Held from agents: " title
-                       (if (or touched? (not (number? until-beat)))
-                         " · while touched"
-                         (str " · until beat " (numeric/number-label until-beat))))]])]])))
+        (when (seq holds)
+          [:li.agent-holds
+           [:details
+            [:summary (str "Held from agents (" (count holds) ")")]
+            [:ul
+             (for [{:keys [destination until-beat touched?]} holds
+                   :let [title (held-destination-label destination)]]
+               ^{:key (str "hold-" (pr-str destination))}
+               [:li.agent-hold {:data-held (events/wire-id (:target destination))}
+                [:span (str "Held from agents: " title
+                            (if (or touched? (not (number? until-beat)))
+                              " · while touched"
+                              (str " · until beat " (numeric/number-label until-beat))))]
+                [:button.text-button {:type "button" :aria-label (str "Clear hold on " title) :disabled (not connected?)
+                                      :on-click #(send! [:studio/command "holds/clear" {:destination destination}])}
+                 "Clear"]])]
+            [:button.text-button {:type "button" :aria-label "Clear every hold" :disabled (not connected?)
+                                  :on-click #(send! [:studio/command "holds/clear" {}])}
+             "Clear all"]]])]])))
 
 (defn- live-clock-driver
   "Feed the pad clock the committed transport with its per-frame beat. Only

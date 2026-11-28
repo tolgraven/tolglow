@@ -58,15 +58,28 @@
                 q)]
     (double (* bpb whole))))
 
+(defn- grace-end*
+  [meter bars release-beat]
+  (if (zero? bars)
+    (double release-beat)
+    (bar-line-at-or-after (+ release-beat (time/duration->beats {:bars bars} meter)) meter)))
+
 (defn grace-end
-  "Beat at which a hold released at release-beat ends: the first bar line at
-  least grace-bars bars after release, or the release itself for a zero grace."
+  "Beat at which a hold released at release-beat ends under the show's current
+  grace and meter: the first bar line at least grace-bars bars after release,
+  or the release itself for a zero grace."
   [model release-beat]
-  (let [bars (grace-bars model)
-        meter (get-in model [:transport :meter])]
-    (if (zero? bars)
-      (double release-beat)
-      (bar-line-at-or-after (+ release-beat (time/duration->beats {:bars bars} meter)) meter))))
+  (grace-end* (get-in model [:transport :meter]) (grace-bars model) release-beat))
+
+(defn starts-hold?
+  "The policy point (#854) that decides whether a committed human write holds
+  its destination against agents. human? is the show's human-override rule
+  (a gesture, trusted operator authority or a human operator surface). Today
+  every such write holds. Whether a Studio or REPL write should hold while the
+  operator directs the Studio chat agent is an open operator decision; change
+  it here and nowhere else."
+  [_source human?]
+  (boolean human?))
 
 (defn destination-key
   "The part of a destination that names it: {:target :param :instance-id ..
@@ -80,18 +93,26 @@
 
 (defn- touched? [hold] (some? (:gesture hold)))
 
+(defn until-beat
+  "Beat a released hold ends: from its release beat, under the show's grace
+  and the transport's meter now, so a meter or grace change moves it to the new
+  bar lines. nil while the control is touched."
+  [model hold]
+  (when-not (touched? hold)
+    (grace-end model (:released-beat hold))))
+
 (defn- covers?
   "Does hold keep agents off at beat b? A touched control holds every beat
   until it is released; a released one until its grace ends."
-  [hold b]
-  (or (touched? hold) (< b (:until-beat hold))))
+  [model hold b]
+  (or (touched? hold) (< b (until-beat model hold))))
 
 (defn- prune
   "Drop holds whose grace has ended at the transport beat."
   [model]
   (let [b (beat model)
         current (holds model)
-        kept (into {} (filter (fn [[_ hold]] (covers? hold b))) current)]
+        kept (into {} (filter (fn [[_ hold]] (covers? model hold b))) current)]
     (cond
       (= (count kept) (count current)) model
       (empty? kept) (update model :event-subscribers dissoc :holds)
@@ -100,41 +121,76 @@
 (defn- portable-source [source]
   (when (map? source) (not-empty (select-keys source [:adapter :session-id :device-id :operator-id]))))
 
+(defn- holdable? [k]
+  (and (held-targets (:target k)) (or (:instance-id k) (= :variable (:target k)))))
+
+(defn- released [model k b source release-beat]
+  (cond-> {:destination k :touched-beat b :released-beat (double release-beat)}
+    source (assoc :source source)))
+
+(defn- later [model a b]
+  (if (and a (not (touched? a)) (> (until-beat model a) (until-beat model b))) a b))
+
 (defn touch
   "Start or extend holds on the destinations a committed human write touched,
   at the model's transport beat. With a gesture owner (a gesture's begin or
   sample) the hold stays until that gesture ends. Without one the write is
   released at once: the hold lasts for the grace, unless a gesture still
-  holds the same destination."
-  [model destinations source gesture]
-  (let [b (beat model)
-        source (portable-source source)
-        model (prune model)]
-    (reduce (fn [model destination]
-              (let [k (destination-key destination)
-                    previous (get (holds model) k)]
-                (if-not (and (held-targets (:target k)) (or (:instance-id k) (= :variable (:target k))))
-                  model
-                  (assoc-in model [:event-subscribers :holds k]
-                            (cond
-                              gesture (cond-> {:destination k :touched-beat b :gesture gesture}
-                                        source (assoc :source source))
-                              ;; A plain write does not end another surface's open gesture.
-                              (touched? previous) previous
-                              :else (cond-> {:destination k :touched-beat b :until-beat (grace-end model b)}
-                                      source (assoc :source source)))))))
-            model destinations)))
+  holds the same destination. through-beat, when given, releases the hold at
+  that later beat instead, for a human ramp that runs until then."
+  ([model destinations source gesture] (touch model destinations source gesture nil))
+  ([model destinations source gesture through-beat]
+   (let [b (beat model)
+         source (portable-source source)
+         model (prune model)]
+     (reduce (fn [model destination]
+               (let [k (destination-key destination)
+                     previous (get (holds model) k)]
+                 (if-not (holdable? k)
+                   model
+                   (assoc-in model [:event-subscribers :holds k]
+                             (cond
+                               gesture (cond-> {:destination k :touched-beat b :gesture gesture}
+                                         source (assoc :source source))
+                               ;; A plain write does not end another surface's open gesture.
+                               (touched? previous) previous
+                               :else (later model previous (released model k b source (max b (or through-beat b)))))))))
+             model destinations))))
 
 (defn release
   "Release the holds a gesture owns: the grace starts at the transport beat.
   A gesture that holds nothing changes nothing."
   [model gesture]
   (let [b (beat model)
+        model (prune model)
         owned (filter (fn [[_ hold]] (= gesture (:gesture hold))) (holds model))]
     (reduce (fn [model [k hold]]
               (assoc-in model [:event-subscribers :holds k]
-                        (-> hold (dissoc :gesture) (assoc :released-beat b :until-beat (grace-end model b)))))
+                        (-> hold (dissoc :gesture) (assoc :released-beat b))))
             model owned)))
+
+(defn release-session
+  "Release every touched hold a surface session opened, as if its gestures had
+  ended now: a device that detaches, crashes or loses its gesture end does not
+  hold a control forever."
+  [model session-id]
+  (let [b (beat model)
+        model (prune model)
+        owned (filter (fn [[_ hold]] (and (touched? hold) (= (str session-id) (str (get-in hold [:source :session-id])))))
+                      (holds model))]
+    (reduce (fn [model [k hold]]
+              (assoc-in model [:event-subscribers :holds k]
+                        (-> hold (dissoc :gesture) (assoc :released-beat b))))
+            model owned)))
+
+(defn clear
+  "Remove holds at once, an operator's choice: every hold, or only the one on
+  destination."
+  [model destination]
+  (if destination
+    (let [model (update-in model [:event-subscribers :holds] dissoc (destination-key destination))]
+      (cond-> model (empty? (get-in model [:event-subscribers :holds])) (update :event-subscribers dissoc :holds)))
+    (update model :event-subscribers dissoc :holds)))
 
 (defn holding
   "The hold that keeps agents off destination at beat b, or nil. An instance
@@ -144,23 +200,40 @@
   (let [k (destination-key destination)
         current (holds model)]
     (if (and (= :instance (:target k)) (:instance-id k))
-      (some (fn [[hk hold]] (when (and (= (:instance-id k) (:instance-id hk)) (covers? hold b)) hold))
+      (some (fn [[hk hold]] (when (and (= (:instance-id k) (:instance-id hk)) (covers? model hold b)) hold))
             (sort-by (comp pr-str key) current))
-      (when-let [hold (get current k)] (when (covers? hold b) hold)))))
+      (when-let [hold (get current k)] (when (covers? model hold b) hold)))))
+
+(defn- ended? [before after]
+  (or (nil? after) (and (= :releasing (:phase after)) (not= :releasing (:phase before)))))
+
+(defn ended-held-instance
+  "The hold on an instance that the change from model before to model after
+  ended, released or replaced, at beat b, or nil. A macro stop, a lighting
+  scene relaunch or an instance end can each do that; an agent stands down."
+  [before after b]
+  (some (fn [[k hold]]
+          (when-let [id (:instance-id k)]
+            (when (and (covers? before hold b)
+                       (get-in before [:instances id])
+                       (not= :releasing (get-in before [:instances id :phase]))
+                       (ended? (get-in before [:instances id]) (get-in after [:instances id])))
+              hold)))
+        (sort-by (comp pr-str key) (holds before))))
 
 (defn known-end
   "The earliest beat hold could end: its grace end once released; while the
   control is touched, the grace end if it were released now. A post due
   before this beat is refused; a later one is checked again when due."
   [model hold]
-  (if (touched? hold) (grace-end model (beat model)) (:until-beat hold)))
+  (if (touched? hold) (grace-end model (beat model)) (until-beat model hold)))
 
 (defn refusal
   "ex-info data for an agent write a hold refuses."
-  [hold]
+  [model hold]
   {:reason :human-held :destination (:destination hold)
    :held-by (:source hold) :touched? (touched? hold)
-   :until-beat (:until-beat hold)})
+   :until-beat (until-beat model hold)})
 
 (defn projection
   "The current holds, sorted by destination, as Studio, the REPL and agents
@@ -171,22 +244,21 @@
   (let [b (beat model)]
     (->> (holds model)
          (keep (fn [[_ hold]]
-                 (when (covers? hold b)
+                 (when (covers? model hold b)
                    (cond-> {:destination (:destination hold) :touched? (touched? hold)
-                            :touched-beat (:touched-beat hold) :until-beat (:until-beat hold)}
+                            :touched-beat (:touched-beat hold) :until-beat (until-beat model hold)}
                      (:source hold) (assoc :source (:source hold))
                      (:released-beat hold) (assoc :released-beat (:released-beat hold))))))
          (sort-by (comp pr-str :destination))
          vec)))
 
 (defn rebase
-  "Shift released holds by a clock rebase offset, so each keeps its remaining
-  musical time across a seek or loop, as relative waits do."
+  "Shift holds by a clock rebase offset, so each keeps its remaining musical
+  time across a seek or loop, as relative waits do."
   [s offset]
   (if (and (seq (:holds s)) (not (zero? offset)))
     (update s :holds update-vals
             (fn [hold] (cond-> (update hold :touched-beat + offset)
-                         (:until-beat hold) (update :until-beat + offset)
                          (:released-beat hold) (update :released-beat + offset))))
     s))
 
@@ -198,6 +270,6 @@
                  (and (map? k) (held-targets (:target k)) (map? hold) (= k (:destination hold))
                       (time/finite-number? (:touched-beat hold))
                       (if (contains? hold :gesture)
-                        (and (vector? (:gesture hold)) (nil? (:until-beat hold)))
-                        (time/finite-number? (:until-beat hold)))))
+                        (and (vector? (:gesture hold)) (not (contains? hold :released-beat)))
+                        (time/finite-number? (:released-beat hold)))))
                holds)))
