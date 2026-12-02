@@ -1,0 +1,2 @@
+original {"uniqueFrames":6,"callbacks":12,"costs":[2.0999999940395355,4.100000001490116,2,5.899999998509884,2,2,2,2,2.0999999940395355,2,2.899999998509884,2.100000001490116]}
+corrected {"uniqueFrames":6,"callbacks":12,"costs":[{"time":87.4,"costMs":4.0999999940395355,"callbacks":2},{"time":104,"costMs":6.700000002980232,"callbacks":2},{"time":120.7,"costMs":4.399999998509884,"callbacks":2},{"time":137.4,"costMs":4,"callbacks":2}]}

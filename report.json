@@ -1,0 +1,1942 @@
+{
+  "origin": "http://127.0.0.1:36997",
+  "startedAt": "2026-12-02T22:31:07.501Z",
+  "checks": {
+    "frame cost measured with the Room open": {
+      "viewport": "1440x1440 @1x",
+      "roomRendering": true,
+      "timelineOpen": {
+        "frames": 463,
+        "callbacks": 1954,
+        "roomRendering": true,
+        "callbackMs": {
+          "median": 1.3949999883770943,
+          "p95": 8.58500000834465,
+          "max": 27.025000005960464
+        },
+        "frameIntervalMs": {
+          "median": 16.665000000000873,
+          "p95": 16.67000000000189
+        },
+        "room": {
+          "durationMs": 8013.42500000447,
+          "invalid": [
+            "headless browser has no foreground display"
+          ],
+          "rendererThread": "worker",
+          "sampleBoundaryEpochMs": {
+            "start": 1796250680394.705,
+            "end": 1796250688408.1301
+          },
+          "frameMeasurement": "accepted DOM bitmap",
+          "presented": {
+            "frames": 17,
+            "hz": 2.121439958568342,
+            "p50Ms": 417.89500000327826,
+            "p95Ms": 549.2249999940395,
+            "maxMs": 549.2249999940395,
+            "over25ms": 16,
+            "overOneAndHalfTargetInterval": 16
+          },
+          "windowRaf": {
+            "frames": 464,
+            "hz": 57.902831810335925,
+            "p50Ms": 16.665000000000873,
+            "p95Ms": 16.67000000000189,
+            "maxMs": 66.66499999999905,
+            "over25ms": 14,
+            "overOneAndHalfTargetInterval": null
+          },
+          "cadence": {
+            "configuredHz": [
+              10
+            ],
+            "roomHz": 2.121439958568342,
+            "displayHz": 57.902831810335925,
+            "roomOverConfigured": 0.21214399585683422,
+            "roomOverDisplay": 0.036637931034482756,
+            "withinFivePercentOfConfigured": false
+          },
+          "policySamples": [
+            {
+              "atMs": 0.16499999910593033,
+              "tier": "low",
+              "scale": 1,
+              "scene": [
+                313,
+                188
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 398.2600000053644,
+              "workerFrameMs": 199.1300000026822,
+              "cpuSubmitMs": 16.759999997913837,
+              "fogMaximumDensity": 0.7652308940887451,
+              "fogMeanDensity": 0.07116179569158704,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 178.17999999970198,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 1001.9200000017881,
+              "tier": "low",
+              "scale": 1,
+              "scene": [
+                313,
+                188
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 428.75,
+              "workerFrameMs": 214.375,
+              "cpuSubmitMs": 12.840000003576279,
+              "fogMaximumDensity": 0.8701195120811462,
+              "fogMeanDensity": 0.07151028774213046,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 200.625,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 2008.9350000023842,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 314.71000000834465,
+              "workerFrameMs": 157.35500000417233,
+              "cpuSubmitMs": 3.7150000035762787,
+              "fogMaximumDensity": 1.2773164510726929,
+              "fogMeanDensity": 0.07253587575939795,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 152.54500000178814,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 3022.3700000047684,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 224.5700000077486,
+              "workerFrameMs": 112.2850000038743,
+              "cpuSubmitMs": 11.074999995529652,
+              "fogMaximumDensity": 1.5688027143478394,
+              "fogMeanDensity": 0.07322427078305434,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 99.1550000011921,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 4000.47500000149,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 415.9949999973178,
+              "workerFrameMs": 258.9400000050664,
+              "cpuSubmitMs": 9.645000003278255,
+              "fogMaximumDensity": 1.7558988332748413,
+              "fogMeanDensity": 0.0738758621054391,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 248.01500000059605,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 5002.109999999404,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 339.44999999552965,
+              "workerFrameMs": 190.97500000149012,
+              "cpuSubmitMs": 9.144999995827675,
+              "fogMaximumDensity": 1.970855474472046,
+              "fogMeanDensity": 0.0745525667971621,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 179.45499999821186,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 6007.914999999106,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 269.03999999165535,
+              "workerFrameMs": 134.51999999582767,
+              "cpuSubmitMs": 10.775000005960464,
+              "fogMaximumDensity": 2.232353687286377,
+              "fogMeanDensity": 0.0755565599600474,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 123.06000000238419,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 7005.17500000447,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 253.91000001132488,
+              "workerFrameMs": 126.95500000566244,
+              "cpuSubmitMs": 8.924999997019768,
+              "fogMaximumDensity": 2.3746025562286377,
+              "fogMeanDensity": 0.0762174129501606,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 111.35499999672174,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 8013.395000003278,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 397.1400000080466,
+              "workerFrameMs": 212.89499999582767,
+              "cpuSubmitMs": 5.449999995529652,
+              "fogMaximumDensity": 2.5447115898132324,
+              "fogMeanDensity": 0.07690635715300838,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 199.9100000038743,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 8013.590000003576,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 397.1400000080466,
+              "workerFrameMs": 212.89499999582767,
+              "cpuSubmitMs": 5.449999995529652,
+              "fogMaximumDensity": 2.5447115898132324,
+              "fogMeanDensity": 0.07690635715300838,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 199.9100000038743,
+              "gpuTimerMs": null
+            }
+          ],
+          "scales": [
+            1,
+            0.6776274699024296
+          ],
+          "frameOffsetsMs": [
+            550.0300000011921,
+            1078.359999999404,
+            1404.984999999404,
+            1797.1700000017881,
+            2254.320000000298,
+            2647.390000000596,
+            3026.4550000056624,
+            3575.679999999702,
+            4122.255000002682,
+            4547.830000005662,
+            5049.015000000596,
+            5469.565000005066,
+            5856.22500000149,
+            6274.120000004768,
+            6676.070000000298,
+            7064.82500000298,
+            7546.115000002086
+          ],
+          "qualities": [
+            "low"
+          ],
+          "sceneSizes": [
+            [
+              313,
+              188
+            ],
+            [
+              212,
+              127
+            ]
+          ],
+          "backing": [
+            417,
+            250
+          ],
+          "css": [
+            416.734375,
+            250
+          ],
+          "dpr": 1,
+          "displayPixels": [
+            417,
+            250
+          ],
+          "startSize": {
+            "backing": [
+              417,
+              250
+            ],
+            "css": [
+              416.734375,
+              250
+            ],
+            "dpr": 1
+          },
+          "sizeChecks": {
+            "changedChecks": 0,
+            "windowResizes": 0
+          },
+          "screen": {
+            "width": 1440,
+            "height": 1440,
+            "availLeft": 0,
+            "availTop": 0,
+            "colorDepth": 24,
+            "isExtended": false
+          },
+          "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+          "start": {
+            "renderer": "Three.js r187",
+            "deviceRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "softwareRenderer": true,
+            "targetRefreshHz": 10,
+            "quality": "low",
+            "frameCPUms": 16.759999997913837,
+            "gpuTimeMs": null,
+            "gpuCompletionWaitMs": 178.17999999970198,
+            "workerFrameMs": 199.1300000026822,
+            "sceneSamples": 0,
+            "edgeFilter": "FXAA",
+            "renderScale": 1,
+            "displayRange": "sdr",
+            "fixtureCount": 8,
+            "visibleFixtures": 8,
+            "activeLights": 1,
+            "shadowCount": 1,
+            "workLight": 0.12,
+            "fogAmount": 0.3,
+            "fog": {
+              "quality": "phone",
+              "mode": "haze",
+              "targetSize": [
+                313,
+                188
+              ],
+              "raySteps": 8,
+              "lightCount": 0,
+              "shadowCount": 0,
+              "cpuUpdateMs": 4.1400000005960464,
+              "uploads": 4,
+              "cells": 4800,
+              "steps": 6,
+              "time": 0.3,
+              "droppedSeconds": 0,
+              "meanDensity": 0.07116179569158704,
+              "maximumDensity": 0.7652308940887451,
+              "heat": 0.0009918488296441165,
+              "activeSources": 1,
+              "massEstimate": 42.69707741495222
+            },
+            "camera": [
+              1.0800000000000003,
+              2.400000000000001,
+              7.599999999999996
+            ],
+            "target": [
+              0,
+              1.9000000000000001,
+              -2.8000000000000007
+            ],
+            "lightIds": [
+              "head-4"
+            ],
+            "slotIds": [
+              "head-4",
+              null,
+              null,
+              null
+            ],
+            "lightLod": {
+              "budget": 4,
+              "full": 1,
+              "faked": 0,
+              "fading": false,
+              "fakedBeams": 1,
+              "footprints": 0
+            },
+            "fallbackReason": null,
+            "frameNumber": 597
+          },
+          "end": {
+            "renderer": "Three.js r187",
+            "deviceRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "softwareRenderer": true,
+            "targetRefreshHz": 10,
+            "quality": "low",
+            "frameCPUms": 5.449999995529652,
+            "gpuTimeMs": null,
+            "gpuCompletionWaitMs": 199.9100000038743,
+            "workerFrameMs": 212.89499999582767,
+            "sceneSamples": 0,
+            "edgeFilter": "FXAA",
+            "renderScale": 0.6776274699024296,
+            "displayRange": "sdr",
+            "fixtureCount": 8,
+            "visibleFixtures": 8,
+            "activeLights": 8,
+            "shadowCount": 1,
+            "workLight": 0.12,
+            "fogAmount": 0.3,
+            "fog": {
+              "quality": "phone",
+              "mode": "haze",
+              "targetSize": [
+                212,
+                127
+              ],
+              "raySteps": 8,
+              "lightCount": 0,
+              "shadowCount": 0,
+              "cpuUpdateMs": 2.6950000002980232,
+              "uploads": 21,
+              "cells": 4800,
+              "steps": 40,
+              "time": 2.000000000000001,
+              "droppedSeconds": 0,
+              "meanDensity": 0.07690635715300838,
+              "maximumDensity": 2.5447115898132324,
+              "heat": 0.005091838395776,
+              "activeSources": 1,
+              "massEstimate": 46.14381429180503
+            },
+            "camera": [
+              1.0800000000000003,
+              2.400000000000001,
+              7.599999999999996
+            ],
+            "target": [
+              0,
+              1.9000000000000001,
+              -2.8000000000000007
+            ],
+            "lightIds": [
+              "head-1",
+              "head-2",
+              "head-3",
+              "head-4",
+              "head-5",
+              "head-6",
+              "head-7",
+              "head-8"
+            ],
+            "slotIds": [
+              "head-5",
+              "head-6",
+              "head-4",
+              "head-7"
+            ],
+            "lightLod": {
+              "budget": 4,
+              "full": 4,
+              "faked": 4,
+              "fading": false,
+              "fakedBeams": 8,
+              "footprints": 4
+            },
+            "fallbackReason": null,
+            "frameNumber": 887
+          }
+        }
+      },
+      "timelineHidden": {
+        "frames": 471,
+        "callbacks": 1623,
+        "roomRendering": true,
+        "callbackMs": {
+          "median": 1.4200000017881393,
+          "p95": 6.3599999994039536,
+          "max": 17.310000002384186
+        },
+        "frameIntervalMs": {
+          "median": 16.665000000000873,
+          "p95": 16.67000000000189
+        },
+        "room": {
+          "durationMs": 8000.344999998808,
+          "invalid": [
+            "headless browser has no foreground display"
+          ],
+          "rendererThread": "worker",
+          "sampleBoundaryEpochMs": {
+            "start": 1796250689999.805,
+            "end": 1796250698000.15
+          },
+          "frameMeasurement": "accepted DOM bitmap",
+          "presented": {
+            "frames": 24,
+            "hz": 2.9998706305795033,
+            "p50Ms": 320.3799999952316,
+            "p95Ms": 449.1000000014901,
+            "maxMs": 464.125,
+            "over25ms": 23,
+            "overOneAndHalfTargetInterval": 23
+          },
+          "windowRaf": {
+            "frames": 473,
+            "hz": 59.12245034433771,
+            "p50Ms": 16.665000000000873,
+            "p95Ms": 16.67000000000189,
+            "maxMs": 99.99500000000262,
+            "over25ms": 3,
+            "overOneAndHalfTargetInterval": null
+          },
+          "cadence": {
+            "configuredHz": [
+              10
+            ],
+            "roomHz": 2.9998706305795033,
+            "displayHz": 59.12245034433771,
+            "roomOverConfigured": 0.2999870630579503,
+            "roomOverDisplay": 0.05073995771670191,
+            "withinFivePercentOfConfigured": false
+          },
+          "policySamples": [
+            {
+              "atMs": 0.13499999791383743,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 237.4399999976158,
+              "workerFrameMs": 118.7199999988079,
+              "cpuSubmitMs": 4.030000001192093,
+              "fogMaximumDensity": 2.781515121459961,
+              "fogMeanDensity": 0.07824557265266777,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 113.59999999403954,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 1000.5,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 202.73999999463558,
+              "workerFrameMs": 101.36999999731779,
+              "cpuSubmitMs": 5.304999999701977,
+              "fogMaximumDensity": 2.9664971828460693,
+              "fogMeanDensity": 0.07928024364945789,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 91.92999999970198,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 2000.3650000020862,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 229.5400000065565,
+              "workerFrameMs": 114.77000000327826,
+              "cpuSubmitMs": 10.924999997019768,
+              "fogMaximumDensity": 2.9276344776153564,
+              "fogMeanDensity": 0.07965565956352899,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 97.63499999791384,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 3000.420000001788,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 242.29999999701977,
+              "workerFrameMs": 121.14999999850988,
+              "cpuSubmitMs": 12.169999994337559,
+              "fogMaximumDensity": 2.718837022781372,
+              "fogMeanDensity": 0.07975666747738917,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 106.82000000029802,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 4001.634999997914,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 231.4949999973178,
+              "workerFrameMs": 131.84999999403954,
+              "cpuSubmitMs": 5.304999999701977,
+              "fogMaximumDensity": 2.559314489364624,
+              "fogMeanDensity": 0.07983343755360693,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 125.2850000038743,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 5000.365000002086,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 209.7099999934435,
+              "workerFrameMs": 104.85499999672174,
+              "cpuSubmitMs": 6.240000002086163,
+              "fogMaximumDensity": 2.4128077030181885,
+              "fogMeanDensity": 0.07988445182486127,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 97.8150000050664,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 6000.369999997318,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 155.4699999988079,
+              "workerFrameMs": 77.73499999940395,
+              "cpuSubmitMs": 6.795000001788139,
+              "fogMaximumDensity": 2.2499899864196777,
+              "fogMeanDensity": 0.07990311898911993,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 69.96000000089407,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 7000.335000000894,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 241.19999998807907,
+              "workerFrameMs": 120.59999999403954,
+              "cpuSubmitMs": 5.25,
+              "fogMaximumDensity": 2.034392833709717,
+              "fogMeanDensity": 0.07989208266294251,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 112.38499999791384,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 8000.329999998212,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 147.95000000298023,
+              "workerFrameMs": 73.97500000149012,
+              "cpuSubmitMs": 3.689999997615814,
+              "fogMaximumDensity": 1.8894027471542358,
+              "fogMeanDensity": 0.07986502962963035,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 67.26000000536442,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 8000.410000003874,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 147.95000000298023,
+              "workerFrameMs": 73.97500000149012,
+              "cpuSubmitMs": 3.689999997615814,
+              "fogMaximumDensity": 1.8894027471542358,
+              "fogMeanDensity": 0.07986502962963035,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 67.26000000536442,
+              "gpuTimerMs": null
+            }
+          ],
+          "scales": [
+            0.6776274699024296
+          ],
+          "frameOffsetsMs": [
+            138.39500000327826,
+            602.5200000032783,
+            929.0500000044703,
+            1289.7000000029802,
+            1716.164999999106,
+            2165.265000000596,
+            2607.795000001788,
+            2931.704999998212,
+            3285.9500000029802,
+            3573.47500000149,
+            3876.744999997318,
+            4190.984999999404,
+            4474.429999999702,
+            4801.335000000894,
+            5120.435000002384,
+            5416.469999998808,
+            5706.545000001788,
+            6014.619999997318,
+            6353.795000001788,
+            6636.015000000596,
+            6948.509999997914,
+            7315.380000002682,
+            7635.759999997914,
+            7868.980000004172
+          ],
+          "qualities": [
+            "low"
+          ],
+          "sceneSizes": [
+            [
+              212,
+              127
+            ]
+          ],
+          "backing": [
+            417,
+            250
+          ],
+          "css": [
+            416.734375,
+            250
+          ],
+          "dpr": 1,
+          "displayPixels": [
+            417,
+            250
+          ],
+          "startSize": {
+            "backing": [
+              417,
+              250
+            ],
+            "css": [
+              416.734375,
+              250
+            ],
+            "dpr": 1
+          },
+          "sizeChecks": {
+            "changedChecks": 0,
+            "windowResizes": 0
+          },
+          "screen": {
+            "width": 1440,
+            "height": 1440,
+            "availLeft": 0,
+            "availTop": 0,
+            "colorDepth": 24,
+            "isExtended": false
+          },
+          "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+          "start": {
+            "renderer": "Three.js r187",
+            "deviceRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "softwareRenderer": true,
+            "targetRefreshHz": 10,
+            "quality": "low",
+            "frameCPUms": 4.030000001192093,
+            "gpuTimeMs": null,
+            "gpuCompletionWaitMs": 113.59999999403954,
+            "workerFrameMs": 118.7199999988079,
+            "sceneSamples": 0,
+            "edgeFilter": "FXAA",
+            "renderScale": 0.6776274699024296,
+            "displayRange": "sdr",
+            "fixtureCount": 8,
+            "visibleFixtures": 8,
+            "activeLights": 8,
+            "shadowCount": 1,
+            "workLight": 0.12,
+            "fogAmount": 0.3,
+            "fog": {
+              "quality": "phone",
+              "mode": "haze",
+              "targetSize": [
+                212,
+                127
+              ],
+              "raySteps": 8,
+              "lightCount": 0,
+              "shadowCount": 0,
+              "cpuUpdateMs": 1.7200000062584877,
+              "uploads": 25,
+              "cells": 4800,
+              "steps": 48,
+              "time": 2.3999999999999995,
+              "droppedSeconds": 0,
+              "meanDensity": 0.07824557265266777,
+              "maximumDensity": 2.781515121459961,
+              "heat": 0.005863952503769661,
+              "activeSources": 1,
+              "massEstimate": 46.94734359160066
+            },
+            "camera": [
+              1.0800000000000003,
+              2.400000000000001,
+              7.599999999999996
+            ],
+            "target": [
+              0,
+              1.9000000000000001,
+              -2.8000000000000007
+            ],
+            "lightIds": [
+              "head-1",
+              "head-2",
+              "head-3",
+              "head-4",
+              "head-5",
+              "head-6",
+              "head-7",
+              "head-8"
+            ],
+            "slotIds": [
+              "head-5",
+              "head-6",
+              "head-4",
+              "head-7"
+            ],
+            "lightLod": {
+              "budget": 4,
+              "full": 4,
+              "faked": 4,
+              "fading": false,
+              "fakedBeams": 8,
+              "footprints": 4
+            },
+            "fallbackReason": null,
+            "frameNumber": 959
+          },
+          "end": {
+            "renderer": "Three.js r187",
+            "deviceRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "softwareRenderer": true,
+            "targetRefreshHz": 10,
+            "quality": "low",
+            "frameCPUms": 3.689999997615814,
+            "gpuTimeMs": null,
+            "gpuCompletionWaitMs": 67.26000000536442,
+            "workerFrameMs": 73.97500000149012,
+            "sceneSamples": 0,
+            "edgeFilter": "FXAA",
+            "renderScale": 0.6776274699024296,
+            "displayRange": "sdr",
+            "fixtureCount": 8,
+            "visibleFixtures": 8,
+            "activeLights": 0,
+            "shadowCount": 1,
+            "workLight": 0.12,
+            "fogAmount": 0.3,
+            "fog": {
+              "quality": "phone",
+              "mode": "haze",
+              "targetSize": [
+                212,
+                127
+              ],
+              "raySteps": 8,
+              "lightCount": 0,
+              "shadowCount": 0,
+              "cpuUpdateMs": 1.380000002682209,
+              "uploads": 49,
+              "cells": 4800,
+              "steps": 96,
+              "time": 4.799999999999991,
+              "droppedSeconds": 0,
+              "meanDensity": 0.07986502962963035,
+              "maximumDensity": 1.8894027471542358,
+              "heat": 0.004948490867363185,
+              "activeSources": 0,
+              "massEstimate": 47.91901777777821
+            },
+            "camera": [
+              1.0800000000000003,
+              2.400000000000001,
+              7.599999999999996
+            ],
+            "target": [
+              0,
+              1.9000000000000001,
+              -2.8000000000000007
+            ],
+            "lightIds": [],
+            "slotIds": [
+              null,
+              null,
+              null,
+              null
+            ],
+            "lightLod": {
+              "budget": 4,
+              "full": 0,
+              "faked": 0,
+              "fading": false,
+              "fakedBeams": 0,
+              "footprints": 0
+            },
+            "fallbackReason": null,
+            "frameNumber": 1271
+          }
+        }
+      },
+      "addedMedianMs": -0.025000013411045074,
+      "addedP95Ms": 2.2250000089406967
+    }
+  },
+  "measurements": {
+    "frameBudget": {
+      "viewport": "1440x1440 @1x",
+      "roomRendering": true,
+      "timelineOpen": {
+        "frames": 463,
+        "callbacks": 1954,
+        "roomRendering": true,
+        "callbackMs": {
+          "median": 1.3949999883770943,
+          "p95": 8.58500000834465,
+          "max": 27.025000005960464
+        },
+        "frameIntervalMs": {
+          "median": 16.665000000000873,
+          "p95": 16.67000000000189
+        },
+        "room": {
+          "durationMs": 8013.42500000447,
+          "invalid": [
+            "headless browser has no foreground display"
+          ],
+          "rendererThread": "worker",
+          "sampleBoundaryEpochMs": {
+            "start": 1796250680394.705,
+            "end": 1796250688408.1301
+          },
+          "frameMeasurement": "accepted DOM bitmap",
+          "presented": {
+            "frames": 17,
+            "hz": 2.121439958568342,
+            "p50Ms": 417.89500000327826,
+            "p95Ms": 549.2249999940395,
+            "maxMs": 549.2249999940395,
+            "over25ms": 16,
+            "overOneAndHalfTargetInterval": 16
+          },
+          "windowRaf": {
+            "frames": 464,
+            "hz": 57.902831810335925,
+            "p50Ms": 16.665000000000873,
+            "p95Ms": 16.67000000000189,
+            "maxMs": 66.66499999999905,
+            "over25ms": 14,
+            "overOneAndHalfTargetInterval": null
+          },
+          "cadence": {
+            "configuredHz": [
+              10
+            ],
+            "roomHz": 2.121439958568342,
+            "displayHz": 57.902831810335925,
+            "roomOverConfigured": 0.21214399585683422,
+            "roomOverDisplay": 0.036637931034482756,
+            "withinFivePercentOfConfigured": false
+          },
+          "policySamples": [
+            {
+              "atMs": 0.16499999910593033,
+              "tier": "low",
+              "scale": 1,
+              "scene": [
+                313,
+                188
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 398.2600000053644,
+              "workerFrameMs": 199.1300000026822,
+              "cpuSubmitMs": 16.759999997913837,
+              "fogMaximumDensity": 0.7652308940887451,
+              "fogMeanDensity": 0.07116179569158704,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 178.17999999970198,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 1001.9200000017881,
+              "tier": "low",
+              "scale": 1,
+              "scene": [
+                313,
+                188
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 428.75,
+              "workerFrameMs": 214.375,
+              "cpuSubmitMs": 12.840000003576279,
+              "fogMaximumDensity": 0.8701195120811462,
+              "fogMeanDensity": 0.07151028774213046,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 200.625,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 2008.9350000023842,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 314.71000000834465,
+              "workerFrameMs": 157.35500000417233,
+              "cpuSubmitMs": 3.7150000035762787,
+              "fogMaximumDensity": 1.2773164510726929,
+              "fogMeanDensity": 0.07253587575939795,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 152.54500000178814,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 3022.3700000047684,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 224.5700000077486,
+              "workerFrameMs": 112.2850000038743,
+              "cpuSubmitMs": 11.074999995529652,
+              "fogMaximumDensity": 1.5688027143478394,
+              "fogMeanDensity": 0.07322427078305434,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 99.1550000011921,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 4000.47500000149,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 415.9949999973178,
+              "workerFrameMs": 258.9400000050664,
+              "cpuSubmitMs": 9.645000003278255,
+              "fogMaximumDensity": 1.7558988332748413,
+              "fogMeanDensity": 0.0738758621054391,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 248.01500000059605,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 5002.109999999404,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 339.44999999552965,
+              "workerFrameMs": 190.97500000149012,
+              "cpuSubmitMs": 9.144999995827675,
+              "fogMaximumDensity": 1.970855474472046,
+              "fogMeanDensity": 0.0745525667971621,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 179.45499999821186,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 6007.914999999106,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 269.03999999165535,
+              "workerFrameMs": 134.51999999582767,
+              "cpuSubmitMs": 10.775000005960464,
+              "fogMaximumDensity": 2.232353687286377,
+              "fogMeanDensity": 0.0755565599600474,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 123.06000000238419,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 7005.17500000447,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 253.91000001132488,
+              "workerFrameMs": 126.95500000566244,
+              "cpuSubmitMs": 8.924999997019768,
+              "fogMaximumDensity": 2.3746025562286377,
+              "fogMeanDensity": 0.0762174129501606,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 111.35499999672174,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 8013.395000003278,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 397.1400000080466,
+              "workerFrameMs": 212.89499999582767,
+              "cpuSubmitMs": 5.449999995529652,
+              "fogMaximumDensity": 2.5447115898132324,
+              "fogMeanDensity": 0.07690635715300838,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 199.9100000038743,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 8013.590000003576,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 397.1400000080466,
+              "workerFrameMs": 212.89499999582767,
+              "cpuSubmitMs": 5.449999995529652,
+              "fogMaximumDensity": 2.5447115898132324,
+              "fogMeanDensity": 0.07690635715300838,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 199.9100000038743,
+              "gpuTimerMs": null
+            }
+          ],
+          "scales": [
+            1,
+            0.6776274699024296
+          ],
+          "frameOffsetsMs": [
+            550.0300000011921,
+            1078.359999999404,
+            1404.984999999404,
+            1797.1700000017881,
+            2254.320000000298,
+            2647.390000000596,
+            3026.4550000056624,
+            3575.679999999702,
+            4122.255000002682,
+            4547.830000005662,
+            5049.015000000596,
+            5469.565000005066,
+            5856.22500000149,
+            6274.120000004768,
+            6676.070000000298,
+            7064.82500000298,
+            7546.115000002086
+          ],
+          "qualities": [
+            "low"
+          ],
+          "sceneSizes": [
+            [
+              313,
+              188
+            ],
+            [
+              212,
+              127
+            ]
+          ],
+          "backing": [
+            417,
+            250
+          ],
+          "css": [
+            416.734375,
+            250
+          ],
+          "dpr": 1,
+          "displayPixels": [
+            417,
+            250
+          ],
+          "startSize": {
+            "backing": [
+              417,
+              250
+            ],
+            "css": [
+              416.734375,
+              250
+            ],
+            "dpr": 1
+          },
+          "sizeChecks": {
+            "changedChecks": 0,
+            "windowResizes": 0
+          },
+          "screen": {
+            "width": 1440,
+            "height": 1440,
+            "availLeft": 0,
+            "availTop": 0,
+            "colorDepth": 24,
+            "isExtended": false
+          },
+          "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+          "start": {
+            "renderer": "Three.js r187",
+            "deviceRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "softwareRenderer": true,
+            "targetRefreshHz": 10,
+            "quality": "low",
+            "frameCPUms": 16.759999997913837,
+            "gpuTimeMs": null,
+            "gpuCompletionWaitMs": 178.17999999970198,
+            "workerFrameMs": 199.1300000026822,
+            "sceneSamples": 0,
+            "edgeFilter": "FXAA",
+            "renderScale": 1,
+            "displayRange": "sdr",
+            "fixtureCount": 8,
+            "visibleFixtures": 8,
+            "activeLights": 1,
+            "shadowCount": 1,
+            "workLight": 0.12,
+            "fogAmount": 0.3,
+            "fog": {
+              "quality": "phone",
+              "mode": "haze",
+              "targetSize": [
+                313,
+                188
+              ],
+              "raySteps": 8,
+              "lightCount": 0,
+              "shadowCount": 0,
+              "cpuUpdateMs": 4.1400000005960464,
+              "uploads": 4,
+              "cells": 4800,
+              "steps": 6,
+              "time": 0.3,
+              "droppedSeconds": 0,
+              "meanDensity": 0.07116179569158704,
+              "maximumDensity": 0.7652308940887451,
+              "heat": 0.0009918488296441165,
+              "activeSources": 1,
+              "massEstimate": 42.69707741495222
+            },
+            "camera": [
+              1.0800000000000003,
+              2.400000000000001,
+              7.599999999999996
+            ],
+            "target": [
+              0,
+              1.9000000000000001,
+              -2.8000000000000007
+            ],
+            "lightIds": [
+              "head-4"
+            ],
+            "slotIds": [
+              "head-4",
+              null,
+              null,
+              null
+            ],
+            "lightLod": {
+              "budget": 4,
+              "full": 1,
+              "faked": 0,
+              "fading": false,
+              "fakedBeams": 1,
+              "footprints": 0
+            },
+            "fallbackReason": null,
+            "frameNumber": 597
+          },
+          "end": {
+            "renderer": "Three.js r187",
+            "deviceRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "softwareRenderer": true,
+            "targetRefreshHz": 10,
+            "quality": "low",
+            "frameCPUms": 5.449999995529652,
+            "gpuTimeMs": null,
+            "gpuCompletionWaitMs": 199.9100000038743,
+            "workerFrameMs": 212.89499999582767,
+            "sceneSamples": 0,
+            "edgeFilter": "FXAA",
+            "renderScale": 0.6776274699024296,
+            "displayRange": "sdr",
+            "fixtureCount": 8,
+            "visibleFixtures": 8,
+            "activeLights": 8,
+            "shadowCount": 1,
+            "workLight": 0.12,
+            "fogAmount": 0.3,
+            "fog": {
+              "quality": "phone",
+              "mode": "haze",
+              "targetSize": [
+                212,
+                127
+              ],
+              "raySteps": 8,
+              "lightCount": 0,
+              "shadowCount": 0,
+              "cpuUpdateMs": 2.6950000002980232,
+              "uploads": 21,
+              "cells": 4800,
+              "steps": 40,
+              "time": 2.000000000000001,
+              "droppedSeconds": 0,
+              "meanDensity": 0.07690635715300838,
+              "maximumDensity": 2.5447115898132324,
+              "heat": 0.005091838395776,
+              "activeSources": 1,
+              "massEstimate": 46.14381429180503
+            },
+            "camera": [
+              1.0800000000000003,
+              2.400000000000001,
+              7.599999999999996
+            ],
+            "target": [
+              0,
+              1.9000000000000001,
+              -2.8000000000000007
+            ],
+            "lightIds": [
+              "head-1",
+              "head-2",
+              "head-3",
+              "head-4",
+              "head-5",
+              "head-6",
+              "head-7",
+              "head-8"
+            ],
+            "slotIds": [
+              "head-5",
+              "head-6",
+              "head-4",
+              "head-7"
+            ],
+            "lightLod": {
+              "budget": 4,
+              "full": 4,
+              "faked": 4,
+              "fading": false,
+              "fakedBeams": 8,
+              "footprints": 4
+            },
+            "fallbackReason": null,
+            "frameNumber": 887
+          }
+        }
+      },
+      "timelineHidden": {
+        "frames": 471,
+        "callbacks": 1623,
+        "roomRendering": true,
+        "callbackMs": {
+          "median": 1.4200000017881393,
+          "p95": 6.3599999994039536,
+          "max": 17.310000002384186
+        },
+        "frameIntervalMs": {
+          "median": 16.665000000000873,
+          "p95": 16.67000000000189
+        },
+        "room": {
+          "durationMs": 8000.344999998808,
+          "invalid": [
+            "headless browser has no foreground display"
+          ],
+          "rendererThread": "worker",
+          "sampleBoundaryEpochMs": {
+            "start": 1796250689999.805,
+            "end": 1796250698000.15
+          },
+          "frameMeasurement": "accepted DOM bitmap",
+          "presented": {
+            "frames": 24,
+            "hz": 2.9998706305795033,
+            "p50Ms": 320.3799999952316,
+            "p95Ms": 449.1000000014901,
+            "maxMs": 464.125,
+            "over25ms": 23,
+            "overOneAndHalfTargetInterval": 23
+          },
+          "windowRaf": {
+            "frames": 473,
+            "hz": 59.12245034433771,
+            "p50Ms": 16.665000000000873,
+            "p95Ms": 16.67000000000189,
+            "maxMs": 99.99500000000262,
+            "over25ms": 3,
+            "overOneAndHalfTargetInterval": null
+          },
+          "cadence": {
+            "configuredHz": [
+              10
+            ],
+            "roomHz": 2.9998706305795033,
+            "displayHz": 59.12245034433771,
+            "roomOverConfigured": 0.2999870630579503,
+            "roomOverDisplay": 0.05073995771670191,
+            "withinFivePercentOfConfigured": false
+          },
+          "policySamples": [
+            {
+              "atMs": 0.13499999791383743,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 237.4399999976158,
+              "workerFrameMs": 118.7199999988079,
+              "cpuSubmitMs": 4.030000001192093,
+              "fogMaximumDensity": 2.781515121459961,
+              "fogMeanDensity": 0.07824557265266777,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 113.59999999403954,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 1000.5,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 202.73999999463558,
+              "workerFrameMs": 101.36999999731779,
+              "cpuSubmitMs": 5.304999999701977,
+              "fogMaximumDensity": 2.9664971828460693,
+              "fogMeanDensity": 0.07928024364945789,
+              "fogActiveSources": 1,
+              "gpuFenceWaitMs": 91.92999999970198,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 2000.3650000020862,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 229.5400000065565,
+              "workerFrameMs": 114.77000000327826,
+              "cpuSubmitMs": 10.924999997019768,
+              "fogMaximumDensity": 2.9276344776153564,
+              "fogMeanDensity": 0.07965565956352899,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 97.63499999791384,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 3000.420000001788,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 242.29999999701977,
+              "workerFrameMs": 121.14999999850988,
+              "cpuSubmitMs": 12.169999994337559,
+              "fogMaximumDensity": 2.718837022781372,
+              "fogMeanDensity": 0.07975666747738917,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 106.82000000029802,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 4001.634999997914,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 231.4949999973178,
+              "workerFrameMs": 131.84999999403954,
+              "cpuSubmitMs": 5.304999999701977,
+              "fogMaximumDensity": 2.559314489364624,
+              "fogMeanDensity": 0.07983343755360693,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 125.2850000038743,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 5000.365000002086,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 209.7099999934435,
+              "workerFrameMs": 104.85499999672174,
+              "cpuSubmitMs": 6.240000002086163,
+              "fogMaximumDensity": 2.4128077030181885,
+              "fogMeanDensity": 0.07988445182486127,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 97.8150000050664,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 6000.369999997318,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 155.4699999988079,
+              "workerFrameMs": 77.73499999940395,
+              "cpuSubmitMs": 6.795000001788139,
+              "fogMaximumDensity": 2.2499899864196777,
+              "fogMeanDensity": 0.07990311898911993,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 69.96000000089407,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 7000.335000000894,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 241.19999998807907,
+              "workerFrameMs": 120.59999999403954,
+              "cpuSubmitMs": 5.25,
+              "fogMaximumDensity": 2.034392833709717,
+              "fogMeanDensity": 0.07989208266294251,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 112.38499999791384,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 8000.329999998212,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 147.95000000298023,
+              "workerFrameMs": 73.97500000149012,
+              "cpuSubmitMs": 3.689999997615814,
+              "fogMaximumDensity": 1.8894027471542358,
+              "fogMeanDensity": 0.07986502962963035,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 67.26000000536442,
+              "gpuTimerMs": null
+            },
+            {
+              "atMs": 8000.410000003874,
+              "tier": "low",
+              "scale": 0.6776274699024296,
+              "scene": [
+                212,
+                127
+              ],
+              "targetHz": 10,
+              "measuredDisplayHz": 60,
+              "tierMaxHz": 10,
+              "intervalMs": 147.95000000298023,
+              "workerFrameMs": 73.97500000149012,
+              "cpuSubmitMs": 3.689999997615814,
+              "fogMaximumDensity": 1.8894027471542358,
+              "fogMeanDensity": 0.07986502962963035,
+              "fogActiveSources": 0,
+              "gpuFenceWaitMs": 67.26000000536442,
+              "gpuTimerMs": null
+            }
+          ],
+          "scales": [
+            0.6776274699024296
+          ],
+          "frameOffsetsMs": [
+            138.39500000327826,
+            602.5200000032783,
+            929.0500000044703,
+            1289.7000000029802,
+            1716.164999999106,
+            2165.265000000596,
+            2607.795000001788,
+            2931.704999998212,
+            3285.9500000029802,
+            3573.47500000149,
+            3876.744999997318,
+            4190.984999999404,
+            4474.429999999702,
+            4801.335000000894,
+            5120.435000002384,
+            5416.469999998808,
+            5706.545000001788,
+            6014.619999997318,
+            6353.795000001788,
+            6636.015000000596,
+            6948.509999997914,
+            7315.380000002682,
+            7635.759999997914,
+            7868.980000004172
+          ],
+          "qualities": [
+            "low"
+          ],
+          "sceneSizes": [
+            [
+              212,
+              127
+            ]
+          ],
+          "backing": [
+            417,
+            250
+          ],
+          "css": [
+            416.734375,
+            250
+          ],
+          "dpr": 1,
+          "displayPixels": [
+            417,
+            250
+          ],
+          "startSize": {
+            "backing": [
+              417,
+              250
+            ],
+            "css": [
+              416.734375,
+              250
+            ],
+            "dpr": 1
+          },
+          "sizeChecks": {
+            "changedChecks": 0,
+            "windowResizes": 0
+          },
+          "screen": {
+            "width": 1440,
+            "height": 1440,
+            "availLeft": 0,
+            "availTop": 0,
+            "colorDepth": 24,
+            "isExtended": false
+          },
+          "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+          "start": {
+            "renderer": "Three.js r187",
+            "deviceRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "softwareRenderer": true,
+            "targetRefreshHz": 10,
+            "quality": "low",
+            "frameCPUms": 4.030000001192093,
+            "gpuTimeMs": null,
+            "gpuCompletionWaitMs": 113.59999999403954,
+            "workerFrameMs": 118.7199999988079,
+            "sceneSamples": 0,
+            "edgeFilter": "FXAA",
+            "renderScale": 0.6776274699024296,
+            "displayRange": "sdr",
+            "fixtureCount": 8,
+            "visibleFixtures": 8,
+            "activeLights": 8,
+            "shadowCount": 1,
+            "workLight": 0.12,
+            "fogAmount": 0.3,
+            "fog": {
+              "quality": "phone",
+              "mode": "haze",
+              "targetSize": [
+                212,
+                127
+              ],
+              "raySteps": 8,
+              "lightCount": 0,
+              "shadowCount": 0,
+              "cpuUpdateMs": 1.7200000062584877,
+              "uploads": 25,
+              "cells": 4800,
+              "steps": 48,
+              "time": 2.3999999999999995,
+              "droppedSeconds": 0,
+              "meanDensity": 0.07824557265266777,
+              "maximumDensity": 2.781515121459961,
+              "heat": 0.005863952503769661,
+              "activeSources": 1,
+              "massEstimate": 46.94734359160066
+            },
+            "camera": [
+              1.0800000000000003,
+              2.400000000000001,
+              7.599999999999996
+            ],
+            "target": [
+              0,
+              1.9000000000000001,
+              -2.8000000000000007
+            ],
+            "lightIds": [
+              "head-1",
+              "head-2",
+              "head-3",
+              "head-4",
+              "head-5",
+              "head-6",
+              "head-7",
+              "head-8"
+            ],
+            "slotIds": [
+              "head-5",
+              "head-6",
+              "head-4",
+              "head-7"
+            ],
+            "lightLod": {
+              "budget": 4,
+              "full": 4,
+              "faked": 4,
+              "fading": false,
+              "fakedBeams": 8,
+              "footprints": 4
+            },
+            "fallbackReason": null,
+            "frameNumber": 959
+          },
+          "end": {
+            "renderer": "Three.js r187",
+            "deviceRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "softwareRenderer": true,
+            "targetRefreshHz": 10,
+            "quality": "low",
+            "frameCPUms": 3.689999997615814,
+            "gpuTimeMs": null,
+            "gpuCompletionWaitMs": 67.26000000536442,
+            "workerFrameMs": 73.97500000149012,
+            "sceneSamples": 0,
+            "edgeFilter": "FXAA",
+            "renderScale": 0.6776274699024296,
+            "displayRange": "sdr",
+            "fixtureCount": 8,
+            "visibleFixtures": 8,
+            "activeLights": 0,
+            "shadowCount": 1,
+            "workLight": 0.12,
+            "fogAmount": 0.3,
+            "fog": {
+              "quality": "phone",
+              "mode": "haze",
+              "targetSize": [
+                212,
+                127
+              ],
+              "raySteps": 8,
+              "lightCount": 0,
+              "shadowCount": 0,
+              "cpuUpdateMs": 1.380000002682209,
+              "uploads": 49,
+              "cells": 4800,
+              "steps": 96,
+              "time": 4.799999999999991,
+              "droppedSeconds": 0,
+              "meanDensity": 0.07986502962963035,
+              "maximumDensity": 1.8894027471542358,
+              "heat": 0.004948490867363185,
+              "activeSources": 0,
+              "massEstimate": 47.91901777777821
+            },
+            "camera": [
+              1.0800000000000003,
+              2.400000000000001,
+              7.599999999999996
+            ],
+            "target": [
+              0,
+              1.9000000000000001,
+              -2.8000000000000007
+            ],
+            "lightIds": [],
+            "slotIds": [
+              null,
+              null,
+              null,
+              null
+            ],
+            "lightLod": {
+              "budget": 4,
+              "full": 0,
+              "faked": 0,
+              "fading": false,
+              "fakedBeams": 0,
+              "footprints": 0
+            },
+            "fallbackReason": null,
+            "frameNumber": 1271
+          }
+        }
+      },
+      "addedMedianMs": -0.025000013411045074,
+      "addedP95Ms": 2.2250000089406967
+    }
+  },
+  "result": "passed",
+  "finishedAt": "2026-12-02T22:31:38.584Z"
+}
