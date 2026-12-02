@@ -265,6 +265,7 @@
                         (map #(model/ramp-box scale origin %) (part store :ramps)))
           {:keys [items lines assignment]} (model/stack boxes @(:lines store) 4)
           selected-key (:key (model/selected-item items selected))
+          choose! (fn [item] (select! (when (not= selected-key (:key item)) item)))
           items (if (model/overview? window)
                   (let [beat (get-in @(:playhead store) [:sample :beat])
                         visible-left (model/x scale origin (- beat (:past-beats window)))]
@@ -280,9 +281,9 @@
              (for [item items
                    :let [selected? (= selected-key (:key item))]]
                (with-meta (case (:kind item)
-                            :overflow [overflow-picker item select!]
-                            :ramp [ramp-button item selected? select!]
-                            [event-button item selected? select!])
+                            :overflow [overflow-picker item choose!]
+                            :ramp [ramp-button item selected? choose!]
+                            [event-button item selected? choose!])
                  {:key (:key item)})))
        (when (empty? items) [:p.timeline-empty "Nothing scheduled in this window"])])))
 
@@ -490,7 +491,7 @@
 
 (defn- body [store]
   (r/with-let [viewport (observe-width store)
-               select! (fn [item] (rf/dispatch-sync [::select (model/selection-id item)]))
+               select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))
                ;; A zoom change leases a new window. The lanes keep the previous
                ;; one until the first sample of the new window arrives. The
                ;; playhead comes from the same samples and never passes the

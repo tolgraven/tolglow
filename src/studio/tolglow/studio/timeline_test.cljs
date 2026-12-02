@@ -174,12 +174,22 @@
   (let [running (first (:ramps view))
         cancelled (assoc running :key "swell/dest/earlier" :state :cancelled :cancellable? false)
         ramps [cancelled running]
-        selected (model/selection-id running)]
+        selected (model/selection-id running)
+        pending (assoc selected :key "pending/swell" :state :pending)]
     (is (= running (model/selected-item ramps selected)))
     (is (= "Stop ramp" (model/action-label (model/selected-item ramps selected))))
     (is (= cancelled (model/selected-item ramps (model/selection-id cancelled))))
-    (is (nil? (model/selected-item ramps (assoc selected :key "pending/swell"))))
-    (is (= running (model/selected-item [running] (assoc selected :key "pending/swell"))))))
+    (is (nil? (model/selected-item ramps pending)))
+    (is (= running (model/selected-item [running] pending)))
+    (is (nil? (model/selected-item [running] (model/selection-id cancelled))))
+    (let [store (store-with (assoc view :ramps [running]))
+          choice (atom :untouched)
+          lane (timeline/events-lane store pending #(reset! choice %))
+          ramp (some #(when (and (vector? %) (= (:key running) (:key (meta %)))
+                                 (fn? (last %))) %)
+                     (tree-seq sequential? seq lane))]
+      ((last ramp) running)
+      (is (nil? @choice) "tapping the selected ramp after a pending transition closes it"))))
 
 (deftest selected-events-show-details-and-cancel-through-the-shared-command
   (let [store (store-with view)

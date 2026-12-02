@@ -153,7 +153,7 @@
         :else key))
 
 (defn selection-id [item]
-  {:key (:key item) :stack (stack-id item)})
+  {:key (:key item) :stack (stack-id item) :state (:state item)})
 
 (defn selected-item
   "Keep the exact occurrence selected. A pending item can acquire a new key
@@ -162,9 +162,10 @@
   (when selection
     (or (when-let [key (:key selection)]
           (some #(when (= key (:key %)) %) items))
-        (let [stack (if (map? selection) (:stack selection) selection)
-              matches (filter #(= stack (stack-id %)) items)]
-          (when-not (next matches) (first matches))))))
+        (when (or (not (map? selection)) (= :pending (:state selection)))
+          (let [stack (if (map? selection) (:stack selection) selection)
+                matches (filter #(= stack (stack-id %)) items)]
+            (when-not (next matches) (first matches))))))))
 
 (def ^:private caption-limit 110)
 
