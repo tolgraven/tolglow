@@ -748,10 +748,10 @@
   ;; Its slice and how many launches run, not the instances themselves.
   (fn [db [_ paths]] (assoc (db-slice/slice db paths) ::running (count (get-in db [:show :instances])))))
 
-;; Staged cues (#477): the stages, their drafts, the launch grid choice, the
-;; shared history projection and the connection.
+;; Staged cues (#477): show identity scopes the drafts and pending actions.
 (def ^:private cue-staging-paths
-  [[:show :staged-cues] [:show :revision] [:ui :cue-staging] [:ui :launch-grid] [:connection :connected?]
+  [[:show :staged-cues] [:show :revision] [:show :runtime-id] [:show :show-id] [:show :epoch]
+   [:ui :cue-staging] [:ui :launch-grid] [:connection :connected?]
    [:server-projection :view :operator-history]])
 
 (def ^:private board-paths [[:show] [:ui :performance] [:server-projection :view :compositions]])
