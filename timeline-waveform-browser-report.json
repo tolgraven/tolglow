@@ -1,0 +1,93 @@
+{
+  "origin": "http://127.0.0.1:35627",
+  "startedAt": "2026-12-02T21:49:56.631Z",
+  "checks": {
+    "matched waveform paints a dimmer upcoming half": {
+      "confidence": 93,
+      "left": 2340,
+      "right": 8452,
+      "pastAlpha": 255,
+      "futureAlpha": 117,
+      "firstX": 0.3312302839116719,
+      "lastX": 0.9989484752891693,
+      "lastFutureX": 0.9989484752891693,
+      "width": 951,
+      "height": 84
+    },
+    "the known playback edge limits the painted forecast": {
+      "confidence": 93,
+      "left": 2711,
+      "right": 4069,
+      "pastAlpha": 255,
+      "futureAlpha": 117,
+      "firstX": 0.3038906414300736,
+      "lastX": 0.7476340694006309,
+      "lastFutureX": 0.7476340694006309,
+      "width": 951,
+      "height": 84
+    },
+    "the hard edge clears the forecast while live audio continues": {
+      "left": 4016,
+      "right": 0,
+      "pastAlpha": 255,
+      "futureAlpha": 0,
+      "firstX": 0.20504731861198738,
+      "lastX": 0.49842271293375395,
+      "lastFutureX": null,
+      "width": 951,
+      "height": 84
+    },
+    "match loss clears the future half and confidence, then both return": {
+      "lost": {
+        "left": 4547,
+        "right": 0,
+        "pastAlpha": 255,
+        "futureAlpha": 0,
+        "firstX": 0.16929547844374343,
+        "lastX": 0.49947423764458465,
+        "lastFutureX": null,
+        "width": 951,
+        "height": 84
+      },
+      "returned": {
+        "confidence": 93,
+        "left": 4849,
+        "right": 8583,
+        "pastAlpha": 255,
+        "futureAlpha": 117,
+        "firstX": 0.14721345951629863,
+        "lastX": 0.9989484752891693,
+        "lastFutureX": 0.9989484752891693,
+        "width": 951,
+        "height": 84
+      }
+    },
+    "phone paints the dimmer forecast after reopening Audio by touch": {
+      "confidence": 93,
+      "left": 26035,
+      "right": 26747,
+      "pastAlpha": 255,
+      "futureAlpha": 117,
+      "firstX": 0,
+      "lastX": 0.9991039426523297,
+      "lastFutureX": 0.9991039426523297,
+      "width": 1116,
+      "height": 252
+    },
+    "recording written": {
+      "file": "timeline.mp4",
+      "frames": 327,
+      "seconds": 8.09967589378357,
+      "framesPerSecond": 40.371985779205026
+    }
+  },
+  "measurements": {
+    "recording": {
+      "frames": 327,
+      "seconds": 8.09967589378357,
+      "framesPerSecond": 40.371985779205026
+    }
+  },
+  "result": "passed",
+  "finishedAt": "2026-12-02T21:50:27.830Z"
+}
