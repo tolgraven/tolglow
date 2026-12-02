@@ -23,6 +23,18 @@
 
 (defn- frames [take] (mapv #(dissoc % :t) (:frames take)))
 
+(defn- control-passage [param values]
+  (let [section (assoc (first passage/concert-sections) :bars 1)
+        launch {:beat 0.0 :label "Launch chorus wash"
+                :command {:op :cue/launch :cue-id :chorus-wash :launch {:mode :persistent}}}
+        writes (map (fn [beat value]
+                      {:beat beat :label "Set chorus wash parameter"
+                       :command {:op :param/set :param param :value value}
+                       :select {:cue-id :chorus-wash}})
+                    [0.375 0.5] values)]
+    (assoc (passage/concert 670 :b {:sections [section] :agent-lag-beats 8})
+           :routes {} :onsets [] :levels [] :gestures (into [launch] writes))))
+
 (deftest a-rehearsal-take-with-stems-and-push-gestures-writes-signal-tracks
   (let [{:keys [recording] :as bundle} (:signal-tracks @recorded-take)]
     (is (= #{"event/stem/kick/onset" "event/stem/snare/onset" "stem/bass/level" "stem/bass/onset"
@@ -63,20 +75,14 @@
     (is (= [:accepted :accepted] (keep #(when (re-find #"^Signal track" (:label %)) (:status %)) (:gestures replay))))))
 
 (deftest replay-applies-distinct-writes-on-one-track-at-the-same-beat
-  (let [passage (passage/concert 670 :b)
-        chorus-write (first (filter #(= :level (get-in % [:command :param])) (:gestures passage)))
-        earlier-write (-> chorus-write
-                          (update :beat - 0.125)
-                          (assoc-in [:command :value] 0.7))
-        passage (update passage :gestures #(vec (sort-by :beat (conj % earlier-write))))
+  (let [passage (control-passage :level [0.7 0.35])
         take (rehearsal/run-take passage {:record-signals? true})
         bundle (:signal-tracks take)
         track-id "control/push-3/chorus-wash/level@push-3-rehearsal"
         rows (:rows (signal-tracks/track bundle track-id))
         replay (rehearsal/run-take passage {:signal-tracks bundle})
         receipts (filter #(= (str "Signal track " track-id) (:label %)) (:gestures replay))]
-    (is (= 2 (count rows)))
-    (is (apply = (map first rows)))
+    (is (= [0.75 0.75] (mapv first rows)))
     (is (= [[0.7 :accepted] [0.35 :accepted]] (mapv (juxt :value :status) receipts)))
     (is (= (frames take) (frames replay)))))
 
@@ -89,16 +95,12 @@
                                          (fn [level] {:op :multiply :args [level {:op :param :key :level-step}]})))
                           effect))
                       passage/rehearsal-effects)
-        passage (update (passage/concert 670 :b) :gestures
-                        (fn [gestures]
-                          (mapv #(cond-> % (= :level (get-in % [:command :param]))
-                                           (update :command assoc :param :level-step :value 0))
-                                gestures)))
+        passage (control-passage :level-step [0])
         track-id "control/push-3/chorus-wash/level-step@push-3-rehearsal"]
     (with-redefs [passage/rehearsal-effects effects]
-      (let [take (rehearsal/run-take passage {:record-signals? true :max-frames 176})
+      (let [take (rehearsal/run-take passage {:record-signals? true})
             bundle (:signal-tracks take)
-            replay (rehearsal/run-take passage {:signal-tracks bundle :max-frames 176})
+            replay (rehearsal/run-take passage {:signal-tracks bundle})
             rows (:rows (signal-tracks/track bundle track-id))
             receipts (filter #(= (str "Signal track " track-id) (:label %)) (:gestures replay))]
         (is (= [0] (mapv #(nth % 2) rows)))
