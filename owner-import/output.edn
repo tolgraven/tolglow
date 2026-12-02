@@ -1,0 +1,2 @@
+{:receipt {:status :accepted, :id "admission-probe", :tracks 1}, :hash-calls [{:stage :tick, :thread "capture-owner-tick", :rows 1}]}
+{:receipt {:status :accepted, :id "admission-probe", :tracks 1}, :hash-calls [{:stage :tick, :thread "capture-owner-tick", :rows 4096}]}
