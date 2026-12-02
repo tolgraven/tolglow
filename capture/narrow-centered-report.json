@@ -1,0 +1,401 @@
+{
+  "revision": "c1a37881582635d2bb6d72f658261fc327c6d4cb",
+  "kind": "final",
+  "browser": "156.0.8078.79",
+  "requestErrors": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "checks": {
+    "narrow": {
+      "full": {
+        "viewport": {
+          "width": 390,
+          "height": 844,
+          "top": 0
+        },
+        "coarsePointer": true,
+        "touchPoints": 1,
+        "panel": {
+          "width": 372,
+          "scrollWidth": 372
+        },
+        "row": {
+          "left": 40,
+          "right": 350,
+          "top": 240.09375,
+          "bottom": 659.59375,
+          "width": 310,
+          "height": 419.5
+        },
+        "editor": {
+          "width": 308,
+          "scrollWidth": 308,
+          "fieldRows": 2
+        },
+        "activeField": "Attack",
+        "activeFieldControls": {
+          "left": 49,
+          "right": 191,
+          "top": 479.59375,
+          "bottom": 523.59375,
+          "width": 142,
+          "height": 44
+        },
+        "activeFieldHit": true,
+        "controls": [
+          {
+            "name": "ember · level from",
+            "left": 40,
+            "right": 104,
+            "top": 310.59375,
+            "bottom": 354.59375,
+            "width": 64,
+            "height": 44
+          },
+          {
+            "name": "ember · level to",
+            "left": 127,
+            "right": 191,
+            "top": 310.59375,
+            "bottom": 354.59375,
+            "width": 64,
+            "height": 44
+          },
+          {
+            "name": "ember · level direction",
+            "left": 40,
+            "right": 117,
+            "top": 399.59375,
+            "bottom": 443.59375,
+            "width": 77,
+            "height": 44
+          },
+          {
+            "name": "ember · level curve",
+            "left": 123,
+            "right": 245,
+            "top": 399.59375,
+            "bottom": 443.59375,
+            "width": 122,
+            "height": 44
+          },
+          {
+            "name": "Envelope",
+            "left": 251,
+            "right": 296.875,
+            "top": 399.59375,
+            "bottom": 443.59375,
+            "width": 45.875,
+            "height": 44
+          },
+          {
+            "name": "Remove link ember · level",
+            "left": 302.875,
+            "right": 346.875,
+            "top": 399.59375,
+            "bottom": 443.59375,
+            "width": 44,
+            "height": 44
+          },
+          {
+            "name": "Attack",
+            "left": 49,
+            "right": 191,
+            "top": 479.59375,
+            "bottom": 523.59375,
+            "width": 142,
+            "height": 44
+          },
+          {
+            "name": "Release",
+            "left": 199,
+            "right": 341,
+            "top": 479.59375,
+            "bottom": 523.59375,
+            "width": 142,
+            "height": 44
+          },
+          {
+            "name": "Accelerate",
+            "left": 49,
+            "right": 191,
+            "top": 550.59375,
+            "bottom": 594.59375,
+            "width": 142,
+            "height": 44
+          },
+          {
+            "name": "Save envelope",
+            "left": 49,
+            "right": 149.78125,
+            "top": 602.59375,
+            "bottom": 646.59375,
+            "width": 100.78125,
+            "height": 44
+          }
+        ]
+      },
+      "reducedBeforeScroll": {
+        "viewport": {
+          "width": 390,
+          "height": 540,
+          "top": 0
+        },
+        "coarsePointer": true,
+        "touchPoints": 1,
+        "panel": {
+          "width": 372,
+          "scrollWidth": 372
+        },
+        "row": {
+          "left": 40,
+          "right": 350,
+          "top": 240.09375,
+          "bottom": 659.59375,
+          "width": 310,
+          "height": 419.5
+        },
+        "editor": {
+          "width": 308,
+          "scrollWidth": 308,
+          "fieldRows": 2
+        },
+        "activeField": "Attack",
+        "activeFieldControls": {
+          "left": 49,
+          "right": 191,
+          "top": 479.59375,
+          "bottom": 523.59375,
+          "width": 142,
+          "height": 44
+        },
+        "activeFieldHit": false,
+        "controls": [
+          {
+            "name": "ember · level from",
+            "left": 40,
+            "right": 104,
+            "top": 310.59375,
+            "bottom": 354.59375,
+            "width": 64,
+            "height": 44
+          },
+          {
+            "name": "ember · level to",
+            "left": 127,
+            "right": 191,
+            "top": 310.59375,
+            "bottom": 354.59375,
+            "width": 64,
+            "height": 44
+          },
+          {
+            "name": "ember · level direction",
+            "left": 40,
+            "right": 117,
+            "top": 399.59375,
+            "bottom": 443.59375,
+            "width": 77,
+            "height": 44
+          },
+          {
+            "name": "ember · level curve",
+            "left": 123,
+            "right": 245,
+            "top": 399.59375,
+            "bottom": 443.59375,
+            "width": 122,
+            "height": 44
+          },
+          {
+            "name": "Envelope",
+            "left": 251,
+            "right": 296.875,
+            "top": 399.59375,
+            "bottom": 443.59375,
+            "width": 45.875,
+            "height": 44
+          },
+          {
+            "name": "Remove link ember · level",
+            "left": 302.875,
+            "right": 346.875,
+            "top": 399.59375,
+            "bottom": 443.59375,
+            "width": 44,
+            "height": 44
+          },
+          {
+            "name": "Attack",
+            "left": 49,
+            "right": 191,
+            "top": 479.59375,
+            "bottom": 523.59375,
+            "width": 142,
+            "height": 44
+          },
+          {
+            "name": "Release",
+            "left": 199,
+            "right": 341,
+            "top": 479.59375,
+            "bottom": 523.59375,
+            "width": 142,
+            "height": 44
+          },
+          {
+            "name": "Accelerate",
+            "left": 49,
+            "right": 191,
+            "top": 550.59375,
+            "bottom": 594.59375,
+            "width": 142,
+            "height": 44
+          },
+          {
+            "name": "Save envelope",
+            "left": 49,
+            "right": 149.78125,
+            "top": 602.59375,
+            "bottom": 646.59375,
+            "width": 100.78125,
+            "height": 44
+          }
+        ]
+      },
+      "reduced": {
+        "viewport": {
+          "width": 390,
+          "height": 540,
+          "top": 0
+        },
+        "coarsePointer": true,
+        "touchPoints": 1,
+        "panel": {
+          "width": 372,
+          "scrollWidth": 372
+        },
+        "row": {
+          "left": 40,
+          "right": 350,
+          "top": 8.09375,
+          "bottom": 427.59375,
+          "width": 310,
+          "height": 419.5
+        },
+        "editor": {
+          "width": 308,
+          "scrollWidth": 308,
+          "fieldRows": 2
+        },
+        "activeField": "Attack",
+        "activeFieldControls": {
+          "left": 49,
+          "right": 191,
+          "top": 247.59375,
+          "bottom": 291.59375,
+          "width": 142,
+          "height": 44
+        },
+        "activeFieldHit": true,
+        "controls": [
+          {
+            "name": "ember · level from",
+            "left": 40,
+            "right": 104,
+            "top": 78.59375,
+            "bottom": 122.59375,
+            "width": 64,
+            "height": 44
+          },
+          {
+            "name": "ember · level to",
+            "left": 127,
+            "right": 191,
+            "top": 78.59375,
+            "bottom": 122.59375,
+            "width": 64,
+            "height": 44
+          },
+          {
+            "name": "ember · level direction",
+            "left": 40,
+            "right": 117,
+            "top": 167.59375,
+            "bottom": 211.59375,
+            "width": 77,
+            "height": 44
+          },
+          {
+            "name": "ember · level curve",
+            "left": 123,
+            "right": 245,
+            "top": 167.59375,
+            "bottom": 211.59375,
+            "width": 122,
+            "height": 44
+          },
+          {
+            "name": "Envelope",
+            "left": 251,
+            "right": 296.875,
+            "top": 167.59375,
+            "bottom": 211.59375,
+            "width": 45.875,
+            "height": 44
+          },
+          {
+            "name": "Remove link ember · level",
+            "left": 302.875,
+            "right": 346.875,
+            "top": 167.59375,
+            "bottom": 211.59375,
+            "width": 44,
+            "height": 44
+          },
+          {
+            "name": "Attack",
+            "left": 49,
+            "right": 191,
+            "top": 247.59375,
+            "bottom": 291.59375,
+            "width": 142,
+            "height": 44
+          },
+          {
+            "name": "Release",
+            "left": 199,
+            "right": 341,
+            "top": 247.59375,
+            "bottom": 291.59375,
+            "width": 142,
+            "height": 44
+          },
+          {
+            "name": "Accelerate",
+            "left": 49,
+            "right": 191,
+            "top": 318.59375,
+            "bottom": 362.59375,
+            "width": 142,
+            "height": 44
+          },
+          {
+            "name": "Save envelope",
+            "left": 49,
+            "right": 149.78125,
+            "top": 370.59375,
+            "bottom": 414.59375,
+            "width": 100.78125,
+            "height": 44
+          }
+        ]
+      },
+      "keyboard": "viewport height emulation"
+    }
+  },
+  "websocket": [
+    "/api/state/stream"
+  ],
+  "postCount": 1
+}

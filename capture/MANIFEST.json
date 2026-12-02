@@ -1,0 +1,116 @@
+{
+  "baselineRevision": "8c3370ece46042e45d7c97b9608cfde4add3bd66",
+  "finalRevision": "3873f83b8c2791d4170fc69274e7767b66eca5bd",
+  "pairedAfterglowRevision": "b80b3452fd36fa34712bffc4abcf3521f6c6c5ee",
+  "chromium": "156.0.8078.79",
+  "studioSuite": {
+    "tests": 667,
+    "assertions": 5219
+  },
+  "focusedKnobsSuite": {
+    "tests": 13,
+    "assertions": 125
+  },
+  "handoff": {
+    "timeMs": 1500,
+    "beat": 2.9999999999999973,
+    "level": 0.20312499999999967,
+    "velocity": 0.125,
+    "current": 0.245535714285714,
+    "dimmer": 63
+  },
+  "identicalArtDMXPayloads": 141,
+  "identicalArtDMXDatagrams": 141,
+  "narrowViewport": {
+    "full": {
+      "width": 390,
+      "height": 844,
+      "top": 0
+    },
+    "reduced": {
+      "width": 390,
+      "height": 540,
+      "top": 0
+    },
+    "focusedField": "Attack",
+    "fieldRows": 2,
+    "fieldHitBeforeScroll": false,
+    "fieldHitAfterScroll": true,
+    "scrolledByHarness": false,
+    "fieldBottom": 464.59375,
+    "navTop": 473,
+    "minimumControlWidth": 44,
+    "minimumControlHeight": 44
+  },
+  "media": {
+    "envelope-before.png": {
+      "width": 820,
+      "height": 357,
+      "frames": 1,
+      "bytes": 21731,
+      "sha256": "981ee49faad7a997025addd5d8c7b6f32b3d0a216c80212c57ebcb84196d89ac"
+    },
+    "envelope-after.png": {
+      "width": 820,
+      "height": 481,
+      "frames": 1,
+      "bytes": 27073,
+      "sha256": "a3be9c2bf16127fea9728055cdd043fc603db69069303667f20f0de520b9ce6b"
+    },
+    "envelope-repl-update.png": {
+      "width": 820,
+      "height": 481,
+      "frames": 1,
+      "bytes": 27981,
+      "sha256": "b28fe46261fa2368c321d5855b448d7503ef2230dfd6aff57ceb4670a943f287"
+    },
+    "envelope-stepped.png": {
+      "width": 820,
+      "height": 596,
+      "frames": 1,
+      "bytes": 29872,
+      "sha256": "6a5066ea0b924a002775bab99be2996d660c73835a8e62b4b12934d30bf6ebd9"
+    },
+    "envelope-narrow.png": {
+      "width": 374,
+      "height": 703,
+      "frames": 1,
+      "bytes": 32384,
+      "sha256": "c8eda2d40d087570f7ec4365ac4a28873a21a6539c79ccef3ceb6e88f341566e"
+    },
+    "envelope-narrow-reduced.png": {
+      "width": 390,
+      "height": 540,
+      "frames": 1,
+      "bytes": 34258,
+      "sha256": "f33202ef5dcef2bcca390dde8ca4fc0bc82e66a18607d5c637dfa096cff6ad8f"
+    },
+    "envelope-mid-move.gif": {
+      "width": 820,
+      "height": 481,
+      "frames": 6,
+      "bytes": 107790,
+      "sha256": "d3679637df3e81f4d5c77f67a1a137bc8e3d42360c9339e080b351a33b32b076"
+    }
+  },
+  "releaseComparison": {
+    "previousRevision": "c1a37881582635d2bb6d72f658261fc327c6d4cb",
+    "finalRevision": "3873f83b8c2791d4170fc69274e7767b66eca5bd",
+    "identicalArtDMXDatagrams": 141,
+    "changedReleaseFiles": [
+      "resources/studio/js/main.js"
+    ],
+    "identicalDesktopScreenshots": [
+      "moving-before",
+      "moving-draft",
+      "moving-saved",
+      "motion-1",
+      "motion-2",
+      "motion-3",
+      "repl-updated",
+      "invalid",
+      "stepped-instant"
+    ],
+    "differentDesktopScreenshots": []
+  }
+}

@@ -1,0 +1,6 @@
+2026-12-02T18:53:19.554Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T18:53:19.804Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@2cc2cae{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@6a088320{STARTED}}
+2026-12-02T18:53:19.841Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@1724416c{HTTP/1.1, (http/1.1)}{127.0.0.1:44011}
+2026-12-02T18:53:19.843Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@492c2788{STARTING}[12.1.14,sto=0] @294ms
+2026-12-02T18:54:32.603Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@492c2788{STOPPING}[12.1.14,sto=0]
+2026-12-02T18:54:32.805Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@1724416c{HTTP/1.1, (http/1.1)}{127.0.0.1:0}

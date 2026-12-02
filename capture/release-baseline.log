@@ -1,0 +1,20 @@
+
+> tolglow-studio@0.1.0 studio:build
+> npm run preview:build && node js/compute/build.mjs && shadow-cljs release studio compute-worker
+
+
+> tolglow-studio@0.1.0 preview:build
+> node js/preview/build.mjs
+
+
+  resources/studio/preview.js         814.6kb
+  resources/studio/preview-worker.js  800.5kb
+  resources/studio/airplay.js         185.0kb
+
+⚡ Done in 843ms
+shadow-cljs - config: /dev/shm/tol937-browser/source/shadow-cljs.edn
+shadow-cljs - running: lein with-profile +cljs run -m shadow.cljs.devtools.cli --npm release studio compute-worker
+[:studio] Compiling ...
+[:studio] Build completed. (288 files, 206 compiled, 0 warnings, 70.99s)
+[:compute-worker] Compiling ...
+[:compute-worker] Build completed. (66 files, 12 compiled, 0 warnings, 11.21s)

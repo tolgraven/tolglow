@@ -1,0 +1,20 @@
+{
+  "previousRevision": "c1a37881582635d2bb6d72f658261fc327c6d4cb",
+  "finalRevision": "3873f83b8c2791d4170fc69274e7767b66eca5bd",
+  "identicalArtDMXDatagrams": 141,
+  "changedReleaseFiles": [
+    "resources/studio/js/main.js"
+  ],
+  "identicalDesktopScreenshots": [
+    "moving-before",
+    "moving-draft",
+    "moving-saved",
+    "motion-1",
+    "motion-2",
+    "motion-3",
+    "repl-updated",
+    "invalid",
+    "stepped-instant"
+  ],
+  "differentDesktopScreenshots": []
+}
