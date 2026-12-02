@@ -35,6 +35,7 @@ on:
       - 'dev/tolglow/perf/beam_*.clj'
       - 'dev/tolglow/perf/venue_fog.clj'
       - 'dev/tolglow/perf/compound_layers.clj'
+      - 'dev/tolglow/perf/pixel_modifiers.clj'
       - 'dev/tolglow/perf/independent_effects.clj'
       - 'src/tolglow/video/sampler.clj'
       - 'src/tolglow/compiler/video.clj'
@@ -65,6 +66,7 @@ on:
       - 'dev/tolglow/perf/beam_*.clj'
       - 'dev/tolglow/perf/venue_fog.clj'
       - 'dev/tolglow/perf/compound_layers.clj'
+      - 'dev/tolglow/perf/pixel_modifiers.clj'
       - 'dev/tolglow/perf/independent_effects.clj'
       - 'bin/profile-master'
       - 'bin/profile-subscribers'
@@ -247,6 +249,12 @@ jobs:
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein with-profile +benchmark run -m tolglow.perf.compound-layers > ../performance-artifact/compound-layers.edn
+      - name: Measure colour modifiers over 2,048 pixels
+        if: hashFiles('tolglow/dev/tolglow/perf/pixel_modifiers.clj') != ''
+        working-directory: tolglow
+        env:
+          AFTERGLOW_ROOT: ../afterglow
+        run: lein with-profile +benchmark run -m tolglow.perf.pixel-modifiers 40 120 > ../performance-artifact/pixel-modifiers.edn
       - name: Profile rotated moving heads and competing opacity layers
         working-directory: tolglow
         env:
@@ -314,6 +322,9 @@ jobs:
               fi
               if [[ -f dev/tolglow/perf/compound_layers.clj ]]; then
                 lein with-profile +benchmark run -m tolglow.perf.compound-layers > "$artifact_root/compound-layers.edn"
+              fi
+              if [[ -f dev/tolglow/perf/pixel_modifiers.clj ]]; then
+                lein with-profile +benchmark run -m tolglow.perf.pixel-modifiers 40 120 > "$artifact_root/pixel-modifiers.edn"
               fi
               ./bin/profile-movers --heads 64,128 --workers 1,2 --warmup 40 --samples 120 \
                 --output "$artifact_root/movers.edn" 2>&1 | tee "$artifact_root/movers.log"

@@ -665,6 +665,8 @@
                    calibration/disarm-restored photometry/disarm fog-scan/disarm)
          _ (when-not (or (nil? (:effect-log! options)) (ifn? (:effect-log! options)))
              (throw (ex-info "Effect log sink must be callable" {})))
+         _ (when-not (boolean? (get options :typed-layers? true))
+             (throw (ex-info "Typed layers must be true or false" {:typed-layers? (:typed-layers? options)})))
          compile-worker (compile-worker options)
          reference (:section-reference options)
          music (when-let [policy (:section-patterns options)]
@@ -815,6 +817,8 @@
                               :publish! #(submit! @runtime-ref :rdm-update (merge %1 %2))}))
       :response-cache (atom {:responses [] :middleware identity})
       :compute compute-owner :compiler-context compiler-context :batch? batch?
+      ;; false composes every native layer on Afterglow's general path (#908).
+      :typed-layers? (:typed-layers? options true)
       :state-migrations (atom {})
       :parameter-precision (atom nil)
       :optics-plan (atom (reflections/plan (:rig model)))
@@ -846,6 +850,8 @@
   launch renders from then (`start!` turns it on). The default compiles them
   on the owner before the engine runs, which keeps manual ticks
   deterministic; a function receives each compile task instead.
+  :typed-layers? false composes every native layer on Afterglow's general
+  path instead of its typed colour path, for oracle checks and profiling.
   :background-observers true folds each committed model into the phrase
   capture and the run record on an owned thread after the frame; the owner
   finishes any fold still waiting before its next cycle, and readers before
@@ -3787,7 +3793,8 @@
                                 :previous-values (or (get-in before [:output :values]) {})
                                 :previous-compact (get-in before [:output :compact])}
                          hdr? (assoc :hdr hdr-opts)
-                         (:observe-hdr? space) (assoc :observe-hdr? true))
+                         (:observe-hdr? space) (assoc :observe-hdr? true)
+                         (false? (:typed-layers? runtime)) (assoc :typed-layers? false))
         followers (into #{} (keep :follower) (get-in model [:rig :edge-tracking]))
         resolved (effect-faults/resolve-output result
                    ;; A head no effect positions this frame holds its last committed pose.
