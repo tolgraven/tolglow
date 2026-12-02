@@ -7,8 +7,8 @@
 
   lein run -m tolglow.qa.audio-lfo-studio <port> <control-dir>
 
-  A `stop` file in the control directory shuts the show down; `silence` mutes
-  the input so the silence policy shows."
+  A `stop` file in the control directory shuts the show down, `silence` mutes
+  the input and `tail-guard` sets an explicit cycle guard from the REPL side."
   (:require [tolglow.application :as app]
             [tolglow.audio.fixtures :as fixtures]
             [tolglow.demo :as demo]
@@ -107,9 +107,15 @@
       (show/audio-action! runtime :start {:default? true :sample-rate sample-rate :channels 1 :block-frames 480})
       (println "audio-lfo-qa ready" (get-in runtime [:application :modules :web-server :port]))
       (flush)
-      (loop []
+      (loop [guard? false]
         (Thread/sleep 200)
-        (when-not (.exists (File. directory "stop")) (recur)))
+        (when-not (.exists (File. directory "stop"))
+          (let [requested? (.exists (File. directory "tail-guard"))]
+            (when (not= requested? guard?)
+              (accepted! (show/submit! runtime {:op :audio-lfo/configure :lfo-id :synth-cycle
+                                                :config {:tail-guard (when requested? {:beats 0.0625})}
+                                                :source operator})))
+            (recur requested?))))
       (finally
         (app/stop! runtime)
         (shutdown-agents)))))

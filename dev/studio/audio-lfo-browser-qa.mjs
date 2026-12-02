@@ -16,6 +16,7 @@ import {chromium} from 'playwright-core';
 
 const [origin = 'http://127.0.0.1:4550', output = 'target/audio-lfo-qa/out', control = 'target/audio-lfo-qa/control'] = process.argv.slice(2);
 const executablePath = process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const angle = process.env.CHROMIUM_ANGLE || 'metal';
 mkdirSync(output, {recursive: true});
 mkdirSync(control, {recursive: true});
 const report = {origin, startedAt: new Date().toISOString(), checks: {}};
@@ -44,7 +45,8 @@ async function launch(name, {width, height, scale = 1, touch = false}) {
   const profile = resolve(output, '..', 'chrome-profile-' + name);
   const context = await chromium.launchPersistentContext(profile, {
     executablePath, headless: true,
-    args: ['--headless=new', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars'],
+    args: ['--headless=new', `--use-angle=${angle}`, '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
+      ...(angle === 'swiftshader' ? ['--enable-unsafe-swiftshader'] : [])],
     viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch,
   });
   open.push(context);
@@ -90,6 +92,32 @@ try {
   assert.match(shown[1].metrics.Pitch, /Hz$/);
   assert.equal(shown[1].metrics.Waveform, 'audio/synth-cycle');
   pass('panel shows both LFOs from the shared projection', shown);
+
+  assert.match(shown[0].metrics['Analysed to'], /^beat [0-9.]+$/, 'the envelope reads its whole window');
+  assert.match(shown[1].metrics['Analysed to'], /^beat [0-9.]+ · guard 15\.6 ms$/);
+  const cycleCard = desktop.page.locator('.audio-lfo-card[data-lfo-id="synth-cycle"]');
+  await cycleCard.screenshot({path: join(output, 'audio-lfo-guard-default.png')});
+  flag('tail-guard', true);
+  const customGuard = await until('the card to show the REPL-set guard', async () => {
+    const cycle = (await state())['audio-lfos'].find(l => l.id === 'synth-cycle');
+    const last = cycle.last;
+    const card = (await cards(desktop.page)).find(c => c.id === 'synth-cycle');
+    const guard = last?.['tail-guard'];
+    return guard?.ms === 31.25 && card?.metrics['Analysed to'] ===
+      `beat ${last['analysed-until-beat'].toFixed(3)} · guard ${guard.ms.toFixed(1)} ms` && last;
+  });
+  pass('the card matches the REPL-set analysed span and guard', customGuard);
+  await cycleCard.screenshot({path: join(output, 'audio-lfo-guard-custom.png')});
+
+  await cycleCard.getByLabel('Morph over').selectOption('bars-1');
+  await cycleCard.getByRole('button', {name: 'Apply'}).click();
+  await until('Studio Apply to preserve the guard', async () => {
+    const cycle = (await state())['audio-lfos'].find(l => l.id === 'synth-cycle');
+    return cycle.config.morph.bars === 1 && cycle.config['tail-guard']?.beats === 0.0625;
+  });
+  pass('Studio Apply preserves the guard set in the REPL');
+  await cycleCard.screenshot({path: join(output, 'audio-lfo-guard-studio-apply.png')});
+  flag('tail-guard', false);
 
   await panel.scrollIntoViewIfNeeded();
   await sleep(400);
