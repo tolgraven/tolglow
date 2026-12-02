@@ -1,0 +1,212 @@
+{
+  "phase": "replacement",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "84458860-cd3d-45c5-836b-734085818db2",
+        "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "sequence": 2,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "84458860-cd3d-45c5-836b-734085818db2",
+        "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "sequence": 2,
+        "event": "lost",
+        "error": "net::ERR_ABORTED"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "3a57f9c3-e15b-4d34-bfaf-111b4fd26969",
+        "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "sequence": 2,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "3a57f9c3-e15b-4d34-bfaf-111b4fd26969",
+        "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "sequence": 2,
+        "event": "response",
+        "http": 422,
+        "status": "rejected",
+        "code": "stage-replaced",
+        "message": "That opening of the staged cue has ended"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "a35e48b8-f922-41b7-9aff-0e493aa39480",
+        "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "sequence": 3,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "a35e48b8-f922-41b7-9aff-0e493aa39480",
+        "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+        "sequence": 3,
+        "event": "unreadable",
+        "error": "Error: response.text: Target page, context or browser has been closed"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "71c5c85e-3ac1-4517-bdbe-0b440cf260d7"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "71c5c85e-3ac1-4517-bdbe-0b440cf260d7"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "resync"
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "71c5c85e-3ac1-4517-bdbe-0b440cf260d7"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+          "84458860-cd3d-45c5-836b-734085818db2",
+          "3a57f9c3-e15b-4d34-bfaf-111b4fd26969"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+          "84458860-cd3d-45c5-836b-734085818db2",
+          "3a57f9c3-e15b-4d34-bfaf-111b4fd26969",
+          "a35e48b8-f922-41b7-9aff-0e493aa39480"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": [],
+    "dropped": {
+      "id": "84458860-cd3d-45c5-836b-734085818db2",
+      "http": 200,
+      "body": {
+        "status": "pending",
+        "message": "Command remains queued"
+      }
+    }
+  },
+  "replacement": {
+    "stage-id": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+    "previous-sequence": 2
+  },
+  "request": {
+    "op": "cue-stage/launch",
+    "command-id": "84458860-cd3d-45c5-836b-734085818db2",
+    "stage-id": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+    "stage-sequence": 2,
+    "expected-cue-version": 1,
+    "expected-effect-version": 1
+  },
+  "waitStatus": "Waiting for the show to confirm the launch…",
+  "launchEnabledWhileWaiting": false,
+  "expiredStatus": "Studio could not confirm the launch. Check the show before trying again.",
+  "checkOnly": {
+    "mutations": 0,
+    "resyncs": 1
+  },
+  "discard": {
+    "op": "cue-stage/cancel",
+    "command-id": "3a57f9c3-e15b-4d34-bfaf-111b4fd26969",
+    "stage-id": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+    "stage-sequence": 2
+  },
+  "owner": {
+    "status": "rejected",
+    "revision": 18,
+    "code": "stage-replaced",
+    "message": "That opening of the staged cue has ended"
+  },
+  "discardOwner": {
+    "status": "rejected",
+    "revision": 18,
+    "code": "stage-replaced",
+    "message": "That opening of the staged cue has ended"
+  },
+  "current": {
+    "stage-id": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+    "cue-id": "amber",
+    "sequence": 3,
+    "status": "staged",
+    "params": {
+      "level": 0.3
+    },
+    "effect-version": 1,
+    "cue-version": 1
+  },
+  "newOpeningEnabled": true,
+  "currentError": "",
+  "instances": [
+    {
+      "id": "0:2",
+      "cue-id": "amber",
+      "params": {
+        "level": 0.3
+      },
+      "started-at-beat": 104.72000000000517
+    }
+  ],
+  "requests": [
+    {
+      "op": "cue-stage/launch",
+      "id": "84458860-cd3d-45c5-836b-734085818db2",
+      "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+      "sequence": 2,
+      "event": "request"
+    },
+    {
+      "op": "cue-stage/launch",
+      "id": "a35e48b8-f922-41b7-9aff-0e493aa39480",
+      "stage": "71c5c85e-3ac1-4517-bdbe-0b440cf260d7",
+      "sequence": 3,
+      "event": "request"
+    }
+  ]
+}

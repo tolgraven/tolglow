@@ -1,0 +1,19 @@
+2026-12-02T21:42:23.178Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:42:23.864Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@1dfd9c30{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@24f09ac4{STARTED}}
+2026-12-02T21:42:23.894Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@108c64f2{HTTP/1.1, (http/1.1)}{127.0.0.1:43779}
+2026-12-02T21:42:23.896Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@7b00b7f7{STARTING}[12.1.14,sto=0] @732ms
+2026-12-02T21:42:23.906Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:42:23.976Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@fd9e9e9{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@2a8a2b55{STARTED}}
+2026-12-02T21:42:23.984Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@76c3ff39{HTTP/1.1, (http/1.1)}{127.0.0.1:44369}
+2026-12-02T21:42:23.985Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@2bbcac92{STARTING}[12.1.14,sto=0] @78ms
+{"phase":"late-rejection","failure":null}
+{"phase":"late-edit-grid","failure":null}
+{"phase":"replacement","failure":null}
+{"phase":"replacement-response-first","failure":null}
+{"phase":"lost-open","failure":null}
+{"phase":"lost-cancellation","failure":null}
+{"failures":[]}
+2026-12-02T21:47:00.369Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@2bbcac92{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:47:00.397Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@76c3ff39{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:47:00.420Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@7b00b7f7{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:47:00.422Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@108c64f2{HTTP/1.1, (http/1.1)}{127.0.0.1:0}

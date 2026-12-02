@@ -1,0 +1,137 @@
+{
+  "phase": "late-edit-grid",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+        "stage": "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+        "stage": "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "transport/set",
+        "id": "d74419c3-8bc3-4fad-ade5-2c8e8aa20e15",
+        "event": "request"
+      },
+      {
+        "op": "transport/set",
+        "id": "d74419c3-8bc3-4fad-ade5-2c8e8aa20e15",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/edit",
+        "id": "63e085d0-2a50-43fa-af24-f693c877c5cb",
+        "stage": "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+        "sequence": 1,
+        "value": 0.4,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/edit",
+        "id": "63e085d0-2a50-43fa-af24-f693c877c5cb",
+        "stage": "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+        "sequence": 1,
+        "value": 0.4,
+        "event": "response",
+        "http": 200,
+        "status": "pending",
+        "message": "Command remains queued"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+          "63e085d0-2a50-43fa-af24-f693c877c5cb"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+          "63e085d0-2a50-43fa-af24-f693c877c5cb"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": []
+  },
+  "edit": {
+    "op": "cue-stage/edit",
+    "command-id": "63e085d0-2a50-43fa-af24-f693c877c5cb",
+    "stage-id": "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+    "stage-sequence": 1,
+    "param": "level",
+    "value": 0.4
+  },
+  "waitStatus": "Staged · Sage",
+  "launchEnabledWhileWaiting": true,
+  "owner": {
+    "status": "accepted",
+    "revision": 9
+  },
+  "editReceipt": {
+    "status": "accepted",
+    "revision": 9,
+    "history-cursor": 1,
+    "history-position": 1,
+    "command-id": "63e085d0-2a50-43fa-af24-f693c877c5cb",
+    "epoch": 0
+  },
+  "afterEdit": {
+    "stage-id": "ea91518f-14ce-4c3f-9e5d-a7673fe2f6b0",
+    "cue-id": "sage",
+    "sequence": 1,
+    "status": "staged",
+    "params": {
+      "level": 0.4
+    },
+    "effect-version": 1,
+    "cue-version": 1
+  },
+  "failure": "Error: Timed out waiting for one deferred grid launch after the pushed edit outcome"
+}

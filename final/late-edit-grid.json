@@ -1,0 +1,295 @@
+{
+  "phase": "late-edit-grid",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+        "stage": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+        "stage": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "transport/set",
+        "id": "966fdeda-d1cc-47a1-b670-baba94736a27",
+        "event": "request"
+      },
+      {
+        "op": "transport/set",
+        "id": "966fdeda-d1cc-47a1-b670-baba94736a27",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/edit",
+        "id": "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+        "stage": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+        "sequence": 1,
+        "value": 0.4,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/edit",
+        "id": "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+        "stage": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+        "sequence": 1,
+        "value": 0.4,
+        "event": "response",
+        "http": 200,
+        "status": "pending",
+        "message": "Command remains queued"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "86fa0623-1238-448e-9590-c3167e137c07",
+        "stage": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+        "sequence": 1,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "86fa0623-1238-448e-9590-c3167e137c07",
+        "stage": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+        "sequence": 1,
+        "event": "response",
+        "http": 200,
+        "status": "pending"
+      },
+      {
+        "op": "transport/set",
+        "id": "b4d738b6-c69b-4bef-9d79-d1fd3938d7f1",
+        "event": "request"
+      },
+      {
+        "op": "transport/set",
+        "id": "b4d738b6-c69b-4bef-9d79-d1fd3938d7f1",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "86fa0623-1238-448e-9590-c3167e137c07"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+          "86fa0623-1238-448e-9590-c3167e137c07"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+          "86fa0623-1238-448e-9590-c3167e137c07"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+          "86fa0623-1238-448e-9590-c3167e137c07"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+          "86fa0623-1238-448e-9590-c3167e137c07"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+          "86fa0623-1238-448e-9590-c3167e137c07"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+          "86fa0623-1238-448e-9590-c3167e137c07"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+          "86fa0623-1238-448e-9590-c3167e137c07"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+          "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+          "86fa0623-1238-448e-9590-c3167e137c07"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": []
+  },
+  "edit": {
+    "op": "cue-stage/edit",
+    "command-id": "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+    "stage-id": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+    "stage-sequence": 1,
+    "param": "level",
+    "value": 0.4
+  },
+  "waitStatus": "Waiting for the show to confirm the edit…",
+  "launchEnabledWhileWaiting": false,
+  "owner": {
+    "status": "accepted",
+    "revision": 9
+  },
+  "editReceipt": {
+    "status": "accepted",
+    "revision": 9,
+    "history-cursor": 1,
+    "history-position": 1,
+    "command-id": "9f29f2ef-5f1f-4c8d-8966-90a9a4701d9e",
+    "epoch": 0
+  },
+  "afterEdit": {
+    "stage-id": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+    "cue-id": "sage",
+    "sequence": 1,
+    "status": "staged",
+    "params": {
+      "level": 0.4
+    },
+    "effect-version": 1,
+    "cue-version": 1
+  },
+  "scheduled": {
+    "cue-version": 1,
+    "params": {
+      "level": 0.4
+    },
+    "stage-id": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+    "sequence": 1,
+    "effect-version": 1,
+    "status": "scheduled",
+    "launch-command-id": "86fa0623-1238-448e-9590-c3167e137c07",
+    "due-beat": 88,
+    "cue-id": "sage"
+  },
+  "instances": [
+    {
+      "id": "0:1",
+      "cue-id": "sage",
+      "params": {
+        "level": 0.4
+      },
+      "started-at-beat": 88.00000000000256
+    }
+  ],
+  "launchRequests": [
+    {
+      "op": "cue-stage/launch",
+      "id": "86fa0623-1238-448e-9590-c3167e137c07",
+      "stage": "84ecfe37-333e-4e2e-ae7e-fa18fc0ff8d8",
+      "sequence": 1,
+      "event": "request"
+    }
+  ]
+}

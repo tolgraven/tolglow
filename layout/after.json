@@ -1,0 +1,241 @@
+{
+  "phase": "replacement",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "c7713f68-30f1-466a-bc29-a25a6794b996",
+        "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "sequence": 0,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "c7713f68-30f1-466a-bc29-a25a6794b996",
+        "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "sequence": 0,
+        "event": "lost",
+        "error": "net::ERR_ABORTED"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "9f453681-8f4d-4ba7-a171-7d7a0e2cedcd",
+        "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "sequence": 0,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "9f453681-8f4d-4ba7-a171-7d7a0e2cedcd",
+        "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "sequence": 0,
+        "event": "response",
+        "http": 422,
+        "status": "rejected",
+        "code": "stage-replaced",
+        "message": "That opening of the staged cue has ended"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "2c6ae778-d7df-4f15-bc6f-496b391f89a9",
+        "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "sequence": 1,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "2c6ae778-d7df-4f15-bc6f-496b391f89a9",
+        "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+        "sequence": 1,
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "cdff33b8-71e1-4a54-8323-880df9da06d7"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "cdff33b8-71e1-4a54-8323-880df9da06d7"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "cdff33b8-71e1-4a54-8323-880df9da06d7"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "resync"
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "cdff33b8-71e1-4a54-8323-880df9da06d7"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "cdff33b8-71e1-4a54-8323-880df9da06d7",
+          "c7713f68-30f1-466a-bc29-a25a6794b996",
+          "9f453681-8f4d-4ba7-a171-7d7a0e2cedcd"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "cdff33b8-71e1-4a54-8323-880df9da06d7",
+          "c7713f68-30f1-466a-bc29-a25a6794b996",
+          "9f453681-8f4d-4ba7-a171-7d7a0e2cedcd"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "cdff33b8-71e1-4a54-8323-880df9da06d7",
+          "c7713f68-30f1-466a-bc29-a25a6794b996",
+          "9f453681-8f4d-4ba7-a171-7d7a0e2cedcd",
+          "2c6ae778-d7df-4f15-bc6f-496b391f89a9"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": [],
+    "dropped": {
+      "id": "c7713f68-30f1-466a-bc29-a25a6794b996",
+      "http": 200,
+      "body": {
+        "status": "pending",
+        "message": "Command remains queued"
+      }
+    }
+  },
+  "replacement": {
+    "stage-id": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+    "previous-sequence": 0
+  },
+  "request": {
+    "op": "cue-stage/launch",
+    "command-id": "c7713f68-30f1-466a-bc29-a25a6794b996",
+    "stage-id": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+    "stage-sequence": 0,
+    "expected-cue-version": 1,
+    "expected-effect-version": 1
+  },
+  "waitStatus": "Waiting for the show to confirm the launch…",
+  "launchEnabledWhileWaiting": false,
+  "expiredStatus": "Studio could not confirm the launch. Check the show before trying again.",
+  "confirmationLayout": {
+    "lines": 2,
+    "width": 306.375,
+    "whiteSpace": "normal",
+    "overflow": 0
+  },
+  "checkOnly": {
+    "mutations": 0,
+    "resyncs": 1
+  },
+  "discard": {
+    "op": "cue-stage/cancel",
+    "command-id": "9f453681-8f4d-4ba7-a171-7d7a0e2cedcd",
+    "stage-id": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+    "stage-sequence": 0
+  },
+  "owner": {
+    "status": "rejected",
+    "revision": 3,
+    "code": "stage-replaced",
+    "message": "That opening of the staged cue has ended"
+  },
+  "discardOwner": {
+    "status": "rejected",
+    "revision": 3,
+    "code": "stage-replaced",
+    "message": "That opening of the staged cue has ended"
+  },
+  "current": {
+    "stage-id": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+    "cue-id": "amber",
+    "sequence": 1,
+    "status": "staged",
+    "params": {
+      "level": 0.3
+    },
+    "effect-version": 1,
+    "cue-version": 1
+  },
+  "newOpeningEnabled": true,
+  "currentError": "",
+  "instances": [
+    {
+      "id": "0:1",
+      "cue-id": "amber",
+      "params": {
+        "level": 0.3
+      },
+      "started-at-beat": 16.199999999999832
+    }
+  ],
+  "requests": [
+    {
+      "op": "cue-stage/launch",
+      "id": "c7713f68-30f1-466a-bc29-a25a6794b996",
+      "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+      "sequence": 0,
+      "event": "request"
+    },
+    {
+      "op": "cue-stage/launch",
+      "id": "2c6ae778-d7df-4f15-bc6f-496b391f89a9",
+      "stage": "cdff33b8-71e1-4a54-8323-880df9da06d7",
+      "sequence": 1,
+      "event": "request"
+    }
+  ]
+}

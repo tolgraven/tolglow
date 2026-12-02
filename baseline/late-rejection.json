@@ -1,0 +1,148 @@
+{
+  "phase": "late-rejection",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "6c15bbbe-e142-4ad2-ba78-c5c213093835",
+        "stage": "6c15bbbe-e142-4ad2-ba78-c5c213093835",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "6c15bbbe-e142-4ad2-ba78-c5c213093835",
+        "stage": "6c15bbbe-e142-4ad2-ba78-c5c213093835",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "0c6ebeab-fdb4-47bd-90c1-66f174986ffc",
+        "stage": "6c15bbbe-e142-4ad2-ba78-c5c213093835",
+        "sequence": 0,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "0c6ebeab-fdb4-47bd-90c1-66f174986ffc",
+        "stage": "6c15bbbe-e142-4ad2-ba78-c5c213093835",
+        "sequence": 0,
+        "event": "lost",
+        "error": "net::ERR_ABORTED"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "6c15bbbe-e142-4ad2-ba78-c5c213093835"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "6c15bbbe-e142-4ad2-ba78-c5c213093835"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "6c15bbbe-e142-4ad2-ba78-c5c213093835"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "6c15bbbe-e142-4ad2-ba78-c5c213093835"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "6c15bbbe-e142-4ad2-ba78-c5c213093835"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "6c15bbbe-e142-4ad2-ba78-c5c213093835"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "6c15bbbe-e142-4ad2-ba78-c5c213093835"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": [],
+    "dropped": {
+      "id": "0c6ebeab-fdb4-47bd-90c1-66f174986ffc",
+      "http": 200,
+      "body": {
+        "status": "pending",
+        "message": "Command remains queued"
+      }
+    }
+  },
+  "revision": {
+    "effect-version": 2
+  },
+  "request": {
+    "op": "cue-stage/launch",
+    "command-id": "0c6ebeab-fdb4-47bd-90c1-66f174986ffc",
+    "stage-id": "6c15bbbe-e142-4ad2-ba78-c5c213093835",
+    "stage-sequence": 0,
+    "expected-cue-version": 1,
+    "expected-effect-version": 1
+  },
+  "waitStatus": "Launching…",
+  "launchEnabledWhileWaiting": false,
+  "owner": {
+    "status": "rejected",
+    "revision": 2,
+    "code": "stage-revised",
+    "message": "The cue or effect definition changed. Check the staged values before launching."
+  },
+  "after": {
+    "status": "Staged · Ember",
+    "error": "signal is aborted without reason",
+    "launchEnabled": true
+  },
+  "staged": {
+    "stage-id": "6c15bbbe-e142-4ad2-ba78-c5c213093835",
+    "cue-id": "ember",
+    "sequence": 0,
+    "status": "staged",
+    "params": {
+      "level": 0.5
+    },
+    "effect-version": 2,
+    "cue-version": 1
+  },
+  "instances": [],
+  "failure": "AssertionError [ERR_ASSERTION]: The input did not match the regular expression /waiting for the show to confirm the launch/i. Input:\n\n'Launching…'\n"
+}

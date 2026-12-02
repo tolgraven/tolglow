@@ -1,0 +1,133 @@
+{
+  "phase": "replacement",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+        "stage": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+        "stage": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "9693178b-7830-40d5-a5b8-d424276d737c",
+        "stage": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+        "sequence": 2,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "9693178b-7830-40d5-a5b8-d424276d737c",
+        "stage": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+        "sequence": 2,
+        "event": "lost",
+        "error": "net::ERR_ABORTED"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "c9f5c573-9ad2-47f6-a481-53fb2f0fd977",
+        "stage": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+        "sequence": 3,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "c9f5c573-9ad2-47f6-a481-53fb2f0fd977",
+        "stage": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+        "sequence": 3,
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "cf35b8cf-2feb-4d29-a619-f9f308400ec9"
+        ],
+        "outcomes": [
+          "history-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": [],
+    "dropped": {
+      "id": "9693178b-7830-40d5-a5b8-d424276d737c",
+      "http": 200,
+      "body": {
+        "status": "pending",
+        "message": "Command remains queued"
+      }
+    }
+  },
+  "replacement": {
+    "stage-id": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+    "previous-sequence": 2
+  },
+  "request": {
+    "op": "cue-stage/launch",
+    "command-id": "9693178b-7830-40d5-a5b8-d424276d737c",
+    "stage-id": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+    "stage-sequence": 2,
+    "expected-cue-version": 1,
+    "expected-effect-version": 1
+  },
+  "waitStatus": "Launching…",
+  "launchEnabledWhileWaiting": false,
+  "owner": {
+    "status": "rejected",
+    "revision": 13,
+    "code": "stage-replaced",
+    "message": "That opening of the staged cue has ended"
+  },
+  "current": {
+    "stage-id": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+    "cue-id": "amber",
+    "sequence": 3,
+    "status": "staged",
+    "params": {
+      "level": 0.3
+    },
+    "effect-version": 1,
+    "cue-version": 1
+  },
+  "newOpeningEnabled": true,
+  "currentError": "signal is aborted without reason",
+  "instances": [
+    {
+      "id": "0:1",
+      "cue-id": "amber",
+      "params": {
+        "level": 0.3
+      },
+      "started-at-beat": 64.6399999999989
+    }
+  ],
+  "requests": [
+    {
+      "op": "cue-stage/launch",
+      "id": "9693178b-7830-40d5-a5b8-d424276d737c",
+      "stage": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+      "sequence": 2,
+      "event": "request"
+    },
+    {
+      "op": "cue-stage/launch",
+      "id": "c9f5c573-9ad2-47f6-a481-53fb2f0fd977",
+      "stage": "cf35b8cf-2feb-4d29-a619-f9f308400ec9",
+      "sequence": 3,
+      "event": "request"
+    }
+  ],
+  "failure": "AssertionError [ERR_ASSERTION]: old opening replies do not leak into the replacement\n+ actual - expected\n\n+ 'signal is aborted without reason'\n- ''\n"
+}

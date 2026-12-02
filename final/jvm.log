@@ -1,0 +1,343 @@
+Definition spacing passed for all changed Clojure and ClojureScript files.
+
+Testing tolglow.cue-staging-test
+
+Testing tolglow.cue-staging-revision-test
+
+Testing tolglow.studio.state-stream-test
+2026-12-02T21:35:05.772Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:06.348Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@1cc2c89d{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@610f450e{STARTED}}
+2026-12-02T21:35:06.535Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@4e3e3670{HTTP/1.1, (http/1.1)}{127.0.0.1:42171}
+2026-12-02T21:35:06.546Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@c9ca472{STARTING}[12.1.14,sto=0] @789ms
+2026-12-02T21:35:09.386Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@c9ca472{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:09.447Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@4e3e3670{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:11.780Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:11.866Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@6e00a36c{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@690b17f{STARTED}}
+2026-12-02T21:35:11.883Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@708d92c1{HTTP/1.1, (http/1.1)}{127.0.0.1:46877}
+2026-12-02T21:35:11.885Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@1acb0e47{STARTING}[12.1.14,sto=0] @104ms
+2026-12-02T21:35:13.287Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@1acb0e47{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:13.333Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@708d92c1{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:13.480Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:13.603Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@2da1fc6f{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@153b3f5b{STARTED}}
+2026-12-02T21:35:13.632Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@456bc73e{HTTP/1.1, (http/1.1)}{127.0.0.1:37709}
+2026-12-02T21:35:13.633Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@1beb77c7{STARTING}[12.1.14,sto=0] @159ms
+2026-12-02T21:35:14.855Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@1beb77c7{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:14.868Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@456bc73e{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:15.964Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:16.048Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@11e89be1{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@522ce86b{STARTED}}
+2026-12-02T21:35:16.057Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@70d5b2bc{HTTP/1.1, (http/1.1)}{127.0.0.1:36649}
+2026-12-02T21:35:16.058Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@1df787c9{STARTING}[12.1.14,sto=0] @94ms
+2026-12-02T21:35:16.497Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@1df787c9{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:16.537Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@70d5b2bc{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:16.587Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:16.667Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@119bda33{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@4242c182{STARTED}}
+2026-12-02T21:35:16.675Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@2cdd6459{HTTP/1.1, (http/1.1)}{127.0.0.1:44745}
+2026-12-02T21:35:16.676Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@178d4913{STARTING}[12.1.14,sto=0] @89ms
+2026-12-02T21:35:17.039Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@178d4913{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:17.042Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@2cdd6459{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+Dec 02, 2026 9:35:17 PM tolglow.studio.query_stream$run_logged_BANG_ invokeStatic
+WARNING: A Studio query sample did not finish cleanly
+clojure.lang.ExceptionInfo: wake failed {}
+	at tolglow.studio.state_stream_test$fn__80123$fn__80124.invoke(state_stream_test.clj:1865)
+	at tolglow.studio.query_stream$finish_sample_BANG_.invokeStatic(query_stream.clj:119)
+	at tolglow.studio.query_stream$finish_sample_BANG_.invoke(query_stream.clj:97)
+	at tolglow.studio.query_stream$run_sample_BANG_.invokeStatic(query_stream.clj:124)
+	at tolglow.studio.query_stream$run_sample_BANG_.invoke(query_stream.clj:121)
+	at tolglow.studio.query_stream$begin_flight_BANG_$fn__73472$fn__73475.invoke(query_stream.clj:200)
+	at tolglow.studio.query_stream$run_logged_BANG_.invokeStatic(query_stream.clj:138)
+	at tolglow.studio.query_stream$run_logged_BANG_.invoke(query_stream.clj:135)
+	at tolglow.studio.query_stream$drain_group_BANG_.invokeStatic(query_stream.clj:146)
+	at tolglow.studio.query_stream$drain_group_BANG_.invoke(query_stream.clj:142)
+	at tolglow.studio.query_stream$submit_sample_BANG_$fn__73451.invoke(query_stream.clj:160)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
+
+2026-12-02T21:35:17.153Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:17.245Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@68d01fce{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@3809521{STARTED}}
+2026-12-02T21:35:17.260Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@6086a1d5{HTTP/1.1, (http/1.1)}{127.0.0.1:38275}
+2026-12-02T21:35:17.260Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@7d1bfb8d{STARTING}[12.1.14,sto=0] @107ms
+Dec 02, 2026 9:35:17 PM tolglow.studio.query_stream$cleanup_safely_BANG_ invokeStatic
+WARNING: Could not close Studio query :tolglow.studio.state-stream-test/broken
+clojure.lang.ExceptionInfo: Surface close failed {}
+	at tolglow.studio.state_stream_test$fn__78732$surface__78733$fn__78734.invoke(state_stream_test.clj:883)
+	at tolglow.studio.query_stream$cleanup_safely_BANG_.invokeStatic(query_stream.clj:350)
+	at tolglow.studio.query_stream$cleanup_safely_BANG_.invoke(query_stream.clj:348)
+	at tolglow.studio.query_stream$complete_retirement_BANG_.invokeStatic(query_stream.clj:391)
+	at tolglow.studio.query_stream$complete_retirement_BANG_.invoke(query_stream.clj:390)
+	at tolglow.studio.query_stream$start_terminal_cleanups_BANG_$fn__73697$fn__73700.invoke(query_stream.clj:475)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
+
+2026-12-02T21:35:17.663Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@7d1bfb8d{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:17.677Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@6086a1d5{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:18.038Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:18.100Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@14900339{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@4f16f49b{STARTED}}
+2026-12-02T21:35:18.147Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@74679b6{HTTP/1.1, (http/1.1)}{127.0.0.1:43165}
+2026-12-02T21:35:18.148Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@54136ef1{STARTING}[12.1.14,sto=0] @110ms
+2026-12-02T21:35:19.267Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@54136ef1{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:19.278Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@74679b6{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:20.277Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:20.344Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@34d66e4b{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@31abfa97{STARTED}}
+2026-12-02T21:35:20.347Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@4a06b487{HTTP/1.1, (http/1.1)}{127.0.0.1:38605}
+2026-12-02T21:35:20.347Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@3ffe6e96{STARTING}[12.1.14,sto=0] @71ms
+2026-12-02T21:35:27.852Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@3ffe6e96{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:27.882Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@4a06b487{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:29.742Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:29.861Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@3be9fa6d{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@31f0570c{STARTED}}
+2026-12-02T21:35:29.871Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@74ed5187{HTTP/1.1, (http/1.1)}{127.0.0.1:34145}
+2026-12-02T21:35:29.872Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@62e3856e{STARTING}[12.1.14,sto=0] @130ms
+2026-12-02T21:35:30.685Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@62e3856e{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:30.707Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@74ed5187{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+Dec 02, 2026 9:35:32 PM tolglow.studio.query_stream$await_retirements_BANG_ invokeStatic
+WARNING: Studio query cleanup is still running after shutdown
+2026-12-02T21:35:32.174Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:32.268Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@11eb04b8{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@6469c29a{STARTED}}
+2026-12-02T21:35:32.274Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@40757a4{HTTP/1.1, (http/1.1)}{127.0.0.1:40617}
+2026-12-02T21:35:32.275Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@74e36c75{STARTING}[12.1.14,sto=0] @100ms
+2026-12-02T21:35:32.544Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@74e36c75{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:32.561Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@40757a4{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:32.644Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:32.699Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@443e662e{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@478f7d5d{STARTED}}
+2026-12-02T21:35:32.732Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@5e84a8d{HTTP/1.1, (http/1.1)}{127.0.0.1:44211}
+2026-12-02T21:35:32.732Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@5e48d167{STARTING}[12.1.14,sto=0] @99ms
+2026-12-02T21:35:32.897Z 919b4af0a527 WARN [afterglow.reactive:170] - Reactive handler failed {:stage :subscription, :id :custom/late, :message "Subscription output failed its schema"}
+                          java.lang.Thread.run       Thread.java:1583
+                                           ...
+     tolglow.studio.state-stream/create/fn{x2}  state_stream.clj: 266
+        tolglow.studio.state-stream/run-worker  state_stream.clj: 246
+   tolglow.studio.state-stream/deliver-latest!  state_stream.clj: 213
+tolglow.studio.query-stream/reconcile-current!  query_stream.clj: 643
+  tolglow.studio.query-stream/acquire-current!  query_stream.clj: 611
+        tolglow.studio.query-stream/open-lease  query_stream.clj: 570
+  tolglow.studio.query-stream/open-graph-lease  query_stream.clj: 539
+                   afterglow.reactive/acquire!      reactive.clj: 638
+                  afterglow.reactive/transact!      reactive.clj: 152
+               afterglow.reactive/transact!/fn      reactive.clj: 152
+                afterglow.reactive/acquire!/fn      reactive.clj: 639
+            afterglow.reactive/acquire!/fn{x2}      reactive.clj: 639
+                  afterglow.reactive/subscribe      reactive.clj: 577
+                  afterglow.reactive/transact!      reactive.clj: 145
+               afterglow.reactive/subscribe/fn      reactive.clj: 589
+             afterglow.reactive/evaluate-node!      reactive.clj: 349
+          afterglow.reactive/evaluate-node!/fn      reactive.clj: 358
+                      afterglow.reactive/fail!      reactive.clj:  79
+clojure.lang.ExceptionInfo: Subscription output failed its schema
+    type: :afterglow.reactive/invalid-value
+
+
+2026-12-02T21:35:33.277Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@5e48d167{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:33.290Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@5e84a8d{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:35.328Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:35.378Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@7ec68b26{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@40a55e1a{STARTED}}
+2026-12-02T21:35:35.383Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@436b6cae{HTTP/1.1, (http/1.1)}{127.0.0.1:38673}
+2026-12-02T21:35:35.383Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@3dfccf72{STARTING}[12.1.14,sto=0] @55ms
+2026-12-02T21:35:36.647Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@3dfccf72{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:36.652Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@436b6cae{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:37.557Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:37.603Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@5b65e978{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@7f11bd87{STARTED}}
+2026-12-02T21:35:37.635Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@5a1bae22{HTTP/1.1, (http/1.1)}{127.0.0.1:43881}
+2026-12-02T21:35:37.636Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@72f00d9c{STARTING}[12.1.14,sto=0] @78ms
+2026-12-02T21:35:37.872Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@72f00d9c{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:37.882Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@5a1bae22{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:37.936Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:37.975Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@3cd3486b{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@31f1e17d{STARTED}}
+2026-12-02T21:35:38.042Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@57f18c08{HTTP/1.1, (http/1.1)}{127.0.0.1:41975}
+2026-12-02T21:35:38.050Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@466da1d9{STARTING}[12.1.14,sto=0] @112ms
+2026-12-02T21:35:38.895Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@466da1d9{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:38.904Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@57f18c08{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:38.948Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:38.968Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@90024bf{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@2a977ee1{STARTED}}
+2026-12-02T21:35:38.975Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@59c490c0{HTTP/1.1, (http/1.1)}{127.0.0.1:36987}
+2026-12-02T21:35:38.976Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@396341ca{STARTING}[12.1.14,sto=0] @27ms
+2026-12-02T21:35:39.098Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@396341ca{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:39.101Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@59c490c0{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:39.490Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:39.547Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@19d1d997{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@760bf790{STARTED}}
+2026-12-02T21:35:39.558Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@764c5b96{HTTP/1.1, (http/1.1)}{127.0.0.1:42863}
+2026-12-02T21:35:39.563Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@613e8e93{STARTING}[12.1.14,sto=0] @72ms
+2026-12-02T21:35:39.905Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@613e8e93{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:39.931Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@764c5b96{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:41.169Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:41.271Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@5da19ef7{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@5281dd3b{STARTED}}
+2026-12-02T21:35:41.273Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@5b3b1d6e{HTTP/1.1, (http/1.1)}{127.0.0.1:35893}
+2026-12-02T21:35:41.276Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@32952dad{STARTING}[12.1.14,sto=0] @111ms
+2026-12-02T21:35:41.638Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@32952dad{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:41.646Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@5b3b1d6e{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:41.673Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:41.732Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@38690895{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@1aed5f9a{STARTED}}
+2026-12-02T21:35:41.740Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@476374d0{HTTP/1.1, (http/1.1)}{127.0.0.1:35379}
+2026-12-02T21:35:41.741Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@5046e85c{STARTING}[12.1.14,sto=0] @67ms
+Dec 02, 2026 9:35:42 PM tolglow.studio.state_stream$query_cleanups$iter__73886__73890$fn__73891$fn__73903 invoke
+WARNING: Could not release scoped Studio query :tolglow.studio.state-stream-test/scoped
+clojure.lang.ExceptionInfo: Scoped release failed {}
+	at tolglow.studio.state_stream_test$fn__79018$fn__79019.invoke(state_stream_test.clj:1072)
+	at tolglow.studio.state_stream$query_cleanups$iter__73886__73890$fn__73891$fn__73903.invoke(state_stream.clj:76)
+	at tolglow.studio.query_stream$submit_cleanups_BANG_$fn__73677$fn__73678.invoke(query_stream.clj:449)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
+
+2026-12-02T21:35:42.146Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@5046e85c{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:42.176Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@476374d0{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:42.290Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:42.469Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@27c93c32{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@38a52ff1{STARTED}}
+2026-12-02T21:35:42.480Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@607de294{HTTP/1.1, (http/1.1)}{127.0.0.1:33091}
+2026-12-02T21:35:42.481Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@667599d3{STARTING}[12.1.14,sto=0] @190ms
+2026-12-02T21:35:43.305Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@667599d3{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:43.334Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@607de294{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:44.203Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:44.270Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@65bc57e7{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@35f22315{STARTED}}
+2026-12-02T21:35:44.460Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@1bc4d385{HTTP/1.1, (http/1.1)}{127.0.0.1:41861}
+2026-12-02T21:35:44.461Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@796acffd{STARTING}[12.1.14,sto=0] @257ms
+2026-12-02T21:35:46.156Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@796acffd{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:46.168Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@1bc4d385{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:48.187Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:48.271Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@332748b3{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@31f75986{STARTED}}
+2026-12-02T21:35:48.281Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@3146b76e{HTTP/1.1, (http/1.1)}{127.0.0.1:46405}
+2026-12-02T21:35:48.282Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@1edf7c4{STARTING}[12.1.14,sto=0] @115ms
+2026-12-02T21:35:48.804Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@1edf7c4{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:48.835Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@3146b76e{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:48.905Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:48.992Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@77e95114{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@49f55829{STARTED}}
+2026-12-02T21:35:49.140Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@559b8c9e{HTTP/1.1, (http/1.1)}{127.0.0.1:40153}
+2026-12-02T21:35:49.140Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@46244d1b{STARTING}[12.1.14,sto=0] @235ms
+Dec 02, 2026 9:35:50 PM tolglow.studio.query_stream$await_retirements_BANG_ invokeStatic
+WARNING: Studio query cleanup is still running after shutdown
+2026-12-02T21:35:50.631Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@46244d1b{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:50.656Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@559b8c9e{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:50.742Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:50.856Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@230167a5{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@300216aa{STARTED}}
+2026-12-02T21:35:50.871Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@207e018c{HTTP/1.1, (http/1.1)}{127.0.0.1:33713}
+2026-12-02T21:35:50.876Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@4792af4f{STARTING}[12.1.14,sto=0] @134ms
+2026-12-02T21:35:52.084Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@4792af4f{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:52.095Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@207e018c{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:52.153Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:52.209Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@5a1b73b4{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@36ad677e{STARTED}}
+2026-12-02T21:35:52.248Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@3c25ae6e{HTTP/1.1, (http/1.1)}{127.0.0.1:46653}
+2026-12-02T21:35:52.249Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@6ad2513a{STARTING}[12.1.14,sto=0] @98ms
+Dec 02, 2026 9:35:53 PM tolglow.studio.query_stream$await_retirements_BANG_ invokeStatic
+WARNING: Studio query cleanup is still running after shutdown
+2026-12-02T21:35:53.597Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@6ad2513a{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:53.634Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@3c25ae6e{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:53.766Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:54.040Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@493d4616{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@1494df5f{STARTED}}
+2026-12-02T21:35:54.047Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@767bf891{HTTP/1.1, (http/1.1)}{127.0.0.1:46881}
+2026-12-02T21:35:54.048Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@3bbbfa9d{STARTING}[12.1.14,sto=0] @281ms
+Dec 02, 2026 9:35:55 PM tolglow.studio.query_stream$await_retirements_BANG_ invokeStatic
+WARNING: Studio query cleanup is still running after shutdown
+2026-12-02T21:35:55.199Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@3bbbfa9d{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:55.230Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@767bf891{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:55.262Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:55.339Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@354e08e0{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@74391f6e{STARTED}}
+2026-12-02T21:35:55.346Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@2d837ec8{HTTP/1.1, (http/1.1)}{127.0.0.1:35241}
+2026-12-02T21:35:55.346Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@2a1475fe{STARTING}[12.1.14,sto=0] @84ms
+Dec 02, 2026 9:35:56 PM tolglow.studio.query_stream$await_retirements_BANG_ invokeStatic
+WARNING: Studio query cleanup is still running after shutdown
+2026-12-02T21:35:56.509Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@2a1475fe{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:56.532Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@2d837ec8{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:56.702Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:56.778Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@1ca6d05c{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@5beff73e{STARTED}}
+2026-12-02T21:35:56.793Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@25348f4c{HTTP/1.1, (http/1.1)}{127.0.0.1:35251}
+2026-12-02T21:35:56.793Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@1ad663b6{STARTING}[12.1.14,sto=0] @91ms
+Dec 02, 2026 9:35:56 PM tolglow.studio.query_stream$cleanup_safely_BANG_ invokeStatic
+WARNING: Could not detach Studio query :tolglow.studio.state-stream-test/faulty-surface
+clojure.lang.ExceptionInfo: Surface detach failed {}
+	at tolglow.studio.state_stream_test$fn__78690$fn__78691$fn__78692$fn__78693.invoke(state_stream_test.clj:843)
+	at tolglow.studio.query_stream$cleanup_safely_BANG_.invokeStatic(query_stream.clj:350)
+	at tolglow.studio.query_stream$cleanup_safely_BANG_.invoke(query_stream.clj:348)
+	at tolglow.studio.query_stream$detach_lease_BANG_.invokeStatic(query_stream.clj:361)
+	at tolglow.studio.query_stream$detach_lease_BANG_.invoke(query_stream.clj:356)
+	at tolglow.studio.query_stream$finish_retirement_BANG_.invokeStatic(query_stream.clj:436)
+	at tolglow.studio.query_stream$finish_retirement_BANG_.invoke(query_stream.clj:422)
+	at tolglow.studio.query_stream$release_unused_leases_BANG_.invokeStatic(query_stream.clj:532)
+	at tolglow.studio.query_stream$release_unused_leases_BANG_.invoke(query_stream.clj:513)
+	at tolglow.studio.state_stream$query_demand_changed_BANG_.invokeStatic(state_stream.clj:89)
+	at tolglow.studio.state_stream$query_demand_changed_BANG_.invoke(state_stream.clj:87)
+	at tolglow.studio.state_stream$set_queries_BANG_.invokeStatic(state_stream.clj:109)
+	at tolglow.studio.state_stream$set_queries_BANG_.invoke(state_stream.clj:94)
+	at tolglow.studio.state_stream$receive_BANG_.invokeStatic(state_stream.clj:338)
+	at tolglow.studio.state_stream$receive_BANG_.invoke(state_stream.clj:321)
+	at tolglow.studio.state_stream$response$fn__74150.invoke(state_stream.clj:361)
+	at ring.websocket$eval70439$fn__70443.invoke(websocket.clj:13)
+	at ring.websocket.protocols$eval70204$fn__70205$G__70189__70214.invoke(protocols.clj:3)
+	at ring.adapter.jetty$websocket_listener$reify__70482.onWebSocketText(jetty.clj:79)
+	at org.eclipse.jetty.websocket.core.util.MethodHolder.doInvoke(MethodHolder.java:85)
+	at org.eclipse.jetty.websocket.core.util.MethodHolder$Binding.invoke(MethodHolder.java:119)
+	at org.eclipse.jetty.websocket.core.messages.StringMessageSink.accept(StringMessageSink.java:66)
+	at org.eclipse.jetty.ee9.websocket.common.JettyWebSocketFrameHandler.acceptMessage(JettyWebSocketFrameHandler.java:335)
+	at org.eclipse.jetty.ee9.websocket.common.JettyWebSocketFrameHandler.onTextFrame(JettyWebSocketFrameHandler.java:421)
+	at org.eclipse.jetty.ee9.websocket.common.JettyWebSocketFrameHandler.onFrame(JettyWebSocketFrameHandler.java:231)
+	at org.eclipse.jetty.websocket.core.WebSocketCoreSession$IncomingAdaptor.lambda$onFrame$0(WebSocketCoreSession.java:666)
+	at org.eclipse.jetty.server.handler.ContextHandler$ScopedContext.run(ContextHandler.java:1726)
+	at org.eclipse.jetty.server.handler.ContextHandler$ScopedContext.run(ContextHandler.java:1713)
+	at org.eclipse.jetty.websocket.core.server.internal.AbstractHandshaker$1.handle(AbstractHandshaker.java:178)
+	at org.eclipse.jetty.websocket.core.WebSocketCoreSession$IncomingAdaptor.onFrame(WebSocketCoreSession.java:666)
+	at org.eclipse.jetty.websocket.core.ExtensionStack.onFrame(ExtensionStack.java:115)
+	at org.eclipse.jetty.websocket.core.WebSocketCoreSession.onFrame(WebSocketCoreSession.java:475)
+	at org.eclipse.jetty.websocket.core.WebSocketConnection.onFrame(WebSocketConnection.java:296)
+	at org.eclipse.jetty.websocket.core.WebSocketConnection.fillAndParse(WebSocketConnection.java:506)
+	at org.eclipse.jetty.websocket.core.WebSocketConnection.onFillable(WebSocketConnection.java:367)
+	at org.eclipse.jetty.io.AbstractConnection$FillableCallback.succeeded(AbstractConnection.java:319)
+	at org.eclipse.jetty.io.FillInterest.fillable(FillInterest.java:105)
+	at org.eclipse.jetty.io.SelectableChannelEndPoint$1.run(SelectableChannelEndPoint.java:54)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool.runJob(QueuedThreadPool.java:1009)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool$Runner.doRunJob(QueuedThreadPool.java:1240)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool$Runner.run(QueuedThreadPool.java:1194)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
+
+2026-12-02T21:35:57.105Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@1ad663b6{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:57.134Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@25348f4c{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:57.764Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:57.835Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@14598181{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@156ef106{STARTED}}
+2026-12-02T21:35:57.845Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@7826f53e{HTTP/1.1, (http/1.1)}{127.0.0.1:38607}
+2026-12-02T21:35:57.851Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@34a6a552{STARTING}[12.1.14,sto=0] @86ms
+2026-12-02T21:35:59.031Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@34a6a552{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:35:59.049Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@7826f53e{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:35:59.140Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:35:59.192Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@17d15b23{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@584af469{STARTED}}
+2026-12-02T21:35:59.200Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@39c2e158{HTTP/1.1, (http/1.1)}{127.0.0.1:42013}
+2026-12-02T21:35:59.201Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@1d913448{STARTING}[12.1.14,sto=0] @60ms
+2026-12-02T21:35:59.997Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@1d913448{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:36:00.000Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@39c2e158{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+
+Testing tolglow.studio.web-test
+2026-12-02T21:36:02.960Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:36:02.993Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@21978410{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@47c213c0{STARTED}}
+2026-12-02T21:36:03.001Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@292c8cfe{HTTP/1.1, (http/1.1)}{127.0.0.1:35547}
+2026-12-02T21:36:03.004Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@39053edb{STARTING}[12.1.14,sto=0] @42ms
+2026-12-02T21:36:03.199Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@39053edb{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:36:03.205Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@292c8cfe{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+
+Testing tolglow.studio.http-transit-test
+
+Testing tolglow.studio.access-test
+2026-12-02T21:36:05.576Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:36:05.659Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@2864b514{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@2a6d872d{STARTED}}
+2026-12-02T21:36:05.699Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@eef3d90{HTTP/1.1, (http/1.1)}{127.0.0.1:38353}
+2026-12-02T21:36:05.700Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@25f317a4{STARTING}[12.1.14,sto=0] @124ms
+2026-12-02T21:36:06.500Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@25f317a4{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:36:06.537Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@eef3d90{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+
+Testing tolglow.studio-test
+2026-12-02T21:36:09.699Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:36:09.773Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@396267f5{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@5c58d684{STARTED}}
+2026-12-02T21:36:09.792Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@204a6db4{HTTP/1.1, (http/1.1)}{127.0.0.1:42519}
+2026-12-02T21:36:09.793Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@73c21dcc{STARTING}[12.1.14,sto=0] @94ms
+2026-12-02T21:36:10.668Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@73c21dcc{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:36:10.678Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@204a6db4{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+Dec 02, 2026 9:36:11 PM tolglow.effects.faults$create$fn__52707 invoke
+WARNING: {:epoch 0, :stage :evaluate, :number 3, :type :effect/failed, :cue-id :ember, :instance-id "0:1", :effect-version 1, :show-id :main, :effect-id :ember, :time-ms 200, :message "bad effect", :causes [{:class "clojure.lang.ExceptionInfo", :message "Effect step failed", :location {:type :afterglow.runtime/step-failed}, :trace []} {:class "clojure.lang.ExceptionInfo", :message "bad effect", :location {}, :trace [{:class "tolglow.studio_test$fn__80916$fn__80917$fn__80918", :method "invoke", :file "studio_test.clj", :line 45} {:class "clojure.core$comp$fn__5895", :method "invoke", :file "core.clj", :line 2590}]}]}
+2026-12-02T21:36:19.374Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:36:19.451Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@5c688652{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@2e8f83e4{STARTED}}
+2026-12-02T21:36:19.459Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@2af963a6{HTTP/1.1, (http/1.1)}{127.0.0.1:33105}
+2026-12-02T21:36:19.460Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@207f7a2d{STARTING}[12.1.14,sto=0] @87ms
+2026-12-02T21:36:20.780Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@207f7a2d{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:36:20.843Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@2af963a6{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+
+Ran 97 tests containing 1123 assertions.
+0 failures, 0 errors.

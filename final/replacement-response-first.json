@@ -1,0 +1,112 @@
+{
+  "phase": "replacement-response-first",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "88da6469-d522-4b35-9a4c-e6fdd1574977",
+        "stage": "88da6469-d522-4b35-9a4c-e6fdd1574977",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "88da6469-d522-4b35-9a4c-e6fdd1574977",
+        "stage": "88da6469-d522-4b35-9a4c-e6fdd1574977",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "332df5db-4a9b-49bf-9b26-20881d2578ca",
+        "stage": "88da6469-d522-4b35-9a4c-e6fdd1574977",
+        "sequence": 4,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "332df5db-4a9b-49bf-9b26-20881d2578ca",
+        "stage": "88da6469-d522-4b35-9a4c-e6fdd1574977",
+        "sequence": 4,
+        "event": "response",
+        "http": 422,
+        "status": "rejected",
+        "code": "stage-replaced",
+        "message": "That opening of the staged cue has ended"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "88da6469-d522-4b35-9a4c-e6fdd1574977"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "88da6469-d522-4b35-9a4c-e6fdd1574977",
+          "332df5db-4a9b-49bf-9b26-20881d2578ca"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "88da6469-d522-4b35-9a4c-e6fdd1574977",
+          "332df5db-4a9b-49bf-9b26-20881d2578ca"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": []
+  },
+  "request": {
+    "op": "cue-stage/launch",
+    "command-id": "332df5db-4a9b-49bf-9b26-20881d2578ca",
+    "stage-id": "88da6469-d522-4b35-9a4c-e6fdd1574977",
+    "stage-sequence": 4,
+    "expected-cue-version": 1,
+    "expected-effect-version": 1
+  },
+  "owner": {
+    "status": "rejected",
+    "revision": 22,
+    "code": "stage-replaced",
+    "message": "That opening of the staged cue has ended"
+  },
+  "http": {
+    "op": "cue-stage/launch",
+    "id": "332df5db-4a9b-49bf-9b26-20881d2578ca",
+    "stage": "88da6469-d522-4b35-9a4c-e6fdd1574977",
+    "sequence": 4,
+    "event": "response",
+    "http": 422,
+    "status": "rejected",
+    "code": "stage-replaced",
+    "message": "That opening of the staged cue has ended"
+  },
+  "errorBeforeProjection": "That opening of the staged cue has ended",
+  "withheldFrames": 1,
+  "errorAfterProjection": "",
+  "current": {
+    "stage-id": "88da6469-d522-4b35-9a4c-e6fdd1574977",
+    "cue-id": "amber",
+    "sequence": 5,
+    "status": "staged",
+    "params": {
+      "level": 0.3
+    },
+    "effect-version": 1,
+    "cue-version": 1
+  }
+}

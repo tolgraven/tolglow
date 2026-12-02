@@ -1,0 +1,146 @@
+{
+  "phase": "lost-cancellation",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+        "stage": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+        "stage": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "184fcec1-ee59-438c-87f0-51cb38167592",
+        "stage": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+        "sequence": 7,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "184fcec1-ee59-438c-87f0-51cb38167592",
+        "stage": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+        "sequence": 7,
+        "event": "lost",
+        "error": "net::ERR_FAILED"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "184fcec1-ee59-438c-87f0-51cb38167592",
+        "stage": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+        "sequence": 7,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "184fcec1-ee59-438c-87f0-51cb38167592",
+        "stage": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+        "sequence": 7,
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "aaa99326-7f30-49a7-b704-5c133e7b6ea4"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "aaa99326-7f30-49a7-b704-5c133e7b6ea4"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "resync"
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "aaa99326-7f30-49a7-b704-5c133e7b6ea4"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "aaa99326-7f30-49a7-b704-5c133e7b6ea4"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "aaa99326-7f30-49a7-b704-5c133e7b6ea4"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+          "184fcec1-ee59-438c-87f0-51cb38167592",
+          "184fcec1-ee59-438c-87f0-51cb38167592"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": [],
+    "neverForwarded": {
+      "op": "cue-stage/cancel",
+      "id": "184fcec1-ee59-438c-87f0-51cb38167592",
+      "stage": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+      "sequence": 7
+    }
+  },
+  "first": {
+    "op": "cue-stage/cancel",
+    "id": "184fcec1-ee59-438c-87f0-51cb38167592",
+    "stage": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+    "sequence": 7
+  },
+  "checkOnly": {
+    "mutations": 0,
+    "resyncs": 1
+  },
+  "second": {
+    "op": "cue-stage/cancel",
+    "command-id": "184fcec1-ee59-438c-87f0-51cb38167592",
+    "stage-id": "aaa99326-7f30-49a7-b704-5c133e7b6ea4",
+    "stage-sequence": 7
+  },
+  "owner": {
+    "status": "accepted",
+    "revision": 25,
+    "stage-id": "aaa99326-7f30-49a7-b704-5c133e7b6ea4"
+  }
+}

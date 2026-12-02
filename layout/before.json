@@ -1,0 +1,99 @@
+{
+  "phase": "replacement",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "f0c1021c-7827-4f0d-8b50-c836ba934a87",
+        "stage": "f0c1021c-7827-4f0d-8b50-c836ba934a87",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "f0c1021c-7827-4f0d-8b50-c836ba934a87",
+        "stage": "f0c1021c-7827-4f0d-8b50-c836ba934a87",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "4ec3bd88-7634-494b-a3b6-1d2546d80f80",
+        "stage": "f0c1021c-7827-4f0d-8b50-c836ba934a87",
+        "sequence": 0,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "4ec3bd88-7634-494b-a3b6-1d2546d80f80",
+        "stage": "f0c1021c-7827-4f0d-8b50-c836ba934a87",
+        "sequence": 0,
+        "event": "lost",
+        "error": "net::ERR_ABORTED"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "f0c1021c-7827-4f0d-8b50-c836ba934a87"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "f0c1021c-7827-4f0d-8b50-c836ba934a87"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "f0c1021c-7827-4f0d-8b50-c836ba934a87"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": [],
+    "dropped": {
+      "id": "4ec3bd88-7634-494b-a3b6-1d2546d80f80",
+      "http": 200,
+      "body": {
+        "status": "pending",
+        "message": "Command remains queued"
+      }
+    }
+  },
+  "replacement": {
+    "stage-id": "f0c1021c-7827-4f0d-8b50-c836ba934a87",
+    "previous-sequence": 0
+  },
+  "request": {
+    "op": "cue-stage/launch",
+    "command-id": "4ec3bd88-7634-494b-a3b6-1d2546d80f80",
+    "stage-id": "f0c1021c-7827-4f0d-8b50-c836ba934a87",
+    "stage-sequence": 0,
+    "expected-cue-version": 1,
+    "expected-effect-version": 1
+  },
+  "waitStatus": "Waiting for the show to confirm the launch…",
+  "launchEnabledWhileWaiting": false,
+  "expiredStatus": "Studio could not confirm the launch. Check the show before trying again.",
+  "confirmationLayout": {
+    "lines": 1,
+    "width": 353.4375,
+    "whiteSpace": "nowrap",
+    "overflow": 34.0625
+  },
+  "failure": "AssertionError [ERR_ASSERTION]: confirmation text is visible within its card: {\"lines\":1,\"width\":353.4375,\"whiteSpace\":\"nowrap\",\"overflow\":34.0625}"
+}

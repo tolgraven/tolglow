@@ -1,0 +1,123 @@
+{
+  "phase": "replacement-response-first",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+        "stage": "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+        "stage": "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "0b2cfd47-524f-4715-99e9-a6d2bae50e7a",
+        "stage": "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+        "sequence": 0,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/launch",
+        "id": "0b2cfd47-524f-4715-99e9-a6d2bae50e7a",
+        "stage": "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+        "sequence": 0,
+        "event": "response",
+        "http": 422,
+        "status": "rejected",
+        "code": "stage-replaced",
+        "message": "That opening of the staged cue has ended"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "03b86ce3-e3ae-4768-8e78-6acaa7aee77d"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "03b86ce3-e3ae-4768-8e78-6acaa7aee77d"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+          "0b2cfd47-524f-4715-99e9-a6d2bae50e7a"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+          "0b2cfd47-524f-4715-99e9-a6d2bae50e7a"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": []
+  },
+  "request": {
+    "op": "cue-stage/launch",
+    "command-id": "0b2cfd47-524f-4715-99e9-a6d2bae50e7a",
+    "stage-id": "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+    "stage-sequence": 0,
+    "expected-cue-version": 1,
+    "expected-effect-version": 1
+  },
+  "owner": {
+    "status": "rejected",
+    "revision": 3,
+    "code": "stage-replaced",
+    "message": "That opening of the staged cue has ended"
+  },
+  "http": {
+    "op": "cue-stage/launch",
+    "id": "0b2cfd47-524f-4715-99e9-a6d2bae50e7a",
+    "stage": "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+    "sequence": 0,
+    "event": "response",
+    "http": 422,
+    "status": "rejected",
+    "code": "stage-replaced",
+    "message": "That opening of the staged cue has ended"
+  },
+  "errorBeforeProjection": "That opening of the staged cue has ended",
+  "withheldFrames": 2,
+  "errorAfterProjection": "That opening of the staged cue has ended",
+  "current": {
+    "stage-id": "03b86ce3-e3ae-4768-8e78-6acaa7aee77d",
+    "cue-id": "amber",
+    "sequence": 1,
+    "status": "staged",
+    "params": {
+      "level": 0.3
+    },
+    "effect-version": 1,
+    "cue-version": 1
+  },
+  "failure": "AssertionError [ERR_ASSERTION]: old-stage HTTP refusal stays scoped after replacement\n+ actual - expected\n\n+ 'That opening of the staged cue has ended'\n- ''\n"
+}

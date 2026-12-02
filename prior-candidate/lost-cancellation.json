@@ -1,0 +1,82 @@
+{
+  "phase": "lost-cancellation",
+  "chromium": "156.0.8078.79",
+  "trace": {
+    "http": [
+      {
+        "op": "cue-stage/open",
+        "id": "012b6a05-76eb-42e0-91f1-d4baf5a247eb",
+        "stage": "012b6a05-76eb-42e0-91f1-d4baf5a247eb",
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/open",
+        "id": "012b6a05-76eb-42e0-91f1-d4baf5a247eb",
+        "stage": "012b6a05-76eb-42e0-91f1-d4baf5a247eb",
+        "event": "response",
+        "http": 200,
+        "status": "accepted"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "42659fa6-9482-496e-8a36-4399657a8cdd",
+        "stage": "012b6a05-76eb-42e0-91f1-d4baf5a247eb",
+        "sequence": 0,
+        "event": "request"
+      },
+      {
+        "op": "cue-stage/cancel",
+        "id": "42659fa6-9482-496e-8a36-4399657a8cdd",
+        "stage": "012b6a05-76eb-42e0-91f1-d4baf5a247eb",
+        "sequence": 0,
+        "event": "lost",
+        "error": "net::ERR_FAILED"
+      }
+    ],
+    "sockets": [
+      {
+        "event": "pushed",
+        "ids": [
+          "012b6a05-76eb-42e0-91f1-d4baf5a247eb"
+        ],
+        "outcomes": [
+          "staged-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "012b6a05-76eb-42e0-91f1-d4baf5a247eb"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      },
+      {
+        "event": "pushed",
+        "ids": [
+          "012b6a05-76eb-42e0-91f1-d4baf5a247eb"
+        ],
+        "outcomes": [
+          "staged-command-outcomes",
+          "history-command-outcomes"
+        ]
+      }
+    ],
+    "pageErrors": [],
+    "neverForwarded": {
+      "op": "cue-stage/cancel",
+      "id": "42659fa6-9482-496e-8a36-4399657a8cdd",
+      "stage": "012b6a05-76eb-42e0-91f1-d4baf5a247eb",
+      "sequence": 0
+    }
+  },
+  "first": {
+    "op": "cue-stage/cancel",
+    "id": "42659fa6-9482-496e-8a36-4399657a8cdd",
+    "stage": "012b6a05-76eb-42e0-91f1-d4baf5a247eb",
+    "sequence": 0
+  },
+  "failure": "TimeoutError: locator.waitFor: Timeout 38000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('listitem', { name: 'Staged Ice', exact: true }).getByRole('button', { name: 'Retry cancellation', exact: true }) to be visible\u001b[22m\n"
+}
