@@ -1,0 +1,2 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1
+{:attempts [250.0 375.0], :status {:error {:message "Injected stage failure", :details {:origin :rehearsal-probe}}, :error-count 2, :first-error-ms 250.0, :last-error-ms 375.0}, :frames [{:t 125.0, :beat 0.25, :dmx-hash -311820354} {:t 250.0, :beat 0.5, :dmx-hash -311820354} {:t 375.0, :beat 0.75, :dmx-hash -311820354} {:t 500.0, :beat 1.0, :dmx-hash 689356682} {:t 625.0, :beat 1.25, :dmx-hash 689356682}]}
