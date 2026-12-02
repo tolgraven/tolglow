@@ -1,0 +1,3 @@
+:original-save-bytes 15744893
+:put-receipt {:status :accepted, :id "size-review", :tracks 1}
+:updated-save-refused {:persistence/error :invalid-show, :errors [{:path [], :message "Show document exceeds the 16 MiB UTF-8 limit"}]}

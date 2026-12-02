@@ -41,3 +41,14 @@ AFTERGLOW_ROOT="$AFTERGLOW_ROOT" lein trampoline run -m clojure.main \
 ```
 
 Run `python "$CAPTURE_DIR/render.py"` with Pillow and DejaVu Sans installed. A scheduler run may produce different frame IDs and counts. The script waits for at least three committed owner frames and three sink publications during the hold.
+
+## Complete backup limit
+
+In a separate synthetic replay on `93f9c6e49c42d0cd2edf404a43196defe04346ae`, the show starts with 15 MiB of text in a portable extension. Its first full export is 15,744,893 bytes. The owner then accepts one recorded track with one row and 2 MiB of attachment metadata. The signal store fits its 8 MiB budget, but the next full export is refused at the 16 MiB file limit. The replay uses manual ticks and opens no output device. [Probe source](whole-file-limit.clj) · [Observed output](whole-file-limit.txt)
+
+From that Tolglow checkout with Java 21 and the same paired Afterglow revision, run
+
+```sh
+AFTERGLOW_ROOT="$AFTERGLOW_ROOT" lein trampoline run -m clojure.main \
+  "$CAPTURE_DIR/whole-file-limit.clj" > "$CAPTURE_DIR/whole-file-limit.txt"
+```
