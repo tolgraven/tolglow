@@ -1,0 +1,162 @@
+{
+  "origin": "http://127.0.0.1:42037",
+  "startedAt": "2026-12-02T22:05:53.259Z",
+  "checks": {
+    "desktop diagnostics verified owner alignment and bounded interpolation": {
+      "geometry": [
+        {
+          "status": "aligned-with-owner-on-phrase",
+          "ownerTokens": [
+            "c15d5d3d-055a-44cd-88e5-aa3df5a0bebb",
+            "56a6c9d3-351a-426f-b851-59406877c796"
+          ],
+          "visible": [
+            {
+              "x": 510.83685302734375,
+              "beat": 16,
+              "phraseErrorPx": 0
+            }
+          ]
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "aligned-with-owner-on-phrase",
+          "ownerTokens": [
+            "def63a01-427c-4ed5-a77c-7b14d6589d89",
+            "72c500b1-9ef0-496b-a0dd-afc327cf5052",
+            "8b5b92aa-a56b-4d9c-be3c-5aa8fba6c22a"
+          ],
+          "visible": [
+            {
+              "x": 468.0768737792969,
+              "beat": 16,
+              "phraseErrorPx": 0
+            }
+          ]
+        }
+      ],
+      "movement": {
+        "intervals": 49,
+        "moved": 46,
+        "movedFraction": 0.9387755102040817,
+        "heldAtCommit": 2,
+        "intermediate": 19,
+        "beyondCommit": 0,
+        "backwards": 0,
+        "unpaired": 0,
+        "acceptedSamples": 27,
+        "staleSamples": 0,
+        "freshSamples": 27,
+        "maxFreshGapMs": 190.3399999961257,
+        "firstFreshMs": 22.859999999403954,
+        "lastFreshAgoMs": 70.64999999850988
+      },
+      "faults": [],
+      "originalPhraseGate": "passed",
+      "originalMovedFractionGate": "passed"
+    }
+  },
+  "measurements": {
+    "desktopDiagnostics": {
+      "geometry": [
+        {
+          "status": "aligned-with-owner-on-phrase",
+          "ownerTokens": [
+            "c15d5d3d-055a-44cd-88e5-aa3df5a0bebb",
+            "56a6c9d3-351a-426f-b851-59406877c796"
+          ],
+          "visible": [
+            {
+              "x": 510.83685302734375,
+              "beat": 16,
+              "phraseErrorPx": 0
+            }
+          ]
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "unqualified",
+          "reason": "No stable acknowledged geometry across the DOM read"
+        },
+        {
+          "status": "aligned-with-owner-on-phrase",
+          "ownerTokens": [
+            "def63a01-427c-4ed5-a77c-7b14d6589d89",
+            "72c500b1-9ef0-496b-a0dd-afc327cf5052",
+            "8b5b92aa-a56b-4d9c-be3c-5aa8fba6c22a"
+          ],
+          "visible": [
+            {
+              "x": 468.0768737792969,
+              "beat": 16,
+              "phraseErrorPx": 0
+            }
+          ]
+        }
+      ],
+      "movement": {
+        "intervals": 49,
+        "moved": 46,
+        "movedFraction": 0.9387755102040817,
+        "heldAtCommit": 2,
+        "intermediate": 19,
+        "beyondCommit": 0,
+        "backwards": 0,
+        "unpaired": 0,
+        "acceptedSamples": 27,
+        "staleSamples": 0,
+        "freshSamples": 27,
+        "maxFreshGapMs": 190.3399999961257,
+        "firstFreshMs": 22.859999999403954,
+        "lastFreshAgoMs": 70.64999999850988
+      },
+      "faults": [],
+      "originalPhraseGate": "passed",
+      "originalMovedFractionGate": "passed"
+    }
+  },
+  "result": "passed",
+  "finishedAt": "2026-12-02T22:06:08.236Z"
+}

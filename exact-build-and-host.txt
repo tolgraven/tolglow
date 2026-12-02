@@ -1,0 +1,10 @@
+Combined server source d7e38a797dd16bce3c00e7599dd9ab3594f194e6
+Afterglow b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+Optimized JS source 8a743d3236f3cdb2ccd4ed7a75331f925b8190a1
+Timeline CSS source e6a8390be38571fa6dca8df76cea5748f8e3fa3b
+Diagnostic overlay f495ac1fe5208384066f482950a5592e08eed2c8
+The server worktree is a git archive of the combined source. Git diff confirmed the optimized build inputs match it.
+4c0447d6daf9b0dfbe6caae2170874eedb181706 src/tolglow/show.clj
+1ce3aa26a4b6ceab4ae5a423becca5fdf005590b src/tolglow/integrations/phrase_clip.clj
+ffecb971208c5d710ed3e00645fe30f5e71ebd2b src/studio/tolglow/studio/timeline.cljs
+683b74c3481c73293e89d1bdbdd2cd729c93a324 resources/studio/timeline.css
