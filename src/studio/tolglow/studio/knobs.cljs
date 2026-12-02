@@ -502,7 +502,7 @@
 
 (defn- knob-card [db knob connected?]
   (let [key (events/wire-id (:id knob))
-        value (or (draft-value db knob) (:value knob))]
+        value (or (draft-value db knob) (projection/presentation (:value knob)))]
     [:article.knob-card {:data-knob-id key}
      [:div.knob-head
       [:strong (:name knob)]

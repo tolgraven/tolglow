@@ -110,6 +110,12 @@
   (reset! rf-db/app-db db)
   (:effects (interceptor/execute event (remove #(= :do-fx (:id %)) (registrar/get-handler :event (first event))))))
 
+(deftest a-kept-knob-renders-a-repl-fraction-as-a-slider-number
+  (let [knob {:id :look :name "Look" :value (transit/->BeatFraction "1" "3")}
+        card (@#'knobs/knob-card {} knob true)]
+    (is (= "0.333" (get-in card [2 2 2])))
+    (is (= (/ 1 3) (get-in card [3 1 :value])))))
+
 (deftest editing-a-saved-row-sends-the-typed-link-with-one-field-changed
   (let [fraction (transit/->BeatFraction "1" "3")
         envelope {:attack {:beats 1} :release {:beats 2} :accelerate {:beats fraction}}
