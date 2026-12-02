@@ -5421,16 +5421,29 @@
       result)
     (catch Exception error {:ack (merge {:status :rejected} (error-data error))})))
 
-(defn- commit-signal-write! [runtime message {:keys [model ack]}]
-  (when model (swap! (:state runtime) assoc :model model))
-  (finish-signal-write! runtime message ack))
+(defn- commit-signal-write! [runtime message {:keys [model ack]} basis]
+  (let [state (:state runtime)
+        before (:model @state)
+        committed? (volatile! false)]
+    (try
+      (when model (swap! state assoc :model model))
+      ;; Save inputs such as REPL scratch can change under their own locks.
+      ;; Fence the model update on both sides. Saves and signal readers take
+      ;; the host lock, so an invalidated proposal is never visible to them.
+      (when (or (nil? model) (nil? basis) (current-signal-save-basis? runtime (assoc basis :model model)))
+        (vreset! committed? true)
+        (finish-signal-write! runtime message ack))
+      @committed?
+      (finally
+        (when (and model (not @committed?))
+          (swap! state assoc :model before))))))
 
 (defn- run-signal-write! [runtime {:keys [payload expected-epoch] :as message}]
   (try
     (if (= :remove (:op payload))
       (locking (:lock runtime)
         (require-signal-session! runtime expected-epoch)
-        (commit-signal-write! runtime message (signal-write-result (:model @(:state runtime)) payload)))
+        (commit-signal-write! runtime message (signal-write-result (:model @(:state runtime)) payload) nil))
       (let [cache (volatile! {})]
         (loop [remaining 8]
           (let [basis (locking (:lock runtime)
@@ -5440,8 +5453,7 @@
                 committed? (locking (:lock runtime)
                              (require-signal-session! runtime expected-epoch)
                              (when (current-signal-save-basis? runtime basis)
-                               (commit-signal-write! runtime message result)
-                               true))]
+                               (commit-signal-write! runtime message result basis)))]
             (when-not committed?
               (if (> remaining 1)
                 (recur (dec remaining))

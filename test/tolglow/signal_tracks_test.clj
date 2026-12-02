@@ -11,6 +11,7 @@
             [tolglow.persistence :as persistence]
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
+            [tolglow.repl.sessions :as repl-sessions]
             [tolglow.show :as show]
             [tolglow.show.recovery :as recovery]
             [tolglow.signal-tracks :as signal-tracks]
@@ -500,6 +501,43 @@
           (is (nil? (recorder/bundle rt "concurrent-edit")))
           (is (< (backup-bytes (show/export-show-source rt)) (* 16 mib)))))
       (finally (deliver release true) (show/stop! rt)))))
+
+(deftest an-independent-repl-edit-at-commit-invalidates-the-size-proof
+  (let [rt (show/create-runtime {:workspace-options nil})
+        bundle (padded-bundle "scratch-race" (.repeat "y" 8192))
+        sized (promise)
+        verified (promise)
+        resume (promise)
+        check-size persistence/check-prepared-signal-save!
+        basis-var (ns-resolve 'tolglow.show 'current-signal-save-basis?)
+        verify @basis-var]
+    (try
+      (show/tick! rt 0.0)
+      (let [limit (+ (backup-bytes (show/export-show-source rt)) 10240)]
+        (with-redefs-fn {#'persistence/max-document-characters limit
+                         #'persistence/check-prepared-signal-save! (fn [model output cache]
+                                                                     (check-size model output cache)
+                                                                     (deliver sized true))
+                         basis-var (fn [runtime basis]
+                                     (let [matches? (verify runtime basis)]
+                                       (when (and matches? (deliver verified true))
+                                         (deref resume 10000 nil))
+                                       matches?))}
+          (fn []
+            (let [receipt (recorder/store! rt bundle)]
+              (show/tick! rt 25.0)
+              (is (true? (deref verified 10000 false)))
+              (is (true? (deref sized 10000 false)) "The proposed save fit before the edit")
+              (let [text (.repeat "x" 4096)]
+                (is (= {:name "scratch" :source text}
+                       (repl-sessions/set-scratch! (show/repls rt) "main" "scratch" text))))
+              (deliver resume true)
+              (let [ack (deref receipt 10000 nil)]
+                (is (= :rejected (:status ack)))
+                (is (re-find #"16 MiB UTF-8" (:message ack ""))))
+              (is (nil? (recorder/bundle rt "scratch-race")))
+              (is (<= (backup-bytes (show/export-show-source rt)) limit))))))
+      (finally (deliver resume true) (show/stop! rt)))))
 
 (deftest deferred-signal-writes-keep-put-and-remove-order
   (let [rt (harness)
