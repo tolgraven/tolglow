@@ -7,6 +7,8 @@
 // asserts the layout and behaviour, writes stills, a recording (timeline.mp4,
 // through the system ffmpeg; FFMPEG_PATH overrides it) and report.json.
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
+// TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
+// section geometry and raw display-frame motion without changing stock gates.
 // For TIMELINE_QA_ONLY=waveform,recording, create the waveform-study file in
 // the control directory before starting the fixture host.
 // Headless desktop Chrome is not evidence for a foreground display or iPad Safari.
@@ -776,11 +778,65 @@ async function recording() {
   pass('recording written', {file: 'timeline.mp4', ...report.measurements.recording});
 }
 
+async function desktopDiagnostics() {
+  const {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion} =
+    await import('./timeline-desktop-diagnostics.mjs');
+  const {context, page, problems} = await launch('desktop-diagnostics', {width: 1440, height: 900, scale: 2});
+  try {
+    const observer = await observeState(page, context);
+    await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+    await page.locator('#timeline-panel .timeline-grid .timeline-layer').waitFor({state: 'attached', timeout: 30000});
+    await setTempo(page, 120);
+    // If the analyzer fails to produce a boundary, motion can still be
+    // measured. The geometry qualification below reports that absence.
+    try {
+      await page.locator('#timeline-panel .timeline-section[data-source=causal]').first().waitFor({timeout: 20000});
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+    }
+    await sleep(1500);
+    const probes = [];
+    for (let i = 0; i < 8; i++) {
+      probes.push(await captureGeometry(page));
+      await sleep(100);
+    }
+    const frames = await captureMotion(page, 3000);
+    const {samples, faults} = await observer.evidence();
+    const sources = samples.filter(sample => sample.at >= probes[0].at - 120 && sample.at <= frames.at(-1).at + 35);
+    const geometry = probes.map(probe => compareGeometry(probe, sources));
+    const movement = compareMotion(frames, sources);
+    report.measurements.desktopDiagnostics = {geometry, movement, faults,
+      // The stock phrase gate also checks predicted boundaries.
+      originalPhraseGate: 'unmeasured',
+      confirmedPhraseGate: geometry.some(row => row.status === 'aligned-with-owner-off-phrase') ? 'failed' :
+        geometry.some(row => row.status === 'aligned-with-owner-on-phrase') ? 'passed' : 'unqualified',
+      originalMovedFractionGate: movement.movedFraction === null ? 'unqualified' :
+        movement.movedFraction > 0.9 ? 'passed' : 'failed'};
+    // Preserve the data before assertions, including on the failing run.
+    writeFileSync(join(output, 'desktop-diagnostics-trace.json'),
+      JSON.stringify({probes, frames, sources, faults}, null, 2));
+    await page.screenshot({path: join(output, 'desktop-diagnostics.png')});
+    assert.deepEqual(faults, [], 'the observer reconstructed the acknowledged projections');
+    assert.ok(geometry.every(row => row.status !== 'mismatch'), 'causal sections and ruler match the owner beat coordinates');
+    assert.ok(geometry.some(row => row.status.startsWith('aligned-with-owner')), 'a stable owner view qualified the section comparison');
+    assert.equal(movement.invalidFrames, 0, 'display frames have finite positions and increasing timestamps');
+    assert.equal(movement.unpaired, 0, 'display intervals have comparable playing owner samples');
+    assert.equal(movement.beyondCommit + movement.backwards, 0, 'the ruler stays forward and behind the acknowledged beat');
+    assert.equal(movement.unsettled, 0, 'the ruler settles at the latest acknowledged beat when delivery stalls');
+    assert.ok(movement.intermediate > 0, 'fresh samples qualified at least one rendered interpolation step');
+    assert.deepEqual(problems, []);
+    pass('desktop diagnostics verified owner alignment and bounded interpolation', report.measurements.desktopDiagnostics);
+  } finally { await context.close(); }
+}
+
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, budget: frameBudget, waveform, 'waveform-legacy': waveformLegacy, recording};
+  phone, zoom, budget: frameBudget, waveform, 'waveform-legacy': waveformLegacy,
+  recording, 'desktop-diagnostics': desktopDiagnostics};
 try {
   for (const [name, step] of Object.entries(steps)) {
-    if (only ? only.split(',').includes(name) : name !== 'waveform-legacy' && (name !== 'waveform' || waveformStudy)) await step();
+    const enabled = only ? only.split(',').includes(name) :
+      name !== 'desktop-diagnostics' && name !== 'waveform-legacy' && (name !== 'waveform' || waveformStudy);
+    if (enabled) await step();
   }
   report.result = 'passed';
 } catch (error) {
