@@ -183,6 +183,22 @@
 
 (defn- outcomes [rt] (mapv (juxt :event-id :status :reason) (recent rt)))
 
+(defn- post-bar-two! [rt time-ms]
+  (at! rt time-ms {:op :schedule/post :source agent
+                   :events [{:id "next-bar" :op :cue/launch :cue-id :wash :grid {:bars 1}}
+                            {:id "bar-2" :op :cue/launch :cue-id :wash :at {:bar 2}}]}))
+
+(defn- tempo-only-link-harness []
+  (let [{:keys [rt] :as h} (harness)
+        manager (connections/sync (:connections rt))]
+    (sync/configure! manager {:selected-source :ableton-link :link {:follow-transport? false}})
+    (session/apply-clock! manager nil {:type :clock :source-id :ableton-link :time-ms 100
+                                       :beat 7.9 :bpm 120.0 :playing? true :confidence 1.0})
+    (show/tick! rt 100)
+    (assoc h :lose-link! (fn [time-ms]
+                           (session/apply-clock! manager nil {:type :source/lost :source-id :ableton-link :time-ms time-ms})
+                           (show/tick! rt time-ms)))))
+
 (deftest a-phase-nudge-keeps-grid-and-position-targets-and-a-seek-requantizes
   ;; #936: a backward Link correction just past a bar line used to re-quantize a
   ;; next-bar :grid event onto the bar just crossed, so it fired a bar early.
@@ -199,13 +215,13 @@
         (step! 3.86 160)
         (is (= [["on-four" 4.0] ["bar-2" 8.0]] (due rt)))
         (is (empty? (recent rt))))
-      (step! 4.04 190)
+      (step! 4.03 190)
       (is (= [["on-four" :fired nil]] (outcomes rt)))
       (is (= :accepted (:status (post! 190 {:id "next-bar" :grid {:bars 1}}))))
       (is (= [["bar-2" 8.0] ["next-bar" 8.0]] (due rt)))
-      (testing "a backward nudge across the bar line moves no target and fires nothing early or twice"
-        (step! 3.94 220)
-        (is (= 3.94 (beat rt)))
+      (testing "a quarter-beat nudge across the bar line moves no target and fires nothing early or twice"
+        (step! 3.78 220)
+        (is (= 3.78 (beat rt)))
         (is (= [["bar-2" 8.0] ["next-bar" 8.0]] (due rt)))
         (is (= [["on-four" :fired nil]] (outcomes rt)))
         (step! 4.06 250)
@@ -243,6 +259,52 @@
         (is (= [["phrase" 32.0]] (due rt)))
         (is (= ["bar-4" :missed :clock-discontinuity] (peek (outcomes rt))))
         (is (= 4 (count (get-in @(:state rt) [:model :instances])))))
+      (finally (show/stop! rt)))))
+
+(deftest a-short-explicit-source-epoch-change-still-seeks
+  (let [{:keys [rt step!]} (clocked-harness)]
+    (try
+      (step! 7.9 100)
+      (let [posted (post-bar-two! rt 100)]
+        (is (= :accepted (:status posted)))
+        (is (= [["next-bar" 8.0] ["bar-2" 8.0]] (due rt)))
+        (let [model (:model @(:state rt))
+              next-epoch (inc (get-in model [:transport :source-epoch]))
+              sought (clock/rebase model {:beat 8.1 :source-epoch next-epoch})]
+          (is (= [["next-bar" 12.0]]
+                 (mapv (juxt :event-id :due-beat) (:upcoming (subscribers/schedule-view sought))))))
+        (step! 8.1 130 true)
+        (is (= [["next-bar" 12.0]] (due rt)))
+        (is (= [["bar-2" :missed :clock-discontinuity]] (outcomes rt)))
+        (is (empty? (get-in @(:state rt) [:model :instances]))))
+      (finally (show/stop! rt)))))
+
+(deftest a-local-tick-after-link-loss-fires-scheduled-actions-it-crosses
+  (let [{:keys [rt lose-link!]} (tempo-only-link-harness)]
+    (try
+      (is (= :accepted (:status (post-bar-two! rt 100))))
+      (is (= [["next-bar" 8.0] ["bar-2" 8.0]] (due rt)))
+      (let [generation @(:presentation-clock rt)]
+        (lose-link! 200)
+        (is (= 8.1 (beat rt)))
+        (is (= (inc generation) @(:presentation-clock rt)))
+        (is (= [["next-bar" :fired nil] ["bar-2" :fired nil]] (outcomes rt))))
+      (finally (show/stop! rt)))))
+
+(deftest a-local-resume-without-a-link-peer-keeps-scheduled-actions
+  (let [{:keys [rt lose-link!]} (tempo-only-link-harness)]
+    (try
+      (lose-link! 100)
+      (is (= :accepted (:status (post-bar-two! rt 100))))
+      (at! rt 100 {:op :transport/set :transport {:playing? false}})
+      (show/tick! rt 110)
+      (at! rt 200 {:op :transport/set :transport {:playing? true}})
+      (let [generation @(:presentation-clock rt)]
+        (is (= [["next-bar" 8.0] ["bar-2" 8.0]] (due rt)))
+        (show/tick! rt 300)
+        (is (= 8.1 (beat rt)))
+        (is (= generation @(:presentation-clock rt)))
+        (is (= [["next-bar" :fired nil] ["bar-2" :fired nil]] (outcomes rt))))
       (finally (show/stop! rt)))))
 
 (deftest superseding-ramp-continues-without-a-jump-and-a-human-gesture-cancels
@@ -1034,22 +1096,15 @@
         (finally (show/stop! rt))))))
 
 (deftest a-ramp-that-fired-late-hands-over-where-it-is
-  (let [{:keys [rt]} (harness)
-        manager (connections/sync (:connections rt))
-        step! (fn [position at & [discontinuity?]]
-                (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms at
-                                                   :beat position :bpm 120 :playing? true :confidence 1
-                                                   :discontinuity? (boolean discontinuity?)})
-                (show/tick! rt at))]
+  (let [{:keys [rt step!]} (clocked-harness)]
     (try
-      (sync/select-source! manager :midi-clock)
       (step! 0.0 100)
       (let [id (:instance-id (at! rt 100 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
             ramp (fn [event-id to beats at] {:id event-id :op :param/ramp :instance-id id :param :level
                                              :to to :over {:beats beats} :at {:beat at}})]
         (at! rt 100 {:op :schedule/post :source agent :events [(ramp "a" 0.5 4 1) (ramp "b" 1.0 4 5)]})
-        ;; A forward phase correction within 1/4 beat leaves a due now: it fires at 1.15.
-        (step! 0.5 350) (step! 0.9 550) (step! 1.15 600 true)
+        ;; A forward phase correction on the same source epoch crosses beat 1.
+        (step! 0.5 350) (step! 0.9 550) (step! 1.15 600)
         (doseq [k (range 1 80)] (step! (+ 1.15 (* 0.05 k)) (+ 600 (* 25 k))))
         (is (= [["a" :fired nil] ["a" :cancelled :superseded]]
                (mapv (juxt :event-id :status :reason) (take 2 (recent rt))))

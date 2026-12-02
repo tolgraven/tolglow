@@ -519,29 +519,33 @@
       (finally (show/stop! (:runtime rt))))))
 
 (deftest a-phase-nudge-keeps-a-quantized-apply-and-a-backward-seek-misses-it
-  ;; #936: a backward correction of at most 1/4 beat keeps the bar the apply
-  ;; waits for; a larger backward jump is a seek and misses it.
-  (doseq [[label back outcome] [["nudge" 3.94 {:status :applied :due-beat 8.0 :beat 8.0}]
-                                ["seek" 3.5 {:status :missed :code :clock-changed :due-beat 8.0}]]]
+  ;; #936: a same-source phase nudge keeps the scheduled bar. A large shift
+  ;; or source epoch change misses the bar.
+  (doseq [[label back epoch? status] [["quarter-beat nudge" 3.78 false :applied]
+                                     ["large seek" 3.5 false :missed]
+                                     ["short explicit seek" 3.94 true :missed]]]
     (testing label
       (let [rt (runtime nil)
             manager (connections/sync (:connections (:runtime rt)))
-            clock! (fn [position time-ms]
+            outcome (if (= :applied status)
+                      {:status :applied :due-beat 8.0 :beat 8.0}
+                      {:status :missed :code :clock-changed :due-beat 8.0})
+            clock! (fn [position time-ms & [discontinuity?]]
                      (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms time-ms
                                                         :beat position :bpm 120 :playing? true :confidence 1
-                                                        :discontinuity? false})
+                                                        :discontinuity? (boolean discontinuity?)})
                      (tick rt time-ms))]
         (try
           (let [live-id (launch-live! rt)
                 staged (submit rt {:op :scene-draft/stage :draft-id "scene" :operations (operations live-id)})]
             (sync/select-source! manager :midi-clock)
-            (clock! 4.04 50)
+            (clock! 4.01 50)
             (let [scheduled (submit rt {:op :scene-draft/apply :draft-id "scene" :expected-draft-revision 0
                                         :command-id "bar-2" :grid {:bars 1}})]
-              (clock! 4.06 75)
+              (clock! 4.03 75)
               (is (= :accepted (:status (receipt staged))))
               (is (= [:scheduled 8.0] ((juxt :status (comp double :due-beat)) (receipt scheduled)))))
-            (clock! back 100)
+            (clock! back 100 epoch?)
             (clock! 7.9 125)
             (is (contains? (:instances (model-of rt)) live-id) "nothing commits on the bar crossed again")
             (clock! 8.02 150)
@@ -549,7 +553,7 @@
                                (select-keys (keys outcome))
                                (update :due-beat double)
                                (cond-> (:beat outcome) (update :beat double)))))
-            (is (= (if (= "nudge" label) 2 0) (count (filter #(= :blue (:effect-id %)) (vals (:instances (model-of rt))))))))
+            (is (= (if (= :applied status) 2 0) (count (filter #(= :blue (:effect-id %)) (vals (:instances (model-of rt))))))))
           (finally (show/stop! (:runtime rt))))))))
 
 (deftest queued-input-before-the-boundary-is-applied-first
