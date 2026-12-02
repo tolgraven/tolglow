@@ -155,7 +155,7 @@
         (is (= "latest" (get-in latest-edit [:fields :value])))
         (is (nil? (request (acknowledge! first-edit 2))) "an old reply cannot settle the new request")
         (let [launch (request (acknowledge! latest-edit 3))]
-          (is (= ["cue-stage/launch" {:bars 1}] [(:op launch) (get-in launch [:fields :grid])]))))))
+          (is (= ["cue-stage/launch" {:bars 1}] [(:op launch) (get-in launch [:fields :grid])])))))))
 
 (deftest a-launch-waits-for-each-parameter
   (reset! rf-db/app-db (stage-db))
