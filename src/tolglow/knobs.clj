@@ -15,6 +15,7 @@
             [afterglow.time :as time]
             [clojure.string :as str]
             [tolglow.authoring.cue-variations :as ratios]
+            [tolglow.composition.follower :as follower]
             [tolglow.composition.step-schedule :as step-schedule]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.event-subscribers :as subscribers]
@@ -126,21 +127,39 @@
                      (pos? (:step quantize))))
     "Quantize is :integer, {:ratios :preferred}, {:ratios :free} or {:step size}"))
 
+(defn- positive-stage? [envelope stage]
+  (when-let [duration (get envelope stage)] (pos? (val (first duration)))))
+
 (defn- envelope-error
   "Why an envelope is malformed, or nil. An envelope is {:attack d :release d},
   either optional, each one musical duration ({:beats 1}, {:bars 1/2}): the
   time the smoothed knob takes to cross the whole 0–1 range rising (attack)
   or falling (release). Zero or absent moves at once; an empty map asks for
   no smoothing on a stepped destination, which otherwise gets
-  `stepped-envelope`."
+  `stepped-envelope`. A continuous link may add :accelerate d, the time the
+  smoothed knob takes to reach full attack or release speed from rest (#914):
+  its moves then follow with bounded acceleration, so a takeover keeps both
+  position and velocity."
   [envelope]
   (when (some? envelope)
-    (when-not (and (map? envelope) (every? #{:attack :release} (keys envelope))
-                   (every? (fn [d] (and (map? d) (= 1 (count d)) (envelope-units (key (first d)))
-                                        (time/finite-number? (val (first d))) (not (neg? (val (first d))))
-                                        (<= (val (first d)) 64)))
-                           (vals envelope)))
-      "An envelope is {:attack {:beats n} :release {:beats n}}: musical durations from 0 to 64 (beats, bars or phrases)")))
+    (cond
+      (not (and (map? envelope) (every? #{:attack :release :accelerate} (keys envelope))
+                (every? (fn [d] (and (map? d) (= 1 (count d)) (envelope-units (key (first d)))
+                                     (time/finite-number? (val (first d))) (not (neg? (val (first d))))
+                                     (<= (val (first d)) 64)))
+                        (vals envelope))))
+      "An envelope is {:attack {:beats n} :release {:beats n}}, optionally with :accelerate {:beats n}: musical durations from 0 to 64 (beats, bars or phrases)"
+
+      ;; Acceleration is the time to reach the attack or release speed, so it needs one.
+      (and (positive-stage? envelope :accelerate)
+           (not (or (positive-stage? envelope :attack) (positive-stage? envelope :release))))
+      "Acceleration needs an attack or release: it is the time the level takes to reach their speed")))
+
+(defn following?
+  "Whether a link's moves follow with bounded acceleration (#914): a positive
+  :accelerate in its envelope."
+  [{:keys [envelope]}]
+  (boolean (positive-stage? envelope :accelerate)))
 
 (defn link-errors
   "Structural errors for one link, without consulting the show."
@@ -172,9 +191,14 @@
   "A well-formed in-flight move: a 0–1 :from level, finite :start beat and
   :beats, counters that are whole and non-negative, sorted finite crossing
   beats and a source limited to its identifying keys."
-  [{:keys [from start beats turn commits segment crossings next source] :as entry}]
+  [{:keys [from start beats turn commits segment crossings next source velocity accel] :as entry}]
   (and (map? entry)
-       (every? #{:from :start :beats :turn :commits :segment :crossings :next :written :source :own :mark} (keys entry))
+       (every? #{:from :start :beats :turn :commits :segment :crossings :next :written :source :own :mark
+                 :velocity :accel :brake} (keys entry))
+       ;; A follower move (#914): its starting velocity and acceleration limit, with a speed limit.
+       (or (nil? velocity) (time/finite-number? velocity))
+       (or (nil? accel) (and (time/finite-number? accel) (pos? accel) (time/finite-number? beats) (pos? beats)))
+       (or (nil? (:brake entry)) (and accel (time/finite-number? (:brake entry)) (>= (:brake entry) accel)))
        (or (nil? (:own entry)) (and (vector? (:own entry)) (<= (count (:own entry)) 256) (every? string? (:own entry))))
        (or (nil? (:mark entry)) (and (integer? (:mark entry)) (not (neg? (:mark entry)))))
        (unit-fraction? from) (time/finite-number? start)
@@ -595,13 +619,7 @@
   (into {:attack 0 :release 0}
         (for [[stage duration] envelope] [stage (time/duration->beats duration meter)])))
 
-(defn envelope-level
-  "The smoothed knob position of a move at beat: from its :from level towards
-  target at the link's rate (the whole range per attack when rising, per
-  release when falling), reaching target exactly. Beats are the transport's,
-  so a stopped transport holds the level and a resumed one carries on without
-  catching up, and the move stretches with the tempo. The move's :beats, fixed
-  when it started, wins over the link's envelope in the current meter."
+(defn- linear-level
   [link meter {:keys [from start] :as entry} target beat]
   (let [d (- (double target) (double from))
         beats (if (contains? entry :beats)
@@ -612,6 +630,80 @@
       (zero? d) (double target)
       (or (zero? beats) (>= elapsed (* (Math/abs d) (double beats)))) (double target)
       :else (+ (double from) (* (Math/signum d) (/ elapsed (double beats)))))))
+
+(defn- build-follower-plan
+  "A follower move's segments towards target: its speed limit is the whole
+  range per :beats and its acceleration limit :accel, both fixed when it
+  started. A velocity that points away from or past the target brakes at
+  :brake, the outgoing move's limit when that is higher, so a quick reversal
+  turns as fast as the move it reverses could stop; braking also fits inside
+  the knob's 0-1 range, so the level never runs into an end at speed."
+  [{:keys [from velocity beats accel brake]} target]
+  (let [target (double target)
+        velocity (or velocity 0.0)
+        speed (/ 1.0 (double beats))]
+    (when (and (pos? speed) (time/finite-number? speed) (time/finite-number? velocity))
+      (let [segments (follower/plan from velocity target speed accel (or brake accel) 0.0 1.0)
+            duration (follower/duration segments)]
+        (when (and (time/finite-number? duration) (every? #(time/finite-number? (second %)) segments))
+          {:target target :segments segments :duration duration})))))
+
+(defn- follower-plan [entry target]
+  (let [cached (::follower-plan (meta entry))]
+    (if (= (double target) (:target cached)) cached (build-follower-plan entry target))))
+
+(defn- prepare-follower-motion [entry target]
+  ;; The plan is derived state carried with this immutable motion. Restore
+  ;; builds it from the saved coordinates and limits.
+  (when-let [plan (build-follower-plan entry target)]
+    (vary-meta entry assoc ::follower-plan plan)))
+
+(defn- follower-motion
+  "[level velocity] of a follower move at beat, kept on the knob's 0-1 range
+  (the plan already brakes inside it)."
+  [{:keys [from velocity start] :as entry} target beat]
+  (if-let [{:keys [segments duration]} (follower-plan entry target)]
+    (let [[x v] (follower/state from (or velocity 0.0) target segments (- (double beat) (double start)) duration)]
+      (if (<= 0.0 x 1.0) [x v] [(max 0.0 (min 1.0 x)) 0.0]))
+    [(double target) 0.0]))
+
+(defn envelope-level
+  "The smoothed knob position of a move at beat: from its :from level towards
+  target at the link's rate (the whole range per attack when rising, per
+  release when falling), reaching target exactly. Beats are the transport's,
+  so a stopped transport holds the level and a resumed one carries on without
+  catching up, and the move stretches with the tempo. The move's :beats, fixed
+  when it started, wins over the link's envelope in the current meter. A
+  follower move (:accel, #914) starts from its :velocity and changes speed no
+  faster than :accel, range per beat², under the same speed limit."
+  [link meter entry target beat]
+  (if (:accel entry)
+    (first (follower-motion entry target beat))
+    (linear-level link meter entry target beat)))
+
+(defn envelope-velocity
+  "The smoothed knob's velocity in range per beat at beat: a linear move's
+  constant rate until it settles, a follower move's current speed."
+  [link meter {:keys [from start] :as entry} target beat]
+  (if (:accel entry)
+    (second (follower-motion entry target beat))
+    (let [d (- (double target) (double from))
+          beats (double (if (contains? entry :beats)
+                          (:beats entry)
+                          (get (envelope-beats link meter) (if (pos? d) :attack :release))))
+          elapsed (max 0.0 (- (double beat) (double start)))]
+      (if (or (zero? d) (zero? beats) (>= elapsed (* (Math/abs d) beats)))
+        0.0
+        (/ (Math/signum d) beats)))))
+
+(defn envelope-settled?
+  "Whether a move has arrived at target: a linear move when its level reaches
+  it, a follower move when its plan has run out, as it can pass through the
+  target on the way."
+  [link meter {:keys [start] :as entry} target beat]
+  (if (:accel entry)
+    (>= (- (double beat) (double start)) (:duration (follower-plan entry target) 0.0))
+    (== (double target) (linear-level link meter entry target beat))))
 
 (defn display
   "Shared value display for Studio, Push, REPL and agents."
@@ -648,6 +740,14 @@
 (defn- same-value? [a b]
   (cond (and (number? a) (number? b)) (< (Math/abs (- (double a) (double b))) 1e-9)
         (and (vector? a) (vector? b) (= (count a) (count b))) (every? true? (map same-value? a b))
+        :else (= a b)))
+
+(defn- exactly-same?
+  "Equal values, numbers by ==: a settling move writes its plain value unless
+  the destination already holds exactly that."
+  [a b]
+  (cond (and (number? a) (number? b)) (== a b)
+        (and (vector? a) (vector? b) (= (count a) (count b))) (every? true? (map exactly-same? a b))
         :else (= a b)))
 
 (defn- write-lfo [model {:keys [param field input]} instance-id value]
@@ -725,6 +825,17 @@
     (and (= {} (:envelope link)) (not (stepped? link schema))) (dissoc link :envelope)
     :else link))
 
+(defn- meter [model] (get-in model [:transport :meter]))
+
+(defn- follower-accel [beats accelerate]
+  (let [beats (double beats)
+        accel (/ 1.0 (* beats (double accelerate)))]
+    (when (and (pos? accel) (time/finite-number? accel) (time/finite-number? (/ 1.0 beats)))
+      accel)))
+
+(def ^:private invalid-follower-rates
+  "Follower durations must produce finite speed and acceleration")
+
 (defn- checked-link
   "Validate a link structurally and against the current show. A link may target
   a cue that is not running yet; a missing or incompatible target is refused."
@@ -738,22 +849,22 @@
     (when (= :lfo (get-in link [:destination :kind]))
       (check (= :ok (:status view)) "Bind a waveform to that parameter on a running launch first"))
     (when-let [schema (:schema view)]
-      (check (nil? (compatibility-error link schema)) (compatibility-error link schema)))
+      (check (nil? (compatibility-error link schema)) (compatibility-error link schema))
+      (check (not (and (following? link) (stepped? link schema)))
+             "Acceleration smooths a continuous link; a stepped link's crossings follow a linear move"
+             {:link-id (:id link)}))
+    (when (following? link)
+      (let [{:keys [accelerate] :as durations} (envelope-beats link (meter model))]
+        (doseq [stage [:attack :release] :when (positive-stage? (:envelope link) stage)]
+          (check (follower-accel (durations stage) accelerate) invalid-follower-rates {:link-id (:id link)}))))
     (default-envelope link (:schema view))))
-
-(defn- meter [model] (get-in model [:transport :meter]))
 
 (defn- beat [model] (double (get-in model [:transport :beat] 0)))
 
 (defn enveloped?
   "Whether a link smooths the knob with a non-zero attack or release."
   [{:keys [envelope]}]
-  (boolean (some (fn [d] (pos? (val (first d)))) (vals envelope))))
-
-(defn- move-beats
-  "Beats for the whole range in the direction of a move of d, in meter."
-  [link meter d]
-  (double (get (envelope-beats link meter) (if (pos? d) :attack :release))))
+  (boolean (some (fn [d] (pos? (val (first d)))) (vals (select-keys envelope [:attack :release])))))
 
 (defn- settle-beat [{:keys [from start beats]} target]
   (+ (double start) (* (Math/abs (- (double target) (double from))) (double beats))))
@@ -766,21 +877,55 @@
     (envelope-level link (meter model) entry (:value knob) (beat model))
     (double (:value knob))))
 
+(defn output-velocity
+  "The smoothed knob's velocity a link outputs now, range per beat: zero when
+  it is settled."
+  [model knob link]
+  (if-let [entry (get-in knob [:motion (:id link)])]
+    (envelope-velocity link (meter model) entry (:value knob) (beat model))
+    0.0))
+
 (defn- move-source [source]
   (when (map? source) (not-empty (select-keys source [:adapter :session-id :device-id :scheduled-event-id]))))
+
+(defn- outgoing-brake
+  "Keep the inherited brake until its planned braking segment has finished,
+  including any coast before it. The rest of the move uses its own limit."
+  [model {:keys [accel brake start] :as previous} target]
+  (if (and accel brake (> brake accel))
+    (loop [left (- (beat model) (double start))
+           [[duration rate] & remaining] (:segments (follower-plan previous target))]
+      (cond
+        (nil? duration) accel
+        (and (< left duration) (> (Math/abs (double rate)) accel)) brake
+        :else (recur (- left duration) remaining)))
+    (or accel 0.0)))
 
 (defn- start-move
   "A move of an enveloped link from level towards target, starting now. The
   rate is fixed in beats when the move starts, so a later meter change does
   not shift it. The crossings are planned by `plan-move` once the destination
   schema is known."
-  [model link level target source previous turn]
-  (cond-> {:from (double level) :start (beat model)
-           :beats (move-beats link (meter model) (- (double target) (double level)))
-           ;; The command that started the move names its commits, so each is unique.
-           :turn (str (or turn (str "move/" (:revision model) "/" (beat model))))}
-    (move-source source) (assoc :source (move-source source))
-    (contains? previous :written) (assoc :written (:written previous))))
+  [model link level target source previous previous-target turn velocity]
+  (let [stage (if (> (double target) (double level)) :attack :release)
+        {:keys [accelerate] :as durations} (envelope-beats link (meter model))
+        beats (double (durations stage))]
+    (cond-> {:from (double level) :start (beat model) :beats beats
+             ;; The command that started the move names its commits, so each is unique.
+             :turn (str (or turn (str "move/" (:revision model) "/" (beat model))))}
+      ;; A follower (#914) takes over the outgoing velocity and reaches full speed,
+      ;; one range per beats, in accelerate beats from rest.
+      (and (following? link) (positive-stage? (:envelope link) stage))
+      (as-> entry
+        (let [accel (follower-accel beats accelerate)]
+          (check accel invalid-follower-rates {:link-id (:id link)})
+          (let [entry (assoc entry :velocity (double (or velocity 0.0)) :accel accel
+                                   :brake (max accel (outgoing-brake model previous previous-target)))
+                prepared (prepare-follower-motion entry target)]
+            (check prepared "The follower move needs a finite motion plan" {:link-id (:id link)})
+            prepared)))
+      (move-source source) (assoc :source (move-source source))
+      (contains? previous :written) (assoc :written (:written previous)))))
 
 (defn- crossing-beats
   "Beats at which a move crosses its link's step boundaries, ascending."
@@ -807,6 +952,8 @@
   destination's committed value."
   [model link entry target schema current]
   (let [stepped (stepped? link schema)
+        ;; A stepped move's crossings are those of a linear move (#914 leaves them so).
+        entry (if stepped (dissoc entry :velocity :accel :brake) entry)
         crossings (if stepped (crossing-beats link schema entry target) [])
         now (beat model)
         segment (count (filter #(<= % now) crossings))
@@ -863,10 +1010,12 @@
   already at value settles."
   [model knob value source turn]
   (reduce (fn [motion {:keys [id] :as link}]
-            (let [level (output-level model knob link)]
-              (if (or (not (enveloped? link)) (== level (double value)))
+            (let [level (output-level model knob link)
+                  ;; A follower also takes over the velocity, so it may pass the value and return.
+                  velocity (if (following? link) (output-velocity model knob link) 0.0)]
+              (if (or (not (enveloped? link)) (and (== level (double value)) (zero? velocity)))
                 (dissoc motion id)
-                (assoc motion id (start-move model link level value source (get motion id) turn)))))
+                (assoc motion id (start-move model link level value source (get motion id) (:value knob) turn velocity)))))
           (or (:motion knob) {}) (:links knob)))
 
 (defn- link-writes
@@ -1016,11 +1165,12 @@
             _ (when index (agent-owns! knob command "replace a link"))
             previous (get-in knob [:motion (:id link)])
             level (when previous (output-level model knob (nth links index)))
+            velocity (if (and previous (following? link)) (output-velocity model knob (nth links index)) 0.0)
             knob (cond-> (assoc knob :links (if index (assoc links index link) (conj links link)))
                    previous (update :motion dissoc (:id link))
-                   (and previous (enveloped? link) (not (== level (double (:value knob)))))
-                   (assoc-in [:motion (:id link)] (start-move model link level (:value knob) (:source command) previous
-                                                              (:command-id command))))
+                   (and previous (enveloped? link) (not (and (== level (double (:value knob))) (zero? velocity))))
+                   (assoc-in [:motion (:id link)] (start-move model link level (:value knob) (:source command) previous (:value knob)
+                                                              (:command-id command) velocity)))
             knob (cond-> knob (empty? (:motion knob)) (dissoc :motion))
             [model outcomes writes knob]
             (if previous
@@ -1185,10 +1335,16 @@
 
               :else
               (let [level (envelope-level link (meter model) entry target now)
-                    settled? (== level target)
+                    settled? (if (:accel entry)
+                               (envelope-settled? link (meter model) entry target now)
+                               (== level target))
                     value (resolve-value link schema level)
                     n (long (:commits entry 0))
-                    changed? (not (same-value? value written))
+                    ;; A follower approaches its value within rounding, so the settling frame
+                    ;; writes the exact plain value (#914).
+                    changed? (if (and settled? (:accel entry))
+                               (not (every? #(exactly-same? value %) current))
+                               (not (same-value? value written)))
                     model (if changed? (commit-link model command time-ms knob link view value (id-base n) (:source entry)) model)]
                 (if settled?
                   (dissoc-motion model knob-id id)
@@ -1313,17 +1469,22 @@
   "Moves of a restored knob that still fit it, as fresh moves: entries for
   links that exist and have an envelope, well formed, keeping the level
   they started from, their start beat (no later than the restored transport
-  beat, so a move never waits for the future) and rate, and the step last
-  committed. Counters, crossings and the recorded source are dropped:
+  beat, so a move never waits for the future) and rate (a follower's
+  velocity and acceleration too, #914), and the step last committed. Counters, crossings and the recorded source are dropped:
   crossings are planned again against the current schema and commits carry
   the knob's own source. Anything else is dropped, per link."
-  [{:keys [motion links]} beat epoch]
-  (let [enveloped (set (map :id (filter enveloped? links)))]
+  [{:keys [motion links value]} beat epoch]
+  (let [enveloped (set (map :id (filter enveloped? links)))
+        following (set (map :id (filter following? links)))]
     (not-empty (into {} (for [[id entry] motion
                               :when (and (enveloped id) (motion-entry? entry))
-                              :let [start (if (and (time/finite-number? beat) (> (:start entry) beat)) (double beat) (:start entry))]]
-                          [id (-> (select-keys entry [:from :beats :written])
-                                  (assoc :start start :turn (str "restore/" epoch "/" start)))])))))
+                              :let [start (if (and (time/finite-number? beat) (> (:start entry) beat)) (double beat) (:start entry))
+                                    entry (-> (select-keys entry (if (following id) [:from :beats :written :velocity :accel :brake]
+                                                                    [:from :beats :written]))
+                                              (assoc :start start :turn (str "restore/" epoch "/" start)))
+                                    prepared (if (:accel entry) (prepare-follower-motion entry value) entry)]
+                              :when prepared]
+                          [id prepared])))))
 
 (defn- sanitized-motion
   "Saved knob state with each knob's malformed moves dropped, per link, so one
@@ -1370,14 +1531,25 @@
 (defn saved-state
   "Knob state for a backup: written as version 1 when no knob uses a version 2
   field (an envelope, a grid, an in-flight move or an agent creator), so a
-  plain backup still opens in an older build."
+  plain backup still opens in an older build. Follower plans are derived from
+  the saved motion data on restore."
   [knobs]
   (let [v2? (some (fn [knob]
                     (or (:motion knob) (:created-by knob)
                         (some #(or (contains? % :envelope) (and (map? (:quantize %)) (contains? (:quantize %) :step)))
                               (:links knob))))
                   (vals (:knobs knobs)))]
-    (cond-> knobs (not v2?) (assoc :schema-version 1))))
+    (if v2?
+      (update knobs :knobs update-vals
+              (fn [knob]
+                (cond-> knob
+                  (map? (:motion knob))
+                  (update :motion update-vals
+                          (fn [entry]
+                            (if (contains? (meta entry) ::follower-plan)
+                              (vary-meta entry dissoc ::follower-plan)
+                              entry))))))
+      (assoc knobs :schema-version 1))))
 
 ;; ---------------------------------------------------------------------------
 ;; Encoder surfaces (Push and other relative controllers)

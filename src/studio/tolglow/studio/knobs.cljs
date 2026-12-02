@@ -4,7 +4,8 @@
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.db-slice :as db-slice]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.projection :as projection]))
 
 (def ^:private ui-path [:ui :knobs])
 
@@ -126,7 +127,8 @@
   (let [type (type-of schema)
         [low high] (or (:bounds schema) [0 1])
         period? (= :period (:field destination))
-        common {:direction "up" :curve "linear" :quantize "" :input-low "0" :input-high "1" :attack "" :release ""}
+        common {:direction "up" :curve "linear" :quantize "" :input-low "0" :input-high "1" :attack "" :release ""
+                :accelerate ""}
         smoothed #(assoc % :attack stepped-envelope-beats :release stepped-envelope-beats)]
     (case type
       :enum (smoothed (assoc common :from "0" :to (str (dec (count (enum-values schema))))))
@@ -171,11 +173,37 @@
   [schema quantize]
   (boolean (or (#{:enum :boolean :integer} (type-of schema)) (some? quantize))))
 
+(defn form-quantize
+  "The link :quantize the form's Steps choice means for a destination schema,
+  or nil for continuous."
+  [schema form]
+  (case (:quantize form)
+    "integer" :integer "preferred" {:ratios :preferred} "free" {:ratios :free}
+    "step" (when (number? (:step schema)) {:step (:step schema)})
+    nil))
+
+(defn accelerate-offered?
+  "Whether Accelerate applies to the destination and current Steps choice."
+  [schema form]
+  (not (stepped-form? schema (form-quantize schema form))))
+
+(defn envelope-warning
+  "A note when only one of attack and release is set: moves the other way are
+  not smoothed and jump at once, also out of an accelerating follower."
+  [form]
+  (let [set? (fn [k] (let [n (parse-number (str/trim (str (get form k))))] (and (number? n) (pos? n))))]
+    (cond
+      (and (set? :attack) (not (set? :release))) "Only attack is set: falling moves jump at once."
+      (and (set? :release) (not (set? :attack))) "Only release is set: rising moves jump at once.")))
+
 (defn link-payload
   "Build a :knob/link link from the add form, or {:error message}. The form's
-  endpoints are read for the destination's type."
+  endpoints are read for the destination's type. A stepped link ignores the
+  draft acceleration, which remains available if Steps returns to Continuous."
   [{:keys [choice form variable link-id]}]
   (let [schema (when (map? choice) (:schema choice))
+        quantize (form-quantize schema form)
+        stepped? (stepped-form? schema quantize)
         from (endpoint schema (:from form)) to (endpoint schema (:to form))
         low (parse-number (:input-low form "0")) high (parse-number (:input-high form "1"))
         stage (fn [k] (let [text (str/trim (str (get form k)))]
@@ -183,24 +211,25 @@
                               (let [n (parse-number text)] (and (number? n) (<= 0 n 64))) (parse-number text)
                               :else ::invalid)))
         attack (stage :attack) release (stage :release)
+        accelerate (when-not stepped? (stage :accelerate))
         envelope (cond-> {}
                    (and (number? attack) (pos? attack)) (assoc :attack {:beats attack})
-                   (and (number? release) (pos? release)) (assoc :release {:beats release}))
+                   (and (number? release) (pos? release)) (assoc :release {:beats release})
+                   ;; A continuous link may follow with bounded acceleration (#914).
+                   (and (number? accelerate) (pos? accelerate)) (assoc :accelerate {:beats accelerate}))
         destination (if (= "variable" choice)
                       {:kind :variable :variable (keyword (str/trim (str variable)))}
-                      (:destination choice))
-        quantize (case (:quantize form)
-                   "integer" :integer "preferred" {:ratios :preferred} "free" {:ratios :free}
-                   "step" (when (number? (:step schema)) {:step (:step schema)})
-                   nil)]
+                      (:destination choice))]
     (cond
       (and (= "variable" choice) (str/blank? (str variable))) {:error "Name the show variable."}
       (nil? destination) {:error "Choose a destination."}
       (or (nil? from) (nil? to)) {:error (endpoint-error schema)}
       (not (and (number? low) (number? high) (<= 0 low) (< low high) (<= high 1)))
       {:error "The knob window needs Start below End, both between 0 and 1."}
-      (some #{::invalid} [attack release])
-      {:error "Attack and release are beats from 0 to 64, such as 1 or 1/2, or blank for none."}
+      (some #{::invalid} [attack release accelerate])
+      {:error "Attack, release and acceleration are beats from 0 to 64, such as 1 or 1/2, or blank for none."}
+      (and (contains? envelope :accelerate) (not (or (contains? envelope :attack) (contains? envelope :release))))
+      {:error "Acceleration needs an attack or release: it is the time the level takes to reach their speed."}
       :else
       {:link (cond-> {:id link-id :destination destination :range [from to]
                       :direction (keyword (:direction form "up")) :curve (keyword (:curve form "linear"))
@@ -208,24 +237,26 @@
                quantize (assoc :quantize quantize)
                ;; Send an envelope only when the operator set one. Blank fields on a stepped
                ;; destination mean no smoothing ({}), not the show's stepped default.
-               (or (seq envelope) (stepped-form? schema quantize)) (assoc :envelope envelope))})))
+               (or (seq envelope) stepped?) (assoc :envelope envelope))})))
 
 (defn edited-link
-  "A projected link with one field changed, ready to send back as :knob/link."
-  [link field value]
+  "A typed projected link with one field changed, ready to send as :knob/link."
+  [link path value]
   ;; A link without an envelope keeps none: an edit sends {} so the show does not
   ;; add the stepped default to a link restored from an older backup.
   (-> (select-keys link [:id :destination :range :direction :curve :input :quantize :envelope])
-      (assoc field value)
+      (assoc-in path value)
       (update :envelope #(or % {}))
       (cond-> (nil? (:quantize link)) (dissoc :quantize))))
 
 (defn envelope-text
-  "Readable attack and release of a link's envelope, or nil."
+  "Readable attack and release of a link's envelope, with the time it takes to
+  reach full speed when it follows with bounded acceleration, or nil."
   [{:keys [envelope]}]
   (let [beats (fn [d] (when d (let [[unit n] (first d)] (str (value-text n) " " (name unit)))))]
     (when (seq envelope)
-      (str "smooths " (or (beats (:attack envelope)) "0") " up · " (or (beats (:release envelope)) "0") " down"))))
+      (str "smooths " (or (beats (:attack envelope)) "0") " up · " (or (beats (:release envelope)) "0") " down"
+           (when-let [a (beats (:accelerate envelope))] (str " · full speed in " a))))))
 
 (defn- next-link-id [knob]
   (let [ids (set (map (comp events/wire-id :id) (:links knob)))]
@@ -337,8 +368,12 @@
      :error-path (conj ui-path :error) :on-failure [::failed key]}))
 
 (rf/reg-event-fx ::edit-link
-  (fn [{:keys [db]} [_ knob-id link field value]]
-    (send db :knob/link {:knob-id knob-id :link (edited-link link field value)})))
+  (fn [{:keys [db]} [_ knob-id link-id path value]]
+    (let [knob (some #(when (= knob-id (:id %)) %) (get-in db [:server-projection :view :knobs :knobs]))
+          link (some #(when (= link-id (:id %)) %) (:links knob))]
+      (if link
+        (send db :knob/link {:knob-id knob-id :link (edited-link link path value)})
+        {:db (assoc-in db (conj ui-path :error) "The knob link is no longer available.")}))))
 
 (rf/reg-event-fx ::unlink
   (fn [{:keys [db]} [_ knob-id link-id]] (send db :knob/unlink {:knob-id knob-id :link-id link-id})))
@@ -357,18 +392,20 @@
                                  (when diverged? "differs from the knob until it moves")
                                  (when (seq shared-with) (str "shared with " (str/join ", " (map events/wire-id shared-with))))])))
 
-(defn- range-input [knob-id link index]
+(defn- range-input [knob-id link-id link index]
   (let [value (get-in link [:range index])]
     [:input.knob-range-input
      {:type "text" :inputMode "decimal" :default-value (str value) :key (str value)
       :aria-label (str (:label link) (if (zero? index) " from" " to"))
       :on-blur #(when-let [n (parse-number (input-value %))]
                   (when (not= n value)
-                    (rf/dispatch [::edit-link knob-id link :range (assoc (vec (:range link)) index n)])))
+                    (rf/dispatch [::edit-link knob-id link-id [:range index] n])))
       :on-key-down #(when (= "Enter" (.-key %)) (.blur (.-target %)))}]))
 
 (defn- link-row [knob link connected?]
-  (let [knob-id (:id knob) id (events/wire-id (:id link))
+  (let [knob-id (:id knob) link-id (:id link)
+        link (projection/presentation link)
+        id (events/wire-id link-id)
         numeric? (every? number? (:range link))]
     [:li.knob-link {:data-link-id id :data-status (events/wire-id (:status link))}
      [:div.knob-link-head
@@ -381,22 +418,22 @@
        (when (seq status) [:p.knob-link-status.small status]))
      [:div.knob-link-controls
       (if numeric?
-        [:<> [range-input knob-id link 0] [:span.small.muted "→"] [range-input knob-id link 1]]
+        [:<> [range-input knob-id link-id link 0] [:span.small.muted "→"] [range-input knob-id link-id link 1]]
         [:span.small.muted (str (value-text (first (:range link))) " → " (value-text (second (:range link))))])
       (when-let [text (envelope-text link)]
         [:span.small.muted {:title "Beats the smoothed knob takes to cross the whole range, rising and falling"} text])
       [:select {:value (events/wire-id (:direction link "up")) :disabled (not connected?)
                 :aria-label (str (:label link) " direction")
-                :on-change #(rf/dispatch [::edit-link knob-id link :direction (keyword (input-value %))])}
+                :on-change #(rf/dispatch [::edit-link knob-id link-id [:direction] (keyword (input-value %))])}
        [:option {:value "up"} "Up"] [:option {:value "down"} "Down"]]
       ;; A choice or switch steps through equal knob zones; a curve would only move the boundaries.
       (when-not (#{:enum :boolean} (type-of (:schema link)))
         [:select {:value (events/wire-id (:curve link :linear)) :disabled (not connected?)
                   :aria-label (str (:label link) " curve")
-                  :on-change #(rf/dispatch [::edit-link knob-id link :curve (keyword (input-value %))])}
+                  :on-change #(rf/dispatch [::edit-link knob-id link-id [:curve] (keyword (input-value %))])}
          (for [[curve title] curves] ^{:key curve} [:option {:value (name curve)} title])])
       [:button.text-button {:type "button" :disabled (not connected?) :aria-label (str "Remove link " (:label link))
-                            :on-click #(rf/dispatch [::unlink knob-id (:id link)])} "Remove"]]]))
+                            :on-click #(rf/dispatch [::unlink knob-id link-id])} "Remove"]]]))
 
 (defn- endpoint-input
   "From or To for the chosen destination's type: a value list for a choice,
@@ -451,6 +488,10 @@
                                         :value (:attack form) :on-change (edit! :attack)}]]
       [:label "Release (beats)" [:input {:type "text" :inputMode "decimal" :aria-label "Release" :placeholder "none"
                                          :value (:release form) :on-change (edit! :release)}]]
+      (when (accelerate-offered? schema form)
+        [:label "Accelerate (beats)" [:input {:type "text" :inputMode "decimal" :aria-label "Accelerate" :placeholder "none"
+                                              :value (:accelerate form) :on-change (edit! :accelerate)}]])
+      (when-let [warning (envelope-warning form)] [:p.small.muted {:role "note"} warning])
       [:label "Knob start" [:input {:type "text" :inputMode "decimal" :aria-label "Knob start" :value (:input-low form) :on-change (edit! :input-low)}]]
       [:label "Knob end" [:input {:type "text" :inputMode "decimal" :aria-label "Knob end" :value (:input-high form) :on-change (edit! :input-high)}]]]
      [:button.button {:type "button" :disabled (or (not connected?) (str/blank? (str choice-key)))
@@ -461,7 +502,7 @@
 
 (defn- knob-card [db knob connected?]
   (let [key (events/wire-id (:id knob))
-        value (or (draft-value db knob) (:value knob))]
+        value (or (draft-value db knob) (projection/presentation (:value knob)))]
     [:article.knob-card {:data-knob-id key}
      [:div.knob-head
       [:strong (:name knob)]
@@ -482,20 +523,20 @@
   [[:show] [:ui :knobs :drafts] [:ui :knobs :forms]])
 
 (def ^:private panel-paths
-  [[:show :knobs :knobs] [:connection :connected?] [:ui :knobs :error] [:ui :knobs :new-name]])
+  [[:server-projection :view :knobs :knobs] [:connection :connected?] [:ui :knobs :error] [:ui :knobs :new-name]])
 
 (defn panel
   "Perform panel listing every knob with its resolved destinations. It and
   each knob card subscribe to their own slice of app-db."
   []
   (let [db (db-slice/subscribe panel-paths)
-        knobs (get-in db [:show :knobs :knobs])
+        knobs (get-in db [:server-projection :view :knobs :knobs])
         connected? (get-in db [:connection :connected?])
         error (get-in db (conj ui-path :error))]
     [:section.knobs-panel.panel {:aria-label "Linked knobs"}
      [:div.panel-top [:strong "Knobs"] [:span.small.muted "One knob, several destinations"]]
      [:div.knobs-body
-      (for [knob knobs] ^{:key (events/wire-id (:id knob))} [db-slice/view card-paths knob-card knob connected?])
+      (for [knob knobs] ^{:key (pr-str (:id knob))} [db-slice/view card-paths knob-card knob connected?])
       [:div.knob-create
        [:input {:type "text" :placeholder "New knob name" :aria-label "New knob name"
                 :value (or (get-in db (conj ui-path :new-name)) "")
