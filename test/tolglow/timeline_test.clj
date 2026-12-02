@@ -464,6 +464,35 @@
         (is (nil? (:columns (project (position/snapshot moved 20100) {:bars 1}))))))
     (is (nil? (reference-waveform/prepare profile)) "legacy section-only profile")))
 
+(deftest a-delayed-timeline-query-keeps-the-committed-recording-position
+  (let [clock (atom 20000.0)
+        provenance {:source-id :deck :session-id "s1" :clock-id :host}
+        recording {:version 1 :reference (:reference profile) :duration-ms 90000.0
+                   :provenance {:sample-rate-hz 8000 :frames 720000}
+                   :sections [{:id 0 :start-position-ms 0 :end-position-ms 90000
+                               :start-beat 0 :boundary-confidence 1 :boundary-kind :file-start}]
+                   :waveform {:version 1 :frames-per-bin 800 :bins (vec (repeat 900 [-1 1 0.5 0.2 0.3 0.1]))}}
+        runtime (show/create-runtime {:model (live-model) :workers 1 :physical-now-ms #(deref clock)
+                                      :section-patterns {:enabled? true :on :bar :patterns [:warm]}
+                                      :section-reference {:profile recording :provenance provenance}})
+        locked (lock 1.0 [[19800 19800] [19900 19900] [20000 20000]])]
+    (try
+      (let [{:keys [publish!]} (show/section-reference-callbacks runtime)]
+        (is (true? (publish! locked)))
+        (show/tick! runtime 1000)
+        (let [frame @(:state runtime)
+              read-wave #(get-in (show/timeline runtime frame {:bars 1}) [:audio :reference])
+              immediate (read-wave)]
+          (is (:available? immediate))
+          (swap! clock + 300.0)
+          (let [late (read-wave)]
+            (is (= (:columns immediate) (:columns late)))
+            (is (= 450.0 (:valid-for-ms late))))
+          (is (true? (publish! (position/advance locked @clock {:type :loop :occurrence 0
+                                                                 :provenance provenance :observed-at-ms @clock}))))
+          (is (= :loop (:reason (read-wave))))))
+      (finally (show/stop! runtime)))))
+
 (defn- bins [from to width]
   (mapv (fn [start] {:min -0.5 :max 0.5 :rms 0.25 :bands {:low 0.2 :mid 0.1 :high 0.05}
                      :start-time-ms (double start) :end-time-ms (double (+ start width)) :samples 480})

@@ -152,8 +152,9 @@
   (let [width (.-clientWidth canvas) height (.-clientHeight canvas)
         ppb (number-attribute canvas "data-ppb") centre (number-attribute canvas "data-centre")
         audio (part store :audio)
-        visible? (boolean (when-let [deadline (:deadline @(:match-clock store))]
-                            (< (.now js/performance) deadline)))
+        visible? (and (= :ready @(:status store))
+                      (boolean (when-let [deadline (:deadline @(:match-clock store))]
+                                 (< (.now js/performance) deadline))))
         live (audio-columns store :past (:columns audio))
         future (audio-columns store :future (when visible? (get-in audio [:reference :columns])))
         key [live future beat width height ppb]]
