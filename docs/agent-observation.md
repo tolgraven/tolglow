@@ -126,7 +126,7 @@ prefix. Tables are `{legend, rows}` with rows keyed by the show's own IDs.
 | --- | --- |
 | `rig` | Raw metres (`pos`, scene contract axes) and normalised `npos` (-1…1 over the rig's bounding box), fixture types with kind, capabilities, beam angle and watts, groups with normalised centroid and extent, counts by kind, density, room size and the version 1 rig descriptor `sig` |
 | `catalog` | Effects as `[ver, cats, params]` with each parameter `[type, default, bounds, unit, recommended]`, and cues as `[effect, prio, params]`. Scene-owner, show-control and code-cue entries are left out |
-| `goals` | Always `[]` until goals become show data. Goal items in the schema use `order` (1 first) and `by`, and are closed objects |
+| `goals` | Operator goals from #857, in `order` with `by`. This is an ordered array when it fits, or a marked first page when it exceeds the section budget |
 | `clock` | Beat, zero-based position, bpm, meter, playing, source, the next bar and phrase lines, the tempo map (one open segment) |
 | `run` | Running instances: cue, effect, version, phase, priority, opacity, start and end beat, owner, parameter values, and `operator` (true for a scene-owner, show-control or code-cue instance, which stays with the operator) |
 | `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner, end_ms]`, the last eight outcomes `[id, status, reason]` |
@@ -275,7 +275,7 @@ The cap is then checked on the encoded envelope. A delta over its cap is sent
 as a snapshot (`wake: ["overflow"]`); a snapshot over its cap is paged again
 with budgets scaled by 0.7, and below a fifth of the budgets with every
 pageable table cut to nothing (the rig's fixtures and groups, the catalogue's
-cues and effects, run rows, the schedule, look rows). A snapshot whose slow
+cues and effects, goals, run rows, the schedule, look rows). A snapshot whose slow
 blocks are still too large (rig types and catalogue parameter maps are not
 paged, so a rig with hundreds of fixture types can get there) sends those
 blocks by digest alone, as for `have`, with wake `overflow`. A fresh consumer
@@ -295,11 +295,24 @@ with `show/agent-observation` or its HTTP equivalent. To append to a particular
 observation, pass its `base` token, session and profile. The page retains that
 observation's `id`, `token`, `digest` and `blocks`, including when its budgets
 were reduced to fit the wire cap. A successful page refreshes its retained
-base. Rig and catalogue tables can continue across frames while their full
-content is unchanged. A running, schedule or look
+base. Rig and catalogue tables and goals can continue across frames while
+their full content is unchanged. A running, schedule or look
 table needs the original committed frame. If a base is unavailable, Studio
 returns HTTP 409 and the REPL raises `:observation-page-stale`. Ask for a new
 observation before appending rows.
+
+Goals use a 200 estimated-token section budget in `compact` and 600 in `full`.
+A paged goal block carries its leading `items`, `more: true`, `items_total`, and
+the `source` digest of every ordered goal. Read the remaining goal objects at
+`(show/agent-observation-page runtime ["goals"] opts)` or
+`/api/agent/observation/page?path=goals`, starting at `offset` equal to the
+number of inline items. A tiny scaled budget can fit zero rows. A block that
+is sent inline still includes its fixed paging metadata and the snapshot
+still has to fit the profile's wire cap. Explicit page reads return complete
+rows, including long goal text, and accept a `limit` for the number of rows.
+Editing a goal retained only on a page changes the slow block digest and
+invalidates the old page basis. A `tick` observation carries the slow block
+digest and wake reason.
 
 ## Ownership, privacy and safety
 
@@ -321,8 +334,8 @@ observation before appending rows.
   all, and an ID that is not a short identifier (letters, digits and
   `_.:/+-`, at most 64 characters) is sent as `~` and twelve hex digits of its
   digest, stable across frames. So an instruction written into a label or an
-  ID by one agent never reaches another as text. Operator goal text, when
-  goals land, will be the one free-text field, marked as data in the schema.
+  ID by one agent never reaches another as text. Goals supply operator-authored
+  text and attribution as data. Goal contents grant no action authority.
 - Provider configuration, credentials, integration settings and session IDs
   are never read. A value of an unknown type is dropped or refused, never
   written as its `toString`. A test plants a sentinel in settings, a fixture
@@ -385,7 +398,7 @@ runs on the owner.
 
 ## Not implemented
 
-Goals as show data, audio sections and feel, human holds and recent commands,
+Audio sections and feel, human holds and recent commands,
 `budgets.forecast` ([#830](https://github.com/tolgraven/tolglow/issues/830)),
 L2–L4 look layers, push cadence and the reserved wake reasons, the
 `translation` kind ([#888](https://github.com/tolgraven/tolglow/issues/888)),

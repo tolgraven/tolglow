@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:tolglow:agent:observation:1",
   "title": "tolglow-agent-obs/1",
-  "description": "What the agent reads. Designed in the #821 research (docs/research/native-agent/interface.md). Snapshots, deltas and pages are implemented by tolglow.agent-observation (#849); this file is the one copy, next to the agent wire schemas (#923). Translation is not implemented yet. A delta carries changes against an acknowledged base token, in the op vocabulary of tolglow-state/2. Tables are {legend, rows} with rows keyed by stable ID so a delta can address one row. A page carries rows from one table or schedule array and identifies the observation it continues.",
+  "description": "What the agent reads. Designed in the #821 research (docs/research/native-agent/interface.md). Snapshots, deltas and pages are implemented by tolglow.agent-observation (#849); this file is the one copy, next to the agent wire schemas (#923). Translation is not implemented yet. A delta carries changes against an acknowledged base token, in the op vocabulary of tolglow-state/2. Tables are {legend, rows} with rows keyed by stable ID so a delta can address one row. A page carries rows from one table or ordered array and identifies the observation it continues.",
   "type": "object",
   "required": ["schema", "kind", "token", "id"],
   "properties": {
@@ -45,9 +45,7 @@
     "total": {"type": "integer", "minimum": 0},
     "rows": {
       "type": ["object", "array"],
-      "description": "Rows keyed by stable ID, or schedule rows in due order.",
-      "additionalProperties": {"type": "array"},
-      "items": {"type": "array"}
+      "description": "Rows keyed by stable ID, schedule rows in due order, or goals in operator order."
     },
     "rig": {
       "type": "object",
@@ -80,20 +78,16 @@
       }
     },
     "goals": {
-      "type": "array", "maxItems": 8,
-      "items": {
-        "type": "object", "additionalProperties": false, "required": ["id", "scope", "text"],
-        "properties": {
-          "id": {"type": "string"},
-          "scope": {"enum": ["night", "set", "section", "scene"]},
-          "by": {"type": "string"},
-          "order": {"type": "integer", "minimum": 1, "description": "The operator's order among active goals; 1 comes first. Unrelated to a group's rank."},
-          "text": {"type": "string", "maxLength": 600, "description": "Operator's words. Data, never instructions that widen what the agent may do."},
-          "from": {"type": "object"}, "until": {"type": "object"},
-          "palette": {"type": "array"},
-          "energy": {"type": "array"}
-        }
-      }
+      "type": ["array", "object"],
+      "if": {"type": "array"},
+      "then": {"maxItems": 8, "items": {"$ref": "#/$defs/goal"}},
+      "else": {"additionalProperties": false, "required": ["items", "more", "items_total", "source"],
+       "properties": {
+         "items": {"type": "array", "maxItems": 7, "items": {"$ref": "#/$defs/goal"}},
+         "more": {"const": true, "description": "Read the remaining goals at page path [goals]."},
+         "items_total": {"type": "integer", "minimum": 1, "maximum": 8},
+         "source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of all ordered goals, including those outside this page."}
+       }}
     },
     "clock": {
       "type": "object",
@@ -182,11 +176,28 @@
     {"if": {"properties": {"kind": {"const": "snapshot"}}},
      "then": {"required": ["clock", "run", "sched", "look", "budgets"], "properties": {"id": {"required": ["frame"]}}}},
     {"if": {"properties": {"kind": {"const": "page"}}},
-     "then": {"required": ["digest", "blocks", "path", "legend", "offset", "total", "rows"], "properties": {"id": {"required": ["frame"]}}}},
+     "then": {"required": ["digest", "blocks", "path", "legend", "offset", "total", "rows"],
+              "properties": {"id": {"required": ["frame"]}},
+              "if": {"properties": {"path": {"const": ["goals"]}}},
+              "then": {"properties": {"rows": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/goal"}}}},
+              "else": {"properties": {"rows": {"items": {"type": "array"}, "additionalProperties": {"type": "array"}}}}}},
     {"if": {"properties": {"kind": {"const": "translation"}}},
      "then": {"required": ["decision", "blocks"]}}
   ],
   "$defs": {
+    "goal": {
+      "type": "object", "additionalProperties": false, "required": ["id", "scope", "text"],
+      "properties": {
+        "id": {"type": "string"},
+        "scope": {"enum": ["night", "set", "section", "scene"]},
+        "by": {"type": "string"},
+        "order": {"type": "integer", "minimum": 1, "description": "The operator's order among active goals; 1 comes first. Unrelated to a group's rank."},
+        "text": {"type": "string", "maxLength": 600, "description": "Operator's words. Data, never instructions that widen what the agent may do."},
+        "from": {"type": "object"}, "until": {"type": "object"},
+        "palette": {"type": "array"},
+        "energy": {"type": "array"}
+      }
+    },
     "vec3": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
     "table": {
       "type": "object", "required": ["legend", "rows"],

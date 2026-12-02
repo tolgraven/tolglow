@@ -29,6 +29,7 @@
   Guide: docs/agent-observation.md."
   (:require [afterglow.render.frame :as render]
             [clojure.string :as str]
+            [tolglow.agent-goals :as goals]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.registry :as registry])
   (:import [java.math BigDecimal RoundingMode]
@@ -1033,16 +1034,28 @@
     "rig" (memo cache [:unpaged "rig"] [(:rig model) (get-in model [:registry :fixtures])]
                 #(rig-section (:rig model) (get-in model [:registry :fixtures])))
     "catalog" (memo cache [:unpaged "catalog"] [(:registry model)] #(catalog-section (:registry model)))
-    "goals" []))
+    "goals" (memo cache [:unpaged "goals"] [(goals/stored model)] #(goals/observation model))))
 
 (defn- page-source-digest [cache section unpaged]
   (memo cache [:page-source section] [unpaged] #(digest unpaged)))
 
+(defn- fit-goals [profile scale unpaged source-digest]
+  (let [limit (* 3 (section-budget profile "goals" scale))]
+    (if (or (empty? unpaged) (<= (utf8-size (canonical-json unpaged)) limit))
+      unpaged
+      ;; Include the source digest so changing even an off-page goal invalidates
+      ;; the block digest, wake reason, and any retained page basis.
+      (let [value {"items" unpaged "source" source-digest}
+            path ["items"]]
+        (page-at value path (largest-page value path limit))))))
+
 (defn- slow-block [cache section model profile scale]
   (let [unpaged (unpaged-slow cache section model)]
     (memo cache [:block section profile scale] [unpaged]
-          #(let [value (fit-section profile section scale unpaged)
-                 source-digest (page-source-digest cache section unpaged)]
+          #(let [source-digest (page-source-digest cache section unpaged)
+                 value (if (= section "goals")
+                         (fit-goals profile scale unpaged source-digest)
+                         (fit-section profile section scale unpaged))]
              {:value value :digest (if (identical? value unpaged) source-digest (digest value))
               :source-digest source-digest}))))
 
@@ -1334,7 +1347,7 @@
                (= expected (page-source-digest cache section unpaged)))))))
 
 (defn inspect
-  "Rows `offset`..`offset+limit` of one table or schedule array, read from the
+  "Rows `offset`..`offset+limit` of one table or ordered array, read from the
   unpaged projection of `input`: how a consumer reads past a page marked
   `more`. `path` is a section name and table keys, e.g. [\"rig\" \"fixtures\"].
   The page identifies the fitted snapshot of that state. Pass its `:base`
@@ -1345,7 +1358,7 @@
   (let [path (when (sequential? path) (vec path))
         [section & table-path] path
         _ (when-not (or (some #{(vec table-path)} (table-paths section))
-                        (#{["rig" "groups"] ["sched" "recent"]} path))
+                        (#{["rig" "groups"] ["sched" "recent"] ["goals"]} path))
             (throw (ex-info "No such table" {:path path})))
         profile (parse-profile profile)
         session (parse-session session)
@@ -1357,21 +1370,23 @@
             (throw (ex-info "Observation page base is no longer available"
                             {:code :observation-page-stale :http/status 409})))
         value (case section
-                ("rig" "catalog") (unpaged-slow cache section model)
+                ("rig" "catalog" "goals") (unpaged-slow cache section model)
                 "run" (run-section model {:session session :salt (:salt store)})
                 "sched" (sched-section model {:session session :salt (:salt store)})
                 "look" (look-section model output :full (memo cache [:rig-index] [(:rig model)] #(rig-index (:rig model))))
                 (throw (ex-info "Section has no pageable table" {:section section})))
         table (if (seq table-path) (get-in value table-path) value)
         rows (if (vector? table) table (get table "rows"))]
-    (when-not (or (map? rows) (and (vector? table) (= "sched" section)))
+    (when-not (or (map? rows) (and (vector? table) (#{"sched" "goals"} section)))
       (throw (ex-info "No such table" {:path path})))
     (when-not (and (nat-int? offset) (pos-int? limit) (<= limit 256))
       (throw (ex-info "Inspect needs a nonnegative offset and a limit of 1 to 256" {:offset offset :limit limit})))
     (let [doc (or prior (first (fit-observation store input {:profile profile :session session})))
           page {"schema" schema "kind" "page" "path" path "id" (:id doc)
                 "token" (:token doc) "digest" (:digest doc) "blocks" (:blocks doc)
-                "legend" (if (vector? table) (get-in value ["legend" (last path)]) (get table "legend"))
+                "legend" (cond (= "goals" section) []
+                               (vector? table) (get-in value ["legend" (last path)])
+                               :else (get table "legend"))
                 "offset" offset "total" (count rows)
                 "rows" (if (vector? rows) (vec (take limit (drop offset rows))) (into (sorted-map) (take limit (drop offset rows))))}]
       (when prior
