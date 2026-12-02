@@ -1503,12 +1503,14 @@
                 blocked (first (filter #(get-in status [% :in-flight?]) queries))
                 kept (vec (remove #{busy blocked} queries))]
             (send-control reader {:op :queries :queries kept})
-            (doseq [frame (range 6 9)] (publish! frame) (Thread/sleep 5))
             (testing "dropping a refused and a blocked query does not hold the reader"
-              (let [view (follow-reader #(and (= 10 (count (:subscriptions %))) (= 8 (:frame-number %))))]
+              ;; A frame advance alone leaves the query-only view unchanged.
+              (let [view (follow-reader #(= 10 (count (:subscriptions %))))]
                 (is (= (set kept) (set (keys (:subscriptions view)))))))
             (is (= 1 @closes) "The refused lease retired and closed at once")
             (is (= #{blocked} (:closing (stream/sampling-status hub))) "The blocked lease closes after its sample"))
+          (doseq [frame (range 6 9)] (publish! frame))
+          (is (= 8 (:frame-number (follow-spectator #(= 8 (:frame-number %))))))
           (deliver release true)
           (let [view (follow-reader (fn [v] (every? #(= 8 (get-in % [:value :frame])) (vals (:subscriptions v)))))]
             (is (= 10 (count (:subscriptions view))))
