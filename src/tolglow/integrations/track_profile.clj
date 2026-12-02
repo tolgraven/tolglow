@@ -130,7 +130,7 @@
 
 (defn- portable-column [[minimum maximum & squares] frames]
   (into [(portable-level minimum) (portable-level maximum)]
-        (map #(portable-level (min 1.0 (Math/sqrt (/ % frames)))) squares))
+        (map #(portable-level (min 1.0 (Math/sqrt (/ % frames)))) squares)))
 
 (defn- finish-waveform [{:keys [bins frames-per-bin partial partial-frames]}]
   {:version waveform-version :frames-per-bin frames-per-bin
@@ -197,7 +197,7 @@
                    (cond-> windows (:window observation) (conj (:window observation)))
                    (cond-> events (:event observation)
                      (conj (reference-event (:event observation) beat-grid position-ms)))
-                   (append-waveform waveform samples coefficients)))))))))
+                   (append-waveform waveform samples coefficients))))))))
 
 (defn- signature [{:keys [bass-pattern accent-pattern]}]
   {:bass-notes (mapv (fn [notes]
