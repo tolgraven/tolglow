@@ -4437,10 +4437,14 @@
                                      (:history-command-outcomes before []) [])
                  previous-source-outcomes (if (= epoch (get-in before [:model :epoch]))
                                             (:parameter-source-outcomes before []) [])
+                 previous-staged-outcomes (if (= epoch (get-in before [:model :epoch]))
+                                            (:staged-command-outcomes before []) [])
                  next-state (assoc next-state :history-command-outcomes
                                    (operator-history/committed-outcomes previous-outcomes epoch message-receipts)
                                    :parameter-source-outcomes
-                                   (parameter-sources/committed-outcomes previous-source-outcomes epoch message-receipts))]
+                                   (parameter-sources/committed-outcomes previous-source-outcomes epoch message-receipts)
+                                   :staged-command-outcomes
+                                   (cue-staging/committed-outcomes previous-staged-outcomes epoch message-receipts))]
              (when (or (seq (get-in next-state [:output :fog-demands])) @(:fog-deadlines runtime))
                (swap! (:fog-deadlines runtime) fog-deadline/remember
                       (or (:frame-id presentation-token) (get-in next-state [:model :frame-number] 0))
@@ -4569,7 +4573,7 @@
 
       :else (deliver reply {:status :rejected :code :unknown-gesture :command-id (:command-id payload)}))))
 
-(defn- enqueue! [runtime type payload authority checkpoint-request]
+(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome?]}]
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
@@ -4621,6 +4625,7 @@
                                                        :ingress-order (vswap! (:ingress-order runtime) inc)}
                                                 (and (#{:command :import} type) authority) (assoc :authority authority)
                                                 checkpoint-request (assoc ::checkpoint-request checkpoint-request)
+                                                staged-outcome? (assoc ::cue-staging/stream-outcome? true)
                                                 (string? receipt-id)
                                                 (assoc ::rig-receipt {:id receipt-id
                                                                       :identity {:runtime-id (:id runtime) :show-id (:show-id before)
@@ -4655,6 +4660,12 @@
   ([runtime payload] (submit! runtime :command payload))
   ([runtime type payload] (submit! runtime type payload nil))
   ([runtime type payload authority] (enqueue! runtime type payload authority nil)))
+
+(defn submit-staged-action!
+  "Submit a stage action from Studio's trusted listener and retain its owner
+  reply for the committed Studio stream."
+  [runtime payload]
+  (enqueue! runtime :command payload nil {:staged-outcome? (cue-staging/stage-actions (:op payload))}))
 
 (defn quantized-cue-status
   "Return a queued, fired, cancelled or missed launch receipt by command ID."
@@ -5423,7 +5434,8 @@
   (enqueue! runtime :import {:runtime-id (:id runtime) :expected-epoch epoch
                              :expected-source-show-id show-id :source source}
             nil
-            (when receipt-id {:id receipt-id :identity {:runtime-id (:id runtime) :show-id show-id :epoch epoch}})))
+            (when receipt-id {:checkpoint-request {:id receipt-id
+                                                   :identity {:runtime-id (:id runtime) :show-id show-id :epoch epoch}}})))
 
 (defn- load-legacy!
   "Restore a checkpoint from before the update while holding it, so no other

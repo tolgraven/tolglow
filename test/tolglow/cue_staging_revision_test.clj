@@ -8,6 +8,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [tolglow.connections :as connections]
+            [tolglow.cue-staging :as staging]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.studio.access :as access]
@@ -323,3 +324,21 @@
                 (:history-command-outcomes (show/snapshot rt)))
           "a refused staged edit reaches the history outcome stream")
       (finally (show/stop! rt)))))
+
+(deftest staged-owner-receipts-are-bounded-deduplicated-and-epoch-scoped
+  (let [message (fn [id sequence]
+                  [{::staging/stream-outcome? true :expected-epoch 3
+                    :payload {:op :cue-stage/launch :command-id id :stage-id "warm" :stage-sequence sequence}}
+                   [nil {:status :rejected :command-id id :code :stage-revised :message (apply str (repeat 300 "x"))}]])
+        messages (mapv #(message (str %) 0) (range 132))
+        collected (staging/committed-outcomes [] 3 messages)
+        existing (last messages)
+        next-opening (message "131" 1)
+        old-epoch (assoc-in (message "old" 0) [0 :expected-epoch] 2)
+        unmarked (update (message "unmarked" 0) 0 dissoc ::staging/stream-outcome?)]
+    (is (= 128 (count collected)))
+    (is (= ["4" "131"] (mapv :command-id [(first collected) (peek collected)])))
+    (is (= 256 (count (:message (peek collected)))))
+    (is (identical? collected (staging/committed-outcomes collected 3 [existing old-epoch unmarked])))
+    (let [opened-again (staging/committed-outcomes collected 3 [next-opening])]
+      (is (= [0 1] (mapv :stage-sequence (filter #(= "131" (:command-id %)) opened-again)))))))

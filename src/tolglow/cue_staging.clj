@@ -45,7 +45,48 @@
 
 (def target-kind "The edit history target kind of a staged parameter." :staged-param)
 
-(def operations #{:cue-stage/open :cue-stage/edit :cue-stage/launch :cue-stage/cancel})
+(def stage-actions #{:cue-stage/open :cue-stage/launch :cue-stage/cancel})
+
+(def operations (conj stage-actions :cue-stage/edit))
+
+(def ^:private outcome-limit 128)
+
+(defn- outcome-key [{:keys [op command-id stage-id stage-sequence]}]
+  [op command-id stage-id (when-not (= :cue-stage/open op) stage-sequence)])
+
+(defn- bounded-id? [value]
+  (and (string? value) (<= 1 (count value) 128)))
+
+(defn- action-outcome [epoch [{:keys [expected-epoch payload] :as entry} [_ ack]]]
+  (when (and (::stream-outcome? entry) (= epoch expected-epoch))
+    (let [{:keys [op command-id]} payload
+          {:keys [status code reason message revision]} ack
+          stage-id (get payload :stage-id (when (= :cue-stage/open op) command-id))
+          stage-sequence (if (= :cue-stage/open op) (:stage-sequence ack) (:stage-sequence payload))]
+      (when (and (stage-actions op) (bounded-id? command-id) (bounded-id? stage-id)
+                 (or (#{:accepted :rejected :fired :missed :cancelled} status)
+                     (and (= :cue-stage/launch op) (= :pending status) (= command-id (:command-id ack)))))
+        (cond-> {:op op :command-id command-id :epoch epoch :stage-id stage-id :status status}
+          (nat-int? stage-sequence) (assoc :stage-sequence stage-sequence)
+          (nat-int? revision) (assoc :revision revision)
+          (keyword? code) (assoc :code code)
+          (keyword? reason) (assoc :reason reason)
+          (string? message) (assoc :message (subs message 0 (min (count message) 256))))))))
+
+(defn committed-outcomes
+  "Retain the first committed reply for each Studio stage action. The owner
+  supplies the original queue entry. Only opted-in entries in the live epoch
+  can add a receipt. The cue scheduler owns subsequent launch transitions."
+  [previous epoch message-receipts]
+  (if-let [completed (seq (keep (partial action-outcome epoch) message-receipts))]
+    (let [[_ outcomes] (reduce (fn [[seen outcomes] outcome]
+                                (let [key (outcome-key outcome)]
+                                  (if (contains? seen key)
+                                    [seen outcomes]
+                                    [(conj seen key) (conj outcomes outcome)])))
+                              [(into #{} (map outcome-key) previous) previous] completed)]
+      (if (identical? outcomes previous) previous (vec (take-last outcome-limit outcomes))))
+    previous))
 
 (def domain-operations
   "Operations admitted as ordinary domain commands by the show reducer.
@@ -58,8 +99,6 @@
 
 (defn- fail! [code message & [details]]
   (throw (ex-info message (cond-> {:control/error code} details (assoc :details details)))))
-
-(defn- stage-id? [x] (and (string? x) (<= 1 (count x) 128)))
 
 (defn target
   "The history target of one staged parameter."
@@ -257,7 +296,7 @@
         current (state model)
         cue (get-in model [:registry :cues cue-id])
         effect (when cue (effect-definition model cue))]
-    (when-not (stage-id? stage-id)
+    (when-not (bounded-id? stage-id)
       (fail! :invalid-stage "A stage ID is a string of 1 to 128 characters"))
     (when (get-in current [:stages stage-id])
       (fail! :stage-exists "That stage is already open"))
@@ -345,7 +384,7 @@
       (contains? payload :instance-id)
       (rejected model payload :invalid-command "Address either a stage or an instance")
 
-      (not (and (stage-id? stage-id) (keyword? param)))
+      (not (and (bounded-id? stage-id) (keyword? param)))
       (rejected model payload :invalid-stage "A staged command needs a stage ID and a parameter")
 
       (and (not cached?) (different-opening? payload (:sequence (raw-stage model stage-id))))
@@ -414,7 +453,7 @@
         current (stage model stage-id)
         addressed (select-keys payload launch-preconditions)]
     (cond
-      (not (stage-id? stage-id))
+      (not (bounded-id? stage-id))
       (rejected model payload :invalid-stage "A stage ID is a string of 1 to 128 characters")
 
       ;; A retry is the same launch only if it was this stage's.
@@ -465,7 +504,7 @@
         recorded (or (get-in model [:control :history (str command-id "/sample") :command]) (:command cached))
         schema (get-in current [:definition :params param])]
     (cond
-      (not (and (stage-id? stage-id) (keyword? param) (some? command-id)))
+      (not (and (bounded-id? stage-id) (keyword? param) (some? command-id)))
       (rejected model payload :invalid-command "A staged edit needs a stage, a parameter and a command ID")
 
       cached

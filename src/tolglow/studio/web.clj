@@ -4,6 +4,7 @@
   (:require [tolglow.studio.access :as access]
             [tolglow.studio.origin :as origin]
             [clojure.data.json :as json]
+            [tolglow.cue-staging :as cue-staging]
             [tolglow.data :as data]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.operator-history :as operator-history]
@@ -352,14 +353,17 @@
       (acknowledgement {:status :rejected :code :operator-required :command-id (:command-id json-params)
                         :message "Edit history requires a trusted operator"}))))
 
-(defn- command-handler [submit! heartbeat! submit-history!]
+(defn- command-handler [submit! heartbeat! submit-history! submit-staged-action!]
   (let [submit (submit-handler submit! heartbeat! :command)
+        stage-action (submit-handler submit-staged-action! heartbeat! :command)
         history (available submit-history! "Operator history unavailable" (history-handler submit-history!))
         staged (available submit-history! "Operator history unavailable" (staged-edit-handler submit-history! heartbeat!))]
     (fn [request]
       (cond
         (history-operations (get-in request [:json-params :op])) (history request)
         (staged-edit? (:json-params request)) (staged request)
+        (and submit-staged-action! (access/operator-authority request)
+             (cue-staging/stage-actions (get-in request [:json-params :op]))) (stage-action request)
         :else (submit request)))))
 
 (defn- query-fields [request defaults]
@@ -523,14 +527,14 @@
              [(str prefix suffix)
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
-(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! heartbeat! provider-put! chat! chat-select!
+(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
                              app-agent! checkpoint! cue-variation-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! parameter-frames!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
-              [path (if (= :command op) (command-handler submit! heartbeat! submit-history!)
+              [path (if (= :command op) (command-handler submit! heartbeat! submit-history! submit-staged-action!)
                                       (submit-handler submit! heartbeat! op))]))
    (post-actions "/api/application-agents/" app-agent! ok
                  {"configure" :configure "start" :start "cancel" :cancel} "Application agents unavailable")
