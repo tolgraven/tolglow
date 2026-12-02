@@ -572,6 +572,33 @@
           (is (empty? (:errors (session/snapshot device))))))
       (finally (show/stop! runtime)))))
 
+(deftest push-3-browser-receipt-restores-the-cue-grid-after-xyz-lift
+  (let [runtime (show/create-runtime {:model (xyz-model) :workspace-options nil})
+        captures {:open! (constantly :browser) :capture! (fn [_ view] view) :close! (constantly nil)}
+        sink {:open! (constantly :display) :render! (fn [_ _]) :close! (constantly nil)}
+        await (fn [predicate]
+                (let [deadline (+ (System/nanoTime) 3000000000)]
+                  (loop []
+                    (cond (predicate) true
+                          (< (System/nanoTime) deadline) (do (Thread/sleep 5) (recur))
+                          :else false))))]
+    (try
+      (submit! runtime {:op :cue/launch :cue-id :ember})
+      (with-redefs [display/process-capture (constantly captures)]
+        (let [transport (show/push-browser-display runtime {:device :push-3 :sink sink :presentation-receipts? true})
+              {:keys [device packet! press! lift!]}
+              (ratio-pad-session runtime :poly-aftertouch {[1 0] 14}
+                                 {:encoder-bindings {:period {:param :xyz}} :display transport})
+              local #(:local (session/snapshot device))]
+          (packet! [0x92 9 127])
+          (is (await #(= :xyz-pads (get-in (local) [:pad-overlay-presented :layout]))))
+          (packet! [0x82 9 0])
+          (is (await #(nil? (:pad-overlay-generation (local)))))
+          (press! 14)
+          (lift! 14)
+          (is (some #(= :merlot (:cue-id %)) (vals (:instances (model runtime)))))))
+      (finally (show/stop! runtime)))))
+
 (deftest push-3-free-ratios-include-the-current-value-at-a-bounded-grid-position
   (let [runtime (show/create-runtime {:model (fixture-model) :workspace-options nil})]
     (try

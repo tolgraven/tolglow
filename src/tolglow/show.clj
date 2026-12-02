@@ -4949,11 +4949,11 @@
     (leasing-response-samples runtime #(deref reading?)
      (display/browser-display
      (assoc options :project!
-            (fn [view]
+            (fn [requested]
               (let [snapshot (assoc @(:state runtime) :runtime-id (:id runtime))
                     model (:model snapshot)
                     config (get-in model [:settings :controllers :push-display])
-                    view (push-knobs/project-display model view)
+                    view (push-knobs/project-display model requested)
                     mode (if (:pad-overlay view) :parameters
                              (or (:display-mode view) (:mode config) :parameters))
                     _ (reset! reading? (and (not (:pad-overlay view)) (contains? #{:parameters :audio} mode)))
@@ -4974,9 +4974,12 @@
                                  (and (= :simulator mode) (:scene scene) (:room-parameter-overlay? config true))
                                  (merge (project-parameters snapshot view)
                                         {:room-parameter-overlay? true})))
-                             :else view)]
-                (cond-> (page-overview/project-display pages model visual)
-                  (personalities/active model) (assoc :personality (:push (personality-views runtime model)))))))))))
+                             :else view)
+                    projected (cond-> (page-overview/project-display pages model visual)
+                                (personalities/active model) (assoc :personality (:push (personality-views runtime model))))]
+                ;; Parameter projection rebuilds the view map. The blank frame
+                ;; must still acknowledge the generation that closed the pad grid.
+                (vary-meta projected #(merge (meta requested) %)))))))))
 
 (defn- push-native-display [runtime]
   (let [project-parameters (push-parameter-projector)]
