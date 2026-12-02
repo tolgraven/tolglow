@@ -38,6 +38,7 @@
             [tolglow.autopilot.actions :as conductor-actions]
             [tolglow.automation.policy :as policy]
             [tolglow.spatial :as spatial]
+            [tolglow.video.edit-history :as video-history]
             [tolglow.video.mapping :as video-mapping]
             [tolglow.spatial.actions :as spatial-actions]
             [tolglow.spatial.cues :as spatial-cues]
@@ -386,6 +387,10 @@
   (when (contains? (:extensions model) knob-presets/state-key)
     (check! (knob-presets/valid-saved-state? (get-in model [:extensions knob-presets/state-key]))
             [:extensions knob-presets/state-key] "Invalid knob looks"))
+  ;; Video edit history (#672-#674).
+  (when (contains? (:extensions model) video-history/state-key)
+    (check! (video-history/valid-saved-state? (get-in model [:extensions video-history/state-key]))
+            [:extensions video-history/state-key] "Invalid video edit history"))
   (check! (map? (:settings model {})) [:settings] "Settings must be an explicit portable map")
   (try (group-channels/validate-state! model)
        (catch clojure.lang.ExceptionInfo error
@@ -395,7 +400,7 @@
   (try (surface/validate-state! model)
        (when-let [s (get-in model [:settings :controllers])] (surface/validate-settings! s))
        (catch clojure.lang.ExceptionInfo error
-         (fail! [:extensions :tolglow.surface.link/state] (ex-message error))))
+         (fail! (:path (ex-data error) [:extensions :tolglow.surface.link/state]) (ex-message error))))
   (lighting-scenes/validate-state! model)
   (try (personalities/validate-state! model)
        (catch clojure.lang.ExceptionInfo error
@@ -464,12 +469,14 @@
   (when-let [integrations (:integrations model)]
     (check! (map? integrations) [:integrations] "Integration configuration must be a map")
     (when-let [bridge (:ableton integrations)] (validate-ableton! bridge [:integrations :ableton])))
+  (when (contains? model :event-subscribers)
+    (event-subscribers/validate-state (:event-subscribers model))
+    (event-subscribers/validate-ramp-destinations! model))
   (cond-> model
     (get-in model [:integrations :agents]) (update-in [:integrations :agents] agents/validate-state)
     (get-in model [:integrations :fixtures]) (update-in [:integrations :fixtures] fixture-service/validate-state)
     (get-in model [:integrations :sync]) (update-in [:integrations :sync] live-sync/validate-state)
     (get-in model [:integrations :repl]) (update-in [:integrations :repl] repl-manager/validate-state)
-    (contains? model :event-subscribers) (update :event-subscribers event-subscribers/validate-state)
     (contains? model :reactive) (update :reactive reactive-registry/validate-registry)))
 
 (defn validate-frame-output
@@ -592,7 +599,10 @@
     ;; predictive windows. The restore path can regenerate them safely.
     ;; An unkept generated knob candidate (#667) is a draft, never saved.
     (cond-> {:schema-version schema-version
-             :model (validate-model (save-auto (prepare-edit-history (cue-timing/without-queue (dissoc model :knob-candidates)))))}
+             :model (validate-model (save-auto (prepare-edit-history (cue-timing/without-queue
+                                                                       (cond-> (dissoc model :knob-candidates)
+                                                                         ;; Version 1 when no knob needs version 2 (#667).
+                                                                         (:knobs model) (update :knobs knobs/saved-state))))))}
       (and (some? frame-output) (not sampled?)) (assoc :frame-output (validate-frame-output model frame-output)))))
 
 (defn freeze
@@ -697,7 +707,7 @@
                                              {:show-id (:show-id model) :epoch epoch :instance-ids ids})
                 (:event-subscribers saved) (update :event-subscribers event-subscribers/restore ids)
                 (:routing saved) (update :routing routing/restore-state {:epoch epoch :instance-ids ids})
-                (:knobs saved) (update :knobs knobs/restore ids epoch)
+                (:knobs saved) (update :knobs knobs/restore ids epoch (get-in saved [:transport :beat]))
                 (:audio-lfos saved) (update :audio-lfos audio-lfo/restore)
                 (:sensors saved) (update :sensors #(remap-references % ids owners))
                 (:reactive saved) (update :reactive #(remap-references % ids owners)))
