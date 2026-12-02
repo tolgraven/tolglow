@@ -129,10 +129,13 @@
             (is (= :stage-replaced (:code (submit (assoc command :stage-sequence old) 5))) (str command)))
           (is (= [:staged 0.2] ((juxt :status #(get-in % [:params :level])) (staged runtime "warm"))))
           (is (empty? (:instances (model runtime))))
-          (let [launch {:op :cue-stage/launch :stage-sequence new :grid {:bars 1} :command-id "launch-new"}
+          (let [version (:effect-version (staged runtime "warm"))
+                launch {:op :cue-stage/launch :stage-sequence new :expected-effect-version version
+                        :grid {:bars 1} :command-id "launch-new"}
                 receipt (submit launch 10)]
             (is (= :pending (:status receipt)))
             (is (:duplicate? (submit launch 11)))
+            (is (= :command-id-conflict (:code (submit (assoc launch :expected-effect-version (inc version)) 12))))
             (show/tick! runtime 2000)
             (is (= [[:ice 0.2]] (mapv (juxt :cue-id #(get-in % [:params :level])) (vals (:instances (model runtime))))))
             (is (= :accepted (:status (submit launch 2010)))))))

@@ -405,10 +405,14 @@
                 (if (accepted? result) (:model result) model)))
             model (map-indexed vector open))))
 
+(def ^:private launch-preconditions
+  [:stage-id :stage-sequence :expected-cue-version :expected-effect-version])
+
 (defn- launch [model {:keys [stage-id command-id grid raw] :as payload} {:keys [command schedule]}]
   (let [cached (get-in model [:control :history command-id])
         queued (cue-timing/queued-command model command-id)
-        current (stage model stage-id)]
+        current (stage model stage-id)
+        addressed (select-keys payload launch-preconditions)]
     (cond
       (not (stage-id? stage-id))
       (rejected model payload :invalid-stage "A stage ID is a string of 1 to 128 characters")
@@ -416,11 +420,10 @@
       ;; A retry is the same launch only if it was this stage's.
       (or cached queued (cue-timing/receipt model command-id))
       (cond
-        (and (= stage-id (get-in cached [:command :stage-id]))
-             (= (:stage-sequence payload) (get-in cached [:command :stage-sequence])))
+        (= addressed (select-keys (:command cached) launch-preconditions))
         {:model model :events [] :ack (assoc (:ack cached) :stage-id stage-id) :replayed? true}
 
-        (and queued (= stage-id (:stage-id queued)) (= (:stage-sequence payload) (:stage-sequence queued)))
+        (= addressed (select-keys queued launch-preconditions))
         {:model model :events [] :ack (assoc (cue-timing/receipt model command-id) :duplicate? true :stage-id stage-id)}
 
         :else (rejected model payload :command-id-conflict "Command ID reused with different data"))
@@ -444,8 +447,8 @@
       :else
       (let [settled (settle-gestures model stage-id payload command)
             frozen (raw-stage settled stage-id)
-            request (merge (envelope payload)
-                           {:op :cue/launch :cue-id (:cue-id frozen) :stage-id stage-id :command-id command-id
+            request (merge (envelope payload) addressed
+                           {:op :cue/launch :cue-id (:cue-id frozen) :command-id command-id
                             :launch (merge {:mode :persistent} (:launch frozen))})
             scheduled (update-in settled (conj path :stages stage-id) #(-> % (assoc :status :scheduled :launch-command-id command-id)
                                                                          (dissoc :last-launch :revised)))
