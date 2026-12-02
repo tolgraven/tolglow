@@ -1,0 +1,45 @@
+{
+  "origin": "http://127.0.0.1:19917",
+  "startedAt": "2026-12-02T19:23:46.582Z",
+  "checks": {
+    "Send to Live ran the host command through the bridge and the panel shows its status": {
+      "line": "Capture tracks ready in Live: Tolglow Capture (ch 1) · playback returns to the show · last send wrote 1 clip · clip open in Live",
+      "summary": "Capture 1 · 8 bars · 2 activations of amber, breathe · 0 parameter moves",
+      "clip": "clip:101",
+      "setup": {
+        "ready?": true,
+        "route": "tolglow-buffer",
+        "tracks": [
+          {
+            "channel": 1,
+            "track-id": "track:2",
+            "name": "Tolglow Capture"
+          }
+        ],
+        "problems": [],
+        "applied": [
+          {
+            "op": "ensure-track",
+            "status": "executed"
+          },
+          {
+            "op": "configure-track",
+            "status": "executed"
+          }
+        ]
+      },
+      "tracks": "{:selected \"clip:101\", :tracks [{:name \"Bass\", :arm? true, :monitor :auto, :input {:port \"Keyboard\", :channel 1}} {:name \"Tolglow Capture\", :arm? true, :monitor :auto, :input {:port \"Tolglow\", :channel 16}}]}"
+    },
+    "Open clip in Live focuses the sent clip": {
+      "status": "executed",
+      "clip-id": "clip:101",
+      "view": "Detail/Clip"
+    },
+    "the panel fits a 390 px wide phone viewport and reads the saved status on open": {
+      "pageOverflow": 0,
+      "panelOverflow": 0
+    }
+  },
+  "result": "pass",
+  "finishedAt": "2026-12-02T19:24:02.656Z"
+}
