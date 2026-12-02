@@ -154,7 +154,7 @@
   (transition db (into [event [:look "saved"]] args)))
 
 (deftest saving-a-saved-envelope-sends-only-changed-stages-and-waits-for-the-projection
-  (let [link (saved-envelope-link)
+  (let [link (assoc-in (saved-envelope-link) [:destination :cue-id] "tint")
         db0 (envelope-db link)
         state #(@#'knobs/envelope-editor % [:look "saved"])
         open (:db (envelope-transition db0 ::knobs/toggle-envelope))
@@ -167,6 +167,7 @@
     (is (= {:attack "8" :release "7/8" :accelerate "3/4"}
            (@#'knobs/envelope-form (:envelope link))))
     (is (= :studio/send-command effect))
+    (is (true? (:typed? request)) "the command must preserve the owner's string cue ID")
     (is (= {:op :knob/link
             :fields {:knob-id :look :link (select-keys link [:id :destination])
                      :expected-envelope (:envelope link)

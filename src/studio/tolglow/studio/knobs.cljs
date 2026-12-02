@@ -495,7 +495,7 @@
                           :expected-envelope (:envelope link) :envelope-changes changes}
                   [effect request] (events/command db :knob/link fields [::envelope-acked row id])]
               {:db (assoc-in db envelope-editor-path (assoc (dissoc editor :error) :request id))
-               :fx [[effect (assoc request :on-failure [::envelope-failed row id])]]})))))))
+               :fx [[effect (assoc request :typed? true :on-failure [::envelope-failed row id])]]})))))))
 
 (rf/reg-event-db ::envelope-failed
   (fn [db [_ row id message]]
