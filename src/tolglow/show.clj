@@ -587,7 +587,7 @@
      ;; the last clips sent and focused, and the decoder for clip playback
      ;; from the capture tracks. The player lock orders playback events with
      ;; the owner's acknowledgements and a setup's rebinding; no IO under it.
-     :desired nil :setup nil :sent nil :focus nil
+     :generation (Object.) :desired nil :setup nil :sent nil :focus nil
      :player nil :player-lock (Object.) :player-epoch nil :inbox [] :inbox-dropped 0 :replies {} :end-replies {}
      ;; {:tracks {track-id channel} :names {track-id name}} from the last
      ;; successful setup read-back; :stale says why a binding was dropped.
@@ -609,7 +609,7 @@
     (when (:enabled? @state)
       (let [{:keys [layout desired]} (get-in model live-capture/saved-path)]
         (locking (:player-lock @state)
-          (swap! state assoc :layout (or layout {}) :desired desired :setup nil :sent nil :focus nil :last nil
+          (swap! state assoc :generation (Object.) :layout (or layout {}) :desired desired :setup nil :sent nil :focus nil :last nil
                  :player nil :player-epoch nil :inbox [] :replies {} :end-replies {} :binding nil :stale nil))))))
 
 (def default-video-waiters
@@ -5995,7 +5995,7 @@
                                               {:bpm (or (get-in phrase [:source :bpm]) 120)})}))
       :setup (live-capture-setup! runtime (live-bridge-connection runtime))
       :send (live-capture-send! runtime (live-bridge-connection runtime) payload)
-      :focus (live-capture-focus! runtime (live-bridge-connection runtime) payload))))
+      :focus (live-capture-focus! runtime (live-bridge-connection runtime) payload (:generation @state)))))
 
 (defn capture-phrase!
   "Capture the last bars from the REPL; returns the summary with :phrase.
@@ -6037,31 +6037,43 @@
         (assoc :layout layout :desired desired :setup (live-capture/setup-summary verdict))
         (bind-capture-player layout verdict))))
 
+(defn- current-capture-state! [state generation]
+  (let [snapshot @state]
+    (when-not (identical? generation (:generation snapshot))
+      (throw (ex-info "The show changed during Live capture"
+                      {:http/status 409 :reason :show-replaced})))
+    snapshot))
+
+(defn- update-current-capture! [state generation f & args]
+  (locking (:player-lock @state)
+    (current-capture-state! state generation)
+    (apply swap! state f args)))
+
 (defn- capture-setup-verdict!
   "Set the capture tracks up through conn, bind the playback decoder and
   return the full verdict. Serialized with sends; IO never runs under the
   player lock."
-  [runtime conn]
+  [runtime conn generation]
   (let [state (:phrase-capture runtime)]
     (locking state
-      (let [{:keys [layout desired]} @state
+      (let [{:keys [layout desired]} (current-capture-state! state generation)
             layout (base-layout runtime layout)
             live (get-in (sync/export-state (connections/sync (:connections runtime))) [:config :live])
             desired (live-capture/desired layout desired {:port (:feed-port live)})
             verdict (live-capture/setup! conn desired)]
-        (locking (:player-lock @state)
-          (swap! state apply-capture-setup layout desired verdict))
+        (update-current-capture! state generation apply-capture-setup layout desired verdict)
         verdict))))
 
 (defn- live-capture-setup! [runtime conn]
-  (live-capture/setup-summary (capture-setup-verdict! runtime conn)))
+  (live-capture/setup-summary (capture-setup-verdict! runtime conn (:generation @(:phrase-capture runtime)))))
 
 (defn- live-capture-focus!
   "Select a captured clip and open Live's Clip View, after an acknowledged
   surface handoff when :handoff? is true. Every outcome is reported."
-  [runtime conn {:keys [clip-id handoff?]}]
+  [runtime conn {:keys [clip-id handoff?]} generation]
   (let [state (:phrase-capture runtime)
-        clip-id (or clip-id (get-in @state [:sent :clips 0 :clip-id])
+        snapshot (current-capture-state! state generation)
+        clip-id (or clip-id (get-in snapshot [:sent :clips 0 :clip-id])
                     (throw (ex-info "Send a capture to Live first, or name a clip" {:http/status 409})))
         handoff (when handoff?
                   (let [manager (connections/sync (:connections runtime))
@@ -6083,9 +6095,9 @@
                                     {:status :indeterminate :code :no-receipt})))))))
         result (if (and handoff (not= :executed (:status handoff)))
                  {:status (:status handoff) :code (or (:code handoff) :handoff-failed) :clip-id clip-id}
-                 (live-capture/show-clip! conn clip-id))
+                 (do (current-capture-state! state generation) (live-capture/show-clip! conn clip-id)))
         result (cond-> result handoff (assoc :handoff handoff))]
-    (swap! state assoc :focus result)
+    (update-current-capture! state generation assoc :focus result)
     result))
 
 (defn- live-capture-send!
@@ -6094,7 +6106,8 @@
   [runtime conn {:keys [capture? focus?] :as options}]
   (let [state (:phrase-capture runtime)]
     (locking state
-      (let [captured (when-not (false? capture?)
+      (let [generation (:generation @state)
+            captured (when-not (false? capture?)
                        (capture-action! runtime :capture (select-keys options [:bars :end-beat])))]
         (if (= :empty (:status captured))
           (assoc captured :live {:status :nothing-to-send})
@@ -6104,20 +6117,20 @@
                                                (:last @state))
                 _ (when-not last (throw (ex-info "Capture a phrase first" {:http/status 409})))
                 summary (or (some-> captured (dissoc :phrase)) (assoc (capture-summary last) :status :captured))
-                verdict (capture-setup-verdict! runtime conn)
+                verdict (capture-setup-verdict! runtime conn generation)
                 setup (live-capture/setup-summary verdict)
                 ;; Later captures only add addresses, so the current layout
                 ;; encodes this phrase exactly as its own did.
-                layout (:layout @state)
+                layout (:layout (current-capture-state! state generation))
                 written (if (:ready? verdict)
                           (live-capture/write! conn verdict phrase layout
                                                {:name (or (:name options) (str "Tolglow capture " id))
                                                 :slot-index (:slot-index options)})
                           {:status :not-ready :clips [] :partial-clips []})
                 sent (assoc written :capture-id id)
-                _ (swap! state assoc :sent sent)
+                _ (update-current-capture! state generation assoc :sent sent)
                 focus (when (and (not (false? focus?)) (seq (:clips written)))
-                        (live-capture-focus! runtime conn (select-keys options [:handoff?])))]
+                        (live-capture-focus! runtime conn (select-keys options [:handoff?]) generation))]
             (assoc summary :live (cond-> (assoc sent :setup setup) focus (assoc :focus focus)))))))))
 
 (defn setup-live-capture!

@@ -864,7 +864,8 @@
       (at! f 0)
       (perform! f)
       (start-bridge! f)
-      (show/capture-phrase! rt {:bars 1 :end-beat 4})
+      (show/capture-phrase! rt {:bars 1 :end-beat 2})
+      (is (= #{:red} (set (keys (get-in @(:phrase-capture rt) [:layout :cues])))))
       (with-redefs [live-capture/setup! (fn [connection desired]
                                           (deliver entered true)
                                           (when-not (deref resume 5000 false) (throw (ex-info "Setup barrier timed out" {})))
@@ -880,4 +881,39 @@
               (let [{:keys [layout last player]} @(:phrase-capture rt)]
                 (is (= allocated layout (:layout last) (:layout player)))))
             (finally (deliver resume true)))))
+      (finally (show/stop! rt)))))
+
+(deftest loading-a-show-during-live-setup-retires-the-pending-send
+  (let [{:keys [rt] :as f} (fixture)
+        entered (promise)
+        resume (promise)
+        writes (atom 0)
+        setup! live-capture/setup!]
+    (try
+      (at! f 0)
+      (let [saved (show/export-show-source rt)]
+        (perform! f)
+        (start-bridge! f)
+        (with-redefs [live-capture/setup! (fn [conn desired]
+                                            (let [verdict (setup! conn desired)]
+                                              (deliver entered true)
+                                              (when-not (deref resume 10000 false)
+                                                (throw (ex-info "No show replacement" {})))
+                                              verdict))
+                      live-capture/write! (fn [& _] (swap! writes inc) {:clips []})]
+          (let [result (future
+                         (try
+                           (show/send-capture! rt {:bars 2 :end-beat 8})
+                           (catch clojure.lang.ExceptionInfo ex (ex-data ex))))]
+            (try
+              (is (true? (deref entered 10000 false)))
+              (let [loaded (show/submit! rt :import {:source saved})]
+                (show/tick! rt 4500)
+                (is (= :accepted (:status (deref loaded 5000 nil)))))
+              (deliver resume true)
+              (is (= {:http/status 409 :reason :show-replaced} (deref result 5000 nil)))
+              (is (zero? @writes))
+              (is (= [{} nil nil nil nil nil]
+                     ((juxt :layout :desired :setup :binding :sent :player) @(:phrase-capture rt))))
+              (finally (deliver resume true))))))
       (finally (show/stop! rt)))))
