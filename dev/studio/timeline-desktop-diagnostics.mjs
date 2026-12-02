@@ -186,8 +186,12 @@ export const captureMotion = (page, duration) => page.evaluate(duration => new P
   const grid = document.querySelector('#timeline-panel .timeline-grid .timeline-layer');
   const frames = [];
   const read = rafAt => {
-    const x = new DOMMatrixReadOnly(getComputedStyle(grid).transform).m41;
-    const beat = Number(grid.dataset.origin) + (Number(grid.dataset.centre) - x) / Number(grid.dataset.ppb);
+    const transform = grid?.isConnected ? getComputedStyle(grid).transform : 'none';
+    const x = transform === 'none' ? null : new DOMMatrixReadOnly(transform).m41;
+    const ppb = Number(grid?.dataset.ppb);
+    const beat = x !== null && Number.isFinite(ppb) && ppb > 0
+      ? Number(grid.dataset.origin) + (Number(grid.dataset.centre) - x) / ppb
+      : null;
     // The browser gives all callbacks in one animation frame the same RAF
     // timestamp. The local read time shares the socket observer's clock.
     frames.push({at: performance.now(), rafAt, x, beat});
@@ -231,41 +235,78 @@ export function compareGeometry(probe, samples) {
 }
 
 export function compareMotion(frames, samples) {
+  // The playhead blends over one advancing owner period and snaps at gaps of
+  // 250 ms or jumps over 4.5 beats (timeline_model.cljs).
+  const maxBlendMs = 250;
+  const maxBlendBeats = 4.5;
+  const beatTolerance = 0.003;
+  const known = sample => usable(sample) && Number.isFinite(sample.timeMs);
+  const sameCommit = (a, b) => known(a) && known(b) && sameOwner(a, b) &&
+    a.timeMs === b.timeMs && a.beat === b.beat;
+  const valid = frames.map((frame, i) => [frame.at, frame.rafAt, frame.x, frame.beat].every(Number.isFinite) &&
+    (i === 0 || (frame.at > frames[i - 1].at && frame.rafAt > frames[i - 1].rafAt)));
+  const invalidFrames = valid.filter(frame => !frame).length;
+  const ordered = samples.filter(sample => Number.isFinite(sample?.at)).sort((a, b) => a.at - b.at);
   let next = 0;
   let latest;
   let prior;
+  let commitAt;
+  let blendUntil = null;
   let moved = 0;
   let heldAtCommit = 0;
   let intermediate = 0;
   let beyondCommit = 0;
   let backwards = 0;
+  let unsettled = 0;
   let unpaired = 0;
-  const ordered = samples.filter(usable).sort((a, b) => a.at - b.at);
   for (const [index, frame] of frames.entries()) {
-    while (next < ordered.length && ordered[next].at <= frame.at) latest = ordered[next++];
-    if (index === 0) {
+    if (!valid[index]) continue;
+    while (next < ordered.length && ordered[next].at <= frame.at) {
+      const sample = ordered[next++];
+      if (!sameCommit(sample, latest) || sample.playing !== latest.playing) {
+        commitAt = sample.at;
+        blendUntil = null;
+        if (known(sample) && known(latest) && sample.playing && latest.playing && !sample.stale && sameOwner(sample, latest)) {
+          const period = sample.timeMs - latest.timeMs;
+          const advance = sample.beat - latest.beat;
+          if (period > 0 && period < maxBlendMs && advance > 0 && advance <= maxBlendBeats) {
+            blendUntil = sample.at + period;
+          }
+        }
+      }
+      latest = sample;
+    }
+    if (index === 0 || !valid[index - 1]) {
       prior = latest;
       continue;
     }
     const before = frames[index - 1];
     const dx = frame.x - before.x;
     if (dx !== 0) moved++;
-    if (!(latest?.playing && prior?.playing && sameOwner(latest, prior))) unpaired++;
+    if (!(known(latest) && known(prior) && latest.playing && prior.playing && sameOwner(latest, prior))) unpaired++;
     else {
-      if (frame.beat < before.beat - 0.003) backwards++;
-      if (frame.beat > latest.beat + 0.003) beyondCommit++;
-      if (dx === 0 && Math.abs(frame.beat - latest.beat) <= 0.003) heldAtCommit++;
-      if (dx < 0 && latest.timeMs === prior.timeMs && frame.beat < latest.beat - 0.003) intermediate++;
+      const distance = latest.beat - frame.beat;
+      if (frame.beat < before.beat - beatTolerance) backwards++;
+      if (distance < -beatTolerance) beyondCommit++;
+      if (dx === 0 && Math.abs(distance) <= beatTolerance) heldAtCommit++;
+      if (sameCommit(latest, prior)) {
+        // Qualify steps within the owner period measured from ACK. A repeat
+        // of the same sample leaves the original window in place.
+        if (blendUntil !== null && frame.at <= blendUntil && dx < 0 &&
+            frame.beat > before.beat && distance > beatTolerance) intermediate++;
+        if (before.at >= commitAt + maxBlendMs && Math.abs(distance) > beatTolerance) unsettled++;
+      }
     }
     prior = latest;
   }
   const during = ordered.filter(sample => sample.at >= frames[0]?.at && sample.at <= frames.at(-1)?.at);
-  const fresh = during.filter((sample, i) => !sample.stale && (i === 0 || sample.timeMs !== during[i - 1].timeMs));
+  const fresh = ordered.filter((sample, i) => sample.at >= frames[0]?.at && sample.at <= frames.at(-1)?.at &&
+    known(sample) && !sample.stale && !sameCommit(sample, ordered[i - 1]));
   const gaps = fresh.slice(1).map((sample, i) => sample.at - fresh[i].at);
-  const intervals = frames.length - 1;
+  const intervals = Math.max(0, frames.length - 1);
   return {
-    intervals, moved, movedFraction: intervals > 0 ? moved / intervals : null, heldAtCommit,
-    intermediate, beyondCommit, backwards, unpaired, acceptedSamples: during.length,
+    intervals, invalidFrames, moved, movedFraction: intervals > 0 && invalidFrames === 0 ? moved / intervals : null, heldAtCommit,
+    intermediate, beyondCommit, backwards, unsettled, unpaired, acceptedSamples: during.length,
     staleSamples: during.filter(sample => sample.stale).length, freshSamples: fresh.length,
     maxFreshGapMs: gaps.length > 0 ? Math.max(...gaps) : null,
     firstFreshMs: fresh.length > 0 ? fresh[0].at - frames[0].at : null,

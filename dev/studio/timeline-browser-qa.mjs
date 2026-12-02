@@ -806,9 +806,12 @@ async function desktopDiagnostics() {
     const geometry = probes.map(probe => compareGeometry(probe, sources));
     const movement = compareMotion(frames, sources);
     report.measurements.desktopDiagnostics = {geometry, movement, faults,
-      originalPhraseGate: geometry.some(row => row.status === 'aligned-with-owner-off-phrase') ? 'failed' :
+      // The stock phrase gate also checks predicted boundaries.
+      originalPhraseGate: 'unmeasured',
+      confirmedPhraseGate: geometry.some(row => row.status === 'aligned-with-owner-off-phrase') ? 'failed' :
         geometry.some(row => row.status === 'aligned-with-owner-on-phrase') ? 'passed' : 'unqualified',
-      originalMovedFractionGate: movement.movedFraction > 0.9 ? 'passed' : 'failed'};
+      originalMovedFractionGate: movement.movedFraction === null ? 'unqualified' :
+        movement.movedFraction > 0.9 ? 'passed' : 'failed'};
     // Preserve the data before assertions, including on the failing run.
     writeFileSync(join(output, 'desktop-diagnostics-trace.json'),
       JSON.stringify({probes, frames, sources, faults}, null, 2));
@@ -816,7 +819,10 @@ async function desktopDiagnostics() {
     assert.deepEqual(faults, [], 'the observer reconstructed the acknowledged projections');
     assert.ok(geometry.every(row => row.status !== 'mismatch'), 'causal sections and ruler match the owner beat coordinates');
     assert.ok(geometry.some(row => row.status.startsWith('aligned-with-owner')), 'a stable owner view qualified the section comparison');
+    assert.equal(movement.invalidFrames, 0, 'display frames have finite positions and increasing timestamps');
+    assert.equal(movement.unpaired, 0, 'display intervals have comparable playing owner samples');
     assert.equal(movement.beyondCommit + movement.backwards, 0, 'the ruler stays forward and behind the acknowledged beat');
+    assert.equal(movement.unsettled, 0, 'the ruler settles at the latest acknowledged beat when delivery stalls');
     assert.ok(movement.intermediate > 0, 'fresh samples qualified at least one rendered interpolation step');
     assert.deepEqual(problems, []);
     pass('desktop diagnostics verified owner alignment and bounded interpolation', report.measurements.desktopDiagnostics);

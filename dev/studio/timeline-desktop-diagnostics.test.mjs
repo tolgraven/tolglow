@@ -8,6 +8,7 @@ const asMap = fields => transit.map(Object.entries(fields).flatMap(([key, value]
 const wire = value => transit.writer('json').write(asMap(value));
 const query = [keyword('timeline/view'), asMap({bars: 8})];
 const owner = {runtimeId: 'runtime', showId: 'venue', epoch: 0};
+const frame = (at, x, beat) => ({at, rafAt: at, x, beat});
 
 test('an observer follows acknowledged full/patch tokens and records stale owner sources', () => {
   const samples = [], faults = [];
@@ -98,15 +99,45 @@ test('motion diagnostics distinguish interpolation, hold and overshoot', () => {
     {...owner, at: 55, timeMs: 5025, beat: 10.05, playing: true, stale: {reason: 'late'}},
   ];
   const frames = [
-    {at: 26, x: 0, beat: 10}, {at: 35, x: -0.2, beat: 10.02},
-    {at: 49, x: -0.5, beat: 10.05}, {at: 66, x: -0.5, beat: 10.05},
-    {at: 101, x: -0.6, beat: 10.06},
+    frame(26, 0, 10), frame(35, -0.2, 10.02), frame(49, -0.5, 10.05),
+    frame(66, -0.5, 10.05), frame(101, -0.6, 10.06),
   ];
   const report = compareMotion(frames, samples);
+  assert.equal(report.invalidFrames, 0);
   assert.equal(report.movedFraction, 0.75);
   assert.equal(report.intermediate, 1);
   assert.equal(report.heldAtCommit, 1);
   assert.equal(report.staleSamples, 1);
   assert.equal(report.beyondCommit, 1);
   assert.equal(report.backwards, 0);
+});
+
+test('stale acknowledgements alone cannot qualify motion below an owner beat', () => {
+  const stale = {...owner, at: 0, timeMs: 5000, beat: 10, playing: true, stale: {reason: 'late'}};
+  const frames = [frame(1, 0, 9), frame(1000, -1, 9.2), frame(2000, -2, 9.4), frame(3000, -3, 9.6)];
+  const report = compareMotion(frames, [stale]);
+  assert.equal(report.freshSamples, 0);
+  assert.equal(report.intermediate, 0);
+  assert.equal(report.unsettled, 2);
+});
+
+test('a duplicate ACK cannot renew the interpolation window', () => {
+  const baseline = {...owner, at: 0, timeMs: 5000, beat: 10, playing: true};
+  const advancing = {...baseline, at: 25, timeMs: 5025, beat: 10.05};
+  const stale = {...advancing, at: 900, stale: {reason: 'late'}};
+  const frames = [frame(26, 0, 10), frame(35, -0.2, 10.02), frame(890, -0.3, 10.03), frame(905, -0.4, 10.04)];
+  const report = compareMotion(frames, [baseline, advancing, stale]);
+  assert.equal(report.intermediate, 1);
+  assert.equal(report.unsettled, 1);
+});
+
+test('a nonfinite or repeated display frame cannot qualify a moved fraction', () => {
+  const frames = [frame(1, 0, 10), frame(16, -1, 11), frame(32, -2, 12)];
+  for (const invalid of [{x: NaN, beat: null}, {rafAt: 1}]) {
+    const report = compareMotion([frames[0], {...frames[1], ...invalid}, frames[2]], []);
+    assert.equal(report.invalidFrames, 1);
+    assert.equal(report.movedFraction, null);
+    assert.equal(report.moved, 0);
+    assert.equal(report.intermediate, 0);
+  }
 });
