@@ -113,6 +113,8 @@
             [tolglow.persistence :as persistence]
             [tolglow.personalities :as personalities]
             [tolglow.operator-history :as operator-history]
+            [tolglow.operator-owned :as operator-owned]
+            [tolglow.effects.post :as post-effects]
             [tolglow.connections :as connections]
             [tolglow.repl.sessions :as repl-manager]
             [tolglow.development :as development]
@@ -984,7 +986,7 @@
       (if (seq destinations)
         (update result :model subscribers/override destinations (if human? :human-override :superseded)
                 (cond-> {:op op :command-id command-id}
-                  (map? source) (assoc :source (select-keys source [:adapter :session-id :device-id])))
+                  (map? source) (assoc :source (select-keys source [:adapter :session-id :device-id :requested-by])))
                 time-ms)
         result))))
 
@@ -999,6 +1001,12 @@
         (or (get values id)
             (when-let [index (and compact (get @indices id))]
               (first (render/project-compact compact [index]))))))))
+
+(defn- requester
+  "The source a non-command message speaks for: its :origin, which Studio's
+  HTTP routes set, or a map :source. A definition's :source is its EDN text."
+  [payload]
+  (or (:origin payload) (when (map? (:source payload)) (:source payload))))
 
 (defn- command
   ([model payload time-ms] (command model payload time-ms nil))
@@ -1027,9 +1035,15 @@
                          payload {:time-ms time-ms})
          operation (:op envelope)
          variation? (variations/operations operation)
-         unchanged-nudge? (and (= :param/nudge operation) (::param-nudge/unchanged envelope))
+         ;; Protected cues check the caller's explicit source before the legacy default.
+         owned (operator-owned/refusal model (assoc envelope :source (:source payload)))
+         ;; An operator-owned refusal wins over the no-op nudge receipt.
+         unchanged-nudge? (and (not owned) (= :param/nudge operation) (::param-nudge/unchanged envelope))
          admit (fn [model]
                  (cond
+                   owned {:model model :events []
+                          :ack (merge (select-keys model [:show-id :epoch :revision])
+                                      {:command-id (:command-id envelope)} owned)}
                    variation? (variations/apply-command model envelope)
                    ;; A nudge as-set could not resolve: rejected with its reason.
                    (= :param/nudge operation)
@@ -1806,8 +1820,10 @@
             (when-not (and (= :effects kind) (= (:effect-id edit) (:id definition)))
               (throw (ex-info "A shader edit names another effect" {:code :shader/history-moved})))
             (video-history/check-shader-edit! model edit definition))
-          (let [result (update (binding [spatial/*checked* checked]
-                                 (command model {:op :registry/publish :kind kind :definition definition} time-ms))
+          (let [publication (cond-> {:op :registry/publish :kind kind :definition definition}
+                              (requester payload) (assoc :source (requester payload)))
+                result (update (binding [spatial/*checked* checked]
+                                 (command model publication time-ms))
                                :ack merge {:kind kind :id (:id definition) :version (:version definition)})
                 edit (:video/shader-edit payload)]
             (cond-> result
@@ -1866,7 +1882,7 @@
     :composition-append (apply-composition-append model payload)
     :composition-cards {:model (composition/set-cards model (:id payload) (select-keys payload composition/card-changes))
                         :ack {:status :accepted :id (:id payload)}}
-    :composition-run {:model (composition/start model (:id payload) time-ms) :ack {:status :accepted}}
+    :composition-run {:model (composition/start model (:id payload) time-ms (requester payload)) :ack {:status :accepted}}
     :composition-stop {:model (composition/stop model (:id payload) time-ms) :ack {:status :accepted}}
     :response
     (let [definition (assoc payload :enabled? true :state (envelope/initial-state
@@ -3842,7 +3858,8 @@
                                 :previous-compact (get-in before [:output :compact])}
                          hdr? (assoc :hdr hdr-opts)
                          (:observe-hdr? space) (assoc :observe-hdr? true)
-                         (false? (:typed-layers? runtime)) (assoc :typed-layers? false))
+                         (false? (:typed-layers? runtime)) (assoc :typed-layers? false)
+                         (post-effects/masks? model) (assoc :blackout-ids (post-effects/blackout-ids model)))
         followers (into #{} (keep :follower) (get-in model [:rig :edge-tracking]))
         resolved (effect-faults/resolve-output result
                    ;; A head no effect positions this frame holds its last committed pose.
@@ -3882,7 +3899,7 @@
                    (lighting/finish-frame before (:model result) patch meter-plan budget (:output resolved)
                      (lighting/contributions standby (:contributions result) extra-blocks) time-ms
                      calibrating? hard-off?
-                     (get limit :effective-master frame-master)))
+                     (get limit :effective-master frame-master) (:blackout-ids render-options)))
         delivered (or (:frame finished) (:output resolved))
         frame (cond-> delivered
                 setpoint (assoc :fog-control (:status setpoint) :fog-demands (:leases setpoint))
@@ -4372,7 +4389,9 @@
                                    (if (and session (#{:web "web"} (get-in instance [:source :adapter]))
                                             (= :held (:launch-mode instance))
                                             (= :running (:phase instance)) (> (- time-ms seen) 10000))
-                                     (:model (command m {:op :instance/end :instance-id (:id instance)} time-ms)) m)))
+                                     ;; The lapsed web session ends its own hold.
+                                     (:model (command m {:op :instance/end :instance-id (:id instance)
+                                                         :source (:source instance)} time-ms)) m)))
                                model (vals (:instances model)))
                  photo-session (photometry/current model)
                  model (if (and photo-session (not= (:base-rig photo-session) (:rig model))) (photometry/disarm model) model)

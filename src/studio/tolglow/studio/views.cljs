@@ -1246,7 +1246,8 @@
                                       :disabled (if (= action :paste) (or (nil? clipboard) occupied?) (nil? cue))
                                       :on-click #(send! [:studio/cue-action action])} [:span icon] title])]
           (when occupied? [button "add-to-saved-macro" "Add to macro" [:studio/macro-picker-open]])
-          (when cue [cue-staging/stage-button db (:id cue)]) ; staged cue launch (#477)
+          (when (and cue (not (and (:operator-only? cue) (events/authored-held? cue))))
+            [cue-staging/stage-button db (:id cue)])
           (when-let [error (:error cell)] [:p {:role "alert"} error])
           [:p.small.muted "These actions are also available with Shift + F10 on a focused cell."]])])))
 
