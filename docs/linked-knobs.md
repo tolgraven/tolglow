@@ -161,7 +161,9 @@ looks, recipes and agent `set` reproduce the same output.
   to it. A velocity that points away from or past the new target brakes at
   the outgoing move's limit when that is higher (`:brake`), so with a fast
   attack and a slow release a quick reversal turns about as fast as the
-  attack could stop. Braking fits inside the 0–1 range: a move that cannot
+  attack could stop. A second turn keeps that stronger braking limit while
+  the reversal is still stopping the inherited velocity. After the turn, the
+  release uses its own limit. Braking fits inside the 0–1 range: a move that cannot
   stop before an end within its limits brakes harder, just enough to come to
   rest at the end, instead of hitting it at speed. Each move is planned when it starts as a few constant-acceleration
   pieces (`tolglow.composition.follower`), so its level is a closed form of

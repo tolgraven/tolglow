@@ -5,6 +5,7 @@
   rates commit the same values at the same beats, and the move freezes with
   the transport, keeps its musical time across a rebase and survives a backup."
   (:require [afterglow.control.model :as control]
+            [afterglow.output.artnet :as artnet]
             [clojure.test :refer [deftest is testing]]
             [tolglow.clock :as show-clock]
             [tolglow.knobs :as knobs]
@@ -189,6 +190,59 @@
         (is (= 0.0 (nth (peek rows) 2)) "and settles at the bottom")
         (is (every? #(<= (Math/abs %) (+ (* 8.0 0.04 0.04) 1.0e-9)) (second-differences rows))
             "never accelerating beyond the faster limit"))
+      (finally (show/stop! rt)))))
+
+(defn- captured-runtime [model]
+  (let [packet (volatile! nil)
+        sink {:send! (fn [universes _] (vreset! packet (artnet/artdmx-packet 1 1 (get universes 1))))}]
+    [(show/create-runtime {:model model :sink sink :workspace-options nil}) packet]))
+
+(defn- motion [rt] (get-in (model-of rt) [:knobs :knobs "k" :motion "level"]))
+
+(defn- dimmer-code [^bytes packet]
+  (+ (* 256 (bit-and 255 (aget packet 18))) (bit-and 255 (aget packet 19))))
+
+(deftest a-second-quick-retarget-keeps-the-active-braking-limit
+  (let [env {:attack {:beats 1/4} :release {:beats 4} :accelerate {:beats 1/2}}
+        model (assoc-in (running-model) [:rig :fixtures 0 :channels :dimmer] {:offset 1 :fine-offset 2})
+        [rt packet] (captured-runtime model)
+        repl! (fn [runtime t value]
+                (submit! runtime t {:op :knob/set :knob-id "k" :value value :source {:adapter :repl}}))
+        finish! (fn [runtime packet]
+                  (repl! runtime 270 0.2)
+                  {:motion (select-keys (motion runtime) [:from :velocity :brake])
+                   :frames (mapv (fn [t]
+                                   (show/tick! runtime t)
+                                   [(level runtime) (dimmer-code @packet)])
+                                 (range 280 2010 10))})]
+    (try
+      (submit! rt 0 {:op :knob/create :knob-id "k" :name "K" :links [(link env)]})
+      (repl! rt 100 1.0)
+      (doseq [t (range 110 250 10)] (show/tick! rt t))
+      (repl! rt 250 0.1)
+      (show/tick! rt 260)
+      (let [restored (files/thaw model (files/read-string (files/write-string (model-of rt))))
+            [resumed resumed-packet] (captured-runtime restored)]
+        (try
+          (is (= 8.0 (:brake (motion rt)) (:brake (motion resumed))))
+          (let [{:keys [frames motion] :as continued} (finish! rt packet)
+                peak (apply max (map first frames))]
+            (is (< (Math/abs (- 0.4496 (:from motion))) 1.0e-9))
+            (is (< (Math/abs (- 2.08 (:velocity motion))) 1.0e-9))
+            (is (= 8.0 (:brake motion)))
+            (is (< (Math/abs (- 0.72 peak)) 1.0e-9) (str "peak: " peak))
+            (is (= 0.2 (first (peek frames))))
+            (is (every? (fn [[level code]] (= (Math/round (* 65535.0 level)) code)) frames))
+            (is (= continued (finish! resumed resumed-packet))))
+          (finally (show/stop! resumed)))
+        (testing "once the inherited velocity has stopped, a later retarget uses the slow release's limit"
+          (let [[later _packet] (captured-runtime restored)]
+            (try
+              (show/tick! later 540)
+              (is (neg? (knobs/output-velocity (model-of later) (get-in (model-of later) [:knobs :knobs "k"]) (link env))))
+              (repl! later 550 0.69)
+              (is (= 0.5 (:brake (motion later))))
+              (finally (show/stop! later))))))
       (finally (show/stop! rt)))))
 
 (deftest a-follower-brakes-into-the-end-of-the-range

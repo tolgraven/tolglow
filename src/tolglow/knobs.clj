@@ -859,12 +859,25 @@
 (defn- move-source [source]
   (when (map? source) (not-empty (select-keys source [:adapter :session-id :device-id :scheduled-event-id]))))
 
+(defn- outgoing-brake
+  "Keep the inherited brake until the stronger braking in the outgoing plan
+  has finished. The returned part of a reversal uses its own acceleration."
+  [model {:keys [accel brake start] :as previous} target]
+  (if (and accel brake (> brake accel))
+    (loop [left (- (beat model) (double start))
+           [[duration rate] & remaining] (follower-plan previous target)]
+      (cond
+        (nil? duration) accel
+        (and (< left duration) (> (Math/abs (double rate)) accel)) brake
+        :else (recur (- left duration) remaining)))
+    (or accel 0.0)))
+
 (defn- start-move
   "A move of an enveloped link from level towards target, starting now. The
   rate is fixed in beats when the move starts, so a later meter change does
   not shift it. The crossings are planned by `plan-move` once the destination
   schema is known."
-  [model link level target source previous turn & [velocity]]
+  [model link level target source previous previous-target turn velocity]
   (let [beats (move-beats link (meter model) (- (double target) (double level)))
         accelerate (double (get (envelope-beats link (meter model)) :accelerate 0))]
     (cond-> {:from (double level) :start (beat model) :beats beats
@@ -876,8 +889,7 @@
       (as-> entry
         (let [accel (/ 1.0 (* beats accelerate))]
           (assoc entry :velocity (double (or velocity 0.0)) :accel accel
-                 ;; Braking the outgoing velocity may use the outgoing move's own limit.
-                 :brake (max accel (double (or (:accel previous) 0.0))))))
+                 :brake (max accel (outgoing-brake model previous previous-target)))))
       (move-source source) (assoc :source (move-source source))
       (contains? previous :written) (assoc :written (:written previous)))))
 
@@ -969,7 +981,7 @@
                   velocity (if (following? link) (output-velocity model knob link) 0.0)]
               (if (or (not (enveloped? link)) (and (== level (double value)) (zero? velocity)))
                 (dissoc motion id)
-                (assoc motion id (start-move model link level value source (get motion id) turn velocity)))))
+                (assoc motion id (start-move model link level value source (get motion id) (:value knob) turn velocity)))))
           (or (:motion knob) {}) (:links knob)))
 
 (defn- link-writes
@@ -1123,7 +1135,7 @@
             knob (cond-> (assoc knob :links (if index (assoc links index link) (conj links link)))
                    previous (update :motion dissoc (:id link))
                    (and previous (enveloped? link) (not (and (== level (double (:value knob))) (zero? velocity))))
-                   (assoc-in [:motion (:id link)] (start-move model link level (:value knob) (:source command) previous
+                   (assoc-in [:motion (:id link)] (start-move model link level (:value knob) (:source command) previous (:value knob)
                                                               (:command-id command) velocity)))
             knob (cond-> knob (empty? (:motion knob)) (dissoc :motion))
             [model outcomes writes knob]
