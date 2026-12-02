@@ -661,7 +661,7 @@ async function desktopDiagnostics() {
   try {
     const observer = await observeState(page, context);
     await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
-    await page.locator('#timeline-panel .timeline-grid .timeline-layer').waitFor({timeout: 30000});
+    await page.locator('#timeline-panel .timeline-grid .timeline-layer').waitFor({state: 'attached', timeout: 30000});
     await setTempo(page, 120);
     // If the analyzer fails to produce a boundary, motion can still be
     // measured. The geometry qualification below reports that absence.
