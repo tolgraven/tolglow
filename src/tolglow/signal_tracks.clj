@@ -103,7 +103,7 @@
   "The SHA-256 of a track's canonical EDN, as \"sha256:<hex>\"."
   [track]
   (binding [*print-length* nil *print-level* nil *print-meta* false
-            *print-dup* false *print-readably* true *print-namespace-maps* false]
+            *print-dup* false *print-readably* true *print-namespace-maps* true]
     (let [digest (.digest (MessageDigest/getInstance "SHA-256")
                           (.getBytes ^String (pr-str (canonical track)) StandardCharsets/UTF_8))]
       (str "sha256:" (.formatHex (HexFormat/of) digest)))))
@@ -381,18 +381,19 @@
            :control (id? (nth row 4))
            true))))
 
-(defn- portable-data? [value depth]
+(defn- portable-data? [value depth archived?]
   (and (< depth 128)
        (cond
          (or (nil? value) (string? value) (keyword? value) (boolean? value) (char? value) (uuid? value)) true
+         (and archived? (or (instance? java.util.Date value) (bytes? value))) true
          (number? value) (finite? value)
-         (and (map? value) (not (record? value)))
-         (every? (fn [[key child]] (and (portable-data? key (inc depth))
-                                       (portable-data? child (inc depth)))) value)
-         (or (vector? value) (set? value) (list? value)) (every? #(portable-data? % (inc depth)) value)
+         (and (map? value) (or (not (record? value)) (and archived? (wire/color-value? value))))
+         (every? (fn [[key child]] (and (portable-data? key (inc depth) archived?)
+                                       (portable-data? child (inc depth) archived?))) value)
+         (or (vector? value) (set? value) (list? value)) (every? #(portable-data? % (inc depth) archived?) value)
          :else false)))
 
-(defn valid-track? [track]
+(defn- valid-track-data? [track archived?]
   (boolean
    (and (map? track) (id? (:id track)) (#{:port :event :control} (:source track))
         (id? (:kind track)) (id? (:unit track))
@@ -405,7 +406,9 @@
           :control (let [{:keys [adapter param]} (:address track)] (and (id? adapter) (id? param)))
           :event (and (map? (:template track)) (keyword? (get-in track [:template :type])))
           :port (or (nil? (:address track)) (map? (:address track))))
-        (portable-data? (dissoc track :rows) 0))))
+        (portable-data? (dissoc track :rows) 0 archived?))))
+
+(defn valid-track? [track] (valid-track-data? track true))
 
 (defn- tempo-segment? [segment]
   (and (map? segment) (finite? (:beat segment)) (finite? (:time-ms segment))
@@ -414,17 +417,17 @@
 (defn- track-hash? [hash]
   (and (string? hash) (re-matches #"sha256:[0-9a-f]{64}" hash)))
 
-(defn- check-recording! [recording tracks]
+(defn- check-recording! [recording tracks archived?]
   (let [id (:id recording)
         refs (:tracks recording)
         tempo (:tempo recording)]
     (when-not (and (map? recording) (= version (:signal-tracks/version recording))
                    (recording-id? id) (attachment? (:attached-to recording))
                    (every? #(nat-int? (get recording %)) [:frames :frames-dropped :tempo-dropped :sources-dropped])
-                   (boolean? (:truncated? recording)) (portable-data? (dissoc recording :tracks :tempo) 0))
+                   (boolean? (:truncated? recording)) (portable-data? (dissoc recording :tracks :tempo) 0 archived?))
       (fail! "Expected a version 1 signal recording" {:id id}))
     (when-not (and (vector? tempo) (<= (count tempo) max-tempo-segments)
-                   (every? tempo-segment? tempo) (portable-data? tempo 0))
+                   (every? tempo-segment? tempo) (portable-data? tempo 0 archived?))
       (fail! "Invalid signal recording tempo segments" {:id id}))
     (when-not (and (map? refs) (<= (count refs) max-tracks))
       (fail! "A recording holds at most 256 tracks" {:id id}))
@@ -433,27 +436,27 @@
       (when-not (and (id? track-id) (track-hash? hash) track (= track-id (:id track)))
         (fail! "A recording names a track the bundle does not hold" {:track track-id :hash hash})))))
 
-(defn- check-tracks! [recordings tracks]
+(defn- check-tracks! [recordings tracks archived?]
   (when-not (= (set (keys tracks)) (into #{} (mapcat (comp vals :tracks)) recordings))
     (fail! "A signal bundle contains unreferenced tracks" {}))
   (doseq [[hash track] tracks]
-    (when-not (valid-track? track) (fail! "Invalid signal track" {:hash hash :track (:id track)}))))
+    (when-not (valid-track-data? track archived?) (fail! "Invalid signal track" {:hash hash :track (:id track)}))))
 
 (defn- verify-hashes! [tracks]
   (doseq [[hash track] tracks]
     (when-not (= hash (content-hash track))
       (fail! "A signal track does not match its content hash" {:hash hash}))))
 
-(defn- check-bundle! [{:keys [recording tracks] :as bundle}]
+(defn- check-bundle! [{:keys [recording tracks] :as bundle} archived?]
   (when-not (and (map? bundle) (map? tracks) (<= (count tracks) max-tracks))
     (fail! "Expected a version 1 signal track bundle with at most 256 tracks" {}))
-  (check-recording! recording tracks)
-  (check-tracks! [recording] tracks))
+  (check-recording! recording tracks archived?)
+  (check-tracks! [recording] tracks archived?))
 
 (defn validate-bundle
   "Check and return a version 1 bundle, including its track content hashes."
   [{:keys [tracks] :as bundle}]
-  (check-bundle! bundle)
+  (check-bundle! bundle true)
   (verify-hashes! tracks)
   bundle)
 
@@ -479,8 +482,8 @@
     (fail! "Invalid signal track store" {}))
   (doseq [[id recording] recordings]
     (when-not (= id (:id recording)) (fail! "Signal recording ID does not match its store entry" {:id id}))
-    (check-recording! recording tracks))
-  (check-tracks! (vals recordings) tracks)
+    (check-recording! recording tracks true))
+  (check-tracks! (vals recordings) tracks true)
   (verify-hashes! tracks))
 
 (defn valid-saved-state? [state]
@@ -498,9 +501,9 @@
   (let [total (volatile! store-overhead-bytes)
         measure (fn [entries]
                   (into {} (map (fn [[id value]]
-                                  ;; A separate Transit document cannot use another entry's
-                                  ;; cache. The pair brackets also cover its separator.
-                                  (let [bytes (alength (.getBytes ^String (wire/encode [id value]) StandardCharsets/UTF_8))]
+                                  ;; The uncached bound includes the widest
+                                  ;; reference cost in the complete show.
+                                  (let [bytes (wire/encoded-size-upper-bound [id value])]
                                     (when check-budget? (check-bytes! (vswap! total + bytes)))
                                     [id bytes])))
                         entries))]
@@ -531,7 +534,7 @@
   [{:keys [op bundle id] :as operation}]
   (when-not (map? operation) (fail! "A signal track operation is a map with an :op" {}))
   (case op
-    (:put "put") (do (check-bundle! bundle)
+    (:put "put") (do (check-bundle! bundle false)
                      (let [{:keys [recording tracks]} bundle
                            sizes (measure-store {:recordings {(:id recording) recording} :tracks tracks} true)]
                        (verify-hashes! tracks)

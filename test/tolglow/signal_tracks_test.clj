@@ -10,9 +10,11 @@
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
             [tolglow.show :as show]
+            [tolglow.show.recovery :as recovery]
             [tolglow.signal-tracks :as signal-tracks]
             [tolglow.signal-tracks.recorder :as recorder]
-            [tolglow.stems :as stems]))
+            [tolglow.stems :as stems]
+            [tolglow.transit :as wire]))
 
 (def frame-ms 125.0)
 
@@ -333,8 +335,58 @@
            (signal-tracks/content-hash legacy)))
     (is (= expected
            (binding [*print-level* 1 *print-length* 1 *print-meta* true *print-dup* true
-                     *print-readably* false *print-namespace-maps* true]
+                     *print-readably* false *print-namespace-maps* false]
              (signal-tracks/content-hash (with-meta track {:origin :repl})))))))
+
+(deftest an-archived-version-one-digest-and-timestamp-survive-full-restore
+  ;; Digest emitted by signal-tracks/finish at 3f7f61ee using the default
+  ;; printer, including the namespaced map nested inside the event template.
+  (let [track-id "event/stem/kick/onset"
+        hash "sha256:f7e7c637f25a0931288e9ad9db8b84eb884c313d7bbf24fc5fbe18f567aa8567"
+        track {:id track-id :source :event :kind :audio-event :unit :event :range [0.0 1.0]
+               :template {:type :audio/onset :source {:type :stem-analysis :id :stem/kick}
+                          :capture #:archive{:clock :manual :ordinal 17}}
+               :rows [[0.25 0.0 1.0 1.0 0.0]] :dropped 0 :truncated? false}
+        recording {:signal-tracks/version 1 :id "archived" :attached-to {:kind :rehearsal-take :take :b
+                                                                          :captured-at #inst "2026-11-28T15:04:05.000Z"}
+                   :show {:show-id :main :epoch 0} :frames 1 :frames-dropped 0 :sources-dropped 0 :tempo-dropped 0
+                   :tempo [{:beat 0.25 :time-ms 125.0 :bpm 120.0 :playing? true}]
+                   :tracks {track-id hash} :truncated? false}
+        bundle {:recording recording :tracks {hash track}}
+        rt (harness)]
+    (try
+      (is (= bundle (signal-tracks/validate-bundle bundle)))
+      (let [source (-> (show/export-show-source rt) wire/decode
+                       (assoc-in [:model :extensions signal-tracks/state-key]
+                                 {:recordings {"archived" recording} :tracks {hash track}})
+                       wire/encode)
+            reply (show/submit! rt :import {:source source})]
+        (show/tick! rt 125.0)
+        (is (= :accepted (:status (deref reply 5000 nil))))
+        (is (= bundle (recorder/bundle rt "archived"))))
+      (finally (show/stop! rt)))))
+
+(deftest the-signal-budget-covers-wider-transit-cache-references
+  (let [tracks (into {} (map (fn [n]
+                               (let [id (str "control/push-3/cue/level@" n)
+                                     instance (keyword "instances" (str "launch-" n))
+                                     track {:id id :source :control :kind :control :unit :parameter :range [0 1]
+                                            :address {:adapter :push-3 :param :level}
+                                            :rows (vec (repeat 128 [0.25 0.0 0.5 1.0 instance]))
+                                            :dropped 0 :truncated? false}]
+                                 [(signal-tracks/content-hash track) track])))
+                    (range 40))
+        recording (assoc (:recording (example-bundle "cached" "unused" 1))
+                         :tracks (into {} (map (fn [[hash track]] [(:id track) hash])) tracks))
+        bundle {:recording recording :tracks tracks}
+        state {:recordings {"cached" recording} :tracks tracks}
+        utf8-bytes (fn [value] (alength (.getBytes ^String (wire/encode value) "UTF-8")))
+        actual (utf8-bytes {signal-tracks/state-key state})
+        pair-bytes (+ 128 (reduce + (map utf8-bytes (concat (:recordings state) tracks))))]
+    (is (< pair-bytes actual) "Independent compact entries undercount this full store")
+    (with-redefs [signal-tracks/max-stored-bytes (dec actual)]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"signal budget"
+            (signal-tracks/prepare-operation {:op :put :bundle bundle}))))))
 
 (deftest a-scheduled-show-continues-publishing-while-signal-preparation-is-suspended
   (let [bundle (example-bundle "large" "audio/rms" 4096)
@@ -410,17 +462,51 @@
   (let [bundle (example-bundle "reentry" "audio/rms" 1)
         rt (harness)
         backup (show/export-show-source rt)
+        reads (atom 0)
+        attempt (fn [load!] (try (load!) (catch clojure.lang.ExceptionInfo error (ex-message error))))
         reply (promise)]
     (try
       (show/attach-observer! rt ::submit-from-owner
-                             (fn [] {:frame! (fn [_] (deliver reply [(recorder/store! rt bundle)
-                                                                      (show/submit! rt :import {:source backup})]))
+                             (fn [] {:frame! (fn [_] (deliver reply {:puts [(recorder/store! rt bundle)
+                                                                             (show/submit! rt :import {:source backup})]
+                                                                     :files [(attempt #(show/load-show! rt "unused"))
+                                                                             (attempt #(show/load-latest-show! rt :named))]}))
                                      :events! (fn [& _]) :tracing? (constantly false) :close! (fn [])}))
-      (with-redefs [signal-tracks/content-hash (fn [_] (is false "The owner must not hash recording contents"))]
+      (with-redefs [signal-tracks/content-hash (fn [_] (is false "The owner must not hash recording contents"))
+                    recovery/read-source (fn [_] (swap! reads inc) backup)]
         (show/tick! rt 125.0)
-        (is (= [:rejected :rejected] (mapv #(:status (deref % 5000 nil)) (deref reply 5000 []))))
+        (let [{:keys [puts files]} (deref reply 5000 nil)]
+          (is (= [:rejected :rejected] (mapv #(:status (deref % 5000 nil)) puts)))
+          (is (= (repeat 2 "Imports must be submitted outside the lighting owner cycle") files))
+          (is (zero? @reads)))
         (is (nil? (recorder/bundle rt "reentry"))))
       (finally (show/stop! rt)))))
+
+(deftest file-restores-pin-the-epoch-before-reading
+  (doseq [[kind load!] [[:explicit #(show/load-show! % "unused")]
+                        [:named #(show/load-latest-show! % :named)]]]
+    (testing (name kind)
+      (let [rt (harness)
+            source (show/export-show-source rt)
+            entered (promise)
+            release (promise)]
+        (try
+          (reset! (:recovery rt) ::fixture-path-selection)
+          (with-redefs [recovery/latest-file (constantly (io/file "unused"))
+                        recovery/read-source (fn [_] (deliver entered true) @release source)]
+            (let [pending (future (load! rt))]
+              (is (true? (deref entered 5000 false)))
+              (let [restore (show/submit! rt :import {:source source})]
+                (show/tick! rt 125.0)
+                (is (= :accepted (:status (deref restore 5000 nil)))))
+              (deliver release true)
+              (let [reply (deref pending 5000 nil)]
+                (show/tick! rt 250.0)
+                (is (= :rejected (:status (some-> reply (deref 5000 nil))))))))
+          (finally
+            (deliver release true)
+            (reset! (:recovery rt) nil)
+            (show/stop! rt)))))))
 
 (deftest a-prepared-submission-does-not-cross-a-full-show-restore
   (let [rt (harness)

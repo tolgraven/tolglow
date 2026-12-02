@@ -4182,6 +4182,10 @@
   (or (identical? *owner-cycle-thread* (Thread/currentThread))
       (Thread/holdsLock (:lock runtime))))
 
+(defn- require-off-owner-import! [runtime]
+  (when (on-owner-thread? runtime)
+    (throw (ex-info "Imports must be submitted outside the lighting owner cycle" {}))))
+
 (defn tick!
   "Advance one owner cycle; restore resources/model together, then retire IO
   outside the owner lock. Reactive actions from the previous publication enter
@@ -4544,9 +4548,8 @@
          (when (and (= :import type) authority) (require-import-device! runtime authority))
          (when (contains? (get output-arming type) (keyword (:op payload)))
            (require-devices! runtime [type (keyword (:op payload))]))
-         (when (and (or (= :import type) (and (= :signal-tracks type) (signal-tracks/put-operation? payload)))
-                    (on-owner-thread? runtime))
-           (throw (ex-info "Imports must be submitted outside the lighting owner cycle" {})))
+         (when (or (= :import type) (and (= :signal-tracks type) (signal-tracks/put-operation? payload)))
+           (require-off-owner-import! runtime))
          (let [;; A client's receipt for a rig edit travels beside the payload (#811).
                receipt-id (when (#{:rig :fixture-patch} type) (:receipt-id payload))
                payload (cond-> payload (#{:rig :fixture-patch} type) (dissoc :receipt-id))
@@ -5374,7 +5377,9 @@
 (defn load-show!
   "Read a bounded full show file and enqueue its atomic restore; returns a receipt."
   [runtime path]
-  (submit! runtime :import {:source (read-checkpoint-source path)}))
+  (require-off-owner-import! runtime)
+  (let [epoch (get-in @(:state runtime) [:model :epoch])]
+    (submit! runtime :import {:expected-epoch epoch :source (read-checkpoint-source path)})))
 
 (defn- capture-checkpoint-identity [runtime expected]
   (let [identity (show-identity (:model @(:state runtime)))]
@@ -5436,6 +5441,7 @@
   ([runtime kind] (load-latest-show! runtime kind nil))
   ([runtime kind expected] (load-latest-show! runtime kind expected nil))
   ([runtime kind expected receipt-id]
+   (require-off-owner-import! runtime)
    (let [{:keys [show-id epoch]} (capture-checkpoint-identity runtime expected)
          owner (some-> (:recovery runtime) deref)]
      (if (and owner (contains? legacy-kinds kind))
