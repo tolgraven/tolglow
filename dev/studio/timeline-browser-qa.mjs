@@ -507,8 +507,16 @@ async function zoom() {
     assert.ok(choices.length >= 2, 'the crowded row offers multiple individual events');
     const target = await overflow.boundingBox();
     assert.ok(target.width >= 44 && target.height >= 44, 'the crowded row has a 44 px selection target');
+    const pickerStyle = await overflow.evaluate(element => {
+      const style = getComputedStyle(element);
+      return {background: style.backgroundColor, border: style.borderTopStyle, borderWidth: parseFloat(style.borderTopWidth)};
+    });
+    assert.notEqual(pickerStyle.background, 'rgba(0, 0, 0, 0)', 'the grouped event target has a visible background');
+    assert.equal(pickerStyle.border, 'solid', 'the grouped event target has a visible border');
+    assert.ok(pickerStyle.borderWidth >= 1, 'the grouped event target border is at least 1 px');
     await overflow.press('Space');
-    await page.keyboard.press('ArrowDown');
+    // Choose the latest item so bounded owner history cannot evict it mid-check.
+    await page.keyboard.press('End');
     await page.keyboard.press('Enter');
     const detail = panel.getByRole('region', {name: 'Selected event'});
     await detail.waitFor();
@@ -516,7 +524,7 @@ async function zoom() {
     assert.ok(await detail.getAttribute('data-event-id'), 'the selected detail identifies the event');
     assert.ok(choices.some(choice => choice.startsWith(title + ', ')), 'choosing a grouped event opens its individual detail');
     await capture('zoom-overflow-selection');
-    await detail.getByRole('button', {name: 'Close', exact: true}).click();
+    await detail.getByRole('button', {name: 'Close', exact: true}).press('Enter');
     for (const step of steps.slice(0, -1).reverse()) {
       await closer.click();
       await atStep(step);
@@ -531,7 +539,7 @@ async function zoom() {
     await capture('zoom-04-return');
     assert.deepEqual(problems, [], 'no page errors during the zoom round trip');
     pass('Perform zooms from bars to 256 phrases and back', {steps: seen, minGridSpacing, forecastReach, forecastSections: future.length});
-    pass('overlapping timeline items can be selected individually', {choices: choices.length, selected: title});
+    pass('overlapping timeline items can be selected individually', {choices: choices.length, selected: title, pickerStyle});
   } finally {
     await context.close();
     rmSync(profile, {recursive: true, force: true});
