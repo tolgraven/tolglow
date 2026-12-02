@@ -1,0 +1,46 @@
+
+Testing tolglow.qa.owner-guard-review
+2026-12-02T21:04:13.253Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:04:13.438Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@1516b46{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@30eb257f{STARTED}}
+2026-12-02T21:04:13.454Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@527ff0dd{HTTP/1.1, (http/1.1)}{127.0.0.1:39623}
+2026-12-02T21:04:13.456Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@4b621f22{STARTING}[12.1.14,sto=0] @207ms
+:changed-cue :transit [422 :rejected :stage-revised]
+:changed-cue :json [422 :rejected :stage-revised]
+:changed-effect :json [422 :rejected :stage-revised]
+:changed-effect :transit [422 :rejected :stage-revised]
+2026-12-02T21:04:15.065Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@4b621f22{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:04:15.135Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@527ff0dd{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:04:15.887Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:04:15.941Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@5c510e00{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@128daefa{STARTED}}
+2026-12-02T21:04:15.950Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@82acba8{HTTP/1.1, (http/1.1)}{127.0.0.1:36767}
+2026-12-02T21:04:15.953Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@2b640a9b{STARTING}[12.1.14,sto=0] @63ms
+:ingress :json "edit" [422 :rejected :stage-replaced]
+:ingress :json "set" [422 :rejected :stage-replaced]
+:ingress :json "set" [422 :rejected :stage-replaced]
+:ingress :json "begin" [422 :rejected :stage-replaced]
+:ingress :json "sample" [422 :rejected :stage-replaced]
+:ingress :json "end" [422 :rejected :stage-replaced]
+:ingress :json "cancel" [422 :rejected :stage-replaced]
+:ingress :json "launch" [422 :rejected :stage-replaced]
+:ingress :json "launch" [422 :rejected :stage-replaced]
+:ingress :json "cancel" [422 :rejected :stage-replaced]
+:ingress :transit "edit" [422 :rejected :stage-replaced]
+:ingress :transit "set" [422 :rejected :stage-replaced]
+:ingress :transit "set" [422 :rejected :stage-replaced]
+:ingress :transit "begin" [422 :rejected :stage-replaced]
+:ingress :transit "sample" [422 :rejected :stage-replaced]
+:ingress :transit "end" [422 :rejected :stage-replaced]
+:ingress :transit "cancel" [422 :rejected :stage-replaced]
+:ingress :transit "launch" [422 :rejected :stage-replaced]
+:ingress :transit "launch" [422 :rejected :stage-replaced]
+:ingress :transit "cancel" [422 :rejected :stage-replaced]
+:queued {:status :pending, :due-beat 4N, :command-id "grid-launch"} :duplicate {:status :pending, :due-beat 4N, :command-id "grid-launch", :duplicate? true}
+:different-grid-same-id-while-pending {:status :pending, :due-beat 4N, :duplicate? true}
+:fired {:status :fired, :instance-id "0:1", :admitted-at {:time-ms 2000, :beat 4.0}} :completed-retry {:status :accepted, :instance-id "0:1", :stage-id "reused"}
+:different-grid-same-id-after-fire {:status :accepted, :instance-id "0:1"}
+2026-12-02T21:04:20.064Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@2b640a9b{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:04:20.072Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@82acba8{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+
+Ran 2 tests containing 68 assertions.
+0 failures, 0 errors.
+:version "1.12.7" :result {:test 2, :pass 68, :fail 0, :error 0, :type :summary}
