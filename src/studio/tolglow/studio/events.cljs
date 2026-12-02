@@ -464,7 +464,7 @@
 (declare settle-rig-pending)
 
 (defn- staged-requests-changed? [db show]
-  (and (seq (get-in db [:ui :cue-staging :requests]))
+  (and (or (seq (get-in db [:ui :cue-staging :requests])) (get-in db [:ui :cue-staging :error-ref]))
        (let [before (:show db)]
          (or (not= (projection/identity-of before) (projection/identity-of show))
              (not (identical? (:history-command-outcomes before) (:history-command-outcomes show)))

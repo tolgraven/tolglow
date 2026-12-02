@@ -452,3 +452,78 @@
         (is (= 1 (count (:dispatch-n pushed))))
         (is (nil? (request (step! (first (:dispatch-n pushed))))))
         (is (= "cue-stage/launch" (:op (request (step! [::staging/launch stage-ref nil stage-versions])))))))))
+
+(deftest an-unconfirmed-cancellation-can-retry-only-the-original-command
+  (reset! rf-db/app-db (stream-db))
+  (let [sent (step! [::staging/cancel stage-ref])
+        cancel (request sent)
+        cancel-id (command-id cancel)]
+    (step! (:on-uncertain cancel))
+    (is (nil? (request (step! [::staging/retry-cancel stage-ref cancel-id]))))
+    (expire! sent)
+    (is (str/includes? (markup) "Retry cancellation"))
+    (let [retrying (step! [::staging/retry-cancel stage-ref cancel-id])
+          retry (request retrying)]
+      (is (= (:fields cancel) (:fields retry)))
+      (is (= "cue-stage/cancel" (:op retry)))
+      (is (not= (:on-uncertain cancel) (:on-uncertain retry)))
+      (is (nil? (request (step! [::staging/retry-cancel stage-ref cancel-id]))))
+      (step! (conj (:on-failure cancel) "Old attempt refused."))
+      (step! (:on-uncertain cancel))
+      (is (not (str/includes? (markup) "Old attempt refused.")))
+      (is (str/includes? (markup) "Cancelling…"))
+      (is (nil? (request (step! [::staging/launch stage-ref nil stage-versions]))))
+      (let [pushed (install-pushed! "cancelled" {:revision 2 :staged-cues []})]
+        (is (nil? (:dispatch-n pushed)))
+        (is (= "" (markup)))
+        (is (nil? (request (step! [::staging/retry-cancel stage-ref cancel-id]))))))))
+
+(deftest an-unconfirmed-opening-can-be-dismissed-without-another-open
+  (reset! rf-db/app-db (assoc-in (stream-db) [:show :staged-cues] []))
+  (let [sent (step! [::staging/open "ember"])
+        open (request sent)
+        id (command-id open)]
+    (step! (:on-uncertain open))
+    (is (nil? (:db (step! [::staging/stop-waiting-for-open id]))))
+    (expire! sent)
+    (is (str/includes? (markup) "Stop waiting for stage opening"))
+    (let [stopped (step! [::staging/stop-waiting-for-open id])]
+      (is (nil? (request stopped)))
+      (is (nil? (:studio/stream-reply stopped)))
+      (is (str/includes? (second (:dispatch stopped)) "can still appear"))
+      (is (= "" (markup))))
+    (let [pushed (install-pushed! "first-open-appears-late"
+                                  {:revision 2 :staged-cues [(assoc stage :stage-id id :sequence 0)]})]
+      (is (nil? (:dispatch-n pushed)))
+      (is (str/includes? (markup) (str "data-stage-id=\"" id "\""))))
+    (let [another (request (step! [::staging/open "ember"]))]
+      (is (= "cue-stage/open" (:op another)))
+      (is (not= id (command-id another))))))
+
+(deftest an-open-settles-from-its-exact-projected-stage-after-receipt-eviction
+  (reset! rf-db/app-db (assoc-in (stream-db) [:show :staged-cues] []))
+  (let [sent (step! [::staging/open "ember"])
+        open (request sent)
+        id (command-id open)]
+    (step! (:on-uncertain open))
+    (expire! sent)
+    (let [wrong (install-pushed! "another-stage" {:revision 2 :staged-cues [(assoc stage :stage-id "someone-else")]})]
+      (is (nil? (:dispatch-n wrong)))
+      (is (str/includes? (markup) "Stop waiting for stage opening")))
+    (let [matched (install-pushed! "opened-without-receipt"
+                                   {:revision 3 :staged-cues [(assoc stage :stage-id id :sequence 0)]})]
+      (is (= 1 (count (:dispatch-n matched))))
+      (step! (first (:dispatch-n matched)))
+      (is (not (str/includes? (markup) "Stop waiting for stage opening")))
+      (is (str/includes? (markup) (str "data-stage-id=\"" id "\""))))))
+
+(deftest a-refusal-arriving-before-replacement-stays-with-the-old-stage
+  (reset! rf-db/app-db (stream-db))
+  (let [launch (request (step! [::staging/launch stage-ref nil stage-versions]))]
+    (step! (conj (:on-failure launch) "The staged cue was replaced."))
+    (is (str/includes? (markup) "The staged cue was replaced."))
+    (install-pushed! "replacement-after-http" {:revision 2 :staged-cues [(assoc stage :sequence 8)]})
+    (is (not (str/includes? (markup) "The staged cue was replaced.")))
+    (is (nil? (get-in @rf-db/app-db [:ui :cue-staging :error])))
+    (is (= 8 (get-in (request (step! [::staging/launch [owner "s" 8] nil stage-versions]))
+                     [:fields :stage-sequence])))))

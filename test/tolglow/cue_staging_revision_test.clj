@@ -335,10 +335,11 @@
         existing (last messages)
         next-opening (message "131" 1)
         old-epoch (assoc-in (message "old" 0) [0 :expected-epoch] 2)
+        late-old-request (assoc-in (message "late-old" 0) [0 :payload :epoch] 2)
         unmarked (update (message "unmarked" 0) 0 dissoc ::staging/stream-outcome?)]
     (is (= 128 (count collected)))
     (is (= ["4" "131"] (mapv :command-id [(first collected) (peek collected)])))
     (is (= 256 (count (:message (peek collected)))))
-    (is (identical? collected (staging/committed-outcomes collected 3 [existing old-epoch unmarked])))
+    (is (identical? collected (staging/committed-outcomes collected 3 [existing old-epoch late-old-request unmarked])))
     (let [opened-again (staging/committed-outcomes collected 3 [next-opening])]
       (is (= [0 1] (mapv :stage-sequence (filter #(= "131" (:command-id %)) opened-again)))))))
