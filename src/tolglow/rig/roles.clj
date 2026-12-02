@@ -110,6 +110,13 @@
   [g]
   (if (string? g) (keyword g) g))
 
+(defn pixel-head?
+  "Recognize materialized pixel heads, including saved children of legacy
+  strip patches. A parent fixture ID identifies the child of any fixture."
+  [{:keys [pixel-layout-id pixel-index pixel? fixture-id groups tags]}]
+  (boolean (or pixel-layout-id (nat-int? pixel-index) (true? pixel?)
+               (and fixture-id (some #{:strip :pixel} (map group-key (concat groups tags)))))))
+
 (defn units
   "The rig's fixtures as units, in patch order: an ordinary fixture is one
   unit; every head of one pixel layout (or multi-head fixture) is one unit
@@ -129,7 +136,7 @@
                :channels (into #{} (mapcat (comp keys :channels)) heads)
                :groups (into #{} (comp (mapcat :groups) (map group-key)) heads)
                :beam-angle (some :beam-angle heads)
-               :pixel? (boolean (some #(or (:pixel-layout-id %) (:fixture-id %)) heads))}))
+               :pixel? (boolean (some pixel-head? heads))}))
           order)))
 
 (defn kind

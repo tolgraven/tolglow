@@ -34,13 +34,13 @@
 (def signature-version 1)
 
 (def signature-fields
-  "rig.sig version 1, in order. A unit is one fixture, or one pixel layout
-  with all its heads (tolglow.rig.roles/units)."
+  "rig.sig version 1, in order. A unit groups a fixture's or pixel layout's
+  heads (tolglow.rig.roles/units)."
   [:units          ; log2(1 + units) / log2(1 + 64)
    :pixels         ; log2(1 + pixel heads) / log2(1 + 4096)
    :mover-share    ; share of units with pan and tilt
    :static-share   ; share of units without pan, tilt or pixels
-   :pixel-share    ; share of units that are pixel layouts
+   :pixel-share    ; share of units with pixel heads
    :atmosphere-share
    :width          ; log2(1 + extent m) / log2(1 + 40), over head positions
    :height         ; log2(1 + extent m) / log2(1 + 20)
@@ -85,7 +85,7 @@
         channels (fn [k] #(contains? (:channels %) k))]
     {:v signature-version
      :x [(log-scale (count units) 64)
-         (log-scale (count (filter #(or (:pixel-layout-id %) (:fixture-id %)) fixtures)) 4096)
+         (log-scale (count (filter roles/pixel-head? fixtures)) 4096)
          (share #{:mover} kinds)
          (share #{:static} kinds)
          (share #{:pixel} kinds)

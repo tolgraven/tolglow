@@ -3,6 +3,8 @@
   rig with declared roles that runs through the show owner, and the descriptor
   puts rigs a person would call similar nearer each other."
   (:require [clojure.test :refer [deftest is testing]]
+            [tolglow.fixtures :as fixtures]
+            [tolglow.fixtures.patch :as patch]
             [tolglow.rig :as rig]
             [tolglow.rig.reference :as reference]
             [tolglow.rig.roles :as roles]
@@ -50,6 +52,49 @@
     (is (every? #(<= 0.0 % 1.0) x) (name id)))
   (is (= (reference/signature (gig/rig)) (reference/signature (gig/rig))) "deterministic")
   (is (thrown? clojure.lang.ExceptionInfo (reference/distance {:v 1 :x [0]} {:v 2 :x [0]}))))
+
+(deftest generic-multi-head-fixtures-follow-capabilities
+  (let [templates {:mover {:beam-angle 18 :calibration {:pan [127 85] :tilt [127 85]}
+                           :heads [{:channels {:pan 1 :tilt 2 :red 3}}
+                                   {:x 0.3 :channels {:pan 4 :tilt 5 :red 6}}]}
+                   :static {:heads [{:channels {:red 1 :green 2 :blue 3}}
+                                    {:x 0.3 :channels {:red 4 :green 5 :blue 6}}]}
+                   :atmosphere {:channels {:cold-white 1} :heads [{:channels {:fog 2}}]}}]
+    (doseq [[kind role field] [[:mover :overhead.beam :mover-share]
+                              [:static :overhead.wash :static-share]
+                              [:atmosphere :overhead.atmosphere :atmosphere-share]]]
+      (testing (name kind)
+        (let [patch (patch/expand templates {:sample {:universe 1 :list [[kind 0 1.2 0]]}})
+              rig {:fixtures patch}
+              [unit :as units] (roles/units patch)
+              signature (zipmap reference/signature-fields (:x (reference/signature rig)))]
+          (is (some :fixture-id patch) "the parent link comes from actual patch expansion")
+          (is (= 1 (count units)))
+          (is (= kind (roles/kind unit)))
+          (is (= {role [:sample-1]} (:assignment (roles/propose rig))))
+          (is (= [1.0 0.0 0.0] (mapv signature [field :pixels :pixel-share]))))))))
+
+(deftest pixel-layouts-and-legacy-strips-preserve-pixel-heads
+  (let [patch-fixture (fn [definition]
+                        (patch/expand {:fixture definition} {:sample {:universe 1 :list [[:fixture 0 1.2 0]]}}))
+        strip (patch-fixture (fixtures/pixel-strip 2 :channels {:dimmer 1}))
+        declarative (patch-fixture (fixtures/create {:channels {:dimmer 1}
+                                                     :strip {:color-layout :rgbw :pixels 2 :density 1}}))
+        saved (mapv #(update (dissoc % :pixel?) :groups conj "strip") strip)
+        indexed (mapv (fn [i fixture] (cond-> (dissoc fixture :pixel?)
+                                       (:fixture-id fixture) (assoc :pixel-index (dec i))))
+                      (range) strip)
+        pixel-scale (fn [n] (/ (Math/log (+ 1.0 n)) (Math/log 4097.0)))]
+    (is (= 2 (count (filter :pixel? strip))))
+    (is (= 2 (count (filter :pixel? declarative))))
+    (doseq [patch [strip declarative saved indexed]]
+      (let [rig {:fixtures patch}
+            signature (zipmap reference/signature-fields (:x (reference/signature rig)))]
+        (is (= {:overhead.pixel [:sample-1]} (:assignment (roles/propose rig))))
+        (is (= [(pixel-scale 2) 1.0] (mapv signature [:pixels :pixel-share]))
+            "only the two pixel heads count, excluding the fixture-level dimmer")))
+    (let [signature (zipmap reference/signature-fields (:x (reference/signature (reference/rig :pars-strip))))]
+      (is (= (pixel-scale 48) (:pixels signature))))))
 
 (deftest similar-rigs-are-nearer-than-dissimilar-ones
   (let [d (reference/distance-table @named-rigs)
