@@ -536,7 +536,10 @@
               :release (if (pos? (get-in batch [:held key] 0))
                          (-> batch (update-in [:held key] dec) (update :releases conj event))
                          (update batch :notes conj event))
-              :launch (update batch :notes conj event)
+              ;; A bound track replaces its old pitch on launch. A subsequent
+              ;; release belongs to the replacement, even before its receipt.
+              :launch (cond-> (update batch :notes conj event)
+                        (::capture-track event) (update :held dissoc key))
               :controller (update batch :controllers conj event)
               batch)))
         {:keys [releases controllers notes]}
@@ -560,9 +563,9 @@
   shared command envelope (:command-id :show-id :epoch :time-ms) for the n-th
   command of this batch. Within one beat the order is note-offs, controllers,
   then note-ons, matching the clip renderer. A note-off that arrived after a
-  launch of its pitch in the same batch, with no older run of that pitch to
-  end, is the end of that launch (a short note, or a burst after a stall),
-  so it follows its launch in arrival order. Returns {:player :commands}.
+  launch follows it when it ends that launch. A bound capture track replaces
+  any previous run of that pitch on launch. Unbound MIDI can have several
+  overlapping runs and releases the oldest first. Returns {:player :commands}.
   Launches stay pending until `acknowledge`; values and releases addressed to
   a pending run are applied when its receipt arrives."
   [player events envelope-fn]

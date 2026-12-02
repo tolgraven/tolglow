@@ -269,4 +269,11 @@
         {done :player ends :commands} (clip/play bound [off] (envelope "off"))]
     (is (= [[:instance/end "0:1"] [:cue/launch nil]] (mapv (juxt :op :instance-id) cmds)))
     (is (= [[:instance/end "0:3"]] (mapv (juxt :op :instance-id) ends)))
-    (is (= ["0:2"] (mapv :instance-id (:runs done))))))
+    (is (= ["0:2"] (mapv :instance-id (:runs done))))
+    (testing "a short replacement in one batch releases both runs on its track"
+      (let [{pending :player starts :commands} (clip/play both [on off] (envelope "short"))
+            {finished :player stops :commands}
+            (clip/acknowledge pending {:command-id "short/1" :status :accepted :instance-id "0:3"} (envelope "ack"))]
+        (is (= [[:instance/end "0:1"] [:cue/launch nil]] (mapv (juxt :op :instance-id) starts)))
+        (is (= [[:instance/end "0:3"]] (mapv (juxt :op :instance-id) stops)))
+        (is (= ["0:2"] (mapv :instance-id (:runs finished))))))))
