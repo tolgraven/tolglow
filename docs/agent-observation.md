@@ -97,7 +97,8 @@ Deltas use `set` and `remove` with a path of keys and indices, as the
 [state stream](state-stream.md) does. Map entries and table cells are
 addressed one by one. A numeric vector (a colour, a position) and a row or
 array whose length changed are replaced whole, so a consumed schedule event
-costs one operation. A changed slow block is replaced whole, except in `tick`.
+costs one operation. A changed inline slow block is replaced whole. If a
+compact rig goes to digest-only, the delta removes its former inline value.
 
 ### Canonical JSON and digests
 
@@ -319,9 +320,9 @@ add `more: true` and `types_total` at the rig level. Continue at
 `["rig", "types"]` (HTTP `path=rig.types`) from the number of inline types.
 Each row is keyed by type ID and has one cell, the original type object.
 If the fixed rig metadata cannot fit, the compact observation carries the rig
-by digest in `blocks` with wake `overflow`. Use `["rig"]` (HTTP `path=rig`) for the fixed metadata,
-with one cell per field, and `["rig", "fixtures"]`, `["rig", "groups"]` and
-`["rig", "types"]` for the original rows.
+by digest in `blocks` with wake `overflow`. Use `["rig"]` (HTTP `path=rig`) for
+the fixed metadata, with one cell per field, and `["rig", "fixtures"]`,
+`["rig", "groups"]` and `["rig", "types"]` for the original rows.
 
 A paged goal block carries its leading `items`, `more: true`, `items_total`, and
 the `source` digest of every ordered goal. Read the remaining goal objects at

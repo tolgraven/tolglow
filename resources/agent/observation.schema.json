@@ -30,7 +30,7 @@
     },
     "wake": {"type": "array",
              "items": {"type": "string", "pattern": "^(start|resync|epoch|overflow|grid:bar|grid:phrase|block:(rig|catalog|goals)|run|sched|human|event:[a-z0-9/_-]+|budget|reply)$"},
-             "description": "Why this observation was produced. A snapshot: start, resync (a base unknown to the session and profile, or evicted), epoch, overflow (a delta over the cap or the operation bound). A delta: grid:bar, grid:phrase, block:rig|catalog|goals, run (a launch or end), sched, human. Reserved for push cadence, not emitted yet: event:<type>, budget, reply."},
+             "description": "Why this observation was produced. A snapshot: start, resync (a base unknown to the session and profile, or evicted), epoch, overflow (a delta over a limit or slow blocks omitted to fit). A delta: grid:bar, grid:phrase, block:rig|catalog|goals, run (a launch or end), sched, human. Reserved for push cadence, not emitted yet: event:<type>, budget, reply."},
     "changes": {
       "type": "array", "maxItems": 4096,
       "items": {
