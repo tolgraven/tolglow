@@ -197,6 +197,10 @@
         profile {:duration-ms 20.125 :provenance {:frames 161 :sample-rate-hz 8000.0}
                  :waveform {:version 1 :frames-per-bin 160 :bins [silent silent]}}]
     (is (= (:waveform profile) (track-profile/validate-waveform! profile)))
+    (is (= (:waveform profile)
+           (track-profile/validate-waveform!
+             (assoc profile :duration-ms (* 1000.0 (/ 161.0 44100.0))
+                    :provenance {:frames 161 :sample-rate-hz 44100M}))))
     (is (= 0.1235 (get-in (track-profile/validate-waveform! (assoc-in profile [:waveform :bins 0 3] 0.123456M))
                          [:bins 0 3])))
     (doseq [malformed [(assoc profile :waveform nil)
