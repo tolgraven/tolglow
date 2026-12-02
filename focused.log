@@ -1,0 +1,13 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1
+
+Testing tolglow.cue-staging-test
+
+Testing tolglow.cue-staging-revision-test
+
+Testing tolglow.knob-typed-destinations-test
+stepped-link evaluations, scheduled vs per frame: 145 546
+
+Testing tolglow.persistence-test
+
+Ran 74 tests containing 4353 assertions.
+0 failures, 0 errors.
