@@ -1,0 +1,310 @@
+{:repl-replay-equal true,
+ :repl-full
+ {:before
+  {:motion
+   {:beats 1.0,
+    :from 0.0,
+    :start 0.2,
+    :velocity 0.0,
+    :accel 3.0,
+    :turn "turn"},
+   :beat 0.8,
+   :revision 6,
+   :value 0.45238095238095255,
+   :level 0.43333333333333346,
+   :code 29647,
+   :target 0.7380952380952381,
+   :time-ms 400,
+   :velocity 1.0},
+  :after
+  {:motion
+   {:beats 2.0,
+    :from 0.43333333333333346,
+    :start 0.8,
+    :velocity 1.0,
+    :accel 1.5,
+    :turn "edit"},
+   :beat 0.8,
+   :revision 7,
+   :value 0.45238095238095255,
+   :level 0.43333333333333346,
+   :code 29647,
+   :target 0.7380952380952381,
+   :time-ms 400,
+   :velocity 1.0},
+  :next
+  {:motion
+   {:beats 2.0,
+    :from 0.43333333333333346,
+    :start 0.8,
+    :velocity 1.0,
+    :accel 1.5,
+    :turn "edit"},
+   :beat 0.8400000000000001,
+   :revision 8,
+   :value 0.4800952380952383,
+   :level 0.4721333333333335,
+   :code 31463,
+   :target 0.7380952380952381,
+   :time-ms 420,
+   :velocity 0.94},
+  :settled
+  {:motion {},
+   :beat 2.4800000000000013,
+   :revision 27,
+   :value 0.7380952380952381,
+   :level 0.8333333333333333,
+   :code 48371,
+   :target nil,
+   :time-ms 1240,
+   :velocity 0.0},
+  :ack
+  {:command-id "edit",
+   :status :accepted,
+   :revision 7,
+   :replaced? true},
+  :saved
+  {:direction :up,
+   :curve :linear,
+   :input [0 1],
+   :id "level",
+   :destination {:kind :param, :cue-id :wash, :param :level},
+   :range [1/7 6/7],
+   :envelope
+   {:attack {:bars 2/3},
+    :release {:phrases 5/7},
+    :accelerate {:beats 1/3}}},
+  :packet-count 47,
+  :packet-sha256
+  "7c64dd5297ee547c9cfbe3067e8b21338f42d401abd4729a49171fcfc65b49a1"},
+ :counters
+ {:checks 810,
+  :packets 177,
+  :receipts {:accepted 39, :rejected 5},
+  :samples 132},
+ :stale
+ {:attack
+  {:concurrent
+   {:command-id "concurrent-repl-edit",
+    :status :accepted,
+    :revision 7,
+    :replaced? true},
+   :stale
+   {:command-id "stale-partial-edit",
+    :status :rejected,
+    :revision 7,
+    :code :invalid-knob,
+    :message
+    "The knob link changed. Reopen its envelope to use the current timings.",
+    :details {:link-id "level"}},
+   :link-after-stale
+   {:direction :up,
+    :curve :linear,
+    :input [0 1],
+    :id "level",
+    :destination {:kind :param, :cue-id :wash, :param :level},
+    :range [1/7 6/7],
+    :envelope
+    {:attack {:bars 1/2},
+     :release {:phrases 5/7},
+     :accelerate {:beats 1/3}}}},
+  :release
+  {:concurrent
+   {:command-id "concurrent-repl-edit",
+    :status :accepted,
+    :revision 7,
+    :replaced? true},
+   :stale
+   {:command-id "stale-partial-edit",
+    :status :rejected,
+    :revision 7,
+    :code :invalid-knob,
+    :message
+    "The knob link changed. Reopen its envelope to use the current timings.",
+    :details {:link-id "level"}},
+   :link-after-stale
+   {:direction :up,
+    :curve :linear,
+    :input [0 1],
+    :id "level",
+    :destination {:kind :param, :cue-id :wash, :param :level},
+    :range [1/7 6/7],
+    :envelope
+    {:attack {:bars 1/3},
+     :release {:phrases 7/9},
+     :accelerate {:beats 1/3}}},
+   :rebased
+   {:command-id "rebased-edit",
+    :status :accepted,
+    :revision 8,
+    :replaced? true}},
+  :destination
+  {:concurrent
+   {:command-id "concurrent-repl-edit",
+    :status :accepted,
+    :revision 8,
+    :replaced? true},
+   :stale
+   {:command-id "stale-partial-edit",
+    :status :rejected,
+    :revision 8,
+    :code :invalid-knob,
+    :message
+    "The knob link changed. Reopen its envelope to use the current timings.",
+    :details {:link-id "level"}},
+   :link-after-stale
+   {:direction :up,
+    :curve :linear,
+    :input [0 1],
+    :id "level",
+    :destination {:kind :param, :cue-id :wash, :param :other},
+    :range [1/7 6/7],
+    :envelope
+    {:attack {:bars 1/3},
+     :release {:phrases 5/7},
+     :accelerate {:beats 1/3}}}},
+  :deleted
+  {:concurrent
+   {:command-id "concurrent-repl-edit",
+    :status :accepted,
+    :revision 7},
+   :stale
+   {:command-id "stale-partial-edit",
+    :status :rejected,
+    :revision 7,
+    :code :invalid-knob,
+    :message
+    "The knob link changed. Reopen its envelope to use the current timings.",
+    :details {:link-id "level"}},
+   :link-after-stale nil}},
+ :independent-fields
+ {:range-revision 4,
+  :variable-revisions [5 6],
+  :saved
+  {:direction :down,
+   :curve :linear,
+   :input [0 1],
+   :id "level",
+   :destination {:kind :param, :cue-id :wash, :param :level},
+   :range [2/11 8/11],
+   :envelope
+   {:attack {:bars 2/3},
+    :release {:phrases 5/7},
+    :accelerate {:beats 1/3}}},
+  :authored-variable
+  {:direction :up,
+   :curve :linear,
+   :input [0 1],
+   :id "variable",
+   :destination {:kind :variable, :variable :owner-voltage},
+   :range [1/3 11/3],
+   :unit :volts}},
+ :studio-and-repl-packets-equal true,
+ :studio-partial
+ {:before
+  {:motion
+   {:beats 1.0,
+    :from 0.0,
+    :start 0.2,
+    :velocity 0.0,
+    :accel 3.0,
+    :turn "turn"},
+   :beat 0.8,
+   :revision 6,
+   :value 0.45238095238095255,
+   :level 0.43333333333333346,
+   :code 29647,
+   :target 0.7380952380952381,
+   :time-ms 400,
+   :velocity 1.0},
+  :after
+  {:motion
+   {:beats 2.0,
+    :from 0.43333333333333346,
+    :start 0.8,
+    :velocity 1.0,
+    :accel 1.5,
+    :turn "edit"},
+   :beat 0.8,
+   :revision 7,
+   :value 0.45238095238095255,
+   :level 0.43333333333333346,
+   :code 29647,
+   :target 0.7380952380952381,
+   :time-ms 400,
+   :velocity 1.0},
+  :next
+  {:motion
+   {:beats 2.0,
+    :from 0.43333333333333346,
+    :start 0.8,
+    :velocity 1.0,
+    :accel 1.5,
+    :turn "edit"},
+   :beat 0.8400000000000001,
+   :revision 8,
+   :value 0.4800952380952383,
+   :level 0.4721333333333335,
+   :code 31463,
+   :target 0.7380952380952381,
+   :time-ms 420,
+   :velocity 0.94},
+  :settled
+  {:motion {},
+   :beat 2.4800000000000013,
+   :revision 27,
+   :value 0.7380952380952381,
+   :level 0.8333333333333333,
+   :code 48371,
+   :target nil,
+   :time-ms 1240,
+   :velocity 0.0},
+  :ack
+  {:command-id "edit",
+   :status :accepted,
+   :revision 7,
+   :replaced? true},
+  :saved
+  {:direction :up,
+   :curve :linear,
+   :input [0 1],
+   :id "level",
+   :destination {:kind :param, :cue-id :wash, :param :level},
+   :range [1/7 6/7],
+   :envelope
+   {:attack {:bars 2/3},
+    :release {:phrases 5/7},
+    :accelerate {:beats 1/3}}},
+  :packet-count 47,
+  :packet-sha256
+  "7c64dd5297ee547c9cfbe3067e8b21338f42d401abd4729a49171fcfc65b49a1"},
+ :revisions
+ {:tolglow "d9d7c659bac57909baf0902596021cf7774e8534",
+  :afterglow "b80b3452fd36fa34712bffc4abcf3521f6c6c5ee",
+  :knobs-overlay-blob nil,
+  :java "21.0.13"},
+ :duration-validation
+ {:accepted
+  {:command-id "whole-number-round-trip",
+   :status :accepted,
+   :revision 4,
+   :replaced? true},
+  :rejected
+  {:command-id "invalid-duration",
+   :status :rejected,
+   :revision 4,
+   :code :invalid-knob,
+   :message
+   "An envelope is {:attack {:beats n} :release {:beats n}}, optionally with :accelerate {:beats n}: musical durations from 0 to 64 (beats, bars or phrases)",
+   :details {:link-id "level"}},
+  :saved
+  {:direction :up,
+   :curve :linear,
+   :input [0 1],
+   :id "level",
+   :destination {:kind :param, :cue-id :wash, :param :level},
+   :range [1/7 6/7],
+   :envelope
+   {:attack {:bars 2/3},
+    :release {:phrases 1.0},
+    :accelerate {:beats 1/3}}}}}
