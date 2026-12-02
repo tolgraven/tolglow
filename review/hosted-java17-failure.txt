@@ -1,0 +1,5 @@
+test (17, pure)	Run explicit test lane	2026-12-02T20:00:26.9563624Z FAIL in (shutdown-waits-for-a-retirement-already-claimed-by-a-socket) (state_stream_test.clj:804)
+test (17, pure)	Run explicit test lane	2026-12-02T20:00:26.9564626Z expected: (= {:value :blue} (get-in (receive reader) [:view :subscriptions query]))
+test (17, pure)	Run explicit test lane	2026-12-02T20:00:26.9572819Z   actual: (not (= {:value :blue} {:error :unavailable, :stale {:reason :late}}))
+test (17, pure)	Run explicit test lane	2026-12-02T20:05:10.6480541Z Ran 2220 tests containing 219873 assertions.
+test (17, pure)	Run explicit test lane	2026-12-02T20:05:10.6480916Z 1 failures, 0 errors.

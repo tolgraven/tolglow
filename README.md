@@ -1,5 +1,7 @@
 # Push 3 XYZ chooser recovery
 
+See the [final integer-axis and Studio Undo replay](review/README.md) for the follow-up on Tolglow `b294952c`. The original capture and receipts follow below.
+
 The companion branches are based on Afterglow `a1f0a295` and Tolglow `5558fc51`. The recovery revisions are [Afterglow `b7825fc7`](https://github.com/tolgraven/afterglow/commit/b7825fc714497a15d2f2cacdbc39cd92da062845) and [Tolglow `c66860a9`](https://github.com/tolgraven/tolglow/commit/c66860a9553cc91b1f92de21be864fd4ae596caf). The original two-commit draft is [Afterglow #150](https://github.com/tolgraven/afterglow/pull/150).
 
 The captured encoder owns the XYZ draft until lift. A pad can choose X and Y once its frame has been presented. Turning the same encoder edits bounded Z. Lift checks the current cue, parameter schema and committed value, then writes one vector with one operator-history node. Another encoder can keep its own control while the chooser is open. The released beat-ratio chooser uses the same mount and presentation rules.

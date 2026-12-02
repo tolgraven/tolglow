@@ -1,0 +1,9 @@
+{
+  "chromium": "156.0.8078.79",
+  "action": "Studio History Undo",
+  "request": "[\"^ \",\"~:op\",\"~:history/undo\",\"~:epoch\",0,\"~:command-id\",\"467fd8b9-6504-40de-8e26-5efba1873158\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"f0eac869-0cb8-46f1-bfe1-25ebdd52209f\"],\"~:expected-epoch\",0,\"~:expected-cursor\",1,\"~:expected-history-position\",1,\"~:runtime-id\",\"85fced03-5f35-48b7-abe1-2b0a6f8db97e\"]",
+  "route": "/api/command",
+  "status": 200,
+  "body": "[\"^ \",\"~:command-id\",\"467fd8b9-6504-40de-8e26-5efba1873158\",\"~:epoch\",0,\"~:show-id\",\"~:main\",\"~:revision\",5,\"~:status\",\"~:accepted\",\"~:history-cursor\",0,\"~:history-position\",2]",
+  "redoEnabledAfterUndo": true
+}
