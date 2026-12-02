@@ -80,6 +80,31 @@
     (is (= [[0.7 :accepted] [0.35 :accepted]] (mapv (juxt :value :status) receipts)))
     (is (= (frames take) (frames replay)))))
 
+(deftest replay-preserves-an-integer-parameter-write
+  (let [effects (mapv (fn [effect]
+                        (if (= :chorus-wash (:id effect))
+                          (-> effect
+                              (assoc-in [:params :level-step] {:type :integer :default 1 :bounds [0 1]})
+                              (update-in [:outputs :dimmer]
+                                         (fn [level] {:op :multiply :args [level {:op :param :key :level-step}]})))
+                          effect))
+                      passage/rehearsal-effects)
+        passage (update (passage/concert 670 :b) :gestures
+                        (fn [gestures]
+                          (mapv #(cond-> % (= :level (get-in % [:command :param]))
+                                           (update :command assoc :param :level-step :value 0))
+                                gestures)))
+        track-id "control/push-3/chorus-wash/level-step@push-3-rehearsal"]
+    (with-redefs [passage/rehearsal-effects effects]
+      (let [take (rehearsal/run-take passage {:record-signals? true :max-frames 176})
+            bundle (:signal-tracks take)
+            replay (rehearsal/run-take passage {:signal-tracks bundle :max-frames 176})
+            rows (:rows (signal-tracks/track bundle track-id))
+            receipts (filter #(= (str "Signal track " track-id) (:label %)) (:gestures replay))]
+        (is (= [0] (mapv #(nth % 2) rows)))
+        (is (= [:accepted] (mapv :status receipts)))
+        (is (= (digests take) (digests replay)))))))
+
 (deftest across-a-transport-stop-tracks-gain-no-beats-and-the-replay-holds-and-resumes
   (let [stopped (assoc (passage/concert 670 :b) :stops [{:beat 66.0 :hold-ms 2000.0}])
         take (rehearsal/run-take stopped {:record-signals? true})

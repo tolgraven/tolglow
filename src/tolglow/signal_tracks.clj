@@ -215,7 +215,7 @@
                            {:source :control :kind :control :unit (or (:unit schema) :parameter)
                             :range (or (:bounds schema) [0.0 1.0])
                             :address {:adapter (:adapter source) :session-id (:session-id source) :cue-id cue-id :param param}}
-                           [beat (double (:time-ms model 0.0)) (double value) 1.0 instance-id])))))
+                           [beat (double (:time-ms model 0.0)) value 1.0 instance-id])))))
           recording (history-tail model last-id)))
 
 (defn- tempo-segment [model]
