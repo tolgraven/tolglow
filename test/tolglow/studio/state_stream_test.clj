@@ -115,6 +115,14 @@
       (and (contains? result :value) (not (:stale result)) (not (:error result))
            (matches? (:value result))))))
 
+(defn- subscribe-and-await-value! [client query value]
+  (let [cursor (atom nil)]
+    (await-stream-state! client cursor :reader-baseline #(= :full (:kind %)))
+    (send-control client {:op :queries :queries [query]})
+    (let [frame (await-stream-state! client cursor [:first-sample query]
+                                     (fresh-result? query #{value}))]
+      (is (= {:value value} (get-in frame [:view :subscriptions query]))))))
+
 (deftest queued-checkpoint-results-follow-the-actual-owner-commit
   (let [directory (.toFile (Files/createTempDirectory "tolglow-checkpoint-stream-" (make-array FileAttribute 0)))
         runtime (assoc (show/create-runtime {:workspace-options nil :workers 1})
@@ -767,9 +775,7 @@
             healthy (connect server "healthy&view=queries")]
         (try
           (doseq [[client query] [[broken [::broken]] [healthy [::healthy]]]]
-            (acknowledge client (receive client))
-            (send-control client {:op :queries :queries [query]})
-            (is (= {:value :blue} (get-in (receive client) [:view :subscriptions query]))))
+            (subscribe-and-await-value! client query :blue))
           (is (= 2 (count (.getWatches observed))))
           (stream/close! hub)
           (doseq [client [broken healthy]]
@@ -799,9 +805,7 @@
       (stream/publish! hub {:model {:show-id :fixture-show :epoch 0}})
       (let [reader (connect server "reader&view=queries")]
         (try
-          (acknowledge reader (receive reader))
-          (send-control reader {:op :queries :queries [query]})
-          (is (= {:value :blue} (get-in (receive reader) [:view :subscriptions query])))
+          (subscribe-and-await-value! reader query :blue)
           (send-control reader {:op :queries :queries []})
           (is (.await closing 3 TimeUnit/SECONDS))
           (let [shutdown (future (stream/close! hub) :stopped)]
@@ -881,9 +885,7 @@
       (stream/publish! hub {:model {:show-id :fixture-show :epoch 0}})
       (let [reader (connect server "invalid&view=queries")]
         (try
-          (acknowledge reader (receive reader))
-          (send-control reader {:op :queries :queries [query]})
-          (is (= {:value :blue} (get-in (receive reader) [:view :subscriptions query])))
+          (subscribe-and-await-value! reader query :blue)
           (send-control reader {:op :invalid})
           (is (.await closing 3 TimeUnit/SECONDS))
           (is (= [1008 "Invalid stream control"] (deref (:closed reader) 3000 nil)))
@@ -961,9 +963,7 @@
             other-reader (connect server "scoped-healthy&view=queries")]
         (try
           (doseq [[client query] [[first-reader broken] [other-reader healthy]]]
-            (acknowledge client (receive client))
-            (send-control client {:op :queries :queries [query]})
-            (is (= {:value (second query)} (get-in (receive client) [:view :subscriptions query]))))
+            (subscribe-and-await-value! client query (second query)))
           (stream/close! hub)
           (doseq [client [first-reader other-reader]]
             (is (= [1001 "Studio stopped"] (deref (:closed client) 3000 nil))))
