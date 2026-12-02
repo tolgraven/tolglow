@@ -474,14 +474,63 @@
                                                        (map #(select-keys % [:id :name :glyph])))
                                                catalog)))))
 
+(defn- current-display-instance [model view]
+  (let [instance (get-in model [:instances (:instance-id view)])]
+    (when (and instance (= (:epoch view) (:epoch model))
+               (= (:definition-version view) (:effect-version instance)))
+      instance)))
+
+(defn- display-parameter-value [parameter id instance displayed stale?]
+  (cond-> parameter
+    stale? (dissoc :value :base-value :effective-value :source-state :source-types :source-error :sample-fixture :source-period-beats)
+    instance (assoc :value (get-in instance [:params id])
+                    :base-value (get-in instance [:params id])
+                    :effective-value (get displayed id))))
+
+(defn- room-parameter [instance displayed overrides samples parameter]
+  (when parameter
+    (let [id (:param parameter (:id parameter))
+          value (get displayed id)
+          active? (contains? overrides id)
+          period (get-in samples [id :period-beats])]
+      (cond-> (-> (select-keys parameter [:id :param :name :schema :component :component-label :vector-component?])
+                  (update :schema select-keys
+                          [:name :type :semantic/type :bounds :unit :units :dmx-bits :size
+                           :component-labels :component-schemas :ui/widget :visualization :choices :values :options])
+                  (display-parameter-value id instance displayed false))
+        (and (= :beat-ratio (get-in parameter [:schema :semantic/type])) (ratio? value)) (assoc :ratio-label (str value))
+        active? (assoc :source-state :active)
+        (and active? period) (assoc :source-period-beats period)))))
+
+(defn project-room-display
+  "Read the visible controller bank from the Room capture's committed snapshot.
+  Reuse committed parameter overrides and authored glyphs at display cadence."
+  [snapshot view]
+  (let [model (:model snapshot)]
+    (when-let [instance (current-display-instance model view)]
+      (let [overrides (get (snapshot-overrides snapshot) (:id instance))
+            displayed (merge (:params instance) overrides)
+            samples (get-in snapshot [:parameter-samples :sources (:id instance)])
+            rows (mapv (partial room-parameter instance displayed overrides samples) (take 8 (:parameters view)))
+            projected (assoc (select-keys view [:epoch :instance-id :definition-version :parameter-bank :parameter-view
+                                                :history-beats :touched-parameter :swatch :fine?])
+                             :runtime-id (:runtime-id snapshot)
+                             :parameters rows
+                             :touched-parameters (vec (take 8 (:touched-parameters view)))
+                             :visualization-clock {:time-ms (:time-ms model) :beat (get-in model [:transport :beat])}
+                             :musical-timing (transport-timing (:transport model)))]
+        (cond-> projected
+          (some (fn [{:keys [schema]}] (or (seq (:choices schema)) (seq (:values schema)) (seq (:options schema))))
+                rows)
+          (attach-waveform-glyphs (parameter-sources/waveform-options model)))))))
+
 (defn project-display
   "Enrich a queued device view on its capture worker. A stale selection cannot
   display newer-instance data under an old label. Audio data is already bounded."
   [cache snapshot view audio-waveform]
-  (let [instance (get-in snapshot [:model :instances (:instance-id view)])
-        current? (and instance (= (:epoch view) (get-in snapshot [:model :epoch]))
-                      (= (:definition-version view) (:effect-version instance)))
-        model (:model snapshot)
+  (let [model (:model snapshot)
+        instance (current-display-instance model view)
+        current? (some? instance)
         config (get-in model [:settings :controllers :push-display])
         stale? (and (:instance-id view) (not current?))
         clock (when-not stale?
@@ -492,7 +541,7 @@
                      :history-beats (:history-beats config 4)} view)
         visible? (and current? (= :parameters (:display-mode view)) (not (get-in view [:target-picker :open?])))
         inputs (delay ((resolved-inputs snapshot response/monitor-middleware) instance))
-        overrides (or (:resolved-param-overrides snapshot) (get-in snapshot [:modulation-view :overrides]))
+        overrides (snapshot-overrides snapshot)
         displayed (if (and current? (= :audio (:display-mode view)) (seq (:responses model)))
                     (get-in @inputs [:instance :params])
                     (merge (:params instance) (get overrides (:id instance))))
@@ -503,12 +552,7 @@
                     (fn [parameters]
                       (mapv (fn [parameter]
                               (let [id (:param parameter (:id parameter))
-                                    parameter (cond-> parameter
-                                                stale? (dissoc :value :base-value :effective-value :source-state :source-types :source-error :sample-fixture :source-period-beats)
-                                                current?
-                                                (assoc :value (get-in instance [:params id])
-                                                       :base-value (get-in instance [:params id])
-                                                       :effective-value (get displayed id))
+                                    parameter (cond-> (display-parameter-value parameter id instance displayed stale?)
                                                 reading (merge (reading id)))]
                                 (if (= :waveform-selector (get-in parameter [:schema :semantic/type]))
                                   (if current?

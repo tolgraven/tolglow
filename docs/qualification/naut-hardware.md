@@ -234,9 +234,9 @@ Findings from this run:
   session kept its overlay generation and encoder touch could no longer open
   the #529 chooser. `show/push-browser-display` now keeps the metadata
   (regression in `variation-control-test`).
-- **#530 is not implemented for the Room preview:** the simulator projection
-  returns only the scene, so touching encoders changes nothing there. The
-  touch layouts exist on the parameter page only.
+- **In this 2026-11-26 run, the Room preview lacked #530 parameter readouts.**
+  The simulator projection returned only the scene, so touching encoders
+  changed nothing there. The touch layouts appeared on the parameter page.
 - Not exercised: the #552 checkpoint restore, real pad, encoder and button
   addresses (check 2), and anything the operator has not yet confirmed seeing.
 
@@ -628,7 +628,7 @@ variation-overlay LED feedback.
 | #547 | Once Ember's launch is `:accepted`, press Up (variation cycle), then press a pad before the overlay appears. Press it again after the overlay appears | Photo and clip of the overlay. Compare `(get-in @(:state runtime) [:model :instances (:instance-id launch) :params])` after each press and record `(:last-ack (device-session/snapshot push))` |
 | #529 | Cycle Up until the overlay closes. Touch encoder 1 on Ember and wait for the chooser, select a ratio, then lift | Clip of the chooser frame and the return to the cue grid |
 | #552 | Disconnect `push`, then follow [Browse saved shows](../push-display-packaging.md#browse-saved-shows) to connect through `tolglow.controllers.content-browser-display/connect-device!`. Map `:catalog-controls` to addresses verified on unused buttons, including `:next-kind`, and supply a throwaway saved show in `:catalog-saves` for preview. Browse shows, effects and cues. The separate checkpoint procedure requires a runtime with a checkpoint | Photo of the list and selection preserved on Back |
-| #530 | Select `:simulator` through `@(show/submit! runtime :settings {:scope :controllers :values {:push-display {:mode :simulator}}})`, then touch encoder 2 and add encoder 3. Repeat with `:parameters` | Stills and clips of the untouched, single-touch and two-touch layouts in both modes |
+| #530 | Select `:simulator` through `@(show/submit! runtime :settings {:scope :controllers :values {:push-display {:mode :simulator :room-parameter-overlay? true}}})`. Touch encoder 2 for Level, add encoder 3 for Tint, then release both. Repeat with `:parameters` | Stills and clips showing the compact Room readouts, Level expanded, Level and Tint expanded together, and the compact strip after release. Record both touch layouts on the parameter page too |
 
 **Scripted run.** With `node_modules` and a Studio production build in the
 worktree, and Live quit:
@@ -652,6 +652,12 @@ watches. `tolglow.qa.naut-display-features-test` runs the same sequence
 with a replay backend and an injected capture. The REPL session above remains
 the way to drive the same states from the real controls once check 2 has a
 layout.
+
+With #949, the completed frame selected for each scripted Room state must
+retain the scene and carry current Level and Tint readouts. The expected
+touched sets are empty, Level only, then Level and Tint together. Capture a
+new receipt when running the updated check on Naut. The November 26 table
+records the older projection.
 
 ## Not covered
 

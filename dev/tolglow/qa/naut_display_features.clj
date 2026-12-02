@@ -96,11 +96,24 @@
             :close! (fn [_] nil)}
      :close! #((:close! real) handle)}))
 
+(defn- touched-params [view]
+  (vec (distinct (keep :param (cons (:touched-parameter view) (:touched-parameters view))))))
+
+(defn- room-readouts? [view expected-touches]
+  (and (= :simulator (:display-mode view))
+       (:scene view)
+       (true? (:room-parameter-overlay? view))
+       (every? (into #{} (keep (fn [{:keys [param effective-value]}]
+                                (when (some? effective-value) param)))
+                     (:parameters view))
+               [:level :tint])
+       (= expected-touches (set (touched-params view)))))
+
 (defn- summarize-view [view]
   (let [overlay (:pad-overlay view) browser (:saved-show-catalog view)]
     (cond-> {:display-mode (:display-mode view)
              :cue (or (get-in view [:cue :name]) (some-> (:selected view) str))
-             :touched (vec (distinct (keep :param (cons (:touched-parameter view) (:touched-parameters view)))))
+             :touched (touched-params view)
              :parameters (mapv #(or (:name %) (some-> (:param %) name)) (:parameters view))}
       overlay (assoc :overlay (merge (select-keys overlay [:layout :title :current-ratio :ratio-mode])
                                      {:cells (count (:cells overlay)) :rows (count (:rows overlay))}))
@@ -108,7 +121,8 @@
                                 (seq (:rows browser)) (assoc :rows (mapv #(cond-> (:name %) (:selected? %) (str " [selected]"))
                                                                          (:rows browser)))
                                 (:preview browser) (assoc :preview (select-keys (:preview browser) [:name :version :sources]))))
-      (:scene view) (assoc :scene? true))))
+      (:scene view) (assoc :scene? true)
+      (true? (:room-parameter-overlay? view)) (assoc :room-parameter-overlay? true))))
 
 (defn- observed-transport
   "Record each USB-acknowledged view together with its capture. Used only
@@ -328,21 +342,21 @@
                 (disconnect! ctx)
                 (settings! ctx :simulator)
                 (use-peer! ctx (connect-push! ctx)) {})
-      :expect #(and (= :simulator (:display-mode %)) (:scene %)) :timeout-ms 60000}
+      :expect #(room-readouts? % #{}) :timeout-ms 60000
+      :after! (fn [ctx _] {:device-touches (device-touches ctx)})
+      :verify {:encoder-touches #(empty? (:device-touches %))}}
 
      {:id :room-one-touch :issues [530] :hold-ms hold-ms
       :about "#530 Room preview with encoder 2 (Ember level) touched"
       :enter! (fn [ctx] (emit-actions! ctx [[:touch :encoder-2]]) {})
-      ;; The Room projection carries no touched parameters at this revision
-      ;; (#530 open), so the touch is checked on the device session instead.
-      :expect #(and (= :simulator (:display-mode %)) (:scene %))
+      :expect #(room-readouts? % #{:level})
       :after! (fn [ctx _] {:device-touches (device-touches ctx)})
       :verify {:encoder-touches #(= ["encoder-2"] (:device-touches %))}}
 
      {:id :room-two-touch :issues [530] :hold-ms hold-ms
       :about "#530 Room preview with encoders 2 and 3 (level, tint) touched"
       :enter! (fn [ctx] (emit-actions! ctx [[:touch :encoder-3]]) {})
-      :expect #(and (= :simulator (:display-mode %)) (:scene %))
+      :expect #(room-readouts? % #{:level :tint})
       :after! (fn [ctx _]
                 (let [touches (device-touches ctx)]
                   (emit-actions! ctx [[:untouch :encoder-3] [:untouch :encoder-2]])

@@ -1311,7 +1311,9 @@
 (def ^:private chat-paths
   [[:chat] [:ui :view] [:ui :provider-form] [:ui :chat-draft] [:show :rig :fixtures] [:show :cues]])
 
-(def ^:private connections-paths [[:show :cues] [:show :transport]])
+(def ^:private connections-paths
+  [[:show :cues] [:show :transport]
+   [:show :settings :output :presentation] [:show :settings :controllers :push-display]])
 
 (defn- expressive-panel [db] [expressive/panel (:show db)])
 
