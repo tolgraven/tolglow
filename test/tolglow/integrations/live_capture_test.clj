@@ -106,6 +106,31 @@
                                :event-id (str "companion:" (swap! serial inc)) :kind "midi"
                                :event (merge {:channel 1} event)}))
 
+(deftest capture-status-observes-repl-changes-without-a-frame-and-releases-interest
+  (let [{:keys [rt] :as f} (fixture)
+        changes (atom 0)
+        detach! (show/observe-capture-status! rt #(swap! changes inc))]
+    (try
+      (start-bridge! f)
+      (perform! f)
+      (is (zero? @changes) "folding the retrospective buffer does not invalidate the public status")
+      (is (nil? (:last (show/capture-projection rt))))
+      (let [frame (get-in @(:state rt) [:model :frame-number])
+            result (show/send-capture! rt {:focus? false})
+            _ (is (= :sent (get-in result [:live :status])))
+            view (show/capture-projection rt)
+            status (show/capture-action! rt :status {})]
+        (is (pos? @changes))
+        (is (= frame (get-in @(:state rt) [:model :frame-number])))
+        (is (= (select-keys status [:enabled? :last :live]) view))
+        (is (= (:capture-id result) (get-in view [:last :capture-id])))
+        (is (true? (get-in view [:live :playback :bound?])))
+        (detach!)
+        (let [before @changes]
+          (is (= :executed (:status (show/focus-capture! rt))))
+          (is (= before @changes))))
+      (finally (detach!) (show/stop! rt)))))
+
 (defn- close? [a b] (and (number? a) (number? b) (<= (Math/abs (- (double a) (double b))) (/ 1.0 16383))))
 
 (defn- companion-callback!

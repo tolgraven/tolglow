@@ -359,6 +359,12 @@ to `/api/capture/setup`, `/send` and `/focus`; the REPL helpers are
 (:live (show/capture-action! rt :status {}))
 ```
 
+The open **Connections → Capture** panel follows the last capture, track
+setup, sent clips and playback return over Studio's state socket. A capture
+or send from the REPL updates the summary and available actions without
+reopening the panel. `GET /api/capture` and the REPL's `:status` command
+expose the same Capture readout along with the retrospective buffer counters.
+
 Captures from Push, Studio and the REPL can run at once. Each one computes
 its phrase, its ID and the grown layout from one state and writes them back
 atomically, so two captures never share an ID and a later capture only adds

@@ -2,9 +2,9 @@
   "Preview-only show for the capture-to-Live browser check (#671, #680). It
   connects the Live bridge to a simulated Live Set from the test tree
   (tolglow.integrations.fake-live), plays two demo cues and moves a
-  parameter, then waits for the browser to press Send to Live and Open clip
-  in Live. Only the loopback web server is opened; no Live, Max, MIDI or DMX
-  device is touched. Run it where the test tree is on the classpath, for
+  parameter, then runs the REPL commands on request while the browser watches
+  the Capture panel. Only the loopback web server is opened; no Live, Max,
+  MIDI or DMX device is touched. Run it where the test tree is on the classpath, for
   example the pooled REPL:
 
   $W/bin/repl run tolglow.qa.live-capture-studio <port> <work-dir>
@@ -46,6 +46,19 @@
       (Thread/sleep 300))
     cues))
 
+(defn- repl-actions! [^File directory runtime]
+  (doseq [[marker action]
+          [["repl-setup" #(show/setup-live-capture! runtime)]
+           ["repl-send" #(show/send-capture! runtime)]
+           ["repl-drop-binding"
+            #(let [track (get-in (show/capture-projection runtime) [:live :desired :tracks 0])]
+               (show/live-capture-playback! runtime
+                 {:type :note-on :note 36 :velocity 100 :channel (:channel track)
+                  :origin :live-playback :track-id "reloaded:track" :track-name (:name track)}))]]
+          :let [file (File. directory marker)]
+          :when (.delete file)]
+    (spit (File. directory (str marker ".edn")) (pr-str (action)))))
+
 (defn -main [& [port work-dir]]
   (let [directory (doto (File. (str work-dir)) (.mkdirs))
         fake-create (requiring-resolve 'tolglow.integrations.fake-live/create)
@@ -63,6 +76,7 @@
       (println "live-capture-qa ready" (get-in runtime [:application :modules :web-server :port]))
       (flush)
       (loop []
+        (repl-actions! directory runtime)
         (spit (File. directory "selected.edn") (pr-str {:selected (:selected @live-set)
                                                          :tracks (mapv #(select-keys % [:name :arm? :monitor :input])
                                                                        (:tracks @live-set))}))

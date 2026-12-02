@@ -5854,13 +5854,14 @@
             (shutdown!))
     (throw (ex-info "Unknown audio operation" {:operation operation}))))
 
-(defn- capture-summary [{:keys [id phrase layout]}]
-  (let [bpb (get-in phrase [:meter :beats-per-bar] 4)]
-    {:capture-id id :length-beats (double (:length-beats phrase)) :bars (long (/ (:length-beats phrase) bpb))
-     :start-beat (some-> (get-in phrase [:source :start-beat]) double)
-     :notes (count (:notes phrase)) :cues (vec (distinct (map :cue-id (:notes phrase))))
-     :lane-points (reduce + 0 (map (comp count :points) (:lanes phrase)))
-     :unassigned (:unassigned layout)}))
+(defn- capture-summary [{:keys [id phrase layout summary]}]
+  (or summary
+      (let [bpb (get-in phrase [:meter :beats-per-bar] 4)]
+        {:capture-id id :length-beats (double (:length-beats phrase)) :bars (long (/ (:length-beats phrase) bpb))
+         :start-beat (some-> (get-in phrase [:source :start-beat]) double)
+         :notes (count (:notes phrase)) :cues (vec (distinct (map :cue-id (:notes phrase))))
+         :lane-points (reduce + 0 (map (comp count :points) (:lanes phrase)))
+         :unassigned (:unassigned layout)})))
 
 (declare live-capture-setup! live-capture-send! live-capture-focus!)
 
@@ -5881,6 +5882,35 @@
                               :live-mode-return? (boolean (and bound? (= :live surface-mode) (true? companion?)))
                               :companion-host? companion?)
                  stale (assoc :stale stale))}))
+
+(defn- capture-readout [runtime {:keys [last] :as state}]
+  {:enabled? true
+   :last (some-> last capture-summary)
+   :live (capture-live-status state (get-in (sync/export-state (connections/sync (:connections runtime)))
+                                           [:config :live :mode])
+                             (capture-forwarding? runtime))})
+
+(defn capture-projection
+  "The last capture, Live setup, sends, focus and decoder status as published
+  by the capture owner. The Studio stream reads it without settling observers
+  or traversing the growing capture buffer."
+  [runtime]
+  (let [state (some-> (:phrase-capture runtime) deref)]
+    (when (:enabled? state) (capture-readout runtime state))))
+
+(defn observe-capture-status!
+  "Invalidate an interested status reader when a visible capture field changes.
+  The callback only wakes the reader; projection runs off the capture owner."
+  [runtime invalidate!]
+  (when-let [state (:phrase-capture runtime)]
+    (let [key (Object.)
+          fields [:enabled? :last :desired :setup :sent :focus :player :inbox
+                  :inbox-dropped :unbound-dropped :playback :binding :stale]]
+      (add-watch state key
+        (fn [_ _ before after]
+          (when (some #(not (identical? (get before %) (get after %))) fields)
+            (invalidate!))))
+      (fn [] (remove-watch state key)))))
 
 (defn capture-action!
   "Retrospective Capture (#671) and capture to Live (#680) for the REPL,
@@ -5917,17 +5947,15 @@
     (when-not (and state (:enabled? @state))
       (throw (ex-info "Phrase capture is disabled for this show" {:operation operation :http/status 409})))
     (case operation
-      :status (let [{:keys [buffer cost captures last] :as s} @state
+      :status (let [{:keys [buffer cost captures] :as s} @state
                     n (max 1 (:samples cost))]
-                {:enabled? true :bars (:bars buffer) :grid-beats (double (:grid-beats buffer))
-                 :retained-events (count (:events buffer)) :running (count (:open buffer))
-                 :latest-beat (:last-beat buffer)
-                 :cost {:cycles (:samples cost) :mean-us (/ (:total-ns cost) n 1000.0)
-                        :max-us (/ (:max-ns cost) 1000.0) :last-us (/ (:last-ns cost) 1000.0)}
-                 :captures captures :last (some-> last capture-summary)
-                 :live (capture-live-status s (get-in (sync/export-state (connections/sync (:connections runtime)))
-                                                      [:config :live :mode])
-                                            (capture-forwarding? runtime))})
+                (assoc (capture-readout runtime s)
+                       :bars (:bars buffer) :grid-beats (double (:grid-beats buffer))
+                       :retained-events (count (:events buffer)) :running (count (:open buffer))
+                       :latest-beat (:last-beat buffer)
+                       :cost {:cycles (:samples cost) :mean-us (/ (:total-ns cost) n 1000.0)
+                              :max-us (/ (:max-ns cost) 1000.0) :last-us (/ (:last-ns cost) 1000.0)}
+                       :captures captures))
       :capture (let [{:keys [bars end-beat] :as options} payload
                      limit (:bars (:buffer @state))
                      _ (when-not (or (nil? bars) (<= bars limit))
@@ -5943,9 +5971,10 @@
                                (let [{:keys [buffer layout captures] :as s} @state
                                      phrase (phrase-capture/capture buffer options)
                                      layout (phrase-clip/allocate-layout layout registry (phrase-clip/phrase-targets phrase))
-                                     entry {:id (inc captures) :phrase phrase :layout layout}]
+                                     entry {:id (inc captures) :phrase phrase :layout layout}
+                                     entry (when (seq (:notes phrase)) (assoc entry :summary (capture-summary entry)))]
                                  (cond
-                                   (empty? (:notes phrase)) nil
+                                   (nil? entry) nil
                                    (compare-and-set! state s
                                                      (cond-> (assoc s :layout layout :captures (inc captures) :last entry)
                                                        ;; Playback of newly allocated cues decodes at once.

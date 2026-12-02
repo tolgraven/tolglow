@@ -168,6 +168,9 @@
 
 (rf/reg-sub :connections/state (fn [db _] (state db)))
 
+(rf/reg-sub :connections/capture-status
+  (fn [db _] (get-in db [:server-presentation :connection-status :capture])))
+
 (rf/reg-sub-raw :connections/live
   ;; Capture levels, waveform, counters and the sync clock from the
   ;; :connections frame lane. Only the readouts that show them re-render.
@@ -211,9 +214,7 @@
   (fn [{:keys [db]} _]
     (when (:visible? (state db))
       {:fx [(req db :ports "/api/sync/ports" nil :connections/loaded)
-            (req db :inputs "/api/audio/inputs" nil :connections/loaded)
-            ;; Capture tracks saved with the show and the last send (#680).
-            (req db :capture-status "/api/capture" nil :connections/capture-status-loaded)]})))
+            (req db :inputs "/api/audio/inputs" nil :connections/loaded)]})))
 (rf/reg-event-fx :connections/pushed
   (fn [{:keys [db]} _]
     (let [s (state db)
@@ -287,21 +288,13 @@
 (rf/reg-event-fx :connections/capture
   (fn [{:keys [db]} _]
     {:db (-> db (update-in [:connections :pending] (fnil conj #{}) :capture)
-             (update-in [:connections :errors] dissoc :capture))
+             (update-in [:connections :errors] dissoc :capture) (update :connections dissoc :capture-message))
      :fx [(req db :capture "/api/capture/capture" {} :connections/captured)]}))
 (rf/reg-event-fx :connections/captured
   (fn [{:keys [db]} [_ request-token _ result]]
     (when (current? db request-token)
-      {:db (-> db (update-in [:connections :pending] disj :capture)
-               (assoc-in [:connections :capture] result))})))
-(rf/reg-event-fx :connections/capture-status
-  (fn [{:keys [db]} _]
-    {:fx [(req db :capture-status "/api/capture" nil :connections/capture-status-loaded)]}))
-
-(rf/reg-event-fx :connections/capture-status-loaded
-  (fn [{:keys [db]} [_ request-token _ result]]
-    (when (current? db request-token)
-      {:db (assoc-in db [:connections :capture-status] result)})))
+      {:db (cond-> (update-in db [:connections :pending] disj :capture)
+             (= "empty" (some-> (:status result) name)) (assoc-in [:connections :capture-message] (:message result)))})))
 
 (defn capture-live-timeout-ms
   "How long Studio waits for Send to Live: up to eight operations through the
@@ -316,27 +309,27 @@
   ;; show/setup-live-capture!, send-capture! and focus-capture! at the REPL.
   (fn [{:keys [db]} [_ operation]]
     {:db (-> db (update-in [:connections :pending] (fnil conj #{}) :capture-live)
-             (update-in [:connections :errors] dissoc :capture-live))
+             (update-in [:connections :errors] dissoc :capture-live)
+             (cond-> (= :send operation) (update :connections dissoc :capture-message)))
      :fx [[:studio/http {:path (str "/api/capture/" (name operation)) :body {}
                          :timeout-ms (capture-live-timeout-ms (state db))
                          :on-success [:connections/capture-live-acted (token db) operation]
                          :on-failure [:connections/capture-live-failed (token db) :capture-live]}]]}))
 
 (rf/reg-event-fx :connections/capture-live-acted
-  ;; A send also captured: show its summary like Capture last bars does.
+  ;; Accepted captures arrive over the stream. Only this action's empty result
+  ;; needs a local message.
   (fn [{:keys [db]} [_ request-token operation result]]
     (when (current? db request-token)
       {:db (cond-> (update-in db [:connections :pending] disj :capture-live)
-             (and (= :send operation) (:status result)) (assoc-in [:connections :capture] (dissoc result :live)))
-       :dispatch [:connections/capture-status]})))
+             (and (= :send operation) (= "empty" (some-> (:status result) name)))
+             (assoc-in [:connections :capture-message] (:message result)))})))
 
 (rf/reg-event-fx :connections/capture-live-failed
-  ;; Show the failure, then the status: the host keeps what it did.
   (fn [{:keys [db]} [_ request-token key error]]
     (when (current? db request-token)
       {:db (-> db (assoc-in [:connections :errors key] (str error))
-               (update-in [:connections :pending] disj key))
-       :dispatch [:connections/capture-status]})))
+               (update-in [:connections :pending] disj key))})))
 
 (defn capture-live-text
   "One line for the capture tracks in Live, the last send and the playback
@@ -1059,26 +1052,27 @@
       [:p.small.muted "Capture continues when you change views."]]]))
 
 (defn- capture-panel [s]
-  (let [result (:capture s) captured? (= "captured" (some-> (:status result) name))
-        live (get-in s [:capture-status :live])
+  (let [{:keys [last live enabled?]} @(rf/subscribe [:connections/capture-status])
         busy? (contains? (:pending s) :capture-live)
-        bridge? (get-in s [:sync :active?])]
+        bridge? (get-in s [:sync :active?])
+        unavailable? (or busy? (not enabled?) (not bridge?))]
     [:section.panel {:aria-label "Capture"}
      [:div.panel-top [:span.section-label "CAPTURE"]]
      [:div.form-body
       [:p.small.muted "Keep the last bars that ran as an editable phrase: one note per cue run, paired 14-bit controller lanes for parameter moves. Send to Live writes it as a clip on the capture track of the companion the Live bridge talks to and opens it; playback of that clip returns to the show."]
       [:div.button-row
-       [:button#capture-phrase.button.primary {:type "button" :disabled (contains? (:pending s) :capture)
+       [:button#capture-phrase.button.primary {:type "button" :disabled (or (not enabled?) (contains? (:pending s) :capture))
                                                :on-click #(rf/dispatch [:connections/capture])} "Capture last bars"]
-       (when captured?
+       (when last
          [:a#capture-download.button {:href "/api/capture/last.mid" :download true} "Download MIDI clip"])]
-      (when result [:p.small {:role "status"} (capture-text result)])
+      (when last [:p.small {:role "status"} (capture-text (assoc last :status :captured))])
+      (when-let [message (:capture-message s)] [:p.small {:role "status"} message])
       [:div.button-row
-       [:button#capture-send.button {:type "button" :disabled (or busy? (not bridge?))
+       [:button#capture-send.button {:type "button" :disabled unavailable?
                                      :on-click #(rf/dispatch [:connections/capture-live :send])} "Send to Live"]
-       [:button#capture-setup.button {:type "button" :disabled (or busy? (not bridge?))
+       [:button#capture-setup.button {:type "button" :disabled unavailable?
                                       :on-click #(rf/dispatch [:connections/capture-live :setup])} "Set up capture tracks"]
-       [:button#capture-focus.button {:type "button" :disabled (or busy? (not bridge?) (empty? (get-in live [:sent :clips])))
+       [:button#capture-focus.button {:type "button" :disabled (or unavailable? (empty? (get-in live [:sent :clips])))
                                       :on-click #(rf/dispatch [:connections/capture-live :focus])} "Open clip in Live"]]
       [:p.small {:role "status" :id "capture-live-status"} (capture-live-text live)]
       (for [line (launcher-problems (get-in live [:setup :problems]))]
