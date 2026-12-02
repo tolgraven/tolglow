@@ -146,7 +146,9 @@
   A :file configuration replays a recording instead and opens no device.
   Injectable sources use the same {:read! [bytes offset length] :close! []}
   contract. A read may return byte count, -1 EOF, or {:bytes n :dropped-frames n
-  :possible-overflow? bool}. Report exact dropped frames only when known.
+  :possible-overflow? bool}. Loss flags describe the boundary before this read's
+  bytes and must occur at a PCM frame boundary. Report exact dropped frames only
+  when known.
   Optional :started-at-ms stamps the first sample in the manager's clock, and
   :sample-clock :device says the samples follow a device clock that may drift
   against it, so capture corrects their timestamps (`tolglow.audio.drift`);
@@ -300,11 +302,12 @@
             _ (when-not (and (integer? n) (<= -1 n remaining) (integer? skipped) (<= 0 skipped)
                              (<= skipped Long/MAX_VALUE))
                 (throw (failure :invalid-read "Audio source returned invalid byte/lost-frame counts")))
-            _ (when (and (pos? skipped) (not (zero? (mod offset frame-size))))
+            discontinuity? (or (pos? skipped) (:possible-overflow? result))
+            _ (when (and discontinuity? (not (zero? (mod offset frame-size))))
                 (throw (failure :unaligned-gap "Audio discontinuity split a PCM frame")))
-            discard (if (pos? skipped) (quot offset frame-size) 0)
-            _ (when (and (pos? skipped) (pos? n) (pos? offset)) (System/arraycopy buffer offset buffer 0 n))
-            offset (if (pos? skipped) 0 offset)
+            discard (if discontinuity? (quot offset frame-size) 0)
+            _ (when (and discontinuity? (pos? n) (pos? offset)) (System/arraycopy buffer offset buffer 0 n))
+            offset (if discontinuity? 0 offset)
             dropped (+ dropped skipped) discarded (+ discarded discard)
             overflow? (or overflow? (:possible-overflow? result)) buffered (get result :buffered-frames buffered)]
         (cond
