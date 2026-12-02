@@ -9,7 +9,8 @@
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-budget :as budget]
             [tolglow.lighting-match :as matching]
-            [tolglow.registry :as registry])
+            [tolglow.registry :as registry]
+            [tolglow.rig.roles :as roles])
   (:import [java.util Arrays]))
 
 (def ^:private location [:extensions ::control :groups])
@@ -77,7 +78,13 @@
 
 (defn- targets [model {:keys [group-id fixture-ids]} old]
   (let [rig (fixtures model)
-        selected (or fixture-ids (:fixture-ids old)
+        role (when (roles/role? group-id) (roles/members (:rig model) group-id))
+        ;; A role-shaped group ID is the rig's declared role (#858): it takes
+        ;; the role's fixtures and may not name others.
+        _ (when (and (roles/role? group-id)
+                     (or (nil? role) (and fixture-ids (not= (set fixture-ids) (set role)))))
+            (fail "A role-named lighting group must be a role the rig declares, with its own fixtures" {:group group-id}))
+        selected (or fixture-ids (:fixture-ids old) role
                      (mapv :id (filter #(some #{group-id} (:groups %)) rig)))
         ids (set selected)
         known (set (map :id rig))
@@ -98,7 +105,7 @@
   (let [rig (fixtures model)
         active (set (keys (groups model)))
         group-ids (if (contains? active (existing-id active (:group-id request))) active
-                    (into active (mapcat :groups) rig))]
+                    (-> active (into (mapcat :groups) rig) (into (keys (roles/groups (:rig model))))))]
     (cond-> (update request :group-id (partial existing-id group-ids))
       (string? (:brightness-reference request)) (update :brightness-reference keyword)
       (:fixture-ids request) (update :fixture-ids #(mapv (partial existing-id (set (map :id rig))) %))
