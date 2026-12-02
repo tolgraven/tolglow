@@ -1,0 +1,145 @@
+{
+  "revision": "b9afc52d1479341ea9bc9a9cc4f8c64ea2425aa9",
+  "kind": "baseline",
+  "browser": "156.0.8078.79",
+  "requestErrors": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "checks": {
+    "continuous": {
+      "posted": {
+        "command": {
+          "op": "knob/link",
+          "epoch": 0,
+          "command-id": "16fab3a0-cb4d-42e5-88a5-ef6eff851ddc",
+          "source": {
+            "adapter": "web",
+            "session-id": "66a61966-5cf9-4451-a539-d039305883fa"
+          },
+          "knob-id": "knob-1",
+          "link": {
+            "id": "link-1",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "ember"
+            },
+            "range": [
+              0,
+              1
+            ],
+            "direction": "up",
+            "curve": "linear",
+            "input": [
+              0,
+              1
+            ],
+            "envelope": {
+              "attack": {
+                "beats": 0.25
+              },
+              "release": {
+                "beats": 4
+              },
+              "accelerate": {
+                "beats": 0.5
+              }
+            }
+          },
+          "runtime-id": "94fd0dbd-20bc-4bca-918c-899632e2c01f"
+        },
+        "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"16fab3a0-cb4d-42e5-88a5-ef6eff851ddc\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"66a61966-5cf9-4451-a539-d039305883fa\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-1\",\"~:destination\",[\"^ \",\"~:kind\",\"~:param\",\"^<\",\"~:level\",\"~:cue-id\",\"ember\"],\"~:range\",[0,1],\"~:direction\",\"~:up\",\"~:curve\",\"~:linear\",\"~:input\",[0,1],\"~:envelope\",[\"^ \",\"~:attack\",[\"^ \",\"~:beats\",0.25],\"~:release\",[\"^ \",\"^G\",4],\"~:accelerate\",[\"^ \",\"^G\",0.5]]],\"~:runtime-id\",\"94fd0dbd-20bc-4bca-918c-899632e2c01f\"]",
+        "status": 200
+      },
+      "committed": {
+        "direction": "up",
+        "curve": "linear",
+        "input": [
+          0,
+          1
+        ],
+        "id": "link-1",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "ember"
+        },
+        "range": [
+          0,
+          1
+        ],
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          },
+          "release": {
+            "beats": 4
+          },
+          "accelerate": {
+            "beats": 0.5
+          }
+        }
+      },
+      "projected": {
+        "range": [
+          0,
+          1
+        ],
+        "curve": "linear",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "ember"
+        },
+        "label": "ember · level",
+        "schema": {
+          "type": "number",
+          "bounds": [
+            0,
+            1
+          ]
+        },
+        "id": "link-1",
+        "direction": "up",
+        "status": "ok",
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          },
+          "release": {
+            "beats": 4
+          },
+          "accelerate": {
+            "beats": 0.5
+          }
+        },
+        "targets": [
+          "0:1"
+        ],
+        "current": {
+          "value": 0.7,
+          "text": "0.700"
+        },
+        "input": [
+          0,
+          1
+        ],
+        "diverged?": true,
+        "shared-with": [],
+        "resolved": {
+          "value": 0,
+          "text": "0.000"
+        }
+      }
+    },
+    "stepped": {
+      "message": "Acceleration smooths a continuous destination; leave it blank for a stepped one.",
+      "committedLinkCount": 1,
+      "commandPosted": false
+    }
+  },
+  "ownerRevision": "b9afc52d1479341ea9bc9a9cc4f8c64ea2425aa9",
+  "websocket": [
+    "/api/state/stream"
+  ]
+}

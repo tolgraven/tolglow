@@ -1,0 +1,1326 @@
+{
+  "revision": "8c3370ece46042e45d7c97b9608cfde4add3bd66",
+  "kind": "fixed",
+  "browser": "156.0.8078.79",
+  "requestErrors": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "checks": {
+    "continuous": {
+      "posted": {
+        "command": {
+          "op": "knob/link",
+          "epoch": 0,
+          "command-id": "7bf633d2-bac9-48f6-aa95-24a66a393de8",
+          "source": {
+            "adapter": "web",
+            "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+          },
+          "knob-id": "knob-1",
+          "link": {
+            "id": "link-1",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "ember"
+            },
+            "range": [
+              0,
+              1
+            ],
+            "direction": "up",
+            "curve": "linear",
+            "input": [
+              0,
+              1
+            ],
+            "envelope": {
+              "attack": {
+                "beats": 0.25
+              },
+              "release": {
+                "beats": 4
+              },
+              "accelerate": {
+                "beats": 0.5
+              }
+            }
+          },
+          "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+        },
+        "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"7bf633d2-bac9-48f6-aa95-24a66a393de8\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-1\", :destination {:kind :param, :param :level, :cue-id \"ember\"}, :range [0 1], :direction :up, :curve :linear, :input [0 1], :envelope {:attack {:beats 0.25}, :release {:beats 4}, :accelerate {:beats 0.5}}}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+        "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"7bf633d2-bac9-48f6-aa95-24a66a393de8\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-1\",\"~:destination\",[\"^ \",\"~:kind\",\"~:param\",\"^<\",\"~:level\",\"~:cue-id\",\"ember\"],\"~:range\",[0,1],\"~:direction\",\"~:up\",\"~:curve\",\"~:linear\",\"~:input\",[0,1],\"~:envelope\",[\"^ \",\"~:attack\",[\"^ \",\"~:beats\",0.25],\"~:release\",[\"^ \",\"^G\",4],\"~:accelerate\",[\"^ \",\"^G\",0.5]]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+        "status": 200
+      },
+      "committed": {
+        "direction": "up",
+        "curve": "linear",
+        "input": [
+          0,
+          1
+        ],
+        "id": "link-1",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "ember"
+        },
+        "range": [
+          0,
+          1
+        ],
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          },
+          "release": {
+            "beats": 4
+          },
+          "accelerate": {
+            "beats": 0.5
+          }
+        }
+      },
+      "projected": {
+        "range": [
+          0,
+          1
+        ],
+        "curve": "linear",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "ember"
+        },
+        "label": "ember · level",
+        "schema": {
+          "type": "number",
+          "bounds": [
+            0,
+            1
+          ]
+        },
+        "id": "link-1",
+        "direction": "up",
+        "status": "ok",
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          },
+          "release": {
+            "beats": 4
+          },
+          "accelerate": {
+            "beats": 0.5
+          }
+        },
+        "targets": [
+          "0:1"
+        ],
+        "current": {
+          "value": 0.7,
+          "text": "0.700"
+        },
+        "input": [
+          0,
+          1
+        ],
+        "diverged?": true,
+        "shared-with": [],
+        "resolved": {
+          "value": 0,
+          "text": "0.000"
+        }
+      }
+    },
+    "restoredDraftAcceleration": "1/2",
+    "stepped": {
+      "posted": {
+        "command": {
+          "op": "knob/link",
+          "epoch": 0,
+          "command-id": "bfa38fdb-1d6b-42ef-98d4-e1bfa7908351",
+          "source": {
+            "adapter": "web",
+            "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+          },
+          "knob-id": "knob-1",
+          "link": {
+            "id": "link-2",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "indigo"
+            },
+            "range": [
+              0,
+              1
+            ],
+            "direction": "up",
+            "curve": "linear",
+            "input": [
+              0,
+              1
+            ],
+            "quantize": "integer",
+            "envelope": {
+              "attack": {
+                "beats": 0.25
+              },
+              "release": {
+                "beats": 4
+              }
+            }
+          },
+          "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+        },
+        "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"bfa38fdb-1d6b-42ef-98d4-e1bfa7908351\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-2\", :destination {:kind :param, :param :level, :cue-id \"indigo\"}, :range [0 1], :direction :up, :curve :linear, :input [0 1], :quantize :integer, :envelope {:attack {:beats 0.25}, :release {:beats 4}}}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+        "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"bfa38fdb-1d6b-42ef-98d4-e1bfa7908351\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-2\",\"~:destination\",[\"^ \",\"~:kind\",\"~:param\",\"^<\",\"~:level\",\"~:cue-id\",\"indigo\"],\"~:range\",[0,1],\"~:direction\",\"~:up\",\"~:curve\",\"~:linear\",\"~:input\",[0,1],\"~:quantize\",\"~:integer\",\"~:envelope\",[\"^ \",\"~:attack\",[\"^ \",\"~:beats\",0.25],\"~:release\",[\"^ \",\"^I\",4]]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+        "status": 200
+      },
+      "committed": {
+        "direction": "up",
+        "curve": "linear",
+        "input": [
+          0,
+          1
+        ],
+        "id": "link-2",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "indigo"
+        },
+        "range": [
+          0,
+          1
+        ],
+        "quantize": "integer",
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          },
+          "release": {
+            "beats": 4
+          }
+        }
+      },
+      "projected": {
+        "range": [
+          0,
+          1
+        ],
+        "curve": "linear",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "indigo"
+        },
+        "label": "indigo · level",
+        "schema": {
+          "type": "number",
+          "bounds": [
+            0,
+            1
+          ]
+        },
+        "id": "link-2",
+        "direction": "up",
+        "status": "ok",
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          },
+          "release": {
+            "beats": 4
+          }
+        },
+        "targets": [
+          "0:2"
+        ],
+        "current": {
+          "value": 0.7,
+          "text": "0.700"
+        },
+        "input": [
+          0,
+          1
+        ],
+        "diverged?": true,
+        "shared-with": [],
+        "quantize": "integer",
+        "resolved": {
+          "value": 0,
+          "text": "0"
+        }
+      }
+    },
+    "replEdit": {
+      "owner": {
+        "command-id": "9341d938-afde-4492-9beb-39ce21438901",
+        "show-id": "main",
+        "epoch": 0,
+        "revision": 8,
+        "status": "accepted",
+        "link-id": "link-1",
+        "replaced?": true,
+        "links": []
+      },
+      "committed": {
+        "direction": "up",
+        "curve": "linear",
+        "input": [
+          0,
+          1
+        ],
+        "id": "link-1",
+        "destination": {
+          "kind": "param",
+          "cue-id": "ember",
+          "param": "level"
+        },
+        "range": [
+          0,
+          0.875
+        ],
+        "envelope": {
+          "attack": {
+            "beats": 1
+          },
+          "release": {
+            "beats": 2
+          },
+          "accelerate": {
+            "beats": 0.75
+          }
+        }
+      },
+      "studioSummary": "ember · level0.000now 0.700differs from the knob until it moves→smooths 1 beats up · 2 beats down · full speed in 0.75 beatsUpDownLinearEase inEase outEase in-outSmoothstepSineRemove"
+    },
+    "studioRowEdits": {
+      "posts": [
+        {
+          "posted": {
+            "command": {
+              "op": "knob/link",
+              "epoch": 0,
+              "command-id": "58179e5b-adfe-4d42-98a5-f96bbc9f5874",
+              "source": {
+                "adapter": "web",
+                "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+              },
+              "knob-id": "knob-1",
+              "link": {
+                "id": "link-1",
+                "destination": {
+                  "kind": "param",
+                  "param": "level",
+                  "cue-id": "ember"
+                },
+                "range": [
+                  0.25,
+                  0.875
+                ],
+                "direction": "up",
+                "curve": "linear",
+                "input": [
+                  0,
+                  1
+                ],
+                "envelope": {
+                  "attack": {
+                    "beats": 1
+                  },
+                  "release": {
+                    "beats": 2
+                  },
+                  "accelerate": {
+                    "beats": 0.75
+                  }
+                }
+              },
+              "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+            },
+            "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"58179e5b-adfe-4d42-98a5-f96bbc9f5874\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-1\", :destination {:kind :param, :param :level, :cue-id :ember}, :range [0.25 7/8], :direction :up, :curve :linear, :input [0 1], :envelope {:attack {:beats 1}, :release {:beats 2}, :accelerate {:beats 3/4}}}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+            "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"58179e5b-adfe-4d42-98a5-f96bbc9f5874\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-1\",\"~:destination\",[\"^ \",\"~:kind\",\"~:param\",\"^<\",\"~:level\",\"~:cue-id\",\"~:ember\"],\"~:range\",[0.25,[\"~#tolglow/ratio.v1\",[\"7\",\"8\"]]],\"~:direction\",\"~:up\",\"~:curve\",\"~:linear\",\"~:input\",[0,1],\"~:envelope\",[\"^ \",\"~:attack\",[\"^ \",\"~:beats\",1],\"~:release\",[\"^ \",\"^I\",2],\"~:accelerate\",[\"^ \",\"^I\",[\"^A\",[\"3\",\"4\"]]]]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+            "status": 200
+          },
+          "committed": {
+            "direction": "up",
+            "curve": "linear",
+            "input": [
+              0,
+              1
+            ],
+            "id": "link-1",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "ember"
+            },
+            "range": [
+              0.25,
+              0.875
+            ],
+            "envelope": {
+              "attack": {
+                "beats": 1
+              },
+              "release": {
+                "beats": 2
+              },
+              "accelerate": {
+                "beats": 0.75
+              }
+            }
+          },
+          "projected": {
+            "range": [
+              0.25,
+              0.875
+            ],
+            "curve": "linear",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "ember"
+            },
+            "label": "ember · level",
+            "schema": {
+              "type": "number",
+              "bounds": [
+                0,
+                1
+              ]
+            },
+            "id": "link-1",
+            "direction": "up",
+            "status": "ok",
+            "envelope": {
+              "attack": {
+                "beats": 1
+              },
+              "release": {
+                "beats": 2
+              },
+              "accelerate": {
+                "beats": 0.75
+              }
+            },
+            "targets": [
+              "0:1"
+            ],
+            "current": {
+              "value": 0.7,
+              "text": "0.700"
+            },
+            "input": [
+              0,
+              1
+            ],
+            "diverged?": true,
+            "shared-with": [],
+            "resolved": {
+              "value": 0.25,
+              "text": "0.250"
+            }
+          }
+        },
+        {
+          "posted": {
+            "command": {
+              "op": "knob/link",
+              "epoch": 0,
+              "command-id": "f58516dc-9d43-4b95-8c20-63ff1a2eeb94",
+              "source": {
+                "adapter": "web",
+                "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+              },
+              "knob-id": "knob-1",
+              "link": {
+                "id": "link-1",
+                "destination": {
+                  "kind": "param",
+                  "param": "level",
+                  "cue-id": "ember"
+                },
+                "range": [
+                  0.25,
+                  0.875
+                ],
+                "direction": "down",
+                "curve": "linear",
+                "input": [
+                  0,
+                  1
+                ],
+                "envelope": {
+                  "attack": {
+                    "beats": 1
+                  },
+                  "release": {
+                    "beats": 2
+                  },
+                  "accelerate": {
+                    "beats": 0.75
+                  }
+                }
+              },
+              "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+            },
+            "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"f58516dc-9d43-4b95-8c20-63ff1a2eeb94\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-1\", :destination {:kind :param, :param :level, :cue-id :ember}, :range [0.25 7/8], :direction :down, :curve :linear, :input [0 1], :envelope {:attack {:beats 1}, :release {:beats 2}, :accelerate {:beats 3/4}}}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+            "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"f58516dc-9d43-4b95-8c20-63ff1a2eeb94\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-1\",\"~:destination\",[\"^ \",\"~:kind\",\"~:param\",\"^<\",\"~:level\",\"~:cue-id\",\"~:ember\"],\"~:range\",[0.25,[\"~#tolglow/ratio.v1\",[\"7\",\"8\"]]],\"~:direction\",\"~:down\",\"~:curve\",\"~:linear\",\"~:input\",[0,1],\"~:envelope\",[\"^ \",\"~:attack\",[\"^ \",\"~:beats\",1],\"~:release\",[\"^ \",\"^I\",2],\"~:accelerate\",[\"^ \",\"^I\",[\"^A\",[\"3\",\"4\"]]]]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+            "status": 200
+          },
+          "committed": {
+            "direction": "down",
+            "curve": "linear",
+            "input": [
+              0,
+              1
+            ],
+            "id": "link-1",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "ember"
+            },
+            "range": [
+              0.25,
+              0.875
+            ],
+            "envelope": {
+              "attack": {
+                "beats": 1
+              },
+              "release": {
+                "beats": 2
+              },
+              "accelerate": {
+                "beats": 0.75
+              }
+            }
+          },
+          "projected": {
+            "range": [
+              0.25,
+              0.875
+            ],
+            "curve": "linear",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "ember"
+            },
+            "label": "ember · level",
+            "schema": {
+              "type": "number",
+              "bounds": [
+                0,
+                1
+              ]
+            },
+            "id": "link-1",
+            "direction": "down",
+            "status": "ok",
+            "envelope": {
+              "attack": {
+                "beats": 1
+              },
+              "release": {
+                "beats": 2
+              },
+              "accelerate": {
+                "beats": 0.75
+              }
+            },
+            "targets": [
+              "0:1"
+            ],
+            "current": {
+              "value": 0.7,
+              "text": "0.700"
+            },
+            "input": [
+              0,
+              1
+            ],
+            "diverged?": true,
+            "shared-with": [],
+            "resolved": {
+              "value": 0.875,
+              "text": "0.875"
+            }
+          }
+        },
+        {
+          "posted": {
+            "command": {
+              "op": "knob/link",
+              "epoch": 0,
+              "command-id": "306d35b0-0372-48ac-b3e0-6ab1033c0c30",
+              "source": {
+                "adapter": "web",
+                "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+              },
+              "knob-id": "knob-1",
+              "link": {
+                "id": "link-1",
+                "destination": {
+                  "kind": "param",
+                  "param": "level",
+                  "cue-id": "ember"
+                },
+                "range": [
+                  0.25,
+                  0.875
+                ],
+                "direction": "down",
+                "curve": "ease-in",
+                "input": [
+                  0,
+                  1
+                ],
+                "envelope": {
+                  "attack": {
+                    "beats": 1
+                  },
+                  "release": {
+                    "beats": 2
+                  },
+                  "accelerate": {
+                    "beats": 0.75
+                  }
+                }
+              },
+              "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+            },
+            "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"306d35b0-0372-48ac-b3e0-6ab1033c0c30\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-1\", :destination {:kind :param, :param :level, :cue-id :ember}, :range [0.25 7/8], :direction :down, :curve :ease-in, :input [0 1], :envelope {:attack {:beats 1}, :release {:beats 2}, :accelerate {:beats 3/4}}}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+            "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"306d35b0-0372-48ac-b3e0-6ab1033c0c30\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-1\",\"~:destination\",[\"^ \",\"~:kind\",\"~:param\",\"^<\",\"~:level\",\"~:cue-id\",\"~:ember\"],\"~:range\",[0.25,[\"~#tolglow/ratio.v1\",[\"7\",\"8\"]]],\"~:direction\",\"~:down\",\"~:curve\",\"~:ease-in\",\"~:input\",[0,1],\"~:envelope\",[\"^ \",\"~:attack\",[\"^ \",\"~:beats\",1],\"~:release\",[\"^ \",\"^I\",2],\"~:accelerate\",[\"^ \",\"^I\",[\"^A\",[\"3\",\"4\"]]]]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+            "status": 200
+          },
+          "committed": {
+            "direction": "down",
+            "curve": "ease-in",
+            "input": [
+              0,
+              1
+            ],
+            "id": "link-1",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "ember"
+            },
+            "range": [
+              0.25,
+              0.875
+            ],
+            "envelope": {
+              "attack": {
+                "beats": 1
+              },
+              "release": {
+                "beats": 2
+              },
+              "accelerate": {
+                "beats": 0.75
+              }
+            }
+          },
+          "projected": {
+            "range": [
+              0.25,
+              0.875
+            ],
+            "curve": "ease-in",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "ember"
+            },
+            "label": "ember · level",
+            "schema": {
+              "type": "number",
+              "bounds": [
+                0,
+                1
+              ]
+            },
+            "id": "link-1",
+            "direction": "down",
+            "status": "ok",
+            "envelope": {
+              "attack": {
+                "beats": 1
+              },
+              "release": {
+                "beats": 2
+              },
+              "accelerate": {
+                "beats": 0.75
+              }
+            },
+            "targets": [
+              "0:1"
+            ],
+            "current": {
+              "value": 0.7,
+              "text": "0.700"
+            },
+            "input": [
+              0,
+              1
+            ],
+            "diverged?": true,
+            "shared-with": [],
+            "resolved": {
+              "value": 0.875,
+              "text": "0.875"
+            }
+          }
+        }
+      ],
+      "ownerEdn": "[{:id \"knob-1\", :value 0.0, :links [{:direction :down, :curve :ease-in, :input [0 1], :id \"link-1\", :destination {:kind :param, :param :level, :cue-id :ember}, :range [0.25 7/8], :envelope {:attack {:beats 1}, :release {:beats 2}, :accelerate {:beats 3/4}}} {:direction :up, :curve :linear, :input [0 1], :id \"link-2\", :destination {:kind :param, :param :level, :cue-id :indigo}, :range [0 1], :quantize :integer, :envelope {:attack {:beats 0.25}, :release {:beats 4}}}]}]"
+    },
+    "steppedRowEdit": {
+      "posted": {
+        "command": {
+          "op": "knob/link",
+          "epoch": 0,
+          "command-id": "a8607372-b4f4-435e-90c5-b6bdf57efa36",
+          "source": {
+            "adapter": "web",
+            "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+          },
+          "knob-id": "knob-1",
+          "link": {
+            "id": "link-2",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "indigo"
+            },
+            "range": [
+              0,
+              1
+            ],
+            "direction": "down",
+            "curve": "linear",
+            "input": [
+              0,
+              1
+            ],
+            "quantize": "integer",
+            "envelope": {
+              "attack": {
+                "beats": 0.25
+              },
+              "release": {
+                "beats": 4
+              }
+            }
+          },
+          "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+        },
+        "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"a8607372-b4f4-435e-90c5-b6bdf57efa36\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-2\", :destination {:kind :param, :param :level, :cue-id :indigo}, :range [0 1], :direction :down, :curve :linear, :input [0 1], :quantize :integer, :envelope {:attack {:beats 0.25}, :release {:beats 4}}}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+        "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"a8607372-b4f4-435e-90c5-b6bdf57efa36\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-2\",\"~:destination\",[\"^ \",\"~:kind\",\"~:param\",\"^<\",\"~:level\",\"~:cue-id\",\"~:indigo\"],\"~:range\",[0,1],\"~:direction\",\"~:down\",\"~:curve\",\"~:linear\",\"~:input\",[0,1],\"~:quantize\",\"~:integer\",\"~:envelope\",[\"^ \",\"~:attack\",[\"^ \",\"~:beats\",0.25],\"~:release\",[\"^ \",\"^J\",4]]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+        "status": 200
+      },
+      "committed": {
+        "direction": "down",
+        "curve": "linear",
+        "input": [
+          0,
+          1
+        ],
+        "id": "link-2",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "indigo"
+        },
+        "range": [
+          0,
+          1
+        ],
+        "quantize": "integer",
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          },
+          "release": {
+            "beats": 4
+          }
+        }
+      },
+      "projected": {
+        "range": [
+          0,
+          1
+        ],
+        "curve": "linear",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "indigo"
+        },
+        "label": "indigo · level",
+        "schema": {
+          "type": "number",
+          "bounds": [
+            0,
+            1
+          ]
+        },
+        "id": "link-2",
+        "direction": "down",
+        "status": "ok",
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          },
+          "release": {
+            "beats": 4
+          }
+        },
+        "targets": [
+          "0:2"
+        ],
+        "current": {
+          "value": 0.7,
+          "text": "0.700"
+        },
+        "input": [
+          0,
+          1
+        ],
+        "diverged?": true,
+        "shared-with": [],
+        "quantize": "integer",
+        "resolved": {
+          "value": 1,
+          "text": "1"
+        }
+      }
+    },
+    "studioToEdit": {
+      "posted": {
+        "command": {
+          "op": "knob/link",
+          "epoch": 0,
+          "command-id": "0fb48f5f-3054-4fb8-b203-2cad6a771af4",
+          "source": {
+            "adapter": "web",
+            "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+          },
+          "knob-id": "knob-1",
+          "link": {
+            "id": "link-1",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "ember"
+            },
+            "range": [
+              0.25,
+              0.95
+            ],
+            "direction": "down",
+            "curve": "ease-in",
+            "input": [
+              0,
+              1
+            ],
+            "envelope": {
+              "attack": {
+                "beats": 1
+              },
+              "release": {
+                "beats": 2
+              },
+              "accelerate": {
+                "beats": 0.75
+              }
+            }
+          },
+          "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+        },
+        "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"0fb48f5f-3054-4fb8-b203-2cad6a771af4\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-1\", :destination {:kind :param, :param :level, :cue-id :ember}, :range [0.25 0.95], :direction :down, :curve :ease-in, :input [0 1], :envelope {:attack {:beats 1}, :release {:beats 2}, :accelerate {:beats 3/4}}}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+        "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"0fb48f5f-3054-4fb8-b203-2cad6a771af4\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-1\",\"~:destination\",[\"^ \",\"~:kind\",\"~:param\",\"^<\",\"~:level\",\"~:cue-id\",\"~:ember\"],\"~:range\",[0.25,0.95],\"~:direction\",\"~:down\",\"~:curve\",\"~:ease-in\",\"~:input\",[0,1],\"~:envelope\",[\"^ \",\"~:attack\",[\"^ \",\"~:beats\",1],\"~:release\",[\"^ \",\"^H\",2],\"~:accelerate\",[\"^ \",\"^H\",[\"~#tolglow/ratio.v1\",[\"3\",\"4\"]]]]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+        "status": 200
+      },
+      "committed": {
+        "direction": "down",
+        "curve": "ease-in",
+        "input": [
+          0,
+          1
+        ],
+        "id": "link-1",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "ember"
+        },
+        "range": [
+          0.25,
+          0.95
+        ],
+        "envelope": {
+          "attack": {
+            "beats": 1
+          },
+          "release": {
+            "beats": 2
+          },
+          "accelerate": {
+            "beats": 0.75
+          }
+        }
+      },
+      "projected": {
+        "range": [
+          0.25,
+          0.95
+        ],
+        "curve": "ease-in",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "ember"
+        },
+        "label": "ember · level",
+        "schema": {
+          "type": "number",
+          "bounds": [
+            0,
+            1
+          ]
+        },
+        "id": "link-1",
+        "direction": "down",
+        "status": "ok",
+        "envelope": {
+          "attack": {
+            "beats": 1
+          },
+          "release": {
+            "beats": 2
+          },
+          "accelerate": {
+            "beats": 0.75
+          }
+        },
+        "targets": [
+          "0:1"
+        ],
+        "current": {
+          "value": 0.7,
+          "text": "0.700"
+        },
+        "input": [
+          0,
+          1
+        ],
+        "diverged?": true,
+        "shared-with": [],
+        "resolved": {
+          "value": 0.95,
+          "text": "0.950"
+        }
+      }
+    },
+    "replFractionTurn": {
+      "reply": {
+        "knob-id": "knob-1",
+        "epoch": 0,
+        "show-id": "main",
+        "revision": 16,
+        "value": 0.3333333333333333,
+        "status": "accepted",
+        "links": [
+          {
+            "link-id": "link-1",
+            "status": "applied",
+            "value": 0.95,
+            "target": 0.8722222222222221
+          },
+          {
+            "link-id": "link-2",
+            "status": "applied",
+            "value": 1,
+            "target": 1
+          }
+        ],
+        "command-id": "9c9588d3-ecbf-475e-9078-c259683b6a3f"
+      },
+      "ownerEdn": "[{:id \"knob-1\", :value 1/3, :links [{:direction :down, :curve :ease-in, :input [0 1], :id \"link-1\", :destination {:kind :param, :param :level, :cue-id :ember}, :range [0.25 0.95], :envelope {:attack {:beats 1}, :release {:beats 2}, :accelerate {:beats 3/4}}} {:direction :down, :curve :linear, :input [0 1], :id \"link-2\", :destination {:kind :param, :param :level, :cue-id :indigo}, :range [0 1], :quantize :integer, :envelope {:attack {:beats 0.25}, :release {:beats 4}}}]}]",
+      "slider": "0.333",
+      "label": "0.333"
+    },
+    "replTurn": {
+      "reply": {
+        "knob-id": "knob-1",
+        "epoch": 0,
+        "show-id": "main",
+        "revision": 23,
+        "value": 1,
+        "status": "accepted",
+        "links": [
+          {
+            "link-id": "link-1",
+            "status": "moving",
+            "target": 0.25
+          },
+          {
+            "link-id": "link-2",
+            "status": "moving",
+            "target": 0
+          }
+        ],
+        "command-id": "16854125-90ea-464f-9ffc-bd52f02b0908"
+      },
+      "projection": {
+        "range": [
+          0.25,
+          0.95
+        ],
+        "curve": "ease-in",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "ember"
+        },
+        "label": "ember · level",
+        "schema": {
+          "type": "number",
+          "bounds": [
+            0,
+            1
+          ]
+        },
+        "id": "link-1",
+        "direction": "down",
+        "status": "ok",
+        "envelope": {
+          "attack": {
+            "beats": 1
+          },
+          "release": {
+            "beats": 2
+          },
+          "accelerate": {
+            "beats": 0.75
+          }
+        },
+        "targets": [
+          "0:1"
+        ],
+        "current": {
+          "value": 0.25,
+          "text": "0.250"
+        },
+        "input": [
+          0,
+          1
+        ],
+        "shared-with": [],
+        "resolved": {
+          "value": 0.25,
+          "text": "0.250"
+        }
+      },
+      "slider": "1",
+      "packet": {
+        "frame": 1052,
+        "universe": 1,
+        "dimmer": 172
+      }
+    },
+    "accelerationWithoutStage": "Acceleration needs an attack or release: it is the time the level takes to reach their speed.",
+    "invalidContinuous": "Attack, release and acceleration are beats from 0 to 64, such as 1 or 1/2, or blank for none.",
+    "invalidHiddenWhenStepped": {
+      "posted": {
+        "command": {
+          "op": "knob/link",
+          "epoch": 0,
+          "command-id": "406a0e0d-a11f-413e-bd71-d6f33061a282",
+          "source": {
+            "adapter": "web",
+            "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+          },
+          "knob-id": "knob-1",
+          "link": {
+            "id": "link-3",
+            "destination": {
+              "kind": "param",
+              "param": "level",
+              "cue-id": "breathe"
+            },
+            "range": [
+              0,
+              1
+            ],
+            "direction": "up",
+            "curve": "linear",
+            "input": [
+              0,
+              1
+            ],
+            "quantize": "integer",
+            "envelope": {
+              "attack": {
+                "beats": 0.25
+              }
+            }
+          },
+          "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+        },
+        "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"406a0e0d-a11f-413e-bd71-d6f33061a282\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-3\", :destination {:kind :param, :param :level, :cue-id \"breathe\"}, :range [0 1], :direction :up, :curve :linear, :input [0 1], :quantize :integer, :envelope {:attack {:beats 0.25}}}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+        "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"406a0e0d-a11f-413e-bd71-d6f33061a282\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-3\",\"~:destination\",[\"^ \",\"~:kind\",\"~:param\",\"^<\",\"~:level\",\"~:cue-id\",\"breathe\"],\"~:range\",[0,1],\"~:direction\",\"~:up\",\"~:curve\",\"~:linear\",\"~:input\",[0,1],\"~:quantize\",\"~:integer\",\"~:envelope\",[\"^ \",\"~:attack\",[\"^ \",\"~:beats\",0.25]]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+        "status": 200
+      },
+      "committed": {
+        "direction": "up",
+        "curve": "linear",
+        "input": [
+          0,
+          1
+        ],
+        "id": "link-3",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "breathe"
+        },
+        "range": [
+          0,
+          1
+        ],
+        "quantize": "integer",
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          }
+        }
+      },
+      "projected": {
+        "range": [
+          0,
+          1
+        ],
+        "curve": "linear",
+        "destination": {
+          "kind": "param",
+          "param": "level",
+          "cue-id": "breathe"
+        },
+        "label": "breathe · level",
+        "schema": {
+          "type": "number",
+          "bounds": [
+            0,
+            1
+          ]
+        },
+        "id": "link-3",
+        "direction": "up",
+        "status": "ok",
+        "envelope": {
+          "attack": {
+            "beats": 0.25
+          }
+        },
+        "targets": [
+          "0:3"
+        ],
+        "current": {
+          "value": 0.7,
+          "text": "0.700"
+        },
+        "input": [
+          0,
+          1
+        ],
+        "diverged?": true,
+        "shared-with": [],
+        "quantize": "integer",
+        "resolved": {
+          "value": 1,
+          "text": "1"
+        }
+      }
+    },
+    "zeroAndBlankContinuous": {
+      "posted": {
+        "command": {
+          "op": "knob/link",
+          "epoch": 0,
+          "command-id": "56f39b25-986e-47e2-b379-00478656bd7b",
+          "source": {
+            "adapter": "web",
+            "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+          },
+          "knob-id": "knob-1",
+          "link": {
+            "id": "link-4",
+            "destination": {
+              "kind": "variable",
+              "variable": "look/zero"
+            },
+            "range": [
+              0,
+              1
+            ],
+            "direction": "up",
+            "curve": "linear",
+            "input": [
+              0,
+              1
+            ]
+          },
+          "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+        },
+        "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"56f39b25-986e-47e2-b379-00478656bd7b\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-4\", :destination {:kind :variable, :variable :look/zero}, :range [0 1], :direction :up, :curve :linear, :input [0 1]}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+        "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"56f39b25-986e-47e2-b379-00478656bd7b\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-4\",\"~:destination\",[\"^ \",\"~:kind\",\"~:variable\",\"^<\",\"~:look/zero\"],\"~:range\",[0,1],\"~:direction\",\"~:up\",\"~:curve\",\"~:linear\",\"~:input\",[0,1]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+        "status": 200
+      },
+      "committed": {
+        "direction": "up",
+        "curve": "linear",
+        "input": [
+          0,
+          1
+        ],
+        "id": "link-4",
+        "destination": {
+          "kind": "variable",
+          "variable": "look/zero"
+        },
+        "range": [
+          0,
+          1
+        ]
+      },
+      "projected": {
+        "range": [
+          0,
+          1
+        ],
+        "curve": "linear",
+        "destination": {
+          "kind": "variable",
+          "variable": "look/zero"
+        },
+        "label": "variable zero",
+        "schema": {
+          "type": "number"
+        },
+        "id": "link-4",
+        "direction": "up",
+        "status": "ok",
+        "input": [
+          0,
+          1
+        ],
+        "diverged?": true,
+        "shared-with": [],
+        "resolved": {
+          "value": 1,
+          "text": "1.000"
+        }
+      }
+    },
+    "explicitInstantStepped": {
+      "posted": {
+        "command": {
+          "op": "knob/link",
+          "epoch": 0,
+          "command-id": "eda35ec5-a1f0-41e6-92ac-305685599f97",
+          "source": {
+            "adapter": "web",
+            "session-id": "bf54a393-6472-40ee-9c5e-21a6a97fca69"
+          },
+          "knob-id": "knob-1",
+          "link": {
+            "id": "link-5",
+            "destination": {
+              "kind": "variable",
+              "variable": "look/stepped"
+            },
+            "range": [
+              0,
+              1
+            ],
+            "direction": "up",
+            "curve": "linear",
+            "input": [
+              0,
+              1
+            ],
+            "quantize": "integer",
+            "envelope": {}
+          },
+          "runtime-id": "5f3f4ad3-d228-49a8-914b-b57bb1e9bd98"
+        },
+        "decodedEdn": "{:op :knob/link, :epoch 0, :command-id \"eda35ec5-a1f0-41e6-92ac-305685599f97\", :source {:adapter \"web\", :session-id \"bf54a393-6472-40ee-9c5e-21a6a97fca69\"}, :knob-id \"knob-1\", :link {:id \"link-5\", :destination {:kind :variable, :variable :look/stepped}, :range [0 1], :direction :up, :curve :linear, :input [0 1], :quantize :integer, :envelope {}}, :runtime-id \"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"}",
+        "raw": "[\"^ \",\"~:op\",\"~:knob/link\",\"~:epoch\",0,\"~:command-id\",\"eda35ec5-a1f0-41e6-92ac-305685599f97\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"bf54a393-6472-40ee-9c5e-21a6a97fca69\"],\"~:knob-id\",\"knob-1\",\"~:link\",[\"^ \",\"~:id\",\"link-5\",\"~:destination\",[\"^ \",\"~:kind\",\"~:variable\",\"^<\",\"~:look/stepped\"],\"~:range\",[0,1],\"~:direction\",\"~:up\",\"~:curve\",\"~:linear\",\"~:input\",[0,1],\"~:quantize\",\"~:integer\",\"~:envelope\",[\"^ \"]],\"~:runtime-id\",\"5f3f4ad3-d228-49a8-914b-b57bb1e9bd98\"]",
+        "status": 200
+      },
+      "committed": {
+        "direction": "up",
+        "curve": "linear",
+        "input": [
+          0,
+          1
+        ],
+        "id": "link-5",
+        "destination": {
+          "kind": "variable",
+          "variable": "look/stepped"
+        },
+        "range": [
+          0,
+          1
+        ],
+        "quantize": "integer",
+        "envelope": {}
+      },
+      "projected": {
+        "range": [
+          0,
+          1
+        ],
+        "curve": "linear",
+        "destination": {
+          "kind": "variable",
+          "variable": "look/stepped"
+        },
+        "label": "variable stepped",
+        "schema": {
+          "type": "number"
+        },
+        "id": "link-5",
+        "direction": "up",
+        "status": "ok",
+        "envelope": {},
+        "input": [
+          0,
+          1
+        ],
+        "diverged?": true,
+        "shared-with": [],
+        "quantize": "integer",
+        "resolved": {
+          "value": 1,
+          "text": "1"
+        }
+      }
+    }
+  },
+  "ownerRevision": "8c3370ece46042e45d7c97b9608cfde4add3bd66",
+  "websocket": [
+    "/api/state/stream"
+  ]
+}
