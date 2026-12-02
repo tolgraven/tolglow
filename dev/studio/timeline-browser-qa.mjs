@@ -99,7 +99,7 @@ const snapshot = page => page.evaluate(() => {
     fills: all('.timeline-past .timeline-ramp-fill').map(el => ({state: el.dataset.state, ...box(el)})),
     sections: all('.timeline-section').map(el => ({source: el.dataset.source, state: el.dataset.state, text: el.textContent, ...box(el),
       opacity: getComputedStyle(el).color})),
-    match: document.querySelector('#timeline-panel .timeline-match')?.textContent || null,
+    match: document.querySelector('#timeline-panel .timeline-sections .timeline-match')?.textContent || null,
     waveMatch: document.querySelector('#timeline-panel .timeline-wave-match')?.textContent || null,
     ticks: all('.timeline-grid .timeline-tick').map(el => ({kind: el.dataset.kind, label: el.querySelector('span')?.textContent || null, x: el.getBoundingClientRect().x})),
     meters: all('[role=meter]').map(el => ({id: el.dataset.meter, now: Number(el.getAttribute('aria-valuenow')), text: el.getAttribute('aria-valuetext'),
@@ -480,7 +480,12 @@ async function waitForWaveform(page, condition) {
   assert.fail(`waveform did not reach the expected state: ${JSON.stringify({audio: shot.audio, match: shot.waveMatch})}`);
 }
 
-const fullReference = ({audio, waveMatch}) => waveMatch && audio?.right > 200 && audio.lastFutureX > 0.9;
+async function openAudioTimeline(page) {
+  await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+  await page.locator('#timeline-panel canvas').waitFor({timeout: 30000});
+}
+
+const fullReference = ({audio, waveMatch}) => waveMatch && audio?.left > 200 && audio.right > 200 && audio.lastFutureX > 0.9;
 const liveOnly = ({audio, waveMatch}) => !waveMatch && audio?.left > 200 && audio.right === 0;
 
 function checkReference(name, shot) {
@@ -496,7 +501,7 @@ async function waveform() {
   assert.ok(waveformStudy, 'create waveform-study before starting the host');
   const desktop = await launch('matched-waveform', {width: 1440, height: 900});
   try {
-    await ready(desktop.page);
+    await openAudioTimeline(desktop.page);
     const full = await waitForWaveform(desktop.page, fullReference);
     pass('matched waveform paints a dimmer upcoming half', checkReference('desktop', full));
     await desktop.page.screenshot({path: join(output, 'waveform-matched-desktop.png')});
@@ -529,7 +534,7 @@ async function waveform() {
 
   const small = await launch('matched-waveform-phone', {width: 390, height: 844, touch: true, scale: 3});
   try {
-    await ready(small.page);
+    await openAudioTimeline(small.page);
     const shown = await waitForWaveform(small.page, fullReference);
     layoutChecks('matched waveform on phone', shown);
     await small.page.getByRole('button', {name: 'Hide audio lane'}).tap();
@@ -540,6 +545,19 @@ async function waveform() {
     await small.page.screenshot({path: join(output, 'waveform-matched-phone.png')});
     assert.deepEqual(small.problems, []);
   } finally { await small.context.close(); }
+}
+
+async function waveformLegacy() {
+  assert.ok(!waveformStudy, 'start the host without waveform-study to test an older profile');
+  const {context, page, problems} = await launch('legacy-waveform-phone', {width: 390, height: 844, touch: true, scale: 3});
+  try {
+    await openAudioTimeline(page);
+    const shown = await waitForWaveform(page, shot => liveOnly(shot) && /^Matched recording/.test(shot.match));
+    layoutChecks('older matched profile on phone', shown);
+    pass('older matched profiles keep the live waveform and omit the forecast', shown.audio);
+    await page.screenshot({path: join(output, 'waveform-legacy-phone.png')});
+    assert.deepEqual(problems, []);
+  } finally { await context.close(); }
 }
 
 async function zoom() {
@@ -701,7 +719,8 @@ async function recording() {
   const timings = [];
   let cdp = null;
   try {
-    await ready(page);
+    if (waveformStudy) await openAudioTimeline(page);
+    else await ready(page);
     await page.evaluate(() => document.querySelector('#timeline-panel').scrollIntoView({block: 'start'}));
     await sleep(1000);
     cdp = await context.newCDPSession(page);
@@ -758,10 +777,10 @@ async function recording() {
 }
 
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, budget: frameBudget, waveform, recording};
+  phone, zoom, budget: frameBudget, waveform, 'waveform-legacy': waveformLegacy, recording};
 try {
   for (const [name, step] of Object.entries(steps)) {
-    if (only ? only.split(',').includes(name) : name !== 'waveform' || waveformStudy) await step();
+    if (only ? only.split(',').includes(name) : name !== 'waveform-legacy' && (name !== 'waveform' || waveformStudy)) await step();
   }
   report.result = 'passed';
 } catch (error) {
