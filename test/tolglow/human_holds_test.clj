@@ -550,6 +550,71 @@
             "released at beat 2, one bar of three beats later is beat 5; the next bar line is 6"))
       (finally (show/stop! rt)))))
 
+(deftest an-expired-hold-cannot-return-when-the-grace-changes
+  (let [{:keys [rt packets]} (harness)]
+    (try
+      (let [id (launch! rt)
+            set-level (fn [time value source]
+                        (at! rt time {:op :param/set :instance-id id :param :level :value value :source source}))]
+        (is (= :accepted (:status (set-level 1000 0.4 push))))
+        (is (= 102 (dimmer packets)))
+        (is (= [8.0] (mapv :until-beat (:holds (show/schedule rt)))))
+        (show/tick! rt 4000)
+        (is (empty? (:holds (show/schedule rt))))
+        (let [reply (show/submit! rt :settings {:scope :agent-holds :values {:grace-bars 2} :source repl})]
+          (show/tick! rt 4250)
+          (is (= :accepted (:status (deref reply 1000 ::missing)))))
+        (is (empty? (:holds (show/schedule rt))))
+        (is (= :accepted (:status (set-level 4500 0.8 agent-a))))
+        (is (= 204 (dimmer packets))))
+      (finally (show/stop! rt)))))
+
+(deftest an-overdue-event-still-yields-to-the-hold-on-its-due-beat
+  (let [{:keys [rt packets]} (harness)]
+    (try
+      (let [id (launch! rt)]
+        (doseq [offset [0 64]]
+          (is (= :accepted
+                 (:status (at! rt 500 {:op :schedule/post :source agent-a
+                                       :events (mapv (fn [i] {:id (str "filler-" i) :op :variable/set
+                                                             :variable :filler :value i :at {:beat 6}})
+                                                     (range offset (+ offset 64)))})))))
+        (is (= :accepted
+               (:status (at! rt 500 {:op :param/set :event-id "overdue" :instance-id id :param :level :value 0.8
+                                     :at {:beat 6} :source agent-a}))))
+        (is (= :accepted
+               (:status (at! rt 1000 {:op :param/set :instance-id id :param :level :value 0.4 :source push}))))
+        (show/tick! rt 4250)
+        (is (= ["overdue"] (mapv :event-id (:upcoming (show/schedule rt)))))
+        (is (empty? (:holds (show/schedule rt))))
+        (let [reply (show/submit! rt :settings {:scope :agent-holds :values {:grace-bars 2} :source repl})]
+          (show/tick! rt 4500)
+          (is (= :accepted (:status (deref reply 1000 ::missing)))))
+        (is (empty? (:holds (show/schedule rt))))
+        (is (= {:event-id "overdue" :status :cancelled :reason :human-held :held-by push}
+               (outcome rt "overdue")))
+        (is (= 102 (dimmer packets))))
+      (finally (show/stop! rt)))))
+
+(deftest an-agent-cannot-move-a-queued-write-into-a-performer-hold
+  (let [{:keys [rt packets]} (harness)]
+    (try
+      (let [id (launch! rt)
+            posted (at! rt 500 {:op :param/set :event-id "move-me" :instance-id id :param :level :value 0.8
+                                :at {:beat 8} :source agent-a})]
+        (is (= :accepted (:status posted)))
+        (is (= :accepted (:status (at! rt 1000 {:op :param/set :instance-id id :param :level :value 0.4 :source push}))))
+        (is (= [:rejected :human-held]
+               ((juxt :status :code)
+                (at! rt 1250 {:op :schedule/move :event-id "move-me" :at {:beat 6} :source agent-a}))))
+        (is (= [8.0] (mapv :due-beat (:upcoming (show/schedule rt)))))
+        (show/tick! rt 3000)
+        (is (= 102 (dimmer packets)))
+        (show/tick! rt 4000)
+        (is (= :fired (:status (outcome rt "move-me"))))
+        (is (= 204 (dimmer packets))))
+      (finally (show/stop! rt)))))
+
 (deftest the-actor-on-a-source-is-bounded-text
   (let [{:keys [rt]} (harness)]
     (try

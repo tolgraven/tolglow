@@ -291,19 +291,20 @@ Studio chat agent is an open operator decision, and it changes only there.
 - **The grace** ends on the first bar line at least `:grace-bars` bars after
   release, counted from beat zero in the current meter as `:grid {:bars 1}`
   counts it. A hold keeps its release beat and computes its end from the
-  current setting and meter, so a meter change moves the end to the new bar
-  lines and a grace change applies to holds already released. The default is one bar (operator decision D8). It is a show
-  setting, `{:scope :agent-holds :values {:grace-bars n}}`, a whole number from
-  0 to 16. Zero ends the hold at release. The hold while touched cannot be
-  switched off. An agent cannot change the setting.
-- **A transport position.** A stopped transport holds the hold. A seek or loop
-  keeps its remaining musical time, as relative waits do. A restart or a
-  restored show clears holds: they follow the live session's hands.
-- **Refused when posted.** An agent's (`:adapter :agent`) post whose due beat a
-  hold covers, on an exact `:instance-id` or a variable, is rejected whole with
+  current setting and meter while the grace is active. An expired hold keeps its
+  original end for any queued write still due inside it. The default is one bar
+  (operator decision D8). It is a show setting,
+  `{:scope :agent-holds :values {:grace-bars n}}`, a whole number from 0 to 16.
+  Zero ends the hold at release. The hold while touched cannot be switched off.
+  An agent cannot change the setting.
+- **A transport position.** A stopped transport preserves the hold. A seek or
+  loop shifts the release beat with the transport, then the grace ends on the
+  bar grid at the new position. A restart or a restored show clears holds.
+- **Refused when posted or moved.** An agent event whose new due beat a hold
+  covers, on an exact `:instance-id` or a variable, is rejected whole with
   `:code :human-held` and the hold in `:details` (`:destination`,
   `:held-by`, `:until-beat`). While the control is still touched the hold's end
-  is unknown: a post due before the grace that a release now would give is
+  is unknown: a post or move due before the grace that a release now would give is
   refused, and a later one is accepted and checked again when due. A direct
   agent `:param/set`, `:param/nudge`, opacity, `:variable/set`,
   `:instance/end`, `:kill` or `:release` on a held destination is rejected the

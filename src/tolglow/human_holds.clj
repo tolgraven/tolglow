@@ -94,12 +94,12 @@
 (defn- touched? [hold] (some? (:gesture hold)))
 
 (defn until-beat
-  "Beat a released hold ends: from its release beat, under the show's grace
-  and the transport's meter now, so a meter or grace change moves it to the new
-  bar lines. nil while the control is touched."
+  "Beat a released hold ends. An active grace follows the current meter and
+  setting. An expired grace keeps its end for overdue scheduler work. nil
+  while the control is touched."
   [model hold]
   (when-not (touched? hold)
-    (grace-end model (:released-beat hold))))
+    (or (:expired-beat hold) (grace-end model (:released-beat hold)))))
 
 (defn- covers?
   "Does hold keep agents off at beat b? A touched control holds every beat
@@ -107,16 +107,28 @@
   [model hold b]
   (or (touched? hold) (< b (until-beat model hold))))
 
-(defn- prune
-  "Drop holds whose grace has ended at the transport beat."
+(defn expire
+  "Retire holds whose grace ended. Keep their original end only while an agent
+  event with an earlier due beat still needs to be checked."
   [model]
-  (let [b (beat model)
-        current (holds model)
-        kept (into {} (filter (fn [[_ hold]] (covers? model hold b))) current)]
-    (cond
-      (= (count kept) (count current)) model
-      (empty? kept) (update model :event-subscribers dissoc :holds)
-      :else (assoc-in model [:event-subscribers :holds] kept))))
+  (if-let [current (not-empty (holds model))]
+    (let [b (beat model)
+          oldest-due (delay (reduce (fn [oldest {:keys [scheduled due-beat]}]
+                                      (if (agent-source? (:source scheduled)) (min oldest due-beat) oldest))
+                                    b (get-in model [:event-subscribers :runs])))
+          kept (reduce-kv (fn [kept k hold]
+                            (let [end (until-beat model hold)]
+                              (cond
+                                (or (nil? end) (> end b)) kept
+                                (<= end @oldest-due) (dissoc kept k)
+                                (:expired-beat hold) kept
+                                :else (assoc-in kept [k :expired-beat] end))))
+                          current current)]
+      (cond
+        (identical? kept current) model
+        (empty? kept) (update model :event-subscribers dissoc :holds)
+        :else (assoc-in model [:event-subscribers :holds] kept)))
+    model))
 
 (defn- portable-source [source]
   (when (map? source) (not-empty (select-keys source [:adapter :session-id :device-id :operator-id]))))
@@ -142,7 +154,7 @@
   ([model destinations source gesture through-beat]
    (let [b (beat model)
          source (portable-source source)
-         model (prune model)]
+         model (expire model)]
      (reduce (fn [model destination]
                (let [k (destination-key destination)
                      previous (get (holds model) k)]
@@ -162,7 +174,7 @@
   A gesture that holds nothing changes nothing."
   [model gesture]
   (let [b (beat model)
-        model (prune model)
+        model (expire model)
         owned (filter (fn [[_ hold]] (= gesture (:gesture hold))) (holds model))]
     (reduce (fn [model [k hold]]
               (assoc-in model [:event-subscribers :holds k]
@@ -175,7 +187,7 @@
   hold a control forever."
   [model session-id]
   (let [b (beat model)
-        model (prune model)
+        model (expire model)
         owned (filter (fn [[_ hold]] (and (touched? hold) (= (str session-id) (str (get-in hold [:source :session-id])))))
                       (holds model))]
     (reduce (fn [model [k hold]]
@@ -253,13 +265,14 @@
          vec)))
 
 (defn rebase
-  "Shift holds by a clock rebase offset, so each keeps its remaining musical
-  time across a seek or loop, as relative waits do."
+  "Shift hold anchors by a clock rebase offset. Active grace follows the bar
+  grid at the new position. Overdue work retains the shifted expiry boundary."
   [s offset]
   (if (and (seq (:holds s)) (not (zero? offset)))
     (update s :holds update-vals
             (fn [hold] (cond-> (update hold :touched-beat + offset)
-                         (:released-beat hold) (update :released-beat + offset))))
+                         (:released-beat hold) (update :released-beat + offset)
+                         (:expired-beat hold) (update :expired-beat + offset))))
     s))
 
 (defn valid-state?
@@ -269,6 +282,7 @@
        (every? (fn [[k hold]]
                  (and (map? k) (held-targets (:target k)) (map? hold) (= k (:destination hold))
                       (time/finite-number? (:touched-beat hold))
+                      (or (not (contains? hold :expired-beat)) (time/finite-number? (:expired-beat hold)))
                       (if (contains? hold :gesture)
                         (and (vector? (:gesture hold)) (not (contains? hold :released-beat)))
                         (time/finite-number? (:released-beat hold)))))

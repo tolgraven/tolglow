@@ -1296,7 +1296,7 @@
   owner's [model command] handler; without one such a step is rejected."
   ([model now results] (advance model now results nil))
   ([model now results host]
-   (-> (advance-runs model now results host) (advance-ramps now))))
+   (-> (advance-runs model now results host) (advance-ramps now) holds/expire)))
 
 ;; Scheduling commands -----------------------------------------------------
 
@@ -1529,12 +1529,14 @@
     (check (or (human-source? source) (owner? source (get-in runs [index :scheduled :source])))
            "Only the event's poster or a human operator can move it" {:event-id event-id})
     (check (= 1 (count timing)) "Move needs one of :at, :in or :grid" {})
-    (let [action (validate-action (merge (apply dissoc (first (:steps (nth runs index))) timing-keys) timing))
+    (let [run (nth runs index)
+          action (validate-action (merge (apply dissoc (first (:steps run)) timing-keys) timing))
           [due anchor] (step-due action beat beat meter)]
       (check (or (not (contains? action :at)) (>= due beat))
              (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed") {})
+      (check-held model (get-in run [:scheduled :source]) action due)
       [(assoc-in model [:event-subscribers :runs index]
-                 (assoc (nth runs index) :steps [action] :due-beat due :anchor anchor))
+                  (assoc run :steps [action] :due-beat due :anchor anchor))
        (double due)])))
 
 (defn apply-operation

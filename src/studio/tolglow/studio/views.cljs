@@ -374,6 +374,7 @@
   grid's slice equal."
   [[:ui :page-id] [:ui :typed-page-id] [:ui :edit?] [:ui :full-grid?] [:ui :launch-mode] [:ui :launch-grid]
    [:ui :view] [:ui :recent-page?]
+   [:chat :conversation-id] [:chat :running?]
    [:server-projection :view :pages] [:server-projection :view :recent-page] [:server-projection :view :cues]
    {:path [:server-projection :view :instances] :select [:id :cue-id :phase :launch-mode]}
    [:server-projection :view :pending-cue-launches] [:server-projection :view :runtime-id]
