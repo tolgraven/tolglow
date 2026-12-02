@@ -340,7 +340,7 @@
                      *print-readably* false *print-namespace-maps* false]
              (signal-tracks/content-hash (with-meta track {:origin :repl})))))))
 
-(deftest an-archived-version-one-digest-and-timestamp-survive-full-restore
+(deftest an-archived-version-one-digest-and-portable-metadata-survive-full-restore
   ;; Digest emitted by signal-tracks/finish at 3f7f61ee using the default
   ;; printer, including the namespaced map nested inside the event template.
   (let [track-id "event/stem/kick/onset"
@@ -349,8 +349,9 @@
                :template {:type :audio/onset :source {:type :stem-analysis :id :stem/kick}
                           :capture #:archive{:clock :manual :ordinal 17}}
                :rows [[0.25 0.0 1.0 1.0 0.0]] :dropped 0 :truncated? false}
-        recording {:signal-tracks/version 1 :id "archived" :attached-to {:kind :rehearsal-take :take :b
-                                                                          :captured-at #inst "2026-11-28T15:04:05.000Z"}
+        recording {:signal-tracks/version 1 :id "archived"
+                   :attached-to {:kind :rehearsal-take :take :b :captured-at #inst "2026-11-28T15:04:05.000Z"
+                                 :cue-order (into clojure.lang.PersistentQueue/EMPTY [:blue :amber])}
                    :show {:show-id :main :epoch 0} :frames 1 :frames-dropped 0 :sources-dropped 0 :tempo-dropped 0
                    :tempo [{:beat 0.25 :time-ms 125.0 :bpm 120.0 :playing? true}]
                    :tracks {track-id hash} :truncated? false}
@@ -365,7 +366,9 @@
             reply (show/submit! rt :import {:source source})]
         (show/tick! rt 125.0)
         (is (= :accepted (:status (deref reply 5000 nil))))
-        (is (= bundle (recorder/bundle rt "archived"))))
+        (let [restored (recorder/bundle rt "archived")]
+          (is (= bundle restored))
+          (is (instance? clojure.lang.PersistentQueue (get-in restored [:recording :attached-to :cue-order])))))
       (finally (show/stop! rt)))))
 
 (deftest the-signal-budget-covers-wider-transit-cache-references
