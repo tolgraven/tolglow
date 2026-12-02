@@ -133,17 +133,28 @@ const launchButton = (card, grid = false) => card.getByRole('button', {name: gri
 const errorText = async page => (await page.locator('.cue-stage-error').allTextContents()).join(' ');
 const statusText = async card => (await card.locator('.cue-stage-state').allTextContents()).join(' ');
 
-async function openStage(page, cue, label) {
+async function openPerform(page) {
   await page.goto(studio + '/perform');
   const cues = page.getByRole('group', {name: 'Performance sections'}).getByRole('button', {name: 'Cues', exact: true});
   if (await cues.isVisible()) await cues.click();
-  const pad = page.locator(`#cue-grid [data-cue-id="${cue}"]:enabled`);
-  await pad.waitFor();
-  await pad.focus();
-  await page.keyboard.press('Shift+F10');
+}
+
+async function stageAction(page, cue, label) {
   const actions = page.getByRole('dialog', {name: label, exact: true});
-  await actions.getByRole('button', {name: 'Stage and adjust', exact: true}).click();
-  await actions.waitFor({state: 'hidden'});
+  if (!(await actions.isVisible())) {
+    const pad = page.locator(`#cue-grid [data-cue-id="${cue}"]:enabled`);
+    await pad.waitFor();
+    await pad.focus();
+    await page.keyboard.press('Shift+F10');
+  }
+  return actions.getByRole('button', {name: 'Stage and adjust', exact: true});
+}
+
+async function openStage(page, cue, label) {
+  await openPerform(page);
+  const button = await stageAction(page, cue, label);
+  await button.click();
+  await button.waitFor({state: 'hidden'});
   const card = cardFor(page, label);
   await card.waitFor();
   const id = await card.getAttribute('data-stage-id');
@@ -285,6 +296,17 @@ async function lateEditLaunch(page, trace, result) {
   assert.ok(result.instances[0]['started-at-beat'] >= result.scheduled['due-beat'] - 1e-6);
 }
 
+async function checkOnly(page, trace) {
+  const mutations = () => trace.http.filter(row => row.event === 'request').length;
+  const checks = () => trace.sockets.filter(item => item.event === 'resync').length;
+  const before = {mutations: mutations(), checks: checks()};
+  await panelFor(page).getByRole('button', {name: 'Check show status', exact: true}).click();
+  await until(checks, count => count > before.checks, 'an actual resync request');
+  const result = {mutations: mutations() - before.mutations, resyncs: checks() - before.checks};
+  assert.equal(result.mutations, 0);
+  return result;
+}
+
 async function replacement(page, trace, result) {
   await dropLaunchReply(page, trace);
   const {card, stage} = await openStage(page, 'amber', 'Amber');
@@ -299,18 +321,11 @@ async function replacement(page, trace, result) {
   if (/waiting for the show to confirm/i.test(result.waitStatus)) {
     const discard = card.getByRole('button', {name: 'Discard stage', exact: true});
     const panel = panelFor(page);
-    const check = panel.getByRole('button', {name: 'Check show status', exact: true});
     await discard.waitFor({timeout: 38000});
     result.expiredStatus = await statusText(card);
     assert.match(result.expiredStatus, /studio could not confirm the launch/i);
     await panel.screenshot({path: join(directory, 'confirmation-expired.png'), animations: 'disabled'});
-    const mutations = () => trace.http.filter(row => row.event === 'request').length;
-    const checks = () => trace.sockets.filter(item => item.event === 'resync').length;
-    const before = {mutations: mutations(), checks: checks()};
-    await check.click();
-    await until(checks, count => count > before.checks, 'an actual resync request');
-    result.checkOnly = {mutations: mutations() - before.mutations, resyncs: checks() - before.checks};
-    assert.equal(result.checkOnly.mutations, 0);
+    result.checkOnly = await checkOnly(page, trace);
     await discard.click();
     const state = await until(fixture, state => state.queue.some(entry =>
       entry.op === 'cue-stage/cancel' && entry['stage-id'] === id &&
@@ -347,7 +362,120 @@ async function replacement(page, trace, result) {
   assert.deepEqual(result.requests.map(entry => entry.sequence), [stage.sequence, result.current.sequence]);
 }
 
-const phases = {'late-rejection': lateRejection, 'late-edit-grid': lateEditLaunch, replacement};
+async function replacementResponseFirst(page, trace, result) {
+  let withholding = false;
+  const frames = [];
+  await page.routeWebSocket(url => url.pathname === '/api/state/stream', socket => {
+    const real = socket.connectToServer();
+    real.onMessage(message => {
+      if (withholding) frames.push([socket, message]);
+      else socket.send(message);
+    });
+  });
+  const {card, stage} = await openStage(page, 'amber', 'Amber');
+  const id = stage['stage-id'];
+  await fixture('hold');
+  await fixture('replace?stage=' + encodeURIComponent(id));
+  await launchButton(card).click();
+  result.request = await queued('cue-stage/launch', id);
+  withholding = true;
+  await fixture('resume');
+  result.owner = await acknowledged(result.request);
+  result.http = await until(() => trace.http.find(row => row.id === result.request['command-id'] && row.event === 'response'),
+                            Boolean, 'the real HTTP refusal');
+  assert.equal(result.http.http, 422);
+  assert.equal(result.owner.code, 'stage-replaced');
+  const oldError = page.locator('.cue-stage-error');
+  await oldError.waitFor({timeout: 3000}).catch(() => {});
+  result.errorBeforeProjection = await errorText(page);
+  await until(() => frames.length, Boolean, 'a real withheld owner projection');
+  result.withheldFrames = frames.length;
+  withholding = false;
+  frames.forEach(([socket, message]) => socket.send(message));
+  await card.locator('output').filter({hasText: '0.30'}).waitFor();
+  result.errorAfterProjection = await errorText(page);
+  result.current = stageOf(await fixture(), id);
+  assert.ok(result.current.sequence > stage.sequence);
+  assert.equal(await launchButton(card).isEnabled(), true);
+  assert.equal(result.errorAfterProjection, '', 'old-stage HTTP refusal stays scoped after replacement');
+}
+
+async function loseBeforeEnqueue(page, trace, op) {
+  await page.route('**/api/command', async route => {
+    const request = requestInfo(route.request());
+    if (request.op !== op || trace.neverForwarded) return route.continue();
+    trace.neverForwarded = request;
+    await route.abort('failed');
+  });
+}
+
+async function lostBeforeQueue(trace) {
+  await until(() => trace, trace => trace.neverForwarded &&
+    trace.http.some(row => row.id === trace.neverForwarded.id && row.event === 'lost'), 'the unforwarded request');
+  const state = await fixture();
+  const request = trace.neverForwarded;
+  assert.ok(!state.queue.some(entry => entry['command-id'] === request.id), 'the owner has not received the lost request');
+  return request;
+}
+
+async function lostOpen(page, trace, result) {
+  await loseBeforeEnqueue(page, trace, 'cue-stage/open');
+  await openPerform(page);
+  await fixture('hold');
+  await (await stageAction(page, 'merlot', 'Merlot')).click();
+  result.first = await lostBeforeQueue(trace);
+  const panel = panelFor(page);
+  const stop = panel.getByRole('button', {name: 'Stop waiting for stage opening', exact: true});
+  await stop.waitFor({timeout: 38000});
+  result.checkOnly = await checkOnly(page, trace);
+
+  const before = trace.http.filter(row => row.event === 'request').length;
+  await stop.click();
+  await stop.waitFor({state: 'hidden'});
+  result.afterStop = await fixture();
+  assert.ok(!result.afterStop.stages.some(stage => stage['cue-id'] === 'merlot'));
+  assert.equal(trace.http.filter(row => row.event === 'request').length, before, 'Stop waiting is local only');
+
+  await (await stageAction(page, 'merlot', 'Merlot')).click();
+  const received = await until(fixture, state => state.queue.some(entry => entry.op === 'cue-stage/open'),
+                               'a deliberate fresh open');
+  result.second = received.queue.find(entry => entry.op === 'cue-stage/open');
+  assert.notEqual(result.second['command-id'], result.first.id);
+  assert.notEqual(result.second['stage-id'], result.first.stage);
+  await fixture('resume');
+  result.owner = await acknowledged(result.second);
+  assert.equal(result.owner.status, 'accepted');
+  await cardFor(page, 'Merlot').waitFor();
+  assert.equal((await fixture()).stages.filter(stage => stage['cue-id'] === 'merlot').length, 1);
+}
+
+async function lostCancellation(page, trace, result) {
+  await loseBeforeEnqueue(page, trace, 'cue-stage/cancel');
+  const {card, stage} = await openStage(page, 'ice', 'Ice');
+  const id = stage['stage-id'];
+  await fixture('hold');
+  await card.getByRole('button', {name: 'Cancel', exact: true}).click();
+  result.first = await lostBeforeQueue(trace);
+  assert.equal(result.first.sequence, stage.sequence);
+  const retry = card.getByRole('button', {name: 'Retry cancellation', exact: true});
+  await retry.waitFor({timeout: 38000});
+  result.checkOnly = await checkOnly(page, trace);
+  assert.deepEqual(stageOf(await fixture(), id), stage, 'the same opening is still waiting');
+
+  await retry.click();
+  result.second = await queued('cue-stage/cancel', id);
+  assert.equal(result.second['command-id'], result.first.id);
+  assert.equal(result.second['stage-sequence'], result.first.sequence);
+  await fixture('resume');
+  result.owner = await acknowledged(result.second);
+  assert.equal(result.owner.status, 'accepted');
+  await card.waitFor({state: 'hidden'});
+  assert.equal(stageOf(await fixture(), id), undefined);
+}
+
+const phases = {'late-rejection': lateRejection, 'late-edit-grid': lateEditLaunch, replacement,
+                'replacement-response-first': replacementResponseFirst,
+                'lost-open': lostOpen, 'lost-cancellation': lostCancellation};
 const executablePath = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
 await mkdir(directory, {recursive: true});
 const browser = await chromium.launch({executablePath, headless: true,
