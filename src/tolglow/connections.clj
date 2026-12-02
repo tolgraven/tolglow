@@ -248,6 +248,20 @@
         (sync/invalidate-inputs! sync sync-run-id))
       generation)))
 
+(defn save-basis
+  "Capture identities of the mutable owners read by export-state. Compare
+  by identity before publishing a proposed save checked outside the host lock."
+  [connections]
+  (let [{:keys [bundle audio-state sync-wanted?]} (live-state connections)
+        {:keys [agents fixtures repls reactive sync]} bundle
+        agent-state @(:state agents)
+        repl-state @(:state repls)]
+    (into [bundle audio-state sync-wanted? (:config @(:state sync)) @(:state fixtures)
+           @(:state reactive) @(:sources reactive) agent-state repl-state]
+          (concat (mapcat (fn [run] [(some-> (:initial run) deref) (some-> (:ledger run) deref)])
+                          (vals (:runs agent-state)))
+                  (map (comp deref :state) (vals (:sessions repl-state)))))))
+
 (defn export-state
   "Export portable settings/history/cache/reactive state. Unowned integration
   settings (Ableton/Beat Link/sensors) are retained. Host serializes this with

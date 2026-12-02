@@ -6,7 +6,9 @@
   sharing packages keep or leave them out."
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.demo :as demo]
             [tolglow.effects.parameter-sources :as parameter-sources]
+            [tolglow.persistence :as persistence]
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
             [tolglow.show :as show]
@@ -425,6 +427,90 @@
             (is (= [thread] @calls) "Only the submitting worker computed a digest")
             (is (= bundle (recorder/bundle rt "large"))))))
       (finally (deliver release true) (show/stop! rt)))))
+
+(defn- backup-bytes [source]
+  (alength (.getBytes ^String source java.nio.charset.StandardCharsets/UTF_8)))
+
+(defn- padded-bundle [id notes]
+  (assoc-in (example-bundle id "audio/rms" 1) [:recording :attached-to :notes] notes))
+
+(deftest complete-save-admission-checks-utf8-size-and-competing-signal-writes
+  (let [mib (* 1024 1024)
+        model (assoc-in (demo/model) [:extensions ::padding] (.repeat "λ" (quot (* 15 mib) 2)))
+        rt (show/create-runtime {:model model :workspace-options nil})
+        huge (padded-bundle "huge" (.repeat "y" (* 2 mib)))
+        first-bundle (padded-bundle "first" (.repeat "a" (- mib 32768)))
+        second-bundle (padded-bundle "second" (.repeat "b" (- mib 28672)))]
+    (try
+      (let [receipt (recorder/store! rt huge)]
+        (show/tick! rt 0.0)
+        (let [ack (deref receipt 10000 nil)]
+          (is (= :rejected (:status ack)))
+          (is (re-find #"16 MiB UTF-8" (:message ack ""))))
+        (is (nil? (recorder/bundle rt "huge"))))
+      (let [first-submit (future (recorder/store! rt first-bundle))
+            second-submit (future (show/submit! rt :signal-tracks {:op "put" :bundle second-bundle}))
+            replies (mapv #(deref % 10000 nil) [first-submit second-submit])]
+        (show/tick! rt 25.0)
+        (let [acks (mapv #(some-> % (deref 10000 nil)) replies)
+              [accepted] (filter #(= :accepted (:status %)) acks)
+              [rejected] (filter #(= :rejected (:status %)) acks)
+              source (show/export-show-source rt)
+              saved (recorder/bundle rt (:id accepted))
+              restored (show/create-runtime {:workspace-options nil})]
+          (is (= {:accepted 1 :rejected 1} (frequencies (map :status acks))))
+          (is (re-find #"16 MiB UTF-8" (:message rejected "")))
+          (is (<= (- (* 16 mib) 32768) (backup-bytes source) (* 16 mib)))
+          (is (= (if (= "first" (:id accepted)) first-bundle second-bundle) saved))
+          (try
+            (let [reply (show/submit! restored :import {:source source})]
+              (show/tick! restored 0.0)
+              (is (= :accepted (:status (deref reply 10000 nil))))
+              (is (= saved (recorder/bundle restored (:id accepted)))))
+            (finally (show/stop! restored)))))
+      (finally (show/stop! rt)))))
+
+(deftest editing-the-show-during-a-full-save-check-invalidates-the-proof
+  (let [mib (* 1024 1024)
+        model (assoc-in (demo/model) [:extensions ::padding] (.repeat "x" (* 14 mib)))
+        rt (show/create-runtime {:model model :workspace-options nil})
+        measured (promise)
+        release (promise)
+        checked (atom [])
+        original persistence/check-prepared-signal-save!
+        bundle (padded-bundle "concurrent-edit" (.repeat "a" mib))]
+    (try
+      (with-redefs [persistence/check-prepared-signal-save!
+                    (fn [model output cache]
+                      (swap! checked conj (Thread/holdsLock (:lock rt)))
+                      (original model output cache)
+                      (when (deliver measured true) (deref release 10000 nil)))]
+        (let [receipt (recorder/store! rt bundle)]
+          (show/tick! rt 0.0)
+          (is (true? (deref measured 10000 false)))
+          (is (not (realized? receipt)))
+          (let [edit (show/submit! rt :settings {:scope ::live-edit :values {:notes (.repeat "é" (* 768 1024))}})]
+            (show/tick! rt 25.0)
+            (is (= :accepted (:status (deref edit 10000 nil)))))
+          (deliver release true)
+          (let [ack (deref receipt 10000 nil)]
+            (is (= :rejected (:status ack)))
+            (is (re-find #"16 MiB UTF-8" (:message ack ""))))
+          (is (= [false false] @checked) "Both save attempts leave the lighting owner lock free")
+          (is (nil? (recorder/bundle rt "concurrent-edit")))
+          (is (< (backup-bytes (show/export-show-source rt)) (* 16 mib)))))
+      (finally (deliver release true) (show/stop! rt)))))
+
+(deftest deferred-signal-writes-keep-put-and-remove-order
+  (let [rt (harness)
+        bundle (example-bundle "ordered" "audio/rms" 1)]
+    (try
+      (let [put (recorder/store! rt bundle)
+            remove (recorder/remove! rt "ordered")]
+        (show/tick! rt 25.0)
+        (is (= [:accepted :accepted] (mapv #(:status (deref % 10000 nil)) [put remove])))
+        (is (nil? (recorder/bundle rt "ordered"))))
+      (finally (show/stop! rt)))))
 
 (deftest pending-preparation-checks-the-live-store-budget-on-commit
   (let [first-bundle (example-bundle "first" "audio/rms" 128)
