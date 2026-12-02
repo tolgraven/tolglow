@@ -182,8 +182,7 @@
     nil))
 
 (defn accelerate-offered?
-  "Whether the form offers Accelerate: only for a continuous destination, by
-  the same test the payload refuses it with."
+  "Whether Accelerate applies to the destination and current Steps choice."
   [schema form]
   (not (stepped-form? schema (form-quantize schema form))))
 
@@ -198,16 +197,20 @@
 
 (defn link-payload
   "Build a :knob/link link from the add form, or {:error message}. The form's
-  endpoints are read for the destination's type."
+  endpoints are read for the destination's type. A stepped link ignores the
+  draft acceleration, which remains available if Steps returns to Continuous."
   [{:keys [choice form variable link-id]}]
   (let [schema (when (map? choice) (:schema choice))
+        quantize (form-quantize schema form)
+        stepped? (stepped-form? schema quantize)
         from (endpoint schema (:from form)) to (endpoint schema (:to form))
         low (parse-number (:input-low form "0")) high (parse-number (:input-high form "1"))
         stage (fn [k] (let [text (str/trim (str (get form k)))]
                         (cond (empty? text) nil
                               (let [n (parse-number text)] (and (number? n) (<= 0 n 64))) (parse-number text)
                               :else ::invalid)))
-        attack (stage :attack) release (stage :release) accelerate (stage :accelerate)
+        attack (stage :attack) release (stage :release)
+        accelerate (when-not stepped? (stage :accelerate))
         envelope (cond-> {}
                    (and (number? attack) (pos? attack)) (assoc :attack {:beats attack})
                    (and (number? release) (pos? release)) (assoc :release {:beats release})
@@ -215,8 +218,7 @@
                    (and (number? accelerate) (pos? accelerate)) (assoc :accelerate {:beats accelerate}))
         destination (if (= "variable" choice)
                       {:kind :variable :variable (keyword (str/trim (str variable)))}
-                      (:destination choice))
-        quantize (form-quantize schema form)]
+                      (:destination choice))]
     (cond
       (and (= "variable" choice) (str/blank? (str variable))) {:error "Name the show variable."}
       (nil? destination) {:error "Choose a destination."}
@@ -225,8 +227,6 @@
       {:error "The knob window needs Start below End, both between 0 and 1."}
       (some #{::invalid} [attack release accelerate])
       {:error "Attack, release and acceleration are beats from 0 to 64, such as 1 or 1/2, or blank for none."}
-      (and (contains? envelope :accelerate) (stepped-form? schema quantize))
-      {:error "Acceleration smooths a continuous destination; leave it blank for a stepped one."}
       (and (contains? envelope :accelerate) (not (or (contains? envelope :attack) (contains? envelope :release))))
       {:error "Acceleration needs an attack or release: it is the time the level takes to reach their speed."}
       :else
@@ -236,7 +236,7 @@
                quantize (assoc :quantize quantize)
                ;; Send an envelope only when the operator set one. Blank fields on a stepped
                ;; destination mean no smoothing ({}), not the show's stepped default.
-               (or (seq envelope) (stepped-form? schema quantize)) (assoc :envelope envelope))})))
+               (or (seq envelope) stepped?) (assoc :envelope envelope))})))
 
 (defn edited-link
   "A projected link with one field changed, ready to send back as :knob/link."

@@ -87,13 +87,13 @@
     (testing "a continuous link may follow with bounded acceleration (#914); a stepped one may not"
       (is (= {:attack {:beats 1} :release {:beats 1} :accelerate {:beats 0.5}}
              (get-in (payload "tint · saturation" :attack "1" :release "1" :accelerate "1/2") [:link :envelope])))
-      (is (= {:error "Acceleration smooths a continuous destination; leave it blank for a stepped one."}
-             (payload "tint · shape" :accelerate "1/2")))
+      (is (= {:attack {:beats 1} :release {:beats 1}}
+             (get-in (payload "tint · shape" :accelerate "1/2") [:link :envelope])))
       (is (= {:error "Attack, release and acceleration are beats from 0 to 64, such as 1 or 1/2, or blank for none."}
              (payload "tint · saturation" :accelerate "soon")))
       (is (= {:error "Acceleration needs an attack or release: it is the time the level takes to reach their speed."}
              (payload "tint · saturation" :accelerate "1/2")))
-      (testing "the field is offered by the test the payload refuses it with"
+      (testing "the field is offered only for continuous links"
         (let [centre (choice "tint · centre")]
           (is (knobs/accelerate-offered? (:schema centre) (assoc (knobs/default-form centre) :quantize "")))
           (is (not (knobs/accelerate-offered? (:schema centre) (knobs/default-form centre))) "a grid vector steps")
@@ -107,6 +107,28 @@
 (defn- transition [db event]
   (reset! rf-db/app-db db)
   (:effects (interceptor/execute event (remove #(= :do-fx (:id %)) (registrar/get-handler :event (first event))))))
+
+(deftest changing-steps-keeps-acceleration-available-for-continuous-links
+  (let [choice (some #(when (= "tint · saturation" (:label %)) %) (knobs/destination-choices show))
+        target (knobs/knob-link-target (get-in show [:knobs :knobs 0]))
+        form-path [:forms (:form-key target) :form]
+        form (assoc (knobs/default-form choice) :attack "1" :release "2" :accelerate "1/2")
+        db {:show show :session "s" :connection {:connected? true}
+            :ui {:knobs {:forms {(:form-key target) {:choice-key (:key choice) :form form}}}}}
+        edit (fn [db field value]
+               (:db (transition db [::knobs/edit (conj form-path field) value])))
+        submitted (fn [db] (transition db [::knobs/add-link target]))
+        link (fn [effects] (get-in effects [:fx 0 1 :fields :link]))
+        stepped (edit db :quantize "integer")]
+    (testing "stepped links send attack and release even with hidden acceleration in the draft"
+      (doseq [draft [stepped (-> db (edit :accelerate "soon") (edit :quantize "integer"))]]
+        (let [effects (submitted draft)]
+          (is (nil? (get-in effects [:db :ui :knobs :error])))
+          (is (= {:quantize :integer :envelope {:attack {:beats 1} :release {:beats 2}}}
+                 (select-keys (link effects) [:quantize :envelope]))))))
+    (testing "returning to Continuous uses the previously entered acceleration"
+      (is (= {:envelope {:attack {:beats 1} :release {:beats 2} :accelerate {:beats 0.5}}}
+             (select-keys (link (submitted (edit stepped :quantize ""))) [:quantize :envelope]))))))
 
 (deftest turning-the-knob-sends-the-shared-command
   (let [effects (transition {:show show :session "s" :connection {:connected? true}}
