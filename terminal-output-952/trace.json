@@ -1,0 +1,20 @@
+{
+  "method": "Controlled replay over real Jetty/Transit sockets",
+  "revisions": {
+    "tolglow": "039737a0276dfbcd13e8c32c342a1b79bb96dd4d",
+    "afterglow": "b80b3452fd36fa34712bffc4abcf3521f6c6c5ee"
+  },
+  "java": 21,
+  "injected_sample_delay_ms": {"cursor_0": 120, "cursor_1": 35},
+  "sample_wait_ms": 50,
+  "silence_probe_ms": 90,
+  "events": [
+    {"action": "Clients connect", "observed": "Both receive empty bootstrap full snapshots"},
+    {"action": "Owner subscribes", "frame": "full", "sample": "late", "output": "unavailable", "watchers": 1},
+    {"action": "Spectator requests other repository", "frame": "full", "output": "unavailable", "watchers": 1},
+    {"action": "Fixture publishes output", "observed": "Cursor 0 sample completes"},
+    {"action": "Owner receives output frame", "frame": "patch", "sample": "late", "output": "cached empty"},
+    {"action": "Cursor 1 sample completes", "observed": "Spectator remains silent during the 90 ms probe"},
+    {"action": "Owner unsubscribes", "frame": "patch", "observed": "Already-queued output patch is next", "output": "owner-only chunk", "watchers": 1, "patch_base_valid": true}
+  ]
+}
