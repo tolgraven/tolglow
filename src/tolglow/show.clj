@@ -3426,7 +3426,7 @@
                    (lighting/finish-frame before (:model result) patch meter-plan budget (:output resolved)
                      (lighting/contributions standby (:contributions result) extra-blocks) time-ms
                      calibrating? hard-off?
-                     (get limit :effective-master frame-master)))
+                     (get limit :effective-master frame-master) (:blackout-ids render-options)))
         delivered (or (:frame finished) (:output resolved))
         frame (cond-> delivered
                 setpoint (assoc :fog-control (:status setpoint) :fog-demands (:leases setpoint))

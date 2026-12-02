@@ -328,6 +328,34 @@
           (accept! rt 50 :command {:op :instance/end :instance-id id :source operator})
           (is (= (subvec lit 0 6) (subvec (universe rt) 0 6)) "Release restores both"))))))
 
+(deftest a-held-blackout-cuts-through-output-response-on-the-first-frame
+  (doseq [batch? [true false]
+          [adapter release] [[:repl {:ms 2500}] [:web {:ms 2500 :mode :linear}]]]
+    (with-runtime (assoc-in (blackout-model) [:settings :output-response]
+                            {:enabled? true :global {:release release}})
+      batch?
+      (fn [rt]
+        (launch rt 0 :under)
+        (launch rt 0 :white-par)
+        (launch rt 0 :white-lamp)
+        (let [lit (universe rt)
+              source {:adapter adapter :session-id "blackout-output-response"}
+              hold (accept! rt 25 :command {:op :cue/launch :cue-id :left-out
+                                            :launch {:mode :held} :source source})]
+          (is (= [153 115 77] (subvec lit 0 3)))
+          (is (= 204 (nth lit 16)))
+          (is (= 153 (nth lit 69)))
+          (doseq [time-ms [25 50]]
+            (when (> time-ms 25) (show/tick! rt time-ms))
+            (let [held (universe rt)]
+              (is (= [0 0 0 0 0 0] (subvec held 0 6)))
+              (is (= [0 0 0 0 0] (subvec held 12 17)))
+              (is (zero? (nth held 69)))
+              (is (= (nth lit 17) (nth held 17)))
+              (is (= (subvec lit 6 12) (subvec held 6 12)))))
+          (accept! rt 75 :command {:op :instance/end :instance-id (:instance-id hold) :source source})
+          (is (= lit (universe rt))))))))
+
 (deftest releasing-a-held-blackout-on-a-stopped-transport-restores-the-group
   (with-runtime (blackout-model) true
     (fn [rt]

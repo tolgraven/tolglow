@@ -166,13 +166,13 @@ A blackout needs an explicit selection. `blackout-cue` refuses a missing
 selector, and an instance with no selection masks nothing: pass `:all` to
 black out the whole rig. Shutter, strobe and other discrete channels keep the
 values the cues beneath set. The blackout keeps no state and never pauses or
-advances the cues beneath. They run on their own clocks, so release shows each
-one where it would have been anyway. With the transport stopped they hold, and
-a release on the stopped transport restores the group at once. The global
+advances the cues beneath. They run on their own clocks and hold when the
+transport stops. The mask cuts through output response on the first frame and
+keeps the selected heads at zero while held. Releasing the mask reveals the
+current look beneath. Configured output response attack and the flash guard
+(#897) still control how quickly those heads return from zero. The global
 blackout and the mask are independent, and ending either leaves the other in
-force. If the flash guard (#897) is limiting the released heads' rise, release
-restores them only as fast as the guard allows: "exactly as before" holds
-while the guard is not limiting them.
+force.
 
 ### Who may act on it
 
