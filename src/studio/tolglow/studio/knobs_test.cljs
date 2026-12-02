@@ -3,7 +3,9 @@
             [re-frame.db :as rf-db]
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
-            [tolglow.studio.knobs :as knobs]))
+            [tolglow.studio.knobs :as knobs]
+            [tolglow.studio.projection :as projection]
+            [tolglow.transit :as transit]))
 
 (def show
   {:runtime-id "r" :show-id :show :epoch 3 :revision 9
@@ -52,7 +54,7 @@
       (is (= {:id "rate" :destination {:kind :lfo :cue-id :pulse :param :level :field :period}
               :range [2 0.5] :direction :down :curve :linear :input [0 1] :quantize {:ratios :preferred}
               :envelope {}}
-             (knobs/edited-link (get-in show [:knobs :knobs 0 :links 0]) :direction :down))
+             (knobs/edited-link (get-in show [:knobs :knobs 0 :links 0]) [:direction] :down))
           "a link without an envelope keeps none when it is edited"))))
 
 (deftest typed-destinations-build-their-own-endpoints
@@ -107,6 +109,28 @@
 (defn- transition [db event]
   (reset! rf-db/app-db db)
   (:effects (interceptor/execute event (remove #(= :do-fx (:id %)) (registrar/get-handler :event (first event))))))
+
+(deftest editing-a-saved-row-sends-the-typed-link-with-one-field-changed
+  (let [fraction (transit/->BeatFraction "1" "3")
+        envelope {:attack {:beats 1} :release {:beats 2} :accelerate {:beats fraction}}
+        link {:id "saturation" :destination {:kind :param :cue-id :tint :param :saturation}
+              :range [0 fraction] :input [0 1] :direction :up :curve :linear :envelope envelope}
+        typed (update-in show [:knobs :knobs 0 :links] conj (assoc link :status :ok :label "tint · saturation"))
+        db {:show (projection/presentation typed) :server-projection {:view typed} :session "s"}
+        edit (fn [id path value] (transition db [::knobs/edit-link :look id path value]))
+        sent (fn [effects] (select-keys (get-in effects [:fx 0 1]) [:op :fields]))]
+    (doseq [[path value] [[[:range 0] 0.25] [[:direction] :down] [[:curve] :ease-in]]]
+      (is (= {:op :knob/link :fields {:knob-id :look :link (assoc-in link path value)}}
+             (sent (edit "saturation" path value)))))
+    (testing "an LFO edit keeps its typed destination and quantization"
+      (let [stepped (get-in (sent (edit "rate" [:direction] :down)) [:fields :link])]
+        (is (= {:kind :lfo :cue-id :pulse :param :level :field :period} (:destination stepped)))
+        (is (= {:ratios :preferred} (:quantize stepped)))
+        (is (= {} (:envelope stepped)))))
+    (testing "a removed link cannot be recreated from a stale row"
+      (let [effects (edit "removed" [:direction] :down)]
+        (is (nil? (:fx effects)))
+        (is (= "The knob link is no longer available." (get-in effects [:db :ui :knobs :error])))))))
 
 (deftest changing-steps-keeps-acceleration-available-for-continuous-links
   (let [choice (some #(when (= "tint · saturation" (:label %)) %) (knobs/destination-choices show))

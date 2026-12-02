@@ -4,7 +4,8 @@
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.db-slice :as db-slice]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.projection :as projection]))
 
 (def ^:private ui-path [:ui :knobs])
 
@@ -239,12 +240,12 @@
                (or (seq envelope) stepped?) (assoc :envelope envelope))})))
 
 (defn edited-link
-  "A projected link with one field changed, ready to send back as :knob/link."
-  [link field value]
+  "A typed projected link with one field changed, ready to send as :knob/link."
+  [link path value]
   ;; A link without an envelope keeps none: an edit sends {} so the show does not
   ;; add the stepped default to a link restored from an older backup.
   (-> (select-keys link [:id :destination :range :direction :curve :input :quantize :envelope])
-      (assoc field value)
+      (assoc-in path value)
       (update :envelope #(or % {}))
       (cond-> (nil? (:quantize link)) (dissoc :quantize))))
 
@@ -367,8 +368,12 @@
      :error-path (conj ui-path :error) :on-failure [::failed key]}))
 
 (rf/reg-event-fx ::edit-link
-  (fn [{:keys [db]} [_ knob-id link field value]]
-    (send db :knob/link {:knob-id knob-id :link (edited-link link field value)})))
+  (fn [{:keys [db]} [_ knob-id link-id path value]]
+    (let [knob (some #(when (= knob-id (:id %)) %) (get-in db [:server-projection :view :knobs :knobs]))
+          link (some #(when (= link-id (:id %)) %) (:links knob))]
+      (if link
+        (send db :knob/link {:knob-id knob-id :link (edited-link link path value)})
+        {:db (assoc-in db (conj ui-path :error) "The knob link is no longer available.")}))))
 
 (rf/reg-event-fx ::unlink
   (fn [{:keys [db]} [_ knob-id link-id]] (send db :knob/unlink {:knob-id knob-id :link-id link-id})))
@@ -387,18 +392,20 @@
                                  (when diverged? "differs from the knob until it moves")
                                  (when (seq shared-with) (str "shared with " (str/join ", " (map events/wire-id shared-with))))])))
 
-(defn- range-input [knob-id link index]
+(defn- range-input [knob-id link-id link index]
   (let [value (get-in link [:range index])]
     [:input.knob-range-input
      {:type "text" :inputMode "decimal" :default-value (str value) :key (str value)
       :aria-label (str (:label link) (if (zero? index) " from" " to"))
       :on-blur #(when-let [n (parse-number (input-value %))]
                   (when (not= n value)
-                    (rf/dispatch [::edit-link knob-id link :range (assoc (vec (:range link)) index n)])))
+                    (rf/dispatch [::edit-link knob-id link-id [:range index] n])))
       :on-key-down #(when (= "Enter" (.-key %)) (.blur (.-target %)))}]))
 
 (defn- link-row [knob link connected?]
-  (let [knob-id (:id knob) id (events/wire-id (:id link))
+  (let [knob-id (:id knob) link-id (:id link)
+        link (projection/presentation link)
+        id (events/wire-id link-id)
         numeric? (every? number? (:range link))]
     [:li.knob-link {:data-link-id id :data-status (events/wire-id (:status link))}
      [:div.knob-link-head
@@ -411,22 +418,22 @@
        (when (seq status) [:p.knob-link-status.small status]))
      [:div.knob-link-controls
       (if numeric?
-        [:<> [range-input knob-id link 0] [:span.small.muted "→"] [range-input knob-id link 1]]
+        [:<> [range-input knob-id link-id link 0] [:span.small.muted "→"] [range-input knob-id link-id link 1]]
         [:span.small.muted (str (value-text (first (:range link))) " → " (value-text (second (:range link))))])
       (when-let [text (envelope-text link)]
         [:span.small.muted {:title "Beats the smoothed knob takes to cross the whole range, rising and falling"} text])
       [:select {:value (events/wire-id (:direction link "up")) :disabled (not connected?)
                 :aria-label (str (:label link) " direction")
-                :on-change #(rf/dispatch [::edit-link knob-id link :direction (keyword (input-value %))])}
+                :on-change #(rf/dispatch [::edit-link knob-id link-id [:direction] (keyword (input-value %))])}
        [:option {:value "up"} "Up"] [:option {:value "down"} "Down"]]
       ;; A choice or switch steps through equal knob zones; a curve would only move the boundaries.
       (when-not (#{:enum :boolean} (type-of (:schema link)))
         [:select {:value (events/wire-id (:curve link :linear)) :disabled (not connected?)
                   :aria-label (str (:label link) " curve")
-                  :on-change #(rf/dispatch [::edit-link knob-id link :curve (keyword (input-value %))])}
+                  :on-change #(rf/dispatch [::edit-link knob-id link-id [:curve] (keyword (input-value %))])}
          (for [[curve title] curves] ^{:key curve} [:option {:value (name curve)} title])])
       [:button.text-button {:type "button" :disabled (not connected?) :aria-label (str "Remove link " (:label link))
-                            :on-click #(rf/dispatch [::unlink knob-id (:id link)])} "Remove"]]]))
+                            :on-click #(rf/dispatch [::unlink knob-id link-id])} "Remove"]]]))
 
 (defn- endpoint-input
   "From or To for the chosen destination's type: a value list for a choice,
@@ -516,20 +523,20 @@
   [[:show] [:ui :knobs :drafts] [:ui :knobs :forms]])
 
 (def ^:private panel-paths
-  [[:show :knobs :knobs] [:connection :connected?] [:ui :knobs :error] [:ui :knobs :new-name]])
+  [[:server-projection :view :knobs :knobs] [:connection :connected?] [:ui :knobs :error] [:ui :knobs :new-name]])
 
 (defn panel
   "Perform panel listing every knob with its resolved destinations. It and
   each knob card subscribe to their own slice of app-db."
   []
   (let [db (db-slice/subscribe panel-paths)
-        knobs (get-in db [:show :knobs :knobs])
+        knobs (get-in db [:server-projection :view :knobs :knobs])
         connected? (get-in db [:connection :connected?])
         error (get-in db (conj ui-path :error))]
     [:section.knobs-panel.panel {:aria-label "Linked knobs"}
      [:div.panel-top [:strong "Knobs"] [:span.small.muted "One knob, several destinations"]]
      [:div.knobs-body
-      (for [knob knobs] ^{:key (events/wire-id (:id knob))} [db-slice/view card-paths knob-card knob connected?])
+      (for [knob knobs] ^{:key (pr-str (:id knob))} [db-slice/view card-paths knob-card knob connected?])
       [:div.knob-create
        [:input {:type "text" :placeholder "New knob name" :aria-label "New knob name"
                 :value (or (get-in db (conj ui-path :new-name)) "")
