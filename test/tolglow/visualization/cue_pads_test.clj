@@ -715,6 +715,32 @@
               red (first (:ember (pads/present! service :grid (at model t) main)))]
           (is (< (abs (- expected red)) 5.0e-8) (str "phase " phase ", time " t)))))))
 
+(deftest pressure-relief-accounts-for-the-predictions-needed-at-wraps
+  (let [service (pads/manager {:samples-per-frame 6})
+        ids (mapv #(keyword (str "saw-" %)) (range 21))
+        cue (get-in (rig) [:registry :cues :ember])
+        model (-> (rig)
+                  (assoc-in [:registry :effects :ember :outputs :dimmer] (fx/saw {:period {:ms 125}}))
+                  (assoc-in [:registry :cues] (into {} (map (fn [id] [id (assoc cue :id id)])) ids))
+                  (assoc-in [:pages :main :cells]
+                            (into {} (map-indexed (fn [i id] [[(mod i 8) (quot i 8)] id])) ids)))
+        query [pads/query-id :main [0 0] 3]
+        rows (mapv (fn [i]
+                     (let [snapshot (at model (* 25 i))
+                           studio (pads/present! service :studio snapshot query)
+                           push (pads/present! service :push snapshot query)
+                           diagnostics (pads/diagnostics service)]
+                       {:level (:level diagnostics) :count (count studio) :shared? (= studio push)
+                        :spent (get-in diagnostics [:frame :spent])
+                        :deferred (get-in diagnostics [:frame :deferred])}))
+                   (range 250))
+        steady (subvec rows 50)]
+    (is (every? :shared? rows))
+    (is (every? #(<= (:spent %) 7) rows) "the final two-prediction refresh may use the existing one-sample overrun")
+    (is (every? #(= (count ids) (:count %)) steady))
+    (is (every? #(= 1 (:level %)) steady) "the faster level would keep postponing wrap refreshes")
+    (is (every? #(zero? (:deferred %)) steady))))
+
 (deftest pad-readers-leave-show-state-and-lighting-output-unchanged
   ;; A guard against readers feeding back into the show, not deadline
   ;; evidence: tick! is synchronous here and govern! never reads the pad level.

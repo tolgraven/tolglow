@@ -122,8 +122,9 @@ from the colour shown, so launching, pausing, releasing or ending a whole page
 at once keeps every pad lit. A held cue is normally
 refreshed on the next frame. If deferrals or drops continue for 16 frames, the
 sampler slows its keyframes one level (doubling the interval). It speeds up
-again after 32 calm frames when the steady demand, one prediction per cue per
-window, fits the budget at the faster level. Two full pages fit up to
+again after 32 calm frames when the estimated demand fits the budget at the
+faster level. The estimate counts one prediction per chained window and
+allows up to two additional predictions per eligible wrap. Two full pages fit up to
 150 BPM (32 predictions per frame) and settle one level down above that;
 opening them can raise the level for about a second.
 

@@ -36,9 +36,11 @@
        (pos-int? rows) (<= rows 8)))
 
 (defn- update-governor! [service]
-  (let [eligible (count (filter :plan (vals @(:cache service))))]
+  (let [plans (keep :plan (vals @(:cache service)))
+        eligible (count plans)
+        wrap-periods (frequencies (mapcat #(map :period-ms (:millisecond-wraps %)) plans))]
     (swap! (:governor service) #(if (zero? eligible) {:level 0 :clients 0}
-                                  (assoc % :clients eligible)))))
+                                  (assoc % :clients eligible :wrap-periods wrap-periods)))))
 
 (defn- update-demand! [service]
   (let [demand (into #{} (mapcat val) @(:leases service))]
@@ -58,7 +60,7 @@
   and the sampler's own pressure level."
   [service]
   (let [{:keys [level pad-level] :as governor} @(:governor service)]
-    (cond-> (dissoc governor :pad-level :pad-hot :pad-cool)
+    (cond-> (dissoc governor :pad-level :pad-hot :pad-cool :wrap-periods)
       (and pad-level (> pad-level level)) (assoc :level pad-level))))
 
 (defn sample-period-ms [service]
@@ -154,9 +156,12 @@
                 match-plan (when (matching/active? definition)
                              (matching/prepare (get-in model [:rig :fixtures]) #{(:id fixture)}))]
             {:rig rig :patch (frame/compile-patch rig)
-             :millisecond-wraps (into [] (comp (filter (comp preview-attrs :attribute))
+             :millisecond-wraps (into [] (comp (filter (fn [{:keys [attribute targets]}]
+                                                        (and (preview-attrs attribute)
+                                                             (or (nil? targets) (some #{(:id fixture)} targets)))))
                                               (mapcat #(tree-seq (comp seq :args) :args (:value %)))
-                                              (keep millisecond-wrap)) outputs)
+                                              (keep millisecond-wrap)
+                                              (distinct)) outputs)
              :dimmer-tint (when (and (every? (:channels fixture) [:red :green :blue])
                                      (some #{:dimmer} attrs)
                                      (not-any? (conj registry/emitter-attributes :color) attrs))
@@ -417,25 +422,31 @@
 
 (def ^:private relief-frames 32)
 
+(defn- steady-demand [{:keys [clients wrap-periods] :or {wrap-periods {}}} dt interval]
+  ;; A wrap can add a shortened window and require a fresh start prediction.
+  ;; Count both when deciding whether a faster cadence can stay within budget.
+  (let [wraps (reduce-kv (fn [rate period occurrences]
+                           (if (< period interval) rate (+ rate (/ (* 2.0 occurrences) period))))
+                         0.0 wrap-periods)]
+    (+ (* clients (/ dt interval)) (* dt wraps))))
+
 (defn- pressure-policy
   "Slow keyframes one level after sustained deferrals or drops; speed up
   again after a calm spell when the steady demand fits the budget at the
   faster level.
 
-  The steady demand is one prediction per cue per window. Relief compares it
-  with the whole budget: if it fits, the faster level keeps up, so the level
-  never stays raised for a load that fits. The 16 pressed and 32 calm frames
-  in a row are the hysteresis, so a page opening (whose burst of fresh cues
-  can raise the level) relaxes within about a second."
-  [{:keys [pad-level pad-hot pad-cool clients] :or {pad-level 0 pad-hot 0 pad-cool 0 clients 0} :as governor}
-   pressed? demand-per-ms budget]
+  The estimate counts one prediction per chained window and extra predictions
+  for eligible saw wraps. The 16 pressed and 32 calm frames in a row are the
+  hysteresis, so a page opening can relax as soon as its steady demand fits."
+  [{:keys [pad-level pad-hot pad-cool] :or {pad-level 0 pad-hot 0 pad-cool 0} :as governor}
+   pressed? bpm dt budget]
   (let [hot (if pressed? (inc pad-hot) 0)
         cool (if pressed? 0 (inc pad-cool))]
     (cond
       (and (>= hot pressure-frames) (< pad-level 4))
       (assoc governor :pad-level (inc pad-level) :pad-hot 0 :pad-cool 0)
-      (and (>= cool relief-frames) (pos? pad-level) demand-per-ms
-           (<= (* clients (demand-per-ms (dec pad-level))) budget))
+      (and (>= cool relief-frames) (pos? pad-level) (pos? dt)
+           (<= (steady-demand governor dt (keyframe-interval bpm (dec pad-level))) budget))
       (assoc governor :pad-level (dec pad-level) :pad-hot 0 :pad-cool 0)
       :else (assoc governor :pad-hot hot :pad-cool cool))))
 
@@ -444,11 +455,9 @@
   [service frame snapshot]
   (when (:key frame)
     (let [dt (- (frame-time snapshot) (:t frame))
-          bpm (get-in snapshot [:model :transport :bpm] 120.0)
-          ;; Predictions a cue needs per frame at a level: one per window.
-          per-frame (when (pos? dt) #(/ dt (keyframe-interval bpm %)))]
+          bpm (get-in snapshot [:model :transport :bpm] 120.0)]
       (swap! (:governor service) pressure-policy (pos? (+ (:deferred frame) (:dropped frame)))
-             per-frame (:samples-per-frame service)))))
+             bpm dt (:samples-per-frame service)))))
 
 (defn- older-frame?
   "Whether this snapshot is an earlier frame of the show the budget is open
@@ -537,7 +546,11 @@
             changed (spend-budget service snapshot old demands)
             entries (if (seq changed) (into old changed) old)]
         (vreset! (:cache service) entries)
-        (when (some #(not= (boolean (:plan (get old %))) (boolean (:plan (get entries %)))) todo)
+        (when (some (fn [[id {:keys [plan]}]]
+                      (let [prior (:plan (get old id))]
+                        (or (not= (boolean prior) (boolean plan))
+                            (not= (:millisecond-wraps prior) (:millisecond-wraps plan)))))
+                    changed)
           (update-governor! service))
         (vswap! (:frame service)
                 (fn [frame]
