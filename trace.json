@@ -1,0 +1,35 @@
+{
+  "method": "Controlled replay over a real local Jetty/Transit socket",
+  "revisions": {
+    "tolglow": "b379a156fa2f623ccf6699653415359180f04725",
+    "afterglow": "b80b3452fd36fa34712bffc4abcf3521f6c6c5ee"
+  },
+  "initial_frame": {
+    "kind": "full",
+    "query": "unsubscribed",
+    "acknowledged": true
+  },
+  "transitions": [
+    {
+      "operation": "Subscribe",
+      "frames": [
+        {"kind": "full", "freshness": "late", "grant_state": "unavailable", "acknowledged": true},
+        {"kind": "patch", "freshness": "fresh", "grant_state": "empty", "acknowledged": true}
+      ]
+    },
+    {
+      "operation": "Acquire",
+      "frames": [
+        {"kind": "patch", "freshness": "late", "grant_state": "empty", "acknowledged": true},
+        {"kind": "patch", "freshness": "fresh", "grant_state": "owner", "acknowledged": true}
+      ]
+    },
+    {
+      "operation": "Release",
+      "frames": [
+        {"kind": "patch", "freshness": "late", "grant_state": "owner", "acknowledged": true},
+        {"kind": "patch", "freshness": "fresh", "grant_state": "empty", "acknowledged": true}
+      ]
+    }
+  ]
+}
