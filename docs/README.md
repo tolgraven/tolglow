@@ -64,11 +64,13 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Functional runtime](architecture/functional-runtime.md) | State, concurrency, lifecycle, reload and migration |
 | [Effect error recovery](effect-fault-isolation.md) | Per-effect isolation, last-good reloads, Retry, reactive events and asynchronous logs |
 | [Musical effect keyframes](effect-keyframes.md) | Project effect output, shape transitions and inspect a head while a cue runs |
+| [Colour modifiers on 2,048 pixels](performance/pixel-modifiers.md) | What a keyhole, guard, shading or sparkle modifier adds to a show tick, typed against general native layers |
 | [Distributed rendering](performance/distributed-compute.md) | Enable browser GPU workers and reproduce the two-universe output measurements |
 | [Rendering implementation](rendering-progress.md) | Working typed/batch pipeline, projection and measured limits |
 | [Rendering](architecture/rendering.md) | CPU rendering, Afterglow GPU ownership and remaining acceleration work |
 | [Benchmark evidence](benchmarks/README.md) | Retained CPU and software WebGL reports with provenance |
 | [Spatial level of detail for LED rigs](research/led-spatial-lod.md) | Research: where a mixed-rig frame goes at 1,000 to 40,000 pixels, chunk-head prototypes with error and shimmer, and the recommendation |
+| [WebGL preview versus Unity or Unreal WASM](research/webgl-vs-unity-wasm.md) | Room render costs, versioned Unity and Unreal browser support, M4 measurements and criteria for an engine comparison |
 | [Original stage baseline](benchmark-baseline.md) | Legacy assignment/packing measurement and exclusions |
 | [GPU experiment](gpu-experiment.md) | Executed WebGL2 shaders/readback, tolerances and limits |
 | [Controls and web](architecture/control-and-web.md) | Shared semantics, devices, touch UI and editors |
@@ -86,6 +88,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Auto show](auto-show.md) | Seeded cue selection on the beat: typed parameter domains and palettes, musical section plans, quiet and strobe contrast, and handing looks to a performer |
 | [Rehearsal with the agent](rehearsal.md) | Recorded club and Push-led concert passages played by one agent through the real show, reviewed for phrasing, repetition, contrast, stops, anchors kept and what varied between takes; a Room-only real-time path |
 | [Signal tracks](signal-tracks.md) | Stem, audio feature, sensor and controller values recorded beside a performance as bounded, content-hashed, beat-addressed tracks with tempo segments; a rehearsal take replays from them alone; kept in full backups, shared only when selected |
+| [Agent wire form](agent-wire.md) | Normative schemas a model emits, the static structured-output limit count, and the path from a recorded reply through validation and lowering to the show owner |
 | [Energy autopilot](energy-autopilot.md) | Steer brightness and visual activity over musical time, admit and retire cues, and overdrive or whiten nearby fixtures |
 | [Group lighting scenes](group-lighting-scenes.md) | Match unequal fixtures to a common brightness and cap the number and wattage of active sources |
 | [Output response](output-response.md) | Set attack and release for fixture light and for the conductor’s changing targets |

@@ -38,8 +38,12 @@
   signals or membership separately through the state stream's query controls."
   [runtime state]
   (let [view (dissoc (show/project-snapshot runtime state) :spatial)
-        results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:checkpoint-results state))]
-    (cond-> view (seq results) (assoc :checkpoint-results results))))
+        results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:checkpoint-results state))
+        rig-results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:rig-edit-results state))]
+    (cond-> view
+      (seq results) (assoc :checkpoint-results results)
+      ;; Receipts of rig saves Studio was told are pending (#811).
+      (seq rig-results) (assoc :rig-edit-results rig-results))))
 
 (defn- bind! [runtime id]
   (show/attach-observer! runtime id
@@ -114,6 +118,16 @@
   (->> (vals @(:observers runtime))
        (keep #(get-in % [:state-stream :client-faults])) (mapcat deref)
        (sort-by :at) (take-last 64) vec))
+
+(defn query-sampling
+  "How each attached Studio server samples its query surfaces (timeline, pad
+  previews, development sources), one map per server: totals of completed, failed,
+  late, skipped and :busy samples, the sampler threads in use, and for each
+  leased surface its counts, whether a sample is in flight and the :stale
+  marker Studio shows while that query's sampling is behind.
+  (tolglow.studio/query-sampling runtime)"
+  [runtime]
+  (into [] (keep #(some-> (:state-stream %) state-stream/sampling-status)) (vals @(:observers runtime))))
 
 (def ^:private checkpoint-wait-ms 5000)
 
