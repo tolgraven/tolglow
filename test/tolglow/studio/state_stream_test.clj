@@ -1568,14 +1568,14 @@
     (is (= 1 @detaches @closes))))
 
 (defn- refusing-store
-  "A store whose sampler, once asked for during a sample start, lets another
-  thread retire [::s] (as a socket that drops it would) and then hands back
-  pool. The retirement may wait for the start, but at most 200 ms."
-  [store pool]
+  "Return the refusing pool after another thread has claimed the retirement
+  while the sample start still holds the lease lock."
+  [store pool start-retirement]
   (assoc store :sampler (reify clojure.lang.IDeref
                           (deref [_]
-                            (deref (future (query-stream/release-unused-leases! store (constantly #{}) [[::s]]))
-                                   200 nil)
+                            (deliver start-retirement true)
+                            (eventually "retirement to claim the query during sample start"
+                                        #(contains? (query-stream/retiring-queries store) [::s]))
                             pool))))
 
 (deftest a-refused-sample-start-never-loses-a-retirement
@@ -1596,15 +1596,21 @@
             source {:model {:frame-number 0} :n 0}
             lease (get (query-stream/reconcile! base source #{[::s]}) [::s])
             made (pool!)
-            pool (if (vector? made) (first made) made)]
+            pool (if (vector? made) (first made) made)
+            start-retirement (promise)
+            retirement (future (when (deref start-retirement bound-ms false)
+                                 (query-stream/release-unused-leases! base (constantly #{}) [[::s]])
+                                 true))]
         (try
-          (let [entries (query-stream/sample! (refusing-store base pool) {[::s] lease} {:model {:frame-number 1} :n 1})]
+          (let [entries (query-stream/sample! (refusing-store base pool start-retirement) {[::s] lease}
+                                              {:model {:frame-number 1} :n 1})]
             (is (nil? (:flight (get entries [::s]))) "The start was refused")
-            (eventually "the retirement to finish" #(= 1 @closes))
-            (is (= 1 @detaches))
+            (is (true? (deref retirement bound-ms false)) "The retirement task returned after clearing its entry")
+            (is (= 1 @closes @detaches))
             (is (empty? (query-stream/retiring-queries base)))
             (is (empty? (:closing (query-stream/sampling-status base)))))
-          (finally (release! made) (.shutdown ^java.util.concurrent.ExecutorService pool)
+          (finally (deliver start-retirement false)
+                   (release! made) (.shutdown ^java.util.concurrent.ExecutorService pool)
                    (query-stream/close! base false)))))))
 
 (deftest grouped-and-capped-surfaces-leave-the-pool-to-the-others
