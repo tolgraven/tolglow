@@ -153,7 +153,7 @@
         (is (str/includes? (tag "class=\"timeline-ramp-fill\"") (str "left:" left "px;top:0.00px;width:" width "px")))
         (is (= 2 (count (re-seq #"viewBox=\"0 -0.15 0.125 1.3\"" markup))))
         (is (str/includes? markup "points=\"0,1.0000 0.125,0.9900\""))
-        (is (str/includes? markup "points=\"0,1.15 0,1.0000 0.125,0.9900 0.125,1.15\"")))))
+        (is (str/includes? markup "points=\"0,1.15 0,1.0000 0.125,0.9900 0.125,1.15\""))))))
 
 (deftest overview-overflow-replaces-overprint-and-can-select-and-cancel-an-event
   (let [pending (second (:events view))
