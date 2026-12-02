@@ -38,9 +38,9 @@
 (defn- update-governor! [service]
   (let [plans (keep :plan (vals @(:cache service)))
         eligible (count plans)
-        wrap-periods (frequencies (mapcat #(map :period-ms (:millisecond-wraps %)) plans))]
+        wrap-groups (frequencies (keep #(not-empty (mapv :period-ms (:millisecond-wraps %))) plans))]
     (swap! (:governor service) #(if (zero? eligible) {:level 0 :clients 0}
-                                  (assoc % :clients eligible :wrap-periods wrap-periods)))))
+                                  (assoc % :clients eligible :wrap-groups wrap-groups)))))
 
 (defn- update-demand! [service]
   (let [demand (into #{} (mapcat val) @(:leases service))]
@@ -60,7 +60,7 @@
   and the sampler's own pressure level."
   [service]
   (let [{:keys [level pad-level] :as governor} @(:governor service)]
-    (cond-> (dissoc governor :pad-level :pad-hot :pad-cool :wrap-periods)
+    (cond-> (dissoc governor :pad-level :pad-hot :pad-cool :wrap-groups)
       (and pad-level (> pad-level level)) (assoc :level pad-level))))
 
 (defn sample-period-ms [service]
@@ -422,12 +422,21 @@
 
 (def ^:private relief-frames 32)
 
-(defn- steady-demand [{:keys [clients wrap-periods] :or {wrap-periods {}}} dt interval]
-  ;; A wrap can add a shortened window and require a fresh start prediction.
-  ;; Count both when deciding whether a faster cadence can stay within budget.
-  (let [wraps (reduce-kv (fn [rate period occurrences]
-                           (if (< period interval) rate (+ rate (/ (* 2.0 occurrences) period))))
-                         0.0 wrap-periods)]
+(defn- steady-demand [{:keys [clients wrap-groups] :or {wrap-groups {}}} dt interval]
+  (let [wraps (reduce-kv
+               (fn [rate periods occurrences]
+                 (let [eligible (filterv #(>= % interval) periods)
+                       extra (case (count eligible)
+                               0 0.0
+                               ;; Every period starts with two predictions,
+                               ;; then uses one per remaining chained window.
+                               1 (let [period (first eligible)]
+                                   (max 0.0 (- (/ (+ 1.0 (Math/ceil (/ period interval))) period) (/ 1.0 interval))))
+                               ;; With several edges, each can add one window
+                               ;; and its fresh start prediction.
+                               (reduce #(+ %1 (/ 2.0 %2)) 0.0 eligible))]
+                   (+ rate (* occurrences extra))))
+               0.0 wrap-groups)]
     (+ (* clients (/ dt interval)) (* dt wraps))))
 
 (defn- pressure-policy

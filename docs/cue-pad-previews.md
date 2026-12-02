@@ -93,7 +93,9 @@ governed keyframe interval, the worker ends an interval that crosses a saw
 wrap at the edge. It predicts the last color just before the wrap and
 refreshes with two predictions on the next visible frame. This preserves the
 ramp and the reset when the keyframe interval matches the saw period. A
-faster saw keeps the governed cadence.
+faster saw can still look flat when several cycles fit exactly in a keyframe
+interval. If a stop lands on a wrap, the zero-prediction hold uses the
+pre-wrap preview color. Play picks up from the held clock position.
 
 All readers of one committed frame (the Studio grids and the Push) share a
 budget of 32 predictions (`(cue-pads/manager {:samples-per-frame n})`). The
