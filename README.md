@@ -95,3 +95,33 @@ interface and driver. Measuring absolute timestamp error and true hardware
 ppm also needs a separate clock reference. A position reported by JavaSound
 may count software reads instead of device conversion, and cannot establish
 that reference by itself.
+
+## 16,384-frame candidate
+
+The separate candidate `3e5e9ebf672797683c4149c441b51694e725200e` is based on
+the guard head `f5ca78a2c6180f47552ac0564874a3a09f3604e7`. It preserves the
+requested capture setting and the size passed to the source opener. Device
+capture uses internal blocks of at most 1,024 frames and 50 ms. Host and file
+capture preserve their existing processing block size. Status exposes the
+actual device observation size at `[:metrics :clock-drift :block-frames]`.
+
+Master accepted 1, 480, 1,024 and 16,384 frames in the capture worker at 8 and
+48 kHz in both injected source modes. The corrected candidate passes these
+same settings and exact frame totals, including the short final block. With
+16,384 frames requested, the candidate used 400-frame observations at 8 kHz
+and held the two ten-minute ramps within 0.272 and 0.284 ms. All 300/299 cycle
+windows were `:ok`. Final drift estimates were −96.93 and +103.94 ppm and the
+residual timestamp slopes were −0.189 and −0.253 ppm.
+
+The candidate passed 66 focused tests and 705 assertions. These include the
+capture worker, device range, clamp recovery, drift tracker, shape and waveform
+tests. Use paired Afterglow `b80b3452fd36fa34712bffc4abcf3521f6c6c5ee` for the
+candidate and master commands. The physical device cadence and processing cost
+of the smaller observations remain open.
+
+```sh
+java -cp "$(lein classpath)" clojure.main "$evidence/max-block-check.clj" master "$evidence/master-block-contract.edn"
+java -cp "$(lein classpath)" clojure.main "$evidence/max-block-check.clj" integration "$evidence/integration-block-contract.edn"
+java -cp "$(lein classpath)" clojure.main "$evidence/capacity-ramp.clj" integration "$evidence/final-16384-ramp.edn" 16384
+lein test tolglow.audio.capture-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.waveforms-test
+```

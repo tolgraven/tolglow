@@ -1,0 +1,686 @@
+--- a/dev/tolglow/test_runner.clj
++++ b/dev/tolglow/test_runner.clj
+@@ -40,7 +40,7 @@
+     tolglow.integrations.gdtf-test
+     tolglow.venue-fog-test tolglow.fog-optics-test tolglow.fog-calibration-test tolglow.venue-performance-test tolglow.perf.beam-admission-test tolglow.perf.independent-effects-test tolglow.perf.weighted-live-test tolglow.perf.mixed-rig-test tolglow.stride-break-even-test
+     tolglow.calibration-test tolglow.studio-test tolglow.effects.faults-test tolglow.effects.state-migration-test tolglow.effects.modulation-reload-test tolglow.effects.reload-compile-test tolglow.show.publication-test tolglow.show.rig-edit-test tolglow.launch-burst-test tolglow.launch-admission-test tolglow.studio.web-test tolglow.studio.pretty-test tolglow.guest-admission-test tolglow.composition-test tolglow.agents-test tolglow.agents.forms-test
+-    tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
++    tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
+     tolglow.fixtures.definitions-test tolglow.fixtures.library-test
+     tolglow.connections-test tolglow.studio.connections-host-test
+     tolglow.studio.output-options-test
+--- a/docs/audio-shaped-lfo.md
++++ b/docs/audio-shaped-lfo.md
+@@ -192,7 +192,7 @@
+ −30 ms the guard moves the tail onto the delayed synth's 3/8-beat echo attack.
+ The paced capture and shape workers also check +10 ms at 120 BPM and −25 ms
+ at 180 BPM. These tolerances describe the injected passage and fixed offsets.
+-Device-clock drift and hardware qualification remain open on [#912](https://github.com/tolgraven/tolglow/issues/912).
++Hardware qualification remains open on [#912](https://github.com/tolgraven/tolglow/issues/912).
+ 
+ Before the guard, the delayed synth scored 0.91–0.93 when its audio led the
+ transport by 50 samples (roughly 1 ms at 48 kHz), 0.62–0.66 at 100 samples,
+@@ -200,6 +200,32 @@
+ tail. The original paced QA source also failed this way when it started its
+ passage at the beat of its first read. The source now reports its opening
+ time as `:started-at-ms`. [#878](https://github.com/tolgraven/tolglow/issues/878)
++
++## Device sample clocks
++
++JavaSound capture measures the input device's sample clock against the host.
++One-second minimum delivery delays feed a fit over up to 16 seconds. The
++fit adjusts sample timestamps and accounts for queued input frames. Capture
++status exposes the estimate, correction, timing state and actual observation
++size in `[:metrics :clock-drift]`. Files and injected host-clock sources retain
++their existing timestamps and block size.
++
++Capture accepts settings from 1 through 16,384 frames. JavaSound still requests
++the configured buffer size. For a device-clock source, the worker reads at most
++1,024 frames or 50 ms, whichever is shorter, for each drift observation and
++analysis block. This bounds timestamp corrections between blocks and gives the
++delay-floor fit more observations at low sample rates.
++
++A correction beyond the tracking bound or too far behind its target makes the
++capture timing invalid. If the arrival clamp would overlap the previous block
++by more than half a sample, capture restarts sample analysis at the corrected
++timestamp. That block carries invalid musical timing and discards the
++interrupted cycle window. The next complete window can be shaped.
++
++The deterministic device-clock measurements and before-and-after clamp
++reproduction are recorded in the [#912 evidence](https://github.com/tolgraven/tolglow/issues/912#issuecomment-7357471613).
++A physical input trace is still required to establish driver delivery cadence
++and hardware timestamp accuracy.
+ 
+ ## Measured
+ 
+--- a/src/tolglow/audio/capture.clj
++++ b/src/tolglow/audio/capture.clj
+@@ -2,7 +2,8 @@
+   "Explicit JavaSound capture boundary for the functional audio analyzer. One
+   bounded worker owns each manager's stream and analyzer state. Requiring this
+   namespace, creating a manager and listing inputs never open a device."
+-  (:require [tolglow.audio.pcm :as pcm]
++  (:require [tolglow.audio.drift :as drift]
++            [tolglow.audio.pcm :as pcm]
+             [tolglow.audio.shape :as shape]
+             [tolglow.audio.stems :as stems]
+             [tolglow.audio.shape-worker :as shape-worker]
+@@ -145,7 +146,11 @@
+   A :file configuration replays a recording instead and opens no device.
+   Injectable sources use the same {:read! [bytes offset length] :close! []}
+   contract. A read may return byte count, -1 EOF, or {:bytes n :dropped-frames n
+-  :possible-overflow? bool}. Report exact dropped frames only when known."
++  :possible-overflow? bool}. Report exact dropped frames only when known.
++  Optional :started-at-ms stamps the first sample in the manager's clock, and
++  :sample-clock :device says the samples follow a device clock that may drift
++  against it, so capture corrects their timestamps (`tolglow.audio.drift`);
++  the default, :host, trusts the sample counter as it is."
+   ([config] (open-java-sound! config monotonic-ms))
+   ([config now-ms]
+    (if (:file config)
+@@ -169,7 +174,9 @@
+        (.open line format (int (* frame-size block-frames buffer-blocks)))
+        (let [started-at-ms (now-ms)]
+          (.start line)
+-         {:started-at-ms started-at-ms
++         ;; The line's sample clock is the device crystal, which drifts against
++         ;; the host clock; capture tracks and corrects that (#912).
++         {:started-at-ms started-at-ms :sample-clock :device
+           :description {:name (if mixer-info (.getName mixer-info) "System default input")
+                         :format :signed-16-pcm :timestamp-method :sample-counter-start-estimate}
+           :read! (fn [^bytes bytes offset length]
+@@ -358,10 +365,20 @@
+                   origin (or (:started-at-ms source) (now-ms))
+                   _ (when-not (and (finite? origin) (<= 0 origin))
+                       (throw (failure :invalid-clock "Capture start time must be finite and nonnegative")))
+-                  frame-size (* 2 (:channels config)) buffer (byte-array (* frame-size (:block-frames config)))]
++                  _ (when-not (contains? #{nil :host :device} (:sample-clock source))
++                      (throw (failure :invalid-source "Audio source :sample-clock must be :host or :device")))
++                  device-clock? (= :device (:sample-clock source))
++                  ;; Keep the requested block size for the input buffer. The
++                  ;; device clock needs smaller observations to keep corrections
++                  ;; below half a sample. At low sample rates, one read every
++                  ;; 50 ms or less gives the delay floor enough observations.
++                  block-frames (cond-> (:block-frames config)
++                                 device-clock? (min drift/max-block-frames (long (* 0.05 (:sample-rate config)))))
++                  tracker (volatile! (when device-clock? (drift/new-tracker (:sample-rate config) block-frames)))
++                  frame-size (* 2 (:channels config)) buffer (byte-array (* frame-size block-frames))]
+               (when @(:cancelled? run) (close-source! run))
+               (update-public! manager run merge {:state :running :running? true :source (:description source)})
+-              (loop [cursor 0 state @last-analyzer timing-valid? true]
++              (loop [cursor 0 state @last-analyzer stream-valid? true]
+                 (if @(:cancelled? run)
+                   {:status :stopped :analyzer-state state}
+                   (let [callbacks @(:callbacks run)
+@@ -371,7 +388,8 @@
+                         lost (get read :dropped-frames 0) discarded (get read :discarded-frames 0)
+                         cursor (+ cursor lost discarded) n (quot byte-count frame-size)
+                         possible-overflow? (:possible-overflow? read)
+-                        timing-valid? (and timing-valid? (not possible-overflow?))
++                        stream-valid? (and stream-valid? (not possible-overflow?))
++                        timing-valid? (and stream-valid? (or (nil? @tracker) (drift/valid? @tracker)))
+                         state (if possible-overflow?
+                                 (assoc (analysis/new-analyzer (:analyzer-options config)) :sequence (:sequence state)) state)]
+                     (update-public! manager run
+@@ -382,10 +400,33 @@
+                                                 :buffered-frames (:buffered-frames read))))
+                     (if (zero? n)
+                       {:status (if @(:cancelled? run) :stopped :completed) :analyzer-state state}
+-                      (let [started (+ origin (* 1000.0 (/ cursor (:sample-rate config))))
++                      (let [nominal-start (+ origin (* 1000.0 (/ cursor (:sample-rate config))))
++                            nominal-end (+ nominal-start (* 1000.0 (/ n (:sample-rate config))))
++                            arrived (now-ms)
++                            _ (when-not (finite? arrived)
++                                (throw (failure :invalid-clock "Capture clock must be finite")))
++                            ;; The delay to the newest captured frame: what the line
++                            ;; still buffers was captured after this block ended.
++                            buffered-ms (* 1000.0 (/ (or (:buffered-frames read) 0) (:sample-rate config)))
++                            _ (when-let [t @tracker]
++                                (let [next (drift/observe t (- nominal-end origin) (- arrived nominal-end buffered-ms))]
++                                  (vreset! tracker (update next :correction-ms max (- nominal-start)))))
++                            correction (if-let [t @tracker] (:correction-ms t) 0.0)
++                            drift-metrics (if-let [t @tracker] (assoc (drift/metrics t) :block-frames block-frames)
++                                              {:tracking? false :sample-clock :host})
++                            started (+ nominal-start correction)
++                            ;; The arrival clamp can bypass the normal slew and
++                            ;; move the new block backward by more than the
++                            ;; analyzer's half-sample continuity tolerance.
++                            clock-discontinuity? (and device-clock? (:last-end-ms state)
++                                                      (< started (- (:last-end-ms state) (/ 500.0 (:sample-rate config)))))
++                            state (if clock-discontinuity?
++                                    (assoc (analysis/new-analyzer (:analyzer-options config)) :sequence (:sequence state))
++                                    state)
++                            timing-valid? (and stream-valid? (not clock-discontinuity?)
++                                               (or (nil? @tracker) (drift/valid? @tracker)))
+                             end (+ started (* 1000.0 (/ n (:sample-rate config))))
+-                            arrived (now-ms)
+-                            _ (when-not (and (finite? arrived) (>= arrived (- end 1.0e-7)))
++                            _ (when-not (>= arrived (- end 1.0e-7))
+                                 (throw (failure :capture-clock-skew "Capture clock precedes the sample counter; check source timing")))
+                             clock (when (and timing-valid? (:clock! callbacks))
+                                     (try ((:clock! callbacks))
+@@ -397,7 +438,7 @@
+                                    :channels (:channels config) :input-channel (:input-channel config)
+                                    :source-id (:run-id run)
+                                    :started-at-ms started :clock clock :timing-valid? timing-valid?
+-                                   :discontinuity? (or possible-overflow? (pos? lost) (pos? discarded))}
++                                   :discontinuity? (or clock-discontinuity? possible-overflow? (pos? lost) (pos? discarded))}
+                             specs (when-let [specs! (:shape-specs! callbacks)]
+                                     (try (specs!) (catch Exception _ nil)))
+                             [bank jobs] (advance-shapes @shape-state specs block)
+@@ -440,7 +481,9 @@
+                                        (update :public
+                                                #(-> % (update-in [:metrics :frames] + n)
+                                                     (update-in [:metrics :blocks] inc)
+-                                                    (assoc :features features :sample-counter (+ cursor n) :waveform waveform))))
++                                                    (assoc-in [:metrics :clock-drift] drift-metrics)
++                                                    (assoc :features features :sample-counter (+ cursor n) :waveform waveform
++                                                           :timing-valid? timing-valid? :block-end-ms end))))
+                                    state)))
+                         (when-not @(:cancelled? run)
+                           (when (seq events) (callback! manager run :events! (:events! callbacks) events))
+@@ -450,7 +493,7 @@
+                             (let [published (analysis/publish! subscriptions events)]
+                               (update-public! manager run update-in [:metrics :subscriber-errors] + (count (:errors published))))))
+                         (if (:eof? read) {:status :completed :analyzer-state state}
+-                            (recur (+ cursor n) state timing-valid?)))))))))
++                            (recur (+ cursor n) state stream-valid?)))))))))
+           (catch Throwable error
+             {:status (if @(:cancelled? run) :stopped :error)
+              :error (when-not @(:cancelled? run) (error-data error)) :analyzer-state @last-analyzer}))]
+--- /dev/null
++++ b/src/tolglow/audio/drift.clj
+@@ -0,0 +1,215 @@
++(ns tolglow.audio.drift
++  "Delay-locked alignment of a capture device's sample clock to the host clock
++  (#912). Capture stamps block N at origin + cursor / sample-rate. A device
++  whose crystal runs slow or fast against the host puts those stamps behind or
++  ahead of the real capture time without bound: 25 ppm slow is 1.5 ms after a
++  minute and 90 ms after an hour.
++
++  The tracker watches the delay from each block's newest captured frame to its
++  arrival: `received-at-ms - end - buffered`, where buffered is what the line
++  still holds unread. Its floor is the delivery latency plus the accumulated
++  drift; jitter and backlog only ever add to it. Each segment of audio (one
++  second by default) contributes its minimum delay. A line fitted through the
++  minima of the last segments is the drift, and the latency floor at the start
++  anchors it: the target correction is the fitted floor now minus that
++  baseline. The baseline is fixed at the first fit and moves only on a
++  re-anchor (below), so a genuine change of drift rate never shifts it.
++
++  A floor that moves by more than `:step-ms` (or four times the floor's own
++  scatter about the line) from one segment to the next is a latency step or a
++  backlog, not drift: a drifting clock moves the floor by a
++  fraction of a millisecond per second. Such a segment is held out of the fit;
++  when `:step-segments` in a row agree, the history and the baseline are moved
++  by the step (re-anchored) so the correction carries on unchanged, and a
++  segment back on the line drops the held ones as a passing backlog.
++
++  The correction applied to a block's timestamps follows the target, moving at
++  most `:slew-samples` per block, so consecutive blocks stay contiguous for
++  every consumer (they treat a gap over half a sample as a discontinuity), and
++  it never puts a block's end after its arrival. That caps the drift it can
++  follow at slew-samples / block-frames: the bound is the smaller of
++  `:bound-ppm` and 80% of that capacity.
++
++  Timing is invalid while the drift is beyond the bound or the correction
++  trails its target by more than `:behind-ms`, with hysteresis: it leaves
++  out-of-bound below 90% of the bound and behind below `:recovered-ms`, and an
++  invalid state holds for at least one segment. The tracker is plain data, a
++  pure function of the positions and arrival times it is given; the capture
++  worker owns it.")
++
++(def defaults
++  "Segment length in ms of audio, segments in the fit window, segments that
++  anchor the latency floor, segments before a rate is judged against the
++  bound, the largest believable drift, the largest correction step per block in samples,
++  the floor change that counts as a step and how many segments confirm one,
++  and the behind/recovered thresholds on how far the correction may trail its
++  target."
++  {:segment-ms 1000.0 :segments 16 :anchor-segments 4 :judge-segments 8
++   :bound-ppm 250.0 :slew-samples 0.4 :step-ms 1.5 :step-segments 2
++   :behind-ms 2.0 :recovered-ms 1.0 :skew-margin-ms 0.1})
++
++(def max-block-frames
++  "The largest block a drifting device clock may use: at 1024 frames a 0.4
++  sample step still follows 390 ppm, so the 250 ppm bound holds."
++  1024)
++
++(defn capacity-ppm
++  "The largest drift the correction can follow at a block size."
++  [block-frames slew-samples]
++  (* 1.0e6 (/ (double slew-samples) (double block-frames))))
++
++(defn new-tracker
++  "A tracker for one capture run at sample-rate and block-frames. options
++  override `defaults`."
++  ([sample-rate block-frames] (new-tracker sample-rate block-frames {}))
++  ([sample-rate block-frames options]
++   (let [options (merge defaults options)]
++     (when-not (and (number? sample-rate) (<= 8000 sample-rate 192000))
++       (throw (ex-info "Drift tracking needs an 8–192 kHz sample rate" {:sample-rate sample-rate})))
++     (when-not (and (integer? block-frames) (<= 1 block-frames max-block-frames))
++       (throw (ex-info (str "A drifting device clock needs blocks of at most " max-block-frames " frames")
++                       {:block-frames block-frames})))
++     {:options options
++      :bound-ppm (min (:bound-ppm options) (* 0.8 (capacity-ppm block-frames (:slew-samples options))))
++      :slew-ms (* 1000.0 (/ (double (:slew-samples options)) (double sample-rate)))
++      :segment nil :history [] :anchors [] :suspects [] :fit nil :baseline nil
++      :target-ms 0.0 :correction-ms 0.0 :state :measuring :invalid-since nil
++      :steps 0 :last-step-ms nil :clamps 0})))
++
++(defn- fit-line
++  "Least-squares line through [x y] points: {:rate :intercept}."
++  [points]
++  (let [n (double (count points))
++        mx (/ (reduce + (map first points)) n)
++        my (/ (reduce + (map second points)) n)
++        sxx (reduce + (map (fn [[x _]] (* (- x mx) (- x mx))) points))
++        sxy (reduce + (map (fn [[x y]] (* (- x mx) (- y my))) points))
++        rate (if (pos? sxx) (/ sxy sxx) 0.0)]
++    {:rate rate :intercept (- my (* rate mx))}))
++
++(defn- floor-at
++  "The delay floor the history predicts at a position: the fit, or while
++  measuring a line through the segments so far; nil before two."
++  [{:keys [fit history]} position]
++  (when-let [{:keys [rate intercept]} (or fit (when (>= (count history) 2) (fit-line history)))]
++    (+ intercept (* rate position))))
++
++(defn- refit
++  "Fit the history. The latency floor at the start, the best anchor with the
++  first fit's drift up to it taken out, is fixed at the first fit and moves
++  only on a re-anchor: recomputing it with a later rate would shift it by the
++  rate change times the anchors' age."
++  [{:keys [history anchors options] :as tracker}]
++  (if (< (count history) (:anchor-segments options))
++    tracker
++    (let [{:keys [rate] :as fit} (fit-line history)]
++      (cond-> (assoc tracker :fit fit)
++        (nil? (:baseline tracker)) (assoc :baseline (reduce min (map (fn [[x y]] (- y (* rate x))) anchors)))))))
++
++(defn- shift [points delta] (mapv (fn [[x y]] [x (+ y delta)]) points))
++
++(defn- re-anchor
++  "Move the history, anchors and baseline by a confirmed step, so the
++  target carries on unchanged, and take the held segments in."
++  [{:keys [suspects] :as tracker} delta]
++  (-> tracker
++      (update :history shift delta) (update :anchors shift delta)
++      (update :baseline #(some-> % (+ delta)))
++      (update :steps inc) (assoc :last-step-ms delta :suspects [])
++      (update :history #(vec (take-last (get-in tracker [:options :segments]) (into % (map pop suspects)))))
++      refit))
++
++(defn- admit [{:keys [options] :as tracker} point]
++  (refit (cond-> (update tracker :history #(vec (take-last (:segments options) (conj % point))))
++           (< (count (:anchors tracker)) (:anchor-segments options)) (update :anchors conj point))))
++
++(defn- step-threshold
++  "A floor change that counts as a step: `:step-ms`, or four times the
++  median distance of the fitted segments from their line when the floor is
++  noisier than that."
++  [{:keys [history options] :as tracker}]
++  (let [residuals (when (>= (count history) 3)
++                    (sort (map (fn [[x y]] (Math/abs (double (- y (floor-at tracker x))))) history)))]
++    (max (:step-ms options) (if residuals (* 4.0 (nth residuals (quot (count residuals) 2))) 0.0))))
++
++(defn- close-segment
++  "Admit a closed segment's minimum, or hold it out as a possible step."
++  [{:keys [segment suspects options] :as tracker}]
++  (let [point [(:at segment) (:min segment)]
++        predicted (floor-at tracker (first point))
++        deviation (when predicted (- (second point) predicted))
++        tracker (assoc tracker :segment nil)]
++    (if (and deviation (> (Math/abs (double deviation)) (step-threshold tracker)))
++      (let [suspects (conj suspects (conj point deviation))
++            deviations (map peek suspects)
++            agree? (and (apply = (map pos? deviations))
++                        (<= (- (reduce max deviations) (reduce min deviations))
++                            (max (:step-ms options) (* 0.25 (Math/abs (double deviation))))))]
++        (cond (not agree?) (assoc tracker :suspects [(conj point deviation)])
++              (>= (count suspects) (:step-segments options))
++              (re-anchor (assoc tracker :suspects suspects) (/ (reduce + deviations) (count deviations)))
++              :else (assoc tracker :suspects suspects)))
++      ;; Back on the line: held segments were a passing backlog.
++      (admit (assoc tracker :suspects []) point))))
++
++(defn- next-state
++  "Classify with hysteresis; an invalid state holds for at least one segment."
++  [{:keys [state invalid-since options bound-ppm history]} fit ppm residual position]
++  (let [ppm (Math/abs (double (or ppm 0.0)))
++        residual (Math/abs (double residual))
++        ;; A rate is judged only once the fit spans enough segments.
++        out? (and (>= (count history) (:judge-segments options))
++                  (if (= :out-of-bound state) (>= ppm (* 0.9 bound-ppm)) (> ppm bound-ppm)))
++        behind? (if (= :behind state) (>= residual (:recovered-ms options)) (> residual (:behind-ms options)))
++        wanted (cond (nil? fit) :measuring out? :out-of-bound behind? :behind :else :locked)
++        holding? (and (#{:out-of-bound :behind} state) (not (#{:out-of-bound :behind} wanted))
++                      invalid-since (< (- position invalid-since) (:segment-ms options)))]
++    (if holding? state wanted)))
++
++(defn observe
++  "Advance the tracker by one block. position-ms is the block's nominal end in
++  ms of audio since the run's origin, (cursor + frames) / sample-rate × 1000;
++  delay-ms is its arrival time minus its nominal end timestamp, less what the
++  source still buffers. Returns the tracker with `:correction-ms`, the offset to
++  add to this block's nominal timestamps."
++  [{:keys [options slew-ms] :as tracker} position-ms delay-ms]
++  (let [position (double position-ms) delay (double delay-ms)
++        segment (:segment tracker)
++        segment (if (and segment (<= (:min segment) delay))
++                  segment
++                  (assoc (or segment {:start position}) :min delay :at position))
++        tracker (assoc tracker :segment segment)
++        tracker (if (>= (- position (:start segment)) (:segment-ms options)) (close-segment tracker) tracker)
++        {:keys [fit baseline]} tracker
++        target (if fit (- (floor-at tracker position) baseline) 0.0)
++        slewed (let [c (double (:correction-ms tracker))]
++                 (+ c (max (- slew-ms) (min slew-ms (- target c)))))
++        ;; Never put the block's end after its arrival.
++        ceiling (- delay (:skew-margin-ms options))
++        correction (min slewed ceiling)
++        ;; The delay floor grows when the device is slow: report the device
++        ;; clock's rate against the host, negative when slow.
++        ppm (when fit (* -1.0e6 (:rate fit)))
++        state (next-state tracker fit ppm (- target correction) position)
++        invalid? #{:out-of-bound :behind}]
++    (assoc tracker :target-ms target :correction-ms correction :state state :ppm ppm
++           :clamps (cond-> (:clamps tracker) (< ceiling slewed) inc)
++           :invalid-since (cond (not (invalid? state)) nil
++                                (invalid? (:state tracker)) (:invalid-since tracker)
++                                :else position))))
++
++(defn valid?
++  "False while the measured drift is beyond the bound or the correction trails
++  its target too far (see the namespace docstring for the hysteresis)."
++  [tracker]
++  (not (#{:out-of-bound :behind} (:state tracker))))
++
++(defn metrics
++  "The tracker as capture metrics: state, the device clock's drift against
++  the host in ppm (negative when slow; nil while measuring), the correction
++  applied to the newest block and its target in ms (positive moves timestamps
++  later), the effective bound, and the latency steps it re-anchored on and the
++  corrections it clamped to keep a block before its arrival."
++  [{:keys [state ppm correction-ms target-ms history bound-ppm steps last-step-ms clamps]}]
++  {:tracking? true :state state :ppm ppm :correction-ms correction-ms :target-ms target-ms
++   :segments (count history) :bound-ppm bound-ppm :steps steps :last-step-ms last-step-ms :clamps clamps})
+--- a/src/tolglow/waveforms.clj
++++ b/src/tolglow/waveforms.clj
+@@ -617,8 +617,10 @@
+             (fail! "Invalid captured waveform format or timestamp" {}))
+         format [source-id sample-rate channels input-channel]
+         end (+ started-at-ms (* 1000.0 (/ n sample-rate)))
++        ;; A gap under half a sample is not a discontinuity, as in the analyzer:
++        ;; the ordinary drift slew is at most 0.4 sample per block (#912).
+         changed? (or discontinuity? (not= format (:format state))
+-                     (and (:end-time-ms state) (> (Math/abs (double (- started-at-ms (:end-time-ms state)))) 1.0e-5)))
++                     (and (:end-time-ms state) (> (Math/abs (double (- started-at-ms (:end-time-ms state)))) (/ 500.0 sample-rate))))
+         state (if changed? (assoc state :bins [] :markers [] :filters [0.0 0.0] :partial nil
+                                   :generation (inc (:generation state)) :sample-end 0) state)
+         size (max 1 (long (Math/round (* sample-rate (/ (:bin-ms state) 1000.0)))))
+--- /dev/null
++++ b/test/tolglow/audio/device_clock_test.clj
+@@ -0,0 +1,77 @@
++(ns tolglow.audio.device-clock-test
++  (:require [clojure.test :refer [deftest is testing]]
++            [tolglow.audio-lfo :as lfo]
++            [tolglow.audio.capture :as capture]
++            [tolglow.audio.fixtures :as fixtures]))
++
++(defn- run-source [config source-clock total-frames pcm delay window-specs]
++  (let [now (volatile! 0.0)
++        frames (volatile! 0)
++        reads (volatile! [])
++        opened (volatile! nil)
++        blocks (volatile! [])
++        windows (atom [])
++        rate (:sample-rate config)
++        clock (fn [] {:time-ms @now :beat (/ @now 500.0) :bpm 120.0
++                      :meter {:beats-per-bar 4} :playing? true :source :manual})
++        manager (capture/create-manager
++                 {:now-ms #(deref now)
++                  :open-source! (fn [settings]
++                                  (vreset! opened settings)
++                                  {:started-at-ms 0.0 :sample-clock source-clock
++                                   :read! (fn [^bytes out offset length]
++                                            (let [start @frames
++                                                  n (min (quot length 2) (- total-frames start))]
++                                              (if (pos? n)
++                                                (do
++                                                  (when pcm
++                                                    (System/arraycopy ^bytes pcm (int (mod (* start 2) (alength ^bytes pcm)))
++                                                                      out offset (* n 2)))
++                                                  (vswap! reads conj (quot length 2))
++                                                  (vswap! frames + n)
++                                                  (vreset! now (+ (* 1000.0 (/ @frames rate)) (delay (count @reads))))
++                                                  (* n 2))
++                                                -1)))
++                                   :close! (fn [])})})
++        observe (fn [_]
++                  (let [{:keys [waveform timing-valid?]} (capture/status manager)]
++                    (vswap! blocks conj [(:generation waveform) timing-valid?])))]
++    (try
++      (let [started (capture/start! manager config {:events! (constantly true) :clock! clock :features! observe
++                                                     :shape-specs! (constantly window-specs)
++                                                     :shapes! #(swap! windows conj (:cycle %))})
++            result (deref (:result started) 20000 {:status :timeout})]
++        {:result result :status (capture/status manager) :opened @opened
++         :reads @reads :blocks @blocks :windows @windows})
++      (finally (capture/close! manager)))))
++
++(deftest existing-configured-block-sizes-still-start-and-complete
++  (doseq [[rate limit] [[8000.0 400] [48000.0 1024]]
++          requested [1 480 1024 16384] source-clock [:device :host]]
++    (testing (str source-clock " with " requested " frames requested at " rate " Hz")
++      (let [config {:default? true :sample-rate rate :channels 1 :block-frames requested}
++            effective (if (= :device source-clock) (min requested limit) requested)
++            frames (+ requested 37)
++            {:keys [status result opened reads]} (run-source config source-clock frames nil (constantly 0.05) nil)]
++        (is (= :completed (:status result)))
++        (is (= requested (:block-frames opened) (get-in status [:config :block-frames])))
++        (is (= frames (:sample-counter status) (get-in status [:metrics :frames])))
++        (is (= effective (first reads)))
++        (is (every? #(<= % effective) reads))
++        (when (= :device source-clock)
++          (is (= effective (get-in status [:metrics :clock-drift :block-frames]))))))))
++
++(deftest a-clock-clamp-cannot-stop-the-capture-or-shape-an-interrupted-window
++  (let [rate 48000.0
++        config {:default? true :sample-rate rate :channels 1 :block-frames 480}
++        pcm (fixtures/pcm16-bytes (fixtures/passage :dry-sine {:bpm 120.0 :bars 1}))
++        specs (lfo/extractor-specs (lfo/configure {:transport {:beat 0.0 :bpm 120.0 :playing? true}}
++                                                  {:lfo-id :cycle :config {:extract :cycle :band :full}}))
++        {:keys [result status blocks windows]}
++        (run-source config :device (* 1100 480) pcm #(if (= 638 %) 0.05 4.0) specs)
++        by-index (into {} (map (juxt #(get-in % [:window :index]) identity)) windows)]
++    (is (= :completed (:status result)))
++    (is (= [[1 true] [2 false] [2 true]] (subvec blocks 636 639)))
++    (is (= 1 (get-in status [:metrics :clock-drift :clamps])))
++    (is (nil? (get by-index 3)) "the interrupted window was discarded")
++    (is (= :ok (get-in by-index [4 :status])) "the next whole window was shaped")))
+--- /dev/null
++++ b/test/tolglow/audio/drift_test.clj
+@@ -0,0 +1,164 @@
++(ns tolglow.audio.drift-test
++  "The capture boundary's delay-locked drift tracker (#912), driven with
++  explicit positions and arrival times: steady drift, jitter, latency steps,
++  backlogs, an elevated start, block-size capacity, the bound's hysteresis and
++  the arrival clamp."
++  (:require [clojure.test :refer [deftest is testing]]
++            [tolglow.audio.drift :as drift]))
++
++(def ^:private sample-rate 48000.0)
++
++(defn- run
++  "Feed blocks of a device whose clock runs ppm against the host, delivered
++  latency-ms (plus seeded jitter up to jitter-ms, plus (extra block real-end-ms))
++  after their last sample. Returns every tracker state with :s, the real time
++  in seconds, and :error, the corrected end timestamp minus the real one."
++  [ppm seconds & [{:keys [latency-ms jitter-ms seed block-frames extra ppm-at]
++                   :or {latency-ms 3.0 jitter-ms 0.0 seed 1 block-frames 480 extra (fn [_ _] 0.0)}}]]
++  (let [random (java.util.Random. seed)
++        ;; ppm-at gives the device's rate at an audio position in seconds.
++        ppm-at (or ppm-at (constantly ppm))
++        block-ms (* 1000.0 (/ block-frames sample-rate))]
++    (loop [block 1 tracker (drift/new-tracker sample-rate block-frames) real 0.0 out []]
++      (if (> (* block block-ms) (* 1000.0 seconds))
++        out
++        (let [position (* block block-ms)
++              real-end (+ real (/ block-ms (+ 1.0 (* 1.0e-6 (ppm-at (/ position 1000.0))))))
++              arrival (+ real-end latency-ms (* jitter-ms (.nextDouble random)) (extra block real-end))
++              tracker (drift/observe tracker position (- arrival position))]
++          (recur (inc block) tracker real-end
++                 (conj out (assoc tracker :s (/ real-end 1000.0)
++                                  :error (- (+ position (:correction-ms tracker)) real-end)))))))))
++
++(defn- after [states seconds] (filter #(>= (:s %) seconds) states))
++
++(defn- max-error [states] (reduce max 0.0 (map #(Math/abs (double (:error %))) states)))
++
++(defn- invalid-seconds [states block-frames]
++  (* (count (remove drift/valid? states)) (/ block-frames sample-rate)))
++
++(defn- flips [states] (count (filter true? (map not= (map drift/valid? states) (rest (map drift/valid? states))))))
++
++(deftest a-steady-drift-is-measured-and-corrected
++  (doseq [ppm [-100.0 -25.0 25.0 100.0]]
++    (let [states (run ppm 120.0)
++          settled (drop 3000 states)
++          last-state (peek states)]
++      (is (= :measuring (:state (first states))) "the first segments only measure")
++      (is (every? #(= :locked (:state %)) settled) (str ppm))
++      (is (< (Math/abs (- ppm (:ppm last-state))) 0.5) (str ppm " measured " (:ppm last-state)))
++      (is (every? #(< (Math/abs (:error %)) 0.01) settled) (str ppm " ms off the real sample times"))
++      (is (< (Math/abs (- (* -1.0e-6 ppm 120000.0) (:correction-ms last-state))) 0.05)
++          "after two minutes the correction is the accumulated drift"))))
++
++(deftest a-genuine-change-of-drift-rate-is-followed-not-re-anchored
++  (doseq [[label ppm-at] [["0 to +240 ppm at 60 s" #(if (< % 60.0) 0.0 240.0)]
++                          ["0 to -240 ppm at 60 s" #(if (< % 60.0) 0.0 -240.0)]
++                          ["100 to 0 ppm at 60 s" #(if (< % 60.0) 100.0 0.0)]
++                          ["a sweep from 0 to 240 ppm over 60 s" #(* 4.0 (max 0.0 (min 60.0 (- % 30.0))))]]]
++    (let [states (run 0.0 180.0 {:ppm-at ppm-at :jitter-ms 1.0 :seed 5})]
++      (is (< (max-error (after states 120.0)) 0.2) label)
++      (is (zero? (:steps (peek states))) label)
++      (is (every? #(= :locked (:state %)) (after states 120.0)) label))))
++
++(deftest the-correction-steps-at-most-0.4-sample-per-block
++  (let [limit (/ 400.0 sample-rate)
++        states (run 200.0 30.0)
++        steps (map (fn [a b] (Math/abs (- (:correction-ms b) (:correction-ms a)))) states (rest states))]
++    (is (every? #(<= % (+ limit 1.0e-12)) steps))
++    (is (some #(< (- limit 1.0e-9) %) steps) "catching up after the first estimate moves at the limit")))
++
++(deftest delivery-jitter-only-raises-the-floor
++  (let [states (run -50.0 300.0 {:jitter-ms 4.0 :seed 912})
++        settled (drop 3000 states)]
++    (is (every? #(= :locked (:state %)) settled))
++    (is (< (Math/abs (+ 50.0 (:ppm (peek states)))) 10.0) (str (:ppm (peek states))))
++    (is (every? #(< (Math/abs (:error %)) 1.0) settled) "within 1 ms of the real sample times")
++    (is (< (max-error (after (run 0.0 120.0 {:jitter-ms 3.0 :seed 7}) 30.0)) 0.3) "no drift: a small bias at most")
++    (is (= (map :correction-ms states) (map :correction-ms (run -50.0 300.0 {:jitter-ms 4.0 :seed 912})))
++        "deterministic for the same arrivals")))
++
++(deftest latency-changes-are-not-drift
++  (testing "an elevated delay floor over the first seconds (cold start, buffer fill)"
++    (doseq [seconds [1.0 4.5]]
++      (let [states (run 50.0 120.0 {:extra (fn [_ t] (if (< t (* 1000.0 seconds)) 8.0 0.0))})]
++        (is (< (max-error (after states 30.0)) 0.2) (str seconds " s elevated"))
++        (is (every? drift/valid? (after states 10.0))))))
++  (testing "a latency step up at 60 s is re-anchored, not slewed into the timestamps"
++    (doseq [step [2.0 3.0 5.0]]
++      (let [states (run 0.0 120.0 {:extra (fn [_ t] (if (> t 60000.0) step 0.0))})]
++        (is (< (max-error (after states 30.0)) 0.2) (str "+" step " ms"))
++        (is (zero? (invalid-seconds (after states 30.0) 480)) (str "+" step " ms keeps timing valid"))
++        (is (= 1 (:steps (peek states))))
++        (is (< (Math/abs (- step (:last-step-ms (peek states)))) 0.1)))))
++  (testing "a 1 ms change is below the step threshold: it is absorbed, at most that far off"
++    (let [states (run 20.0 150.0 {:extra (fn [_ t] (if (> t 60000.0) -1.0 0.0))})]
++      (is (< (max-error (after states 30.0)) 1.5))
++      (is (every? drift/valid? (after states 10.0)))))
++  (testing "reads quantised by a 512-frame device period: the floor's scatter is not a drop"
++    (let [period (/ 512000.0 48000.0)
++          states (run 50.0 120.0 {:extra (fn [_ t] (- (* period (Math/ceil (/ t period))) t))})]
++      (is (< (max-error (after states 30.0)) 0.6))
++      (is (every? drift/valid? (after states 10.0)))))
++  (testing "a 20 ms backlog for three seconds"
++    (let [states (run 0.0 120.0 {:extra (fn [_ t] (if (< 60000.0 t 63000.0) 20.0 0.0))})]
++      (is (< (max-error (after states 30.0)) 0.2))
++      (is (zero? (invalid-seconds (after states 30.0) 480)))))
++  (testing "a 200 ms stall and its burst"
++    (let [states (run 50.0 120.0 {:extra (fn [_ t] (let [d (- t 60000.0)] (if (< 0 d 200.0) (- 200.0 d) 0.0)))})]
++      (is (< (max-error (after states 30.0)) 0.2))
++      (is (every? drift/valid? (after states 30.0))))))
++
++(deftest the-bound-follows-what-the-block-size-can-correct
++  (is (= 250.0 (:bound-ppm (drift/new-tracker sample-rate 480))))
++  (is (= 250.0 (:bound-ppm (drift/new-tracker sample-rate drift/max-block-frames))))
++  (is (< (:bound-ppm (drift/new-tracker sample-rate 1024 {:slew-samples 0.25})) 200.0)
++      "a smaller step lowers the bound to 80% of what it can follow")
++  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at most 1024" (drift/new-tracker sample-rate 2048)))
++  (testing "100 ppm at the largest allowed block stays locked and within 1 ms"
++    (let [states (run 100.0 120.0 {:block-frames drift/max-block-frames :jitter-ms 2.0})]
++      (is (every? #(= :locked (:state %)) (after states 15.0)))
++      (is (< (max-error (after states 15.0)) 1.0)))))
++
++(deftest the-bound-has-hysteresis
++  (let [wobble (fn [block _] (* 0.4 (Math/sin (/ block 37.0))))
++        near (run 245.0 300.0 {:jitter-ms 2.0 :seed 3 :extra wobble})
++        beyond (run 255.0 300.0 {:jitter-ms 2.0 :seed 3 :extra wobble})]
++    (is (<= (flips (after near 30.0)) 2) "245 ppm with a wobbling floor no longer flaps")
++    (is (every? drift/valid? (after (run 245.0 300.0 {:jitter-ms 2.0 :seed 3}) 30.0))
++        "245 ppm with ordinary jitter stays valid")
++    (is (<= (flips (after beyond 30.0)) 2))
++    (is (= :out-of-bound (:state (peek beyond)))))
++  (testing "an invalid state holds for at least one segment"
++    (let [tracker (assoc (drift/new-tracker sample-rate 480) :state :out-of-bound :invalid-since 1000.0
++                         :fit {:rate 0.0 :intercept 3.0} :baseline 3.0 :history [[0.0 3.0] [500.0 3.0]])]
++      (is (= :out-of-bound (:state (drift/observe tracker 1500.0 3.0))))
++      (is (= :locked (:state (drift/observe tracker 2000.0 3.0))))))
++  (testing "a correction too far behind its target is invalid until within 1 ms"
++    (let [tracker (assoc (drift/new-tracker sample-rate 480) :fit {:rate 0.0 :intercept 5.0} :baseline 0.0
++                         :history [[0.0 5.0] [500.0 5.0]])
++          behind (drift/observe tracker 1000.0 50.0)]
++      (is (= :behind (:state behind)))
++      (is (false? (drift/valid? behind)))
++      (is (= :behind (:state (drift/observe (assoc behind :correction-ms 3.5 :invalid-since -5000.0) 1010.0 50.0)))
++          "1.5 ms behind is still behind")
++      (is (= :locked (:state (drift/observe (assoc behind :correction-ms 4.5 :invalid-since -5000.0) 1010.0 50.0)))))))
++
++(deftest a-drift-beyond-the-bound-makes-timing-invalid
++  (let [states (run -1000.0 30.0)]
++    (is (= :out-of-bound (:state (peek states))))
++    (is (false? (drift/valid? (peek states))))
++    (is (< 990.0 (- (:ppm (peek states))) 1010.0))
++    (is (= {:tracking? true :state :out-of-bound :bound-ppm 250.0 :segments 16 :steps 0}
++           (select-keys (drift/metrics (peek states)) [:tracking? :state :bound-ppm :segments :steps]))))
++  (is (thrown? clojure.lang.ExceptionInfo (drift/new-tracker 1000.0 480))))
++
++(deftest the-correction-never-puts-a-block-after-its-arrival
++  (let [tracker (assoc (drift/new-tracker sample-rate 480) :fit {:rate 0.0 :intercept 4.0} :baseline 0.0
++                       :history [[0.0 4.0] [500.0 4.0]] :correction-ms 3.0)
++        clamped (drift/observe tracker 1000.0 2.0)]
++    (is (= 1.9 (:correction-ms clamped)) "the block's delay less 0.1 ms")
++    (is (= 1 (:clamps clamped))))
++  (testing "a step on a low-latency path never pushes a corrected end past its arrival"
++    (let [states (run 0.0 120.0 {:latency-ms 0.3 :extra (fn [_ t] (if (> t 60000.0) -0.25 0.0))})]
++      (is (every? #(< (:error %) (- 0.3 (if (> (:s %) 60.0) 0.25 0.0))) states)))))
+--- a/test/tolglow/waveforms_test.clj
++++ b/test/tolglow/waveforms_test.clj
+@@ -442,7 +442,13 @@
+     (is (= 2 (:generation gap)))
+     (is (= 200.0 (:start-time-ms (waveforms/capture-view gap))))
+     (is (= 10.0 (:duration-ms (waveforms/capture-view gap))))
+-    (is (= 480 (:sample-end gap)))))
++    (is (= 480 (:sample-end gap)))
++    (testing "a timestamp step under half a sample is drift correction, not a gap (#912)"
++      (let [nudged (waveforms/capture-block b (block (sine 50 480 960) (+ 20.0 (/ 250.0 48000.0))))
++            skipped (waveforms/capture-block b (block (sine 50 480 960) (+ 20.0 (/ 1000.0 48000.0))))]
++        (is (= 1 (:generation nudged)))
++        (is (= 1440 (:sample-end nudged)))
++        (is (= 2 (:generation skipped)) "a whole sample is a gap")))))
+ 
+ (deftest beat-markers-follow-authoritative-clock-and-fractional-bars
+   (let [clock {:time-ms 0 :beat 0 :bpm 120 :source :link :source-epoch 7 :epoch 2
