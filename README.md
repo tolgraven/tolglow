@@ -19,7 +19,11 @@ The archived runner queues one batch for each cue edit and exposes old results
 after the first worker finishes. The repaired runner keeps one pending batch
 and rejects obsolete completions. The near burst runs inline at its boundary
 while the worker is blocked. The far burst uses preparation on the final cue
-basis at its own boundary.
+basis at its own boundary. After the eight edits, waiting batches fell from
+eight to one and obsolete results marked ready fell from eleven to zero.
+Both bursts fired nine launches and refused two incapable targets. The
+first eligible frames were 500 ms and 2,025 ms, at observed beats 1.00 and
+4.05. All 43,520 DMX bytes across 85 frames matched inline.
 
 [PNG comparison](blocked-launch-preparation.png) · [Animated comparison](blocked-launch-preparation.gif)
 

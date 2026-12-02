@@ -79,7 +79,7 @@ def render(archived, repaired, *, stage="complete"):
               24, color=NEW, bold=True, anchor="mt")
 
     label(658, 196, "What landed", 25, bold=True)
-    label(658, 232, "On-beat receipts from the repaired show", 16, color=MUTED)
+    label(658, 232, "First eligible frames on the shared transport", 16, color=MUTED)
 
     def burst(y, name, source, data, color, surface):
         statuses = data["finalized-statuses"]
