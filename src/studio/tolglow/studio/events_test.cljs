@@ -1698,7 +1698,7 @@
     (is (= #{:db :studio/connections-interest} (set (keys opened))))
     (is (:studio/connections-interest opened))
     (is (= [:connections/refresh-devices] (:dispatch pushed)))
-    (is (= #{"/api/sync/ports" "/api/audio/inputs" "/api/capture"} (set (map :path requests))))
+    (is (= #{"/api/sync/ports" "/api/audio/inputs"} (set (map :path requests))))
     (is (every? #(nil? (:body %)) requests))
     (is (= #{:db} (set (keys (transition (:db pushed) [:connections/pushed])))))))
 
