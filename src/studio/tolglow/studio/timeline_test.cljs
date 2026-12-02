@@ -170,12 +170,18 @@
     ((:on-change (second picker)) #js {:target #js {:value "swell/dest/16.0"}})
     (is (= "Stop ramp" (model/action-label @chosen)))))
 
+(deftest pending-point-selection-follows-a-single-fired-outcome
+  (let [pending {:event-id "drop" :key "pending/drop/0" :origin :scheduled :state :pending}
+        fired {:event-id "drop" :key "fired/drop/1000" :state :fired}]
+    (is (= fired (model/selected-item [fired] (model/selection-id pending))))))
+
 (deftest selecting-a-ramp-keeps-its-exact-occurrence
   (let [running (first (:ramps view))
         cancelled (assoc running :key "swell/dest/earlier" :state :cancelled :cancellable? false)
         ramps [cancelled running]
         selected (model/selection-id running)
-        pending (assoc selected :key "pending/swell" :state :pending)]
+        pending (model/selection-id {:event-id "swell" :key "pending/swell" :origin :scheduled
+                                     :state :pending :select {:group :front}})]
     (is (= running (model/selected-item ramps selected)))
     (is (= "Stop ramp" (model/action-label (model/selected-item ramps selected))))
     (is (= cancelled (model/selected-item ramps (model/selection-id cancelled))))

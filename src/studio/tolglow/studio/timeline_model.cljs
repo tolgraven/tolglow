@@ -153,19 +153,26 @@
         :else key))
 
 (defn selection-id [item]
-  {:key (:key item) :stack (stack-id item) :state (:state item)})
+  (cond-> {:key (:key item)}
+    (and (= :pending (:state item)) (= :scheduled (:origin item)))
+    (assoc :scheduled-event (:event-id item))))
+
+(defn- only-match [pred items]
+  (let [matches (filter pred items)]
+    (when-not (next matches) (first matches))))
 
 (defn selected-item
-  "Keep the exact occurrence selected. A pending item can acquire a new key
-  when it fires. Follow that transition only when its stack has one match."
+  "Keep the exact occurrence selected. A scheduled event changes its key on
+  firing and can resolve to several destinations. Follow a unique outcome."
   [items selection]
-  (when selection
-    (or (when-let [key (:key selection)]
-          (some #(when (= key (:key %)) %) items))
-        (when (or (not (map? selection)) (= :pending (:state selection)))
-          (let [stack (if (map? selection) (:stack selection) selection)
-                matches (filter #(= stack (stack-id %)) items)]
-            (when-not (next matches) (first matches))))))))
+  (cond
+    (map? selection)
+    (or (some #(when (= (:key selection) (:key %)) %) items)
+        (when-let [id (:scheduled-event selection)]
+          (only-match #(and (= id (:event-id %)) (not= :pending (:state %))) items)))
+
+    (some? selection)
+    (only-match #(= selection (stack-id %)) items)))
 
 (def ^:private caption-limit 110)
 
