@@ -1,7 +1,8 @@
 // Run through tolglow.qa.cue-staging-browser. Phase "studio" stages Ember from
 // its cue actions, edits the staged level twice, undoes and redoes the second
 // edit and launches it. Phase "repl" finds a stage the REPL opened and edited,
-// then cancels it. Staged cue launches: docs/repl-studio-parity.md (#477).
+// then cancels it. Phase "xy" checks one pointer sets both axes. The rapid
+// launch phases verify queued edits reach immediate and scheduled instances.
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {mkdir, writeFile} from 'node:fs/promises';
@@ -43,6 +44,14 @@ async function openPerform(page) {
   await page.goto(origin + '/perform');
   const cues = page.getByRole('group', {name: 'Performance sections'}).getByRole('button', {name: 'Cues', exact: true});
   if (await cues.isVisible()) await cues.click();
+}
+
+async function setPlaying(page, playing) {
+  if ((await state(page)).transport['playing?'] !== playing) {
+    const button = page.getByRole('button', {name: playing ? 'Play transport' : 'Pause transport', exact: true});
+    await button.click();
+    await until(page, s => s.transport['playing?'] === playing, playing ? 'transport play' : 'transport pause');
+  }
 }
 
 async function studioPhase(page) {
@@ -104,18 +113,21 @@ const stageOf = (show, cue) => stages(show).find(stage => stage['cue-id'] === cu
 async function gridPhase(page) {
   await openPerform(page);
   await page.locator('#launch-grid').selectOption('bar');
-  const before = (await state(page)).instances.length;
+  const before = new Set((await state(page)).instances.map(instance => instance.id));
 
   // Launch on bar: the card waits, then the cue starts at the boundary with the staged value.
   const sage = await stageFromActions(page, 'sage', 'Sage');
   await setLevel(sage, 0.4);
   await until(page, s => stageOf(s, 'sage')?.params?.level === 0.4, 'the Sage edit');
+  await setPlaying(page, false);
   await sage.getByRole('button', {name: 'Launch on bar', exact: true}).click();
   let show = await until(page, s => stageOf(s, 'sage')?.status === 'scheduled', 'the Sage grid launch');
   const due = stageOf(show, 'sage')['due-beat'];
+  assert.ok(!show.instances.some(i => i['cue-id'] === 'sage'), 'Sage has not started while waiting');
   await sage.locator('.cue-stage-state').filter({hasText: 'Launches at beat'}).waitFor();
   await sage.scrollIntoViewIfNeeded();
   await sage.screenshot({path: join(directory, 'staged-cue-scheduled.png')});
+  await setPlaying(page, true);
   show = await until(page, s => !stageOf(s, 'sage') && s.instances.some(i => i['cue-id'] === 'sage'), 'the Sage boundary');
   const sageInstance = show.instances.find(i => i['cue-id'] === 'sage');
   assert.equal(sageInstance.params.level, 0.4);
@@ -123,20 +135,24 @@ async function gridPhase(page) {
 
   // Cancel while the grid launch waits: nothing launches.
   const amber = await stageFromActions(page, 'amber', 'Amber');
+  await setPlaying(page, false);
   await amber.getByRole('button', {name: 'Launch on bar', exact: true}).click();
   show = await until(page, s => stageOf(s, 'amber')?.status === 'scheduled', 'the Amber grid launch');
-  const launchId = stageOf(show, 'amber')['launch-command-id'];
+  const amberStage = stageOf(show, 'amber');
+  const launchId = amberStage['launch-command-id'];
+  const amberDue = amberStage['due-beat'];
   await amber.getByRole('button', {name: 'Cancel', exact: true}).click();
   await until(page, s => !stageOf(s, 'amber'), 'the Amber cancel');
   const pending = (await state(page))['pending-cue-launches'] || [];
   assert.ok(!pending.some(entry => entry['command-id'] === launchId), 'the queued launch was withdrawn');
-  await new Promise(resolve => setTimeout(resolve, 2600));
-  show = await state(page);
+  await setPlaying(page, true);
+  show = await until(page, s => s.transport.beat > amberDue, 'transport to cross the cancelled boundary');
   assert.ok(!show.instances.some(i => i['cue-id'] === 'amber'), 'a cancelled stage never launches');
-  assert.equal(show.instances.length, before + 1);
+  assert.ok(show.instances.every(i => i.id === sageInstance.id || before.has(i.id)), 'Sage is the only new instance');
   await page.locator('#launch-grid').selectOption('off');
   return {sage: {level: sageInstance.params.level, dueBeat: due, startedAtBeat: sageInstance['started-at-beat']},
-          amberLaunch: launchId, instances: show.instances.map(i => i['cue-id'])};
+          amber: {launchId, dueBeat: amberDue, observedBeat: show.transport.beat},
+          instances: show.instances.map(i => i['cue-id'])};
 }
 
 async function colourPhase(page) {
@@ -155,6 +171,127 @@ async function colourPhase(page) {
   return {tint: stageOf(show, 'tint').params.tint};
 }
 
+const stagedAim = [2, 3, 4];
+const editedAim = [8, 6, 4];
+const editedTint = [0, 1, 0];
+
+function aimPad(card) {
+  return card.getByRole('slider', {name: 'Aim pad', exact: true});
+}
+
+async function chooseAim(pad) {
+  await pad.scrollIntoViewIfNeeded();
+  const {width, height} = await pad.boundingBox();
+  await pad.click({position: {x: Math.round(width * 0.8), y: Math.round(height * 0.4)}});
+}
+
+async function saveResult(phase, result) {
+  console.log(JSON.stringify({phase, ...result}));
+  await writeFile(join(directory, `${phase}.json`), JSON.stringify(result, null, 2));
+}
+
+async function xyPhase(page) {
+  await openPerform(page);
+  const cue = 'qa-xy';
+  const card = await stageFromActions(page, cue, 'Pad study');
+  const pad = aimPad(card);
+  const initial = stageOf(await state(page), cue).params.aim;
+  assert.deepEqual(initial, stagedAim);
+  await chooseAim(pad);
+  const show = await until(page, s => stageOf(s, cue)?.params?.aim?.some((value, i) => value !== initial[i]),
+                          'the XY pad edit');
+  const aim = stageOf(show, cue).params.aim;
+  const result = {initial, aim, expected: editedAim, launched: show.instances.some(i => i['cue-id'] === cue)};
+  await saveResult('xy', result);
+  await card.screenshot({path: join(directory, 'staged-cue-xy.png'), animations: 'disabled'});
+  await card.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await until(page, s => !stageOf(s, cue), 'the pad study cancel');
+  assert.deepEqual(aim, editedAim, 'one XY pointer sets both axes and leaves Z alone');
+  assert.equal(result.launched, false);
+}
+
+async function rapidLaunchPhase(page, grid) {
+  const cue = grid ? 'qa-grid' : 'qa-now';
+  const phase = grid ? 'rapid-grid' : 'rapid-now';
+  await openPerform(page);
+  await page.locator('#launch-grid').selectOption(grid ? 'bar' : 'off');
+  // Hold the transport until the scheduled record is observed, even if
+  // the real click lands just before a bar boundary.
+  if (grid) await setPlaying(page, false);
+  const card = await stageFromActions(page, cue, grid ? 'Grid study' : 'Immediate study');
+  const pad = aimPad(card);
+  const colour = card.locator('input[type="color"]');
+  const launch = card.getByRole('button', {name: grid ? 'Launch on bar' : 'Launch now', exact: true});
+  const trace = [];
+  const stageId = await card.getAttribute('data-stage-id');
+  await page.route('**/api/command', async route => {
+    const body = route.request().postData() || '';
+    const op = body.match(/cue-stage\/(edit|launch)/)?.[1];
+    if (!op || !body.includes(stageId)) return route.continue();
+    const param = op === 'edit' ? body.match(/"(aim|tint)"/)?.[1] : undefined;
+    trace.push({op, param, event: 'request'});
+    const response = await route.fetch();
+    // Delay the real owner receipts so the test also covers an in-flight edit.
+    if (op === 'edit') await new Promise(resolve => setTimeout(resolve, 150));
+    const receipt = await response.text();
+    const accepted = /"(?:~:)?(?:accepted|pending|fired)"/.test(receipt);
+    trace.push({op, param, event: 'response', status: response.status(), accepted});
+    await route.fulfill({response});
+  });
+
+  // The colour input and launch occur in the same browser task after the
+  // real XY pointer release. Each action goes through its rendered handler.
+  const colourInput = await colour.elementHandle();
+  const launchButton = await launch.elementHandle();
+  await pad.evaluate((node, {input, button}) => {
+    node.addEventListener('pointerup', () => {
+      const start = performance.now();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '#00ff00');
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      input.dispatchEvent(new Event('change', {bubbles: true}));
+      button.click();
+      document.documentElement.dataset.editToLaunchMs = String(performance.now() - start);
+    }, {once: true});
+  }, {input: colourInput, button: launchButton});
+  await chooseAim(pad);
+  const elapsed = await page.locator('html').getAttribute('data-edit-to-launch-ms');
+  let scheduled;
+  let show;
+  try {
+    if (grid) {
+      const waiting = await until(page, s => stageOf(s, cue)?.status === 'scheduled', 'the rapid scheduled stage');
+      const stage = stageOf(waiting, cue);
+      const status = card.locator('.cue-stage-state').filter({hasText: 'Launches at beat'});
+      await status.waitFor();
+      scheduled = {dueBeat: stage['due-beat'], params: stage.params, statusText: await status.textContent()};
+      assert.ok(!waiting.instances.some(i => i['cue-id'] === cue), 'the paused grid does not start the cue');
+      await setPlaying(page, true);
+    }
+    show = await until(page, s => !stageOf(s, cue) && s.instances.some(i => i['cue-id'] === cue),
+                       'the rapid ' + (grid ? 'grid launch' : 'immediate launch'));
+  } catch (error) {
+    await saveResult(phase, {elapsedMs: elapsed, staged: stageOf(await state(page), cue), scheduled, trace});
+    throw error;
+  } finally {
+    await page.unrouteAll({behavior: 'wait'});
+  }
+  const instance = show.instances.find(i => i['cue-id'] === cue);
+  const result = {elapsedMs: elapsed === null ? null : Number(elapsed), aim: instance.params.aim,
+                  tint: instance.params.tint, scheduled, startedAtBeat: instance['started-at-beat'], trace};
+  await saveResult(phase, result);
+  assert.ok(result.elapsedMs !== null && result.elapsedMs < 80, 'launch is pressed before the edit timer can flush');
+  assert.deepEqual(result.aim, editedAim, 'launch keeps both edited XY axes');
+  assert.deepEqual(result.tint, editedTint, 'launch keeps the unflushed colour');
+  const launchIndex = trace.findIndex(entry => entry.op === 'launch' && entry.event === 'request');
+  const edits = trace.slice(0, launchIndex).filter(entry => entry.op === 'edit' && entry.event === 'response');
+  assert.deepEqual(edits.map(edit => edit.param).sort(), ['aim', 'tint'], 'launch waits for both owner edit receipts');
+  assert.ok(edits.every(edit => edit.status === 200 && edit.accepted));
+  if (grid) {
+    assert.deepEqual([scheduled.params.aim, scheduled.params.tint], [editedAim, editedTint]);
+    assert.ok(result.startedAtBeat >= scheduled.dueBeat - 1e-6, 'the cue starts at the chosen boundary');
+  }
+}
+
 async function replPhase(page) {
   await openPerform(page);
   const panel = page.getByRole('region', {name: 'Staged cues'});
@@ -170,20 +307,21 @@ async function replPhase(page) {
   return {instances: show.instances.map(instance => instance['cue-id']), steps: stageSteps(show).length};
 }
 
-// A private profile under the output directory; WebGL rendering is not under test here.
-const context = await chromium.launchPersistentContext(join(directory, `profile-${phase}`), {
-  executablePath, headless: true, viewport: {width: 1440, height: 900},
-  args: ['--headless=new', '--disable-dev-shm-usage', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+// Playwright creates and cleans up the private profile under the system temp directory.
+const browser = await chromium.launch({
+  executablePath, headless: true,
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 try {
-  const page = context.pages()[0] || await context.newPage();
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const phases = {studio: studioPhase, grid: gridPhase, colour: colourPhase, repl: replPhase};
+  const phases = {studio: studioPhase, grid: gridPhase, colour: colourPhase, repl: replPhase,
+                  xy: xyPhase, 'rapid-now': page => rapidLaunchPhase(page, false),
+                  'rapid-grid': page => rapidLaunchPhase(page, true)};
   const result = await phases[phase](page);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({phase, ...result}));
-  await writeFile(join(directory, `${phase}.json`), JSON.stringify(result, null, 2));
+  if (result) await saveResult(phase, result);
 } finally {
-  await context.close();
+  await browser.close();
 }
