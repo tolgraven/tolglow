@@ -66,8 +66,10 @@
   (or (.poll ^LinkedBlockingQueue (:messages client) 3 TimeUnit/SECONDS)
       (throw (ex-info "Expected a pushed state message" {}))))
 
-(defn- send-control [client data]
-  (.get (.sendText ^WebSocket (:socket client) (transit/encode data) true) 3 TimeUnit/SECONDS))
+(defn- send-control
+  ([client data] (send-control client data (.toNanos TimeUnit/SECONDS 3)))
+  ([client data timeout-ns]
+   (.get (.sendText ^WebSocket (:socket client) (transit/encode data) true) (long timeout-ns) TimeUnit/NANOSECONDS)))
 
 (defn- acknowledge [client message] (send-control client {:op :ack :token (:token message)}))
 
@@ -78,6 +80,40 @@
                   :set (assoc-in data path value)
                   :remove (update-in data (vec (butlast path)) dissoc (peek path))))
               base changes)))
+
+(defn- await-stream-state! [client cursor transition matches?]
+  ;; A slow query can publish an earlier result with :stale, then its fresh
+  ;; result after the ACK. Install and acknowledge every intervening frame.
+  (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/SECONDS 3))]
+    (loop [first-kind nil]
+      (let [remaining (- deadline (System/nanoTime))
+            frame (when (pos? remaining)
+                    (.poll ^LinkedBlockingQueue (:messages client) remaining TimeUnit/NANOSECONDS))
+            {:keys [kind token base-token]} frame]
+        (when-not frame
+          (throw (ex-info "Expected Studio stream transition"
+                          {:transition transition :last-frame (select-keys @cursor [:kind :token :base-token])
+                           :subscriptions (get-in @cursor [:view :subscriptions])})))
+        (when-not (and (string? token)
+                       (case kind
+                         :full (nil? base-token)
+                         :patch (and (some? base-token) (= base-token (:token @cursor)))
+                         false))
+          (throw (ex-info "Studio state frame has the wrong base"
+                          {:transition transition :kind kind :base-token base-token :expected (:token @cursor)})))
+        (let [next (assoc frame :view (apply-patch (:view @cursor) frame))
+              first-kind (or first-kind kind)]
+          (reset! cursor next)
+          (send-control client {:op :ack :token token} (max 0 (- deadline (System/nanoTime))))
+          (if (matches? next)
+            (assoc next :first-kind first-kind)
+            (recur first-kind)))))))
+
+(defn- fresh-result? [query matches?]
+  (fn [frame]
+    (let [result (get-in frame [:view :subscriptions query])]
+      (and (contains? result :value) (not (:stale result)) (not (:error result))
+           (matches? (:value result))))))
 
 (deftest queued-checkpoint-results-follow-the-actual-owner-commit
   (let [directory (.toFile (Files/createTempDirectory "tolglow-checkpoint-stream-" (make-array FileAttribute 0)))
@@ -604,23 +640,27 @@
         next-projection-started (CountDownLatch. 1)
         finish-next-projection (CountDownLatch. 1)
         take! (fn [client] (let [frame (receive client)] (acknowledge client frame) frame))
-        observed-value #(get-in % [:view :subscriptions query :value])
+        a-cursor (atom nil)
+        b-cursor (atom nil)
+        empty-subscriptions? #(= {} (get-in % [:view :subscriptions]))
+        blue {:color :blue :fixture :fixture/one :generation 1}
+        green {:color :green :fixture :fixture/one :generation 2}
         watch-count #(count (.getWatches observed))]
     (try
       (stream/publish! hub {:model model})
       (let [spectator (connect server "spectator")
             a (connect server "surface-a&view=queries")
-            _ (take! a)
+            _ (await-stream-state! a a-cursor :first-reader-baseline empty-subscriptions?)
             a-state (first (filter #(:query-only? @%) (vals @(:clients hub))))
             b (connect server "surface-b&view=queries")]
         (try
-          (take! b)
-          (doseq [client [a b]]
+          (await-stream-state! b b-cursor :second-reader-baseline empty-subscriptions?)
+          (doseq [[client cursor] [[a a-cursor] [b b-cursor]]]
             (send-control client {:op :queries :queries [query]})
-            (is (= {:color :blue :fixture :fixture/one :generation 1} (observed-value (take! client)))))
+            (await-stream-state! client cursor :first-surface-sample (fresh-result? query #{blue})))
           (let [spectator-base (take! spectator)]
             (send-control a {:op :queries :queries []})
-            (is (empty? (get-in (take! a) [:view :subscriptions])))
+            (await-stream-state! a a-cursor :first-reader-unsubscribed empty-subscriptions?)
             (is (= 1 @mounts (watch-count)))
             (stream/publish! hub {:model (assoc model :frame-number 1)
                                   :projection-started projection-started :finish-projection finish-projection})
@@ -640,10 +680,9 @@
               (is (= 2 (:frame-number (apply-patch first-pass (take! spectator)))))
               (is (= 1 @mounts) "A fresh delivery pass sees the new demand and waits for the retiring producer"))
             (.countDown finish-close)
-            (is (empty? (get-in (take! b) [:view :subscriptions])))
-            (let [remounted (take! a)]
-              (is (= :full (:kind remounted)))
-              (is (= {:color :green :fixture :fixture/one :generation 2} (observed-value remounted))))
+            (await-stream-state! b b-cursor :last-reader-unsubscribed empty-subscriptions?)
+            (let [remounted (await-stream-state! a a-cursor :replacement-surface-sample (fresh-result? query #{green}))]
+              (is (= :full (:first-kind remounted))))
             (is (= [[1 :blue] [2 :green]] @samples) "The pre-removal delivery pass cannot sample the retired lease")
             (is (= 1 (watch-count)))
             (stream/publish! hub {:model (assoc model :frame-number 3)
@@ -1126,60 +1165,65 @@
         query [:studio/observation-demand :rig]
         client (connect server "ipad")
         other (connect server "ipad")
-        acquire #(rx/acquire! system [:browser/observation source] identity)
-        claim! (fn [client]
-                 (acknowledge client (receive client))
+        cursor (atom nil)
+        other-cursor (atom nil)
+        active-reader (atom nil)
+        acquire! #(reset! active-reader (rx/acquire! system [:browser/observation source] identity))
+        release! #(when-let [reader (first (reset-vals! active-reader nil))] ((:close! reader)))
+        empty-grants? (fresh-result? query #(= {} %))
+        claim! (fn [client cursor]
+                 (await-stream-state! client cursor :initial-baseline #(= :full (:kind %)))
                  (send-control client {:op :queries :queries [query]})
-                 (let [frame (receive client)]
-                   (acknowledge client frame)
-                   (:view frame)))
-        grants #(get-in % [:subscriptions query :value])
-        next-view (fn [client before]
-                    (let [frame (receive client)] (acknowledge client frame) (apply-patch before frame)))
+                 (await-stream-state! client cursor :provider-without-a-reader empty-grants?))
+        grant! (fn [client cursor transition prior-tokens]
+                 (let [matches? (fn [grants]
+                                  (let [{:keys [sampler token]} (get grants source)]
+                                    (and (= #{source} (set (keys grants))) (= :center-rgb sampler)
+                                         (string? token) (seq token) (not (contains? prior-tokens token)))))
+                       frame (await-stream-state! client cursor transition (fresh-result? query matches?))]
+                   (get-in frame [:view :subscriptions query :value source])))
+        resync! (fn [client cursor expected-grants]
+                  ;; A resync runs after the preceding observation on this socket.
+                  ;; Queued patches can arrive first, and a full can carry a stale result.
+                  (send-control client {:op :resync})
+                  (let [full? (volatile! false)
+                        current? (fresh-result? query #{expected-grants})]
+                    (await-stream-state! client cursor :observation-resync
+                                         (fn [frame]
+                                           (when (= :full (:kind frame)) (vreset! full? true))
+                                           (and @full? (current? frame))))))
         packet (fn [grant rgb]
                  (merge (select-keys grant [:show :token])
                         {:op :observation :query query :source source :sequence 1
                          :frame-number 0 :sampled-ms 500 :completed-ms 501 :value rgb}))]
     (try
-      (let [base (claim! client)
-            backup (claim! other)
-            reader (acquire)]
-        (is (= {} (grants base) (grants backup)))
-        (let [started (next-view client base) grant (get (grants started) source)]
-          (is (= :center-rgb (:sampler grant)))
-          (send-control other (packet grant [99 99 99]))
-          (send-control other {:op :resync})
-          (next-view other backup)
-          (rx/publish! system)
-          (is (nil? @(:signal reader)) "A second socket cannot borrow the first socket's grant")
-          (send-control client (packet grant [12 34 56]))
-          ;; A :resync is ordered behind its preceding observation on this same
-          ;; socket. The show can stay paused while producers join and leave.
-          (send-control client {:op :resync})
-          (let [synced (next-view client started)]
+      (claim! client cursor)
+      (claim! other other-cursor)
+      (let [reader (acquire!)
+            grant (grant! client cursor :first-reader-grant #{})]
+        (send-control other (packet grant [99 99 99]))
+        (resync! other other-cursor {})
+        (rx/publish! system)
+        (is (nil? @(:signal reader)) "A second socket cannot borrow the first socket's grant")
+        (send-control client (packet grant [12 34 56]))
+        (resync! client cursor {source grant})
+        (rx/publish! system)
+        (is (= [12 34 56] (:value @(:signal reader))))
+        (release!)
+        (await-stream-state! client cursor :last-reader-revoked empty-grants?)
+        (let [reader (acquire!)
+              restarted-grant (grant! client cursor :reacquired-reader-grant #{(:token grant)})]
+          (.abort ^WebSocket (:socket client))
+          (let [next-grant (grant! other other-cursor :promoted-provider-grant #{(:token grant) (:token restarted-grant)})]
+            (send-control other (packet grant [1 2 3]))
+            (resync! other other-cursor {source next-grant})
             (rx/publish! system)
-            (is (= [12 34 56] (:value @(:signal reader))))
-            ((:close! reader))
-            (let [stopped (next-view client synced) reader (acquire)]
-              (is (= {} (grants stopped)))
-              (let [restarted (next-view client stopped)]
-                (is (not= (:token grant) (get-in (grants restarted) [source :token])))
-                (.abort ^WebSocket (:socket client))
-                (let [promoted (next-view other backup)
-                      next-grant (get (grants promoted) source)]
-                  (is (not= (:token grant) (:token next-grant)))
-                  (send-control other (packet grant [1 2 3]))
-                  (send-control other {:op :resync})
-                  (let [fenced (next-view other promoted)]
-                    (rx/publish! system)
-                    (is (nil? @(:signal reader)))
-                    (send-control other (packet next-grant [2 4 8]))
-                    (send-control other {:op :resync})
-                    (next-view other fenced)
-                    (rx/publish! system)
-                    (is (= [2 4 8] (:value @(:signal reader))))))
-                ((:close! reader)))))))
-      (finally (.abort ^WebSocket (:socket client)) (.abort ^WebSocket (:socket other))
+            (is (nil? @(:signal reader)) "The promoted socket cannot use a retired token")
+            (send-control other (packet next-grant [2 4 8]))
+            (resync! other other-cursor {source next-grant})
+            (rx/publish! system)
+            (is (= [2 4 8] (:value @(:signal reader)))))))
+      (finally (release!) (.abort ^WebSocket (:socket client)) (.abort ^WebSocket (:socket other))
                (show/stop! runtime) (.stop server)))))
 
 (deftest workspace-check-status-is-pushed-without-advancing-the-show
