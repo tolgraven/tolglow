@@ -808,3 +808,24 @@
       (is (= 2 (:captures @state)))
       (is (= #{:red :blue} (set (keys (:cues (:layout @state))))))
       (finally (show/stop! rt)))))
+
+(deftest a-lost-release-across-hand-back-clears-on-the-next-clip-note
+  (let [{:keys [rt] :as f} (fixture)]
+    (try
+      (let [[host] (sent! f)]
+        (await-companion! f 12 #(and (= (:track-id host) (:capture-host %)) (:capture-playing? %)))
+        (note! f :note-on 36)
+        (at! f 13)
+        (is (= :executed (:status (show/focus-capture! rt {:handoff? true}))))
+        (at! f 14)
+        (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+        ;; Simulate a loop edit that suppressed the original note-off.
+        (show/sync-action! rt :handoff {:mode :lighting})
+        (at! f 15)
+        (note! f :note-on 36)
+        (at! f 16)
+        (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+        (note! f :note-off 36)
+        (at! f 17)
+        (is (empty? (capture-instances rt))))
+      (finally (show/stop! rt)))))

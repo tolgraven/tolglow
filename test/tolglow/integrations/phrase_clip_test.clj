@@ -242,3 +242,31 @@
             {p :player commands :commands} (clip/play p [off on] (envelope "d"))]
         (is (= [[:instance/end "0:1"] [:cue/launch nil]] (mapv (juxt :op :instance-id) commands)))
         (is (= 1 (count (:runs p))))))))
+
+(deftest a-stalled-batch-releases-both-the-held-and-retriggered-note
+  (let [layout (layout-for phrase)
+        pitch (get-in layout [:cues :wash :pitch])
+        on {:type :note-on :note pitch :velocity 100 :channel 1}
+        off (assoc on :velocity 0)
+        {held :player} (clip/play (clip/player layout) [on] (envelope "held"))
+        {bound :player} (clip/acknowledge held {:command-id "held/0" :status :accepted :instance-id "0:1"} (envelope "ack"))
+        {pending :player commands :commands} (clip/play bound [off on off] (envelope "burst"))
+        {done :player ends :commands} (clip/acknowledge pending {:command-id "burst/1" :status :accepted :instance-id "0:2"} (envelope "ack"))]
+    (is (= [[:instance/end "0:1"] [:cue/launch nil]] (mapv (juxt :op :instance-id) commands)))
+    (is (= [[:instance/end "0:2"]] (mapv (juxt :op :instance-id) ends)))
+    (is (empty? (:runs done)))))
+
+(deftest a-bound-clip-retrigger-replaces-its-own-unreleased-note
+  (let [layout (layout-for phrase)
+        on {:type :note-on :note (get-in layout [:cues :wash :pitch]) :velocity 100 :channel 1 :track-id "cue-track"}
+        off (assoc on :type :note-off)
+        initial (clip/player layout {} {"cue-track" 1 "other-track" 1})
+        {two :player} (clip/play initial [on (assoc on :track-id "other-track")] (envelope "first"))
+        bind-run (fn [p cmd instance] (:player (clip/acknowledge p {:command-id cmd :status :accepted :instance-id instance} (envelope "ack"))))
+        both (-> two (bind-run "first/0" "0:1") (bind-run "first/1" "0:2"))
+        {renewed :player cmds :commands} (clip/play both [on] (envelope "renew"))
+        bound (bind-run renewed "renew/1" "0:3")
+        {done :player ends :commands} (clip/play bound [off] (envelope "off"))]
+    (is (= [[:instance/end "0:1"] [:cue/launch nil]] (mapv (juxt :op :instance-id) cmds)))
+    (is (= [[:instance/end "0:3"]] (mapv (juxt :op :instance-id) ends)))
+    (is (= ["0:2"] (mapv :instance-id (:runs done))))))

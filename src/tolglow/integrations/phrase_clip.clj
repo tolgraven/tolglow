@@ -518,6 +518,43 @@
 (defn- update-run [player id f]
   (update player :runs (fn [runs] (mapv #(if (= id (:id %)) (f %) %) runs))))
 
+(defn- midi-action [{:keys [type velocity]}]
+  (case type
+    :note-off :release
+    :note-on (if (pos? (or velocity 0)) :launch :release)
+    :cc :controller
+    nil))
+
+(defn- ordered-playback-events [runs events]
+  ;; Spend each previously held note once. Further releases must retain their
+  ;; arrival order with this beat's launches, even for a very short note.
+  (let [held (frequencies (map (juxt :track-id :pitch) (remove :ended? runs)))
+        partition-event
+        (fn [batch {:keys [note] :as event}]
+          (let [key [(::capture-track event) note]]
+            (case (midi-action event)
+              :release (if (pos? (get-in batch [:held key] 0))
+                         (-> batch (update-in [:held key] dec) (update :releases conj event))
+                         (update batch :notes conj event))
+              :launch (update batch :notes conj event)
+              :controller (update batch :controllers conj event)
+              batch)))
+        {:keys [releases controllers notes]}
+        (reduce partition-event {:held held :releases [] :controllers [] :notes []} events)]
+    (concat releases controllers notes)))
+
+(defn- release-note [acc pitch track env]
+  (let [player (:player acc)
+        run (some #(when (and (= pitch (:pitch %)) (= track (:track-id %)) (not (:ended? %))) %) (:runs player))]
+    (cond
+      (:instance-id run)
+      (-> acc
+          (update-in [:player :runs] #(filterv (fn [other] (not= (:id run) (:id other))) %))
+          (update :commands conj (command player (env) :instance/end {:instance-id (:instance-id run)})))
+
+      run (update acc :player update-run (:id run) #(assoc % :ended? true))
+      :else acc)))
+
 (defn play
   "Decode the MIDI events Live played at one beat. envelope-fn returns the
   shared command envelope (:command-id :show-id :epoch :time-ms) for the n-th
@@ -525,7 +562,7 @@
   then note-ons, matching the clip renderer. A note-off that arrived after a
   launch of its pitch in the same batch, with no older run of that pitch to
   end, is the end of that launch (a short note, or a burst after a stall),
-  so it is applied after the launches. Returns {:player :commands}.
+  so it follows its launch in arrival order. Returns {:player :commands}.
   Launches stay pending until `acknowledge`; values and releases addressed to
   a pending run are applied when its receipt arrives."
   [player events envelope-fn]
@@ -535,34 +572,17 @@
         ;; onto a musician's track) is not a capture track and is dropped.
         events (->> events
                     (keep #(if-let [ch (get by-track (:track-id %))]
-                             (assoc % :channel ch)
+                             (assoc % :channel ch ::capture-track (:track-id %))
                              (when-not (and (seq by-track) (:track-id %)) %)))
                     (filter #(contains? chs (:channel %))))
-        rank #(case (:type %) :note-off 0 :cc 1 :note-on (if (pos? (or (:velocity %) 0)) 2 0) 3)
-        ;; Note-offs whose own launch is earlier in this batch: apply them last.
-        running (set (keep #(when-not (:ended? %) (:pitch %)) (:runs player)))
-        late (:late (reduce (fn [{:keys [launched] :as acc} [i e]]
-                              (case (long (rank e))
-                                2 (update acc :launched conj (:note e))
-                                0 (if (and (contains? launched (:note e)) (not (contains? running (:note e))))
-                                    (update acc :late conj i)
-                                    acc)
-                                acc))
-                            {:launched #{} :late #{}} (map-indexed vector events)))
-        order (fn [[i e]] (if (contains? late i) 3 (rank e)))
         n (volatile! 0)
         env #(envelope-fn (dec (vswap! n inc)))]
     (->
      (reduce
      (fn [{:keys [player commands] :as acc} {:keys [type note controller value] :as event}]
-       (case (long (rank event))
-         0 (if-let [run (some #(when (and (= note (:pitch %)) (not (:ended? %))) %) (:runs player))]
-             (if-let [id (:instance-id run)]
-               {:player (update player :runs (fn [runs] (vec (remove #(= (:id run) (:id %)) runs))))
-                :commands (conj commands (command player (env) :instance/end {:instance-id id}))}
-               {:player (update-run player (:id run) #(assoc % :ended? true)) :commands commands})
-             acc)
-         1 (let [index (:by-cc player)
+       (case (midi-action event)
+         :release (release-note acc note (::capture-track event) env)
+         :controller (let [index (:by-cc player)
                  [cc part] (cond (contains? index controller) [controller :msb]
                                  (contains? index (- controller 32)) [(- controller 32) :lsb])]
              (if-not cc acc
@@ -587,20 +607,24 @@
                                       (conj commands cmd))})
                        :else {:player (update-run player (:id run) #(assoc-in % [:updates (:param lane)] v))
                               :commands commands}))))))
-         2 (if-let [cue-id (get-in player [:pitch->cue note])]
+         :launch (if-let [cue-id (get-in player [:pitch->cue note])]
              ;; The launch takes values written at this beat and values held since
              ;; the cue last ran; values written during an earlier run stayed there.
-             (let [params (into {} (for [[[c p] v] (merge (:held player) (:fresh player)) :when (= c cue-id)] [p v]))
+             (let [track (::capture-track event)
+                   ;; Live replaces a repeated pitch on the same capture track.
+                   ;; Release a stale run when a loop edit lost its note-off.
+                   {:keys [player commands]} (if track (release-note acc note track env) acc)
+                   params (into {} (for [[[c p] v] (merge (:held player) (:fresh player)) :when (= c cue-id)] [p v]))
                    cmd (command player (env) :cue/launch {:cue-id cue-id :launch {:mode :persistent :params params}})
                    id (:serial player)]
                {:player (-> player (update :serial inc)
                             (update :held #(into {} (remove (fn [[[c _] _]] (= c cue-id))) %))
-                            (update :runs conj {:id id :pitch note :cue-id cue-id :command-id (:command-id cmd)}))
+                            (update :runs conj {:id id :pitch note :track-id track :cue-id cue-id :command-id (:command-id cmd)}))
                 :commands (conj commands cmd)})
              acc)
          acc))
      {:player (dissoc player :fresh) :commands []}
-     (map second (sort-by order (map-indexed vector events))))
+     (ordered-playback-events (:runs player) events))
     (update :player dissoc :fresh))))
 
 (defn acknowledge

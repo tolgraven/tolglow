@@ -227,7 +227,7 @@ arrives. Overlapping activations of one cue share its lanes, which address
 the latest activation. Independent envelopes per overlapping run need the
 one-clip-per-run tracks of #683. Live clips keep no MIDI channel, so the
 companion tags clip playback with the track that played it and the player maps
-that track to its layout channel (`live-connection/track-channels`). In the
+that track to its layout channel (`live-connection/track-channels`). If a loop edit drops a note-off, the next launch of the same pitch on that capture track releases its previous run. Runs on other tracks keep their own releases. In the
 show runtime the player is attached to the Live bridge (see *Send a capture to
 Live* below).
 
