@@ -4,6 +4,7 @@
   (:require [clojure.string :as str]
             [cognitect.transit :as wire]
             [re-frame.core :as rf]
+            [reagent.core :as r]
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]
@@ -550,27 +551,57 @@
                :value (get form stage "") :on-change (edit! stage)}]])
    (when-let [warning (envelope-warning form)] [:p.small.muted {:role "note"} warning])])
 
+(defn- reveal-envelope-input! [^js form]
+  (let [document (.-ownerDocument form)
+        window (.-defaultView document)
+        input (.-activeElement document)]
+    (when (and (.contains form input) (= "INPUT" (.-tagName input))
+               (.-matches (.matchMedia window "(max-width: 600px)")))
+      (let [viewport (.-visualViewport window)
+            top (if viewport (.-offsetTop viewport) 0)
+            bottom (if viewport (+ top (.-height viewport)) (.-innerHeight window))
+            nav (some-> (.querySelector document ".sidebar") .getBoundingClientRect)
+            bottom (if (and nav (pos? (.-height nav)) (< top (.-top nav) bottom)) (.-top nav) bottom)
+            offset (+ 8 (- (.-bottom (.getBoundingClientRect input)) bottom))]
+        (when (pos? offset) (.scrollBy window #js {:top (js/Math.ceil offset) :behavior "instant"}))))))
+
+(defn- envelope-viewport-ref []
+  (let [detach! (volatile! nil)]
+    (fn [^js form]
+      (when-let [f @detach!] (f))
+      (vreset! detach!
+               (when form
+                 (let [window (.. form -ownerDocument -defaultView)
+                       viewport (or (.-visualViewport window) window)
+                       reveal! (fn [_] (reveal-envelope-input! form))]
+                   (.addEventListener viewport "resize" reveal!)
+                   (fn [] (.removeEventListener viewport "resize" reveal!)))))
+      nil)))
+
 (defn- saved-envelope-form [row link editor connected?]
-  (let [stale? (stale-envelope? editor link)
-        pending? (some? (:request editor))
-        disabled? (or (not connected?) stale? pending?)
-        envelope (:envelope (or (:basis editor) link))
-        form (merge (envelope-form envelope) (:draft editor))]
-    [:form.knob-envelope-form
-     {:on-submit #(do (.preventDefault %) (rf/dispatch [::save-envelope row]))}
-     [:div.knob-add-grid
-      [envelope-fields form envelope (saved-accelerate-offered? link) disabled?
-       (fn [stage] #(rf/dispatch [::draft-envelope row stage (input-value %)]))]]
-     (when-let [error (:error editor)]
-       [:p.knob-error {:role "alert"} error])
-     (when stale?
-       [:p.small.muted {:role "status"} "The show has new timings for this link."])
-     [:div.knob-envelope-actions
-      [:button.button {:type "submit" :disabled (or disabled? (empty? (:draft editor)))}
-       (if pending? "Saving envelope…" "Save envelope")]
-      (when stale?
-        [:button.text-button {:type "button" :on-click #(rf/dispatch [::use-current-envelope row])}
-         "Use current envelope"])]]))
+  (r/with-let [viewport-ref (envelope-viewport-ref)]
+    (let [stale? (stale-envelope? editor link)
+          pending? (some? (:request editor))
+          disabled? (or (not connected?) stale? pending?)
+          envelope (:envelope (or (:basis editor) link))
+          form (merge (envelope-form envelope) (:draft editor))]
+      [:form.knob-envelope-form
+       {:ref viewport-ref
+        :on-focus (fn [^js event] (reveal-envelope-input! (.-currentTarget event)))
+        :on-submit #(do (.preventDefault %) (rf/dispatch [::save-envelope row]))}
+       [:div.knob-add-grid
+        [envelope-fields form envelope (saved-accelerate-offered? link) disabled?
+         (fn [stage] #(rf/dispatch [::draft-envelope row stage (input-value %)]))]]
+       (when-let [error (:error editor)]
+         [:p.knob-error {:role "alert"} error])
+       (when stale?
+         [:p.small.muted {:role "status"} "The show has new timings for this link."])
+       [:div.knob-envelope-actions
+        [:button.button {:type "submit" :disabled (or disabled? (empty? (:draft editor)))}
+         (if pending? "Saving envelope…" "Save envelope")]
+        (when stale?
+          [:button.text-button {:type "button" :on-click #(rf/dispatch [::use-current-envelope row])}
+           "Use current envelope"])]])))
 
 (defn- link-row [db knob typed-link connected?]
   (let [knob-id (:id knob) link-id (:id typed-link)
