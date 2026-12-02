@@ -862,9 +862,13 @@
         setup! live-capture/setup!]
     (try
       (at! f 0)
-      (perform! f)
       (start-bridge! f)
-      (show/capture-phrase! rt {:bars 1 :end-beat 2})
+      (let [red (show/submit! rt :command {:op :cue/launch :cue-id :red :source performer
+                                           :launch {:mode :persistent}})]
+        (at! f 1)
+        (is (= :accepted (:status (deref red 2000 nil)))))
+      (at! f 4)
+      (show/capture-phrase! rt {:bars 1 :end-beat 4})
       (is (= #{:red} (set (keys (get-in @(:phrase-capture rt) [:layout :cues])))))
       (with-redefs [live-capture/setup! (fn [connection desired]
                                           (deliver entered true)
@@ -873,6 +877,11 @@
         (let [reply (future (show/setup-live-capture! rt))]
           (try
             (is (true? (deref entered 5000 false)))
+            (let [blue (show/submit! rt :command {:op :cue/launch :cue-id :blue :source performer
+                                                  :launch {:mode :persistent}})]
+              (at! f 5)
+              (is (= :accepted (:status (deref blue 2000 nil)))))
+            (at! f 8)
             (show/capture-phrase! rt {:bars 1 :end-beat 8})
             (let [allocated (:layout @(:phrase-capture rt))]
               (is (= #{:red :blue} (set (keys (:cues allocated)))))
