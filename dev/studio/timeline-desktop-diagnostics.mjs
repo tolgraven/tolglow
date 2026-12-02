@@ -6,25 +6,54 @@ const field = (map, key) => map?.get?.(transit.keyword(key));
 const word = value => transit.isKeyword(value) ? String(value).slice(1) : value;
 const read = payload => transit.reader('json').read(String(payload));
 
+const timelineQuery = query => Array.isArray(query) && word(query[0]) === 'timeline/view' && field(query[1], 'bars') === 8;
+const viewFields = new Set(['runtime-id', 'show-id', 'epoch', 'frame-number', 'subscriptions']);
+const sampleFields = new Set(['beat', 'time-ms', 'playing?', 'sections', 'grid']);
+
+function relevant([root, query, part, value]) {
+  return root === undefined || (viewFields.has(word(root)) &&
+    (word(root) !== 'subscriptions' || query === undefined ||
+      (timelineQuery(query) && (word(part) !== 'value' || value === undefined || sampleFields.has(word(value))))));
+}
+
+function changeEntry(parent, key, value, remove) {
+  if (Array.isArray(parent)) {
+    if (remove) throw new Error('A state patch cannot remove a vector entry');
+    const copy = parent.slice();
+    copy[key] = value;
+    return copy;
+  }
+  // Keep decoded maps immutable. In transit-js 0.8.874, updating an
+  // existing key via the mutable hashed map can leave its old value.
+  const entries = [];
+  parent.forEach((child, entry) => {
+    if (!transit.equals(entry, key)) entries.push(entry, child);
+  });
+  if (!remove) entries.push(key, value);
+  return transit.map(entries);
+}
+
 function applyChange(view, [op, path, value]) {
+  const remove = word(op) === 'remove';
+  if (!remove && word(op) !== 'set') throw new Error('Unsupported Timeline state patch');
   if (path.length === 0) {
-    if (word(op) !== 'set') throw new Error('A patch cannot remove the view');
+    if (remove) throw new Error('A patch cannot remove the view');
     return value;
   }
-  let parent = view;
-  for (const key of path.slice(0, -1)) parent = Array.isArray(parent) ? parent[key] : parent.get(key);
-  const key = path.at(-1);
-  if (Array.isArray(parent) && word(op) === 'set') parent[key] = value;
-  else if (word(op) === 'set') parent.set(key, value);
-  else if (word(op) === 'remove') parent.delete(key);
-  else throw new Error('Unsupported Timeline state patch');
-  return view;
+  if (!relevant(path)) return view;
+  const applyAt = (parent, index) => {
+    const key = path[index];
+    if (index === path.length - 1) return changeEntry(parent, key, value, remove);
+    const child = Array.isArray(parent) ? parent[key] : parent.get(key);
+    return changeEntry(parent, key, applyAt(child, index + 1), false);
+  };
+  return applyAt(view, 0);
 }
 
 function timelineSample(view, token) {
   let result;
   field(view, 'subscriptions')?.forEach((entry, query) => {
-    if (word(query[0]) === 'timeline/view' && field(query[1], 'bars') === 8) result = entry;
+    if (timelineQuery(query)) result = entry;
   });
   const sample = field(result, 'value');
   const stale = field(result, 'stale');

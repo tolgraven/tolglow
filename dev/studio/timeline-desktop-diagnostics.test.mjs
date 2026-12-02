@@ -39,6 +39,29 @@ test('an observer follows acknowledged full/patch tokens and records stale owner
   assert.deepEqual(faults, []);
 });
 
+test('an acknowledged patch replaces entries in large owner maps', () => {
+  const samples = [], faults = [];
+  const observer = stateObserver(samples, faults);
+  const filler = Object.fromEntries(Array.from({length: 40}, (_, i) => ['other-' + i, i]));
+  const value = asMap({...filler, beat: 50, 'time-ms': 25000, 'playing?': true});
+  const view = asMap({...filler, 'runtime-id': 'runtime', 'show-id': 'venue', epoch: 0, 'frame-number': 12,
+    subscriptions: transit.map([query, asMap({value})])});
+  const protocol = 'tolglow-state/2';
+  observer.received(wire({protocol, kind: keyword('full'), token: 'base', view}));
+  observer.sent(wire({op: keyword('ack'), token: 'base'}));
+  const path = [keyword('subscriptions'), query, keyword('value')];
+  observer.received(wire({protocol, kind: keyword('patch'), token: 'later', 'base-token': 'base', changes: [
+    [keyword('set'), [keyword('frame-number')], 13],
+    [keyword('set'), [...path, keyword('beat')], 50.05],
+    [keyword('set'), [...path, keyword('time-ms')], 25025],
+  ]}));
+  observer.sent(wire({op: keyword('ack'), token: 'later'}));
+  assert.deepEqual(samples.map(({frame, beat, timeMs}) => [frame, beat, timeMs]), [
+    [12, 50, 25000], [13, 50.05, 25025],
+  ]);
+  assert.deepEqual(faults, []);
+});
+
 test('the observer refuses to attribute a patch to the wrong base', () => {
   const samples = [], faults = [];
   const observer = stateObserver(samples, faults);
