@@ -1,0 +1,778 @@
+{
+  "issue": 962,
+  "browser": "Chromium 156.0.8078.79 on Debian GNU/Linux 13",
+  "pipeline": "Headless Linux Chromium; ANGLE with SwiftShader",
+  "boundary": "Projected rig and output rows at the browser API, loopback HTTP, no live fixtures",
+  "fixed_desktop_canvas_comparisons_against_initial_dark": {
+    "desktop-unplaced": {
+      "identical_to_dark": true,
+      "pixels_with_any_RGB_delta_over_10": 0,
+      "mean_absolute_RGB_delta": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "desktop-placed": {
+      "identical_to_dark": false,
+      "pixels_with_any_RGB_delta_over_10": 411,
+      "mean_absolute_RGB_delta": [
+        1.084,
+        1.085,
+        1.088
+      ]
+    },
+    "desktop-null": {
+      "identical_to_dark": true,
+      "pixels_with_any_RGB_delta_over_10": 0,
+      "mean_absolute_RGB_delta": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "desktop-blackout": {
+      "identical_to_dark": true,
+      "pixels_with_any_RGB_delta_over_10": 0,
+      "mean_absolute_RGB_delta": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "baseline": {
+    "revision": "e2fd3850167c3a1f65d58f094d48851a43c03103",
+    "asset_sha256": {
+      "preview.js": "97a39c70298e0c7176acf83187dfc7fa2af5724d7b82826f9ec09902bfe85c3a",
+      "preview-worker.js": "017b206b1fc136d8037c81a022dc953e136aa707a3207661f31a6cc5d4df0535"
+    },
+    "observations": {
+      "desktop-dark": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 1
+        },
+        "status": "desktop \u00b7 1 shadows \u00b7 work light",
+        "activity": [
+          true
+        ],
+        "thread": "worker",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "desktop",
+        "frames": 1,
+        "activeLights": 0,
+        "lightIds": [],
+        "meshes": 1,
+        "fixtureCount": 1,
+        "lightCap": 1,
+        "lightLod": {
+          "budget": 1,
+          "full": 0,
+          "faked": 0,
+          "fading": false,
+          "fakedBeams": 0,
+          "footprints": 0
+        },
+        "raster": [
+          432,
+          243
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 2,
+        "root": null,
+        "optical": null
+      },
+      "desktop-unplaced": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 1
+        },
+        "status": "Preview unavailable: n is not iterable (cannot read property undefined)",
+        "activity": [
+          true,
+          false,
+          true
+        ],
+        "thread": "worker",
+        "failure": "n is not iterable (cannot read property undefined)",
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "desktop",
+        "frames": 2,
+        "activeLights": 0,
+        "lightIds": [],
+        "meshes": 1,
+        "fixtureCount": 1,
+        "lightCap": 1,
+        "lightLod": {
+          "budget": 1,
+          "full": 0,
+          "faked": 0,
+          "fading": false,
+          "fakedBeams": 0,
+          "footprints": 0
+        },
+        "raster": [
+          432,
+          243
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 2,
+        "root": null,
+        "optical": null
+      },
+      "low-meshed": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 1
+        },
+        "status": "Preview unavailable: n is not iterable (cannot read property undefined)",
+        "activity": [
+          true,
+          false,
+          true
+        ],
+        "thread": "main",
+        "failure": "n is not iterable (cannot read property undefined)",
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "low",
+        "frames": 1,
+        "activeLights": 33,
+        "lightIds": [
+          "fixture-33",
+          "fixture-2",
+          "fixture-3",
+          "fixture-4",
+          "fixture-5",
+          "fixture-6",
+          "fixture-7",
+          "fixture-8",
+          "fixture-9",
+          "fixture-10",
+          "fixture-11",
+          "fixture-12",
+          "fixture-13",
+          "fixture-14",
+          "fixture-15",
+          "fixture-16",
+          "fixture-17",
+          "fixture-18",
+          "fixture-19",
+          "fixture-20",
+          "fixture-21",
+          "fixture-22",
+          "fixture-23",
+          "fixture-24",
+          "fixture-25",
+          "fixture-26",
+          "fixture-27",
+          "fixture-28",
+          "fixture-29",
+          "fixture-30",
+          "fixture-31",
+          "fixture-32",
+          "fixture-1"
+        ],
+        "meshes": 32,
+        "fixtureCount": 32,
+        "lightCap": 4,
+        "lightLod": {
+          "budget": 4,
+          "full": 4,
+          "faked": 28,
+          "fading": false,
+          "fakedBeams": 33,
+          "footprints": 29
+        },
+        "raster": [
+          324,
+          182
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 3,
+        "root": [
+          0,
+          0,
+          0
+        ],
+        "optical": null,
+        "meshless": false,
+        "originBeam": true
+      },
+      "low-meshless": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 1
+        },
+        "status": "low \u00b7 1 shadows \u00b7 work light \u00b7 33 lit \u00b7 4 full lights",
+        "activity": [
+          true
+        ],
+        "thread": "main",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "low",
+        "frames": 1,
+        "activeLights": 33,
+        "lightIds": [
+          "fixture-33",
+          "fixture-2",
+          "fixture-3",
+          "fixture-4",
+          "fixture-5",
+          "fixture-6",
+          "fixture-7",
+          "fixture-8",
+          "fixture-9",
+          "fixture-10",
+          "fixture-11",
+          "fixture-12",
+          "fixture-13",
+          "fixture-14",
+          "fixture-15",
+          "fixture-16",
+          "fixture-17",
+          "fixture-18",
+          "fixture-19",
+          "fixture-20",
+          "fixture-21",
+          "fixture-22",
+          "fixture-23",
+          "fixture-24",
+          "fixture-25",
+          "fixture-26",
+          "fixture-27",
+          "fixture-28",
+          "fixture-29",
+          "fixture-30",
+          "fixture-31",
+          "fixture-32",
+          "fixture-1"
+        ],
+        "meshes": 32,
+        "fixtureCount": 33,
+        "lightCap": 4,
+        "lightLod": {
+          "budget": 4,
+          "full": 4,
+          "faked": 28,
+          "fading": false,
+          "fakedBeams": 33,
+          "footprints": 29
+        },
+        "raster": [
+          324,
+          182
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 2,
+        "root": null,
+        "optical": null,
+        "meshless": true,
+        "originBeam": true
+      }
+    }
+  },
+  "fixed": {
+    "revision": "f3eefa25da19074d1103970b88ae2814069b7982",
+    "asset_sha256": {
+      "preview.js": "8722338598445f298f7fddb3a19b94585d6951caad9f74c52bcb7c1582a81bc1",
+      "preview-worker.js": "3ca48c83ea0a7a5d2401cfd216705740d2d99fca37e6570c765fc181fe089d33"
+    },
+    "observations": {
+      "desktop-blackout": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 5
+        },
+        "status": "desktop \u00b7 1 shadows \u00b7 work light",
+        "activity": [
+          true,
+          false,
+          true,
+          false,
+          true
+        ],
+        "thread": "worker",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "desktop",
+        "frames": 8,
+        "activeLights": 0,
+        "lightIds": [],
+        "meshes": 1,
+        "fixtureCount": 1,
+        "lightCap": 1,
+        "lightLod": {
+          "budget": 1,
+          "full": 0,
+          "faked": 0,
+          "fading": false,
+          "fakedBeams": 0,
+          "footprints": 0
+        },
+        "raster": [
+          432,
+          243
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 2,
+        "root": null,
+        "optical": null
+      },
+      "desktop-dark": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 1
+        },
+        "status": "desktop \u00b7 1 shadows \u00b7 work light",
+        "activity": [
+          true
+        ],
+        "thread": "worker",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "desktop",
+        "frames": 1,
+        "activeLights": 0,
+        "lightIds": [],
+        "meshes": 1,
+        "fixtureCount": 1,
+        "lightCap": 1,
+        "lightLod": {
+          "budget": 1,
+          "full": 0,
+          "faked": 0,
+          "fading": false,
+          "fakedBeams": 0,
+          "footprints": 0
+        },
+        "raster": [
+          432,
+          243
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 2,
+        "root": null,
+        "optical": null
+      },
+      "desktop-null": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 4
+        },
+        "status": "desktop \u00b7 1 shadows \u00b7 work light",
+        "activity": [
+          true,
+          false,
+          true,
+          false,
+          true
+        ],
+        "thread": "worker",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "desktop",
+        "frames": 7,
+        "activeLights": 1,
+        "lightIds": [
+          "fixture-1"
+        ],
+        "meshes": 1,
+        "fixtureCount": 1,
+        "lightCap": 1,
+        "lightLod": {
+          "budget": 1,
+          "full": 1,
+          "faked": 0,
+          "fading": false,
+          "fakedBeams": 0,
+          "footprints": 0
+        },
+        "raster": [
+          432,
+          243
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 2,
+        "root": null,
+        "optical": null
+      },
+      "desktop-placed": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 3
+        },
+        "status": "desktop \u00b7 1 shadows \u00b7 work light",
+        "activity": [
+          true,
+          false,
+          true
+        ],
+        "thread": "worker",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "desktop",
+        "frames": 6,
+        "activeLights": 1,
+        "lightIds": [
+          "fixture-1"
+        ],
+        "meshes": 1,
+        "fixtureCount": 1,
+        "lightCap": 1,
+        "lightLod": {
+          "budget": 1,
+          "full": 1,
+          "faked": 0,
+          "fading": false,
+          "fakedBeams": 0,
+          "footprints": 0
+        },
+        "raster": [
+          432,
+          243
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 2,
+        "root": null,
+        "optical": null
+      },
+      "desktop-unplaced": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 2
+        },
+        "status": "desktop \u00b7 1 shadows \u00b7 work light",
+        "activity": [
+          true,
+          false,
+          true
+        ],
+        "thread": "worker",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "desktop",
+        "frames": 4,
+        "activeLights": 1,
+        "lightIds": [
+          "fixture-1"
+        ],
+        "meshes": 1,
+        "fixtureCount": 1,
+        "lightCap": 1,
+        "lightLod": {
+          "budget": 1,
+          "full": 1,
+          "faked": 0,
+          "fading": false,
+          "fakedBeams": 0,
+          "footprints": 0
+        },
+        "raster": [
+          432,
+          243
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 2,
+        "root": null,
+        "optical": null
+      },
+      "low-meshed": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 2
+        },
+        "status": "low \u00b7 1 shadows \u00b7 work light \u00b7 32 lit \u00b7 4 full lights",
+        "activity": [
+          true,
+          false,
+          true
+        ],
+        "thread": "main",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "low",
+        "frames": 2,
+        "activeLights": 32,
+        "lightIds": [
+          "fixture-1",
+          "fixture-2",
+          "fixture-3",
+          "fixture-4",
+          "fixture-5",
+          "fixture-6",
+          "fixture-7",
+          "fixture-8",
+          "fixture-9",
+          "fixture-10",
+          "fixture-11",
+          "fixture-12",
+          "fixture-13",
+          "fixture-14",
+          "fixture-15",
+          "fixture-16",
+          "fixture-17",
+          "fixture-18",
+          "fixture-19",
+          "fixture-20",
+          "fixture-21",
+          "fixture-22",
+          "fixture-23",
+          "fixture-24",
+          "fixture-25",
+          "fixture-26",
+          "fixture-27",
+          "fixture-28",
+          "fixture-29",
+          "fixture-30",
+          "fixture-31",
+          "fixture-32"
+        ],
+        "meshes": 32,
+        "fixtureCount": 32,
+        "lightCap": 4,
+        "lightLod": {
+          "budget": 4,
+          "full": 4,
+          "faked": 28,
+          "fading": false,
+          "fakedBeams": 32,
+          "footprints": 28
+        },
+        "raster": [
+          324,
+          182
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 3,
+        "root": [
+          0,
+          0,
+          0
+        ],
+        "optical": [
+          0,
+          0,
+          0
+        ],
+        "meshless": false,
+        "originBeam": true
+      },
+      "low-meshless": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 1
+        },
+        "status": "low \u00b7 1 shadows \u00b7 work light \u00b7 33 lit \u00b7 4 full lights",
+        "activity": [
+          true
+        ],
+        "thread": "main",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "low",
+        "frames": 1,
+        "activeLights": 33,
+        "lightIds": [
+          "fixture-33",
+          "fixture-2",
+          "fixture-3",
+          "fixture-4",
+          "fixture-5",
+          "fixture-6",
+          "fixture-7",
+          "fixture-8",
+          "fixture-9",
+          "fixture-10",
+          "fixture-11",
+          "fixture-12",
+          "fixture-13",
+          "fixture-14",
+          "fixture-15",
+          "fixture-16",
+          "fixture-17",
+          "fixture-18",
+          "fixture-19",
+          "fixture-20",
+          "fixture-21",
+          "fixture-22",
+          "fixture-23",
+          "fixture-24",
+          "fixture-25",
+          "fixture-26",
+          "fixture-27",
+          "fixture-28",
+          "fixture-29",
+          "fixture-30",
+          "fixture-31",
+          "fixture-32",
+          "fixture-1"
+        ],
+        "meshes": 32,
+        "fixtureCount": 33,
+        "lightCap": 4,
+        "lightLod": {
+          "budget": 4,
+          "full": 4,
+          "faked": 28,
+          "fading": false,
+          "fakedBeams": 33,
+          "footprints": 29
+        },
+        "raster": [
+          324,
+          182
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 2,
+        "root": null,
+        "optical": null,
+        "meshless": true,
+        "originBeam": true
+      },
+      "low-placed": {
+        "frame": {
+          "show": "room-regression",
+          "epoch": 1,
+          "frame": 3
+        },
+        "status": "low \u00b7 1 shadows \u00b7 work light \u00b7 32 lit \u00b7 4 full lights",
+        "activity": [
+          true,
+          false,
+          true
+        ],
+        "thread": "main",
+        "failure": null,
+        "renderer": "Three.js r187",
+        "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "quality": "low",
+        "frames": 3,
+        "activeLights": 32,
+        "lightIds": [
+          "fixture-1",
+          "fixture-2",
+          "fixture-3",
+          "fixture-4",
+          "fixture-5",
+          "fixture-6",
+          "fixture-7",
+          "fixture-8",
+          "fixture-9",
+          "fixture-10",
+          "fixture-11",
+          "fixture-12",
+          "fixture-13",
+          "fixture-14",
+          "fixture-15",
+          "fixture-16",
+          "fixture-17",
+          "fixture-18",
+          "fixture-19",
+          "fixture-20",
+          "fixture-21",
+          "fixture-22",
+          "fixture-23",
+          "fixture-24",
+          "fixture-25",
+          "fixture-26",
+          "fixture-27",
+          "fixture-28",
+          "fixture-29",
+          "fixture-30",
+          "fixture-31",
+          "fixture-32"
+        ],
+        "meshes": 32,
+        "fixtureCount": 32,
+        "lightCap": 4,
+        "lightLod": {
+          "budget": 4,
+          "full": 4,
+          "faked": 28,
+          "fading": false,
+          "fakedBeams": 32,
+          "footprints": 28
+        },
+        "raster": [
+          324,
+          182
+        ],
+        "canvas": [
+          432,
+          243
+        ],
+        "builds": 3,
+        "root": [
+          1,
+          3,
+          -2
+        ],
+        "optical": [
+          1,
+          3,
+          -2
+        ],
+        "meshless": false,
+        "originBeam": false
+      }
+    }
+  }
+}

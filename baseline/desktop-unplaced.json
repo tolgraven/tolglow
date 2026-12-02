@@ -1,0 +1,43 @@
+{
+  "frame": {
+    "show": "room-regression",
+    "epoch": 1,
+    "frame": 1
+  },
+  "status": "Preview unavailable: n is not iterable (cannot read property undefined)",
+  "activity": [
+    true,
+    false,
+    true
+  ],
+  "thread": "worker",
+  "failure": "n is not iterable (cannot read property undefined)",
+  "renderer": "Three.js r187",
+  "device": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "quality": "desktop",
+  "frames": 2,
+  "activeLights": 0,
+  "lightIds": [],
+  "meshes": 1,
+  "fixtureCount": 1,
+  "lightCap": 1,
+  "lightLod": {
+    "budget": 1,
+    "full": 0,
+    "faked": 0,
+    "fading": false,
+    "fakedBeams": 0,
+    "footprints": 0
+  },
+  "raster": [
+    432,
+    243
+  ],
+  "canvas": [
+    432,
+    243
+  ],
+  "builds": 2,
+  "root": null,
+  "optical": null
+}
