@@ -271,20 +271,31 @@ Paging encodes each row of a pageable table once and finds the page size by
 summing row sizes, in one pass; a section without pageable tables is a fixed
 set of fields and is not measured.
 
+The compact `rig` section is bounded at 800 tokens and `goals` at 200 tokens in
+compact and 600 in full for both [pinned Qwen model-lab pilots](https://github.com/tolgraven/tolglow/tree/eedc35db730c866851a992197b627b5be22bc136/docs/benchmarks/agent-observation-tokenizers).
+Their tokenizer starts from one symbol per UTF-8 byte after NFC normalization.
+Splitting preserves those bytes, added tokens replace a nonempty span, and
+byte-pair merges only reduce the count. The compact rig is ASCII and is
+bounded by its canonical byte size. Goals allow Unicode and use an upper
+bound on NFC byte size. The bound sums the larger of each scalar's UTF-8 size
+and its canonical decomposition size, using 12 bytes (the pinned tokenizer's
+maximum canonical decomposition) for scalars unknown to the JVM. Unicode
+normalization stability covers scalars known to both implementations.
+Reordering preserves byte size, and every NFC-stable scalar in the pinned
+normalizer uses at most the bytes in its canonical decomposition. These bounds
+can page rows that would fit if counted with the tokenizer directly.
+
 The cap is then checked on the encoded envelope. A delta over its cap is sent
 as a snapshot (`wake: ["overflow"]`); a snapshot over its cap is paged again
 with budgets scaled by 0.7, and below a fifth of the budgets with every
-pageable table cut to nothing (the rig's fixtures and groups, the catalogue's
-cues and effects, goals, run rows, the schedule, look rows). A snapshot whose slow
-blocks are still too large (rig types and catalogue parameter maps are not
-paged, so a rig with hundreds of fixture types can get there) sends those
-blocks by digest alone, as for `have`, with wake `overflow`. A fresh consumer
-can therefore always observe, and reads the tables with `inspect`. Only if
-even that is over the cap is the observation refused.
+pageable table cut to nothing. Fixed paging metadata can exceed a scaled
+section budget. A snapshot whose slow blocks still exceed the profile cap
+sends those blocks by digest, as for `have`, with wake `overflow`. The reader
+can recover the tables with `inspect`. If that envelope exceeds the cap, the
+observation is refused.
 
-Tokens are estimated as UTF-8 bytes divided by three, the research estimate
-for number-heavy JSON. The pinned model-lab tokenizers have not been run on
-these documents: they need a checksum-locked download (`dev/model-lab`).
+The profile caps and remaining section budgets still use the research
+estimate of UTF-8 bytes divided by three.
 
 A ramp has either an `end_beat` on the musical clock or an `end_ms` on the
 show's millisecond clock. The other value is null.
@@ -301,7 +312,17 @@ table needs the original committed frame. If a base is unavailable, Studio
 returns HTTP 409 and the REPL raises `:observation-page-stale`. Ask for a new
 observation before appending rows.
 
-Goals use a 200 estimated-token section budget in `compact` and 600 in `full`.
+In compact rig observations, fixture rows, type definitions, then group rows
+can page in ID order. The rig carries the `source` digest of its original
+values when paged. Paged type definitions keep their map under `types` and
+add `more: true` and `types_total` at the rig level. Continue at
+`["rig", "types"]` (HTTP `path=rig.types`) from the number of inline types.
+Each row is keyed by type ID and has one cell, the original type object.
+If the fixed rig metadata cannot fit, the compact observation carries the rig
+by digest in `blocks` with wake `overflow`. Use `["rig"]` (HTTP `path=rig`) for the fixed metadata,
+with one cell per field, and `["rig", "fixtures"]`, `["rig", "groups"]` and
+`["rig", "types"]` for the original rows.
+
 A paged goal block carries its leading `items`, `more: true`, `items_total`, and
 the `source` digest of every ordered goal. Read the remaining goal objects at
 `(show/agent-observation-page runtime ["goals"] opts)` or

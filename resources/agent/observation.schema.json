@@ -61,6 +61,9 @@
                 "description": "Fixed-length rig descriptor for clustering similar rigs. Versioned separately.",
                 "properties": {"v": {"type": "integer"}, "x": {"type": "array", "items": {"type": "number"}}}},
         "types": {"type": "object", "additionalProperties": {"type": "object", "required": ["kind", "caps"]}},
+        "more": {"const": true, "description": "Fixture types were paged. Read the rest at page path [rig, types]."},
+        "types_total": {"type": "integer", "minimum": 1, "description": "Total number of fixture types when the types map is paged."},
+        "source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the full rig when any of its tables is paged."},
         "fixtures": {"$ref": "#/$defs/table"},
         "spans": {"type": "object"},
         "groups": {"$ref": "#/$defs/table"}

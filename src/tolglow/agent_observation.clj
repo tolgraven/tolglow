@@ -35,6 +35,7 @@
   (:import [java.math BigDecimal RoundingMode]
            [java.nio.charset StandardCharsets]
            [java.security MessageDigest]
+           [java.text Normalizer Normalizer$Form]
            [java.util HashMap UUID]))
 
 (def schema "tolglow-agent-obs/1")
@@ -265,6 +266,25 @@
   number-heavy JSON. Not a tokenizer measurement."
   [text]
   (long (Math/ceil (/ (utf8-size (if (string? text) text (canonical-json text))) 3.0))))
+
+(defn- normalized-byte-bound
+  "Upper bound on the byte symbols available to the pinned Qwen tokenizers.
+  They apply NFC, split the text, and merge UTF-8 byte symbols. Canonical
+  decomposition counts the bytes before any recomposition, independent of
+  where the tokenizer splits around an added token. See agent-observation.md."
+  [^String text]
+  (reduce (fn [total code-point]
+            (let [cp (int code-point)]
+              (+ total
+                 (cond
+                   (< cp 128) 1
+                   ;; The pinned normalizer's largest scalar decomposition is
+                   ;; 12 bytes. Use it when this JVM lacks the scalar's data.
+                   (= Character/UNASSIGNED (Character/getType cp)) 12
+                   :else (let [scalar (String. (Character/toChars cp))]
+                           (max (utf8-size scalar)
+                                (utf8-size (Normalizer/normalize scalar Normalizer$Form/NFD))))))))
+          0 (.toArray (.codePoints text))))
 
 ;; Quantisation ------------------------------------------------------------------
 
@@ -937,40 +957,50 @@
     "look" [["fixtures"] ["groups"]]
     []))
 
+(defn- raw-rows [target path]
+  (if (or (vector? target) (= path ["types"])) target (get target "rows")))
+
 (defn- page-at
   "`value` with the table at `path` cut to its first `keep-n` rows and marked
   `more` with its total. Unmarked (`mark?` false), only the rows are cut: the
   bytes the unpaged value has besides its rows."
   ([value path keep-n] (page-at value path keep-n true))
   ([value path keep-n mark?]
-   (let [target (get-in value path)]
-     (if (vector? target)
-       (let [k (last path) parent (butlast path) total (count target)]
-         (if (and mark? (>= keep-n total)) value
-           (let [paged (cond-> (assoc (get-in value parent) k (subvec target 0 (min keep-n total)))
-                         mark? (assoc "more" true (str k "_total") total))]
-             (if (seq parent) (assoc-in value parent paged) paged))))
-       (let [rows (get target "rows") total (count rows)]
-         (if (and mark? (>= keep-n total)) value
-           (let [paged (cond-> (assoc target "rows" (into (sorted-map) (take keep-n rows)))
-                         mark? (assoc "more" true "total" total))]
-             (if (seq path) (assoc-in value path paged) paged))))))))
+   (let [target (get-in value path)
+         rows (raw-rows target path)
+         total (count rows)]
+     (cond
+       (and mark? (>= keep-n total)) value
+
+       (vector? target)
+       (let [k (last path) parent (butlast path)
+             paged (cond-> (assoc (get-in value parent) k (subvec target 0 (min keep-n total)))
+                     mark? (assoc "more" true (str k "_total") total))]
+         (if (seq parent) (assoc-in value parent paged) paged))
+
+       (= path ["types"])
+       (cond-> (assoc value "types" (into (sorted-map) (take keep-n rows)))
+         mark? (assoc "more" true "types_total" total))
+
+       :else
+       (let [paged (cond-> (assoc target "rows" (into (sorted-map) (take keep-n rows)))
+                     mark? (assoc "more" true "total" total))]
+         (if (seq path) (assoc-in value path paged) paged))))))
 
 (defn- page-size [value path]
-  (let [target (get-in value path)]
-    (if (vector? target) (count target) (count (get target "rows")))))
+  (count (raw-rows (get-in value path) path)))
 
-(defn- item-bytes
-  "UTF-8 bytes of each row (`\"id\":row`) or array item as canonical JSON, in
-  page order, each encoded once."
-  [target]
-  (if (vector? target)
-    (mapv #(utf8-size (canonical-json %)) target)
+(defn- item-sizes
+  "Size of each keyed row or array item as canonical JSON, in page
+  order, each encoded once."
+  [rows text-size]
+  (if (vector? rows)
+    (mapv #(text-size (canonical-json %)) rows)
     (mapv (fn [[k v]]
             (let [sb (StringBuilder.)]
               (write-string! sb (wire-name k)) (.append sb \:) (write-json! sb v)
-              (utf8-size (.toString sb))))
-          (get target "rows"))))
+              (text-size (.toString sb))))
+          rows)))
 
 (defn- largest-page
   "nil when `value` is within `limit` bytes with every row of the table at
@@ -978,15 +1008,23 @@
   pass. A table of k rows encodes to its value without rows (marked `more`
   when paged) plus the first k rows' bytes and k-1 commas, exactly, because
   canonical JSON is context free and a page keeps its rows' order."
-  [value path limit]
-  (let [items (item-bytes (get-in value path))
+  [value path limit text-size]
+  (let [items (item-sizes (raw-rows (get-in value path) path) text-size)
         commas (max 0 (dec (count items)))
-        whole (+ (utf8-size (canonical-json (page-at value path 0 false))) (reduce + 0 items) commas)
-        empty-bytes (utf8-size (canonical-json (page-at value path 0)))]
+        whole (+ (text-size (canonical-json (page-at value path 0 false))) (reduce + 0 items) commas)
+        empty-bytes (text-size (canonical-json (page-at value path 0)))]
     (when (> whole limit)
       (loop [k 0 bytes empty-bytes [b & more] items]
         (let [next-bytes (when b (+ bytes (long b) (if (pos? k) 1 0)))]
           (if (and next-bytes (<= next-bytes limit)) (recur (inc k) next-bytes more) k))))))
+
+(defn- fit-tables [value paths limit]
+  (reduce (fn [v path]
+            (if (zero? (page-size v path)) v
+              (if-let [k (largest-page v path limit utf8-size)]
+                (page-at v path k)
+                (reduced v))))
+          value paths))
 
 (defn- fit-section
   "Page a section to its budget. A paged table keeps its first rows in ID
@@ -996,14 +1034,19 @@
   size are found by summing. A section without pageable tables is a fixed
   set of fields and is returned as it is."
   [profile section scale value]
-  (let [limit (* 3 (section-budget profile section scale))]
-    (if (nil? value) value
-      (reduce (fn [v path]
-                (if (zero? (page-size v path)) v
-                  (if-let [k (largest-page v path limit)]
-                    (page-at v path k)
-                    (reduced v))))
-              value (table-paths section)))))
+  (fit-tables value (table-paths section) (* 3 (section-budget profile section scale))))
+
+(defn- fit-compact-rig [scale unpaged source-digest]
+  ;; Rig identifiers are ASCII wire IDs and its other strings are literals.
+  ;; The pinned tokenizers' NFC leaves the canonical JSON bytes unchanged.
+  (let [limit (section-budget :compact "rig" scale)
+        size (comp utf8-size canonical-json)]
+    (if (<= (size unpaged) limit)
+      unpaged
+      (let [paged (fit-tables (assoc unpaged "source" source-digest)
+                              [["fixtures"] ["types"] ["groups"]] limit)]
+        ;; When even the fixed metadata cannot fit, send the rig by digest.
+        (when (<= (size paged) (section-budget :compact "rig")) paged)))))
 
 ;; Document ----------------------------------------------------------------------------------------
 
@@ -1040,23 +1083,24 @@
   (memo cache [:page-source section] [unpaged] #(digest unpaged)))
 
 (defn- fit-goals [profile scale unpaged source-digest]
-  (let [limit (* 3 (section-budget profile "goals" scale))]
-    (if (or (empty? unpaged) (<= (utf8-size (canonical-json unpaged)) limit))
+  (let [limit (section-budget profile "goals" scale)]
+    (if (or (empty? unpaged) (<= (normalized-byte-bound (canonical-json unpaged)) limit))
       unpaged
       ;; Include the source digest so changing even an off-page goal invalidates
       ;; the block digest, wake reason, and any retained page basis.
       (let [value {"items" unpaged "source" source-digest}
             path ["items"]]
-        (page-at value path (largest-page value path limit))))))
+        (page-at value path (largest-page value path limit normalized-byte-bound))))))
 
 (defn- slow-block [cache section model profile scale]
   (let [unpaged (unpaged-slow cache section model)]
     (memo cache [:block section profile scale] [unpaged]
           #(let [source-digest (page-source-digest cache section unpaged)
-                 value (if (= section "goals")
-                         (fit-goals profile scale unpaged source-digest)
-                         (fit-section profile section scale unpaged))]
-             {:value value :digest (if (identical? value unpaged) source-digest (digest value))
+                 value (cond
+                         (= section "goals") (fit-goals profile scale unpaged source-digest)
+                         (and (= section "rig") (= profile :compact)) (fit-compact-rig scale unpaged source-digest)
+                         :else (fit-section profile section scale unpaged))]
+             {:value value :digest (if (or (nil? value) (identical? value unpaged)) source-digest (digest value))
               :source-digest source-digest}))))
 
 (defn document
@@ -1157,7 +1201,10 @@
       (doseq [s slow-sections
               :when (and (not= :tick (:profile doc))
                          (not= (get-in base [:blocks s]) (get-in doc [:blocks s])))]
-        (emit! ["set" [s] (get-in doc [:slow s])]))
+        (if-some [value (get-in doc [:slow s])]
+          (emit! ["set" [s] value])
+          (when (some? (get-in base [:slow s]))
+            (emit! ["remove" [s]]))))
       (diff! [] (:sections base) (:sections doc) emit!)
       @ops
       (catch clojure.lang.ExceptionInfo e
@@ -1171,9 +1218,15 @@
   (let [have (set have)]
     (merge {"schema" schema "kind" "snapshot" "profile" (name (:profile doc))
             "token" (:token doc) "base" nil "digest" (:digest doc)
-            "id" (:id doc) "blocks" (:blocks doc) "wake" wake}
+            "id" (:id doc) "blocks" (:blocks doc)
+            "wake" (if (and (= :compact (:profile doc))
+                            (nil? (get-in doc [:slow "rig"])))
+                     (vec (distinct (conj wake "overflow")))
+                     wake)}
            (when-not (= :tick (:profile doc))
-             (into {} (keep (fn [s] (when-not (contains? have (get-in doc [:blocks s])) [s (get-in doc [:slow s])])))
+             (into {} (keep (fn [s]
+                              (when-some [value (get-in doc [:slow s])]
+                                (when-not (contains? have (get-in doc [:blocks s])) [s value]))))
                    slow-sections))
            (:sections doc))))
 
@@ -1358,7 +1411,7 @@
   (let [path (when (sequential? path) (vec path))
         [section & table-path] path
         _ (when-not (or (some #{(vec table-path)} (table-paths section))
-                        (#{["rig" "groups"] ["sched" "recent"] ["goals"]} path))
+                        (#{["rig"] ["rig" "types"] ["sched" "recent"] ["goals"]} path))
             (throw (ex-info "No such table" {:path path})))
         profile (parse-profile profile)
         session (parse-session session)
@@ -1375,20 +1428,29 @@
                 "sched" (sched-section model {:session session :salt (:salt store)})
                 "look" (look-section model output :full (memo cache [:rig-index] [(:rig model)] #(rig-index (:rig model))))
                 (throw (ex-info "Section has no pageable table" {:section section})))
-        table (if (seq table-path) (get-in value table-path) value)
-        rows (if (vector? table) table (get table "rows"))]
+        values (case path
+                 ["rig"] (into (sorted-map) (dissoc value "fixtures" "groups" "types"))
+                 ["rig" "types"] (get value "types")
+                 nil)
+        table (get-in value table-path)
+        rows (or values (if (vector? table) table (get table "rows")))]
     (when-not (or (map? rows) (and (vector? table) (#{"sched" "goals"} section)))
       (throw (ex-info "No such table" {:path path})))
     (when-not (and (nat-int? offset) (pos-int? limit) (<= limit 256))
       (throw (ex-info "Inspect needs a nonnegative offset and a limit of 1 to 256" {:offset offset :limit limit})))
     (let [doc (or prior (first (fit-observation store input {:profile profile :session session})))
+          selected (take limit (drop offset rows))
           page {"schema" schema "kind" "page" "path" path "id" (:id doc)
                 "token" (:token doc) "digest" (:digest doc) "blocks" (:blocks doc)
-                "legend" (cond (= "goals" section) []
+                "legend" (cond values ["value"]
+                               (= "goals" section) []
                                (vector? table) (get-in value ["legend" (last path)])
                                :else (get table "legend"))
                 "offset" offset "total" (count rows)
-                "rows" (if (vector? rows) (vec (take limit (drop offset rows))) (into (sorted-map) (take limit (drop offset rows))))}]
+                "rows" (cond
+                         values (into (sorted-map) (map (fn [[key v]] [key [v]])) selected)
+                         (vector? rows) (vec selected)
+                         :else (into (sorted-map) selected))}]
       (when prior
         (swap! (:sessions store) refresh-basis session profile base (:per-session store) (:max-sessions store)))
       page)))

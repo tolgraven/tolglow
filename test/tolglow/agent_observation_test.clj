@@ -387,12 +387,92 @@
     (is (true? (get table "more")))
     (is (= 400 (get table "total")))
     (is (< 0 (count (get table "rows")) 400))
-    (is (<= (ao/estimate-tokens (get-in doc [:slow "rig"])) (ao/section-budget :compact "rig")))
+    (is (<= (ao/utf8-size (ao/canonical-json (get-in doc [:slow "rig"])))
+            (ao/section-budget :compact "rig")))
     (let [page (ao/inspect (ao/create-store) input ["rig" "fixtures"] {:offset 390 :limit 20})]
       (is (= 400 (get page "total")))
       (is (= (:token doc) (get page "token")))
       (is (= (:blocks doc) (get page "blocks")))
       (is (= (map #(format "f-%04d" %) (range 390 400)) (keys (get page "rows")))))))
+
+(deftest compact-rig-pages-type-definitions-with-the-original-observation-identity
+  (let [model (red-show/model)
+        rt (runtime {:model model})
+        opts {:session "rig-reader"}
+        path ["rig" "types"]
+        identity-fields ["id" "token" "digest" "blocks"]]
+    (try
+      (show/tick! rt 0.0)
+      (let [full (show/agent-observation rt {:profile :full})
+            snap (show/agent-observation rt opts)
+            rig (get snap "rig")
+            page-opts (assoc opts :base (get snap "token"))
+            types (show/agent-observation-page rt path page-opts)
+            metadata (show/agent-observation-page rt ["rig"] page-opts)
+            app (studio/handler rt)
+            request {:uri "/api/agent/observation/page" :request-method :get
+                     :headers {"host" "localhost" "accept" "application/json"}
+                     :query-string (str "path=rig.types&session=rig-reader&base=" (get snap "token"))}]
+        (is (<= (ao/utf8-size (ao/canonical-json rig)) (ao/section-budget :compact "rig")))
+        (is (true? (get rig "more")))
+        (is (= (count (get-in full ["rig" "types"])) (get rig "types_total")))
+        (is (= (get-in full ["rig" "types"])
+               (into {} (map (fn [[id [type]]] [id type])) (get types "rows"))))
+        (is (= (dissoc (get full "rig") "types" "fixtures" "groups")
+               (into {} (map (fn [[key [value]]] [key value])) (get metadata "rows"))))
+        (is (every? #(empty? (schema-errors %)) [snap types metadata]))
+        (is (= (select-keys snap identity-fields) (select-keys types identity-fields)
+               (select-keys metadata identity-fields)))
+        (show/tick! rt frame-ms)
+        (let [response (app request)]
+          (is (= 200 (:status response)))
+          (is (= (wire types) (json/read-str (:body response)))))
+        (let [hidden-type (first (remove #(contains? (get rig "types") %)
+                                         (keys (get-in full ["rig" "types"]))))
+              state @(:state rt)
+              fixtures (get-in state [:model :rig :fixtures])
+              fixture-index (last (keep-indexed #(when (= hidden-type (ao/wire-id (:fixture-type-id %2))) %1) fixtures))
+              changed-state (-> state
+                                (assoc-in [:model :rig :fixtures fixture-index :max-watts] 123.45)
+                                (update-in [:model :frame-number] inc))
+              input {:runtime-id (:id rt) :frame-rate 40 :state changed-state}
+              delta (ao/observe (:agent-observations rt) input (select-keys page-opts [:session :base]))]
+          (is (= "delta" (get delta "kind")))
+          (is (some #{"block:rig"} (get delta "wake")))
+          (is (not= (get-in snap ["blocks" "rig"]) (get-in delta ["blocks" "rig"])))
+          (is (= (get delta "digest") (ao/content-digest (ao/apply-delta (ao/sections-of snap) delta))))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"base is no longer available"
+                                (ao/inspect (:agent-observations rt) input path page-opts)))))
+      (finally (show/stop! rt)))))
+
+(deftest a-compact-rig-without-space-for-its-metadata-can-be-read-by-digest
+  (let [store (ao/create-store)
+        input {:runtime-id "r" :frame-rate 40 :state {:model (red-show/model) :output {}}}
+        opts {:session "small-budget"}
+        prior (ao/observe store input opts)
+        changed (-> input
+                    (update-in [:state :model :frame-number] (fnil inc 0))
+                    (assoc-in [:state :model :rig :room :width] 9.75))
+        original-budget ao/section-budget]
+    (with-redefs [ao/section-budget (fn
+                                    ([profile section] (ao/section-budget profile section 1.0))
+                                    ([profile section scale]
+                                     (if (= [:compact "rig"] [profile section])
+                                       100
+                                       (original-budget profile section scale))))]
+      (let [delta (ao/observe store changed (assoc opts :base (get prior "token")))
+            snapshot (ao/observe store changed opts)
+            page (ao/inspect store changed ["rig"] (assoc opts :base (get snapshot "token")))]
+        (is (= "delta" (get delta "kind")))
+        (is (some #{["remove" ["rig"]]} (get delta "changes")))
+        (is (some #{"block:rig"} (get delta "wake")))
+        (is (not (contains? snapshot "rig")))
+        (is (some #{"overflow"} (get snapshot "wake")))
+        (is (= (get-in snapshot ["blocks" "rig"]) (get-in delta ["blocks" "rig"])))
+        (is (= (select-keys snapshot ["id" "token" "digest" "blocks"])
+               (select-keys page ["id" "token" "digest" "blocks"])))
+        (is (= 9.75 (get-in page ["rows" "room" 0 "size" 0])))
+        (is (every? #(empty? (schema-errors %)) [delta snapshot page]))))))
 
 (deftest a-repeated-read-keeps-four-distinct-bases
   (let [rt (runtime)
@@ -689,8 +769,17 @@
         (is (<= (ao/estimate-tokens fitted) (ao/section-budget :compact "goals")))
         (is (<= (tokens snapshot) (:compact ao/caps)))
         (is (empty? (schema-errors snapshot)))
-        (is (= ["first" "long" "last"]
-               (mapv #(get % "id") (get (show/agent-observation rt {:profile :full}) "goals"))))
+        (let [full-opts {:profile :full :session "goal-full-reader"}
+              full (show/agent-observation rt full-opts)
+              full-fitted (get full "goals")
+              full-page (show/agent-observation-page rt path (assoc full-opts :base (get full "token") :offset 1))]
+          (is (= [true 3 ["first"]] [(get full-fitted "more") (get full-fitted "items_total")
+                                     (mapv #(get % "id") (get full-fitted "items"))]))
+          (is (= [["long" text] ["last" "Cool"]]
+                 (mapv (juxt #(get % "id") #(get % "text")) (get full-page "rows"))))
+          (is (= (select-keys full ["id" "token" "digest" "blocks"])
+                 (select-keys full-page ["id" "token" "digest" "blocks"])))
+          (is (every? #(empty? (schema-errors %)) [full full-page])))
         (is (not (contains? tick "goals")))
         (is (empty? (schema-errors page)))
         (is (seq (schema-errors (assoc page "rows" [["not a goal"]]))))
@@ -971,13 +1060,14 @@
         input {:runtime-id "r" :frame-rate 40 :state {:model (assoc (red-show/model) :rig rig) :output {}}}
         unpaged (ao/rig-section rig {})]
     (doseq [profile [:compact :full]]
-      (let [table (get-in (ao/document (atom {}) input profile) [:slow "rig" "fixtures"])
+      (let [fitted (get-in (ao/document (atom {}) input profile) [:slow "rig"])
+            table (get fitted "fixtures")
             n (count (get table "rows"))
-            page #(assoc-in unpaged ["fixtures"] (assoc (get unpaged "fixtures") "rows" (into (sorted-map) (take % (get-in unpaged ["fixtures" "rows"])))
-                                                        "more" true "total" 400))]
+            size (if (= :compact profile) (comp ao/utf8-size ao/canonical-json) ao/estimate-tokens)
+            page #(assoc-in fitted ["fixtures" "rows"] (into (sorted-map) (take % (get-in unpaged ["fixtures" "rows"]))))]
         (is (< 0 n 400))
-        (is (<= (ao/estimate-tokens (page n)) (ao/section-budget profile "rig")))
-        (is (> (ao/estimate-tokens (page (inc n))) (ao/section-budget profile "rig")) (str profile ": one more row would not fit"))))))
+        (is (<= (size (page n)) (ao/section-budget profile "rig")))
+        (is (> (size (page (inc n))) (ao/section-budget profile "rig")) (str profile ": one more row would not fit"))))))
 
 (deftest the-cap-holds-below-a-fifth-of-the-budgets
   (let [rt (runtime)]
@@ -1057,16 +1147,25 @@
         "no second lookup by name, so no ambiguity error for the string fixture")))
 
 (deftest a-fresh-consumer-can-observe-a-rig-too-large-for-the-cap
-  (let [fixtures (mapv (fn [i] {:id (format "f-%04d" i) :fixture-type-id (keyword (str "type-" i)) :groups [(keyword (str "g-" i))]
+  (let [fixtures (mapv (fn [i] {:id (format "f-%04d" i)
+                                :fixture-type-id (format "a-long-distinct-fixture-type-id-%04d" i)
+                                :groups [(keyword (str "g-" i))]
                                 :position [(double (mod i 30)) 0.0 (double (quot i 30))] :channels {:red 1 :green 2 :blue 3 :dimmer 4}})
                        (range 600))
         input {:runtime-id "r" :frame-rate 40 :state {:model (assoc (red-show/model) :rig {:fixtures fixtures}) :output {}}}
         store (ao/create-store)
-        snap (ao/observe store input {:profile :compact :session "fresh"})]
-    (is (<= (tokens snap) (ao/caps :compact)) (str (tokens snap)))
-    (is (some #{"overflow"} (get snap "wake")))
-    (is (not (contains? snap "rig")) "the rig block is sent by its digest")
-    (is (string? (get-in snap ["blocks" "rig"])))
-    (is (empty? (schema-errors snap)))
+        compact (ao/observe store input {:profile :compact :session "fresh"})
+        full (ao/observe store input {:profile :full :session "fresh"})]
+    (doseq [[profile snap] [[:compact compact] [:full full]]]
+      (is (<= (tokens snap) (ao/caps profile)) (str profile " " (tokens snap)))
+      (is (string? (get-in snap ["blocks" "rig"])))
+      (is (empty? (schema-errors snap))))
+    (is (= 600 (get-in compact ["rig" "types_total"])))
+    (is (true? (get-in compact ["rig" "more"])))
+    (is (some #{"overflow"} (get full "wake")))
+    (is (not (contains? full "rig")) "the full rig block is sent by digest")
     (testing "and reads its tables page by page"
-      (is (= 600 (get (ao/inspect store input ["rig" "groups"] {:limit 10}) "total"))))))
+      (let [page-opts {:limit 10 :profile :full :session "fresh" :base (get full "token")}]
+        (is (= 600 (get (ao/inspect store input ["rig" "groups"] page-opts) "total")))
+        (is (= 600 (get (ao/inspect store input ["rig" "types"] page-opts) "total")))
+        (is (= ["value"] (get (ao/inspect store input ["rig"] page-opts) "legend")))))))
