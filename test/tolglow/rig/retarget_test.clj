@@ -202,6 +202,57 @@
         (is (= (rr/output-digest a) (rr/output-digest b)))
         (is (= (mapv #(dissoc % :t) (:frames a)) (mapv #(dissoc % :t) (:frames b))))))))
 
+(deftest a-section-with-an-inherited-scope-respects-its-source-lit-limit
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 4}]})
+        source (rr/source-model p)
+        ctx (retarget/prepare source :pars)
+        configuration {:enabled? true :seed 670 :scope {:cue-ids [:wash-color]} :max-lit 10
+                       :interval {:beats 1} :launch {:mode :timed :duration {:beats 1}}
+                       :sections [{:id :wide :length {:bars 1} :max-run 1 :transition :cut}
+                                  {:id :tight :length {:bars 1} :max-run 1 :transition :cut
+                                   :config {:max-lit 6}}]}
+        configure #(assoc-in % [:calls 0 :arguments :configuration] configuration)
+        {:keys [decision report]} (retarget/retarget-decision ctx source (configure (first (rr/decisions p))))
+        settings (get-in decision [:calls 0 :arguments :configuration])
+        source-take (rehearsal/run-take p {:decide configure})
+        target-take (rehearsal/run-take p {:model (assoc (retarget/target-model ctx) :transport (:transport source))
+                                           :decide #(retarget/retarget-suggestion ctx source (configure %))})
+        target-front (set (roles/members (reference/rig :pars) :front.wash))]
+    (is (= {:cue-ids [:wash-color]} (:scope settings)))
+    (is (nil? (get-in settings [:sections 0 :config :scope])))
+    (is (= {:max-lit 6 :scope {:cue-ids [:wash-color-held-dark]}}
+           (get-in settings [:sections 1 :config])))
+    (is (= [(auto :groove :section :tight :reason :exceeds-max-lit-on-source :max-lit 6 :cues [:wash-color])]
+           report))
+    (doseq [take [source-take target-take]]
+      (is (= {} (:status take)))
+      (is (= [:accepted] (mapv #(get-in % [:receipts "configure_auto" :status]) (:agent take))))
+      (let [tight (filter #(= :tight (:auto-section %)) (:frames take))]
+        (is (seq tight))
+        (is (empty? (mapcat :lit tight)))))
+    (is (some #(and (= :wide (:auto-section %)) (= 10 (count (:lit %)))) (:frames source-take)))
+    (is (= 4 (count target-front)))
+    (is (some #(and (= :wide (:auto-section %)) (= target-front (:lit %))) (:frames target-take)))
+    (is (some #(= :wash-color-held-dark (:cue-id %)) (:auto-launches target-take)))))
+
+(deftest a-section-can-widen-or-remove-the-inherited-scope-limit
+  (let [source (rr/source-model club)
+        ctx (retarget/prepare source :pars)
+        configuration {:enabled? true :scope {:cue-ids [:wash-color]} :max-lit 6
+                       :sections [{:id :same :length {:bars 1} :config {:max-lit 6}}
+                                  {:id :wider :length {:bars 1} :config {:max-lit 10}}
+                                  {:id :uncapped :length {:bars 1} :config {:max-lit nil}}]}
+        suggestion (assoc-in (first (rr/decisions club)) [:calls 0 :arguments :configuration] configuration)
+        {:keys [decision report]} (retarget/retarget-decision ctx source suggestion)
+        settings (get-in decision [:calls 0 :arguments :configuration])]
+    (is (= {:cue-ids [:wash-color-held-dark]} (:scope settings)))
+    (is (= [{:max-lit 6}
+            {:max-lit 10 :scope {:cue-ids [:wash-color]}}
+            {:max-lit nil :scope {:cue-ids [:wash-color]}}]
+           (mapv :config (:sections settings))))
+    (is (= [(auto :groove :reason :exceeds-max-lit-on-source :max-lit 6 :cues [:wash-color])]
+           report))))
+
 (deftest a-role-the-target-lacks-is-reported-and-left-dark
   (let [target (assoc (reference/model :movers-pars) :rig (roles/assign (showcase-rig/rig) {:side.wash [:wash-1 :wash-2]}))
         record (rr/record club target)]

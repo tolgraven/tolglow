@@ -342,13 +342,14 @@
   (if (false? (:enabled? configuration))
     [arguments []]
     (let [top-limit (:max-lit configuration)
-          [scope top-reports top-lit?] (retarget-scope ctx where top-limit (:scope configuration))
+          source-scope (:scope configuration)
+          [scope top-reports top-lit?] (retarget-scope ctx where top-limit source-scope)
           sections (:sections configuration)
-          results (mapv (fn [i section]
+          results (mapv (fn [i {:keys [config] :as section}]
                           (let [where (assoc where :section (:id section i))
-                                limit (get-in section [:config :max-lit] top-limit)]
-                            (if (contains? (:config section) :scope)
-                              (let [[s r lit?] (retarget-scope ctx where limit (get-in section [:config :scope]))]
+                                limit (:max-lit config top-limit)]
+                            (if (or (contains? config :scope) (not= limit top-limit))
+                              (let [[s r lit?] (retarget-scope ctx where limit (:scope config source-scope))]
                                 [(when s (assoc-in section [:config :scope] s)) r lit? (nil? s)])
                               [section [] top-lit? false])))
                         (range) sections)
