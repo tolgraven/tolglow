@@ -926,3 +926,53 @@
                      ((juxt :layout :desired :setup :binding :sent :player) @(:phrase-capture rt))))
               (finally (deliver resume true))))))
       (finally (show/stop! rt)))))
+
+(deftest loading-a-show-retires-a-send-waiting-for-the-capture-lock
+  (let [{:keys [rt] :as f} (fixture)
+        entered (promise)
+        queued (promise)
+        resume (promise)
+        setup-calls (atom 0)
+        connections (atom 0)
+        setup! live-capture/setup!
+        bridge-connection show/live-bridge-connection
+        outcome (fn [operation]
+                  (try (operation) (catch clojure.lang.ExceptionInfo ex (ex-data ex))))
+        stale {:http/status 409 :reason :show-replaced}
+        capture-state #(select-keys @(:phrase-capture rt) [:layout :captures :last :setup :sent :player])]
+    (try
+      (at! f 0)
+      (let [saved (show/export-show-source rt)]
+        (perform! f)
+        (start-bridge! f)
+        (with-redefs [show/live-bridge-connection (fn [runtime]
+                                                    (let [connection (bridge-connection runtime)]
+                                                      (when (= 2 (swap! connections inc))
+                                                        (deliver queued true))
+                                                      connection))
+                      live-capture/setup! (fn [connection desired]
+                                            (if (= 1 (swap! setup-calls inc))
+                                              (let [verdict (setup! connection desired)]
+                                                (deliver entered true)
+                                                (when-not (deref resume 10000 false)
+                                                  (throw (ex-info "Setup barrier timed out" {})))
+                                                verdict)
+                                              (throw (ex-info "Queued send reached setup" {:test :stale-setup}))))]
+          (let [first-setup (future (outcome #(show/setup-live-capture! rt)))]
+            (try
+              (is (true? (deref entered 10000 false)))
+              (let [send (future (outcome #(show/send-capture! rt {:bars 2 :end-beat 8})))
+                    _ (is (true? (deref queued 10000 false)) "Send resolved the old bridge before the import")
+                    loaded (show/submit! rt :import {:source saved})]
+                (show/tick! rt 4500)
+                (is (= :accepted (:status (deref loaded 5000 nil))))
+                (perform! (assoc f :manager (connections/sync (:connections rt))))
+                (is (= :captured (:status (show/capture-phrase! rt {:bars 2 :end-beat 8}))))
+                (let [before (capture-state)]
+                  (deliver resume true)
+                  (is (= stale (deref first-setup 5000 nil)))
+                  (is (= stale (deref send 5000 nil)))
+                  (is (= before (capture-state)) "The queued request left the new capture alone")
+                  (is (= 1 @setup-calls))))
+              (finally (deliver resume true))))))
+      (finally (show/stop! rt)))))
