@@ -374,9 +374,9 @@
   For :sample-clock :device, each completed hop ends at its offset from
   the corrected block start. Other streams use the nominal sample clock.
 
-  Discontinuities/rate changes reset filters/calibration and set :discontinuity?
-  rather than inventing onsets/breakdowns. Regressing/overlapping timestamps are
-  rejected. :audio/beat is a detected kick close to a supplied running clock beat;
+  Timestamp gaps, an explicit input :discontinuity? and rate changes reset
+  filters and calibration. Regressing or overlapping timestamps require an explicit
+  discontinuity. :audio/beat is a detected kick close to a supplied running clock beat;
   it is never a tempo estimate or clock mutation. Arrival age excludes actual
   execution/device latency, and timestamps are not filter-delay compensated.
 
@@ -390,7 +390,7 @@
   Capture times become beats through the clock snapshots seen in the last two
   seconds, so audio heard before a tempo change keeps the tempo it was heard
   at. Bass pitch counts at the centre of its analysis window."
-  [state {:keys [samples sample-rate started-at-ms received-at-ms sample-clock clock]}]
+  [state {:keys [samples sample-rate started-at-ms received-at-ms sample-clock clock discontinuity?]}]
   (when-not (and (= 1 (:version state)) (map? (:options state))
                  (finite? sample-rate) (<= 8000 sample-rate 192000)
                  (every? finite? [started-at-ms received-at-ms]) (<= 0 started-at-ms)
@@ -401,11 +401,12 @@
         tolerance (/ 500.0 sample-rate)
         _ (when (< received-at-ms (- end-ms 1.0e-7))
             (throw (ex-info "received-at-ms cannot precede capture completion" {})))
-        _ (when (and (:last-end-ms state) (< started-at-ms (- (:last-end-ms state) tolerance)))
+        _ (when (and (not discontinuity?) (:last-end-ms state) (< started-at-ms (- (:last-end-ms state) tolerance)))
             (throw (ex-info "Audio blocks must not overlap or regress" {})))
         clock (validate-clock clock)
         discontinuity? (and (:sample-rate state)
-                            (or (not= (double sample-rate) (double (:sample-rate state)))
+                            (or discontinuity?
+                                (not= (double sample-rate) (double (:sample-rate state)))
                                 (> (Math/abs (- started-at-ms (:last-end-ms state))) tolerance)))
         state (if (or (nil? (:sample-rate state)) discontinuity?)
                 (initialize state (double sample-rate) started-at-ms) state)

@@ -118,3 +118,45 @@
         (is (= 1 (get-in status [:metrics :clock-drift :clamps])))
         (is (false? (get-in status [:waveform :timing-valid?])))
         (is (false? (:timing-valid? status)))))))
+
+(deftest a-known-gap-resets-analysis-even-when-corrected-timestamps-touch
+  (let [rate 48000.0
+        config {:default? true :sample-rate rate :channels 1 :block-frames 240
+                :stems [{:id :kick :channel 1 :preset :kick}]}
+        now (volatile! 0.0) read-index (volatile! 0) features (atom [])
+        arrivals [7.0 10.1 (+ 17.0 (/ 1000.0 rate))]
+        manager (capture/create-manager
+                 {:now-ms #(deref now)
+                  :open-source! (fn [_]
+                                  {:started-at-ms 0.0 :sample-clock :device
+                                   :read! (fn [^bytes buffer offset length]
+                                            (let [index @read-index]
+                                              (if-let [arrived (get arrivals index)]
+                                                (do (vswap! read-index inc)
+                                                    (vreset! now arrived)
+                                                    (java.util.Arrays/fill buffer (int offset) (int (+ offset length))
+                                                                           (byte (if (zero? index) 70 0)))
+                                                    {:bytes length :dropped-frames (if (= index 1) 1 0)})
+                                                -1)))
+                                   :close! (fn [])})})]
+    (try
+      (let [handle (capture/start! manager config {:events! identity :features! #(swap! features conj %)})
+            result (deref (:result handle) 10000 {:status :timeout})
+            status (capture/status manager)
+            waveform (:waveform status)]
+        (is (= :completed (:status result)))
+        (is (= 1 (get-in status [:metrics :clock-drift :clamps])))
+        (is (= 1 (get-in status [:metrics :dropped-input-frames])))
+        (is (= 720 (get-in status [:metrics :frames])))
+        (is (= 721 (:sample-counter status)))
+        (is (= 2 (:generation waveform)))
+        (is (= 480 (:sample-end waveform)))
+        (is (< (Math/abs (- 5.0 (:start-time-ms waveform))) 1.0e-7)
+            "the clamp hides the known gap from timestamp-based detection")
+        (is (true? (:timing-valid? status)) "exact frame accounting preserves timing validity")
+        (is (= [721] (mapv #(get-in % [:capture :sample-counter]) @features))
+            "the first completed general hop contains only post-gap frames")
+        (is (= 0.0 (:audio/energy (last @features))))
+        (is (= 0.0 (get-in (last @features) [:stems :kick :envelope]))
+            "the stem detector has no pre-gap energy"))
+      (finally (capture/close! manager)))))

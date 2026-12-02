@@ -389,9 +389,7 @@
                         lost (get read :dropped-frames 0) discarded (get read :discarded-frames 0)
                         cursor (+ cursor lost discarded) n (quot byte-count frame-size)
                         possible-overflow? (:possible-overflow? read)
-                        stream-valid? (and stream-valid? (not possible-overflow?))
-                        state (if possible-overflow?
-                                (assoc (analysis/new-analyzer (:analyzer-options config)) :sequence (:sequence state)) state)]
+                        stream-valid? (and stream-valid? (not possible-overflow?))]
                     (update-public! manager run
                                     #(-> % (update-in [:metrics :dropped-input-frames] + lost)
                                          (update-in [:metrics :discarded-input-frames] + discarded)
@@ -419,9 +417,6 @@
                             ;; analyzer's half-sample continuity tolerance.
                             clock-discontinuity? (and device-clock? (:last-end-ms state)
                                                       (< started (- (:last-end-ms state) (/ 500.0 (:sample-rate config)))))
-                            state (if clock-discontinuity?
-                                    (assoc (analysis/new-analyzer (:analyzer-options config)) :sequence (:sequence state))
-                                    state)
                             timing-valid? (and stream-valid? (not clock-discontinuity?)
                                                (or (nil? @tracker) (drift/valid? @tracker)))
                             end (+ started (* 1000.0 (/ n (:sample-rate config))))
@@ -436,7 +431,8 @@
                             block {:samples samples :sample-rate (:sample-rate config)
                                    :channels (:channels config) :input-channel (:input-channel config)
                                    :source-id (:run-id run)
-                                   :started-at-ms started :clock clock :timing-valid? timing-valid?
+                                   :started-at-ms started :received-at-ms arrived :sample-clock sample-clock
+                                   :clock clock :timing-valid? timing-valid?
                                    :discontinuity? (or clock-discontinuity? possible-overflow? (pos? lost) (pos? discarded))}
                             specs (when-let [specs! (:shape-specs! callbacks)]
                                     (try (specs!) (catch Exception _ nil)))
@@ -444,19 +440,16 @@
                             captured (waveforms/capture-block @capture-state block)
                             history (waveforms/capture-block @history-state block)
                             waveform (waveforms/capture-view captured)
-                            analyzed (analysis/analyze state {:samples samples
-                                                              :sample-rate (:sample-rate config) :started-at-ms started
-                                                              :received-at-ms arrived :sample-clock sample-clock :clock clock})
+                            analyzed (analysis/analyze state block)
                             state (:state analyzed)
                             ;; Each named stem reads its own channel (#675).
                             stemmed (when-let [stem-analyzer @stem-state]
                                       (stems/analyze stem-analyzer
-                                                     {:blocks (into {} (map (fn [{:keys [id channel]}]
-                                                                              [id (decode-pcm16 buffer 0 byte-count (:channels config)
-                                                                                                (:big-endian? config) channel)]))
-                                                                    (:stems config))
-                                                      :sample-rate (:sample-rate config) :started-at-ms started
-                                                      :received-at-ms arrived :sample-clock sample-clock :clock clock}))
+                                                     (assoc block :blocks
+                                                            (into {} (map (fn [{:keys [id channel]}]
+                                                                            [id (decode-pcm16 buffer 0 byte-count (:channels config)
+                                                                                              (:big-endian? config) channel)]))
+                                                                  (:stems config)))))
                             features (when-let [features (:features analyzed)]
                                        (cond-> (assoc features :capture {:run-id (:run-id run) :timing-valid? timing-valid?
                                                                          :sample-counter (+ cursor n) :received-at-ms arrived})
