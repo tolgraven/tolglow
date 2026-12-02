@@ -29,6 +29,8 @@
   - `:param/set` and `:gesture/*` with `:stage-id` in place of `:instance-id`;
   - `{:op :cue-stage/launch :stage-id id}`, with optional `:grid`;
   - `{:op :cue-stage/cancel :stage-id id}`.
+  An edit, gesture, launch or cancellation can include :stage-sequence from
+  the projected stage's :sequence to address that particular opening.
   Agents have no staging tool; staging is an operator rehearsal surface."
   (:require [afterglow.control.edit-history :as edit-history]
             [afterglow.control.model :as control]
@@ -159,6 +161,16 @@
    :ack (merge (select-keys model [:show-id :epoch :revision])
                {:status :rejected :command-id (:command-id command) :code code :message message})})
 
+(defn- different-opening? [command stage-sequence]
+  (and (contains? command :stage-sequence)
+       (not (and (integer? (:stage-sequence command))
+                 (= (:stage-sequence command) stage-sequence)))))
+
+(def ^:private replaced-message "That opening of the staged cue has ended")
+
+(defn- replaced [model command]
+  (rejected model command :stage-replaced replaced-message))
+
 (defn- accepted? [result] (= :accepted (get-in result [:ack :status])))
 
 (defn- agent-source? [payload] (#{:agent "agent"} (get-in payload [:source :adapter])))
@@ -267,13 +279,15 @@
                                        (assoc :epoch (:epoch model) :sequence (inc sequence))
                                        (assoc-in [:stages stage-id] stage)))
        :events [{:type :cue-stage/opened :stage-id stage-id :cue-id cue-id}]
-       :result {:stage-id stage-id :cue-id cue-id}})))
+       :result {:stage-id stage-id :cue-id cue-id :stage-sequence sequence}})))
 
 (defn- set-param
   "A direct write to a staged value, outside the history, like :param/set."
-  [model {:keys [stage-id param value]}]
+  [model {:keys [stage-id param value] :as command}]
   (let [current (stage model stage-id)
         schema (get-in current [:definition :params param])]
+    (when (different-opening? command (:sequence current))
+      (fail! :stage-replaced replaced-message))
     (when-not (editable? model current) (fail! :stage-unavailable "That cue is not staged for editing"))
     (when-not (and (keyword? param) schema) (fail! :invalid-params "The staged cue has no such parameter"))
     (when-not (params/valid-value? schema value)
@@ -287,8 +301,10 @@
 (defn- cancel
   "Discard a stage and its history steps. A pending grid launch is withdrawn
   here, so every path that cancels a stage stops its launch."
-  [model {:keys [stage-id]}]
-  (let [{:keys [status launch-command-id]} (raw-stage model stage-id)]
+  [model {:keys [stage-id] :as command}]
+  (let [{:keys [status launch-command-id sequence]} (raw-stage model stage-id)]
+    (when (different-opening? command sequence)
+      (fail! :stage-replaced replaced-message))
     (when-not (stage model stage-id) (fail! :unknown-stage "No staged cue has that ID"))
     {:model (-> (cond-> model
                   (= :scheduled status) (cue-timing/withdraw launch-command-id :stage-cancelled))
@@ -330,6 +346,9 @@
       (not (and (stage-id? stage-id) (keyword? param)))
       (rejected model payload :invalid-stage "A staged command needs a stage ID and a parameter")
 
+      (and (not cached?) (different-opening? payload (:sequence (raw-stage model stage-id))))
+      (replaced model payload)
+
       (and (not cached?) (not (editable? model (stage model stage-id))))
       (rejected model payload :stage-unavailable "That cue is not staged for editing")
 
@@ -365,7 +384,7 @@
       result)))
 
 (defn- envelope [payload]
-  (select-keys payload [:show-id :epoch :source]))
+  (select-keys payload [:show-id :epoch :source :stage-sequence]))
 
 (defn- settle-gestures
   "Close every open gesture on the stage under its own owner before the
@@ -395,13 +414,16 @@
       ;; A retry is the same launch only if it was this stage's.
       (or cached queued (cue-timing/receipt model command-id))
       (cond
-        (= stage-id (get-in cached [:command :stage-id]))
+        (and (= stage-id (get-in cached [:command :stage-id]))
+             (= (:stage-sequence payload) (get-in cached [:command :stage-sequence])))
         {:model model :events [] :ack (assoc (:ack cached) :stage-id stage-id) :replayed? true}
 
-        (and queued (= stage-id (:stage-id queued)))
+        (and queued (= stage-id (:stage-id queued)) (= (:stage-sequence payload) (:stage-sequence queued)))
         {:model model :events [] :ack (assoc (cue-timing/receipt model command-id) :duplicate? true :stage-id stage-id)}
 
         :else (rejected model payload :command-id-conflict "Command ID reused with different data"))
+
+      (different-opening? payload (:sequence current)) (replaced model payload)
 
       (nil? current) (rejected model payload :unknown-stage "No staged cue has that ID")
 
@@ -437,12 +459,16 @@
 
       cached
       (if (and (#{(target stage-id param)} (get recorded :edit-target (target (:stage-id recorded) (:param recorded))))
+               (= (:stage-sequence payload) (:stage-sequence recorded))
                (= value (:value recorded)))
         {:model model :events [] :ack (:ack cached) :replayed? true}
         (rejected model payload :command-id-conflict "Command ID reused with different data"))
 
       (nil? (:operator-id authority))
       (rejected model payload :operator-required "Edit history requires a trusted operator")
+
+      (different-opening? payload (:sequence current))
+      (replaced model payload)
 
       (not (editable? model current))
       (rejected model payload :stage-unavailable "That cue is not staged for editing")
@@ -490,9 +516,9 @@
   "Staged cues as Studio, Push and the REPL read them. A stage has no
   instance ID; its parameters are history targets of kind :staged-param."
   [model]
-  (mapv (fn [{:keys [id cue-id effect-id definition params launch status launch-command-id stale revised last-launch]}]
+  (mapv (fn [{:keys [id sequence cue-id effect-id definition params launch status launch-command-id stale revised last-launch]}]
           (let [receipt (when launch-command-id (cue-timing/receipt model launch-command-id))]
-            (cond-> {:stage-id id :cue-id cue-id
+            (cond-> {:stage-id id :sequence sequence :cue-id cue-id
                      :cue-label (or (get-in model [:registry :cues cue-id :name]) cue-id)
                      :swatch (get-in model [:registry :cues cue-id :swatch])
                      :effect-id effect-id :effect-label (or (:name definition) effect-id)

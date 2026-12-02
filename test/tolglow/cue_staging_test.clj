@@ -106,6 +106,38 @@
             (is (= 0.6 (level runtime id))))))
       (finally (show/stop! runtime)))))
 
+(deftest delayed-actions-cannot-reach-a-reopened-stage
+  (let [runtime (show/create-runtime {:workers 1 :workspace-options nil})
+        submit (fn [payload time] (apply-at! runtime (assoc payload :stage-id "warm") time operator))]
+    (try
+      (let [old (:stage-sequence (submit {:op :cue-stage/open :cue-id :ember} 0))
+            edit {:op :cue-stage/edit :stage-sequence old :command-id "first-edit" :param :level :value 0.75}
+            ack (submit edit 1)]
+        (is (= old (:sequence (staged runtime "warm"))))
+        (is (= :accepted (:status ack)))
+        (is (= :accepted (:status (submit {:op :cue-stage/cancel :stage-sequence old} 2))))
+        (let [new (:stage-sequence (submit {:op :cue-stage/open :cue-id :ice :params {:level 0.2}} 3))]
+          (is (< old new))
+          (is (= new (:sequence (staged runtime "warm"))))
+          (is (= ack (submit edit 4)) "retrying an accepted command cannot apply it twice")
+          (doseq [command [{:op :cue-stage/edit :param :level :value 0.9}
+                           {:op :param/set :param :level :value 0.9}
+                           {:op :gesture/begin :param :level :control-id "enc" :gesture-id "g"}
+                           {:op :cue-stage/launch}
+                           {:op :cue-stage/launch :grid {:bars 1}}
+                           {:op :cue-stage/cancel}]]
+            (is (= :stage-replaced (:code (submit (assoc command :stage-sequence old) 5))) (str command)))
+          (is (= [:staged 0.2] ((juxt :status #(get-in % [:params :level])) (staged runtime "warm"))))
+          (is (empty? (:instances (model runtime))))
+          (let [launch {:op :cue-stage/launch :stage-sequence new :grid {:bars 1} :command-id "launch-new"}
+                receipt (submit launch 10)]
+            (is (= :pending (:status receipt)))
+            (is (:duplicate? (submit launch 11)))
+            (show/tick! runtime 2000)
+            (is (= [[:ice 0.2]] (mapv (juxt :cue-id #(get-in % [:params :level])) (vals (:instances (model runtime))))))
+            (is (= :accepted (:status (submit launch 2010)))))))
+      (finally (show/stop! runtime)))))
+
 (deftest cancelling-a-stage-launches-nothing-and-returns-the-cursor
   (let [runtime (show/create-runtime {:workers 1 :workspace-options nil})]
     (try
