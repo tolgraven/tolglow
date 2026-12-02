@@ -58,25 +58,32 @@
 (defn- owner [db]
   (select-keys (:show db) [:runtime-id :show-id :epoch]))
 
+(defn- stage-ref [db {:keys [stage-id sequence]}]
+  [(owner db) stage-id sequence])
+
+(defn- stage-by-ref [db [request-owner stage-id sequence]]
+  (when (= request-owner (owner db))
+    (some #(when (and (= stage-id (:stage-id %)) (= sequence (:sequence %))) %)
+          (get-in db [:show :staged-cues]))))
+
 (defn- scoped-db [db]
   (let [current (owner db)]
     (if (= current (get-in db (conj ui-path :owner)))
-      db
+      (update-in db (conj ui-path :stages)
+                 #(select-keys % (map (partial stage-ref db) (get-in db [:show :staged-cues]))))
       (assoc-in db ui-path {:owner current}))))
 
-(defn- stage-by-id [db stage-id]
-  (some #(when (= stage-id (:stage-id %)) %) (get-in db [:show :staged-cues])))
+(defn- stage-path [ref & keys] (into (conj ui-path :stages ref) keys))
 
-(defn- available? [db stage-id]
+(defn- available? [db ref]
   (and (get-in db [:connection :connected?])
-       (= :staged (wire-keyword (:status (stage-by-id db stage-id))))))
+       (= :staged (wire-keyword (:status (stage-by-ref db ref))))))
 
 (defn shown-value
   "A local draft until the show's revision reaches the one that acknowledged
   it; then the committed value."
-  [db stage-id param committed]
-  (let [{:keys [value revision] :as draft}
-        (get-in (scoped-db db) (into ui-path [:drafts [stage-id (events/wire-id param)]]))]
+  [db ref param committed]
+  (let [{:keys [value revision] :as draft} (get-in db (stage-path ref :drafts (events/wire-id param)))]
     (if (and draft (or (nil? revision) (< (get-in db [:show :revision] 0) revision)))
       value
       committed)))
@@ -97,155 +104,173 @@
       {:db (-> db scoped-db (update-in ui-path dissoc :error) (update :ui dissoc :action-cell :macro-picker))
        :fx [(send db "cue-stage/open" {:cue-id cue-id :stage-id unique :command-id unique} nil)]})))
 
-(defn- stage-keys [db field stage-id]
-  (filterv #(= stage-id (first %)) (keys (get-in db (conj ui-path field)))))
+(defn- stage-fields [[_ stage-id sequence] command-id]
+  (cond-> {:stage-id stage-id :command-id command-id}
+    (some? sequence) (assoc :stage-sequence sequence)))
 
-(defn- launch-path [stage-id] (into ui-path [:launches stage-id]))
+(defn- launch-versions [{:keys [cue-version effect-version]}]
+  (cond-> {}
+    (some? cue-version) (assoc :expected-cue-version cue-version)
+    (some? effect-version) (assoc :expected-effect-version effect-version)))
 
-(defn- discard-stage-edits [db stage-id]
-  (reduce (fn [db field]
-            (update-in db (conj ui-path field)
-                       #(apply dissoc % (stage-keys db field stage-id))))
-          db [:drafts :queued :in-flight]))
+(defn- pending-action [db ref stage]
+  (let [{:keys [kind command-id revision] :as action} (get-in db (stage-path ref :action))]
+    ;; HTTP and the stage projection can arrive in either order. A grid
+    ;; launch can reply with a scheduler receipt and no show revision.
+    (when (and action stage
+               (or (= kind :cancel) (nil? revision) (< (get-in db [:show :revision] 0) revision))
+               (not (and (= kind :launch)
+                         (or (= command-id (:launch-command-id stage))
+                             (= command-id (get-in stage [:last-launch :command-id]))))))
+      action)))
 
-(defn- launch-when-ready [db stage-id]
-  (let [{:keys [command-id grid sent?]} (get-in db (launch-path stage-id))]
+(defn- send-stage [db op fields event]
+  (let [[effect request] (events/command db op fields (conj event true))]
+    [effect (assoc request :on-failure (conj event false))]))
+
+(defn- launch-when-ready [db ref]
+  (let [{:keys [command-id grid sent? versions]} (get-in db (stage-path ref :action))]
     (if (and command-id (not sent?)
-             (empty? (stage-keys db :queued stage-id))
-             (empty? (stage-keys db :in-flight stage-id)))
-      (if (available? db stage-id)
-        (let [[effect request]
-              (send db "cue-stage/launch" (cond-> {:stage-id stage-id :command-id command-id}
-                                           grid (assoc :grid grid))
-                    [::launch-result stage-id command-id true])]
-          {:db (assoc-in db (conj (launch-path stage-id) :sent?) true)
-           :fx [[effect (assoc request :on-failure [::launch-result stage-id command-id false])]]})
+             (empty? (get-in db (stage-path ref :queued)))
+             (empty? (get-in db (stage-path ref :in-flight))))
+      (if (available? db ref)
+        (let [fields (cond-> (merge (stage-fields ref command-id) versions)
+                       grid (assoc :grid grid))]
+          {:db (assoc-in db (stage-path ref :action :sent?) true)
+           :fx [(send-stage db "cue-stage/launch" fields [::action-result ref command-id])]})
         {:db (-> db
-                 (update-in (conj ui-path :launches) dissoc stage-id)
+                 (update-in (stage-path ref) dissoc :action)
                  (assoc-in (conj ui-path :error) "The staged cue is no longer ready to launch."))})
       {:db db})))
 
-(defn- queue-edit [db key value shared?]
-  (let [queue (get-in db (into ui-path [:queued key]) [])
+(defn- queue-edit [db ref param value shared?]
+  (let [path (stage-path ref :queued param)
+        queue (get-in db path [])
         edit {:value value :shared? shared?}
         queue (if (and shared? (:shared? (peek queue))) (conj (pop queue) edit) (conj queue edit))]
     (-> db
         (update-in ui-path dissoc :error)
-        (assoc-in (into ui-path [:drafts key]) {:value value})
-        (assoc-in (into ui-path [:queued key]) queue))))
+        (assoc-in (stage-path ref :drafts param) {:value value})
+        (assoc-in path queue))))
 
-(defn- send-edit [db unique [stage-id param :as key]]
-  (let [queue (get-in db (into ui-path [:queued key]))
+(defn- send-edit [db unique ref param]
+  (let [path (stage-path ref :queued param)
+        queue (get-in db path)
         {:keys [value]} (first queue)]
-    (if (and (seq queue) (nil? (get-in db (into ui-path [:in-flight key]))))
-      (if (available? db stage-id)
-        (let [[effect request] (send db "cue-stage/edit"
-                                     {:stage-id stage-id :param param :value value :command-id unique}
-                                     [::edit-result key unique true])]
-          {:db (-> (if (next queue)
-                     (assoc-in db (into ui-path [:queued key]) (subvec queue 1))
-                     (update-in db (conj ui-path :queued) dissoc key))
-                   (assoc-in (into ui-path [:in-flight key]) unique))
-           :fx [[effect (assoc request :on-failure [::edit-result key unique false])]]})
+    (if (and (seq queue) (nil? (get-in db (stage-path ref :in-flight param))))
+      (if (available? db ref)
+        {:db (-> (if (next queue)
+                   (assoc-in db path (subvec queue 1))
+                   (update-in db (stage-path ref :queued) dissoc param))
+                 (assoc-in (stage-path ref :in-flight param) unique))
+         :fx [(send-stage db "cue-stage/edit" (assoc (stage-fields ref unique) :param param :value value)
+                          [::edit-result ref param unique])]}
         {:db (-> db
-                 (discard-stage-edits stage-id)
-                 (update-in (conj ui-path :launches) dissoc stage-id)
+                 (update-in (conj ui-path :stages) dissoc ref)
                  (assoc-in (conj ui-path :error) "The staged cue is no longer available for editing."))})
       {:db db})))
 
 (rf/reg-event-fx ::edit-result
-  (fn [{:keys [db]} [_ [stage-id :as key] command-id success? response]]
+  (fn [{:keys [db]} [_ ref param command-id success? response]]
     (let [db (scoped-db db)]
-      (when (= command-id (get-in db (into ui-path [:in-flight key])))
-        (let [pending? (seq (get-in db (into ui-path [:queued key])))
+      (when (= command-id (get-in db (stage-path ref :in-flight param)))
+        (let [pending? (seq (get-in db (stage-path ref :queued param)))
               accepted? (and success? (= :accepted (wire-keyword (:status response))) (some? (:revision response)))
-              db (update-in db (conj ui-path :in-flight) dissoc key)
+              db (update-in db (stage-path ref :in-flight) dissoc param)
               db (if accepted?
-                   (cond-> db (not pending?) (assoc-in (into ui-path [:drafts key :revision]) (:revision response)))
+                   (cond-> db (not pending?) (assoc-in (stage-path ref :drafts param :revision) (:revision response)))
                    (cond-> (-> db
-                               (update-in (conj ui-path :launches) dissoc stage-id)
+                               (update-in (stage-path ref) dissoc :action)
                                (assoc-in (conj ui-path :error) (if success?
                                                                "The show did not acknowledge the staged edit."
                                                                (str response))))
-                     (not pending?) (update-in (conj ui-path :drafts) dissoc key)))]
+                     (not pending?) (update-in (stage-path ref :drafts) dissoc param)))]
           (if pending?
-            {:db db :dispatch (into [::flush] key)}
-            (launch-when-ready db stage-id)))))))
+            {:db db :dispatch [::flush ref param]}
+            (launch-when-ready db ref)))))))
 
-(defn- accepting-edits? [db stage-id]
-  (and (available? db stage-id) (nil? (get-in db (launch-path stage-id)))))
+(defn- accepting-edits? [db ref]
+  (and (available? db ref) (nil? (pending-action db ref (stage-by-ref db ref)))))
 
 (rf/reg-event-fx ::edit [(rf/inject-cofx :studio/unique)]
-  (fn [{:keys [db unique]} [_ stage-id param value]]
+  (fn [{:keys [db unique]} [_ ref param value]]
     (let [db (scoped-db db)
-          key [stage-id (events/wire-id param)]]
-      (when (accepting-edits? db stage-id)
-        (send-edit (queue-edit db key value false) unique key)))))
+          param (events/wire-id param)]
+      (when (accepting-edits? db ref)
+        (send-edit (queue-edit db ref param value false) unique ref param)))))
 
 ;; Shared-control changes coalesce for one flush interval. Slider releases
 ;; are separate edits. Requests to the same parameter run in owner order.
-(defn- defer-edit [db stage-id param value]
-  (let [key [stage-id (events/wire-id param)]
-        outstanding? (or (get-in db (into ui-path [:queued key]))
-                         (get-in db (into ui-path [:in-flight key])))]
-    (cond-> {:db (queue-edit db key value true)}
-      (not outstanding?) (assoc :dispatch-later [{:ms flush-ms :dispatch [::flush stage-id param]}]))))
+(defn- defer-edit [db ref param value]
+  (let [param (events/wire-id param)
+        outstanding? (or (get-in db (stage-path ref :queued param))
+                         (get-in db (stage-path ref :in-flight param)))]
+    (cond-> {:db (queue-edit db ref param value true)}
+      (not outstanding?) (assoc :dispatch-later [{:ms flush-ms :dispatch [::flush ref param]}]))))
 
 (rf/reg-event-fx ::set
-  (fn [{:keys [db]} [_ stage-id param value]]
+  (fn [{:keys [db]} [_ ref param value]]
     (let [db (scoped-db db)]
-      (when (accepting-edits? db stage-id)
-        (defer-edit db stage-id param value)))))
+      (when (accepting-edits? db ref)
+        (defer-edit db ref param value)))))
 
 (rf/reg-event-fx ::set-component
-  (fn [{:keys [db]} [_ stage-id param component value]]
+  (fn [{:keys [db]} [_ ref param component value]]
     (let [db (scoped-db db)
-          params (:params (stage-by-id db stage-id))
+          params (:params (stage-by-ref db ref))
           key (events/wire-id param)
-          current (shown-value db stage-id param (get params param (get params (keyword key))))]
-      (when (and (accepting-edits? db stage-id) (vector? current) (contains? current component))
-        (defer-edit db stage-id param (assoc current component value))))))
+          current (shown-value db ref param (get params param (get params (keyword key))))]
+      (when (and (accepting-edits? db ref) (vector? current) (contains? current component))
+        (defer-edit db ref param (assoc current component value))))))
 
 (rf/reg-event-fx ::flush [(rf/inject-cofx :studio/unique)]
-  (fn [{:keys [db unique]} [_ stage-id param]]
-    (send-edit (scoped-db db) unique [stage-id (events/wire-id param)])))
+  (fn [{:keys [db unique]} [_ ref param]]
+    (send-edit (scoped-db db) unique ref param)))
 
 (rf/reg-event-fx ::launch [(rf/inject-cofx :studio/unique)]
-  (fn [{:keys [db unique]} [_ stage-id grid]]
+  (fn [{:keys [db unique]} [_ ref grid versions]]
     (let [db (scoped-db db)]
-      (when (accepting-edits? db stage-id)
+      (when (accepting-edits? db ref)
         (let [db (-> db
                      (update-in ui-path dissoc :error)
-                     (assoc-in (launch-path stage-id) {:command-id unique :grid grid}))
-              queued (stage-keys db :queued stage-id)]
+                     (assoc-in (stage-path ref :action) {:kind :launch :command-id unique :grid grid :versions versions}))
+              queued (keys (get-in db (stage-path ref :queued)))]
           (if (seq queued)
-            {:db db :dispatch-n (mapv #(into [::flush] %) queued)}
-            (launch-when-ready db stage-id)))))))
+            {:db db :dispatch-n (mapv #(vector ::flush ref %) queued)}
+            (launch-when-ready db ref)))))))
 
-(rf/reg-event-db ::launch-result
-  (fn [db [_ stage-id command-id success? response]]
-    (let [db (scoped-db db)]
-      (if (= command-id (get-in db (conj (launch-path stage-id) :command-id)))
-        (cond-> (update-in db (conj ui-path :launches) dissoc stage-id)
-          (not success?) (assoc-in (conj ui-path :error) (str response)))
+(rf/reg-event-db ::action-result
+  (fn [db [_ ref command-id success? response]]
+    (let [db (scoped-db db)
+          action (get-in db (stage-path ref :action))]
+      (if (= command-id (:command-id action))
+        (if (and success? (#{:accepted :pending :fired} (wire-keyword (:status response))))
+          (assoc-in db (stage-path ref :action :revision) (:revision response))
+          (-> db
+              (update-in (stage-path ref) dissoc :action)
+              (assoc-in (conj ui-path :error) (if success?
+                                              (or (:message response) "The show did not acknowledge the stage action.")
+                                              (str response)))))
         db))))
 
 (rf/reg-event-fx ::cancel [(rf/inject-cofx :studio/unique)]
-  (fn [{:keys [db unique]} [_ stage-id]]
-    (let [db (scoped-db db)]
-      (when (and (get-in db [:connection :connected?]) (not (get-in db (conj (launch-path stage-id) :sent?))))
+  (fn [{:keys [db unique]} [_ ref]]
+    (let [db (scoped-db db)
+          stage (stage-by-ref db ref)]
+      (when (and stage (get-in db [:connection :connected?]) (not (:sent? (pending-action db ref stage))))
         {:db (-> db
                  (update-in ui-path dissoc :error)
-                 (discard-stage-edits stage-id)
-                 (update-in (conj ui-path :launches) dissoc stage-id))
-         :fx [(send db "cue-stage/cancel" {:stage-id stage-id :command-id unique} nil)]}))))
+                 (assoc-in (stage-path ref) {:action {:kind :cancel :command-id unique :sent? true}}))
+         :fx [(send-stage db "cue-stage/cancel" (stage-fields ref unique) [::action-result ref unique])]}))))
 
 (rf/reg-event-fx ::history [(rf/inject-cofx :studio/unique)]
-  (fn [{:keys [db unique]} [_ op stage-id]]
-    (let [projection (get-in db [:server-projection :view :operator-history])
+  (fn [{:keys [db unique]} [_ op [_ stage-id :as ref]]]
+    (let [db (scoped-db db)
+          stage (stage-by-ref db ref)
+          projection (get-in db [:server-projection :view :operator-history])
           {[runtime-id _ epoch] :identity :keys [expected-cursor expected-history-position target-id] :as request}
           (get (history-commands projection stage-id) op)]
-      (when (and request (nil? (get-in (scoped-db db) (launch-path stage-id))))
+      (when (and request stage (nil? (pending-action db ref stage)))
         (let [fields (cond-> {:expected-epoch epoch :expected-cursor expected-cursor :command-id unique
                               :expected-history-position expected-history-position}
                        (= :history/redo op) (assoc :node-id target-id))
@@ -253,7 +278,7 @@
           {:db (update-in db ui-path dissoc :error)
            :fx [[effect (assoc payload :on-failure [::failed (owner db)])]]})))))
 
-(defn- slider [stage-id param schema value]
+(defn- slider [ref param schema value]
   (r/with-let [local (r/atom nil)]
     (let [[low high step] (numeric-schema schema)
           shown (if (some? @local) @local value)
@@ -261,7 +286,7 @@
           commit! (fn []
                     (when-let [next @local]
                       (reset! local nil)
-                      (when (not= next value) (rf/dispatch [::edit stage-id param next]))))]
+                      (when (not= next value) (rf/dispatch [::edit ref param next]))))]
       [:label.cue-stage-param
        [:span.cue-stage-param-name label]
        [:input {:type "range" :min low :max high :step step :value shown
@@ -273,13 +298,13 @@
 (defn- shared-control
   "A colour, choice or unbounded parameter through the shared parameter
   control, with handlers that set the staged value."
-  [parameter-control stage-id param schema params]
+  [parameter-control [_ stage-id :as ref] param schema params]
   (let [value (get params param)]
     [parameter-control {:id (str "staged-" stage-id) :params params} param schema
-     {:change #(rf/dispatch [::set stage-id param %])
-      :component #(rf/dispatch [::set-component stage-id param %1 %2])
+     {:change #(rf/dispatch [::set ref param %])
+      :component #(rf/dispatch [::set-component ref param %1 %2])
       :key-change #(when-let [next (and (number? value) (widgets/keyboard-value schema value %))]
-                     (rf/dispatch [::set stage-id param next]))}]))
+                     (rf/dispatch [::set ref param next]))}]))
 
 (defn- status-line [{:keys [status effect-label due-beat stale]}]
   (cond
@@ -307,19 +332,22 @@
 
 (defn- stage-card [db {:keys [stage-id cue-label status params schema swatch] :as stage} projection parameter-control]
   (let [connected? (get-in db [:connection :connected?])
-        launch (get-in db (launch-path stage-id))
-        editing? (and (= :staged status) (nil? launch))
+        ref (stage-ref db stage)
+        action (pending-action db ref stage)
+        versions (launch-versions stage)
+        editing? (and (= :staged status) (nil? action))
         {:history/keys [undo redo]} (history-commands projection stage-id)
         grid (selected-grid db)
         title (events/wire-id cue-label)
-        shown (into {} (map (fn [[param value]] [param (shown-value db stage-id param value)])) params)]
+        shown (into {} (map (fn [[param value]] [param (shown-value db ref param value)])) params)]
     [:li.cue-stage {:data-status (name status) :data-stage-id stage-id
                     :style (when swatch {"--cue-color" swatch})
                     :aria-label (str "Staged " title)}
      [:div.cue-stage-head
       [:strong title]
-      [:span.cue-stage-state (if launch
-                               (if (:sent? launch) "Launching…" "Applying edits…")
+      [:span.cue-stage-state (case (:kind action)
+                               :cancel "Cancelling…"
+                               :launch (if (:sent? action) "Launching…" "Applying edits…")
                                (status-line stage))]]
      (for [note (notes stage)] ^{:key note} [:p.cue-stage-note {:role "status"} note])
      [:div.cue-stage-params
@@ -328,23 +356,23 @@
                   value (get shown param (get shown (keyword key)))]]
         ^{:key key}
         (cond
-          (and editing? (numeric-schema schema)) [slider stage-id param schema value]
-          (and editing? parameter-control) [shared-control parameter-control stage-id param schema shown]
+          (and editing? (numeric-schema schema)) [slider ref param schema value]
+          (and editing? parameter-control) [shared-control parameter-control ref param schema shown]
           :else [:div.cue-stage-param [:span.cue-stage-param-name (or (:name schema) key)]
                  [:output (widgets/value-label schema value)]]))]
      [:div.cue-stage-actions
-      [:button.text-button {:type "button" :disabled (or (not connected?) (some? launch) (nil? undo))
-                            :on-click #(rf/dispatch [::history :history/undo stage-id])} "Undo"]
-      [:button.text-button {:type "button" :disabled (or (not connected?) (some? launch) (nil? redo))
-                            :on-click #(rf/dispatch [::history :history/redo stage-id])} "Redo"]
+      [:button.text-button {:type "button" :disabled (or (not connected?) (some? action) (nil? undo))
+                            :on-click #(rf/dispatch [::history :history/undo ref])} "Undo"]
+      [:button.text-button {:type "button" :disabled (or (not connected?) (some? action) (nil? redo))
+                            :on-click #(rf/dispatch [::history :history/redo ref])} "Redo"]
       [:button.button {:type "button" :disabled (or (not connected?) (not editing?))
-                       :on-click #(rf/dispatch [::launch stage-id nil])} "Launch now"]
+                       :on-click #(rf/dispatch [::launch ref nil versions])} "Launch now"]
       (when grid
         [:button.button.primary {:type "button" :disabled (or (not connected?) (not editing?))
-                                 :on-click #(rf/dispatch [::launch stage-id grid])}
+                                 :on-click #(rf/dispatch [::launch ref grid versions])}
          (str "Launch on " (str/lower-case (grid-label db)))])
-      [:button.text-button {:type "button" :disabled (or (not connected?) (:sent? launch))
-                            :on-click #(rf/dispatch [::cancel stage-id])} "Cancel"]]]))
+      [:button.text-button {:type "button" :disabled (or (not connected?) (:sent? action))
+                            :on-click #(rf/dispatch [::cancel ref])} "Cancel"]]]))
 
 (defn panel
   "Staged cues waiting to launch, beside the cue grid. `parameter-control`
@@ -359,7 +387,8 @@
        [:div.panel-top [:strong "Staged cues"]
         [:span.small.muted "Adjust, then launch with these values · edits join operator history"]]
        [:ol.cue-stages
-        (for [stage items] ^{:key (:stage-id stage)} [stage-card db stage projection parameter-control])]
+        (for [stage items]
+          ^{:key (pr-str (stage-ref db stage))} [stage-card db stage projection parameter-control])]
        (when error [:p.cue-stage-error {:role "alert"} error])])))
 
 (defn stage-button

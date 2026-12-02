@@ -6,7 +6,9 @@
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
             [reagent.core :as r]
-            [tolglow.studio.cue-staging :as staging]))
+            [tolglow.studio.cue-staging :as staging]
+            [tolglow.studio.db-slice :as db-slice]
+            [tolglow.studio.views :as views]))
 
 (def ^:private history
   {:identity ["runtime" "show" 0] :current-id 2 :position 3
@@ -17,10 +19,16 @@
            {:id 4 :parent-id 2 :stage-id "s" :parameter :level}
            {:id 5 :parent-id 2 :stage-id "s" :parameter :level}]})
 
+(def ^:private owner {:epoch 0 :runtime-id "runtime" :show-id "show"})
+
 (def ^:private stage
-  {:stage-id "s" :cue-id "ember" :cue-label "Ember" :effect-label "Ember" :status "staged"
+  {:stage-id "s" :sequence 7 :cue-version 3 :effect-version 5 :cue-id "ember" :cue-label "Ember" :effect-label "Ember" :status "staged"
    :params {:level 0.6 :mode "soft"}
    :schema {:level {:type "number" :bounds [0 1]} :mode {:type "enum"}}})
+
+(def ^:private stage-ref [owner "s" 7])
+
+(def ^:private stage-versions {:expected-cue-version 3 :expected-effect-version 5})
 
 (defn- effects [event]
   (:effects (interceptor/execute event (remove #(= :do-fx (:id %))
@@ -48,7 +56,7 @@
   (is (nil? (staging/numeric-schema {:type "number"}))))
 
 (deftest the-panel-shows-staged-values-and-sends-owner-commands
-  (let [db {:show {:epoch 0 :runtime-id "runtime" :staged-cues [stage]}
+  (let [db {:show (assoc owner :staged-cues [stage])
             :server-projection {:view {:operator-history history}}
             :connection {:connected? true}
             :ui {:launch-grid "bar"}}
@@ -59,39 +67,40 @@
     (is (str/includes? html ">soft<") "a non-numeric parameter is shown, not edited")
     (is (= "" (renderToStaticMarkup (r/as-element [staging/panel (assoc-in db [:show :staged-cues] [])]))))
     (reset! rf-db/app-db db)
-    (let [[effect request] (first (:fx (effects [::staging/launch "s" {:bars 1}])))]
+    (let [[effect request] (first (:fx (effects [::staging/launch stage-ref {:bars 1} stage-versions])))]
       (is (= :studio/send-command effect))
       (is (= ["cue-stage/launch" "s" {:bars 1}]
              [(:op request) (get-in request [:fields :stage-id]) (get-in request [:fields :grid])])))
-    (let [{:keys [db fx]} (effects [::staging/edit "s" :level 0.25])
+    (let [{:keys [db fx]} (effects [::staging/edit stage-ref :level 0.25])
           [_ request] (first fx)]
-      (is (= {:value 0.25} (get-in db [:ui :cue-staging :drafts ["s" "level"]])))
+      (is (= {:value 0.25} (get-in db [:ui :cue-staging :stages stage-ref :drafts "level"])))
       (is (= {:stage-id "s" :param "level" :value 0.25}
              (select-keys (:fields request) [:stage-id :param :value])))
       (is (= "cue-stage/edit" (:op request))))
-    (let [[_ request] (first (:fx (effects [::staging/history :history/redo "s"])))]
+    (let [[_ request] (first (:fx (effects [::staging/history :history/redo stage-ref])))]
       (is (= [:history/redo 5 2 3]
              [(:op request) (get-in request [:fields :node-id])
               (get-in request [:fields :expected-cursor]) (get-in request [:fields :expected-history-position])])))))
 
 (deftest drafts-hold-until-the-acknowledged-revision-arrives
-  (let [db {:show {:revision 4} :ui {:cue-staging {:owner {} :drafts {["s" "level"] {:value 0.3}}}}}]
-    (is (= 0.3 (staging/shown-value db "s" :level 0.7)) "unacknowledged")
-    (let [acked (assoc-in db [:ui :cue-staging :drafts ["s" "level"] :revision] 6)]
-      (is (= 0.3 (staging/shown-value acked "s" :level 0.7)) "the frame before the acknowledged revision")
-      (is (= 0.7 (staging/shown-value (assoc-in acked [:show :revision] 6) "s" :level 0.7)) "the committed value after it"))
-    (is (= 0.7 (staging/shown-value {:show {:revision 1}} "s" :level 0.7)))))
+  (let [db {:show (assoc owner :revision 4)
+            :ui {:cue-staging {:owner owner :stages {stage-ref {:drafts {"level" {:value 0.3}}}}}}}]
+    (is (= 0.3 (staging/shown-value db stage-ref :level 0.7)) "unacknowledged")
+    (let [acked (assoc-in db [:ui :cue-staging :stages stage-ref :drafts "level" :revision] 6)]
+      (is (= 0.3 (staging/shown-value acked stage-ref :level 0.7)) "the frame before the acknowledged revision")
+      (is (= 0.7 (staging/shown-value (assoc-in acked [:show :revision] 6) stage-ref :level 0.7)) "the committed value after it"))
+    (is (= 0.7 (staging/shown-value {:show {:revision 1}} stage-ref :level 0.7)))))
 
 (deftest shared-controls-coalesce-into-one-edit-per-flush
-  (reset! rf-db/app-db {:show {:epoch 0 :runtime-id "runtime" :revision 1 :staged-cues [stage]}
+  (reset! rf-db/app-db {:show (assoc owner :revision 1 :staged-cues [stage])
                          :connection {:connected? true}})
-  (let [{:keys [db dispatch-later]} (effects [::staging/set "s" :color [1 0 0]])]
-    (is (= [{:ms 80 :dispatch [::staging/flush "s" :color]}] dispatch-later))
+  (let [{:keys [db dispatch-later]} (effects [::staging/set stage-ref :color [1 0 0]])]
+    (is (= [{:ms 80 :dispatch [::staging/flush stage-ref "color"]}] dispatch-later))
     (reset! rf-db/app-db db)
-    (let [second (effects [::staging/set "s" :color [0 1 0]])]
+    (let [second (effects [::staging/set stage-ref :color [0 1 0]])]
       (is (nil? (:dispatch-later second)) "one flush per queued parameter")
       (reset! rf-db/app-db (:db second))
-      (let [[_ request] (first (:fx (effects [::staging/flush "s" :color])))]
+      (let [[_ request] (first (:fx (effects [::staging/flush stage-ref "color"])))]
         (is (= ["cue-stage/edit" [0 1 0]] [(:op request) (get-in request [:fields :value])]))))))
 
 (deftest a-revision-note-names-old-and-new-values
@@ -102,8 +111,7 @@
     (is (= "The last launch cancelled: stage revised." launched))))
 
 (defn- stage-db []
-  {:show {:epoch 0 :runtime-id "runtime" :revision 1
-          :staged-cues [(update stage :params assoc :position [0 0 0])]}
+  {:show (assoc owner :revision 1 :staged-cues [(update stage :params assoc :position [0 0 0])])
    :connection {:connected? true}})
 
 (defn- step! [event]
@@ -116,24 +124,24 @@
 
 (deftest shared-vector-components-build-on-the-current-draft
   (reset! rf-db/app-db (stage-db))
-  (let [first-axis (step! [::staging/set-component "s" :position 0 0.4])
-        last-axis (step! [::staging/set-component "s" :position 1 0.7])]
+  (let [first-axis (step! [::staging/set-component stage-ref :position 0 0.4])
+        last-axis (step! [::staging/set-component stage-ref :position 1 0.7])]
     (is (some? (:dispatch-later first-axis)))
     (is (nil? (:dispatch-later last-axis)))
-    (is (= [0.4 0.7 0] (staging/shown-value @rf-db/app-db "s" :position [0 0 0])))
-    (is (= [0.4 0.7 0] (get-in (request (step! [::staging/flush "s" :position])) [:fields :value])))))
+    (is (= [0.4 0.7 0] (staging/shown-value @rf-db/app-db stage-ref :position [0 0 0])))
+    (is (= [0.4 0.7 0] (get-in (request (step! [::staging/flush stage-ref "position"])) [:fields :value])))))
 
 (deftest a-launch-waits-for-the-latest-shared-control-edit
   (doseq [grid [nil {:bars 1}]]
     (reset! rf-db/app-db (stage-db))
-    (step! [::staging/set "s" :mode "new"])
-    (let [click (step! [::staging/launch "s" grid])]
+    (step! [::staging/set stage-ref :mode "new"])
+    (let [click (step! [::staging/launch stage-ref grid stage-versions])]
       (is (nil? (request click)) "the launch stays local until the owner acknowledges")
       (when-let [flush-event (first (:dispatch-n click))]
         (let [edit (request (step! flush-event))]
           (is (= "cue-stage/edit" (:op edit)))
           (is (= "new" (get-in edit [:fields :value])))
-          (is (nil? (request (step! [::staging/flush "s" :mode]))) "stale timer is harmless")
+          (is (nil? (request (step! [::staging/flush stage-ref "mode"]))) "stale timer is harmless")
           (let [launch (request (step! (conj (:on-success edit) {:status "accepted" :revision 2})))]
             (is (= "cue-stage/launch" (:op launch)))
             (is (= grid (get-in launch [:fields :grid])))))))))
@@ -143,13 +151,13 @@
 
 (deftest a-launch-remains-local-while-an-older-edit-is-in-flight
   (reset! rf-db/app-db (stage-db))
-  (step! [::staging/set "s" :mode "first"])
-  (let [first-edit (request (step! [::staging/flush "s" :mode]))]
-    (step! [::staging/set "s" :mode "latest"])
-    (let [click (step! [::staging/launch "s" {:bars 1}])]
+  (step! [::staging/set stage-ref :mode "first"])
+  (let [first-edit (request (step! [::staging/flush stage-ref "mode"]))]
+    (step! [::staging/set stage-ref :mode "latest"])
+    (let [click (step! [::staging/launch stage-ref {:bars 1} stage-versions])]
       (is (nil? (request click)))
       (is (nil? (request (step! (first (:dispatch-n click))))))
-      (is (nil? (request (step! [::staging/launch "s" nil]))) "a second click cannot replace the grid")
+      (is (nil? (request (step! [::staging/launch stage-ref nil stage-versions]))) "a second click cannot replace the grid")
       (let [acked (acknowledge! first-edit 2)
             latest-edit (request (step! (:dispatch acked)))]
         (is (= "latest" (get-in latest-edit [:fields :value])))
@@ -159,9 +167,9 @@
 
 (deftest a-launch-waits-for-each-parameter
   (reset! rf-db/app-db (stage-db))
-  (step! [::staging/set "s" :mode "new"])
-  (step! [::staging/set "s" :position [1 2 3]])
-  (let [click (step! [::staging/launch "s" nil])
+  (step! [::staging/set stage-ref :mode "new"])
+  (step! [::staging/set stage-ref :position [1 2 3]])
+  (let [click (step! [::staging/launch stage-ref nil stage-versions])
         [a b] (mapv #(request (step! %)) (:dispatch-n click))]
     (is (= #{"mode" "position"} (set (map #(get-in % [:fields :param]) [a b]))))
     (is (nil? (request (acknowledge! b 2))))
@@ -169,37 +177,109 @@
 
 (deftest a-failed-edit-aborts-the-launch-and-returns-to-the-owner-value
   (reset! rf-db/app-db (stage-db))
-  (step! [::staging/set "s" :mode "rejected"])
-  (let [click (step! [::staging/launch "s" nil])
+  (step! [::staging/set stage-ref :mode "rejected"])
+  (let [click (step! [::staging/launch stage-ref nil stage-versions])
         edit (request (step! (first (:dispatch-n click))))
         failed (step! (conj (:on-failure edit) "Value was rejected"))]
     (is (nil? (request failed)))
     (is (= "Value was rejected" (get-in @rf-db/app-db [:ui :cue-staging :error])))
-    (is (= "soft" (staging/shown-value @rf-db/app-db "s" :mode "soft")))
+    (is (= "soft" (staging/shown-value @rf-db/app-db stage-ref :mode "soft")))
     (is (nil? (request (acknowledge! edit 2))) "a late response cannot start the aborted launch")))
 
 (deftest an-edit-from-the-previous-show-cannot-launch-a-reused-stage-id
   (reset! rf-db/app-db (stage-db))
-  (let [edit (request (step! [::staging/edit "s" :level 0.25]))]
-    (step! [::staging/launch "s" {:bars 1}])
+  (let [edit (request (step! [::staging/edit stage-ref :level 0.25]))]
+    (step! [::staging/launch stage-ref {:bars 1} stage-versions])
     (swap! rf-db/app-db assoc-in [:show :epoch] 1)
     (is (nil? (request (acknowledge! edit 2))))
-    (is (= 0.6 (staging/shown-value @rf-db/app-db "s" :level 0.6)))))
+    (is (= 0.6 (staging/shown-value @rf-db/app-db [(assoc owner :epoch 1) "s" 7] :level 0.6)))))
 
 (deftest cancel-discards-an-unsent-launch-and-late-edit-replies
   (reset! rf-db/app-db (stage-db))
-  (let [edit (request (step! [::staging/edit "s" :level 0.25]))]
-    (step! [::staging/launch "s" nil])
-    (is (= "cue-stage/cancel" (:op (request (step! [::staging/cancel "s"])))))
+  (let [edit (request (step! [::staging/edit stage-ref :level 0.25]))]
+    (step! [::staging/launch stage-ref nil stage-versions])
+    (is (= "cue-stage/cancel" (:op (request (step! [::staging/cancel stage-ref])))))
     (is (nil? (request (acknowledge! edit 2))))))
 
 (deftest slider-releases-each-supply-an-edit-before-launch
   (reset! rf-db/app-db (stage-db))
-  (let [one (request (step! [::staging/edit "s" :level 0.2]))]
-    (is (nil? (request (step! [::staging/edit "s" :level 0.3]))))
-    (is (nil? (request (step! [::staging/edit "s" :level 0.4]))))
-    (step! [::staging/launch "s" nil])
+  (let [one (request (step! [::staging/edit stage-ref :level 0.2]))]
+    (is (nil? (request (step! [::staging/edit stage-ref :level 0.3]))))
+    (is (nil? (request (step! [::staging/edit stage-ref :level 0.4]))))
+    (step! [::staging/launch stage-ref nil stage-versions])
     (let [two (request (step! (:dispatch (acknowledge! one 2))))
           three (request (step! (:dispatch (acknowledge! two 3))))]
       (is (= [0.2 0.3 0.4] (mapv #(get-in % [:fields :value]) [one two three])))
       (is (= "cue-stage/launch" (:op (request (acknowledge! three 4))))))))
+
+(deftest the-mounted-panel-holds-the-draft-and-pending-launch
+  (reset! rf-db/app-db (stage-db))
+  (step! [::staging/set stage-ref :mode "brighter"])
+  (step! [::staging/launch stage-ref nil stage-versions])
+  (let [markup (fn []
+                 (renderToStaticMarkup
+                  (r/as-element [db-slice/view @#'views/cue-staging-paths staging/panel @#'views/parameter-control])))]
+    (is (str/includes? (markup) "Applying edits…"))
+    (is (str/includes? (markup) ">brighter<"))
+    (swap! rf-db/app-db assoc-in [:show :epoch] 1)
+    (is (not (str/includes? (markup) "Applying edits…")))
+    (is (not (str/includes? (markup) ">brighter<")))))
+
+(deftest cancellation-blocks-new-actions-until-the-projection-removes-the-stage
+  (reset! rf-db/app-db (stage-db))
+  (let [cancel (request (step! [::staging/cancel stage-ref]))]
+    (is (= 7 (get-in cancel [:fields :stage-sequence])))
+    (is (nil? (request (step! [::staging/launch stage-ref nil stage-versions]))))
+    (is (nil? (request (step! [::staging/cancel stage-ref]))))
+    (acknowledge! cancel 2)
+    (is (nil? (request (step! [::staging/launch stage-ref {:bars 1} stage-versions]))))
+    (swap! rf-db/app-db assoc :show (assoc owner :revision 2 :staged-cues []))
+    (is (nil? (request (step! [::staging/launch stage-ref nil stage-versions]))))))
+
+(deftest rejecting-a-cancel-reenables-launch
+  (reset! rf-db/app-db (stage-db))
+  (let [cancel (request (step! [::staging/cancel stage-ref]))]
+    (step! (conj (:on-failure cancel) "Cancel refused"))
+    (is (= "Cancel refused" (get-in @rf-db/app-db [:ui :cue-staging :error])))
+    (is (= "cue-stage/launch" (:op (request (step! [::staging/launch stage-ref nil stage-versions])))))))
+
+(deftest a-grid-launch-ack-cannot-unlock-the-old-stage-projection
+  (reset! rf-db/app-db (stage-db))
+  (let [launch (request (step! [::staging/launch stage-ref {:bars 1} stage-versions]))
+        command-id (get-in launch [:fields :command-id])]
+    (step! (conj (:on-success launch) {:status "pending" :command-id command-id}))
+    (is (nil? (request (step! [::staging/launch stage-ref nil stage-versions]))))
+    (is (nil? (request (step! [::staging/cancel stage-ref]))))
+    (swap! rf-db/app-db update-in [:show :staged-cues 0]
+           assoc :status "scheduled" :launch-command-id command-id)
+    (is (= "cue-stage/cancel" (:op (request (step! [::staging/cancel stage-ref])))))))
+
+(deftest late-edit-acks-and-debounce-timers-cannot-use-a-replacement-stage
+  (reset! rf-db/app-db (stage-db))
+  (let [timer (get-in (step! [::staging/set stage-ref :mode "old"]) [:dispatch-later 0 :dispatch])
+        edit (request (step! [::staging/edit stage-ref :level 0.25]))]
+    (is (= 7 (get-in edit [:fields :stage-sequence])))
+    (step! [::staging/launch stage-ref {:bars 1} stage-versions])
+    (swap! rf-db/app-db assoc-in [:show :staged-cues 0 :sequence] 8)
+    (is (nil? (request (step! timer))))
+    (is (nil? (request (acknowledge! edit 2))))
+    (is (nil? (request (step! [::staging/edit stage-ref :level 0.3]))))
+    (let [replacement [owner "s" 8]
+          launch (request (step! [::staging/launch replacement nil stage-versions]))]
+      (is (= 8 (get-in launch [:fields :stage-sequence])))
+      (is (nil? (get-in @rf-db/app-db [:ui :cue-staging :stages stage-ref]))))))
+
+(deftest a-deferred-launch-sends-the-versions-the-operator-saw
+  (reset! rf-db/app-db (stage-db))
+  (let [edit (request (step! [::staging/edit stage-ref :level 0.25]))]
+    (step! [::staging/launch stage-ref {:bars 1} stage-versions])
+    (swap! rf-db/app-db update-in [:show :staged-cues 0] assoc :cue-version 4 :effect-version 6)
+    (let [launch (request (acknowledge! edit 2))]
+      (is (= {:stage-sequence 7 :expected-cue-version 3 :expected-effect-version 5}
+             (select-keys (:fields launch) [:stage-sequence :expected-cue-version :expected-effect-version])))
+      (step! (conj (:on-failure launch) "The staged cue changed. Review the revised cue before launching."))
+      (is (str/includes? (get-in @rf-db/app-db [:ui :cue-staging :error]) "staged cue changed"))
+      (let [revised-versions {:expected-cue-version 4 :expected-effect-version 6}
+            fresh (request (step! [::staging/launch stage-ref nil revised-versions]))]
+        (is (= revised-versions
+               (select-keys (:fields fresh) [:expected-cue-version :expected-effect-version])))))))
