@@ -9,7 +9,7 @@
 (defn protected?
   "Whether edits and launches require an operator surface or show restore."
   [entry]
-  (or (true? (:operator-only? entry)) (true? (:blackout-mask? entry))))
+  (or (true? (:operator-only? entry)) (boolean (:blackout-mask? entry))))
 
 (defn definition?
   "Whether an automatic subscriber's musical selection excludes the entry."

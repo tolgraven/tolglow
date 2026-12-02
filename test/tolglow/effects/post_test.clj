@@ -447,6 +447,11 @@
           (let [plain (dissoc (update (post/group-blackout :blackout) :version inc) :blackout-mask?)]
             (is (= :rejected (:status (tool! rt "publish_effect" {:definition plain} "agent-publish"))))
             (is (:blackout-mask? (get-in @(:state rt) [:model :registry :effects :blackout])))))
+        (testing "any truthy mask flag enabled by the renderer receives operator protection"
+          (let [raw-mask (assoc (post/group-blackout :raw-blackout) :blackout-mask? :enabled :operator-only? false)
+                ack (tool! rt "publish_effect" {:definition raw-mask} "agent-raw-mask")]
+            (is (= [:rejected :operator-owned] ((juxt :status :code) ack)))
+            (is (nil? (get-in @(:state rt) [:model :registry :effects :raw-blackout])))))
         (testing "a group action from automation that would reach the blackout is refused"
           (is (= :operator-owned (:code (accept-or-refuse rt {:op :group/apply :selector {:categories [:intensity]}
                                                               :action {:op :instance/end} :source {:adapter :auto}})))))
