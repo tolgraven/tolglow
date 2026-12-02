@@ -576,9 +576,12 @@
   (let [runtime (show/create-runtime {:model (xyz-model) :workspace-options nil})
         captures {:open! (constantly :browser) :capture! (fn [_ view] view) :close! (constantly nil)}
         sink {:open! (constantly :display) :render! (fn [_ _]) :close! (constantly nil)}
-        await (fn [predicate]
+        await (fn [device predicate]
                 (let [deadline (+ (System/nanoTime) 3000000000)]
                   (loop []
+                    ;; The asynchronous display writes a mailbox. With the test
+                    ;; scheduler disabled, an explicit refresh consumes it.
+                    (session/refresh! device)
                     (cond (predicate) true
                           (< (System/nanoTime) deadline) (do (Thread/sleep 5) (recur))
                           :else false))))]
@@ -591,9 +594,9 @@
                                  {:encoder-bindings {:period {:param :xyz}} :display transport})
               local #(:local (session/snapshot device))]
           (packet! [0x92 9 127])
-          (is (await #(= :xyz-pads (get-in (local) [:pad-overlay-presented :layout]))))
+          (is (await device #(= :xyz-pads (get-in (local) [:pad-overlay-presented :layout]))))
           (packet! [0x82 9 0])
-          (is (await #(nil? (:pad-overlay-generation (local)))))
+          (is (await device #(nil? (:pad-overlay-generation (local)))))
           (press! 14)
           (lift! 14)
           (is (some #(= :merlot (:cue-id %)) (vals (:instances (model runtime)))))))
