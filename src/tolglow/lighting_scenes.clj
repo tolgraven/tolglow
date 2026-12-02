@@ -43,7 +43,7 @@
                        (let [eligible? (set eligible)]
                          (update-vals declared #(filterv eligible? %))))
    :groups (mapv (fn [g]
-                   (assoc (select-keys g [:group-id :fixture-ids :target :actual :status :source-effect-id
+                   (assoc (select-keys g [:group-id :fixture-ids :role? :target :actual :status :source-effect-id
                                          :gain :instance-id :generation :target-var :effect-ids :allow-generated?
                                          :brightness-reference :local-brightness :global-brightness :sources :source-count])
                           :sources (mapv (fn [{:keys [global-maximum global-color-maximum] :as source}]
@@ -70,22 +70,19 @@
     (when-not (and (map? state) (map? (or groups {})) (or (nil? receipts) (and (vector? receipts) (<= (count receipts) 128))))
       (fail "Invalid saved lighting scene state" {}))
     (reduce-kv
-     (fn [occupied id {:keys [group-id gain generation target fixture-ids instance-id] :as group}]
+     (fn [occupied id {:keys [group-id gain generation target fixture-ids instance-id role?] :as group}]
        (validate-request (assoc group :op :apply))
        (when-not (and (= group-id id) (unit? gain) (unit? target) (pos-int? generation)
                       (string? instance-id) (seq fixture-ids) (= (count fixture-ids) (count (distinct fixture-ids)))
-                      (not-any? occupied fixture-ids))
+                      (or (nil? role?) (boolean? role?)) (not-any? occupied fixture-ids))
          (fail "Invalid or overlapping saved lighting group" {:group-id id}))
        (into occupied fixture-ids)) #{} groups))
   model)
 
-(defn- targets [model {:keys [group-id fixture-ids]} old]
+(defn- targets [model {:keys [group-id fixture-ids]} old role]
   (let [rig (fixtures model)
-        role (when (roles/role? group-id) (roles/members (:rig model) group-id))
-        ;; A role-shaped group ID is the rig's declared role (#858): it takes
-        ;; the role's fixtures and may not name others.
-        _ (when (and (roles/role? group-id)
-                     (or (nil? role) (and fixture-ids (not= (set fixture-ids) (set role)))))
+        _ (when (or (and (:role? old) (nil? role))
+                    (and role fixture-ids (not= (set fixture-ids) (set role))))
             (fail "A role-named lighting group must be a role the rig declares, with its own fixtures" {:group group-id}))
         selected (or fixture-ids role (:fixture-ids old)
                      (mapv :id (filter #(some #{group-id} (:groups %)) rig)))
@@ -252,11 +249,13 @@
   (let [old (get-in model (group-path group-id))]
     (if (= op :release)
       (-> (retire model old now) (update-in location dissoc group-id))
-      (let [heads (targets model request old)
-            group (merge {:allow-generated? true :generation 0 :brightness-reference :local}
-                         (cond-> old (contains? request :target) (dissoc :target-var))
-                         (select-keys request [:group-id :target :effect-ids :target-var :params :allow-generated? :brightness-reference])
-                         {:fixture-ids (mapv :id heads)})
+      (let [role (when (roles/role? group-id) (roles/members (:rig model) group-id))
+            heads (targets model request old role)
+            group (cond-> (merge {:allow-generated? true :generation 0 :brightness-reference :local}
+                                 (cond-> old (contains? request :target) (dissoc :target-var))
+                                 (select-keys request [:group-id :target :effect-ids :target-var :params :allow-generated? :brightness-reference])
+                                 {:fixture-ids (mapv :id heads)})
+                    role (assoc :role? true))
             group (if (:target-var group)
                     (assoc group :target (get-in (:variables model) (:target-var group) (:target group))) group)
             _ (when-not (unit? (:target group)) (fail "Supply a normalized lighting target or a bound show variable" {:group group-id}))

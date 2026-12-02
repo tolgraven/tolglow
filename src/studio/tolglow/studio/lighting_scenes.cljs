@@ -27,13 +27,16 @@
         patch-groups (reduce (fn [by-group {:keys [id groups]}]
                                (reduce #(update %1 %2 (fnil conj []) id) by-group groups))
                              {} fixtures)
+        captured-roles (into #{} (comp (filter :role?) (map :group-id)) saved)
         options (merge {:studio/all-lights all-ids} patch-groups
                        (into {} (map (juxt :group-id :fixture-ids)) saved)
                        role-fixture-ids)]
     (into [{:value "custom" :label "Custom fixture group…"}]
-          (map (fn [[id ids]] {:value (option-key id) :id id :ids ids
-                               :role? (contains? role-fixture-ids id)
-                               :label (if (= :studio/all-lights id) "All lights" (label id))}))
+          (map (fn [[id ids]]
+                 (let [role? (contains? role-fixture-ids id)]
+                   {:value (option-key id) :id id :ids ids :role? role?
+                    :missing-role? (and (captured-roles id) (not role?))
+                    :label (if (= :studio/all-lights id) "All lights" (label id))})))
           (sort-by (fn [[id]] [(if (= :studio/all-lights id) 0 1) (events/wire-id id)]) options))))
 
 (defn- custom-id [name]
@@ -53,7 +56,7 @@
      :custom? custom?}))
 
 (defn- action-selection [identity {:keys [option id ids]}]
-  [identity (:value option) id ids (:role? option)])
+  [identity (:value option) id ids (:role? option) (:missing-role? option)])
 
 (defn- active-scene [id groups] (some #(when (= id (:group-id %)) %) groups))
 
@@ -65,7 +68,7 @@
 (rf/reg-sub ::eligible (fn [db _] (get-in (view db) [:lighting-scenes :eligible-fixture-ids])))
 (rf/reg-sub ::fixtures :<- [::rig] :<- [::eligible] (fn [[fixtures ids] _] (eligible-fixtures fixtures ids)))
 (rf/reg-sub ::saved (fn [db _] (get-in (view db) [:lighting-scenes :groups])))
-(rf/reg-sub ::members :<- [::saved] (fn [groups _] (mapv #(select-keys % [:group-id :fixture-ids]) groups)))
+(rf/reg-sub ::members :<- [::saved] (fn [groups _] (mapv #(select-keys % [:group-id :fixture-ids :role?]) groups)))
 (rf/reg-sub ::group-count :<- [::members] (fn [members _] (count members)))
 (rf/reg-sub ::roles (fn [db _] (get-in (view db) [:lighting-scenes :role-fixture-ids])))
 (rf/reg-sub ::choices :<- [::fixtures] :<- [::members] :<- [::roles]
@@ -96,7 +99,8 @@
         edited (get-in state [:percent key])
         reference (get-in state [:brightness-reference key])
         manual? (or (= :apply op) (and (= :vary op) (some? edited) (nil? (:target-var scene))))
-        valid? (and id (seq ids) (not occupied?) (every? (set eligible-fixture-ids) ids)
+        valid? (and id (seq ids) (not occupied?) (not (get-in choice [:option :missing-role?]))
+                    (every? (set eligible-fixture-ids) ids)
                     (integer? percent) (<= 0 percent 100))
         token [(identity-key db) (str (random-uuid))]]
     (when (and (get-in db [:connection :connected?]) (nil? (:pending state))
@@ -177,7 +181,7 @@
         rendered-selection (action-selection @(rf/subscribe [::identity]) choice)
         reference (get-in state [:brightness-reference group-key] (:brightness-reference scene :local))
         disabled? (or (:pending state) (not @(rf/subscribe [::online?])))
-        invalid? (or disabled? (nil? id) (empty? ids) occupied?)
+        invalid? (or disabled? (nil? id) (empty? ids) occupied? (:missing-role? option))
         status (:status scene)]
     [:section.scene-controls.panel {:aria-label "Fixture group lighting"}
      [:header [:h2 "Group lighting"]
@@ -210,6 +214,7 @@
       [:button.button {:type "button" :disabled (boolean (or invalid? (nil? scene))) :on-click #(rf/dispatch [::send :vary rendered-selection])} "Something different"]
       [:button.button {:type "button" :disabled (boolean (or disabled? (nil? scene))) :on-click #(rf/dispatch [::send :release rendered-selection])} "Release group"]]
      (cond (:error state) [:p.performance-error {:role "alert"} (:error state)]
+           (:missing-role? option) [:p.performance-hint "This role was removed from the rig. You can release the running scene."]
            occupied? [:p.performance-hint "Another active group owns fixtures in this selection."]
            (and custom? (seq (:name state)) (nil? id)) [:p.performance-hint "Use letters, numbers, spaces, dots or hyphens in the group name."]
            (and (some? eligible) (empty? eligible)) [:p.performance-hint "Patch a light-emitting fixture to set a target."])]))

@@ -187,8 +187,8 @@
              (:fixture-ids (some #(when (= :front.wash (:group-id %)) %) (get-in (show/snapshot rt) [:lighting-scenes :groups])))))
       (is (re-find #"role-named lighting group" (str (:message (issue {:op :apply :group-id :front.beam :target 0.5 :fixture-ids [:moving-1]}))))
           "a role-named group cannot name other fixtures")
-      (is (re-find #"role-named lighting group" (str (:message (issue {:op :apply :group-id :back.wash :target 0.5 :fixture-ids [:moving-1]}))))
-          "a role-shaped name the rig does not declare is reserved")
+      (is (= :accepted (:status (issue {:op :apply :group-id :back.wash :target 0.5 :fixture-ids [:moving-1]})))
+          "an ordinary explicit group can still use a role-shaped name when the rig does not declare it")
       (finally (show/stop! rt)))))
 
 (deftest a-role-scene-keeps-its-fixtures-until-explicitly-reapplied
@@ -207,9 +207,12 @@
         scene #(some (fn [group] (when (= % (:group-id group)) group))
                      (get-in (show/snapshot rt) [:lighting-scenes :groups]))
         edit #(issue :rig (roles/assign (:rig (model)) {:front.wash %}))
-        launch #(let [receipt (issue :command {:op :cue/launch :cue-id :role-cue})]
-                  (is (= :accepted (:status receipt)))
-                  (get-in (model) [:instances (:instance-id receipt) :targets]))]
+        picker #(some (fn [row] (when (= % (:id row)) row))
+                      (targets/search (model) {:kinds [:group]}))
+        launch #(issue :command {:op :cue/launch :cue-id :role-cue})
+        launch-targets #(let [receipt (launch)]
+                          (is (= :accepted (:status receipt)))
+                          (get-in (model) [:instances (:instance-id receipt) :targets]))]
     (try
       (show/tick! rt 0.0)
       (is (= :accepted (:status (issue :lighting-scene {:op :apply :group-id :front.wash :target 0.5 :effect-ids []}))))
@@ -222,14 +225,18 @@
         (is (= [:wash-2] (get-in (show/snapshot rt) [:lighting-scenes :role-fixture-ids :front.wash])))
         (is (= previous (:instance-id (scene :front.wash))) "a rig edit does not relaunch a running scene")
         (is (= [:wash-1] (:fixture-ids (scene :front.wash))))
-        (is (= [:wash-1] (launch)) "the active controlled group supplies the captured targets")
+        (is (= {:group-id :front.wash} (:selector (picker :front.wash))))
+        (is (= [:wash-2] (targets/resolve-ids (model) (:selector (picker :front.wash)))))
+        (is (= [:wash-2] (launch-targets)) "an ordinary cue follows the live declaration")
+        (is (= [:wash-3] (targets/resolve-ids (model) (:selector (picker :fixed))))
+            "an ordinary controlled group still supplies its captured targets")
         (is (= :accepted (:status (issue :lighting-scene {:op :apply :group-id :front.wash}))))
         (let [{:keys [instance-id fixture-ids target]} (scene :front.wash)]
           (is (= [:wash-2] fixture-ids))
           (is (= 0.5 target))
           (is (= fixture-ids (get-in (model) [:instances instance-id :definition :targets])))
           (is (nil? (get-in (model) [:instances previous])))
-          (is (= [:wash-2] (launch)))
+          (is (= [:wash-2] (launch-targets)))
           (is (= :accepted (:status (edit [:wash-3]))))
           (is (= :rejected (:status (issue :lighting-scene {:op :vary :group-id :front.wash})))
               "reapplying on a role cannot take fixtures owned by another scene")
@@ -238,5 +245,30 @@
           (is (= :accepted (:status (edit [:wash-4]))))
           (is (= :accepted (:status (issue :lighting-scene {:op :vary :group-id :front.wash}))))
           (is (= [:wash-4] (:fixture-ids (scene :front.wash))))
-          (is (= [:wash-4] (launch)))))
+          (is (= [:wash-4] (launch-targets)))
+          (is (= :accepted (:status (issue :rig (dissoc (:rig (model)) :roles)))))
+          (is (= [:wash-4] (:fixture-ids (scene :front.wash))))
+          (let [saved (persistence/read-string (show/export-show-source rt))]
+            (is (true? (get-in saved [:model :extensions :tolglow.lighting-scenes/control :groups :front.wash :role?])))
+            (is (nil? (some #(when (= :front.wash (:id %)) %)
+                            (targets/search (:model saved) {:kinds [:group]})))))
+          (is (nil? (picker :front.wash)) "a captured role scene cannot keep a removed role in the picker")
+          (is (= {:status :rejected :code :invalid-target}
+                 (select-keys (launch) [:status :code])))
+          (is (= :rejected (:status (issue :lighting-scene {:op :vary :group-id :front.wash}))))
+          (is (= :accepted (:status (issue :lighting-scene {:op :release :group-id :front.wash}))))
+          (is (nil? (scene :front.wash)))))
+      (finally (show/stop! rt)))))
+
+
+(deftest existing-role-shaped-patch-groups-remain-ordinary-groups
+  (let [model (update-in (gig/model) [:rig :fixtures 0 :groups] (fnil conj []) :front.wash)
+        fixture-id (get-in model [:rig :fixtures 0 :id])
+        rt (show/create-runtime {:model model :sink (capture-sink (atom nil)) :workspace-options nil})]
+    (try
+      (show/tick! rt 0.0)
+      (let [reply (show/submit! rt :lighting-scene {:op :apply :group-id :front.wash :target 0.5})]
+        (show/tick! rt 25.0)
+        (is (= :accepted (:status (deref reply 5000 nil))))
+        (is (= [fixture-id] (targets/resolve-ids (get-in @(:state rt) [:model]) {:group-id :front.wash}))))
       (finally (show/stop! rt)))))

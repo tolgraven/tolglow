@@ -90,6 +90,19 @@
     (is (= :studio/all-lights
            (:group-id (body (assoc-in removed [:lighting-scene-ui :selected] "group:studio/all-lights") :apply))))))
 
+(deftest removing-an-active-role-leaves-only-release-until-a-new-group-is-chosen
+  (let [active (-> db
+                   (assoc-in [:lighting-scene-ui :selected] "group:front.wash")
+                   (assoc-in [:server-projection :view :lighting-scenes :groups]
+                             [{:group-id :front.wash :fixture-ids [:front/wash] :target 0.25 :role? true}]))
+        explicit (assoc-in active [:server-projection :view :lighting-scenes :groups 0 :role?] nil)]
+    (is (nil? (scene/request active :apply)))
+    (is (nil? (scene/request active :vary)))
+    (is (= {:group-id :front.wash :op :release :expected-epoch 3 :runtime-id "test-runtime"}
+           (body active :release)))
+    (is (= [:front/wash] (:fixture-ids (body explicit :apply)))
+        "a role-shaped name can still belong to an ordinary saved scene")))
+
 (deftest queued-scene-actions-still-belong-to-the-rendered-group
   (let [roles {:front.wash [:front/wash] :back.wash [:rear/wash]}
         selected (-> db

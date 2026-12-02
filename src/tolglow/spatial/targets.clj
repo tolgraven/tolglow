@@ -49,14 +49,16 @@
                                    (map :id)) strip)})))
 
 (defn- groups
-  "Patch group tags, the rig's declared fixture roles (#858) and controlled
-  lighting groups, each as group ID -> fixture IDs."
+  "Patch groups, explicit lighting groups and current fixture roles as group ID
+  -> fixture IDs. A role scene manages its captured fixtures independently."
   [model]
   (merge (reduce (fn [gs {:keys [id groups]}]
                    (reduce #(update %1 %2 (fnil conj []) id) gs groups))
                  {} (get-in model [:rig :fixtures]))
-         (roles/groups (:rig model))
-         (update-vals (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {}) :fixture-ids)))
+         (into {} (keep (fn [[id {:keys [role? fixture-ids]}]]
+                          (when-not role? [id fixture-ids])))
+               (get-in model [:extensions :tolglow.lighting-scenes/control :groups]))
+         (roles/groups (:rig model))))
 
 (defn resolve-ids
   "Resolve selection in patch order against the live membership snapshot. Empty

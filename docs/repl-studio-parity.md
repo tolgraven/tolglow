@@ -1638,10 +1638,12 @@ simulated; Studio itself was not opened. [Fixture roles](fixture-roles.md)
 A lighting scene (**Perform → Lighting scenes**, `:lighting-scene` from the
 REPL) on a role-named group uses the rig's declared fixtures. An explicit
 fixture list must match the declaration. A rig edit leaves the running scene on
-its captured fixtures, and cue launches using the same group name resolve
-through that active scene. Choose **Apply target** or **Something different**
-to use the current role membership. Fixture ownership is checked when applying
-the change, so another controlled scene retains its fixtures.
+its captured fixtures. Ordinary cue launches and the target picker use the current
+declaration. Choose **Apply target** or **Something different** to move the scene
+to the current role. If the role is removed, the running scene can still be
+released. Fixture ownership is checked when applying the change, so another
+controlled scene retains its fixtures. An existing patch or explicit scene group
+can use a role-shaped name on a rig that has no declaration for that name.
 
 A Studio rig save sends the editor's draft. A draft that was already dirty
 before roles were declared from the REPL does not hold `:roles`, and saving it

@@ -42,9 +42,11 @@ without a role. Roles are saved with the show.
 
 A declared role resolves as a group through the ordinary target narrowing, so a
 cue with `:selector {:group-id :front.wash}` (or `(roles/selector :front.wash)`)
-launches on any rig that declares the role, with no fixture ID in the cue, and
-is refused as an unknown group on a rig that does not. An ordinal role also
-answers to its base role: `:floor.wash` takes `:floor.wash.1` and
+launches on any rig that declares the role, with no fixture ID in the cue.
+Removing a declaration takes that role out of the picker even while its scene
+still runs on captured fixtures. A rig without the declaration can use the
+same name for an ordinary patch or scene group. An ordinal role also answers to
+its base role: `:floor.wash` takes `:floor.wash.1` and
 `:floor.wash.2` together unless the rig declares `:floor.wash` itself.
 
 ```clojure
