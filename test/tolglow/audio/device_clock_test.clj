@@ -10,6 +10,7 @@
         reads (volatile! [])
         opened (volatile! nil)
         blocks (volatile! [])
+        events (volatile! [])
         windows (atom [])
         rate (:sample-rate config)
         clock (fn [] {:time-ms @now :beat (/ @now 500.0) :bpm 120.0
@@ -37,12 +38,12 @@
                   (let [{:keys [waveform timing-valid?]} (capture/status manager)]
                     (vswap! blocks conj [(:generation waveform) timing-valid?])))]
     (try
-      (let [started (capture/start! manager config {:events! (constantly true) :clock! clock :features! observe
+      (let [started (capture/start! manager config {:events! #(vswap! events into %) :clock! clock :features! observe
                                                      :shape-specs! (constantly window-specs)
                                                      :shapes! #(swap! windows conj (:cycle %))})
             result (deref (:result started) 20000 {:status :timeout})]
         {:result result :status (capture/status manager) :opened @opened
-         :reads @reads :blocks @blocks :windows @windows})
+         :reads @reads :blocks @blocks :events @events :windows @windows})
       (finally (capture/close! manager)))))
 
 (deftest existing-configured-block-sizes-still-start-and-complete
@@ -75,3 +76,45 @@
     (is (= 1 (get-in status [:metrics :clock-drift :clamps])))
     (is (nil? (get by-index 3)) "the interrupted window was discarded")
     (is (= :ok (get-in by-index [4 :status])) "the next whole window was shaped")))
+
+(deftest device-clock-correction-reaches-features-and-named-stem-onsets
+  (let [rate 48000.0 block-frames 240 frames 480000
+        config {:default? true :sample-rate rate :channels 1 :block-frames block-frames
+                :stems [{:id :kick :channel 1 :preset :kick}]}
+        pcm (fixtures/pcm16-bytes
+             (double-array (for [i (range 24000)]
+                             (if (< i 2880) (* 0.75 (Math/sin (/ (* 2.0 Math/PI 70.0 i) rate))) 0.0))))
+        run (fn [source-clock drift-ppm]
+              (let [scale (/ 1.0 (+ 1.0 (* drift-ppm 1.0e-6)))]
+                (run-source config source-clock frames pcm
+                            (fn [read-count] (+ 5.0 (* read-count 5.0 (- scale 1.0)))) nil)))
+        last-onset (fn [events] (last (filter #(= :audio/onset (:type %)) events)))
+        host-time (:time-ms (last-onset (:events (run :host 0.0))))]
+    (is (= 9500.0 host-time))
+    (doseq [ppm [-200.0 200.0]]
+      (testing (str ppm " ppm with capture blocks shorter than analysis hops")
+        (let [{:keys [result status events]} (run :device ppm)
+              features (:features status)
+              drift (get-in status [:metrics :clock-drift])
+              end-time (+ (:time-ms features) (/ (:window-latency-ms features) 2.0))
+              onset (last-onset events)
+              expected-onset (/ host-time (+ 1.0 (* ppm 1.0e-6)))]
+          (is (= :completed (:status result)))
+          (is (= :locked (:state drift)))
+          (is (< (Math/abs (- ppm (:ppm drift))) 0.1))
+          (is (> (Math/abs (:correction-ms drift)) 1.9))
+          (is (< (Math/abs (- (:block-end-ms status) end-time)) 1.0e-8))
+          (is (< (Math/abs (- 5.0 (:input-age-ms features))) 0.02))
+          (is (= :kick (:stem onset)))
+          (is (< (Math/abs (- expected-onset (:time-ms onset))) 0.02)))))))
+
+(deftest eof-retains-the-last-blocks-invalid-timing-verdict
+  (let [config {:default? true :sample-rate 48000.0 :channels 1 :block-frames 480}
+        delay (fn [read-count] (if (= 638 read-count) 0.05 4.0))]
+    (doseq [frames [(* 638 480) (dec (* 638 480))]]
+      (let [{:keys [result status]} (run-source config :device frames nil delay nil)]
+        (is (= :completed (:status result)))
+        (is (= frames (:sample-counter status)))
+        (is (= 1 (get-in status [:metrics :clock-drift :clamps])))
+        (is (false? (get-in status [:waveform :timing-valid?])))
+        (is (false? (:timing-valid? status)))))))

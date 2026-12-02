@@ -365,9 +365,10 @@
                   origin (or (:started-at-ms source) (now-ms))
                   _ (when-not (and (finite? origin) (<= 0 origin))
                       (throw (failure :invalid-clock "Capture start time must be finite and nonnegative")))
-                  _ (when-not (contains? #{nil :host :device} (:sample-clock source))
+                  sample-clock (:sample-clock source)
+                  _ (when-not (contains? #{nil :host :device} sample-clock)
                       (throw (failure :invalid-source "Audio source :sample-clock must be :host or :device")))
-                  device-clock? (= :device (:sample-clock source))
+                  device-clock? (= :device sample-clock)
                   ;; Keep the requested block size for the input buffer. The
                   ;; device clock needs smaller observations to keep corrections
                   ;; below half a sample. At low sample rates, one read every
@@ -389,15 +390,13 @@
                         cursor (+ cursor lost discarded) n (quot byte-count frame-size)
                         possible-overflow? (:possible-overflow? read)
                         stream-valid? (and stream-valid? (not possible-overflow?))
-                        timing-valid? (and stream-valid? (or (nil? @tracker) (drift/valid? @tracker)))
                         state (if possible-overflow?
                                 (assoc (analysis/new-analyzer (:analyzer-options config)) :sequence (:sequence state)) state)]
                     (update-public! manager run
                                     #(-> % (update-in [:metrics :dropped-input-frames] + lost)
                                          (update-in [:metrics :discarded-input-frames] + discarded)
                                          (update-in [:metrics :possible-overflows] + (if possible-overflow? 1 0))
-                                         (assoc :sample-counter cursor :timing-valid? timing-valid?
-                                                :buffered-frames (:buffered-frames read))))
+                                         (assoc :sample-counter cursor :buffered-frames (:buffered-frames read))))
                     (if (zero? n)
                       {:status (if @(:cancelled? run) :stopped :completed) :analyzer-state state}
                       (let [nominal-start (+ origin (* 1000.0 (/ cursor (:sample-rate config))))
@@ -447,7 +446,7 @@
                             waveform (waveforms/capture-view captured)
                             analyzed (analysis/analyze state {:samples samples
                                                               :sample-rate (:sample-rate config) :started-at-ms started
-                                                              :received-at-ms arrived :clock clock})
+                                                              :received-at-ms arrived :sample-clock sample-clock :clock clock})
                             state (:state analyzed)
                             ;; Each named stem reads its own channel (#675).
                             stemmed (when-let [stem-analyzer @stem-state]
@@ -457,7 +456,7 @@
                                                                                                 (:big-endian? config) channel)]))
                                                                     (:stems config))
                                                       :sample-rate (:sample-rate config) :started-at-ms started
-                                                      :received-at-ms arrived :clock clock}))
+                                                      :received-at-ms arrived :sample-clock sample-clock :clock clock}))
                             features (when-let [features (:features analyzed)]
                                        (cond-> (assoc features :capture {:run-id (:run-id run) :timing-valid? timing-valid?
                                                                          :sample-counter (+ cursor n) :received-at-ms arrived})
