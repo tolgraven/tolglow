@@ -51,6 +51,15 @@
 .timeline-event.selected .timeline-chip::before{box-shadow:0 0 0 3px color-mix(in srgb,var(--tl-color) 45%,transparent)}
 .timeline-event:focus-visible,.timeline-ramp:focus-visible{outline-offset:-2px;border-radius:10px}
 
+.timeline-overflow {
+  padding-left: 3px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--accent);
+  font-size: 11px;
+}
+
 .timeline-ramp{--tl-color:var(--tl-ramp)}
 .timeline-ramp-span,.timeline-ramp-fill{height:36px;border-radius:7px;overflow:hidden}
 .timeline-ramp-span{position:absolute;left:0;top:4px;border:1.5px solid color-mix(in srgb,var(--tl-color) 70%,transparent);background:color-mix(in srgb,var(--tl-color) 7%,transparent)}

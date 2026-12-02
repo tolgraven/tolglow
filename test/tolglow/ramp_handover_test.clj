@@ -13,7 +13,8 @@
 (def ^:private effect
   {:id :wash :version 1 :category :light
    :params {:level {:type :number :default 0.0 :bounds [0.0 1.0]}
-            :tint {:type :color :default [0.0 0.0 0.0]}
+            :tint {:type :color :default [0.0 0.0 0.0] :bounds [-1.0 2.0]}
+            :window {:type :range :default [0.0 0.8] :bounds [0.0 1.0]}
             :steps {:type :integer :default 0 :bounds [0 40]}
             :g {:type :gradient :default [{:position 0.0 :color [0.0 0.0 0.0]} {:position 1.0 :color [0.0 0.0 0.0]}]}}
    :outputs {:dimmer {:op :param :key :level}}})
@@ -50,6 +51,9 @@
      (deref reply 1000 ::missing))))
 
 (defn- ramps [rt] (get-in @(:state rt) [:model :event-subscribers :ramps]))
+
+(defn- overlay [model now id param]
+  (get-in (subscribers/frame-overlays model now) [:params id param]))
 
 (def ^:private frame-ms 25)
 
@@ -144,13 +148,31 @@
 (deftest a-handover-replays-byte-identically-and-survives-a-backup
   (doseq [[old-unit new-unit curve] pairs]
     (let [one (scenario old-unit new-unit curve)
-          two (scenario old-unit new-unit curve)]
+          two (scenario old-unit new-unit curve)
+          fields [:from :to :curve :handover :handover-decay :unit :start :end]]
       (is (= (:packets one) (:packets two)) "replaying the same command log gives identical ArtDmx output")
       (let [restored (files/thaw (live-model) (:backup one))
-            ramp (first (get-in restored [:event-subscribers :ramps]))]
-        (is (= (select-keys (:ramp one) [:from :to :curve :handover :unit :start :end])
-               (select-keys ramp [:from :to :curve :handover :unit :start :end]))
-            "the backup keeps the velocity the ramp took over with")))))
+            ramp (first (get-in restored [:event-subscribers :ramps]))
+            sampled (overlay (update-in restored [:transport :beat] + 0.25)
+                             (+ handover-ms 125) (get-in ramp [:destination :instance-id]) :level)
+            captured (some #(when (= (+ handover-ms 125) (first %)) (/ (second %) 255.0)) (:frames one))]
+        (is (= (select-keys (:ramp one) fields) (select-keys ramp fields))
+            "the backup keeps the velocity and the span over which it decays")
+        (is (< (Math/abs (- sampled captured)) (/ 1.0 65535)) "the restored ramp samples the same output")))))
+
+(deftest saved-handover-state-rejects-invalid-decay-and-discrete-destinations
+  (let [backup (:backup (scenario :beats :beats :linear))
+        ramp-path [:model :event-subscribers :ramps 0]
+        restore #(files/thaw (live-model) %)]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid ramp handover velocity"
+                          (restore (assoc-in backup (conj ramp-path :handover-decay) 1.00000001))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid ramp handover velocity"
+                          (restore (assoc-in backup (conj ramp-path :origin) 0.5))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid ramp handover endpoints"
+                          (restore (assoc-in backup (conj ramp-path :to) 2.0))))
+    (doseq [param [:steps :g]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid ramp handover destination"
+                            (restore (assoc-in backup (into ramp-path [:destination :param]) param)))))))
 
 (defn- simple-scenario
   "A ramp on param to first-to over 4 beats on curve from beat 0.5, superseded
@@ -177,6 +199,7 @@
   (doseq [curve [:ease-out :linear]]
     (let [ramp (simple-scenario :steps 20 :linear 0 curve)]
       (is (= 10 (:from ramp)))
+      (when (= :linear curve) (is (< (Math/abs (- 10.0 (:origin ramp))) 1.0e-9)))
       (is (not (contains? ramp :handover)) (str "an integer is a stepped destination: " curve))))
   (testing "a curve that cannot start with a finite slope keeps its authored start"
     (let [{:keys [rt]} (harness)]
@@ -240,6 +263,68 @@
         (is (not= black (g id)) "where the ramp was, not its target"))
       (finally (show/stop! rt)))))
 
+(deftest a-third-ramp-inherits-velocity-in-sorted-range-order
+  (let [{:keys [rt]} (harness)]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+            ramp! (fn [t event-id to beats]
+                    (at! rt t {:op :param/ramp :event-id event-id :instance-id id :param :window :to to
+                               :over {:beats beats} :source poster}))]
+        (is (= :accepted (:status (ramp! 250 "a" [0.8 0.8] 1))))
+        (is (= :accepted (:status (ramp! 725 "b" [0.75 0.8] 8))))
+        ;; The lower endpoint moved above the upper one. The emitted high
+        ;; endpoint is now the one moving, at 0.25515 per beat.
+        (is (= :accepted (:status (ramp! 825 "c" [0.7 0.9] 2))))
+        (let [{[lo hi] :from [lo-velocity hi-velocity] :handover} (first (ramps rt))]
+          (is (< (Math/abs (- lo 0.8)) 1.0e-9))
+          (is (> hi 0.8))
+          (is (== 0.0 lo-velocity))
+          (is (< (Math/abs (- hi-velocity 0.5103)) 1.0e-9))))
+      (finally (show/stop! rt)))))
+
+(deftest rgb-overshoot-respects-intrinsic-bounds-and-inherits-no-velocity-at-clamp-exit
+  (let [{:keys [rt]} (harness)
+        schema (get-in effect [:params :tint])]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+            ramp! (fn [t event-id to ms]
+                    (at! rt t {:op :param/ramp :event-id event-id :instance-id id :param :tint :to to
+                               :over {:ms ms} :source poster}))]
+        (is (= :accepted (:status (ramp! 250 "a" [1.0 0.0 0.0] 400))))
+        (is (= :accepted (:status (ramp! 600 "b" [0.875 0.2 0.0] 800))))
+        (let [model (:model @(:state rt))
+              tint #(overlay model % id :tint)]
+          (is (params/valid-value? schema (tint 750)))
+          (is (== 1.0 (first (tint 750))))
+          (is (== 1.0 (first (tint 800))) "the underlying red channel crosses the upper bound here")
+          (is (< (first (tint 801)) 1.0)))
+        (is (= :accepted (:status (ramp! 800 "c" [0.0 0.4 0.0] 400))))
+        (let [ramp (first (ramps rt))]
+          (is (== 1.0 (first (:from ramp))))
+          (is (== 0.0 (first (:handover ramp))) "red was held right up to the takeover"))
+        (is (= :accepted (:status (at! rt 825 {:op :schedule/cancel :event-ids ["c"] :source poster}))))
+        (is (params/valid-value? schema (get-in @(:state rt) [:model :instances id :params :tint]))))
+      (finally (show/stop! rt)))))
+
+(deftest same-frame-supersedes-pass-through-only-motion-already-in-progress
+  (doseq [moving? [false true]]
+    (let [{:keys [rt]} (harness)]
+      (try
+        (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+              event (fn [event-id to] {:id event-id :op :param/ramp :instance-id id :param :level
+                                       :to to :over {:beats 2} :at {:beat 1}})]
+          (is (= :accepted (:status (at! rt 100 {:op :schedule/post :source poster
+                                                 :events [(event "b" 0.75) (event "c" 0.25)]}))))
+          (when moving?
+            (is (= :accepted (:status (at! rt 250 {:op :param/ramp :event-id "a" :instance-id id :param :level
+                                                   :to 1.0 :over {:beats 4} :source poster})))))
+          (show/tick! rt 500)
+          (let [ramp (first (ramps rt))]
+            (is (= "c" (:event-id ramp)))
+            (is (== (if moving? 0.125 0.0) (:from ramp)))
+            (is (== (if moving? 0.5 0.0) (:handover ramp)))))
+        (finally (show/stop! rt))))))
+
 (deftest a-ramp-to-its-own-position-swings-and-has-no-shape
   (let [{:keys [rt]} (harness)]
     (try
@@ -266,12 +351,13 @@
             ramp! (fn [t event-id to beats]
                     (at! rt t {:op :param/ramp :event-id event-id :instance-id id :param :level :to to
                                :over {:beats beats} :source poster}))
-            level (fn [] (/ (dmx-steps (peek @packets)) 255.0))]
+            level (fn [] (/ (dmx-steps (peek @packets)) 255.0))
+            b-shape (fn [view] (:shape (some #(when (= "b" (:event-id %)) %) (:ramps view))))]
         (ramp! 250 "a" 1.0 1)
         (doseq [t (range 275 700 frame-ms)] (show/tick! rt t))
         (ramp! 700 "b" 0.95 1)
         (let [b (first (ramps rt))
-              shape (:shape (some #(when (= "b" (:event-id %)) %) (:ramps (show/timeline rt {:bars 2}))))
+              shape (b-shape (show/timeline rt {:bars 2}))
               frames (into {700 (level)} (map (fn [t] (show/tick! rt t) [t (level)])) (range 725 1000 frame-ms))]
           (is (< (Math/abs (- 0.9 (:from b))) 1.0e-9))
           (is (< (Math/abs (- 1.0 (:handover b))) 1.0e-9))
@@ -280,10 +366,17 @@
                   :let [t (+ 700 (* i 125/4))]]
             (is (< (Math/abs (- (frames t) (+ 0.9 (* (shape i) 0.05)))) 2.0e-4) (pr-str {:i i :t t :shape (shape i)})))
           (is (= 1.0 (frames 825)) "the swing is held at the bound")
-          (is (< (Math/abs (- 2.0 (shape 4))) 1.0e-9) "and drawn there"))
-        (ramp! 1000 "c" 0.0 2)
-        (let [c (first (ramps rt))]
-          (is (= 255.0 (dmx-steps (peek @packets))) "b is held at the upper bound")
-          (is (== 1.0 (:from c)))
-          (is (== 0.0 (:handover c)) (pr-str c))))
+          (is (< (Math/abs (- 2.0 (shape 4))) 1.0e-9) "and drawn there")
+          (ramp! 1000 "c" 0.0 2)
+          (let [c (first (ramps rt))]
+            (is (= 255.0 (dmx-steps (peek @packets))) "b is held at the upper bound")
+            (is (== 1.0 (:from c)))
+            (is (== 0.0 (:handover c)) (pr-str c)))
+          (is (= :accepted (:status (at! rt 1025 {:op :instance/end :instance-id id :force? true}))))
+          (is (nil? (get-in @(:state rt) [:model :instances id])))
+          (is (= shape (b-shape (show/timeline rt {:bars 2}))) "history keeps the clipped shape after the instance ends")
+          (let [committed @(:state rt)
+                restored (files/thaw (live-model) (files/freeze (:model committed)))]
+            (is (= shape (b-shape (show/timeline rt (assoc committed :model restored) {:bars 2})))
+                "the history projection is still accurate after a backup"))))
       (finally (show/stop! rt)))))

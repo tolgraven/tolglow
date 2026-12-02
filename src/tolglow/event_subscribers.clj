@@ -15,6 +15,7 @@
             [tolglow.automation.random :as random]
             [tolglow.composition :as composition]
             [tolglow.composition.handover :as handover]
+            [tolglow.composition.step-schedule :as step-schedule]
             [tolglow.composition.tween :as tween]
             [tolglow.modulation :as modulation]
             [tolglow.registry :as registry]
@@ -314,13 +315,19 @@
       ;; The velocity a ramp took over with (#896) moves every leaf of its endpoints.
       (when (contains? ramp :handover)
         (check (and (handover/finite-tree? (:handover ramp)) (handover/movable? (:from ramp) (:to ramp))
+                    (not (contains? ramp :origin))
                     (handover/same-shape? (:handover ramp) (:from ramp))
-                    (some? (try (handover/start-slope (:curve ramp)) (catch Exception _ nil)))
+                    (registry/finite-number? (try (handover/start-slope (:curve ramp)) (catch Exception _ nil)))
                     (or (nil? (:handover-decay ramp))
-                        (and (registry/finite-number? (:handover-decay ramp)) (< 0 (:handover-decay ramp) 1.0000001))))
+                        (and (registry/finite-number? (:handover-decay ramp)) (< 0 (:handover-decay ramp)) (<= (:handover-decay ramp) 1))))
                "Invalid ramp handover velocity" {:event-id (:event-id ramp)}))
       (check (or (contains? ramp :handover) (not (contains? ramp :handover-decay)))
              "A handover decay needs a handover velocity" {:event-id (:event-id ramp)})
+      ;; A stepped ramp's exact takeover position rounds to its committed start.
+      (when (contains? ramp :origin)
+        (check (and (registry/finite-number? (:origin ramp)) (number? (:from ramp)) (number? (:to ramp))
+                    (== (:from ramp) (Math/round (double (:origin ramp)))))
+               "Invalid stepped ramp origin" {:event-id (:event-id ramp)}))
       (curve! (:curve ramp))))
   s)
 
@@ -549,6 +556,22 @@
     (:opacity :master) unit-schema
     :variable nil))
 
+(defn- handover-schema? [schema]
+  (or (nil? schema) (#{:number :color :vector :range} (:type schema))))
+
+(defn validate-handover-destinations!
+  "Check that saved ramp velocities and endpoints fit their destinations."
+  [model]
+  (doseq [{:keys [destination event-id from to] :as ramp} (get-in model [:event-subscribers :ramps])
+          :when (contains? ramp :handover)]
+    (let [schema (schema-of model destination)]
+      (check (and (or (not= :param (:target destination)) schema) (handover-schema? schema))
+             "Invalid ramp handover destination" {:event-id event-id :destination destination})
+      (check (if schema
+               (and (params/valid-value? schema from) (params/valid-value? schema to))
+               (and (numeric-value? from) (numeric-value? to)))
+             "Invalid ramp handover endpoints" {:event-id event-id :destination destination}))))
+
 (def ^:private rampable-types #{:number :integer :color :vector :range :gradient})
 
 (defn- gradient-interpolate [from to fraction]
@@ -576,27 +599,14 @@
 
 (defn- ramp-clock [ramp beat now] (if (= :ms (:unit ramp)) now beat))
 
-(defn- constrain-raw
-  "A raw handover value kept inside the destination type: numeric schemas clamp
-  and round as interpolation does. Gradients never carry a velocity, and an
-  untyped variable has no bounds."
-  [schema value]
-  (if schema (modulation/constrain schema value) value))
+(defn- handover-bounds [schema]
+  (if (= :color (:type schema)) (params/color-bounds schema) (:bounds schema)))
 
 (defn- handover-value
   "A handover ramp's value at progress p, inside its destination type."
   [schema ramp p]
-  (constrain-raw schema (handover/value (:from ramp) (:to ramp) (:curve ramp) (:handover ramp) (:handover-decay ramp) p)))
-
-(defn- sample-ramp
-  "[progress value] of a ramp at the frozen frame clock. A ramp that took over
-  with a velocity (:handover, #896) adds the handover term to its easing."
-  [model ramp beat now]
-  (let [p (progress ramp (ramp-clock ramp beat now))
-        schema (schema-of model (:destination ramp))]
-    [p (if (contains? ramp :handover)
-         (handover-value schema ramp p)
-         (ramp-value schema (:from ramp) (:to ramp) (easing/sample (:curve ramp) p)))]))
+  (let [raw (handover/value (:from ramp) (:to ramp) (:curve ramp) (:handover ramp) (:handover-decay ramp) p)]
+    (if schema (modulation/constrain (assoc schema :bounds (handover-bounds schema)) raw) raw)))
 
 (def ^:private shape-samples 17)
 
@@ -608,35 +618,90 @@
   be sampled."
   [model ramp]
   (try
-    (let [schema (schema-of model (:destination ramp))
-          samples (mapv #(handover/fraction-of (:from ramp) (:to ramp)
-                                               (handover-value schema ramp (/ (double %) (dec shape-samples))))
-                        (range shape-samples))]
-      (when (every? some? samples) samples))
+    (let [destination (:destination ramp)
+          schema (schema-of model destination)]
+      (when (and (handover-schema? schema) (or schema (not= :param (:target destination))))
+        (let [samples (mapv #(handover/fraction-of (:from ramp) (:to ramp)
+                                                  (handover-value schema ramp (/ (double %) (dec shape-samples))))
+                            (range shape-samples))]
+          (when (every? registry/finite-number? samples) samples))))
     (catch Exception _ nil)))
-
-(defn- outside-bounds?
-  "A raw leaf the destination's bounds clamp: it is held there, not moving."
-  [schema x]
-  (when-let [[lo hi] (and schema (#{:number :integer :color :vector :range} (:type schema))
-                          (or (:bounds schema) (when (= :color (:type schema)) [0 1])))]
-    (or (< x lo) (> x hi))))
 
 (defn- ramp-velocity
   "A running ramp's velocity per unit of its own clock (a beat, or a
-  millisecond for an :ms ramp) at the frozen frame, leaf by leaf, or nil when
-  it has none: a gradient whose stop counts differ switches instead of moving,
-  and a curve can have no finite slope there. A leaf its bounds hold has zero
-  velocity."
-  [model {:keys [from to curve start end] :as ramp} beat now]
-  (when (handover/movable? from to)
-    (let [schema (schema-of model (:destination ramp))
-          p (progress ramp (ramp-clock ramp beat now))
-          q (:handover-decay ramp)]
-      (when-let [v (handover/velocity from to curve (:handover ramp) q p)]
-        (let [raw (handover/value from to curve (:handover ramp) q p)
-              span (double (- end start))]
-          (handover/zip-with (fn [x dv] (if (outside-bounds? schema x) 0.0 (/ (double dv) span))) raw v))))))
+  millisecond for an :ms ramp) at the frozen frame, leaf by leaf. A leaf
+  at a clamp has zero velocity. Range velocities follow the sorted endpoints."
+  [model {:keys [origin from to curve start end] :as ramp} beat now]
+  (let [from (or origin from)]
+    (when (handover/movable? from to)
+      (let [schema (schema-of model (:destination ramp))
+            p (progress ramp (ramp-clock ramp beat now))
+            q (:handover-decay ramp)
+            inherited (:handover ramp)
+            bounds (handover-bounds schema)
+            span (double (- end start))
+            ;; A ramp started on this frame has not yet contributed motion.
+            ;; It can still pass on velocity inherited from an earlier frame.
+            slope (if (zero? p)
+                    (or inherited (handover/scale from 0.0))
+                    (handover/velocity from to curve inherited q p))]
+        (when slope
+          (let [raw (handover/value from to curve (:handover ramp) q p)
+                clamp-velocity (fn [x dv]
+                                 (if (and bounds (or (<= x (first bounds)) (>= x (second bounds))))
+                                   0.0
+                                   (/ (double dv) span)))
+                velocity (handover/zip-with clamp-velocity raw slope)]
+            (if (= :range (:type schema))
+              (mapv second (sort-by first (map vector raw velocity)))
+              velocity)))))))
+
+(defn- stepped-ramp? [schema curve] (and (= :integer (:type schema)) (= :linear (or curve :linear))))
+
+(defn- stepped-value
+  "An integer ramp's value at progress p: the whole number its continuous
+  position rounds to. :origin is that position at the start, so a ramp that
+  took over from another carries on from the exact place it was."
+  [schema {:keys [origin from to]} p]
+  (modulation/interpolate-value schema (or origin from) to p))
+
+(defn- ramp-steps
+  "Crossing schedule of a linear integer ramp (#667): the progress values at
+  which the rounded value changes, each segment's value evaluated once."
+  [schema {:keys [origin from to] :as ramp}]
+  (let [a (double (or origin from)) b (double to)]
+    (step-schedule/schedule
+     (when (not= a b)
+       (for [m (range (long (Math/floor (min a b))) (long (Math/ceil (max a b))))
+             :let [p (/ (- (+ m 0.5) a) (- b a))] :when (< 0.0 p 1.0)]
+         p))
+     #(stepped-value schema ramp %))))
+
+(defn- sample-ramp
+  "[progress value] at the frozen frame clock. Linear integer ramps use their
+  crossing schedule. Velocity handovers add a correction to the authored easing."
+  [model ramp beat now]
+  (let [p (progress ramp (ramp-clock ramp beat now))
+        schema (schema-of model (:destination ramp))
+        curve (:curve ramp)]
+    [p (cond
+         (stepped-ramp? schema curve)
+         (if-let [crossings (:crossings ramp)]
+           (step-schedule/value-at crossings #(stepped-value schema ramp %) p)
+           (stepped-value schema ramp p))
+
+         (and (contains? ramp :handover) (handover-schema? schema)) (handover-value schema ramp p)
+         :else (ramp-value schema (:from ramp) (:to ramp) (easing/sample curve p)))]))
+
+(defn- ramp-position
+  "The exact continuous position of a running ramp, for a ramp that takes
+  over: an integer ramp's unrounded place between its endpoints."
+  [model ramp beat now]
+  (let [schema (schema-of model (:destination ramp))]
+    (if (stepped-ramp? schema (:curve ramp))
+      (let [p (progress ramp (ramp-clock ramp beat now))]
+        (tween/interpolate (or (:origin ramp) (:from ramp)) (:to ramp) p))
+      (second (sample-ramp model ramp beat now)))))
 
 (defn- remember [model entry]
   (update-in model [:event-subscribers :recent]
@@ -647,13 +712,14 @@
   the model's own :time-ms still holds the previous frame's until the engine
   ticks, so it is never read here."
   [model ramp status extra now]
-  (merge {:event-id (:event-id ramp) :op :param/ramp :category :ramp :status status
-          :destination (:destination ramp) :at-beat (double (get-in model [:transport :beat] 0))
-          :time-ms now}
-         ;; The planned span and curve stay with the outcome so a timeline can
-         ;; still draw a finished ramp as a bar (#646).
-         (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms])
-         extra))
+  (cond-> (merge {:event-id (:event-id ramp) :op :param/ramp :category :ramp :status status
+                  :destination (:destination ramp) :at-beat (double (get-in model [:transport :beat] 0))
+                  :time-ms now}
+                 ;; The planned span and curve let the timeline draw a finished ramp (#646).
+                 (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms])
+                 extra)
+    ;; An outcome's instance or schema may disappear before the next projection.
+    (contains? ramp :handover) (assoc :shape (handover-shape model ramp))))
 
 (defn- remove-ramps [model pred status extra now]
   (let [ramps (get-in model [:event-subscribers :ramps] [])
@@ -784,8 +850,8 @@
   per beat or millisecond, converted through the transport tempo when the
   units differ, times the incoming span). The incoming ramp sheds it within
   the outgoing ramp's own span, so q is that span as a fraction of the
-  incoming one, at most 1: a long fade that takes over a short move swings no
-  further than the short move would have.
+  incoming one, at most 1. This limits how long the correction can add to the
+  authored easing.
 
   nil when no velocity can be carried: the outgoing ramp has none, the
   incoming curve cannot start with a finite slope (:step, :power below 1), the
@@ -797,30 +863,29 @@
   (let [[unit over] (ramp-span model action)
         curve (:curve action :linear)
         to (:to action)]
-    (when (and (not (#{:integer :gradient} (:type schema)))
-               (some? (try (handover/start-slope curve) (catch Exception _ nil)))
+    (when (and (handover-schema? schema)
+               (registry/finite-number? (try (handover/start-slope curve) (catch Exception _ nil)))
                (registry/finite-number? over) (pos? over)
                (handover/movable? from to))
       (when-let [v (ramp-velocity model previous beat now)]
         (when-let [rate (clock-rate model (:unit previous) unit)]
           (when (handover/same-shape? v from)
-            {:handover (handover/scale v (* rate (double over)))
-             :handover-decay (min 1.0 (/ (double (- (:end previous) (:start previous))) rate (double over)))}))))))
+            (let [velocity (handover/scale v (* rate (double over)))
+                  decay (min 1.0 (/ (double (- (:end previous) (:start previous))) rate (double over)))]
+              (when (and (handover/finite-tree? velocity) (registry/finite-number? decay) (pos? decay))
+                {:handover velocity :handover-decay decay}))))))))
 
 (defn- takeover
-  "What a ramp taking over a destination inherits from the running ramp it
-  cuts short (previous, or nil), at the frozen frame clock: {:from value}, the
-  outgoing ramp's frame value, so the output does not jump, and :handover, its
-  velocity (#896), so the slope does not jump either. This is the one place a
-  handover is decided. The incoming action and the destination schema are
-  passed so a handover can depend on both: a stepped integer ramp's exact
-  continuous position (#820) belongs here too. Any key other than :from is
-  added to the new ramp, under its core fields (:start, :end, :base,
-  :due-start, ...), which it cannot replace."
+  "Inherit the running ramp's frame value (:from). When two linear integer
+  ramps meet, inherit the outgoing ramp's exact :origin for planning step
+  crossings (#667). For continuous destinations, inherit velocity when the
+  curves and clocks support it (#896)."
   [model previous action schema beat now]
   (when previous
     (let [from (second (sample-ramp model previous beat now))]
-      (merge {:from from} (carried-velocity model previous action schema from beat now)))))
+      (if (and (stepped-ramp? schema (:curve action)) (stepped-ramp? schema (:curve previous)))
+        {:from from :origin (ramp-position model previous beat now)}
+        (merge {:from from} (carried-velocity model previous action schema from beat now))))))
 
 (defn- start-ramp [model run action destination now]
   (let [schema (schema-of model destination)
@@ -850,21 +915,24 @@
     (-> model
         (supersede destination event-id now)
         (update-in [:event-subscribers :ramps] (fnil conj [])
-                   (cond-> (merge
-                            ;; What the handover adds goes in first: it can never replace a core field.
-                            (dissoc inherited :from)
-                            {:event-id event-id :destination destination :from from :to to :base base
-                             :curve (:curve action :linear) :unit unit :over (:over action)
-                             :start start :end (+ start over) :source (run-source run) :category :ramp
-                             ;; The frame time it started at never moves with a clock rebase,
-                             ;; so a display can key the ramp by it (#646).
-                             :started-ms now})
-                     ;; Its musical start: the beat it was due on, not the frame that fired it.
-                     (and (= :beats unit) (registry/finite-number? (:due-beat run))) (assoc :due-start (double (:due-beat run)))
-                     ;; The same for a millisecond ramp: the instant it was due.
-                     (and (= :ms unit) (registry/finite-number? (:due-beat run)))
-                     (assoc :due-start-ms (double (- now (beats->ms model (- beat (:due-beat run))))))
-                     (get-in run [:scheduled :label]) (assoc :label (get-in run [:scheduled :label])))))))
+                   (let [ramp (cond-> (merge
+                                       ;; What the handover adds goes in first: it can never replace a core field.
+                                       (dissoc inherited :from)
+                                       {:event-id event-id :destination destination :from from :to to :base base
+                                        :curve (:curve action :linear) :unit unit :over (:over action)
+                                        :start start :end (+ start over) :source (run-source run) :category :ramp
+                                        ;; The frame time it started at never moves with a clock rebase,
+                                        ;; so a display can key the ramp by it (#646).
+                                        :started-ms now})
+                                ;; Its musical start: the beat it was due on, not the frame that fired it.
+                                (and (= :beats unit) (registry/finite-number? (:due-beat run))) (assoc :due-start (double (:due-beat run)))
+                                ;; The same for a millisecond ramp: the instant it was due.
+                                (and (= :ms unit) (registry/finite-number? (:due-beat run)))
+                                (assoc :due-start-ms (double (- now (beats->ms model (- beat (:due-beat run))))))
+                                (get-in run [:scheduled :label]) (assoc :label (get-in run [:scheduled :label])))]
+                     ;; A linear integer ramp plans its step crossings (#667), from the
+                     ;; position the handover gave it (:origin).
+                     (cond-> ramp (stepped-ramp? schema (:curve ramp)) (assoc :crossings (ramp-steps schema ramp))))))))
 
 (declare apply-operation)
 
@@ -1011,7 +1079,11 @@
                                                          now)))
                          more kept))
 
-                :else (recur model more (conj kept ramp))))))))))
+                ;; A restored stepped ramp plans its crossings again (#667).
+                :else (recur model more (conj kept (cond-> ramp
+                                                     (and (not (:crossings ramp))
+                                                          (stepped-ramp? (schema-of model destination) (:curve ramp)))
+                                                     (assoc :crossings (ramp-steps (schema-of model destination) ramp)))))))))))))
 
 (defn advance-ramps
   "Settle ramp lifecycles on the owner at the frame time now: a committed write
@@ -1635,7 +1707,8 @@
                 (update :subscribers #(mapv (fn [d] (update d :actions (partial mapv rekey))) %))
                 (update :runs #(into [] (comp (remove :waiting?) (map rekey-run)) %)))
       (seq (:ramps s))
-      (update :ramps (partial mapv (fn [ramp] (cond-> ramp (get-in ramp [:destination :instance-id])
+      (update :ramps (partial mapv (fn [ramp] (cond-> (dissoc ramp :crossings) ; recomputed against the restored schema
+                                                (get-in ramp [:destination :instance-id])
                                                 (update-in [:destination :instance-id] #(get instance-ids % %)))))))))
 
 ;; Projection ----------------------------------------------------------------

@@ -188,20 +188,22 @@ place of a top-level timing key.
   millisecond for an `:ms` ramp), converted through the transport tempo when
   the two ramps use different units, times the new ramp's span. `q` is stored
   as `:handover-decay`: the old ramp's span as a fraction of the new one, at
-  most 1. A long fade that cuts a short move therefore swings only as far as
-  the short move would have (at most `q·m0·4/27` past its start) and turns
-  within the old ramp's span: an 8-beat fade to black that cuts a 1-beat rise
-  at its midpoint peaks near 0.64 about 0.3 beats later and then falls.
+  most 1. The correction to the authored easing is at most
+  `q·|m0 − (to − from)·e′(0)|·4/27` per component. An 8-beat fade to black
+  that cuts a 1-beat rise at its midpoint peaks near 0.64 about 0.3 beats
+  later and then falls.
   Both values are per unit of the new ramp's progress, so a tempo change, a
   clock rebase or a stopped transport leaves them valid, and a backup
   restores them. Numbers, colours, vectors and ranges carry one velocity per
-  component. A component its bounds hold carries no velocity, and the
-  destination's bounds still clamp an overshoot. Integers carry none: an
-  integer is a stepped destination, where only the step crossings show, so it
-  takes over from the position alone (a linear integer ramp keeps a linear
-  move's crossings). Gradients carry none either, so their colours and stops
-  stay valid. No velocity is carried when the new curve cannot start with a
-  finite slope (`:step`, `:power` below 1, a bezier with a vertical start) or
+  component. Range velocities follow the sorted endpoints. A component held
+  at its bound carries zero velocity, and the destination's bounds clamp an
+  overshoot, including the intrinsic [0,1] bounds on RGB channels. If two ramps
+  start in one frame, the later ramp inherits any velocity already present on
+  that frame. Integers and gradients take over from position alone. Linear
+  integer ramps inherit the exact unrounded position from another linear integer
+  ramp and use it to plan step crossings. No velocity is carried when the new
+  curve cannot start with a finite slope (`:step`, `:power` below 1, a bezier
+  with a vertical start) or
   across beat and millisecond ramps without a transport tempo. Gesture
   takeover, modulation precedence and motion speed are unchanged: nothing is
   clamped or refused for how fast a destination moves. `takeover` in

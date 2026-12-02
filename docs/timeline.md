@@ -14,7 +14,10 @@ and the REPL reads the same data. Issue
 ```clojure
 (require '[tolglow.show :as show])
 
-(def view (show/timeline runtime {:bars 4}))   ; four bars either side; default 8, at most 32
+(def view (show/timeline runtime {:bars 4}))   ; four bars on each side of the playhead
+
+(show/timeline runtime {:bars 400})            ; a long window in absolute bars
+(show/timeline runtime {:phrases 256})         ; follows the current transport meter
 
 (:position view)                               ; => {:bar 32 :beat 2.25 :phrase 8}
 (map (juxt :event-id :state :beat) (:events view))
@@ -24,7 +27,9 @@ and the REPL reads the same data. Issue
 ```
 
 Studio leases the same map over the state stream as the query
-`[:timeline/view {:bars n}]`. It is projected on the stream worker from each
+`[:timeline/view {:bars n}]` or `[:timeline/view {:phrases n}]`. Omit the option
+for the default of eight bars per side. Supply one positive 32-bit integer count.
+The returned window gives the resolved bar count in both cases. It is projected on the stream worker from each
 committed frame, never on the lighting deadline, and only while a timeline is
 mounted. Nothing in the projection evaluates an effect, a waveform or a clock.
 
@@ -75,7 +80,9 @@ columns change every frame.
 
 **Grid.** Beat, bar and phrase lines counted from beat zero in the transport
 meter, the origin the scheduler uses. A 7/8 bar is 3.5 quarter-note beats. Above
-16 bars a side the projection lists bars and phrases only.
+16 bars a side the projection lists bars and phrases only. At longer scales
+it generates progressively fewer aligned marks, retaining their original bar
+and phrase numbers. Events keep their scheduled beats at every zoom level.
 
 **Events.** Each entry of the [schedule projection](scheduler.md#projection)
 appears once. A pending event sits at its due beat. An outcome (`:fired`,
@@ -97,8 +104,9 @@ the destination's bounds as the output is, placed along `:from` → `:to` (its
 projection on that direction for a colour or vector). It can leave `[0, 1]`
 where the carried velocity swings past `:from`. Such a ramp to its own
 position (`:from` equal to `:to`) has no direction to place samples on and no
-`:shape`. Progress needs no
-field: now lies inside the span at the owner's progress. An `:ms` ramp runs on
+`:shape`. Recent outcomes retain the constrained samples after their destination
+disappears or the show is restored. The current beat gives progress inside
+the span. An `:ms` ramp runs on
 the owner's millisecond clock. Its beats are placed at the current tempo and
 re-projected every frame, and a running one also carries `:remaining-ms`.
 
@@ -149,13 +157,15 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
 
 - **Lanes**, top to bottom: **Events**, **Audio**, **Sections** and **Grid**.
   Select a lane's name to collapse it.
-- **Zoom** with **+** and **−** in the panel header, from ±1 to ±32 bars. The
-  default is ±8.
+- **Zoom** with **+** and **−** in the panel header, to move between ±1 bar and ±256
+  phrases around the playhead. The default is ±8 bars. A phrase window
+  follows the show meter when the number of bars per phrase changes.
 - **Events** are icons coloured by action category. Overlapping events take
   separate lines, up to six. When those are full (a dense stretch, a narrow
   screen), an event drops its caption and may cover a neighbour's caption,
-  which is shortened; touch targets and ramp bars do not overlap. Only what
-  still does not fit shares the last line. Fired events are dimmed, a rejected
+  which is shortened. In a wide overview, a count on the last line opens a
+  picker for overlapping events and ramps. Choose an item for its details
+  and the usual cancel or stop action. Fired events are dimmed, a rejected
   event is red and a cancelled or missed one is dashed.
 - **Ramps** are bars from start to end with the easing curve inside. The part
   left of now is filled: that is the ramp's progress.
