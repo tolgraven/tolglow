@@ -126,25 +126,34 @@
   (let [cache (get @(:audio-cache store) side)]
     (if (and cache (identical? columns (:columns cache)))
       (:list cache)
-      (let [list (into-array (for [column (vals columns)]
-                               #js [column (widgets/audio-bin-color {:low (nth column 5)
-                                                                     :mid (nth column 6)
-                                                                     :high (nth column 7)})]))]
-        (swap! (:audio-cache store) assoc side {:columns columns :list list})
+      (let [band (if (= side :future) 3 5)
+            entry (fn [[i row]]
+                    (let [old (get (:entries cache) i)]
+                      [i (if (and old (= row (aget old 1)))
+                           old
+                           #js [i row (widgets/audio-bin-color {:low (nth row band) :mid (nth row (inc band))
+                                                               :high (nth row (+ 2 band))})])]))
+            entries (into {} (map entry) columns)
+            list (into-array (vals entries))]
+        (swap! (:audio-cache store) assoc side {:columns columns :list list :entries entries})
         list))))
 
-(defn- paint-columns! [context list side beat {:keys [centre width] :as scale} height]
+(defn- paint-columns! [context list placement beat {:keys [centre width] :as scale} height]
   (.save context)
   (.beginPath context)
-  (if (= side :future)
+  (if placement
     (do (.rect context centre 0 (- width centre) height)
         (set! (.-globalAlpha context) 0.46))
     (.rect context 0 0 centre height))
   (.clip context)
   (dotimes [index (alength list)]
-    (let [entry (aget list index)]
-      (when-let [[x w y h] (model/column-rect (aget entry 0) beat scale height side)]
-        (set! (.-fillStyle context) (aget entry 1))
+    (let [entry (aget list index)
+          row (aget entry 1)
+          rect (if placement
+                 (model/recording-rect (aget entry 0) row placement beat scale height)
+                 (model/column-rect row beat scale height))]
+      (when-let [[x w y h] rect]
+        (set! (.-fillStyle context) (aget entry 2))
         (.fillRect context x y (max 1 (- w 0.4)) h))))
   (.restore context))
 
@@ -157,7 +166,8 @@
                                  (< (.now js/performance) deadline))))
         live (audio-columns store :past (:columns audio))
         future (audio-columns store :future (when visible? (get-in audio [:reference :columns])))
-        key [live future beat width height ppb]]
+        placement (when visible? (get-in audio [:reference :placement]))
+        key [live future placement beat width height ppb]]
     (when (not= visible? @(:match-visible? store)) (reset! (:match-visible? store) visible?))
     (when (and (pos? width) (pos? height) ppb centre (number? beat) (not= key @(:drawn store)))
       (let [ratio (or (.-devicePixelRatio js/window) 1)
@@ -169,8 +179,8 @@
           (set! (.-height canvas) pixel-height))
         (.setTransform context ratio 0 0 ratio 0 0)
         (.clearRect context 0 0 width height)
-        (paint-columns! context live :past beat scale height)
-        (when visible? (paint-columns! context future :future beat scale height))
+        (paint-columns! context live nil beat scale height)
+        (when placement (paint-columns! context future placement beat scale height))
         (reset! (:drawn store) key)))))
 
 (defn- frame! [store]

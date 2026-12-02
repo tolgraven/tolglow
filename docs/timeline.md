@@ -144,8 +144,11 @@ invalid timing is reported and not placed.
 A local recording scanned with `track-profile/analyze-file` also supplies an
 optional band-coloured waveform. Studio draws it at lower opacity ahead of
 now and displays the matcher's latest score. The REPL reads the same forecast
-at `[:audio :reference]`, including `:confidence` and columns with the same
-layout as captured audio. Each zoom uses up to 256 columns and preserves brief
+at `[:audio :reference]`, including `:confidence` and `:columns` keyed by recording bin.
+Each row contains minimum, maximum, RMS and low/mid/high RMS. Its start beat
+is `:origin-beat + index × :beats-per-bin` from `:placement`, clipped to
+`[:from-beat, :to-beat]`. Small match corrections move that grid without
+resending the audio samples. Each zoom uses up to 256 columns and preserves brief
 peaks. A known playback boundary or the end of the file clips the preview.
 A seek, loop, ambiguous match or expired observation clears it. Studio also
 expires the drawing if the stream falls silent. The visual forecast beyond
