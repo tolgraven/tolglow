@@ -1,0 +1,1 @@
+{"cases":[{"status":"rejected","code":"history-target-conflict","details":{"from":["staged-param","s","level"],"to":["instance-param","0:1","level"]},"identical":true,"events":[]},{"status":"accepted","code":null,"details":null,"identical":false,"events":[":staged\/launched"]}],"counts":{"test":1,"pass":8,"fail":0,"error":0}}
