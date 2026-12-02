@@ -49,7 +49,8 @@
                                          (swap! errors #(vec (take-last 16 (conj % (ex-message error)))))))
                                   (.incrementAndGet folded)
                                   (recur))
-                        @stopping nil
+                        ;; A final offer can race the poll's timeout before detach.
+                        (and @stopping (.isEmpty queue)) nil
                         :else (recur)))))
                 (str "tolglow-signal-tracks-" id))
         observer-id [::recorder id]

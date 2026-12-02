@@ -241,6 +241,7 @@
         (.countDown gate)
         (let [{:keys [recording]} (recorder/finish! signals)]
           (is (= (:refused (recorder/progress signals)) (:frames-dropped recording)))
+          (is (= (:offered (recorder/progress signals)) (:frames recording)))
           (is (true? (:truncated? recording)))))
       (finally (.countDown gate) (show/stop! rt)))))
 
