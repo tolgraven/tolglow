@@ -377,13 +377,16 @@
     (cond
       (= :dropped placed) [nil [(assoc where :reason :cue-not-carried :cues [cue-id])]]
       (some? (get-in event [:launch :targets])) [nil [(assoc where :reason :named-fixtures)]]
+      (= :dark placed)
+      ;; A held-dark launch has no fixture selection to resolve.
+      [(cond-> event (some? selector) (update :launch dissoc :selector))
+       [(assoc where :reason :slot-held-dark :cues [cue-id])]]
       (map? selector)
       (let [heads (try (targets/resolve-ids source selector) (catch clojure.lang.ExceptionInfo _ nil))
             role (when (seq heads) (role-of (:groups (roles/role-map (:rig source))) heads))]
         (if (and role (contains? (roles/groups (get-in ctx [:target-model :rig])) (keyword (name role))))
           [(assoc-in event [:launch :selector] (roles/selector role)) []]
           [nil [(assoc where :reason (if role :role-absent :no-matching-role))]]))
-      (= :dark placed) [event [(assoc where :reason :slot-held-dark :cues [cue-id])]]
       :else [event []])))
 
 (def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting" "cancel_scheduled"})

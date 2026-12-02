@@ -253,3 +253,34 @@
     (is (= [[:named-fixtures "a"] [:instance-reference "c"] [:unsupported-tool "d"]
             [:slot-held-dark "e"] [:cue-not-carried "e"] [:cue-not-carried "g"] [:held-dark "g"]]
            (mapv (juxt :reason :call) report)))))
+
+(deftest explicit-selectors-are-cleared-for-held-dark-launches
+  (let [source (rr/source-model club)
+        ctx (retarget/prepare source :pars)
+        {:keys [decision report]}
+        (retarget/retarget-decision
+         ctx source
+         {:id "dark-launches"
+          :calls [{:id "group" :name "launch_cue"
+                   :arguments {:cue-id :spot :launch {:mode :persistent :selector {:group-id :wash}}}}
+                  {:id "all" :name "schedule_events"
+                   :arguments {:events [{:op "cue/launch" :id "held-dark" :cue-id :spot :at {:beats 1}
+                                         :launch {:mode :persistent :selector :all}}]}}]})
+        [immediate scheduled] (:calls decision)
+        event (get-in scheduled [:arguments :events 0])
+        rt (show/create-runtime {:model (retarget/target-model ctx) :workspace-options nil})]
+    (try
+      (is (= [[:slot-held-dark "group"] [:slot-held-dark "all"]] (mapv (juxt :reason :call) report)))
+      (is (= {:mode :persistent} (get-in immediate [:arguments :launch])))
+      (is (= {:op "cue/launch" :id "held-dark" :cue-id :spot :at {:beats 1}
+              :launch {:mode :persistent}}
+             event))
+      (show/tick! rt 0.0)
+      (let [reply (show/submit! rt (assoc (:arguments immediate) :op :cue/launch))]
+        (show/tick! rt 25.0)
+        (let [ack (deref reply 5000 nil)
+              instance (get-in @(:state rt) [:model :instances (:instance-id ack)])]
+          (is (= :accepted (:status ack)))
+          (is (nil? (:targets instance)) "the shared launch path receives no targeting override")
+          (is (= [] (get-in instance [:definition :targets])) "the captured definition stays dark")))
+      (finally (show/stop! rt)))))
