@@ -634,6 +634,7 @@
   ;; A millisecond saw: the instance clock offset grows under clock/hold
   ;; while the transport is stopped, so no millisecond progress is lost.
   (let [model (-> (rig)
+                  (assoc-in [:transport :bpm] 120.0)
                   (assoc-in [:registry :effects :ember :outputs :dimmer] (fx/saw {:period {:ms 2000}}))
                   (bench/command :launch {:op :cue/launch :cue-id :ember}))
         runtime (show/create-runtime {:model model :workspace-options nil :batch? false})
@@ -642,8 +643,15 @@
                  (let [reply (when command (show/submit! runtime :command command))]
                    (show/tick! runtime t)
                    (when reply (is (= :accepted (:status (deref reply 1000 nil)))))
-                   (let [snapshot @(:state runtime)]
-                     {:t t :pad (:ember (pads/present! service :grid snapshot main))
+                   ;; Drive the real governor after each tick so host timing
+                   ;; cannot change the 2,000 ms keyframe interval at resume.
+                   (if (< t 2000)
+                     (dotimes [_ 128] (pads/govern! service 1 25))
+                     (dotimes [_ 8] (pads/govern! service 24 25)))
+                   (let [snapshot @(:state runtime)
+                         pad (:ember (pads/present! service :grid snapshot main))
+                         diagnostics (pads/diagnostics service)]
+                     {:t t :pad pad :level (:level diagnostics) :spent (get-in diagnostics [:frame :spent])
                       :emitted (get-in snapshot [:output :values :head-1 :emitted-color])
                       :offset (get-in (val (first (get-in snapshot [:model :instances]))) [:system :clock-offset-ms])})))
         close? (fn [a b tolerance] (and a b (every? #(< (abs %) tolerance) (map - a b))))]
@@ -652,22 +660,44 @@
             stop (frame! 1000 {:op :transport/set :transport {:playing? false}})
             stopped (mapv frame! (range 1025 2000 25))
             play (frame! 2000 {:op :transport/set :transport {:playing? true}})
-            resumed (mapv frame! (range 2025 2500 25))
+            resumed (mapv frame! (range 2025 4075 25))
+            resumed-at (into {} (map (juxt :t identity) resumed))
             at-stop (:pad (peek running))]
         (is (close? at-stop (:emitted (peek running)) 1e-9) "a linear saw interpolates exactly")
         (is (pos? (first at-stop)) "the saw is lit when the transport stops")
         (testing "while stopped the pad shows the colour it had at the stop"
           (is (every? #(= (:pad stop) (:pad %)) stopped))
           (is (close? (:pad stop) at-stop 0.02) "within one frame of the saw")
+          (is (every? #(zero? (:spent %)) (cons stop stopped)))
           (is (every? #(close? (:emitted %) (:emitted stop) 1e-9) stopped) "the light holds too")
           (is (< 900 (:offset (peek stopped))) "the instance clock offset grew under clock/hold"))
-        (testing "after play the pad resumes from that colour, not where the saw would have run on to"
-          ;; 1,000 ms unheld would have moved the saw by half a cycle.
+        (testing "under level-four pressure the pad follows the light when play resumes"
+          (is (every? #(= 4 (:level %)) (cons play resumed)))
           (is (close? (:pad play) (:pad stop) 0.03))
           (is (close? (:pad (first resumed)) (:pad stop) 0.04))
-          (is (every? (fn [{:keys [pad emitted]}] (close? pad emitted 0.03)) resumed)
-              "and keeps following the light it previews")))
+          (is (every? (fn [{:keys [pad emitted]}] (close? pad emitted 0.03)) resumed)))
+        (testing "the pad reaches the edge and starts a fresh window on the far side"
+          (is (< 0.98 (first (:pad (resumed-at 2975)))))
+          (is (= [0.0 0.0 0.0] (:pad (resumed-at 3000))))
+          (is (= [[2000 2] [3000 2]]
+                 (into [] (comp (filter (comp pos? :spent)) (map (juxt :t :spent))) (cons play resumed))))))
       (finally (show/stop! runtime)))))
+
+(deftest a-pad-reader-that-misses-a-wrap-refreshes-at-the-current-frame
+  (let [service (pads/manager)
+        model (assoc-in (rig) [:registry :effects :ember :outputs :dimmer]
+                        (fx/saw {:period {:ms 2000} :phase 0.25 :clock :absolute}))
+        before (at model 0)
+        after (at model 1600)]
+    (is (= [0.25 0.0 0.0] (:ember (pads/present! service :grid before main))))
+    (dotimes [_ 8] (pads/govern! service 24 25))
+    ;; A chained window would start at 125 ms, although the saw reset at 1500 ms.
+    (let [pad (:ember (pads/present! service :grid after main))
+          diagnostic (pads/diagnostics service)]
+      (is (< (abs (- 0.05 (first pad))) 1.0e-9))
+      (is (= 2 (get-in diagnostic [:frame :spent])))
+      (is (= pad (:ember (pads/present! service :push after main))))
+      (is (= (:totals diagnostic) (:totals (pads/diagnostics service)))))))
 
 (deftest pad-readers-leave-show-state-and-lighting-output-unchanged
   ;; A guard against readers feeding back into the show, not deadline

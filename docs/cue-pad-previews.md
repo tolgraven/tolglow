@@ -88,6 +88,13 @@ starts where it ended and reuses its last prediction, so a cue costs one
 prediction per window rather than two. A chained window resyncs to the
 transport when its extrapolated beat drifts by 0.02 beat.
 
+When a constant-period millisecond saw's period is at least as long as the
+governed keyframe interval, the worker ends an interval that crosses a saw
+wrap at the edge. It predicts the last color just before the wrap and
+refreshes with two predictions on the next visible frame. This preserves the
+ramp and the reset when the keyframe interval matches the saw period. A
+faster saw keeps the governed cadence.
+
 All readers of one committed frame (the Studio grids and the Push) share a
 budget of 32 predictions (`(cue-pads/manager {:samples-per-frame n})`). The
 first reader of a frame brings every leased cue up to date in one order; later

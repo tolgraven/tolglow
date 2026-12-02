@@ -125,6 +125,19 @@
   (or (:definition instance)
       (registry/cue-effect (:registry model) cue)))
 
+(defn- millisecond-wrap [{:keys [op args]}]
+  ;; A legacy millisecond oscillator's constant phase, as emitted by fx/cycles.
+  (when (= :fract op)
+    (let [[cycle] args
+          [division phase] (:args cycle)
+          [clock period] (:args division)
+          period-ms (:value period)]
+      (when (and (= :add (:op cycle)) (= 2 (count (:args cycle))) (= :divide (:op division))
+                 (= :time (:op clock)) (= :const (:op period)) (= :const (:op phase))
+                 (registry/finite-number? period-ms) (pos? period-ms)
+                 (registry/finite-number? (:value phase)))
+        {:period-ms (double period-ms) :phase (double (:value phase)) :elapsed? (not= :absolute (:clock clock))}))))
+
 (defn- build-plan [model cue definition selected]
   (when (and definition (not= false (:pad-preview cue)))
     (let [custom (:pad-preview cue)
@@ -132,13 +145,18 @@
           definition (if (seq overrides)
                        (-> definition (assoc :outputs overrides) (dissoc :blocks :envelope))
                        definition)
-          attrs (map :attribute (registry/output-entries (:outputs definition)))]
-      (when (some (into registry/emitter-attributes #{:color :dimmer}) attrs)
+          outputs (registry/output-entries (:outputs definition))
+          preview-attrs (into registry/emitter-attributes #{:color :dimmer})
+          attrs (map :attribute outputs)]
+      (when (some preview-attrs attrs)
         (when-let [fixture (fixture-for model definition cue selected)]
           (let [rig [fixture]
                 match-plan (when (matching/active? definition)
                              (matching/prepare (get-in model [:rig :fixtures]) #{(:id fixture)}))]
             {:rig rig :patch (frame/compile-patch rig)
+             :millisecond-wraps (into [] (comp (filter (comp preview-attrs :attribute))
+                                              (mapcat #(tree-seq (comp seq :args) :args (:value %)))
+                                              (keep millisecond-wrap)) outputs)
              :dimmer-tint (when (and (every? (:channels fixture) [:red :green :blue])
                                      (some #{:dimmer} attrs)
                                      (not-any? (conj registry/emitter-attributes :color) attrs))
@@ -252,7 +270,7 @@
   since that keyframe was predicted for the old timing."
   [window identity timing t beat playing? interval]
   (and window playing? (:playing? window) (= identity (:identity window)) (= timing (:timing window))
-       (some? (:to window)) (nil? (:fault window))
+       (some? (:to window)) (nil? (:fault window)) (not (:wrap? window))
        (<= (:until window) t) (< t (+ (:until window) interval))
        (continuous? window t beat chain-tolerance-beats)))
 
@@ -270,6 +288,26 @@
     {:identity identity :timing timing :at t :until Double/POSITIVE_INFINITY :beat beat :rate 0 :playing? false
      :from color :to color}))
 
+(defn- next-wrap
+  "The first millisecond phase wrap within one governed window. Faster
+  oscillators keep their governed cadence when a whole cycle would not fit."
+  [wraps instance at interval]
+  (when-not (get-in instance [:system :paused?])
+    (let [offset (get-in instance [:system :clock-offset-ms] 0)
+          start (:started-at-ms instance 0)]
+      (reduce (fn [earliest {:keys [period-ms phase elapsed?]}]
+                (if (< period-ms interval)
+                  earliest
+                  (let [origin (+ offset (if elapsed? start 0))
+                        elapsed (- at origin)
+                        coordinate (if elapsed? (max 0.0 elapsed) elapsed)
+                        cycle (+ (/ coordinate period-ms) phase)
+                        boundary (+ origin (* period-ms (- (inc (Math/floor cycle)) phase)))]
+                    (if (and (< at boundary) (<= boundary (+ at interval)))
+                      (min earliest boundary)
+                      earliest))))
+              Double/POSITIVE_INFINITY wraps))))
+
 (defn- next-window
   "The next keyframe window. While playing, a chained window starts where the
   expired one ended and reuses its last prediction (one prediction); any other
@@ -278,11 +316,21 @@
   doubling up to two seconds while it keeps failing."
   [service snapshot plan cue instance previous identity timing t beat rate playing? interval]
   (let [chain? (chainable? previous identity timing t beat playing? interval)
+        wraps (:millisecond-wraps plan)
+        wrap-at (fn [at] (when (and playing? (seq wraps)) (next-wrap wraps instance at interval)))
+        chained-wrap (when chain? (wrap-at (:until previous)))
+        ;; A late reader may already be on the other side of the proposed window.
+        chain? (and chain? (or (nil? chained-wrap) (< t chained-wrap)))
         at (if chain? (:until previous) t)
         at-beat (if chain? (+ (:beat previous) (* (- at (:at previous)) (:rate previous))) beat)
-        until (if playing? (+ at interval) Double/POSITIVE_INFINITY)
+        wrap (if chain? chained-wrap (wrap-at at))
+        wrap? (and wrap (< wrap Double/POSITIVE_INFINITY))
+        until (cond wrap? wrap playing? (+ at interval) :else Double/POSITIVE_INFINITY)
+        ;; Leave enough distance for clock translation and division to preserve
+        ;; the left side of the edge even when frame time has a large origin.
+        prediction (if wrap? (max at (- until (max 1.0e-6 (* 8.0 (Math/ulp (double until)))))) until)
         base {:identity identity :timing timing :at at :until until :beat at-beat :rate (if playing? rate 0)
-              :playing? playing?}]
+              :playing? playing? :wrap? wrap?}]
     (try
       (let [inst (if instance
                    (assoc instance :params (try (waveforms/effective-params snapshot instance)
@@ -291,7 +339,7 @@
                    (virtual-instance cue (get-in snapshot [:model :transport :meter])))
             from (if chain? (:to previous) (predict! service snapshot plan inst at at-beat))]
         (assoc base :from from
-               :to (if playing? (predict! service snapshot plan inst until (+ at-beat (* interval rate))) from)))
+               :to (if playing? (predict! service snapshot plan inst prediction (+ at-beat (* (- prediction at) rate))) from)))
       (catch Exception error
         (let [stage (or (::stage (ex-data error)) :sample)
               failures (inc (:failures previous 0))]
