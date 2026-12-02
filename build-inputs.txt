@@ -1,0 +1,32 @@
+Tolglow server and browser replay source 9db9b5b7ca54f7a13bcb0ca2a2464f9b4cae56d9
+Tolglow optimized Studio build source 3080bab24b8469b3ae3f749f9fbdcac19d3e3a88
+Paired Afterglow source b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+The listed Studio release build inputs match (events_test.cljs is a Node-only Studio test).
+project.clj
+package.json
+package-lock.json
+shadow-cljs.edn
+dev/tolglow/build_manifest.clj
+dev/studio-node-globals.cjs
+js
+resources
+src/studio
+src/shared
+
+Full changed path list between the frontend build and the host:
+dev/tolglow/qa/live_capture_studio.clj
+src/studio/tolglow/studio/events_test.cljs
+src/tolglow/show.clj
+test/tolglow/integrations/live_capture_test.clj
+
+Optimized asset SHA-256:
+3a29ed10a2c29fe19b4c0c1634c3edabbbee2e5fdae29c6d6a586e3569e29f5c  js/main.js
+ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69  compute/runtime/transport.js
+d92dc1904b372a61899df4970177b58bfe129a73c0e7c982e76d5586473e96f7  compute/dispatcher.js
+97a39c70298e0c7176acf83187dfc7fa2af5724d7b82826f9ec09902bfe85c3a  preview.js
+017b206b1fc136d8037c81a022dc953e136aa707a3207661f31a6cc5d4df0535  preview-worker.js
+b5486131f7a328c203b71586ec8f5e1c6c35a8e6e4953c0f56213eafec74427b  airplay.js
+
+JVM source blobs served in this replay:
+d25e9ed7cceebc4bdeeb3f188ed3035169e6b57222aa4c1f879e419aa1d19af6  src/tolglow/show.clj
+26ba26f099b37a6f50a2bcd914f4e97c3b1d02509279c5e3a8dd2feea9304a98  src/tolglow/integrations/phrase_clip.clj

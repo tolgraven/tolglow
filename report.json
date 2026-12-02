@@ -1,11 +1,15 @@
 {
-  "origin": "http://127.0.0.1:19917",
-  "startedAt": "2026-12-02T19:23:46.582Z",
+  "origin": "http://127.0.0.1:19947",
+  "startedAt": "2026-12-02T20:14:41.188Z",
   "checks": {
+    "The open Capture panel follows REPL setup and send": {
+      "capture": 1,
+      "clip": "clip:101"
+    },
     "Send to Live ran the host command through the bridge and the panel shows its status": {
       "line": "Capture tracks ready in Live: Tolglow Capture (ch 1) · playback returns to the show · last send wrote 1 clip · clip open in Live",
-      "summary": "Capture 1 · 8 bars · 2 activations of amber, breathe · 0 parameter moves",
-      "clip": "clip:101",
+      "summary": "Capture 2 · 8 bars · 2 activations of amber, breathe · 0 parameter moves",
+      "clip": "clip:102",
       "setup": {
         "ready?": true,
         "route": "tolglow-buffer",
@@ -17,23 +21,33 @@
           }
         ],
         "problems": [],
-        "applied": [
-          {
-            "op": "ensure-track",
-            "status": "executed"
-          },
-          {
-            "op": "configure-track",
-            "status": "executed"
-          }
-        ]
+        "applied": []
       },
-      "tracks": "{:selected \"clip:101\", :tracks [{:name \"Bass\", :arm? true, :monitor :auto, :input {:port \"Keyboard\", :channel 1}} {:name \"Tolglow Capture\", :arm? true, :monitor :auto, :input {:port \"Tolglow\", :channel 16}}]}"
+      "tracks": "{:selected \"clip:102\", :tracks [{:name \"Bass\", :arm? true, :monitor :auto, :input {:port \"Keyboard\", :channel 1}} {:name \"Tolglow Capture\", :arm? true, :monitor :auto, :input {:port \"Tolglow\", :channel 16}}]}"
     },
     "Open clip in Live focuses the sent clip": {
       "status": "executed",
-      "clip-id": "clip:101",
+      "clip-id": "clip:102",
       "view": "Detail/Clip"
+    },
+    "The open panel follows a lost playback binding and a dropped event": {
+      "running": 0,
+      "unbound-dropped": 1,
+      "queued": 0,
+      "live-mode-return?": false,
+      "stale": {
+        "reason": "track-changed",
+        "track-id": "reloaded:track",
+        "track-name": "Tolglow Capture"
+      },
+      "commands": 0,
+      "tracks": 0,
+      "events": 0,
+      "bound?": false,
+      "dropped": 0,
+      "surface-mode": "lighting",
+      "pending": 0,
+      "companion-host?": null
     },
     "the panel fits a 390 px wide phone viewport and reads the saved status on open": {
       "pageOverflow": 0,
@@ -41,5 +55,5 @@
     }
   },
   "result": "pass",
-  "finishedAt": "2026-12-02T19:24:02.656Z"
+  "finishedAt": "2026-12-02T20:14:51.686Z"
 }
