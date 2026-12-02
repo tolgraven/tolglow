@@ -1288,28 +1288,31 @@
         spectator (connect server "other-operator&view=queries")
         own [:development/terminal-output "lighting" :tolglow "one" 0]
         other [:development/terminal-output "lighting" :afterglow "one" 0]
+        operator-cursor (atom nil)
+        spectator-cursor (atom nil)
+        fresh-output? (fn [cursor data]
+                        (fresh-result? own #(and (= cursor (:cursor %) (:available-cursor %))
+                                                 (= data (:data %)))))
         watches #(count (.getWatches ^clojure.lang.Atom sessions))]
     (try
-      (doseq [client [operator spectator]] (acknowledge client (receive client)))
+      (doseq [[client cursor] [[operator operator-cursor] [spectator spectator-cursor]]]
+        (let [baseline (await-stream-state! client cursor :initial-baseline (constantly true))]
+          (is (= {} (get-in baseline [:view :subscriptions])))))
       (send-control operator {:op :queries :queries [own]})
-      (let [initial (receive operator)]
-        (is (= "" (get-in initial [:view :subscriptions own :value :data])))
-        (acknowledge operator initial)
-        (send-control spectator {:op :queries :queries [other]})
-        (let [denied (receive spectator)]
-          (is (= {:error :unavailable} (get-in denied [:view :subscriptions other])))
-          (acknowledge spectator denied))
-        (is (= 1 (watches)))
-        (swap! sessions update-in [:sessions "one"] assoc :cursor 1 :chunks [{:start 0 :bytes (byte-array [65])}])
-        (let [changed (receive operator)
-              view (apply-patch (:view initial) changed)]
-          (is (= "QQ==" (get-in view [:subscriptions own :value :data])))
-          (is (= 0 (:frame-number view)))
-          (acknowledge operator changed))
-        (is (silence? spectator)))
+      (await-stream-state! operator operator-cursor :first-terminal-output (fresh-output? 0 ""))
+      (send-control spectator {:op :queries :queries [other]})
+      ;; This query is denied immediately. Check its first frame so an
+      ;; unexpected subscription or output cannot be skipped by polling.
+      (let [denied (await-stream-state! spectator spectator-cursor :wrong-repository (constantly true))]
+        (is (= {other {:error :unavailable}} (get-in denied [:view :subscriptions]))))
+      (is (= 1 (watches)))
+      (swap! sessions update-in [:sessions "one"] assoc :cursor 1 :chunks [{:start 0 :bytes (byte-array [65])}])
+      (let [changed (await-stream-state! operator operator-cursor :terminal-output-update (fresh-output? 1 "QQ=="))]
+        (is (= 0 (get-in changed [:view :frame-number]))))
       (send-control operator {:op :queries :queries []})
-      (acknowledge operator (receive operator))
+      (await-stream-state! operator operator-cursor :terminal-output-unsubscribed #(= {} (get-in % [:view :subscriptions])))
       (is (zero? (watches)))
+      (is (silence? spectator))
       (finally (.abort ^WebSocket (:socket operator)) (.abort ^WebSocket (:socket spectator))
                (.stop server) (show/stop! owner)))))
 
