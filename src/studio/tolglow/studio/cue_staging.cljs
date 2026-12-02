@@ -55,92 +55,203 @@
     (when (and (#{:number :integer} type) (number? low) (number? high) (< low high))
       [low high (if (= :integer type) 1 (/ (- high low) 200))])))
 
+(defn- owner [db]
+  (select-keys (:show db) [:runtime-id :show-id :epoch]))
+
+(defn- scoped-db [db]
+  (let [current (owner db)]
+    (if (= current (get-in db (conj ui-path :owner)))
+      db
+      (assoc-in db ui-path {:owner current}))))
+
+(defn- stage-by-id [db stage-id]
+  (some #(when (= stage-id (:stage-id %)) %) (get-in db [:show :staged-cues])))
+
+(defn- available? [db stage-id]
+  (and (get-in db [:connection :connected?])
+       (= :staged (wire-keyword (:status (stage-by-id db stage-id))))))
+
 (defn shown-value
   "A local draft until the show's revision reaches the one that acknowledged
   it; then the committed value."
   [db stage-id param committed]
-  (let [{:keys [value revision] :as draft} (get-in db (into ui-path [:drafts [stage-id (events/wire-id param)]]))]
+  (let [{:keys [value revision] :as draft}
+        (get-in (scoped-db db) (into ui-path [:drafts [stage-id (events/wire-id param)]]))]
     (if (and draft (or (nil? revision) (< (get-in db [:show :revision] 0) revision)))
       value
       committed)))
 
 (rf/reg-event-db ::failed
-  (fn [db [_ message]] (assoc-in db (conj ui-path :error) (str message))))
-
-(rf/reg-event-db ::acknowledged
-  (fn [db [_ key value {:keys [revision]}]]
-    (if (and (= value (get-in db (into ui-path [:drafts key :value]))) (some? revision))
-      (assoc-in db (into ui-path [:drafts key :revision]) revision)
+  (fn [db [_ request-owner message]]
+    (if (= request-owner (owner db))
+      (assoc-in (scoped-db db) (conj ui-path :error) (str message))
       db)))
-
-(rf/reg-event-fx ::edit-failed
-  (fn [{:keys [db]} [_ key value message]]
-    {:db (cond-> db (= value (get-in db (into ui-path [:drafts key :value])))
-           (update-in (conj ui-path :drafts) dissoc key))
-     :dispatch [::failed message]}))
 
 (defn- send [db op fields on-success]
   (let [[effect request] (events/command db op fields on-success)]
-    [effect (assoc request :on-failure [::failed])]))
+    [effect (assoc request :on-failure [::failed (owner db)])]))
 
 (rf/reg-event-fx ::open [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ cue-id]]
     (when (get-in db [:connection :connected?])
-      {:db (-> db (update-in ui-path dissoc :error) (update :ui dissoc :action-cell :macro-picker))
+      {:db (-> db scoped-db (update-in ui-path dissoc :error) (update :ui dissoc :action-cell :macro-picker))
        :fx [(send db "cue-stage/open" {:cue-id cue-id :stage-id unique :command-id unique} nil)]})))
 
-(defn- edit-fx [db unique stage-id param value]
-  (let [key [stage-id (events/wire-id param)]
-        [effect request] (send db "cue-stage/edit" {:stage-id stage-id :param (events/wire-id param)
-                                                   :value value :command-id unique}
-                               [::acknowledged key value])]
-    {:db (-> db (update-in ui-path dissoc :error) (assoc-in (into ui-path [:drafts key]) {:value value}))
-     :fx [[effect (assoc request :on-failure [::edit-failed key value])]]}))
+(defn- stage-keys [db field stage-id]
+  (filterv #(= stage-id (first %)) (keys (get-in db (conj ui-path field)))))
+
+(defn- launch-path [stage-id] (into ui-path [:launches stage-id]))
+
+(defn- discard-stage-edits [db stage-id]
+  (reduce (fn [db field]
+            (update-in db (conj ui-path field)
+                       #(apply dissoc % (stage-keys db field stage-id))))
+          db [:drafts :queued :in-flight]))
+
+(defn- launch-when-ready [db stage-id]
+  (let [{:keys [command-id grid sent?]} (get-in db (launch-path stage-id))]
+    (if (and command-id (not sent?)
+             (empty? (stage-keys db :queued stage-id))
+             (empty? (stage-keys db :in-flight stage-id)))
+      (if (available? db stage-id)
+        (let [[effect request]
+              (send db "cue-stage/launch" (cond-> {:stage-id stage-id :command-id command-id}
+                                           grid (assoc :grid grid))
+                    [::launch-result stage-id command-id true])]
+          {:db (assoc-in db (conj (launch-path stage-id) :sent?) true)
+           :fx [[effect (assoc request :on-failure [::launch-result stage-id command-id false])]]})
+        {:db (-> db
+                 (update-in (conj ui-path :launches) dissoc stage-id)
+                 (assoc-in (conj ui-path :error) "The staged cue is no longer ready to launch."))})
+      {:db db})))
+
+(defn- queue-edit [db key value shared?]
+  (let [queue (get-in db (into ui-path [:queued key]) [])
+        edit {:value value :shared? shared?}
+        queue (if (and shared? (:shared? (peek queue))) (conj (pop queue) edit) (conj queue edit))]
+    (-> db
+        (update-in ui-path dissoc :error)
+        (assoc-in (into ui-path [:drafts key]) {:value value})
+        (assoc-in (into ui-path [:queued key]) queue))))
+
+(defn- send-edit [db unique [stage-id param :as key]]
+  (let [queue (get-in db (into ui-path [:queued key]))
+        {:keys [value]} (first queue)]
+    (if (and (seq queue) (nil? (get-in db (into ui-path [:in-flight key]))))
+      (if (available? db stage-id)
+        (let [[effect request] (send db "cue-stage/edit"
+                                     {:stage-id stage-id :param param :value value :command-id unique}
+                                     [::edit-result key unique true])]
+          {:db (-> (if (next queue)
+                     (assoc-in db (into ui-path [:queued key]) (subvec queue 1))
+                     (update-in db (conj ui-path :queued) dissoc key))
+                   (assoc-in (into ui-path [:in-flight key]) unique))
+           :fx [[effect (assoc request :on-failure [::edit-result key unique false])]]})
+        {:db (-> db
+                 (discard-stage-edits stage-id)
+                 (update-in (conj ui-path :launches) dissoc stage-id)
+                 (assoc-in (conj ui-path :error) "The staged cue is no longer available for editing."))})
+      {:db db})))
+
+(rf/reg-event-fx ::edit-result
+  (fn [{:keys [db]} [_ [stage-id :as key] command-id success? response]]
+    (let [db (scoped-db db)]
+      (when (= command-id (get-in db (into ui-path [:in-flight key])))
+        (let [pending? (seq (get-in db (into ui-path [:queued key])))
+              accepted? (and success? (= :accepted (wire-keyword (:status response))) (some? (:revision response)))
+              db (update-in db (conj ui-path :in-flight) dissoc key)
+              db (if accepted?
+                   (cond-> db (not pending?) (assoc-in (into ui-path [:drafts key :revision]) (:revision response)))
+                   (cond-> (-> db
+                               (update-in (conj ui-path :launches) dissoc stage-id)
+                               (assoc-in (conj ui-path :error) (if success?
+                                                               "The show did not acknowledge the staged edit."
+                                                               (str response))))
+                     (not pending?) (update-in (conj ui-path :drafts) dissoc key)))]
+          (if pending?
+            {:db db :dispatch (into [::flush] key)}
+            (launch-when-ready db stage-id)))))))
+
+(defn- accepting-edits? [db stage-id]
+  (and (available? db stage-id) (nil? (get-in db (launch-path stage-id)))))
 
 (rf/reg-event-fx ::edit [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ stage-id param value]]
-    (edit-fx db unique stage-id param value)))
+    (let [db (scoped-db db)
+          key [stage-id (events/wire-id param)]]
+      (when (accepting-edits? db stage-id)
+        (send-edit (queue-edit db key value false) unique key)))))
 
-;; A shared control can change on every pointer move. Its latest value is
-;; sent once per flush interval, like the running cue's parameter queue.
+;; Shared-control changes coalesce for one flush interval. Slider releases
+;; are separate edits. Requests to the same parameter run in owner order.
+(defn- defer-edit [db stage-id param value]
+  (let [key [stage-id (events/wire-id param)]
+        outstanding? (or (get-in db (into ui-path [:queued key]))
+                         (get-in db (into ui-path [:in-flight key])))]
+    (cond-> {:db (queue-edit db key value true)}
+      (not outstanding?) (assoc :dispatch-later [{:ms flush-ms :dispatch [::flush stage-id param]}]))))
+
 (rf/reg-event-fx ::set
   (fn [{:keys [db]} [_ stage-id param value]]
-    (let [key [stage-id (events/wire-id param)]
-          queued? (contains? (get-in db (conj ui-path :queued)) key)]
-      (cond-> {:db (-> db (assoc-in (into ui-path [:drafts key]) {:value value})
-                       (update-in (conj ui-path :queued) (fnil conj #{}) key))}
-        (not queued?) (assoc :dispatch-later [{:ms flush-ms :dispatch [::flush stage-id param]}])))))
+    (let [db (scoped-db db)]
+      (when (accepting-edits? db stage-id)
+        (defer-edit db stage-id param value)))))
+
+(rf/reg-event-fx ::set-component
+  (fn [{:keys [db]} [_ stage-id param component value]]
+    (let [db (scoped-db db)
+          params (:params (stage-by-id db stage-id))
+          key (events/wire-id param)
+          current (shown-value db stage-id param (get params param (get params (keyword key))))]
+      (when (and (accepting-edits? db stage-id) (vector? current) (contains? current component))
+        (defer-edit db stage-id param (assoc current component value))))))
 
 (rf/reg-event-fx ::flush [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ stage-id param]]
-    (let [key [stage-id (events/wire-id param)]
-          db (update-in db (conj ui-path :queued) disj key)]
-      (if-let [{:keys [value revision]} (get-in db (into ui-path [:drafts key]))]
-        (if (nil? revision) (edit-fx db unique stage-id param value) {:db db})
-        {:db db}))))
+    (send-edit (scoped-db db) unique [stage-id (events/wire-id param)])))
 
 (rf/reg-event-fx ::launch [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ stage-id grid]]
-    {:db (update-in db ui-path dissoc :error)
-     :fx [(send db "cue-stage/launch" (cond-> {:stage-id stage-id :command-id unique} grid (assoc :grid grid)) nil)]}))
+    (let [db (scoped-db db)]
+      (when (accepting-edits? db stage-id)
+        (let [db (-> db
+                     (update-in ui-path dissoc :error)
+                     (assoc-in (launch-path stage-id) {:command-id unique :grid grid}))
+              queued (stage-keys db :queued stage-id)]
+          (if (seq queued)
+            {:db db :dispatch-n (mapv #(into [::flush] %) queued)}
+            (launch-when-ready db stage-id)))))))
+
+(rf/reg-event-db ::launch-result
+  (fn [db [_ stage-id command-id success? response]]
+    (let [db (scoped-db db)]
+      (if (= command-id (get-in db (conj (launch-path stage-id) :command-id)))
+        (cond-> (update-in db (conj ui-path :launches) dissoc stage-id)
+          (not success?) (assoc-in (conj ui-path :error) (str response)))
+        db))))
 
 (rf/reg-event-fx ::cancel [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ stage-id]]
-    {:db (update-in db ui-path dissoc :error)
-     :fx [(send db "cue-stage/cancel" {:stage-id stage-id :command-id unique} nil)]}))
+    (let [db (scoped-db db)]
+      (when (and (get-in db [:connection :connected?]) (not (get-in db (conj (launch-path stage-id) :sent?))))
+        {:db (-> db
+                 (update-in ui-path dissoc :error)
+                 (discard-stage-edits stage-id)
+                 (update-in (conj ui-path :launches) dissoc stage-id))
+         :fx [(send db "cue-stage/cancel" {:stage-id stage-id :command-id unique} nil)]}))))
 
 (rf/reg-event-fx ::history [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ op stage-id]]
     (let [projection (get-in db [:server-projection :view :operator-history])
           {[runtime-id _ epoch] :identity :keys [expected-cursor expected-history-position target-id] :as request}
           (get (history-commands projection stage-id) op)]
-      (when request
+      (when (and request (nil? (get-in (scoped-db db) (launch-path stage-id))))
         (let [fields (cond-> {:expected-epoch epoch :expected-cursor expected-cursor :command-id unique
                               :expected-history-position expected-history-position}
                        (= :history/redo op) (assoc :node-id target-id))
               [effect payload] (events/command db op fields nil epoch false runtime-id)]
           {:db (update-in db ui-path dissoc :error)
-           :fx [[effect (assoc payload :on-failure [::failed])]]})))))
+           :fx [[effect (assoc payload :on-failure [::failed (owner db)])]]})))))
 
 (defn- slider [stage-id param schema value]
   (r/with-let [local (r/atom nil)]
@@ -166,7 +277,7 @@
   (let [value (get params param)]
     [parameter-control {:id (str "staged-" stage-id) :params params} param schema
      {:change #(rf/dispatch [::set stage-id param %])
-      :component #(rf/dispatch [::set stage-id param (assoc (vec value) %1 %2)])
+      :component #(rf/dispatch [::set-component stage-id param %1 %2])
       :key-change #(when-let [next (and (number? value) (widgets/keyboard-value schema value %))]
                      (rf/dispatch [::set stage-id param next]))}]))
 
@@ -196,7 +307,8 @@
 
 (defn- stage-card [db {:keys [stage-id cue-label status params schema swatch] :as stage} projection parameter-control]
   (let [connected? (get-in db [:connection :connected?])
-        editing? (= :staged status)
+        launch (get-in db (launch-path stage-id))
+        editing? (and (= :staged status) (nil? launch))
         {:history/keys [undo redo]} (history-commands projection stage-id)
         grid (selected-grid db)
         title (events/wire-id cue-label)
@@ -206,7 +318,9 @@
                     :aria-label (str "Staged " title)}
      [:div.cue-stage-head
       [:strong title]
-      [:span.cue-stage-state (status-line stage)]]
+      [:span.cue-stage-state (if launch
+                               (if (:sent? launch) "Launching…" "Applying edits…")
+                               (status-line stage))]]
      (for [note (notes stage)] ^{:key note} [:p.cue-stage-note {:role "status"} note])
      [:div.cue-stage-params
       (for [[param schema] (sort-by (comp events/wire-id key) schema)
@@ -219,9 +333,9 @@
           :else [:div.cue-stage-param [:span.cue-stage-param-name (or (:name schema) key)]
                  [:output (widgets/value-label schema value)]]))]
      [:div.cue-stage-actions
-      [:button.text-button {:type "button" :disabled (or (not connected?) (nil? undo))
+      [:button.text-button {:type "button" :disabled (or (not connected?) (some? launch) (nil? undo))
                             :on-click #(rf/dispatch [::history :history/undo stage-id])} "Undo"]
-      [:button.text-button {:type "button" :disabled (or (not connected?) (nil? redo))
+      [:button.text-button {:type "button" :disabled (or (not connected?) (some? launch) (nil? redo))
                             :on-click #(rf/dispatch [::history :history/redo stage-id])} "Redo"]
       [:button.button {:type "button" :disabled (or (not connected?) (not editing?))
                        :on-click #(rf/dispatch [::launch stage-id nil])} "Launch now"]
@@ -229,14 +343,15 @@
         [:button.button.primary {:type "button" :disabled (or (not connected?) (not editing?))
                                  :on-click #(rf/dispatch [::launch stage-id grid])}
          (str "Launch on " (str/lower-case (grid-label db)))])
-      [:button.text-button {:type "button" :disabled (not connected?)
+      [:button.text-button {:type "button" :disabled (or (not connected?) (:sent? launch))
                             :on-click #(rf/dispatch [::cancel stage-id])} "Cancel"]]]))
 
 (defn panel
   "Staged cues waiting to launch, beside the cue grid. `parameter-control`
   is the shared parameter control for colour, choice and other values."
   [db & [parameter-control]]
-  (let [items (stages db)
+  (let [db (scoped-db db)
+        items (stages db)
         projection (get-in db [:server-projection :view :operator-history])
         error (get-in db (conj ui-path :error))]
     (when (or (seq items) error)
