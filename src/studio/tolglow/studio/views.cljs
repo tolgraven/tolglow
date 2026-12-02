@@ -751,7 +751,7 @@
 ;; Staged cues (#477): show identity scopes the drafts and pending actions.
 (def ^:private cue-staging-paths
   [[:show :staged-cues] [:show :revision] [:show :runtime-id] [:show :show-id] [:show :epoch]
-   [:ui :cue-staging] [:ui :launch-grid] [:connection :connected?]
+   [:ui :cue-staging] [:ui :launch-grid] [:connection :connected?] [:awaiting-full?]
    [:server-projection :view :operator-history]])
 
 (def ^:private board-paths [[:show] [:ui :performance] [:server-projection :view :compositions]])

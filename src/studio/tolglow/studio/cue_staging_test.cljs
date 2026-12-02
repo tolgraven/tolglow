@@ -8,6 +8,7 @@
             [reagent.core :as r]
             [tolglow.studio.cue-staging :as staging]
             [tolglow.studio.db-slice :as db-slice]
+            [tolglow.studio.projection :as projection]
             [tolglow.studio.views :as views]))
 
 (def ^:private history
@@ -291,3 +292,145 @@
             fresh (request (step! [::staging/launch stage-ref nil revised-versions]))]
         (is (= revised-versions
                (select-keys (:fields fresh) [:expected-cue-version :expected-effect-version])))))))
+
+(defn- stream-db []
+  (assoc (stage-db) :session "browser" :stream-id "socket"))
+
+(defn- install-pushed! [token view]
+  (let [view (merge owner {:frame-number (:revision view)} view)
+        frame (step! [:studio/stream-frame "browser" "socket"
+                      {:protocol projection/protocol :kind :full :token token
+                       :identity (projection/identity-of view) :view view}])]
+    (some (fn [[kind event]]
+            (when (and (= :dispatch kind) (= ::staging/receipts-pushed (first event)))
+              (step! event)))
+          (:fx frame))))
+
+(defn- expire! [effects]
+  (let [{:keys [ms dispatch]} (first (:dispatch-later effects))]
+    (is (= 30000 ms))
+    (step! dispatch)))
+
+(defn- markup []
+  (renderToStaticMarkup
+   (r/as-element [db-slice/view @#'views/cue-staging-paths staging/panel @#'views/parameter-control])))
+
+(defn- command-id [request] (get-in request [:fields :command-id]))
+
+(deftest a-timed-out-launch-reconciles-a-late-owner-refusal
+  (reset! rf-db/app-db (stream-db))
+  (let [clicked (step! [::staging/launch stage-ref {:bars 1} stage-versions])
+        launch (request clicked)
+        outcome {:epoch 0 :op :cue-stage/launch :command-id (command-id launch) :stage-id "s" :stage-sequence 7
+                 :status :rejected :code :stage-revised :message "Check the revised staged values."}
+        view {:staged-cues [stage] :revision 2}]
+    (step! (:on-uncertain launch))
+    (is (str/includes? (markup) "Waiting for the show to confirm the launch…"))
+    (is (nil? (request (step! [::staging/launch stage-ref nil stage-versions]))))
+    (expire! clicked)
+    (is (str/includes? (markup) "Studio could not confirm the launch."))
+    (is (str/includes? (markup) "Discard stage"))
+    (let [check (step! [::staging/check-status])]
+      (is (= ["socket" {:op :resync}] (:studio/stream-reply check)))
+      (is (nil? (request check)))
+      (is (true? (:awaiting-full? @rf-db/app-db))))
+    (let [other (install-pushed! "other-outcome" (assoc view :staged-command-outcomes [(assoc outcome :stage-sequence 8)]))]
+      (is (nil? (:dispatch-n other)))
+      (is (str/includes? (markup) "Studio could not confirm the launch.")))
+    (let [pushed (install-pushed! "launch-result" (assoc view :staged-command-outcomes [outcome]))]
+      (is (= 1 (count (:dispatch-n pushed))))
+      (is (nil? (request (step! (first (:dispatch-n pushed))))))
+      (is (str/includes? (markup) "Check the revised staged values."))
+      (is (not (str/includes? (markup) "Discard stage")))
+      (is (nil? (request (step! (conj (:on-failure launch) "late response")))))
+      (let [next-launch (request (step! [::staging/launch stage-ref nil stage-versions]))]
+        (is (= "cue-stage/launch" (:op next-launch)))
+        (is (not= (command-id launch) (command-id next-launch)))))))
+
+(deftest a-pushed-edit-ack-launches-once-even-with-perform-hidden
+  (reset! rf-db/app-db (stream-db))
+  (let [edit (request (step! [::staging/edit stage-ref :level 0.25]))]
+    (step! [::staging/launch stage-ref {:bars 1} stage-versions])
+    (let [pending (step! (conj (:on-success edit) {:status "pending" :message "Command remains queued"}))]
+      (step! (:dispatch pending)))
+    (swap! rf-db/app-db assoc :connection {:connected? false} :awaiting-full? true :ui
+           (assoc (:ui @rf-db/app-db) :view :connections))
+    (let [view {:revision 2 :staged-cues [(assoc-in stage [:params :level] 0.25)]
+                :history-command-outcomes [{:status :accepted :command-id (command-id edit) :epoch 0 :revision 2}]}
+          pushed (install-pushed! "edit-ack" view)
+          responses (mapv step! (:dispatch-n pushed))
+          launched (keep request responses)]
+      (is (= ["cue-stage/launch"] (mapv :op launched)))
+      (is (= {:stage-id "s" :stage-sequence 7 :grid {:bars 1} :expected-cue-version 3 :expected-effect-version 5}
+             (dissoc (:fields (first launched)) :command-id)))
+      (is (nil? (request (acknowledge! edit 2))))
+      (is (nil? (:dispatch-n (install-pushed! "repeat-edit-ack" (assoc view :frame-number 3))))))))
+
+(deftest an-edit-confirmed-after-expiry-does-not-launch
+  (reset! rf-db/app-db (stream-db))
+  (let [sent (step! [::staging/edit stage-ref :level 0.29])
+        edit (request sent)]
+    (step! [::staging/launch stage-ref nil stage-versions])
+    (step! (:on-uncertain edit))
+    (is (str/includes? (markup) "Waiting for the show to confirm the edit…"))
+    (expire! sent)
+    (is (str/includes? (markup) "Studio could not confirm the edit."))
+    (let [pushed (install-pushed! "very-late-edit"
+                                  {:revision 2 :staged-cues [(assoc-in stage [:params :level] 0.29)]
+                                   :history-command-outcomes [{:status :accepted :epoch 0 :revision 2
+                                                               :command-id (command-id edit)}]})]
+      (is (= 1 (count (:dispatch-n pushed))))
+      (is (nil? (request (step! (first (:dispatch-n pushed))))))
+      (is (not (str/includes? (markup) "Studio could not confirm")))
+      (is (= "cue-stage/launch" (:op (request (step! [::staging/launch stage-ref nil stage-versions]))))))))
+
+(deftest a-refused-recovery-discard-keeps-the-unconfirmed-launch
+  (reset! rf-db/app-db (stream-db))
+  (let [clicked (step! [::staging/launch stage-ref nil stage-versions])
+        launch (request clicked)]
+    (step! (:on-uncertain launch))
+    (expire! clicked)
+    (let [discard (request (step! [::staging/cancel stage-ref true]))]
+      (is (= "cue-stage/cancel" (:op discard)))
+      (is (= 7 (get-in discard [:fields :stage-sequence])))
+      (is (nil? (request (step! [::staging/cancel stage-ref true]))))
+      (step! (conj (:on-failure discard) "Discard refused."))
+      (is (str/includes? (markup) "Discard refused."))
+      (is (str/includes? (markup) "Studio could not confirm the launch."))
+      (is (nil? (request (step! [::staging/launch stage-ref nil stage-versions])))))))
+
+(deftest changing-stage-opening-fences-out-old-pushed-results
+  (reset! rf-db/app-db (stream-db))
+  (let [clicked (step! [::staging/launch stage-ref nil stage-versions])
+        launch (request clicked)]
+    (step! (:on-uncertain launch))
+    (let [pushed (install-pushed! "reopened"
+                                  {:revision 2 :staged-cues [(assoc stage :sequence 8)]
+                                   :staged-command-outcomes [{:status :rejected :command-id (command-id launch)
+                                                              :stage-id "s" :stage-sequence 7 :epoch 0
+                                                              :op :cue-stage/launch :message "Old opening"}]})]
+      (is (nil? (:dispatch-n pushed)))
+      (is (not (str/includes? (markup) "Old opening")))
+      (is (not (str/includes? (markup) "Waiting for the show")))
+      (is (= 8 (get-in (request (step! [::staging/launch [owner "s" 8] nil stage-versions]))
+                       [:fields :stage-sequence]))))))
+
+(deftest an-opening-cue-stays-once-only-until-the-show-replies
+  (reset! rf-db/app-db (assoc-in (stream-db) [:show :staged-cues] []))
+  (let [clicked (step! [::staging/open "ember"])
+        open (request clicked)
+        stage-id (get-in open [:fields :stage-id])]
+    (step! (:on-uncertain open))
+    (is (str/includes? (markup) "Waiting for the show to confirm the stage opening…"))
+    (expire! clicked)
+    (is (str/includes? (markup) "Studio could not confirm the stage opening."))
+    (is (nil? (request (step! [::staging/open "ember"]))))
+    (let [pushed (install-pushed! "opened"
+                                  {:revision 2 :staged-cues [(assoc stage :stage-id stage-id :sequence 0)]
+                                   :staged-command-outcomes [{:status :accepted :command-id (command-id open)
+                                                              :stage-id stage-id :stage-sequence 0 :epoch 0
+                                                              :revision 2 :op :cue-stage/open}]})]
+      (is (= 1 (count (:dispatch-n pushed))))
+      (is (nil? (request (step! (first (:dispatch-n pushed))))))
+      (is (not (str/includes? (markup) "Studio could not confirm")))
+      (is (str/includes? (markup) (str "data-stage-id=\"" stage-id "\""))))))
