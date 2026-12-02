@@ -1,0 +1,4 @@
+event	elapsed_ms	blocked_workers	grouped_pad_in_flight	result
+admitted	1.114	4	true	true
+delivery	103.699	4	true	0 / :late
+completed	110.377	4	true	1
