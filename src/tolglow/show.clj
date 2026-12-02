@@ -677,6 +677,7 @@
                             (when-not (and music (:profile reference))
                               (throw (ex-info "A section reference requires an enabled pattern policy and track profile" {})))
                             (reference-position/new-state (:provenance reference) (:position-options reference)))
+         prepared-waveform (reference-waveform/prepare (:profile reference))
          section-player (when (contains? reference :mpv)
                           (mpv-session/create (:mpv reference) (:profile reference) initial-position))
          _ (lighting-scenes/validate-state! model)
@@ -794,7 +795,7 @@
       :section-player section-player
       :section-reference (when initial-position
                            {:initial initial-position
-                            :waveform (reference-waveform/prepare (:profile reference))
+                            :waveform prepared-waveform
                             :input (atom {:epoch (:epoch model) :position initial-position
                                           :used-sessions #{(get-in initial-position [:provenance :session-id])}})})
       :sync-input (atom {:epoch (:epoch model) :events []})

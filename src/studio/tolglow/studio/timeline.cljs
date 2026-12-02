@@ -88,7 +88,7 @@
                            :bpm (:bpm view) :playing? (:playing? view)}
                    :audio-status {:available? (:available? audio) :timing-valid? (:timing-valid? audio)
                                   :empty? (empty? (:columns audio)) :confidence (:confidence reference)}}]
-      (if (:available? reference)
+      (if (and (:available? reference) (= :ready @(:status store)))
         (let [key (:lock-key reference)
               deadline (+ now (:valid-for-ms reference))]
           (swap! (:match-clock store)
