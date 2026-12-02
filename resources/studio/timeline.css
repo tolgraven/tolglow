@@ -16,6 +16,11 @@
 .timeline-panel .timeline-tools .icon-button{min-width:44px;min-height:44px;font-size:20px;line-height:1}
 .timeline-panel .timeline-tools .text-button{width:auto;min-width:44px;min-height:44px;margin:0 0 0 6px;justify-content:center;font-size:10px}
 .timeline-zoom{min-width:64px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted)}
+@media(max-width:360px){
+  .timeline-panel .timeline-tools{gap:2px}
+  .timeline-zoom{width:44px;min-width:44px;line-height:1.2}
+  .timeline-status{white-space:normal}
+}
 
 .timeline-body{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:stretch}
 .timeline-lanes{position:relative;min-width:0;background:linear-gradient(to right,var(--tl-past) 0,var(--tl-past) calc(var(--tl-gutter) + (100% - var(--tl-gutter))/2),transparent calc(var(--tl-gutter) + (100% - var(--tl-gutter))/2))}
