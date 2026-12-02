@@ -190,13 +190,17 @@
            :centre centre :caption caption)))
 
 (defn ramp-box
-  "A ramp spans its start to its end, or to where it was stopped. It is never
-  narrower than a touch target."
+  "Keep the drawn span and elapsed curve on the beat axis, with a separate
+  minimum touch width for the button."
   [scale origin {:keys [start-beat end-beat stopped-beat state] :as ramp}]
-  (let [left (x scale origin start-beat)
-        end (if (and (= :cancelled state) (number? stopped-beat)) (min end-beat stopped-beat) end-beat)
-        span (- (x scale origin end) left)]
-    (assoc ramp :kind :ramp :left left :right (+ left (max target span)) :span (max 0 span))))
+  (when (and (js/Number.isFinite start-beat) (js/Number.isFinite end-beat))
+    (let [left (x scale origin start-beat)
+          stopped? (and (= :cancelled state) (js/Number.isFinite stopped-beat))
+          end (if stopped? (min end-beat stopped-beat) end-beat)
+          length (max 0 (- end start-beat))
+          span (* (:ppb scale) length)]
+      (assoc ramp :kind :ramp :left left :right (+ left (max target span)) :span span
+             :shape-progress (if (pos? length) (/ length (- end-beat start-beat)) 0)))))
 
 (defn- compact
   "An event without its caption: still a full touch target, a third the width."
@@ -281,16 +285,25 @@
          (concat other-rows)
          (sort-by (juxt :left :key)))))
 
-(defn curve-points
-  "SVG polyline points for a ramp's sampled easing in a box
-  (count shape - 1) wide and 1 high. A falling ramp is mirrored vertically.
-  Overshoot (a spring) is kept, clipped to a tenth beyond the box."
-  [shape falling?]
-  (when (and (vector? shape) (<= 2 (count shape)) (every? number? shape))
-    (str/join " " (map-indexed (fn [index value]
-                                 (let [level (max -0.1 (min 1.1 value))]
-                                   (str index "," (.toFixed (if falling? level (- 1 level)) 4))))
-                               shape))))
+(defn curve-path
+  "SVG polyline in the planned curve's sample coordinates, ending at elapsed
+  progress. Use the owner's stop level when present, or interpolate between
+  the adjacent samples. Mirror falling ramps and keep a little overshoot."
+  [shape falling? progress stopped-level]
+  (when (and (pos? progress) (vector? shape) (<= 2 (count shape)) (every? js/Number.isFinite shape))
+    (let [last-index (dec (count shape))
+          end-x (* last-index progress)
+          index (js/Math.floor end-x)
+          level (nth shape index)
+          end-level (if (js/Number.isFinite stopped-level)
+                      stopped-level
+                      (+ level (* (- end-x index) (- (nth shape (min last-index (inc index))) level))))
+          point (fn [x value]
+                  (let [level (max -0.1 (min 1.1 value))]
+                    (str x "," (.toFixed (if falling? level (- 1 level)) 4))))]
+      {:end-x end-x
+       :points (str/join " " (conj (mapv #(point % (nth shape %)) (range (js/Math.ceil end-x)))
+                                   (point end-x end-level)))})))
 
 (defn falling? [{:keys [from to]}]
   (and (number? from) (number? to) (< to from)))

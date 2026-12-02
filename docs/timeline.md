@@ -97,8 +97,14 @@ Pending subscriber steps are listed with `:origin :subscriber` and
 beats the owner started it at and will end it at. A finished ramp stays as
 `:completed` or `:cancelled`, with `:stopped-beat` where it was stopped.
 `:shape` is 17 samples of the owner's easing function at even progress, so a
-display draws the same curve without its own easing code. A ramp that took
-over a running ramp's velocity (`:handover`, see [scheduler](scheduler.md)) is
+display draws the same curve without its own easing code. A cancelled ramp
+uses the elapsed part of those samples. `:stopped-value` records the value the
+owner held on Stop or passed to a superseding ramp, with `:stopped-level`
+expressing it along `:from` → `:to` when those values have a direction. When
+there is no recorded value, the projection samples the curve at the exact
+stop on its own clock. Older history can lack the inputs for that sample.
+Studio then interpolates between the available samples. A ramp that took over
+a running ramp's velocity (`:handover`, see [scheduler](scheduler.md)) is
 sampled through the owner instead: each sample is its value, constrained by
 the destination's bounds as the output is, placed along `:from` → `:to` (its
 projection on that direction for a colour or vector). It can leave `[0, 1]`
@@ -107,9 +113,11 @@ position (`:from` equal to `:to`) has no direction to place samples on and no
 :shape`. Recent outcomes retain the destination type and bounds so the timeline
 can still sample their constrained shapes after the destination disappears or
 the show is restored. The current beat gives progress inside
-the span. An `:ms` ramp runs on
-the owner's millisecond clock. Its beats are placed at the current tempo and
-re-projected every frame, and a running one also carries `:remaining-ms`.
+the span. An `:ms` ramp runs on the owner's millisecond clock. Studio estimates
+the running span in beats at the current tempo, and the ramp carries
+`:remaining-ms`. For a cancellation the estimate is anchored to the recorded
+stop beat and uses the tempo at that stop when available. That estimate may
+differ from the beat where the ramp started if tempo changed during it.
 
 **Sections.** Confirmed changes from the causal section analyzer are kept as a
 bounded history in `[:variables :audio :sections]`. Each runs to the next
@@ -169,7 +177,8 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
   and the usual cancel or stop action. Fired events are dimmed, a rejected
   event is red and a cancelled or missed one is dashed.
 - **Ramps** are bars from start to end with the easing curve inside. The part
-  left of now is filled: that is the ramp's progress.
+  left of now is filled to show progress. A cancelled bar and its curve end
+  at the stop beat. Short bars still have 44 pixels of touch width.
 - Select an event or ramp to see what it does, where it sits, who posted it and
   its outcome. **Cancel event** and **Stop ramp** submit
   `{:op :schedule/cancel :event-ids [id]}`, the command behind

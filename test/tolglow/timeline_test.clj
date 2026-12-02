@@ -270,7 +270,46 @@
                 stopped (by-id ramps "fade")]
             (is (= 12.0 beat))
             (is (= {:state :cancelled :start-beat 10.0 :end-beat 18.0 :stopped-beat 12.0 :reason :operator-cancel}
-                   (select-keys stopped [:state :start-beat :end-beat :stopped-beat :reason]))))))
+                   (select-keys stopped [:state :start-beat :end-beat :stopped-beat :reason])))
+            (is (= 0.75 (:stopped-value stopped)))
+            (is (= 0.25 (:stopped-level stopped))))))
+      (finally (show/stop! rt)))))
+
+(deftest millisecond-cancellation-keeps-its-stop-and-level-through-zoom-and-tempo-changes
+  (let [rt (runtime)]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+            history (fn [bars] (by-id (:ramps (show/timeline rt {:bars bars})) "ms"))]
+        (is (= :accepted (:status (at! rt 500 {:op :param/ramp :event-id "ms" :instance-id id :param :level
+                                               :to 1.0 :over {:ms 4000} :curve :ease-in :source agent-source}))))
+        (is (= :accepted (:status (at! rt 1700 {:op :schedule/cancel :event-ids ["ms"] :source studio-source}))))
+        (let [{:keys [stopped-beat stopped-level stopped-value] :as stopped} (history 2)]
+          (is (close? 3.4 stopped-beat))
+          (is (close? 0.09 stopped-value) "1200 of 4000 ms elapsed, eased at the exact stop")
+          (is (= stopped-value stopped-level (get-in @(:state rt) [:model :instances id :params :level])))
+          (is (= stopped (history 8)))
+          (at! rt 1700 {:op :transport/set :transport {:bpm 60.0} :source studio-source})
+          (show/tick! rt 2700)
+          (is (= stopped (history 2)) "a later tempo change does not move the stopped curve")
+          (show/tick! rt 11500)
+          (is (nil? (history 1)) "the elapsed span left the window while its planned end remains inside")
+          (is (= stopped (history 8)))))
+      (finally (show/stop! rt)))))
+
+(deftest overriding-a-ramp-draws-the-ramp-value-at-the-stop-beat
+  (let [rt (runtime)]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))]
+        (is (= :accepted (:status (at! rt 500 {:op :param/ramp :event-id "power" :instance-id id :param :level
+                                               :to 1.0 :over {:beats 8} :curve {:type :power :exponent 100}
+                                               :source agent-source}))))
+        (is (= :accepted (:status (at! rt 4375 {:op :param/set :instance-id id :param :level :value 0.9
+                                                :source studio-source}))))
+        (let [stopped (by-id (:ramps (show/timeline rt {:bars 2})) "power")]
+          (is (= :human-override (:reason stopped)))
+          (is (close? 8.75 (:stopped-beat stopped)))
+          (is (close? (Math/pow (/ 31.0 32) 100) (:stopped-level stopped)))
+          (is (nil? (:stopped-value stopped)) "the replacement write is not a held ramp value")))
       (finally (show/stop! rt)))))
 
 (deftest millisecond-ramps-are-placed-on-the-beat-axis-at-the-current-tempo
