@@ -1,0 +1,44 @@
+[
+  {
+    "id": "multiply",
+    "label": "Keyhole multiply",
+    "typed": 1.055334,
+    "general": 33.007959
+  },
+  {
+    "id": "rotate-hue",
+    "label": "Hue turn",
+    "typed": 1.17175,
+    "general": 26.73225
+  },
+  {
+    "id": "color-grade",
+    "label": "Shading bloom",
+    "typed": 1.142208,
+    "general": 32.713375
+  },
+  {
+    "id": "color-guard",
+    "label": "Colour guard",
+    "typed": 1.155375,
+    "general": 32.846042
+  },
+  {
+    "id": "multiply-translucent",
+    "label": "Translucent keyhole",
+    "typed": 1.216708,
+    "general": 32.937625
+  },
+  {
+    "id": "color-guard-hdr",
+    "label": "HDR colour guard",
+    "typed": 1.527792,
+    "general": 31.584958
+  },
+  {
+    "id": "guard-sparkle",
+    "label": "Guard + darkening sparkle",
+    "typed": 1.868625,
+    "general": 64.621375
+  }
+]
