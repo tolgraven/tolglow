@@ -91,6 +91,14 @@ the simulator or **Shift + Layout** for the rig. **Mix** cycles through the came
 positions. In the rig view, **Page left/right** selects a fixture. **Device** returns
 to parameters. You can also set the initial view and lens in the show settings.
 
+In Studio, open **Connections → Frame delivery** and set **Push display view**
+to **Room preview**. The top strip shows the selected cue’s encoder assignments.
+Touch an encoder to expand its value over the scene. Holding several encoders
+expands their values together. Release them to return to the compact strip.
+Clear **Show parameters over Room preview** for an unobstructed view. In show
+code, set `[:settings :controllers :push-display :room-parameter-overlay?]`
+to `false` for the same result. Existing shows default to the visible strip.
+
 ```clojure
 {:settings {:controllers {:push-display {:mode :rig
                                         :camera :fit

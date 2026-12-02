@@ -400,7 +400,7 @@
   (try (surface/validate-state! model)
        (when-let [s (get-in model [:settings :controllers])] (surface/validate-settings! s))
        (catch clojure.lang.ExceptionInfo error
-         (fail! [:extensions :tolglow.surface.link/state] (ex-message error))))
+         (fail! (:path (ex-data error) [:extensions :tolglow.surface.link/state]) (ex-message error))))
   (lighting-scenes/validate-state! model)
   (try (personalities/validate-state! model)
        (catch clojure.lang.ExceptionInfo error
