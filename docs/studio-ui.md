@@ -242,14 +242,14 @@ operating the rig. [Render path and measurements](research/webgl-vs-unity-wasm.m
 
 Quality settings budget the scene raster, fog and shadows separately. The light
 budget gives prominent fixtures full lighting and represents other emitting
-fixtures with cheaper beams and footprints. Manual atmosphere and plume controls
-operate the preview fog. The Room follows its display clock and suspends normal
+fixtures with cheaper beams and footprints. When the show supplies no atmosphere, the manual controls
+let you adjust haze and inject a plume. The Room follows its display clock and suspends normal
 drawing when hidden or out of view. [Device measurements](performance/browser-room-device.md)
 
 In the focused Room, WASD, HJKL and the arrow keys move the camera. Two-finger
-swipes also move it. Drag to look around in Walk or rotate around the target in
+swipes also move it. Drag to look around in Explore or rotate around the target in
 Orbit. Escape returns to Orbit and Home restores the camera. Context loss and
-recovery are reported in the view. [Camera controls](../js/preview/camera-navigation.js)
+recovery are reported in the view. [Room navigation](preview-navigation.md)
 
 ### Room in its own window
 
@@ -265,11 +265,11 @@ The window is an empty same-origin `window.open` page. Studio portals its own
 Room panel into it, so the panel reads the same app-db, the same state socket
 and the same commands; a cue changed in Studio reaches the Room on the next
 render. The window loads its own copy of the preview module
-(`engine-loader.js`), so the single preview engine, its worker, observers,
+(`engine-loader.js`), so the single preview engine, its worker when supported, observers,
 display clock and pixel ratio belong to the window that shows the canvas. The
 docked engine is disposed in the React commit that mounts the popped-out one,
-and the reverse on redock: there is one engine, one worker and one WebGL
-context throughout, and the show itself is never touched. Each document makes
+and the reverse happens on redock. The visible Room owns one preview and WebGL
+context. Show output continues independently. Each document makes
 a fresh canvas; no canvas moves between documents. The engine restarts on each
 move, so the Room shows "Preparing preview" for its first frame again.
 
