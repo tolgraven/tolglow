@@ -1,0 +1,4 @@
+{:before-bytes 16211, :limit 26211, :basis-samples 5, :scratch-bytes 8000, :put-receipt {:status :rejected, :message Show document exceeds the 16 MiB UTF-8 limit, :details {:persistence/error :invalid-show, :errors [{:path [], :message Show document exceeds the 16 MiB UTF-8 limit}]}}, :present? false, :next-save-error nil}
+{:actual-after-bytes 24479}
+:frame-only-churn {:frames 8, :receipt {:status :rejected, :message Show changed while checking the 16 MiB UTF-8 save limit. Retry the signal import., :details #:signal-tracks{:error :stale-save-basis}}, :present? false}
+:restore-lane {:old-waited true, :new-waited true, :old {:status :rejected, :message Signal write belongs to a stopped or previous show session, :details {}}, :new {:status :accepted, :id new-epoch, :tracks 0}, :old-present? false, :new-present? true}

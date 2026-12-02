@@ -1,0 +1,14 @@
+Tolglow 0d3eeef0e14b4395e82832b1b3ba74743dff0f53
+Afterglow b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+Java 21.0.13
+Testing tolglow.signal-tracks-test
+FAIL in (replaying-a-take-with-its-tracks-as-the-only-signal-input-reproduces-its-output) (signal_tracks_test.clj:72)
+FAIL in (replaying-a-take-with-its-tracks-as-the-only-signal-input-reproduces-its-output) (signal_tracks_test.clj:73)
+FAIL in (a-rehearsal-take-with-stems-and-push-gestures-writes-signal-tracks) (signal_tracks_test.clj:48)
+Testing tolglow.persistence-test
+Testing tolglow.connections-test
+Testing tolglow.show.publication-test
+Testing tolglow.desktop-test
+Testing tolglow.studio-test
+Ran 133 tests containing 1480 assertions.
+3 failures, 0 errors.

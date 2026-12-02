@@ -1,0 +1,11 @@
+:selected-tests [full-state-export-import-restores-output-and-rejects-stale-operations complete-save-admission-checks-utf8-size-and-competing-signal-writes editing-the-show-during-a-full-save-check-invalidates-the-proof an-independent-repl-edit-at-commit-invalidates-the-size-proof deferred-signal-writes-keep-put-and-remove-order a-scheduled-show-continues-publishing-while-signal-preparation-is-suspended a-full-backup-keeps-the-tracks-and-a-sharing-export-only-when-selected an-archived-version-one-digest-and-portable-metadata-survive-full-restore the-signal-budget-covers-wider-transit-cache-references pending-preparation-checks-the-live-store-budget-on-commit the-owner-cycle-cannot-enter-signal-track-preparation file-restores-pin-the-epoch-before-reading a-prepared-submission-does-not-cross-a-full-show-restore bundle-shape-is-checked-before-content-hashes version-one-digests-ignore-repl-print-settings]
+:selected-results {:test 15, :pass 112, :fail 0, :error 0}
+
+Testing tolglow.persistence-test
+
+Testing tolglow.connections-test
+
+Testing tolglow.show.publication-test
+
+Ran 66 tests containing 800 assertions.
+0 failures, 0 errors.
