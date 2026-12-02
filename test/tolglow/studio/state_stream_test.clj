@@ -961,9 +961,13 @@
             other-reader (connect server "scoped-healthy&view=queries")]
         (try
           (doseq [[client query] [[first-reader broken] [other-reader healthy]]]
-            (acknowledge client (receive client))
-            (send-control client {:op :queries :queries [query]})
-            (is (= {:value (second query)} (get-in (receive client) [:view :subscriptions query]))))
+            (let [cursor (atom nil)
+                  value (second query)]
+              (await-stream-state! client cursor :scoped-reader-baseline #(= :full (:kind %)))
+              (send-control client {:op :queries :queries [query]})
+              (let [frame (await-stream-state! client cursor [:first-scoped-sample query]
+                                               (fresh-result? query #{value}))]
+                (is (= {:value value} (get-in frame [:view :subscriptions query]))))))
           (stream/close! hub)
           (doseq [client [first-reader other-reader]]
             (is (= [1001 "Studio stopped"] (deref (:closed client) 3000 nil))))
