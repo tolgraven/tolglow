@@ -1241,37 +1241,40 @@
             server (jetty/run-jetty (studio/handler runtime) {:host "127.0.0.1" :port 0 :join? false})
             client (connect server "workspace&view=queries")
             query [:development/workspace "lighting"]
-            cursor [:subscriptions query :value]
+            cursor (atom nil)
+            await! (partial await-stream-state! client cursor)
+            status-path [:view :subscriptions query :value]
+            empty-baseline? (fn [{:keys [kind view]}]
+                              (and (= :full kind) (= {} (:subscriptions view))))
             initial-watches (count (.getWatches ^clojure.lang.Atom (:state manager)))]
         (try
-          (let [initial (receive client)]
+          (let [initial (await! :workspace-stream-baseline empty-baseline?)]
             (is (= 0 (:frame-number (show/snapshot runtime))))
-            (is (= 0 (get-in initial [:view :frame-number])))
-            (acknowledge client initial))
+            (is (= 0 (get-in initial [:view :frame-number]))))
           (send-control client {:op :queries :queries [query]})
-          (let [initial (receive client)
-                initial-status (get-in (:view initial) cursor)]
+          (let [initial (await! :workspace-subscribed (fresh-result? query #(= "lighting" (:id %))))
+                initial-status (get-in initial status-path)]
             (is (= "lighting" (:id initial-status)))
             (is (empty? (:running-checks initial-status)))
             (is (= (inc initial-watches) (count (.getWatches ^clojure.lang.Atom (:state manager)))))
-            (acknowledge client initial)
             (let [run (workspace/check! manager "lighting" :unit)
-                  running (receive client)
-                  running-view (apply-patch (:view initial) running)]
-              (is (= :running (get-in running-view (into cursor [:running-checks :unit :status]))))
-              (acknowledge client running)
+                  check-result? (fn [path status]
+                                  (fresh-result? query
+                                    #(= {:status status :run-id (:run-id run)}
+                                        (select-keys (get-in % path) [:status :run-id]))))
+                  running (await! :workspace-check-running (check-result? [:running-checks :unit] :running))]
+              (is (= :running (get-in running (into status-path [:running-checks :unit :status]))))
               (deliver finish true)
               ;; The check hashes two real Git worktrees before and after its process.
               ;; Start the transport deadline once the status actually exists.
               (is (= :passed (:status (deref (:result run) 30000 nil))))
-              (let [done (receive client)
-                    done-view (apply-patch running-view done)]
-                (is (= :passed (get-in done-view (into cursor [:checks :unit :status]))))
-                (is (= (:frame-number (:view initial)) (:frame-number done-view)))
-                (is (= (:run-id run) (get-in done-view (into cursor [:checks :unit :run-id]))))
-                (acknowledge client done))))
+              (let [done (await! :workspace-check-finished (check-result? [:checks :unit] :passed))
+                    done-check (get-in done (into status-path [:checks :unit]))]
+                (is (= :passed (:status done-check)))
+                (is (= (:frame-number (:view initial)) (get-in done [:view :frame-number])))
+                (is (= (:run-id run) (:run-id done-check))))))
           (send-control client {:op :queries :queries []})
-          (let [released (receive client)]
+          (let [released (await! :workspace-unsubscribed empty-baseline?)]
             (is (empty? (get-in released [:view :subscriptions])))
             (is (= initial-watches (count (.getWatches ^clojure.lang.Atom (:state manager))))))
           (finally (deliver finish true) (.abort ^WebSocket (:socket client))
