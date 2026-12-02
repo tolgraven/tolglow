@@ -1,0 +1,6 @@
+Operator Goals browser receipts for draft #993.
+Studio tests and optimized build: a99803c268cd65a2ffe5f5019e7ec48c1e9d7253.
+Live runtime and screenshots: 1e83d87f81fa32bc649b531d4ae5630fae05504b.
+Chromium 156.0.8078.79, Linux, preview-only demo show.
+Desktop viewport 1440 x 1000. Functional phone check 390 x 900.
+Phone screenshot viewport 390 x 1200 so the entire Goals panel is visible.
