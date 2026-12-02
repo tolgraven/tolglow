@@ -1,0 +1,1 @@
+{:cap 8388608, :small {:old 97079, :bound 162606, :actual 101108}, :at-old-cap {:old 8388608, :bound 8454135, :actual 8392637}, :queue [true true clojure.lang.PersistentQueue true]}

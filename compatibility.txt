@@ -1,0 +1,4 @@
+{:old-written "date", :hash "sha256:69186cda7f59de73b7d533ac8d2bff0774dc471877a8b0ac8c80014128ead9e5"}
+{:old-written "queue", :hash "sha256:69186cda7f59de73b7d533ac8d2bff0774dc471877a8b0ac8c80014128ead9e5"}
+{:candidate-read "date", :ack {:status :accepted, :epoch 1}, :id "date", :track "sha256:69186cda7f59de73b7d533ac8d2bff0774dc471877a8b0ac8c80014128ead9e5"}
+{:candidate-read "queue", :ack {:status :accepted, :epoch 2}, :id "queue", :track "sha256:69186cda7f59de73b7d533ac8d2bff0774dc471877a8b0ac8c80014128ead9e5"}

@@ -1,0 +1,19 @@
+a-full-backup-keeps-the-tracks-and-a-sharing-export-only-when-selected
+a-tampered-or-incomplete-bundle-is-refused
+bundle-shape-is-checked-before-content-hashes
+version-one-digests-ignore-repl-print-settings
+an-archived-version-one-digest-and-timestamp-survive-full-restore
+the-signal-budget-covers-wider-transit-cache-references
+a-scheduled-show-continues-publishing-while-signal-preparation-is-suspended
+pending-preparation-checks-the-live-store-budget-on-commit
+the-owner-cycle-cannot-enter-signal-track-preparation
+file-restores-pin-the-epoch-before-reading
+a-prepared-submission-does-not-cross-a-full-show-restore
+:signal-tracks {:test 11, :pass 70, :fail 0, :error 0}
+
+Testing tolglow.show.publication-test
+
+Testing tolglow.persistence-test
+
+Ran 49 tests containing 633 assertions.
+0 failures, 0 errors.
