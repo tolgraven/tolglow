@@ -141,6 +141,20 @@ keyed by a stable number, so a state-stream delta carries only new audio. A
 stopped transport gives new audio no beat, and it is not placed. Capture with
 invalid timing is reported and not placed.
 
+A local recording scanned with `track-profile/analyze-file` also supplies an
+optional band-coloured waveform. Studio draws it at lower opacity ahead of
+now and displays the matcher's latest score. The REPL reads the same forecast
+at `[:audio :reference]`, including `:confidence` and `:columns` keyed by recording bin.
+Each row contains minimum, maximum, RMS and low/mid/high RMS. Its start beat
+is `:origin-beat + index × :beats-per-bin` from `:placement`, clipped to
+`[:from-beat, :to-beat]`. Small match corrections move that grid without
+resending the audio samples. Each zoom uses up to 256 columns and preserves brief
+peaks. A known playback boundary or the end of the file clips the preview.
+A seek, loop, ambiguous match or expired observation clears it. Studio also
+expires the drawing if the stream falls silent. The visual forecast beyond
+the matcher's short action lookahead never authorizes scheduling. Section-only
+profiles continue to work and gain a waveform when the local file is rescanned.
+
 **Meters.** `:rms` and `:energy-now` come from the audio analyzer's latest
 features, `:audio/energy` is the public energy signal, and `:brightness` and
 `:activity` are the light and activity budgets: the conductor's rolling
@@ -219,12 +233,6 @@ evidence for a foreground display or for iPad Safari.
 
 ## Remaining gaps
 
-- **Matched-recording waveform.** The track profile has sections and beats but
-  no waveform summary, so there is nothing to draw ahead of now.
-  `[:audio :reference]` reports `:no-reference-waveform`, and
-  `timeline/view` takes a `:reference-waveform` input that nothing supplies yet.
-- **Match confidence.** The reference lock keeps a status and a confirmation
-  count, and drops the match score. The lane shows the status.
 - **After a loop or backward seek**, audio is placed from the new position
   only. Recent outcomes move with the transport and stay behind now
   ([scheduler](scheduler.md#projection)).
