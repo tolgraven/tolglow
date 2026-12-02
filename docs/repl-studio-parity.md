@@ -157,6 +157,32 @@ projection, and no gap. [Effect fault isolation](effect-fault-isolation.md)
 ;; => {:status :accepted :kind :effects :id ... :version n ...}
 ```
 
+Aim paths and modulation cues (`submit! :aim-path`, `:modulation-cue`) are
+checked the same way (#811).
+
+Rig edits from Studio's rig editor and the REPL (`submit! :rig`,
+`:fixture-patch`) are acknowledged once the worker has compiled the new
+patch and the running effects' programs for it. The frame that applies an
+edit renders the new rig whole. Launches go ahead on the current rig while
+the edit waits. Both surfaces read the pending edit from the snapshot as
+`[:status :rig-edit-pending]`, and Studio's rig view shows it.
+
+The HTTP reply for `/api/rig` or a fixture patch can say `pending` after 5 s.
+In that case Studio keeps the rig draft unsaved and says the show is
+compiling. Each save sends a `:receipt-id`; the pending reply names it, and
+Studio settles when that receipt appears in the projection's
+`:rig-edit-results`: "Rig saved" when accepted, the show's message when
+refused. Another rig change that lands meanwhile settles nothing. The REPL
+reads the same receipts from `(:rig-edit-results @(:state runtime))`.
+
+A `:rig` edit sent before the previous one's reply is refused, because its
+basis changed; wait for each reply.
+
+```clojure
+@(show/submit! runtime :rig (update-in (:rig (:model @(:state runtime))) [:fixtures 0 :position 0] + 0.01))
+;; => {:status :accepted}
+```
+
 ## Sample a gradient parameter
 
 An effect output can read a `:gradient` parameter with
@@ -469,6 +495,26 @@ of a compound native layer share one priority. A priority waveform on a member
 is rejected; use **Set priority** or `:instance/set-priority` for the whole
 layer. The remaining gap is a Push or OSC control surface for the hysteresis
 fields; both can still bind the waveform through the shared command.
+
+### Move a running waveform to another input or activation
+
+In an LFO's **Source** editor, **Destination** lists the free parameters of
+the same launch, then those of every other running launch, grouped by launch.
+**Move LFO** sends the shared `:modulation-bind` with `:from-param`,
+`:from-instance-id` when the source is on another launch, and the projected
+source `:identity` as `:expected-source`. The REPL submits the same operation
+([example](modulation.md#waveforms-on-a-running-instance)). A cue-launch
+waveform keeps its phase on the other launch; holds stay on their parameters.
+
+A refused move reports why on both surfaces. The acknowledgement carries the
+message and `[:details :reason]`, and requests with a `:request-id` also land in
+the snapshot's `:parameter-source-outcomes` with `:status :rejected`, `:reason`
+and `:message`. Studio reads that projection: it shows **Moving the LFO to …
+was refused** with the reason, and returns the **Destination** select to the
+parameter the waveform is actually on. A move chosen before the show restarted
+is refused in Studio before it is sent (`:stale-show-session`). To check a
+refusal, keep the editor open on a destination, replace the waveform from the
+REPL with a plain `:modulation-bind`, then select **Move LFO**. [Issue #468](https://github.com/tolgraven/tolglow/issues/468)
 
 ## Solo or mute running effects
 
@@ -863,6 +909,16 @@ line, because the owner moves their `:at-beat` in `(:recent (show/schedule
 runtime))` with the transport; the REPL and Studio read the same rebased beats.
 [Musical timeline](timeline.md)
 
+**Takeover velocity.** Post a second `:param/ramp` on Ember's level while the
+first runs. The newcomer starts from the first ramp's position and velocity
+(#896): `(:handover (first (:ramps (show/schedule runtime))))` is that
+velocity per unit of the new ramp's progress, and the Timeline bar draws the
+same curve from the projection's `:shape`, including the swing past the start
+when the old ramp was moving away from the new target; the swing is shed
+within the old ramp's span (`:handover-decay`). Studio draws a bar's curve
+clipped to a tenth beyond its box, so a large swing is cut off on the bar
+while the output follows it; that is a tracked display gap.
+
 **Tracked gaps.** Studio lists and cancels scheduled work, but you cannot author
 an event, ramp or reschedule there. Use the REPL, an agent or a reactive
 action. Authoring and dragging on the timeline is not built. Push does not
@@ -967,6 +1023,107 @@ hardware, and the native Push 2 display does not draw knobs yet
 ([issue #666](https://github.com/tolgraven/tolglow/issues/666)). Studio edits a
 non-numeric link's endpoints by linking it again from the picker, not inline
 in the row.
+
+## Edit a vector's components on Push encoders
+
+A numeric `:vector` that Studio draws as a ring, XY pad or XY pad with a Z
+fader (#655) has one encoder per component on Push while it is open (#813).
+Touch the vector's encoder: its components move onto that encoder and the
+ones to its right (or as far right as they fit), one each, even when the bank
+under them is full. The takeover stays open while any of its encoders is
+touched and for `:linger-ms` (1000) after the last lift, so a finger can move
+to the next component. Then the encoders edit the bank again; the bank was
+never changed. Turn on `:vector-encoders` in the connection:
+
+```clojure
+(show/connect-device! runtime :push-2 {:session-id "push2" :input-index 1 :output-index 1
+                                       :native-display? true :vector-encoders true})
+(show/connect-device! runtime :push-3
+  {:session-id "push-a" :user-mode? true :expression-mode :poly-aftertouch :layout captured
+   :encoder-bindings {:e2 {:param :offset} …}
+   :vector-encoders {:encoders [:e0 :e1 :e2 :e3 :e4 :e5 :e6 :e7] :buttons [:b0 … :b7]}})
+```
+
+The common command is the owner-resolved relative edit `param/nudge`. Each
+detent on a taken encoder sends one, naming its component. The show moves
+that component of the committed vector by the component's step (or a
+hundredth of its range), clamped to its bounds (a component's own bounds
+within the vector's), and rounds integer components. With Shift (`:fine?`)
+it moves one DMX code of the patch, as the Push scalar encoders do, else a
+tenth of the step. It commits the result as the ordinary `param/set`, so it
+is validated, recorded and treated as a human override like one. The REPL
+sends the same nudge, or the whole vector:
+
+```clojure
+@(show/submit! runtime {:op :param/nudge :instance-id id :param :offset :component 2 :detents 3})
+@(show/submit! runtime {:op :param/nudge :instance-id id :param :level :detents -1 :fine? true}) ; a number
+@(show/submit! runtime {:op :param/set :instance-id id :param :offset :value [0.5 0.5 0.55 0.5]})
+```
+
+A nudge that names an unknown instance or parameter, a vector without a
+valid component, a number with one, a non-numeric parameter or a detent
+count that is zero, fractional or above 1024 is rejected with
+`:code :invalid-nudge` and its reason; nothing changes. A nudge whose result
+equals the committed value, such as a spin past a bound, is accepted with
+`:changed? false` and commits nothing: no revision, no history entry, no Live
+recording. A replayed command ID returns its receipt and commits nothing
+again; the same ID with other arguments is refused with
+`:command-id-conflict`.
+
+Feedback in each direction:
+
+- **Push to Studio and the REPL.** A Push turn commits a `param/set`, so the
+  running card's ring and `(get-in (show/snapshot runtime) …)` show the new
+  component. The show records it as a human override.
+- **Studio or the REPL to Push.** The display reads the committed vector on
+  every refresh. Push nudges resolve against the committed value under the
+  owner lock, so a Studio set or REPL edit queued between Push turns is kept,
+  and every detent counts however the owner drains its queue.
+- **The open takeover at the REPL.** It is device state:
+
+  ```clojure
+  (require '[afterglow.control.devices.session :as device-session])
+  (get-in (device-session/snapshot device) [:local :tolglow.surface.push/vector :open])
+  ;; => {:instance-id … :param :offset :start 2 :touched #{2} :until nil …}
+  (get-in (device-session/snapshot device) [:local :tolglow.surface.push-2/vector-shown :vector-encoders])
+  ;; the display projection last sent (Push 3: :tolglow.surface.push-3/vector-shown)
+  ```
+
+  `device` is the return value of `show/connect-device!`, or
+  `(get @(:devices runtime) "push2")`.
+- **Display.** The taken columns of the device view become one row per
+  component (the vector with its `:component`), and the view carries
+  `:vector-encoders`. Studio's Push display draws the touched group as one
+  ring control over the taken encoders. The native Push 2 display
+  (`tolglow.surface.push-2-display`) draws each component's readout and a bar
+  in its ring colour.
+- **LEDs.** On Push 2, the upper-row button under each taken encoder
+  (CC 102–109) lights in the entry of the device's own palette (read at
+  connect, pad entries left out) nearest its component's colour: saturated
+  rust, green, blue and lilac. The touched one pulses (channel 9) from dark
+  to that colour. On Push 3, optional captured `:buttons` light on their
+  captured channel in the nearest default-palette entry (`:pad-leds` replaces
+  it), white while touched; no component uses the touched white.
+
+`tolglow.surface.push-vector-encoders-test` replays recorded Push 2 and Push 3
+MIDI through the surface layer with capture transports. A full bank spreads
+a four-component ring onto four encoders, each encoder edits only its
+component, and the LED bytes, display views and native display frames are
+checked. When the takeover closes, the exact bank is back. Push turns in
+flight with a Studio set keep every detent and the Studio edit. A bank page,
+the knob page, Accent and the end of the linger close the takeover before the
+next turn. `tolglow.param-nudge-test` covers the nudge at the owner.
+
+**Tracked gaps.** Not verified on a physical Push 2 or Push 3. The upper-row
+button colours and pulse after Live has owned the device, the Push 3 User Mode
+button LEDs (channel and value meaning) and the linger length need the
+hardware run. Studio still edits a vector with the whole value (the gap
+below), so a Studio drag built on a stale copy can still send a Push edit
+back. Studio draws the group as a ring only while one of its encoders is
+touched; during the linger each column shows the whole vector with its
+component badge. Vector components do not start encoder gestures, so a touch
+does not hold a modulated vector the way it holds a scalar
+([issue #813](https://github.com/tolgraven/tolglow/issues/813)).
 
 ## Save and recall knob looks
 
@@ -1203,21 +1360,75 @@ window has shown the note yet.
 
 ## See device sessions that are still closing
 
-A restore, import or restart retires every connected device session. The
-sessions close on a retirement worker, off the lighting frame. The REPL reads
-the state from the same snapshot Studio receives, and a reconnect of an ID that
-is still closing is refused with `:code :device/closing`.
-[Output presentation](output-presentation.md#preview-and-studio-consumers) · [Issue #226](https://github.com/tolgraven/tolglow/issues/226)
+A restore, import or restart retires every connected device session. Each
+session closes on its own lane, off the lighting frame, so a stuck display or
+MIDI write holds only that session. Both surfaces read the same
+`:status :device-retirement` map from the snapshot. A connect of an ID that is
+still closing is refused with `:code :device/closing`, and the latest refusal
+from any caller is kept as `:last-refusal` until that ID connects again.
+[Output presentation](output-presentation.md#preview-and-studio-consumers) · [Issue #226](https://github.com/tolgraven/tolglow/issues/226) · [#905](https://github.com/tolgraven/tolglow/issues/905) · [#907](https://github.com/tolgraven/tolglow/issues/907)
 
 ```clojure
 (get-in (show/snapshot runtime) [:status :device-retirement])
-;; => {:pending 1 :retired 3 :failed 0 :reopen-failed 0 :abandoned 0 :late 0 :closing #{"push-3"}}
+;; => {:pending 1 :retired 3 :failed 0 :reopen-failed 0 :abandoned 0 :late 0 :refused 1
+;;     :closing #{"push-3"}
+;;     :last-refusal {:session-id "push-3" :code :device/closing
+;;                    :message "Previous device session is still closing"}}
 ```
 
-Gap: Studio's diagnostics do not show this map yet, so a Studio-initiated
-connect refused with `:device/closing` is the only Studio-side signal. Tracked
-in [#907](https://github.com/tolgraven/tolglow/issues/907). Checked from the REPL
-side by `tolglow.studio.output-isolation-test`.
+Studio's **Connections → Device sessions** panel shows the counters, each ID
+still closing, the last close or reopen error, and the last refused connect
+with the REPL's message, its `:code` as `:device/closing` and the session ID.
+A REPL refusal appears in an open Studio with the next state frame, and a
+successful REPL connect of that ID clears it there. The panel is read-only.
+
+Gap: Studio cannot connect or reconnect a device session; the REPL's
+`connect-device!` is the only path. Reconnecting from Studio needs an operator
+decision and owner-supplied reconnect paths, tracked in
+[#928](https://github.com/tolgraven/tolglow/issues/928).
+
+Checked by `tolglow.studio.output-isolation-test`, Studio's event tests
+(`tolglow.studio.device-retirement-test`), and
+`dev/studio/device-retirement-qa.mjs` against `tolglow.qa.device-retirement-studio`
+in headless Chrome with a captured-output show: a blocked Push display write, an
+import, the session listed as closing, the REPL's refusal shown with its message
+and code, release, the closed count rising, and the refusal clearing after a
+REPL connect. No foreground window, iPad Safari or physical device was used.
+
+## See a query whose sampling is behind
+
+Studio's timeline, pad previews and development panels read query surfaces
+that the show samples from each committed frame. Each sample runs on a small
+bounded pool, off the frame owner and the stream's delivery worker. When a
+sampler overruns the delivery deadline (50 ms) or every sampler thread is
+busy, the clients that lease that query receive their other fields and the
+query's last completed result marked `:stale`. Other clients are not held back.
+Studio says so under the timeline and in the pad preview notice, for example
+"The timeline is still being sampled; showing an earlier sample." A last sample
+that failed reads as unavailable instead. The REPL reads the same marker,
+including the frame of that earlier sample, and the counts behind it.
+[Studio state stream](state-stream.md#query-sampling) · [Issue #906](https://github.com/tolgraven/tolglow/issues/906)
+
+```clojure
+(require '[tolglow.studio :as studio])
+(studio/query-sampling runtime)
+;; One map per attached Studio server:
+;; => [{:totals {:completed 812 :failed 0 :late 1 :skipped 37 :busy 0}
+;;      :threads {:active 1 :live 1 :max 8}
+;;      :queries {[:timeline/view {:bars 8}]
+;;                {:counts {:completed 3 :failed 0 :late 1 :skipped 37 :busy 0}
+;;                 :in-flight? true :frame 1840
+;;                 :stale {:reason :late :frame-number 1840}}}}]
+```
+
+Gap: Studio shows the marker on the timeline and pad previews only. Other
+query readers, such as development panels, show their last result without
+saying it is behind, and Studio does not show the counts. Pad samples are in
+frame order only among one Studio server's leases. Push feedback, and a second
+Studio server on the same show, read the pad service in their own order and
+rely on [#919](https://github.com/tolgraven/tolglow/pull/919) to keep a lagging
+reader within the frame budget. Checked by
+`tolglow.studio.state-stream-test` and `tolglow.studio.output-isolation-test`.
 
 ## Let the show wander with a section plan
 
@@ -1417,7 +1628,7 @@ Vector widgets send the whole vector. Studio's XY pad, Z fader and ring knobs (#
 @(show/submit! runtime {:op :param/set :instance-id id :param :aim :value [45.0 30.0 10.0]})
 ```
 
-Studio applies a gesture's changed components to its current copy of the vector and sends nothing when no component changes. That copy can lag a REPL or Push edit to another component that has not reached the page yet, and in that window a pad drag sends the old component back. The edit is lost without a message. Grouped X, Y and Z parameters (aim and gimbal) are separate parameters, so the pad sends `param/set` only for the axes it changes. Close the gap when `param/set` accepts a validated component path, the runtime merges it into the committed vector, Studio sends only the changed components, and a REPL edit to Z survives a concurrent Studio pad drag. [Issue #655](https://github.com/tolgraven/tolglow/issues/655)
+Studio applies a gesture's changed components to its current copy of the vector and sends nothing when no component changes. That copy can lag a REPL or Push edit to another component that has not reached the page yet, and in that window a pad drag sends the old component back. The edit is lost without a message. Push vector encoders (#813) do not send whole vectors: each detent is an owner-resolved `param/nudge` of one component, so a Push turn never sends a Studio edit back. A Studio set built on a stale copy can still undo a Push nudge. Grouped X, Y and Z parameters (aim and gimbal) are separate parameters, so the pad sends `param/set` only for the axes it changes. Close the gap when `param/set` accepts a validated component path, the runtime merges it into the committed vector, Studio sends only the changed components, and a REPL edit to Z survives a concurrent Studio pad drag. [Issue #655](https://github.com/tolgraven/tolglow/issues/655) · [Issue #813](https://github.com/tolgraven/tolglow/issues/813)
 
 Rig editor placement and aim calibration use the shared rig and fixture operations from both surfaces. In Studio, **Rig & space → Place fixture** builds the draft instance with `tolglow.rig.placement/place` and **Save rig** sends it through `POST /api/rig`. The REPL builds the same marked entry with the same function, or writes `{:placement? true :fixture-type-id … :id … :universe … :address …}` itself, and calls `(show/submit! runtime :rig rig)`. On both surfaces the host instantiates marked entries from the registry, refuses one without documented movement travel, and leaves every unmarked fixture as submitted. **Calibrate aim** calls `POST /api/fixtures/aim-check` and `aim-fit`, which are `(show/fixture-action! runtime :aim-check …)` and `:aim-fit` at the REPL; **Send test aim** is the ordinary `:surface-aim` operation. A REPL rig edit redraws the open editor through the state stream. Remaining gaps: the fit proposes mounting rotation only, not travel ranges or reversal, and Studio has no pan/tilt jog control, so observations take the committed output or typed DMX values. [Rig editor](rig-editor.md#place-fixtures-from-the-library) · [Issue #226](https://github.com/tolgraven/tolglow/issues/226)
 
@@ -1555,7 +1766,7 @@ Gaps:
 
 [Live routing](live-routing.md#play-a-cue-page-from-one-drum-rack-track) · [Issue #228](https://github.com/tolgraven/tolglow/issues/228)
 
-Video strip mapping uses one message from both surfaces. In Studio, **Rig & space → Video strips** sends `:video-mapping` edits through `POST /api/video-mapping`. The REPL sends the same edits with `show/video-action! runtime :edit`, using the geometry helpers in `tolglow.video.mapping`. Both read source status and sampled strip colours from the snapshot's `:video` key. A REPL edit redraws the open editor through the state stream. Studio has no control for a video cue's `:placement` parameters beyond the ordinary parameter controls on its card. [Video on LED strips](video-strips.md) · [Issue #672](https://github.com/tolgraven/tolglow/issues/672)
+Video strip mapping uses one message from both surfaces. In Studio, **Rig & space → Video strips** sends `:video-mapping` edits through `POST /api/video-mapping`. The REPL sends the same edits with `show/video-action! runtime :edit`, using the geometry helpers in `tolglow.video.mapping`. Both read source status and sampled strip colours from the snapshot's `:video` key. A REPL edit redraws the open editor through the state stream. The rectangle gesture and the numeric placement knobs send `{:op :put-strip}` with points the shared `mapping/rect-strip` and `mapping/place-strip` compute, which the REPL calls directly. A fixture group is a strip with `:targets`, edited in the same message. Studio's **Undo** and **Redo** send `{:op :undo :expected-entry id}` and `{:op :redo …}` with the step id they show; the REPL sends the same edits (`:expected-entry` optional), and both see the counts, labels and ids in `[:video :history]`. An undo is refused when another step is newest or when the unit changed outside the history. A knob turn carries a `:coalesce` token, so it is one undo step; a REPL edit without one is always its own step. Studio has no control for a video cue's `:placement` parameters beyond the ordinary parameter controls on its card. [Video on LED strips](video-strips.md) · [Issue #672](https://github.com/tolgraven/tolglow/issues/672)
 
-Shader cues use the definition command and the video actions from both surfaces. In Studio, **Rig & space → Shader cues** launches and stops through the ordinary cue commands. It auditions GLSL through `POST /api/video/shader/audition` and saves the next version through `POST /api/video/shader/save`. The REPL calls `show/video-action! runtime :audition` and `:save-glsl` with the same `{:effect-id :glsl}` payload, and `:shaders` for the producer status Studio shows. Both see compile logs and the last-working fallback in that status. The projector page has no REPL counterpart beyond `:frame`, which returns the latched frame it draws. Studio has no editor for a shader's uniforms, size, rate or viewport. Those are edited as definition data in the library or the REPL. [Shader cues](shader-cues.md) · [Issue #673](https://github.com/tolgraven/tolglow/issues/673)
-Video surfaces use the same message. **Rig & space → Video surfaces** sends `{:op :put-surface}`, `{:op :delete-surface}` and `{:op :surface-cue}` through `POST /api/video-mapping`; the REPL sends them with `show/video-action! runtime :edit`. Both read the heads in contact and each running surface's evaluated pose from the snapshot's `:video :surfaces`, and a REPL edit redraws the editor and the Room. A spawned surface cue's crop, position, rotation, scale, wave and contact parameters use the ordinary parameter controls on its card. Remaining gap: the Room has no drag handles for a surface; its pose is edited with numbers. [Video on 3D surfaces](video-surfaces.md) · [Issue #674](https://github.com/tolgraven/tolglow/issues/674)
+Shader cues use the definition command and the video actions from both surfaces. In Studio, **Rig & space → Shader cues** launches and stops through the ordinary cue commands. It auditions GLSL through `POST /api/video/shader/audition` and saves the next version through `POST /api/video/shader/save`. The REPL calls `show/video-action! runtime :audition` and `:save-glsl` with the same `{:effect-id :glsl}` payload, and `:shaders` for the producer status Studio shows. Both see compile logs and the last-working fallback in that status. The projector page has no REPL counterpart beyond `:frame`, which returns the latched frame it draws. **Uniforms, size and rate** on a card saves the next version through `POST /api/video/shader/edit`, and its **Undo version** and **Redo version** use `/api/video/shader/undo` and `/redo`. The REPL calls `:save-shader`, `:undo-shader` and `:redo-shader` with the same payloads. Both see the per-effect counts in `[:video :history :shaders]`. The card's live controls are the running instance's parameters and send `param/set`, as `show/submit!` does from the REPL, with the operator history's undo. Remaining gap: Studio has no viewport editor; set `:viewport` from the REPL with `:save-shader`. [Shader cues](shader-cues.md) · [Issue #673](https://github.com/tolgraven/tolglow/issues/673)
+Video surfaces use the same message. **Rig & space → Video surfaces** sends `{:op :put-surface}`, `{:op :delete-surface}` and `{:op :surface-cue}` through `POST /api/video-mapping`; the REPL sends them with `show/video-action! runtime :edit`. Both read the heads in contact and each running surface's evaluated pose from the snapshot's `:video :surfaces`, and a REPL edit redraws the editor and the Room. A spawned surface cue's crop, position, rotation, scale, wave and contact parameters use the ordinary parameter controls on its card. The rig editor's **Move surface** tool drags a surface's centre, its raise handle and its turn handle in the Room. A drag is drawn locally and commits once, as `{:op :patch-surface :id :changes {:position … :rotation-deg …}}`, so it is one undo step that `{:op :undo}` from either side reverts. The REPL sends the same patch, or a whole `:put-surface`. Remaining gap: the handles move and turn a surface but do not resize it, pitch or roll it; those stay numeric. [Video on 3D surfaces](video-surfaces.md) · [Issue #674](https://github.com/tolgraven/tolglow/issues/674)

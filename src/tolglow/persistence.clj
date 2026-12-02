@@ -38,6 +38,7 @@
             [tolglow.autopilot.actions :as conductor-actions]
             [tolglow.automation.policy :as policy]
             [tolglow.spatial :as spatial]
+            [tolglow.video.edit-history :as video-history]
             [tolglow.video.mapping :as video-mapping]
             [tolglow.spatial.actions :as spatial-actions]
             [tolglow.spatial.cues :as spatial-cues]
@@ -386,6 +387,10 @@
   (when (contains? (:extensions model) knob-presets/state-key)
     (check! (knob-presets/valid-saved-state? (get-in model [:extensions knob-presets/state-key]))
             [:extensions knob-presets/state-key] "Invalid knob looks"))
+  ;; Video edit history (#672-#674).
+  (when (contains? (:extensions model) video-history/state-key)
+    (check! (video-history/valid-saved-state? (get-in model [:extensions video-history/state-key]))
+            [:extensions video-history/state-key] "Invalid video edit history"))
   (check! (map? (:settings model {})) [:settings] "Settings must be an explicit portable map")
   (try (group-channels/validate-state! model)
        (catch clojure.lang.ExceptionInfo error
@@ -395,7 +400,7 @@
   (try (surface/validate-state! model)
        (when-let [s (get-in model [:settings :controllers])] (surface/validate-settings! s))
        (catch clojure.lang.ExceptionInfo error
-         (fail! [:extensions :tolglow.surface.link/state] (ex-message error))))
+         (fail! (:path (ex-data error) [:extensions :tolglow.surface.link/state]) (ex-message error))))
   (lighting-scenes/validate-state! model)
   (try (personalities/validate-state! model)
        (catch clojure.lang.ExceptionInfo error
@@ -464,12 +469,14 @@
   (when-let [integrations (:integrations model)]
     (check! (map? integrations) [:integrations] "Integration configuration must be a map")
     (when-let [bridge (:ableton integrations)] (validate-ableton! bridge [:integrations :ableton])))
+  (when (contains? model :event-subscribers)
+    (event-subscribers/validate-state (:event-subscribers model))
+    (event-subscribers/validate-ramp-destinations! model))
   (cond-> model
     (get-in model [:integrations :agents]) (update-in [:integrations :agents] agents/validate-state)
     (get-in model [:integrations :fixtures]) (update-in [:integrations :fixtures] fixture-service/validate-state)
     (get-in model [:integrations :sync]) (update-in [:integrations :sync] live-sync/validate-state)
     (get-in model [:integrations :repl]) (update-in [:integrations :repl] repl-manager/validate-state)
-    (contains? model :event-subscribers) (update :event-subscribers event-subscribers/validate-state)
     (contains? model :reactive) (update :reactive reactive-registry/validate-registry)))
 
 (defn validate-frame-output

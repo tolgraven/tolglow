@@ -60,9 +60,38 @@
 
 (deftest window-options-are-validated
   (is (= {:bars 8} (timeline/options nil)))
+  (is (= {:bars 8} (timeline/options {})))
   (is (= {:bars 2} (timeline/options {:bars 2})))
-  (doseq [bad [{:bars 0} {:bars 33} {:bars 2.5} {:beats 4} [:bars 8]]]
+  (is (= {:bars 400} (timeline/options {:bars 400})))
+  (is (= {:phrases 256} (timeline/options {:phrases 256})))
+  (doseq [unit [:bars :phrases]]
+    (let [largest {unit Integer/MAX_VALUE}]
+      (is (= largest (timeline/options largest))))
+    (doseq [value [nil 0 -1 2.5 (inc (long Integer/MAX_VALUE))]]
+      (let [bad {unit value}]
+        (is (thrown? clojure.lang.ExceptionInfo (timeline/options bad)) (pr-str bad)))))
+  (doseq [bad [{:bars 4 :phrases 1} {:beats 4} {:bars 8 :extra true} [:bars 8]]]
     (is (thrown? clojure.lang.ExceptionInfo (timeline/options bad)) (pr-str bad))))
+
+(deftest phrase-windows-follow-the-committed-meter
+  (let [rt (runtime)
+        request {:phrases 256}]
+    (try
+      (let [view (show/timeline rt request)]
+        (is (= {:bars 1024 :phrases 256 :past-beats 4096.0 :future-beats 4096.0
+                :from-beat -4100.0 :to-beat 4104.0}
+               (:window view))))
+      (let [meter {:beats-per-bar 7/2 :bars-per-phrase 3}]
+        (is (= :accepted (:status (at! rt 0 {:op :transport/set :transport {:meter meter}
+                                            :source studio-source}))))
+        (let [view (show/timeline rt request)
+              bars-view (show/timeline rt {:bars 768})]
+          (is (= meter (:meter view)))
+          (is (= {:bars 768 :phrases 256 :past-beats 2688.0 :future-beats 2688.0
+                  :from-beat -2691.5 :to-beat 2695.0}
+                 (:window view)))
+          (is (= bars-view (update view :window dissoc :phrases)))))
+      (finally (show/stop! rt)))))
 
 (deftest grid-lists-beats-bars-and-phrases-from-the-transport-meter
   (let [view (timeline/view {:model (assoc-in (live-model) [:transport :beat] 18.5)} {:bars 2})
@@ -94,6 +123,30 @@
       (is (every? #{:bar :phrase} (map :kind lines)))
       (is (= 68 (count lines)) "bars -33 to 34 around beat zero")
       (is (= 17 (count (filter #(= :phrase (:kind %)) lines)))))))
+
+(deftest large-windows-have-a-bounded-grid-with-exact-musical-indices
+  (doseq [[request beats-per-bar bars-per-phrase] [[{:bars 400} 4 4] [{:phrases 256} 7/2 3]
+                                                   [{:phrases Integer/MAX_VALUE} 4 1]]]
+    (testing (pr-str request)
+      (let [meter {:beats-per-bar beats-per-bar :bars-per-phrase bars-per-phrase}
+            model (assoc-in (live-model) [:transport :meter] meter)
+            view (timeline/view {:model model} request)
+            {:keys [from-beat to-beat]} (:window view)
+            lines (get-in view [:grid :lines])
+            beats (map :beat lines)]
+        (is (<= 3 (count lines) 260))
+        (is (= beats (sort (distinct beats))))
+        (is (<= from-beat (first beats) 0.0 (last beats) to-beat))
+        (is (neg? (:bar (first lines))))
+        (is (pos? (:bar (last lines))))
+        (is (some #{{:beat 0.0 :kind :phrase :bar 0 :phrase 0}} lines))
+        (is (every? (fn [{:keys [beat kind bar phrase]}]
+                      (and (integer? bar)
+                           (== beat (* bar beats-per-bar))
+                           (if (zero? (mod bar bars-per-phrase))
+                             (and (= :phrase kind) (= phrase (quot bar bars-per-phrase)))
+                             (and (= :bar kind) (nil? phrase)))))
+                    lines))))))
 
 ;; Events and ramps through the real owner ---------------------------------------------
 
@@ -543,10 +596,6 @@
                                       nil))) 5 TimeUnit/SECONDS)]
     {:socket socket :messages messages}))
 
-(defn- receive [client]
-  (or (.poll ^LinkedBlockingQueue (:messages client) 3 TimeUnit/SECONDS)
-      (throw (ex-info "Expected a pushed state message" {}))))
-
 (defn- send-control [client data]
   (.get (.sendText ^WebSocket (:socket client) (transit/encode data) true) 3 TimeUnit/SECONDS))
 
@@ -558,38 +607,62 @@
                   :remove (update-in data (vec (butlast path)) dissoc (peek path))))
               base changes)))
 
-(defn- next-view [client base]
-  (let [message (receive client)
-        view (apply-patch base message)]
-    (send-control client {:op :ack :token (:token message)})
-    view))
+(defn- await-view [client base transition ready?]
+  (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/SECONDS 3))]
+    (loop [view base]
+      (let [remaining (- deadline (System/nanoTime))
+            message (when (pos? remaining)
+                      (.poll ^LinkedBlockingQueue (:messages client) remaining TimeUnit/NANOSECONDS))]
+        (when-not message
+          (throw (ex-info "Expected Studio timeline transition"
+                          {:transition transition :subscriptions (keys (:subscriptions view))})))
+        (let [next (apply-patch view message)]
+          (send-control client {:op :ack :token (:token message)})
+          (if (ready? next) next (recur next)))))))
 
 (deftest studio-leases-the-same-projection-and-sees-a-cancel
   (let [rt (runtime)
         server (jetty/run-jetty (studio/handler rt) {:host "127.0.0.1" :port 0 :join? false})
-        client (connect server "timeline&view=queries")
         query [timeline/query-id {:bars 4}]
-        value (fn [view] (get-in view [:subscriptions query :value]))]
+        result (fn [view query] (get-in view [:subscriptions query]))
+        value (fn [view] (:value (result view query)))
+        settled? (fn [view queries]
+                   (every? (fn [query]
+                             (let [entry (result view query)]
+                               (and (some? entry) (nil? (:stale entry)))))
+                           queries))]
     (try
-      (is (= :accepted (:status (at! rt 0 {:op :schedule/post :source agent-source
-                                           :events [{:id "drop" :label "Drop" :op :cue/launch :cue-id :wash :at {:bar 2}}]}))))
-      (let [base (next-view client nil)]
-        (send-control client {:op :queries :queries [query]})
-        (let [leased (next-view client base)]
-          (is (= (show/timeline rt {:bars 4}) (value leased))
-              "the socket carries exactly what the REPL reads, with its keyword and numeric types")
-          (is (= [["drop" :pending 8.0 true]] (mapv (juxt :event-id :state :beat :cancellable?) (:events (value leased)))))
-          (testing "a cancel sent as the shared command reaches the leased view as a change"
-            (is (= :accepted (:status (at! rt 250 {:op :schedule/cancel :event-ids ["drop"] :source studio-source}))))
-            (let [after (loop [view leased remaining 5]
-                          (let [view (next-view client view)]
-                            (if (or (zero? remaining) (= :cancelled (:state (first (:events (value view))))))
-                              view (recur view (dec remaining)))))]
-              (is (= [["drop" :cancelled 0.5 false]]
-                     (mapv (juxt :event-id :state :beat :cancellable?) (:events (value after)))))
-              (is (= (show/timeline rt {:bars 4}) (value after)))))
-          (testing "an invalid window is an unavailable query, not a guess"
-            (send-control client {:op :queries :queries [[timeline/query-id {:bars 400}]]})
-            (let [view (next-view client nil)]
-              (is (= {:error :unavailable} (get-in view [:subscriptions [timeline/query-id {:bars 400}]])))))))
-      (finally (.abort ^WebSocket (:socket client)) (show/stop! rt) (.stop server)))))
+      (let [client (connect server "timeline&view=queries")]
+        (try
+          (is (= :accepted (:status (at! rt 0 {:op :schedule/post :source agent-source
+                                               :events [{:id "drop" :label "Drop" :op :cue/launch :cue-id :wash :at {:bar 2}}
+                                                        {:id "encore" :op :cue/launch :cue-id :wash :at {:bar 350}}]}))))
+          (let [base (await-view client nil :baseline (constantly true))]
+            (send-control client {:op :queries :queries [query]})
+            (let [leased (await-view client base :initial-timeline #(settled? % [query]))]
+              (is (= (show/timeline rt {:bars 4}) (value leased))
+                  "the socket carries exactly what the REPL reads, with its keyword and numeric types")
+              (is (= [["drop" :pending 8.0 true]]
+                     (mapv (juxt :event-id :state :beat :cancellable?) (:events (value leased)))))
+              (is (= :accepted (:status (at! rt 250 {:op :schedule/cancel :event-ids ["drop"] :source studio-source}))))
+              (let [after (await-view client leased :cancelled-event
+                                      #(= :cancelled (:state (first (:events (value %))))))]
+                (testing "a cancel sent as the shared command reaches the leased view as a change"
+                  (is (= [["drop" :cancelled 0.5 false]]
+                         (mapv (juxt :event-id :state :beat :cancellable?) (:events (value after)))))
+                  (is (= (show/timeline rt {:bars 4}) (value after))))
+                (testing "large bars and phrase windows are available, and zero bars are refused"
+                  (let [bars [timeline/query-id {:bars 400}]
+                        phrases [timeline/query-id {:phrases 256}]
+                        invalid [timeline/query-id {:bars 0}]
+                        queries [bars phrases invalid]]
+                    (send-control client {:op :queries :queries queries})
+                    (let [view (await-view client after :different-windows #(settled? % queries))]
+                      (is (= (show/timeline rt {:bars 400}) (:value (result view bars))))
+                      (is (= ["encore" :pending 1400.0 true]
+                             ((juxt :event-id :state :beat :cancellable?)
+                              (by-id (get-in (result view bars) [:value :events]) "encore"))))
+                      (is (= (show/timeline rt {:phrases 256}) (:value (result view phrases))))
+                      (is (= {:error :unavailable} (result view invalid)))))))))
+          (finally (.abort ^WebSocket (:socket client)))))
+      (finally (show/stop! rt) (.stop server)))))

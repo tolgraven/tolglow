@@ -47,7 +47,8 @@
 (defn normalize-view [view]
   (let [view (if (map? view) view {})]
     (-> (select-keys view [:title :page :origin :status :master :blackout? :bpm :selected
-                          :cue :effect :swatch :category-colors :page-overview :display-mode :scene :audio-waveform :instance-id
+                          :cue :effect :swatch :category-colors :page-overview :display-mode :scene :room-parameter-overlay?
+                          :audio-waveform :instance-id
                           :parameter-bank :active-effect-navigation :touched-parameter :fine? :musical-timing])
         (assoc :touched-parameters (vec (take 8 (:touched-parameters view)))
                :personality (personality (:personality view))
@@ -239,19 +240,26 @@
 
 (defn- parameter-id [parameter] (or (:param parameter) (:id parameter)))
 
-(defn encoder-slots [view]
-  (let [touches (cons (:touched-parameter view) (:touched-parameters view))]
-    (mapv (fn [index]
-            (let [parameter (get (:parameters view) index)
-                  id (parameter-id parameter)
-                  touched? (and parameter
-                                (some (fn [{:keys [encoder param instance-id]}]
-                                        (and (or (nil? instance-id) (= instance-id (:instance-id view)))
-                                             (or (nil? param) (= param id))
-                                             (if (some? encoder) (= index encoder) (and param (= param id)))))
-                                      touches))]
-              {:index index :parameter parameter :touched? touched?}))
-          (range 8))))
+(defn encoder-slots
+  ([view] (encoder-slots view false))
+  ([{:keys [parameters touched-parameter touched-parameters instance-id]} per-encoder?]
+   (let [slots (mapv #(get parameters %) (range 8))
+         touched (into #{}
+                       (mapcat (fn [{:keys [encoder param component] target :instance-id}]
+                                 (when (or (nil? target) (= target instance-id))
+                                   (let [matches (keep-indexed
+                                                  (fn [index parameter]
+                                                    (when (and parameter (or (nil? param) (= param (parameter-id parameter)))
+                                                               (if (some? encoder)
+                                                                 (= index encoder)
+                                                                 (and param (or (not per-encoder?) (nil? component)
+                                                                                (= component (:component parameter))))))
+                                                      index))
+                                                  slots)]
+                                     (if per-encoder? (take 1 matches) matches)))))
+                       (cons touched-parameter touched-parameters))]
+     (mapv (fn [index parameter] {:index index :parameter parameter :touched? (contains? touched index)})
+           (range 8) slots))))
 
 (defn- compound-key [parameter]
   (when (#{:color :range :vector} (widgets/parameter-kind (:schema parameter)))
@@ -278,6 +286,68 @@
                        (get values component))]
       [:output.push-axis-reading
        (widgets/number-label (get (:component-schemas schema) component (if color? {:bounds [0 1]} schema)) shown)])))
+
+(defn- room-readout [{:keys [schema component component-label ratio-label effective-value value]}]
+  (let [value (if (some? effective-value) effective-value value)
+        kind (widgets/parameter-kind schema)
+        color? (= :color (views/color-kind schema))
+        layout (when color? (views/color-space schema))
+        colors (when color? (visualization/components schema value))
+        colors (if (and (= kind :color) (widgets/numeric-range schema))
+                 (mapv #(widgets/proportion schema %) colors)
+                 colors)
+        axis? (and (int? component) (<= 0 component) (#{:color :vector :range} kind))
+        axis-label (when axis?
+                     (or (get (:component-labels schema) component)
+                         (case kind
+                           :range (get ["Lower" "Upper"] component)
+                           :vector (when-not color? (get (views/component-labels schema) component))
+                           nil)
+                         component-label
+                         (get (views/component-labels schema) component)))
+        display-schema (cond-> (merge schema (when axis? (get (:component-schemas schema) component)))
+                         color? (assoc :bounds [0 1]))
+        shown (if axis?
+                (if color?
+                  (widgets/component-amount colors component-label component layout)
+                  (when (sequential? value) (get value component)))
+                value)
+        ramp (when (= :gradient kind) (widgets/gradient-stops-css value))]
+    {:text (cond
+             (string? ratio-label) ratio-label
+             ramp (str (count value) (if (= 1 (count value)) " stop" " stops"))
+             :else (widgets/value-label display-schema shown))
+     :numeric? (or (number? shown) (string? ratio-label))
+     :component (some-> axis-label widgets/label)
+     :unit (widgets/unit-label display-schema)
+     :amount (when (or axis? (#{:number :integer} kind)) (widgets/proportion display-schema shown))
+     :swatch (or ramp (when (<= 3 (count colors)) (widgets/color-css (views/color-rgba layout colors))))}))
+
+(defn- room-parameters [view]
+  (when (some some? (:parameters view))
+    [:section.push-room-parameters {:aria-label "Cue parameter overlay"}
+     (for [{:keys [index parameter touched?]} (encoder-slots view true)]
+       ^{:key index}
+       [:div.push-room-parameter {:data-encoder index
+                                  :class (cond (nil? parameter) "empty" touched? "touched")}
+        (when parameter
+          (let [{:keys [text numeric? component unit amount swatch]} (room-readout parameter)
+                label (or (:name parameter) (widgets/label (parameter-id parameter)))]
+            [:<>
+             [:div.push-room-parameter-name
+              [:span.push-room-parameter-label {:title label} label]
+              (when component [:span.push-room-parameter-component {:title component} component])]
+             [:div.push-room-parameter-reading
+              (when swatch [:i.push-room-parameter-swatch {:style {:background swatch} :aria-hidden true}])
+              [:span.push-room-parameter-value
+               {:class (str (when numeric? "numeric ") (when (> (count text) 8) "long"))
+                :title (str text (when unit (str " " unit)))} text]
+              (when (and unit (not touched?)) [:span.push-room-parameter-unit unit])]
+             (when touched?
+               [:div.push-room-parameter-detail
+                (when (some? amount)
+                  [:span.push-room-parameter-track {:aria-hidden true} [:i {:style {:width (str (* amount 100) "%")}}]])
+                (when unit [:span.push-room-parameter-unit unit])])]))])]))
 
 (defn- parameters [view compact?]
   (let [slots (encoder-slots view)
@@ -393,6 +463,7 @@
 (defn- live-display [view]
   (let [cue (:cue view) effect (:effect view) accent (widgets/color-css (or (:swatch view) (:color cue)))
         active? (:active? cue) audio? (contains? #{:audio "audio"} (:display-mode view))
+        room? (#{:simulator "simulator"} (:display-mode view))
         global (global-control-model view)]
     [:main#push-display {:style {"--push-accent" accent} :aria-label "Push lighting display"
                         :class (str (when audio? "audio-mode ") (when global "global-control-active"))}
@@ -423,7 +494,8 @@
        [variation-overlay (:pad-overlay view)]
        (get-in view [:target-picker :open?]) [target-choices (:target-picker view)]
        (knob-model view) [knob-display (knob-model view)]
-       (contains? #{:simulator :rig "simulator" "rig"} (:display-mode view)) [scene/view view]
+       room? [scene/view view (when (true? (:room-parameter-overlay? view)) [room-parameters view])]
+       (#{:rig "rig"} (:display-mode view)) [scene/view view]
        (contains? #{:pages "pages"} (:display-mode view)) [pages/view view]
        (contains? #{:block-trace "block-trace"} (:display-mode view)) [trace/plot (:trace-samples view) true (:trace-options view)]
        audio? [:<> [:section.push-audio {:aria-label "Captured audio display"} [widgets/audio-waveform (:audio-waveform view)]]
