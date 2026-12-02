@@ -357,8 +357,7 @@
   "Play passage through a fresh show owner with captured output, ticking it
   in logical time. Returns the frames, the agent log, gesture and transport
   receipts, and the scheduler's recent outcomes. A failed tick retains the
-  latest owner error, count and first/last logical times in :status. Options: :frame-ms (default
-  125) and :max-frames."
+  latest owner error, count and first/last logical times in :status. Options are :frame-ms (default 125) and :max-frames."
   ([passage] (run-take passage {}))
   ([passage {:keys [frame-ms max-frames] :or {frame-ms default-frame-ms max-frames 20000}}]
    (let [model (passage/model (:bpm passage))

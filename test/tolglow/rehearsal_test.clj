@@ -10,6 +10,7 @@
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.agent-script :as script]
             [tolglow.rehearsal.passage :as passage]
+            [tolglow.rehearsal.review :as review]
             [tolglow.show :as show]))
 
 (def club-take (delay (rehearsal/run-take (passage/club 670))))
@@ -34,7 +35,15 @@
     (is (= {:error {:message "Failed rehearsal frame" :details {:time-ms 375.0}}
             :error-count 2 :first-error-ms 250.0 :last-error-ms 375.0}
            (:status take)))
-    (is (= {} (:status (rehearsal/run-take song {:max-frames 5}))))))
+    (let [healthy (rehearsal/run-take (assoc song :take :a) {:max-frames 5})
+          club (review/club take)
+          concert (review/concert healthy take)]
+      (is (= {} (:status healthy)))
+      (is (= (:status take) (:status (review/artefact club))
+             (get-in (review/artefact concert) [:takes 1 :status])))
+      (is (re-find #"Render failed on 2 ticks at 250.0 to 375.0 ms" (:report club)))
+      (is (re-find #"Take b. Render failed on 2 ticks" (:report concert)))
+      (is (not (re-find #"Take a. Render failed" (:report concert)))))))
 
 (deftest the-club-passage-replays-exactly-from-its-seed
   (is (= (rehearsal/replay-signature @club-take) (rehearsal/replay-signature (rehearsal/run-take (passage/club 670)))))
