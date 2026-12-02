@@ -1,0 +1,18 @@
+{:tolglow-master "6a3e999754ec9b90b051b071994ae33a783d6812"
+ :tolglow-benchmark "d5caf04c173500745ea152d41531255dccddaa06"
+ :afterglow "a1f0a2951eb94ca6419162c439d09838dc0d5811"
+ :environment {:os "Linux" :arch "x86_64" :jdk "OpenJDK 21.0.13" :processors 1
+               :heap-bytes 778502144 :spatial-workers 1 :effect-workers 2}
+ :fixed {:radial-cases 51512 :match-frames 16 :match-packets 2528 :effect-worker-timeout-ms 10000
+         :artdmx-sha256 "1458ad4da4d7ddbeac6132582ed7e5ba11bff4f8cd7c77d97c7df0e01d0d0fe7"}
+ :meter {:frames 8 :packets 1264 :certified-readers 32 :fallback-readers 0 :radial-calls 642048
+         :behind-lens 100813 :meridian-outside 212209 :in-beam 4204 :exact-gap-accepted 302951}
+ :paced {:warmup-slots 160 :measured-slots 240 :period-ms 25 :effect-worker-timeout-ms 500
+         :arms [{:label :A1 :load-before 5.78 :load-after 8.29 :sent 159 :fresh 3 :held 90
+                 :late 5 :idle 61 :renders 8 :render-p50-ms 613.528035 :render-p95-ms 1177.470665}
+                {:label :B1 :load-before 8.03 :load-after 7.17 :sent 171 :fresh 2 :held 49
+                 :late 4 :idle 116 :renders 5 :render-p50-ms 908.753101 :render-p95-ms 1595.599786}
+                {:label :B2 :load-before 7.17 :load-after 8.06 :sent 128 :fresh 2 :held 41
+                 :late 7 :idle 78 :renders 5 :render-p50-ms 827.214857 :render-p95-ms 2005.390092}
+                {:label :A2 :load-before 8.06 :load-after 8.80 :sent 181 :fresh 7 :held 120
+                 :late 2 :idle 52 :renders 13 :render-p50-ms 374.906793 :render-p95-ms 1120.740585}]}}

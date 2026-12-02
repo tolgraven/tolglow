@@ -1,0 +1,97 @@
+--- a/src/afterglow/spatial/beam.clj
++++ b/src/afterglow/spatial/beam.clj
+@@ -386,6 +386,9 @@
+        (inside-slab? (aget cell 1) y (aget cell 4))
+        (inside-slab? (aget cell 2) z (aget cell 5))))
+ 
++(defn- component-outside? [^double a ^double b ^double cutoff]
++  (or (> (Math/abs a) cutoff) (> (Math/abs b) cutoff)))
++
+ (defn- radial-beam
+   "In clear air a radial field is strongest at the nearest point of the beam.
+   If a receiver hides that point or the range clips it, use the general probes."
+@@ -395,41 +398,49 @@
+         dx (- (double cx) px) dy (- (double cy) py) dz (- (double cz) pz)
+         vx (double vx) vy (double vy) vz (double vz)
+         z (+ (* dx vx) (* dy vy) (* dz vz))
+-        rx (- dx (* z vx)) ry (- dy (* z vy)) rz (- dz (* z vz))
+-        r (Math/sqrt (+ (* rx rx) (* ry ry) (* rz rz)))
+-        k (double spread) lens (double lens-radius-m)
+-        in? (and (>= z 0.0) (<= r (+ lens (* k z))))
+-        ;; Closest point to the side of the infinite frustum in its meridian.
+-        side-z (max 0.0 (/ (+ z (* k (- r lens))) (+ 1.0 (* k k))))
+-        side-r (+ lens (* side-z k))
+-        front-r (min r lens)
+-        side-gap (if in? 0.0 (Math/hypot (- side-z z) (- side-r r)))
+-        front-gap (if in? 0.0 (Math/hypot z (- front-r r)))
+-        face? (< front-gap side-gap)
+-        gap (if face? front-gap side-gap)]
+-    (when (<= gap (Math/nextUp (double support)))
+-      (let [axial (double (cond in? z face? 0.0 :else side-z))
+-            radial (double (cond in? r face? front-r :else side-r))
+-            factor (if (pos? r) (/ radial r) 0.0)
+-            aperture (* factor (/ lens (+ lens (* k axial) 1.0e-300)))
+-            distance (Math/hypot axial (- radial (* aperture r)))
+-            value (by-distance (min gap (double support)))
+-            ox (if (zero? aperture) px (+ px (* aperture rx)))
+-            oy (if (zero? aperture) py (+ py (* aperture ry)))
+-            oz (if (zero? aperture) pz (+ pz (* aperture rz)))
+-            hx (if in? (double cx) (+ px (* axial vx) (* factor rx)))
+-            hy (if in? (double cy) (+ py (* axial vy) (* factor ry)))
+-            hz (if in? (double cz) (+ pz (* axial vz) (* factor rz)))
+-            blocked? (:occluded? opts)
+-            cell (::clear-cell opts)
+-            bounds (when (and cell (identical? blocked? (:check cell))) (:bounds cell))]
+-        (cond
+-          (not (pos? value)) nil
+-          (> distance (double (:range-m opts))) ::probe
+-          (and blocked?
+-               (not (and bounds (inside-cell? bounds ox oy oz) (inside-cell? bounds hx hy hz)))
+-               (blocked? (if (zero? aperture) position [ox oy oz]) (if in? center [hx hy hz]) distance)) ::probe
+-          :else {:weight (* level value)})))))
++        exact-cutoff (Math/nextUp (double support))
++        ;; The exact hypotenuse is at least either component. Leave margin
++        ;; for Math.hypot's one-ulp error and keep original arithmetic nearby.
++        cutoff (Math/nextUp (Math/nextUp exact-cutoff))]
++    (when-not (< z (- cutoff))
++      (let [rx (- dx (* z vx)) ry (- dy (* z vy)) rz (- dz (* z vz))
++            r (Math/sqrt (+ (* rx rx) (* ry ry) (* rz rz)))
++            k (double spread) lens (double lens-radius-m)
++            in? (and (>= z 0.0) (<= r (+ lens (* k z))))
++            ;; Closest point to the side of the infinite frustum in its meridian.
++            side-z (max 0.0 (/ (+ z (* k (- r lens))) (+ 1.0 (* k k))))
++            side-r (+ lens (* side-z k))
++            front-r (min r lens)
++            side-dz (- side-z z) side-dr (- side-r r) front-dr (- front-r r)]
++        (when-not (and (not in?) (component-outside? side-dz side-dr cutoff)
++                       (component-outside? z front-dr cutoff))
++          (let [side-gap (if in? 0.0 (Math/hypot side-dz side-dr))
++                front-gap (if in? 0.0 (Math/hypot z front-dr))
++                face? (< front-gap side-gap)
++                gap (if face? front-gap side-gap)]
++            (when (<= gap exact-cutoff)
++              (let [axial (double (cond in? z face? 0.0 :else side-z))
++                    radial (double (cond in? r face? front-r :else side-r))
++                    factor (if (pos? r) (/ radial r) 0.0)
++                    aperture (* factor (/ lens (+ lens (* k axial) 1.0e-300)))
++                    distance (Math/hypot axial (- radial (* aperture r)))
++                    value (by-distance (min gap (double support)))
++                    ox (if (zero? aperture) px (+ px (* aperture rx)))
++                    oy (if (zero? aperture) py (+ py (* aperture ry)))
++                    oz (if (zero? aperture) pz (+ pz (* aperture rz)))
++                    hx (if in? (double cx) (+ px (* axial vx) (* factor rx)))
++                    hy (if in? (double cy) (+ py (* axial vy) (* factor ry)))
++                    hz (if in? (double cz) (+ pz (* axial vz) (* factor rz)))
++                    blocked? (:occluded? opts)
++                    cell (::clear-cell opts)
++                    bounds (when (and cell (identical? blocked? (:check cell))) (:bounds cell))]
++                (cond
++                  (not (pos? value)) nil
++                  (> distance (double (:range-m opts))) ::probe
++                  (and blocked?
++                       (not (and bounds (inside-cell? bounds ox oy oz) (inside-cell? bounds hx hy hz)))
++                       (blocked? (if (zero? aperture) position [ox oy oz]) (if in? center [hx hy hz]) distance)) ::probe
++                  :else {:weight (* level value)})))))))))
+ 
+ (defrecord Emission [id fixture level pose])
+ 
