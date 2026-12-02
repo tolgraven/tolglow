@@ -1,0 +1,225 @@
+From e104fe625f2a28c886ed054c8b6ba6b595131bc5 Mon Sep 17 00:00:00 2001
+From: Joen Tolgraven <joen.tolgraven@gmail.com>
+Date: Wed, 2 Dec 2026 20:42:09 +0000
+Subject: [PATCH] Apply device-clock correction to audio analysis timestamps
+ (#912)
+
+---
+ src/tolglow/audio/capture.clj            | 13 +++----
+ src/tolglow/audio/stems.clj              | 13 +++++--
+ src/tolglow/integrations/analysis.clj    | 12 ++++--
+ test/tolglow/audio/device_clock_test.clj | 47 +++++++++++++++++++++++-
+ 4 files changed, 68 insertions(+), 17 deletions(-)
+
+diff --git a/src/tolglow/audio/capture.clj b/src/tolglow/audio/capture.clj
+index 5ce47d6275..69f81dbb31 100644
+--- a/src/tolglow/audio/capture.clj
++++ b/src/tolglow/audio/capture.clj
+@@ -365,9 +365,10 @@
+                   origin (or (:started-at-ms source) (now-ms))
+                   _ (when-not (and (finite? origin) (<= 0 origin))
+                       (throw (failure :invalid-clock "Capture start time must be finite and nonnegative")))
+-                  _ (when-not (contains? #{nil :host :device} (:sample-clock source))
++                  sample-clock (:sample-clock source)
++                  _ (when-not (contains? #{nil :host :device} sample-clock)
+                       (throw (failure :invalid-source "Audio source :sample-clock must be :host or :device")))
+-                  device-clock? (= :device (:sample-clock source))
++                  device-clock? (= :device sample-clock)
+                   ;; Keep the requested block size for the input buffer. The
+                   ;; device clock needs smaller observations to keep corrections
+                   ;; below half a sample. At low sample rates, one read every
+@@ -389,15 +390,13 @@
+                         cursor (+ cursor lost discarded) n (quot byte-count frame-size)
+                         possible-overflow? (:possible-overflow? read)
+                         stream-valid? (and stream-valid? (not possible-overflow?))
+-                        timing-valid? (and stream-valid? (or (nil? @tracker) (drift/valid? @tracker)))
+                         state (if possible-overflow?
+                                 (assoc (analysis/new-analyzer (:analyzer-options config)) :sequence (:sequence state)) state)]
+                     (update-public! manager run
+                                     #(-> % (update-in [:metrics :dropped-input-frames] + lost)
+                                          (update-in [:metrics :discarded-input-frames] + discarded)
+                                          (update-in [:metrics :possible-overflows] + (if possible-overflow? 1 0))
+-                                         (assoc :sample-counter cursor :timing-valid? timing-valid?
+-                                                :buffered-frames (:buffered-frames read))))
++                                         (assoc :sample-counter cursor :buffered-frames (:buffered-frames read))))
+                     (if (zero? n)
+                       {:status (if @(:cancelled? run) :stopped :completed) :analyzer-state state}
+                       (let [nominal-start (+ origin (* 1000.0 (/ cursor (:sample-rate config))))
+@@ -447,7 +446,7 @@
+                             waveform (waveforms/capture-view captured)
+                             analyzed (analysis/analyze state {:samples samples
+                                                               :sample-rate (:sample-rate config) :started-at-ms started
+-                                                              :received-at-ms arrived :clock clock})
++                                                              :received-at-ms arrived :sample-clock sample-clock :clock clock})
+                             state (:state analyzed)
+                             ;; Each named stem reads its own channel (#675).
+                             stemmed (when-let [stem-analyzer @stem-state]
+@@ -457,7 +456,7 @@
+                                                                                                 (:big-endian? config) channel)]))
+                                                                     (:stems config))
+                                                       :sample-rate (:sample-rate config) :started-at-ms started
+-                                                      :received-at-ms arrived :clock clock}))
++                                                      :received-at-ms arrived :sample-clock sample-clock :clock clock}))
+                             features (when-let [features (:features analyzed)]
+                                        (cond-> (assoc features :capture {:run-id (:run-id run) :timing-valid? timing-valid?
+                                                                          :sample-counter (+ cursor n) :received-at-ms arrived})
+diff --git a/src/tolglow/audio/stems.clj b/src/tolglow/audio/stems.clj
+index e7012c7206..058966a93f 100644
+--- a/src/tolglow/audio/stems.clj
++++ b/src/tolglow/audio/stems.clj
+@@ -409,8 +409,10 @@
+   length. A gap, overlap or sample-rate change restarts filters and detectors
+   rather than inventing onsets. :features maps each stem id to its level,
+   envelope, peak and onset counters. Each :audio/onset event carries the hop
+-  start time, its stem, flux, gate and, with a clock, its beat."
+-  [state {:keys [blocks sample-rate started-at-ms received-at-ms clock]}]
++  start time, its stem, flux, gate and, with a clock, its beat. For
++  :sample-clock :device, each hop uses the corrected start of the block it
++  began in, even when it finishes in a later block."
++  [state {:keys [blocks sample-rate started-at-ms received-at-ms sample-clock clock]}]
+   (when-not (and (= 1 (:version state)) (map? blocks) (finite? sample-rate) (<= 8000 sample-rate 192000)
+                  (finite? started-at-ms) (<= 0 started-at-ms) (finite? received-at-ms))
+     (fail! "Stem block requires state, per-stem samples, sample rate and timestamps" {}))
+@@ -445,7 +447,10 @@
+         scratches (mapv #(double-array (:scratch %)) (:stems state))
+         attacks (mapv #(one-pole (:attack-ms %) rate) specs)
+         releases (mapv #(one-pole (:release-ms %) rate) specs)
+-        ms-at (fn [i] (+ (:origin-ms state) (* 1000.0 (/ (double i) rate))))
++        ms-at (fn [offset]
++                (if (= :device sample-clock)
++                  (+ started-at-ms (* 1000.0 (/ (double offset) rate)))
++                  (+ (:origin-ms state) (* 1000.0 (/ (double (+ index offset)) rate)))))
+         [stems window hop-n hop-start hop-start-index events]
+         (loop [offset 0 stems (mapv #(assoc % :block-peak 0.0) (:stems state)) window (:window state [])
+                hop-n (long (:hop-n state)) hop-start (:hop-start state) hop-start-index (:hop-start-index state 0) events []]
+@@ -453,7 +458,7 @@
+             [stems window hop-n hop-start hop-start-index events]
+             (let [end (min n (+ offset (- hop-samples hop-n)))
+                   [hop-start hop-start-index] (if hop-start [hop-start hop-start-index]
+-                                                  [(ms-at (+ index offset)) (+ index offset)])
++                                                  [(ms-at offset) (+ index offset)])
+                   stems (mapv (fn [i stem]
+                                 (let [^doubles ring (rings i) ^doubles input (inputs i)]
+                                   (loop [k (long offset)]
+diff --git a/src/tolglow/integrations/analysis.clj b/src/tolglow/integrations/analysis.clj
+index c30d164cb4..8f6f6420e7 100644
+--- a/src/tolglow/integrations/analysis.clj
++++ b/src/tolglow/integrations/analysis.clj
+@@ -249,10 +249,9 @@
+         [state events]))
+     [state events]))
+ 
+-(defn- feature-step [state events hop received-at-ms clock]
++(defn- feature-step [state events hop end-ms received-at-ms clock]
+   (let [opts (:options state) n (:n hop) rate (:sample-rate state)
+         duration (* 1000.0 (/ n rate))
+-        end-ms (+ (:origin-ms state) (* 1000.0 (/ (:sample-index state) rate)))
+         time-ms (- end-ms (/ duration 2.0))
+         age (* 1000.0 (/ (:sample-index state) rate))
+         confidence (clamp (/ age (:calibration-ms opts)) 0.0 1.0)
+@@ -372,6 +371,8 @@
+   also accepts :epoch as a fallback for :source-epoch. Both timestamps use the
+   same monotonic domain. received-at must follow the complete capture block.
+   Blocks may have arbitrary lengths; a fixed hop is carried across calls.
++  For :sample-clock :device, each completed hop ends at its offset from
++  the corrected block start. Other streams use the nominal sample clock.
+ 
+   Discontinuities/rate changes reset filters/calibration and set :discontinuity?
+   rather than inventing onsets/breakdowns. Regressing/overlapping timestamps are
+@@ -389,7 +390,7 @@
+   Capture times become beats through the clock snapshots seen in the last two
+   seconds, so audio heard before a tempo change keeps the tempo it was heard
+   at. Bass pitch counts at the centre of its analysis window."
+-  [state {:keys [samples sample-rate started-at-ms received-at-ms clock]}]
++  [state {:keys [samples sample-rate started-at-ms received-at-ms sample-clock clock]}]
+   (when-not (and (= 1 (:version state)) (map? (:options state))
+                  (finite? sample-rate) (<= 8000 sample-rate 192000)
+                  (every? finite? [started-at-ms received-at-ms]) (<= 0 started-at-ms)
+@@ -418,7 +419,10 @@
+                     state (-> state (update :sample-index + (- end offset))
+                               (update :bands bands/accumulate values offset end))]
+                 (if (= (:n hop) (:hop-samples state))
+-                  (let [[state events] (feature-step state events hop received-at-ms clock)]
++                  (let [hop-end-ms (if (= :device sample-clock)
++                                     (+ started-at-ms (* 1000.0 (/ end sample-rate)))
++                                     (+ (:origin-ms state) (* 1000.0 (/ (:sample-index state) (:sample-rate state)))))
++                        [state events] (feature-step state events hop hop-end-ms received-at-ms clock)]
+                     (recur end (assoc state :hop {:n 0 :energy 0.0 :kick-energy 0.0 :peak 0.0}) events))
+                   (recur end (assoc state :hop hop) events)))))]
+     {:state (assoc state :last-end-ms end-ms :filter-delay (vec delay))
+diff --git a/test/tolglow/audio/device_clock_test.clj b/test/tolglow/audio/device_clock_test.clj
+index 8a131f9d51..2f8a9331f2 100644
+--- a/test/tolglow/audio/device_clock_test.clj
++++ b/test/tolglow/audio/device_clock_test.clj
+@@ -10,6 +10,7 @@
+         reads (volatile! [])
+         opened (volatile! nil)
+         blocks (volatile! [])
++        events (volatile! [])
+         windows (atom [])
+         rate (:sample-rate config)
+         clock (fn [] {:time-ms @now :beat (/ @now 500.0) :bpm 120.0
+@@ -37,12 +38,12 @@
+                   (let [{:keys [waveform timing-valid?]} (capture/status manager)]
+                     (vswap! blocks conj [(:generation waveform) timing-valid?])))]
+     (try
+-      (let [started (capture/start! manager config {:events! (constantly true) :clock! clock :features! observe
++      (let [started (capture/start! manager config {:events! #(vswap! events into %) :clock! clock :features! observe
+                                                      :shape-specs! (constantly window-specs)
+                                                      :shapes! #(swap! windows conj (:cycle %))})
+             result (deref (:result started) 20000 {:status :timeout})]
+         {:result result :status (capture/status manager) :opened @opened
+-         :reads @reads :blocks @blocks :windows @windows})
++         :reads @reads :blocks @blocks :events @events :windows @windows})
+       (finally (capture/close! manager)))))
+ 
+ (deftest existing-configured-block-sizes-still-start-and-complete
+@@ -75,3 +76,45 @@
+     (is (= 1 (get-in status [:metrics :clock-drift :clamps])))
+     (is (nil? (get by-index 3)) "the interrupted window was discarded")
+     (is (= :ok (get-in by-index [4 :status])) "the next whole window was shaped")))
++
++(deftest device-clock-correction-reaches-features-and-named-stem-onsets
++  (let [rate 48000.0 block-frames 240 frames 480000
++        config {:default? true :sample-rate rate :channels 1 :block-frames block-frames
++                :stems [{:id :kick :channel 1 :preset :kick}]}
++        pcm (fixtures/pcm16-bytes
++             (double-array (for [i (range 24000)]
++                             (if (< i 2880) (* 0.75 (Math/sin (/ (* 2.0 Math/PI 70.0 i) rate))) 0.0))))
++        run (fn [source-clock drift-ppm]
++              (let [scale (/ 1.0 (+ 1.0 (* drift-ppm 1.0e-6)))]
++                (run-source config source-clock frames pcm
++                            (fn [read-count] (+ 5.0 (* read-count 5.0 (- scale 1.0)))) nil)))
++        last-onset (fn [events] (last (filter #(= :audio/onset (:type %)) events)))
++        host-time (:time-ms (last-onset (:events (run :host 0.0))))]
++    (is (= 9500.0 host-time))
++    (doseq [ppm [-200.0 200.0]]
++      (testing (str ppm " ppm with capture blocks shorter than analysis hops")
++        (let [{:keys [result status events]} (run :device ppm)
++              features (:features status)
++              drift (get-in status [:metrics :clock-drift])
++              end-time (+ (:time-ms features) (/ (:window-latency-ms features) 2.0))
++              onset (last-onset events)
++              expected-onset (/ host-time (+ 1.0 (* ppm 1.0e-6)))]
++          (is (= :completed (:status result)))
++          (is (= :locked (:state drift)))
++          (is (< (Math/abs (- ppm (:ppm drift))) 0.1))
++          (is (> (Math/abs (:correction-ms drift)) 1.9))
++          (is (< (Math/abs (- (:block-end-ms status) end-time)) 1.0e-8))
++          (is (< (Math/abs (- 5.0 (:input-age-ms features))) 0.02))
++          (is (= :kick (:stem onset)))
++          (is (< (Math/abs (- expected-onset (:time-ms onset))) 0.02)))))))
++
++(deftest eof-retains-the-last-blocks-invalid-timing-verdict
++  (let [config {:default? true :sample-rate 48000.0 :channels 1 :block-frames 480}
++        delay (fn [read-count] (if (= 638 read-count) 0.05 4.0))]
++    (doseq [frames [(* 638 480) (dec (* 638 480))]]
++      (let [{:keys [result status]} (run-source config :device frames nil delay nil)]
++        (is (= :completed (:status result)))
++        (is (= frames (:sample-counter status)))
++        (is (= 1 (get-in status [:metrics :clock-drift :clamps])))
++        (is (false? (get-in status [:waveform :timing-valid?])))
++        (is (false? (:timing-valid? status)))))))
+-- 
+2.56.1
+

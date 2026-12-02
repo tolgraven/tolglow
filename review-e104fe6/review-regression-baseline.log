@@ -1,0 +1,39 @@
+
+Testing tolglow.audio.device-clock-test
+
+FAIL in (eof-retains-the-last-blocks-invalid-timing-verdict) (device_clock_test.clj:120)
+expected: (false? (:timing-valid? status))
+  actual: (not (false? true))
+
+FAIL in (device-clock-correction-reaches-features-and-named-stem-onsets) (device_clock_test.clj:106)
+-200.0 ppm with capture blocks shorter than analysis hops
+expected: (< (Math/abs (- (:block-end-ms status) end-time)) 1.0E-8)
+  actual: (not (< 2.000400080014515 1.0E-8))
+
+FAIL in (device-clock-correction-reaches-features-and-named-stem-onsets) (device_clock_test.clj:107)
+-200.0 ppm with capture blocks shorter than analysis hops
+expected: (< (Math/abs (- 5.0 (:input-age-ms features))) 0.02)
+  actual: (not (< 2.000400080016334 0.02))
+
+FAIL in (device-clock-correction-reaches-features-and-named-stem-onsets) (device_clock_test.clj:109)
+-200.0 ppm with capture blocks shorter than analysis hops
+expected: (< (Math/abs (- expected-onset (:time-ms onset))) 0.02)
+  actual: (not (< 1.9003800760146987 0.02))
+
+FAIL in (device-clock-correction-reaches-features-and-named-stem-onsets) (device_clock_test.clj:106)
+200.0 ppm with capture blocks shorter than analysis hops
+expected: (< (Math/abs (- (:block-end-ms status) end-time)) 1.0E-8)
+  actual: (not (< 1.999600079981974 1.0E-8))
+
+FAIL in (device-clock-correction-reaches-features-and-named-stem-onsets) (device_clock_test.clj:107)
+200.0 ppm with capture blocks shorter than analysis hops
+expected: (< (Math/abs (- 5.0 (:input-age-ms features))) 0.02)
+  actual: (not (< 1.999600079983793 0.02))
+
+FAIL in (device-clock-correction-reaches-features-and-named-stem-onsets) (device_clock_test.clj:109)
+200.0 ppm with capture blocks shorter than analysis hops
+expected: (< (Math/abs (- expected-onset (:time-ms onset))) 0.02)
+  actual: (not (< 1.8996200759847852 0.02))
+
+Ran 4 tests containing 120 assertions.
+7 failures, 0 errors.

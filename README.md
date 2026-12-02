@@ -125,3 +125,7 @@ java -cp "$(lein classpath)" clojure.main "$evidence/max-block-check.clj" integr
 java -cp "$(lein classpath)" clojure.main "$evidence/capacity-ramp.clj" integration "$evidence/final-16384-ramp.edn" 16384
 lein test tolglow.audio.capture-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.waveforms-test
 ```
+
+## Independent review follow-up
+
+The draft review verified the device clock correction at the public feature and stem onset boundary and found an EOF timing status regression after an arrival clamp. The [reproduction and raw receipts](review-e104fe6/README.md) cover both findings on the original draft and their correction at `e104fe62`.

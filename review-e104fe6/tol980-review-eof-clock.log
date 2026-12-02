@@ -1,0 +1,2 @@
+:final-full-block {:result :completed, :sample-counter 306240, :block-callback [2 false], :top-level true, :waveform false, :feature false, :tracker {:state :locked, :clamps 1}}
+:final-partial-block {:result :completed, :sample-counter 306239, :block-callback [1 true], :top-level false, :waveform false, :feature nil, :tracker {:state :locked, :clamps 1}}
