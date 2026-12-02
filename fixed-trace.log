@@ -1,0 +1,126 @@
+{:java "21.0.13", :clojure "1.12.7", :event :runtime}
+2026-12-02T18:07:50.453Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T18:07:50.664Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@1c4653fc{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@68356499{STARTED}}
+2026-12-02T18:07:50.682Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@2db79935{HTTP/1.1, (http/1.1)}{127.0.0.1:41609}
+2026-12-02T18:07:50.684Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@42b9a800{STARTING}[12.1.14,sto=0] @235ms
+{:schedule :early-exact, :frame 0, :event :commit}
+{:frame 0, :count 0, :stale-reasons {}, :sample-frames {}, :client :queries, :schedule :early-exact, :event :packet-applied}
+{:frame 0, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-exact, :event :packet-applied}
+{:frame 0, :count 12, :stale-reasons {:late 8, :busy 4}, :sample-frames {}, :client :queries, :schedule :early-exact, :event :packet-applied}
+{:schedule :early-exact, :frame 1, :event :commit}
+{:schedule :early-exact, :frame 2, :event :commit}
+{:schedule :early-exact, :frame 3, :event :commit}
+{:schedule :early-exact, :frame 4, :event :commit}
+{:schedule :early-exact, :frame 5, :event :commit}
+{:frame 5, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-exact, :event :packet-applied}
+{:schedule :early-exact, :dropped [[:tolglow.studio.state-stream-test/blocking-a 0] [:tolglow.studio.state-stream-test/blocking-a 2]], :event :drop-request}
+{:frame 5, :count 10, :stale-reasons {:late 7, :busy 3}, :sample-frames {}, :client :queries, :schedule :early-exact, :event :packet-applied}
+{:schedule :early-exact, :frame 5, :event :kept-acknowledged}
+{:schedule :early-exact, :frame 6, :event :commit}
+{:frame 6, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-exact, :event :packet-applied}
+{:schedule :early-exact, :frame 7, :event :commit}
+{:frame 7, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-exact, :event :packet-applied}
+{:schedule :early-exact, :frame 8, :event :commit}
+{:frame 8, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-exact, :event :packet-applied}
+{:schedule :early-exact, :error "Expected a pushed state message", :event :original-predicate-timed-out}
+{:schedule :early-exact, :entered 8, :threads {:active 8, :live 8, :max 8}, :closed 1, :event :still-blocked}
+{:frame 8, :count 10, :stale-reasons {}, :sample-frames {8 10}, :client :queries, :schedule :early-exact, :event :packet-applied}
+{:frame 8, :count 10, :stale-reasons {}, :sample-frames {8 10}, :schedule :early-exact, :event :fresh-after-release}
+{:schedule :early-exact, :count 2, :event :removed-leases-closed}
+2026-12-02T18:07:55.403Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@42b9a800{STOPPING}[12.1.14,sto=0]
+2026-12-02T18:07:55.414Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@2db79935{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+{:schedule :early-exact, :threads 0, :event :samplers-stopped}
+2026-12-02T18:07:55.461Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T18:07:55.492Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@5e48d1bd{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@71269a12{STARTED}}
+2026-12-02T18:07:55.503Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@600bfd24{HTTP/1.1, (http/1.1)}{127.0.0.1:44477}
+2026-12-02T18:07:55.504Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@14f4c6f2{STARTING}[12.1.14,sto=0] @42ms
+{:schedule :early-membership, :frame 0, :event :commit}
+{:frame 0, :count 0, :stale-reasons {}, :sample-frames {}, :client :queries, :schedule :early-membership, :event :packet-applied}
+{:frame 0, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-membership, :event :packet-applied}
+{:frame 0, :count 12, :stale-reasons {:late 8, :busy 4}, :sample-frames {}, :client :queries, :schedule :early-membership, :event :packet-applied}
+{:schedule :early-membership, :frame 1, :event :commit}
+{:schedule :early-membership, :frame 2, :event :commit}
+{:schedule :early-membership, :frame 3, :event :commit}
+{:schedule :early-membership, :frame 4, :event :commit}
+{:schedule :early-membership, :frame 5, :event :commit}
+{:frame 5, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-membership, :event :packet-applied}
+{:schedule :early-membership, :dropped [[:tolglow.studio.state-stream-test/blocking-a 0] [:tolglow.studio.state-stream-test/blocking-a 2]], :event :drop-request}
+{:frame 5, :count 10, :stale-reasons {:late 7, :busy 3}, :sample-frames {}, :client :queries, :schedule :early-membership, :event :packet-applied}
+{:schedule :early-membership, :frame 5, :event :membership-predicate-matched}
+{:schedule :early-membership, :frame 5, :event :kept-acknowledged}
+{:schedule :early-membership, :frame 6, :event :commit}
+{:frame 6, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-membership, :event :packet-applied}
+{:schedule :early-membership, :frame 7, :event :commit}
+{:frame 7, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-membership, :event :packet-applied}
+{:schedule :early-membership, :frame 8, :event :commit}
+{:frame 8, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :early-membership, :event :packet-applied}
+{:schedule :early-membership, :event :query-silent-at-frame-eight}
+{:schedule :early-membership, :entered 8, :threads {:active 8, :live 8, :max 8}, :closed 1, :event :still-blocked}
+{:frame 8, :count 10, :stale-reasons {:late 6, :busy 2}, :sample-frames {8 2, 0 4}, :client :queries, :schedule :early-membership, :event :packet-applied}
+{:frame 8, :count 10, :stale-reasons {}, :sample-frames {8 10}, :client :queries, :schedule :early-membership, :event :packet-applied}
+{:frame 8, :count 10, :stale-reasons {}, :sample-frames {8 10}, :schedule :early-membership, :event :fresh-after-release}
+{:schedule :early-membership, :count 2, :event :removed-leases-closed}
+2026-12-02T18:07:56.061Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@14f4c6f2{STOPPING}[12.1.14,sto=0]
+2026-12-02T18:07:56.070Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@600bfd24{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+{:schedule :early-membership, :threads 0, :event :samplers-stopped}
+2026-12-02T18:07:56.080Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T18:07:56.105Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@1cb77119{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@707da4bc{STARTED}}
+2026-12-02T18:07:56.111Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@6d76eac{HTTP/1.1, (http/1.1)}{127.0.0.1:33909}
+2026-12-02T18:07:56.112Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@36ef6d01{STARTING}[12.1.14,sto=0] @31ms
+{:schedule :late-exact, :frame 0, :event :commit}
+{:frame 0, :count 0, :stale-reasons {}, :sample-frames {}, :client :queries, :schedule :late-exact, :event :packet-applied}
+{:frame 0, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-exact, :event :packet-applied}
+{:frame 0, :count 12, :stale-reasons {:late 8, :busy 4}, :sample-frames {}, :client :queries, :schedule :late-exact, :event :packet-applied}
+{:schedule :late-exact, :frame 1, :event :commit}
+{:schedule :late-exact, :frame 2, :event :commit}
+{:schedule :late-exact, :frame 3, :event :commit}
+{:schedule :late-exact, :frame 4, :event :commit}
+{:schedule :late-exact, :frame 5, :event :commit}
+{:frame 5, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-exact, :event :packet-applied}
+{:schedule :late-exact, :frame 6, :event :commit}
+{:frame 6, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-exact, :event :packet-applied}
+{:schedule :late-exact, :frame 7, :event :commit}
+{:frame 7, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-exact, :event :packet-applied}
+{:schedule :late-exact, :frame 8, :event :commit}
+{:frame 8, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-exact, :event :packet-applied}
+{:schedule :late-exact, :dropped [[:tolglow.studio.state-stream-test/blocking-a 0] [:tolglow.studio.state-stream-test/blocking-a 2]], :event :drop-request}
+{:frame 8, :count 10, :stale-reasons {:late 7, :busy 3}, :sample-frames {}, :client :queries, :schedule :late-exact, :event :packet-applied}
+{:schedule :late-exact, :frame 8, :event :original-predicate-matched}
+{:schedule :late-exact, :entered 8, :threads {:active 8, :live 8, :max 8}, :closed 1, :event :still-blocked}
+{:frame 8, :count 10, :stale-reasons {:late 1}, :sample-frames {8 9, 0 1}, :client :queries, :schedule :late-exact, :event :packet-applied}
+{:frame 8, :count 10, :stale-reasons {}, :sample-frames {8 10}, :client :queries, :schedule :late-exact, :event :packet-applied}
+{:frame 8, :count 10, :stale-reasons {}, :sample-frames {8 10}, :schedule :late-exact, :event :fresh-after-release}
+{:schedule :late-exact, :count 2, :event :removed-leases-closed}
+2026-12-02T18:07:56.647Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@36ef6d01{STOPPING}[12.1.14,sto=0]
+2026-12-02T18:07:56.651Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@6d76eac{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+{:schedule :late-exact, :threads 0, :event :samplers-stopped}
+2026-12-02T18:07:56.664Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T18:07:56.675Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@590ef{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@6a129e44{STARTED}}
+2026-12-02T18:07:56.678Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@7bdc8032{HTTP/1.1, (http/1.1)}{127.0.0.1:39077}
+2026-12-02T18:07:56.680Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@346cf949{STARTING}[12.1.14,sto=0] @16ms
+{:schedule :late-membership, :frame 0, :event :commit}
+{:frame 0, :count 0, :stale-reasons {}, :sample-frames {}, :client :queries, :schedule :late-membership, :event :packet-applied}
+{:frame 0, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-membership, :event :packet-applied}
+{:frame 0, :count 12, :stale-reasons {:late 8, :busy 4}, :sample-frames {}, :client :queries, :schedule :late-membership, :event :packet-applied}
+{:schedule :late-membership, :frame 1, :event :commit}
+{:schedule :late-membership, :frame 2, :event :commit}
+{:schedule :late-membership, :frame 3, :event :commit}
+{:schedule :late-membership, :frame 4, :event :commit}
+{:schedule :late-membership, :frame 5, :event :commit}
+{:frame 5, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-membership, :event :packet-applied}
+{:schedule :late-membership, :frame 6, :event :commit}
+{:frame 6, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-membership, :event :packet-applied}
+{:schedule :late-membership, :frame 7, :event :commit}
+{:frame 7, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-membership, :event :packet-applied}
+{:schedule :late-membership, :frame 8, :event :commit}
+{:frame 8, :count 0, :stale-reasons {}, :sample-frames {}, :client :spectator, :schedule :late-membership, :event :packet-applied}
+{:schedule :late-membership, :dropped [[:tolglow.studio.state-stream-test/blocking-a 0] [:tolglow.studio.state-stream-test/blocking-a 2]], :event :drop-request}
+{:frame 8, :count 10, :stale-reasons {:late 7, :busy 3}, :sample-frames {}, :client :queries, :schedule :late-membership, :event :packet-applied}
+{:schedule :late-membership, :frame 8, :event :membership-predicate-matched}
+{:schedule :late-membership, :entered 8, :threads {:active 8, :live 8, :max 8}, :closed 1, :event :still-blocked}
+{:frame 8, :count 10, :stale-reasons {}, :sample-frames {8 10}, :client :queries, :schedule :late-membership, :event :packet-applied}
+{:frame 8, :count 10, :stale-reasons {}, :sample-frames {8 10}, :schedule :late-membership, :event :fresh-after-release}
+{:schedule :late-membership, :count 2, :event :removed-leases-closed}
+2026-12-02T18:07:57.031Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@346cf949{STOPPING}[12.1.14,sto=0]
+2026-12-02T18:07:57.036Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@7bdc8032{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+{:schedule :late-membership, :threads 0, :event :samplers-stopped}
