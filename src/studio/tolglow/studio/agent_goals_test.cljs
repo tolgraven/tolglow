@@ -155,9 +155,11 @@
     (is (re-find #"role=\"status\"[^>]*>1 saved goal was left out when this show loaded: g-2 \(A goal&#x27;s text cannot hold U\+E0100\)" markup))))
 
 (deftest changing-show-epoch-discards-the-goal-draft-and-its-reply
-  (let [before (assoc (db {:draft (goals/draft-from-goal (second active)) :pending "old"})
-                      :stream-id "stream")
-        show (update (:show before) :epoch inc)
+  (let [draft-db (db {:draft (goals/draft-from-goal (second active)) :pending "old"})
+        current (assoc (:show draft-db) :show-id "main" :revision 12 :frame-number 100)
+        before (assoc draft-db :show current :stream-id "stream"
+                      :server-projection {:token "old" :view current})
+        show (assoc current :epoch 5 :revision 0 :frame-number 0)
         new-frame {:protocol projection/protocol :kind :full :token "new"
                    :identity (projection/identity-of show) :view show}
         installed (next-db before [:studio/stream-frame (:session before) "stream" new-frame])]

@@ -277,7 +277,7 @@
   (let [unit-key (keyword (str (name k) "-unit"))]
     [:div.agent-goal-position
      [:span.small label]
-     [:input {:type "text" :inputmode "decimal" :value (get draft k "") :placeholder "any"
+     [:input {:type "text" :input-mode "decimal" :value (get draft k "") :placeholder "any"
               :aria-label (str label " position") :on-change (field! k)}]
      [:select {:value (get draft unit-key "bar") :aria-label (str label " unit") :on-change (field! unit-key)}
       (for [[id title] units] ^{:key id} [:option {:value id} title])]]))
