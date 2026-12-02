@@ -4899,9 +4899,13 @@
 (defn- push-parameter-projector []
   (let [cache (waveforms/create-cache)
         precision-cache (atom nil)]
-    (fn [snapshot view capture]
-      (->> (waveforms/project-display cache snapshot view capture)
-           (precision/push-view precision-cache (:model snapshot))))))
+    (fn
+      ([snapshot view capture]
+       (->> (waveforms/project-display cache snapshot view capture)
+            (precision/push-view precision-cache (:model snapshot))))
+      ([snapshot room-view]
+       (some->> (waveforms/project-room-display snapshot room-view)
+                (precision/push-view precision-cache (:model snapshot)))))))
 
 (defn- leasing-response-samples
   "Retain exact response inputs on committed frames only while this display is
@@ -4926,9 +4930,8 @@
   (let [project-parameters (push-parameter-projector)
         pages (volatile! nil)
         scene-cache (push-scene/create-cache)
-        ;; Whether the last projected view read parameter values. Scene,
-        ;; block-trace and pad-overlay views do not, so the owner keeps no
-        ;; response samples for them.
+        ;; Only the parameter and audio pages need retained response inputs.
+        ;; The Room strip reads committed values at the display cadence.
         reading? (atom true)]
     (leasing-response-samples runtime #(deref reading?)
      (display/browser-display
@@ -4936,9 +4939,10 @@
             (fn [view]
               (let [snapshot (assoc @(:state runtime) :runtime-id (:id runtime))
                     model (:model snapshot)
+                    config (get-in model [:settings :controllers :push-display])
                     view (push-knobs/project-display model view)
                     mode (if (:pad-overlay view) :parameters
-                             (or (:display-mode view) (get-in model [:settings :controllers :push-display :mode]) :parameters))
+                             (or (:display-mode view) (:mode config) :parameters))
                     _ (reset! reading? (and (not (:pad-overlay view)) (contains? #{:parameters :audio} mode)))
                     view (cond-> (assoc view :display-mode mode)
                            (#{:parameters :audio} mode)
@@ -4951,8 +4955,12 @@
                                              (audio/waveform (connections/audio (:connections runtime))))]
                                (project-parameters snapshot view capture))
                              (= :block-trace mode) (block-trace/project-display (:id runtime) model view)
-                             (#{:simulator :rig} mode) (push-scene/project-display scene-cache snapshot
-                                                      (assoc view :runtime-id (:id runtime)))
+                             (#{:simulator :rig} mode)
+                             (let [scene (push-scene/project-display scene-cache snapshot (assoc view :runtime-id (:id runtime)))]
+                               (cond-> scene
+                                 (and (= :simulator mode) (:scene scene) (:room-parameter-overlay? config true))
+                                 (merge (project-parameters snapshot view)
+                                        {:room-parameter-overlay? true})))
                              :else view)]
                 (cond-> (page-overview/project-display pages model visual)
                   (personalities/active model) (assoc :personality (:push (personality-views runtime model)))))))))))
