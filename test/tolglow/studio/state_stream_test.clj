@@ -1570,12 +1570,12 @@
 (defn- refusing-store
   "Return the refusing pool after another thread has claimed the retirement
   while the sample start still holds the lease lock."
-  [store pool start-retirement]
+  [store pool start-retirement retirement-claimed]
   (assoc store :sampler (reify clojure.lang.IDeref
                           (deref [_]
                             (deliver start-retirement true)
-                            (eventually "retirement to claim the query during sample start"
-                                        #(contains? (query-stream/retiring-queries store) [::s]))
+                            (when-not (deref retirement-claimed bound-ms false)
+                              (throw (ex-info "Retirement never claimed the query during sample start" {})))
                             pool))))
 
 (deftest a-refused-sample-start-never-loses-a-retirement
@@ -1589,27 +1589,42 @@
             (fn [[_ blocked]] (deliver blocked true))]]]
     (testing label
       (let [closes (atom 0) detaches (atom 0)
+            close-entered (promise) finish-close (promise)
+            start-retirement (promise) retirement-claimed (promise)
             base (query-stream/create (constantly nil) (fn [])
                                       {::s (fn [_] {:sample! (fn [source] {:n (:n source)})
                                                     :observe! (fn [_] #(swap! detaches inc))
-                                                    :close! #(swap! closes inc)})})
+                                                    :close! (fn []
+                                                              (swap! closes inc)
+                                                              (deliver close-entered true)
+                                                              (deref finish-close bound-ms false))})})
             source {:model {:frame-number 0} :n 0}
             lease (get (query-stream/reconcile! base source #{[::s]}) [::s])
             made (pool!)
             pool (if (vector? made) (first made) made)
-            start-retirement (promise)
             retirement (future (when (deref start-retirement bound-ms false)
                                  (query-stream/release-unused-leases! base (constantly #{}) [[::s]])
                                  true))]
         (try
-          (let [entries (query-stream/sample! (refusing-store base pool start-retirement) {[::s] lease}
+          (add-watch (:state base) ::retirement-claimed
+                     (fn [_ _ _ _]
+                       (when (contains? (query-stream/retiring-queries base) [::s])
+                         (deliver retirement-claimed true))))
+          (let [entries (query-stream/sample! (refusing-store base pool start-retirement retirement-claimed) {[::s] lease}
                                               {:model {:frame-number 1} :n 1})]
             (is (nil? (:flight (get entries [::s]))) "The start was refused")
+            (is (true? (deref close-entered bound-ms false)) "The close hook has incremented its counter")
+            (is (= 1 @closes))
+            (is (= #{[::s]} (query-stream/retiring-queries base)) "The running close hook still owns the claim")
+            (deliver finish-close true)
             (is (true? (deref retirement bound-ms false)) "The retirement task returned after clearing its entry")
             (is (= 1 @closes @detaches))
             (is (empty? (query-stream/retiring-queries base)))
             (is (empty? (:closing (query-stream/sampling-status base)))))
-          (finally (deliver start-retirement false)
+          (finally (remove-watch (:state base) ::retirement-claimed)
+                   (deliver retirement-claimed false)
+                   (deliver start-retirement false)
+                   (deliver finish-close true)
                    (release! made) (.shutdown ^java.util.concurrent.ExecutorService pool)
                    (query-stream/close! base false)))))))
 
