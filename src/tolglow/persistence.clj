@@ -469,12 +469,14 @@
   (when-let [integrations (:integrations model)]
     (check! (map? integrations) [:integrations] "Integration configuration must be a map")
     (when-let [bridge (:ableton integrations)] (validate-ableton! bridge [:integrations :ableton])))
+  (when (contains? model :event-subscribers)
+    (event-subscribers/validate-state (:event-subscribers model))
+    (event-subscribers/validate-ramp-destinations! model))
   (cond-> model
     (get-in model [:integrations :agents]) (update-in [:integrations :agents] agents/validate-state)
     (get-in model [:integrations :fixtures]) (update-in [:integrations :fixtures] fixture-service/validate-state)
     (get-in model [:integrations :sync]) (update-in [:integrations :sync] live-sync/validate-state)
     (get-in model [:integrations :repl]) (update-in [:integrations :repl] repl-manager/validate-state)
-    (contains? model :event-subscribers) (update :event-subscribers event-subscribers/validate-state)
     (contains? model :reactive) (update :reactive reactive-registry/validate-registry)))
 
 (defn validate-frame-output

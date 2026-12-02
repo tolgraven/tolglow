@@ -155,6 +155,17 @@
       (mapv #(round-to (sample (/ (double %) last-index)) 4) (range shape-samples)))
     (catch clojure.lang.ExceptionInfo _ nil)))
 
+(defn- ramp-shape
+  "A ramp's :shape. A ramp that took over with a velocity (#896) is sampled
+  through the owner (`subscribers/handover-shape`), constrained by its
+  destination as the output is, so the curve can leave [0, 1] where the
+  carried velocity swings past :from; it has no shape when :from equals :to.
+  Any other ramp draws its easing."
+  [model {:keys [curve] :as entry}]
+  (if (contains? entry :handover)
+    (some->> (subscribers/handover-shape model entry) (mapv #(round-to % 4)))
+    (curve-shape curve)))
+
 (defn- beats-per-ms [{:keys [bpm]}]
   (if (and (finite? bpm) (pos? bpm)) (/ bpm 60000.0) 0.0))
 
@@ -171,15 +182,17 @@
       [(ms->beat transport beat now-ms start) (ms->beat transport beat now-ms end)]
       [(double start) (double end)])))
 
-(defn- ramp-bar [transport beat now-ms state entry]
+(defn- ramp-bar [model transport beat now-ms state entry]
   (when-let [[start-beat end-beat] (ramp-span transport beat now-ms entry)]
     (let [curve (:curve entry :linear)]
-      (cond-> (-> (select-keys entry [:event-id :label :source :destination :from :to :over :unit :reason :by])
+      (cond-> (-> (select-keys entry [:event-id :label :source :destination :from :to :handover :handover-decay :over :unit
+                                  :reason :by])
                   ;; :started-ms (the frame time it started) survives a rebase, unlike :start.
                   (assoc :key (str (:event-id entry) "/" (pr-str (:destination entry)) "/"
                                    (or (:started-ms entry) (:start entry)))
                          :state state :category :ramp :op :param/ramp :title (title (assoc entry :op :param/ramp))
-                         :start-beat start-beat :end-beat end-beat :curve curve :shape (curve-shape curve)
+                         :start-beat start-beat :end-beat end-beat :curve curve
+                         :shape (ramp-shape model (assoc entry :curve curve))
                          :cancellable? (= :running state)))
         (= :cancelled state) (assoc :stopped-beat (:at-beat entry))
         ;; A millisecond ramp ends on the owner's clock, not on a beat.
@@ -219,9 +232,9 @@
         ;; with the transport (subscribers/rebase-clock). Guard anyway: a beat
         ;; ahead of now is not history.
         past (filterv #(and (finite? (:at-beat %)) (<= (:at-beat %) (+ beat 1.0e-6))) recent)
-        running (keep #(ramp-bar transport beat now-ms :running %) ramps)
+        running (keep #(ramp-bar model transport beat now-ms :running %) ramps)
         planned (keep #(pending-ramp transport meter %) (filter ramp-op? upcoming))
-        finished (keep #(when (ramp-outcome? %) (ramp-bar transport beat now-ms (:status %) %)) past)
+        finished (keep #(when (ramp-outcome? %) (ramp-bar model transport beat now-ms (:status %) %)) past)
         bars (filterv #(overlaps? window %) (concat finished running planned))
         drawn (into #{} (map :event-id) (concat finished running))
         planned-ids (into #{} (map :event-id) planned)
