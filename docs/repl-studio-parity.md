@@ -1018,6 +1018,29 @@ destination and sends the same `:knob/link`. Both read the move back from the
 `:moving` carries the level while it follows. A turn from either side takes
 over the level's position and velocity on the owner.
 
+On a saved row, **Envelope → Save envelope** submits the same `:knob/link`
+operation with the existing link's ID and destination, its
+`:expected-envelope` and the changed stages in `:envelope-changes`. The
+owner merges these fields into the saved link and uses the same moving-link
+handoff as a full replacement. A `nil` stage clears that timing. A
+concurrent change to the expected envelope, or a link that disappeared or
+changed destination, is refused. Other link settings and exact unchanged
+durations come from the owner. For example, read the currently committed
+destination and envelope and change the attack to exactly 9/2 beats:
+
+```clojure
+(let [link (some #(when (= "sat" (:id %)) %)
+                 (:links (knobs/knob-view (:model @(:state runtime)) :look)))]
+  @(show/submit! runtime :command
+     {:op :knob/link :knob-id :look :link (select-keys link [:id :destination])
+      :expected-envelope (:envelope link) :envelope-changes {:attack {:beats 9/2}}}))
+```
+
+The REPL can read the Studio edit in the same `:knobs` projection. A REPL
+edit refreshes the open timing fields when there is no unsaved draft. An
+open draft based on an older envelope can reload the current timings before
+saving again. [Saved link envelopes](linked-knobs.md#using-it-from-studio)
+
 **Tracked gaps.** Push binding is proven on virtual Push 2/3 replays, not on
 hardware, and the native Push 2 display does not draw knobs yet
 ([issue #666](https://github.com/tolgraven/tolglow/issues/666)). Studio edits a
