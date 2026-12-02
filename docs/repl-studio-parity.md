@@ -1444,14 +1444,17 @@ started on one side continues on the other. [Agent observation](agent-observatio
 ```clojure
 (def snap (show/agent-observation runtime {:profile :compact :session "planner"}))
 (show/agent-observation runtime {:profile :compact :session "planner" :base (get snap "token")})
-(show/agent-observation-page runtime ["rig" "fixtures"] {:offset 25})
+(show/agent-observation-page runtime ["rig" "fixtures"]
+  {:offset 25 :profile :compact :session "planner" :base (get snap "token")})
 ```
 
 From Studio's server: `GET /api/agent/observation?session=planner&profile=compact&base=…`
-and `GET /api/agent/observation/page?path=rig.fixtures&offset=25`. A test reads
-both for one committed state and compares digests and sections, continues a
-REPL session over HTTP with a delta, and checks that a malformed profile,
-session or path is refused with 400 on HTTP and an exception at the REPL.
+and `GET /api/agent/observation/page?path=rig.fixtures&offset=25&session=planner&profile=compact&base=…`.
+Tests compare digests and sections for one committed state, then continue a
+REPL session over HTTP with a delta and a page. Both surfaces report the
+same stale-page refusal after a newer frame for dynamic tables. HTTP uses
+409 for a stale page and 400 for an invalid profile, session or path. The
+REPL raises an exception in both cases.
 
 **Tracked gap.** Studio has no view of the observation yet; the endpoint
 serves it as JSON only. Close it when an operator can open a debug view in

@@ -395,9 +395,13 @@
                               (agent-observation-input runtime @(:state runtime)) options)))
 
 (defn agent-observation-page
-  "Rows of one observation table past a page marked `more`, from the latest
-  committed state, with the token and block digests of that state's
-  observation. (show/agent-observation-page runtime [\"rig\" \"fixtures\"] {:offset 25})"
+  "Rows of one observation table past a page marked `more`. The page
+  identifies a fitted snapshot of the latest committed state. Pass the
+  observation token as :base with the same :session and :profile to
+  continue that observation or receive a stale-page refusal.
+
+    (show/agent-observation-page runtime [\"rig\" \"fixtures\"]
+      {:offset 25 :session \"planner\" :base (get snap \"token\")})"
   ([runtime path] (agent-observation-page runtime path {}))
   ([runtime path options]
    (agent-observation/inspect (:agent-observations runtime)

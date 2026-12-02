@@ -394,6 +394,98 @@
       (is (= (:blocks doc) (get page "blocks")))
       (is (= (map #(format "f-%04d" %) (range 390 400)) (keys (get page "rows")))))))
 
+(deftest a-repeated-read-keeps-four-distinct-bases
+  (let [rt (runtime)
+        opts {:session "repeated-reader"}]
+    (try
+      (let [bases (mapv (fn [n]
+                          (show/tick! rt (* n frame-ms))
+                          (get (show/agent-observation rt opts) "token"))
+                        (range 4))]
+        (is (= 4 (count (distinct bases))))
+        (let [ack (show/agent-observation rt (assoc opts :base (peek bases)))]
+          (is (= "delta" (get ack "kind")))
+          (is (= (peek bases) (get ack "token")))
+          (is (= [] (get ack "changes"))))
+        (doseq [base bases]
+          (let [reply (show/agent-observation rt (assoc opts :base base))]
+            (is (= "delta" (get reply "kind")) base)
+            (is (= base (get reply "base"))))))
+      (finally (show/stop! rt)))))
+
+(deftest a-reduced-snapshot-page-continues-its-wire-identity
+  (let [rig {:fixtures (mapv (fn [i] {:id (format "f-%02d" i) :position [(mod i 8) 0 (quot i 8)]
+                                      :universe 1 :address (inc (* i 3))
+                                      :channels {:red 1 :green 2 :blue 3}})
+                             (range 64))}
+        rt (runtime {:model (assoc (red-show/model) :rig rig)})
+        opts {:session "pager"}
+        path ["rig" "fixtures"]
+        identity-fields ["id" "token" "digest" "blocks"]]
+    (try
+      (show/tick! rt 0.0)
+      (let [app (studio/handler rt)
+            unscaled (show/agent-observation rt opts)
+            cap (- (tokens unscaled) 25)]
+        (with-redefs [ao/caps (assoc ao/caps :compact cap)]
+          (let [snap (show/agent-observation rt opts)
+                token (get snap "token")
+                identity (select-keys snap identity-fields)
+                page-opts (assoc opts :offset 20 :limit 3 :base token)
+                request {:uri "/api/agent/observation/page" :request-method :get
+                         :headers {"host" "localhost" "accept" "application/json"}
+                         :query-string (str "path=rig.fixtures&session=pager&offset=20&limit=3&base=" token)}
+                response (app request)
+                page (json/read-str (:body response))]
+            (is (<= (tokens snap) cap))
+            (is (not= (get unscaled "token") token))
+            (is (= 200 (:status response)))
+            (is (= identity (select-keys page identity-fields)))
+            (is (= page (wire (show/agent-observation-page rt path page-opts))))
+            (is (= page (wire (show/agent-observation-page rt path (dissoc page-opts :base)))))
+            (is (= ["f-20" "f-21" "f-22"] (sort (keys (get page "rows")))))
+            (is (empty? (schema-errors page)))
+            (is (seq (schema-errors (dissoc page "rows"))))
+            (is (seq (schema-errors (assoc page "rows" {"f-20" "invalid"}))))
+            (is (= 409 (:status (app (update request :query-string str "&profile=tick")))))
+            (is (= 409 (:status (app (update request :query-string str/replace "session=pager" "session=other")))))
+            (show/tick! rt frame-ms)
+            (is (= page (wire (show/agent-observation-page rt path page-opts))) "unchanged rig remains pageable across frames")
+            (is (= 409 (:status (app (update request :query-string str/replace "rig.fixtures" "sched.upcoming")))))
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"base is no longer available"
+                                  (show/agent-observation-page rt ["sched" "upcoming"] page-opts)))
+            (testing "a change to an unreturned row invalidates the rig page"
+              (let [changed (update-in @(:state rt) [:model :rig :fixtures 63 :position 1] + 1.0)
+                    input {:runtime-id (:id rt) :frame-rate (:frame-rate rt) :state changed}]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"base is no longer available"
+                                      (ao/inspect (:agent-observations rt) input path page-opts))))))))
+      (finally (show/stop! rt)))))
+
+(deftest committed-ramps-keep-their-clock-units
+  (let [rt (runtime {:model (assoc-in (red-show/model) [:variables :ramp-test] 0.0)})
+        opts {:session "ramp-reader"}]
+    (try
+      (show/tick! rt 0.0)
+      (let [ack (submit! rt 1000.0 :command
+                         {:op :schedule/post :source {:adapter :repl :session-id "ramp-writer"}
+                          :events [{:id "musical" :op :param/ramp :target :master :to 0.5 :over {:beats 2}}
+                                   {:id "fixed" :op :param/ramp :target :variable :variable :ramp-test
+                                    :to 1.0 :over {:ms 250}}]})
+            committed (into {} (map (juxt :event-id identity)) (:ramps (show/schedule rt)))
+            snap (show/agent-observation rt opts)
+            page (show/agent-observation-page rt ["sched" "ramps"] (assoc opts :base (get snap "token")))
+            ramps (into {} (map (juxt first #(zipmap (get page "legend") %))) (get page "rows"))]
+        (is (= :accepted (:status ack)) (pr-str ack))
+        (is (= :beats (get-in committed ["musical" :unit])))
+        (is (= :ms (get-in committed ["fixed" :unit])))
+        (is (= (get-in committed ["musical" :end]) (get-in ramps ["musical" "end_beat"])))
+        (is (nil? (get-in ramps ["musical" "end_ms"])))
+        (is (nil? (get-in ramps ["fixed" "end_beat"])))
+        (is (== 1250.0 (get-in ramps ["fixed" "end_ms"])))
+        (is (empty? (schema-errors page)))
+        (is (seq (schema-errors (assoc page "rows" ["invalid"])))))
+      (finally (show/stop! rt)))))
+
 (deftest the-schema-has-one-source
   (is (not (.exists (io/file "docs/research/native-agent/schemas/observation.schema.json")))
       "the research links to the shipped schema instead of keeping a copy")

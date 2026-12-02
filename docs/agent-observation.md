@@ -30,9 +30,9 @@ From the REPL, on a running show:
                                             :base (get snap "token")}))
 (get delta "changes")                  ; => [["set" ["clock" "beat"] 20] ...]
 
-;; A table paged to its budget carries "more" and "total"; read the rest:
-(show/agent-observation-page runtime ["rig" "fixtures"] {:offset 25 :limit 25})
-(show/agent-observation-page runtime ["sched" "upcoming"] {:offset 64})
+;; Continue the rig table at the next offset from that same observation.
+(show/agent-observation-page runtime ["rig" "fixtures"]
+  {:offset 25 :limit 25 :profile :compact :session "planner" :base (get snap "token")})
 ```
 
 Over HTTP, from the Studio server of the same show (read-only, `GET`):
@@ -41,7 +41,7 @@ Over HTTP, from the Studio server of the same show (read-only, `GET`):
 /api/agent/observation?session=planner&profile=compact
 /api/agent/observation?session=planner&profile=compact&base=o-8fcd98e1c53c3ae5
 /api/agent/observation?session=planner&profile=compact&have=sha256:4e4857325ebe6a67,sha256:f85bd19d032930ee
-/api/agent/observation/page?path=rig.fixtures&offset=25&limit=25
+/api/agent/observation/page?path=rig.fixtures&offset=25&limit=25&session=planner&profile=compact&base=o-8fcd98e1c53c3ae5
 ```
 
 Both return the same projection of the same committed state, through the same
@@ -129,7 +129,7 @@ prefix. Tables are `{legend, rows}` with rows keyed by the show's own IDs.
 | `goals` | Always `[]` until goals become show data. Goal items in the schema use `order` (1 first) and `by`, and are closed objects |
 | `clock` | Beat, zero-based position, bpm, meter, playing, source, the next bar and phrase lines, the tempo map (one open segment) |
 | `run` | Running instances: cue, effect, version, phase, priority, opacity, start and end beat, owner, parameter values, and `operator` (true for a scene-owner, show-control or code-cue instance, which stays with the operator) |
-| `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner]`, the last eight outcomes `[id, status, reason]` |
+| `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner, end_ms]`, the last eight outcomes `[id, status, reason]` |
 | `audio` | `ok: false` without fresh analysis (older than two seconds); otherwise energy, RMS, relative energy, bands, breakdown and class with their age in beats |
 | `look` | L0 meters and L1 group rows, below |
 | `budgets` | Frame deadline, instance count, schedule capacity, and the lighting budget when one is set |
@@ -286,9 +286,18 @@ Tokens are estimated as UTF-8 bytes divided by three, the research estimate
 for number-heavy JSON. The pinned model-lab tokenizers have not been run on
 these documents: they need a checksum-locked download (`dev/model-lab`).
 
-`inspect` pages carry the `token`, `digest` and `blocks` of the observation of
-the same committed state, so a consumer can tell whether a block changed
-since the snapshot it continues.
+A ramp has either an `end_beat` on the musical clock or an `end_ms` on the
+show's millisecond clock. The other value is null.
+
+An `inspect` response is a schema-valid page. With no base token it identifies
+the fitted snapshot of the latest committed frame. To append to a particular
+observation, pass its `base` token, session and profile. The page retains that
+observation's `id`, `token`, `digest` and `blocks`, including when its budgets
+were reduced to fit the wire cap. Rig and catalogue tables can continue across
+frames while their full content is unchanged. A running, schedule or look
+table needs the original committed frame. If a base is unavailable, Studio
+returns HTTP 409 and the REPL raises `:observation-page-stale`. Ask for a new
+observation before appending rows.
 
 ## Ownership, privacy and safety
 

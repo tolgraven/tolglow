@@ -749,7 +749,7 @@
         {:keys [upcoming recent] :as view} (subscribers/schedule-view model)
         names (merge (event-names model view) (instance-names model))]
     {"legend" {"upcoming" ["due_beat" "id" "op" "owner"]
-               "ramps" ["id" "dest" "progress" "value" "to" "end_beat" "owner"]
+               "ramps" ["id" "dest" "progress" "value" "to" "end_beat" "owner" "end_ms"]
                "recent" ["id" "status" "reason"]}
      "upcoming" (mapv (fn [{:keys [due-beat event-id op source]}]
                         [(qb due-beat) (wid names :event event-id) (wire-id op) (owner source reader)])
@@ -757,8 +757,10 @@
      "ramps" (mapv (fn [r]
                      (let [[progress value] (subscribers/ramp-progress model r)]
                        [(wid names :event (:event-id r)) (destination model names (:destination r)) (qn progress)
-                        (quantise-value nil value) (quantise-value nil (:to r)) (qb (:end r))
-                        (owner (:source r) reader)]))
+                        (quantise-value nil value) (quantise-value nil (:to r))
+                        (when (= :beats (:unit r)) (qb (:end r)))
+                        (owner (:source r) reader)
+                        (when (= :ms (:unit r)) (qn (:end r)))]))
                    (get-in model [:event-subscribers :ramps]))
      "recent" (mapv (fn [{:keys [event-id status reason]}]
                       [(wid names :event event-id) (wire-id status) (when (keyword? reason) (wire-id reason))])
@@ -1033,10 +1035,16 @@
     "catalog" (memo cache [:unpaged "catalog"] [(:registry model)] #(catalog-section (:registry model)))
     "goals" []))
 
+(defn- page-source-digest [cache section unpaged]
+  (memo cache [:page-source section] [unpaged] #(digest unpaged)))
+
 (defn- slow-block [cache section model profile scale]
   (let [unpaged (unpaged-slow cache section model)]
     (memo cache [:block section profile scale] [unpaged]
-          #(let [value (fit-section profile section scale unpaged)] {:value value :digest (digest value)}))))
+          #(let [value (fit-section profile section scale unpaged)
+                 source-digest (page-source-digest cache section unpaged)]
+             {:value value :digest (if (identical? value unpaged) source-digest (digest value))
+              :source-digest source-digest}))))
 
 (defn document
   "Project one committed state into the logical observation: identity, block
@@ -1073,6 +1081,7 @@
          content (digest {"blocks" blocks "sections" dynamic})]
      {:profile profile :id id :blocks blocks
       :slow (into {} (map (fn [[s b]] [s (:value b)])) slow)
+      :page-sources (into {} (map (fn [[s b]] [s (:source-digest b)])) slow)
       :sections dynamic
       :digest content
       :token (str "o-" (subs (digest {"id" id "content" content "profile" (name profile)}) 7))})))
@@ -1223,10 +1232,15 @@
   (let [tick (inc (:tick state))
         k [session profile]
         {:keys [docs order]} (get-in state [:entries k] {:docs {} :order []})
-        order (cond-> (vec (remove (hash-set (:token doc) base-token) order))
-                (and base-token (contains? docs base-token)) (conj base-token)
-                true (conj (:token doc)))
-        docs (assoc docs (:token doc) doc)
+        token (:token doc)
+        order (into [] (comp (filter #(contains? docs %))
+                             (remove (hash-set token base-token))
+                             (distinct))
+                    order)
+        order (cond-> order
+                (and (not= token base-token) (contains? docs base-token)) (conj base-token)
+                true (conj token))
+        docs (assoc docs token doc)
         dropped (take (max 0 (- (count order) per-session)) order)
         entry {:docs (apply dissoc docs dropped) :order (vec (drop (count dropped) order)) :used tick}
         entries (assoc (:entries state) k entry)
@@ -1246,6 +1260,38 @@
         (and (string? session) (re-matches id-pattern session)) session
         :else (throw (ex-info "A session is a short identifier" {}))))
 
+(defn- find-basis [store session profile base]
+  (when (some? base)
+    (when-not session
+      (throw (ex-info "Name a session to continue from a base" {:base base})))
+    (get-in @(:sessions store) [:entries [session profile] :docs base])))
+
+(defn- fit-observation [store input {:keys [profile session base prior have]}]
+  (let [cap (caps profile)
+        fits? #(<= (estimate-tokens (encode %)) cap)]
+    (loop [scale 1.0]
+      (let [doc (document (:cache store) input profile {:session session :salt (:salt store) :scale scale})
+            operations (when (and prior (same-show? prior doc)) (changes prior doc))
+            delta (when operations (delta-envelope prior doc operations))
+            envelope (if (and delta (fits? delta)) delta
+                       (snapshot-envelope doc [(cond (nil? base) "start"
+                                                     (nil? prior) "resync"
+                                                     (not (same-show? prior doc)) "epoch"
+                                                     :else "overflow")]
+                                          have))]
+        (cond
+          (or (identical? envelope delta) (fits? envelope)) [doc envelope]
+          ;; Below a fifth of the budgets, every pageable table is cut to nothing.
+          (pos? scale) (recur (if (< scale 0.2) 0.0 (* scale 0.7)))
+          :else
+          ;; Unpageable parts of the slow blocks (rig types, catalogue
+          ;; parameter maps) can still exceed the cap on a large show.
+          (let [lean (snapshot-envelope doc (vec (distinct (conj (get envelope "wake" []) "overflow"))) (vals (:blocks doc)))]
+            (when-not (fits? lean)
+              (throw (ex-info "Observation exceeds its profile cap with every table paged and every block by digest"
+                              {:profile profile :cap cap :tokens (estimate-tokens (encode lean))})))
+            [doc lean]))))))
+
 (defn observe
   "Project `input` (see `document`) and return the envelope for a consumer
   session whose acknowledged base is `base`: a delta when that session still
@@ -1264,57 +1310,43 @@
   [store input {:keys [profile base have session]}]
   (let [profile (parse-profile profile)
         session (parse-session session)
-        _ (when (and (some? base) (nil? session))
-            (throw (ex-info "Name a session to continue from a base" {:base base})))
-        cap (caps profile)
-        prior (when (string? base) (get-in @(:sessions store) [:entries [session profile] :docs base]))
+        prior (find-basis store session profile base)
         have (when (sequential? have) have)
-        fits? #(<= (estimate-tokens (encode %)) cap)]
-    (loop [scale 1.0]
-      (let [doc (document (:cache store) input profile {:session session :salt (:salt store) :scale scale})
-            operations (when (and prior (same-show? prior doc)) (changes prior doc))
-            delta (when operations (delta-envelope prior doc operations))
-            envelope (if (and delta (fits? delta)) delta
-                       (snapshot-envelope doc [(cond (nil? base) "start"
-                                                     (nil? prior) "resync"
-                                                     (not (same-show? prior doc)) "epoch"
-                                                     :else "overflow")]
-                                          have))]
-        (cond
-          (or (identical? envelope delta) (fits? envelope))
-          (do (when session
-                (swap! (:sessions store) remember session profile doc (when prior base)
-                       (:per-session store) (:max-sessions store)))
-              envelope)
-          ;; Below a fifth of the budgets, every pageable table is cut to nothing.
-          (pos? scale) (recur (if (< scale 0.2) 0.0 (* scale 0.7)))
-          :else
-          ;; Unpageable parts of the slow blocks (rig types, catalogue
-          ;; parameter maps) can still exceed the cap on a large show: send
-          ;; the blocks by digest.
-          (let [lean (snapshot-envelope doc (vec (distinct (conj (get envelope "wake" []) "overflow"))) (vals (:blocks doc)))]
-            (when-not (fits? lean)
-              (throw (ex-info "Observation exceeds its profile cap with every table paged and every block by digest"
-                              {:profile profile :cap cap :tokens (estimate-tokens (encode lean))})))
-            (when session
-              (swap! (:sessions store) remember session profile doc (when prior base)
-                     (:per-session store) (:max-sessions store)))
-            lean))))))
+        [doc envelope] (fit-observation store input
+                                        {:profile profile :session session :base base :prior prior :have have})]
+    (when session
+      (swap! (:sessions store) remember session profile doc (when prior base)
+             (:per-session store) (:max-sessions store)))
+    envelope))
+
+(defn- page-basis-current? [cache input doc section]
+  (let [id (identity-of input)
+        expected (get-in doc [:page-sources section])]
+    (or (= (:id doc) id)
+        (and expected
+             (same-show? doc {:id id})
+             (let [unpaged (unpaged-slow cache section (get-in input [:state :model]))]
+               (= expected (page-source-digest cache section unpaged)))))))
 
 (defn inspect
   "Rows `offset`..`offset+limit` of one table or schedule array, read from the
   unpaged projection of `input`: how a consumer reads past a page marked
   `more`. `path` is a section name and table keys, e.g. [\"rig\" \"fixtures\"].
-  The page carries the token, digest and block digests of the `profile`
-  observation of the same committed state, so a consumer can tell whether a
-  block changed since the snapshot it continues."
-  [store input path {:keys [offset limit profile session] :or {offset 0 limit 64}}]
+  The page identifies the fitted snapshot of that state. Pass its `:base`
+  token with the same session and profile to continue a particular
+  observation. A slow block may be continued while its unpaged content is
+  unchanged. Other sections require the original committed frame."
+  [store input path {:keys [offset limit profile session base] :or {offset 0 limit 64}}]
   (let [[section & table-path] path
         profile (parse-profile profile)
         session (parse-session session)
+        prior (find-basis store session profile base)
         model (get-in input [:state :model])
         output (get-in input [:state :output])
         cache (:cache store)
+        _ (when (and (some? base) (not (page-basis-current? cache input prior section)))
+            (throw (ex-info "Observation page base is no longer available"
+                            {:code :observation-page-stale :http/status 409})))
         value (case section
                 ("rig" "catalog") (unpaged-slow cache section model)
                 "run" (run-section model {:session session :salt (:salt store)})
@@ -1327,7 +1359,7 @@
       (throw (ex-info "No such table" {:path path})))
     (when-not (and (nat-int? offset) (pos-int? limit) (<= limit 256))
       (throw (ex-info "Inspect needs a nonnegative offset and a limit of 1 to 256" {:offset offset :limit limit})))
-    (let [doc (document cache input profile {:session session :salt (:salt store)})]
+    (let [doc (or prior (first (fit-observation store input {:profile profile :session session})))]
       {"schema" schema "kind" "page" "path" (vec path) "id" (:id doc)
        "token" (:token doc) "digest" (:digest doc) "blocks" (:blocks doc)
        "legend" (if (vector? table) (get-in value ["legend" (last path)]) (get table "legend"))

@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:tolglow:agent:observation:1",
   "title": "tolglow-agent-obs/1",
-  "description": "What the agent reads. Designed in the #821 research (docs/research/native-agent/interface.md). Snapshots and deltas are implemented by tolglow.agent-observation (#849); this file is the one copy, next to the agent wire schemas (#923). Translation is not implemented yet. A snapshot carries every section. A delta carries changes against an acknowledged base token, in the op vocabulary of tolglow-state/2. Tables are {legend, rows} with rows keyed by stable ID so a delta can address one row.",
+  "description": "What the agent reads. Designed in the #821 research (docs/research/native-agent/interface.md). Snapshots, deltas and pages are implemented by tolglow.agent-observation (#849); this file is the one copy, next to the agent wire schemas (#923). Translation is not implemented yet. A delta carries changes against an acknowledged base token, in the op vocabulary of tolglow-state/2. Tables are {legend, rows} with rows keyed by stable ID so a delta can address one row. A page carries rows from one table or schedule array and identifies the observation it continues.",
   "type": "object",
   "required": ["schema", "kind", "token", "id"],
   "properties": {
     "schema": {"const": "tolglow-agent-obs/1"},
-    "kind": {"enum": ["snapshot", "delta", "translation"], "description": "translation: an offline request for one translation decision (#888); no clock, frame, queue or budgets."},
+    "kind": {"enum": ["snapshot", "delta", "page", "translation"], "description": "translation: an offline request for one translation decision (#888); no clock, frame, queue or budgets."},
     "profile": {"enum": ["tick", "compact", "full"]},
     "token": {"type": "string", "minLength": 1, "maxLength": 64},
     "base": {"type": ["string", "null"]},
@@ -38,6 +38,16 @@
         "prefixItems": [{"enum": ["set", "remove"]},
                         {"type": "array", "items": {"type": ["string", "integer"]}}]
       }
+    },
+    "path": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string", "minLength": 1}},
+    "legend": {"type": "array", "items": {"type": "string"}},
+    "offset": {"type": "integer", "minimum": 0},
+    "total": {"type": "integer", "minimum": 0},
+    "rows": {
+      "type": ["object", "array"],
+      "description": "Rows keyed by stable ID, or schedule rows in due order.",
+      "additionalProperties": {"type": "array"},
+      "items": {"type": "array"}
     },
     "rig": {
       "type": "object",
@@ -171,6 +181,8 @@
      "then": {"required": ["base", "changes"], "properties": {"id": {"required": ["frame"]}}}},
     {"if": {"properties": {"kind": {"const": "snapshot"}}},
      "then": {"required": ["clock", "run", "sched", "look", "budgets"], "properties": {"id": {"required": ["frame"]}}}},
+    {"if": {"properties": {"kind": {"const": "page"}}},
+     "then": {"required": ["digest", "blocks", "path", "legend", "offset", "total", "rows"], "properties": {"id": {"required": ["frame"]}}}},
     {"if": {"properties": {"kind": {"const": "translation"}}},
      "then": {"required": ["decision", "blocks"]}}
   ],
