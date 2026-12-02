@@ -473,3 +473,21 @@
   (let [{m :model} (goals/apply-command (meter-model nil) {:op :put :goal {:id "g-9" :scope :set :text "First"}})
         {ack :ack} (goals/apply-command m {:op :put :goal {:scope :night :text "Second"}})]
     (is (= "g-10" (:goal-id ack)))))
+
+(deftest saved-id-aliases-keep-the-first-valid-goal-in-show-order
+  (let [base (meter-model nil)
+        goal {:id "wash" :scope :night :by "Performer" :revision 3}
+        other (assoc goal :id "accent" :text "Accent" :order 3)
+        entries [[:wash (assoc goal :id :wash :text "Earlier wash" :order 1)]
+                 ["wash" (assoc goal :text "Later wash" :order 2)]
+                 ["accent" other]]]
+    (doseq [entries [entries (reverse entries)]]
+      (let [saved (assoc-in base [:extensions goals/state-key]
+                            {:goals (into {} entries) :next 1})
+            restored (files/thaw base {:schema-version 2 :model saved})
+            state (goals/stored restored)]
+        (is (= [["wash" 1 "Earlier wash"] ["accent" 2 "Accent"]]
+               (mapv (juxt :id :order :text) (goals/active restored))))
+        (is (= [["wash" :agent-goal/duplicate-id]]
+               (mapv (juxt :id :reason) (:dropped state))))
+        (is (= state (goals/stored (files/thaw base (files/freeze restored)))))))))

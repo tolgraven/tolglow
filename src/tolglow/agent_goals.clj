@@ -222,7 +222,7 @@
 
 (defn- in-order [goals] (sort-by (juxt :order :id) (vals goals)))
 
-(declare ^:private renumber ^:private dropped?)
+(declare ^:private dropped?)
 
 (defn- loadable-goal
   "The goal as current write rules (less the meter) would store it, or the
@@ -240,6 +240,24 @@
     (catch clojure.lang.ExceptionInfo error
       (if-let [reason (::reason (ex-data error))] [reason (ex-message error)] (throw error)))))
 
+(defn- restore-goal [[kept dropped] [saved-id goal]]
+  (let [result (loadable-goal saved-id goal)
+        id (:id result)
+        drop-goal (fn [id reason message]
+                    [kept (conj dropped {:id id :reason reason :message message})])]
+    (cond
+      (vector? result)
+      (drop-goal (str (or (goal-id saved-id) saved-id)) (first result) (second result))
+
+      (contains? kept id)
+      (drop-goal id :agent-goal/duplicate-id "An earlier saved goal already has this ID")
+
+      (>= (count kept) max-active)
+      (drop-goal id :agent-goal/too-many (str "At most " max-active " goals are active"))
+
+      :else
+      [(assoc kept id (assoc result :order (inc (count kept)))) dropped])))
+
 (defn restore
   "Repair saved goals when a show is loaded: keep each goal that passes the
   current rules (in NFC, its line endings normalised), drop the rest with a
@@ -252,18 +270,8 @@
     (let [state (get-in model state-path)
           goals (if (and (map? state) (map? (:goals state))) (:goals state) {})
           position (fn [[id goal]] [(if (and (map? goal) (integer? (:order goal))) (:order goal) Long/MAX_VALUE) (str id)])
-          [kept dropped] (reduce (fn [[kept dropped] [id goal]]
-                                   (let [result (loadable-goal id goal)]
-                                     (cond
-                                       (vector? result)
-                                       [kept (conj dropped {:id (str (or (goal-id id) id)) :reason (first result) :message (second result)})]
-                                       (>= (count kept) max-active)
-                                       [kept (conj dropped {:id (:id result) :reason :agent-goal/too-many
-                                                            :message (str "At most " max-active " goals are active")})]
-                                       :else [(conj kept result) dropped])))
-                                 [[] []] (sort-by position goals))
+          [active-goals dropped] (reduce restore-goal [{} []] (sort-by position goals))
           known-ids (concat (keys goals) (when (set? (:retired-ids state)) (:retired-ids state)))
-          active-goals (renumber kept)
           active-ids (set (keys active-goals))
           retired (into #{} (comp (keep goal-id) (remove #(or (active-ids %) (generated-number %)))) known-ids)
           numbered (keep generated-number known-ids)
