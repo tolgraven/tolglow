@@ -152,6 +152,20 @@
         event-id event-id
         :else key))
 
+(defn selection-id [item]
+  {:key (:key item) :stack (stack-id item)})
+
+(defn selected-item
+  "Keep the exact occurrence selected. A pending item can acquire a new key
+  when it fires. Follow that transition only when its stack has one match."
+  [items selection]
+  (when selection
+    (or (when-let [key (:key selection)]
+          (some #(when (= key (:key %)) %) items))
+        (let [stack (if (map? selection) (:stack selection) selection)
+              matches (filter #(= stack (stack-id %)) items)]
+          (when-not (next matches) (first matches))))))
+
 (def ^:private caption-limit 110)
 
 (defn caption-width
@@ -253,7 +267,7 @@
                 (let [head (first items)]
                   (if (next items)
                     (let [left (min (- right target) (max visible-left (:left head)))]
-                      {:kind :overflow :key (str "overflow/" (stack-id head))
+                      {:kind :overflow :key (str "overflow/" (:key head))
                        :line last-line :left left :right (+ left target) :items items})
                     head))))
          (concat other-rows)

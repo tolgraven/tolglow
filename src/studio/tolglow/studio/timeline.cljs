@@ -264,6 +264,7 @@
     (let [boxes (concat (map #(model/event-box scale origin %) (part store :events))
                         (map #(model/ramp-box scale origin %) (part store :ramps)))
           {:keys [items lines assignment]} (model/stack boxes @(:lines store) 4)
+          selected-key (:key (model/selected-item items selected))
           items (if (model/overview? window)
                   (let [beat (get-in @(:playhead store) [:sample :beat])
                         visible-left (model/x scale origin (- beat (:past-beats window)))]
@@ -277,7 +278,7 @@
               (for [item ramps] ^{:key (:key item)} [ramp-fill item]))]
        (into [layer store {:scale scale :origin origin :class "interactive"}]
              (for [item items
-                   :let [selected? (= selected (model/stack-id item))]]
+                   :let [selected? (= selected-key (:key item))]]
                (with-meta (case (:kind item)
                             :overflow [overflow-picker item select!]
                             :ramp [ramp-button item selected? select!]
@@ -411,9 +412,10 @@
 (defn- selected-item [store selected]
   (when selected
     (when-let [{:keys [scale origin]} (geometry store)]
-      (some #(when (= selected (model/stack-id %)) %)
-            (concat (map #(model/event-box scale origin %) (part store :events))
-                    (map #(model/ramp-box scale origin %) (part store :ramps)))))))
+      (model/selected-item
+       (concat (map #(model/event-box scale origin %) (part store :events))
+               (map #(model/ramp-box scale origin %) (part store :ramps)))
+       selected))))
 
 (defn detail-panel [item connected?]
   (let [action (model/action-label item)]
@@ -488,7 +490,7 @@
 
 (defn- body [store]
   (r/with-let [viewport (observe-width store)
-               select! (fn [item] (rf/dispatch-sync [::select (model/stack-id item)]))
+               select! (fn [item] (rf/dispatch-sync [::select (model/selection-id item)]))
                ;; A zoom change leases a new window. The lanes keep the previous
                ;; one until the first sample of the new window arrives. The
                ;; playhead comes from the same samples and never passes the

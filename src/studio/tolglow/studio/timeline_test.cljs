@@ -170,6 +170,17 @@
     ((:on-change (second picker)) #js {:target #js {:value "swell/dest/16.0"}})
     (is (= "Stop ramp" (model/action-label @chosen)))))
 
+(deftest selecting-a-ramp-keeps-its-exact-occurrence
+  (let [running (first (:ramps view))
+        cancelled (assoc running :key "swell/dest/earlier" :state :cancelled :cancellable? false)
+        ramps [cancelled running]
+        selected (model/selection-id running)]
+    (is (= running (model/selected-item ramps selected)))
+    (is (= "Stop ramp" (model/action-label (model/selected-item ramps selected))))
+    (is (= cancelled (model/selected-item ramps (model/selection-id cancelled))))
+    (is (nil? (model/selected-item ramps (assoc selected :key "pending/swell"))))
+    (is (= running (model/selected-item [running] (assoc selected :key "pending/swell"))))))
+
 (deftest selected-events-show-details-and-cancel-through-the-shared-command
   (let [store (store-with view)
         scale (model/scale 800 (:window view))
