@@ -150,7 +150,8 @@
     "/api/repl/eval" "/api/repl/interrupt" "/api/repl/scratch" "/api/repl/session"
     "/api/patch/save" "/api/patch/enabled" "/api/video/shader/save"
     "/api/video/shader/edit" "/api/video/shader/undo" "/api/video/shader/redo"
-    "/api/modulation/start" "/api/modulation/stop" "/api/modulation/hold" "/api/modulation/resume" "/api/modulation/cue"})
+    "/api/modulation/start" "/api/modulation/stop" "/api/modulation/hold" "/api/modulation/resume" "/api/modulation/cue"
+    "/api/agent-goal"})
 
 (defn guard-request [db request]
   (if (and (:body request) (guarded-paths (:path request)))
@@ -499,7 +500,7 @@
                   (checkpoints/replaces-rig-draft? db (:view server)) (assoc-in [:ui :rig-dirty?] false)
                   epoch-changed? (dissoc :ending-holds :section-pattern-request)
                   epoch-changed? (update-in [:ui :definition] dissoc :publishing? :publication)
-                  epoch-changed? (update :ui dissoc :macro-append-intents :typed-page-id)
+                  epoch-changed? (update :ui dissoc :macro-append-intents :typed-page-id :agent-goals)
                   (and epoch-changed? (get-in db [:ui :macro-picker])) (update :ui dissoc :macro-picker :action-cell)
                   epoch-changed? (update-in [:ui :auto-form] dissoc :target-activity? :activity-target))
         updated (if (some #(= selected (:id %)) (:instances show)) updated
