@@ -1702,6 +1702,17 @@
     (is (every? #(nil? (:body %)) requests))
     (is (= #{:db} (set (keys (transition (:db pushed) [:connections/pushed])))))))
 
+(deftest push-room-preferences-keep-the-existing-display-settings
+  (let [db (assoc-in base [:show :settings :controllers :push-display]
+                     {:mode "parameters" :camera "panorama" :history-beats 8})
+        submit #(get-in (transition db %) [:fx 0 1 :body :values :push-display])]
+    (is (= {:mode "simulator" :camera "panorama" :history-beats 8}
+           (submit [:connections/push-mode "simulator"])))
+    (doseq [enabled? [false true]]
+      (is (= {:mode "parameters" :camera "panorama" :history-beats 8 :room-parameter-overlay? enabled?}
+             (submit [:connections/parameter-view :room-parameter-overlay? enabled?]))))
+    (is (nil? (submit [:connections/parameter-view :room-parameter-overlay? "false"])))))
+
 (deftest reconnecting-the-track-reference-sends-only-show-session-identity
   (let [reference {:configured? true :status "stale" :reason "show-changed" :override? true}
         db (-> base (assoc-in [:show :runtime-id] "reference-host")

@@ -396,12 +396,17 @@
   (merge {:follow-selection? false} (get-in model settings-path)))
 
 (defn validate-settings!
-  "Validate the :controllers settings scope. Only :surfaces is checked here."
+  "Validate the :controllers settings scope."
   [controllers]
   (when-let [surfaces (:surfaces controllers)]
     (when-not (and (map? surfaces) (every? #{:follow-selection?} (keys surfaces))
                    (every? boolean? (vals surfaces)))
       (throw (ex-info "Surface settings accept only a boolean :follow-selection?" {:settings surfaces}))))
+  (let [push-display (:push-display controllers)]
+    (when (and (map? push-display) (contains? push-display :room-parameter-overlay?)
+               (not (boolean? (:room-parameter-overlay? push-display))))
+      (throw (ex-info "Push display :room-parameter-overlay? must be a boolean"
+                      {:path [:settings :controllers :push-display :room-parameter-overlay?]}))))
   controllers)
 
 (defn window

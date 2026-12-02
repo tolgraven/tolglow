@@ -595,7 +595,7 @@
       (catch :default error {:db (assoc-in db [:connections :errors :output] (events/error-message error))}))))
 (rf/reg-event-fx :connections/push-mode
   (fn [{:keys [db]} [_ mode]]
-    (when (contains? #{"parameters" "audio"} mode)
+    (when (contains? #{"parameters" "audio" "simulator" "rig"} mode)
       {:db (update-in db [:connections :pending] (fnil conj #{}) :push-display)
        :fx [(req db :push-display "/api/settings"
                  {:scope "controllers" :values {:push-display (assoc (get-in db [:show :settings :controllers :push-display] {}) :mode mode)}}
@@ -605,6 +605,7 @@
     (when (case field
             :parameter-view (#{"auto" "spatial" "history" "controls"} value)
             :history-beats (#{0.5 1 2 4 8 16} value)
+            :room-parameter-overlay? (boolean? value)
             false)
       (let [settings (assoc (get-in db [:show :settings :controllers :push-display] {}) field value)]
         {:db (update-in db [:connections :pending] (fnil conj #{}) :push-display)
@@ -678,7 +679,15 @@
        [:select#push-display-mode {:value (get-in db [:show :settings :controllers :push-display :mode] "parameters")
                                    :disabled (contains? (:pending s) :push-display)
                                    :on-change #(rf/dispatch [:connections/push-mode (text %)])}
-        [:option {:value "parameters"} "Effect parameters"] [:option {:value "audio"} "Captured audio + encoder values"]]]
+        [:option {:value "parameters"} "Effect parameters"] [:option {:value "audio"} "Captured audio + encoder values"]
+        [:option {:value "simulator"} "Room preview"] [:option {:value "rig"} "Rig view"]]]
+      [:label.checkbox-label
+       [checkbox/input
+        {:id "push-room-parameter-overlay"
+         :checked (get-in db [:show :settings :controllers :push-display :room-parameter-overlay?] true)
+         :disabled (contains? (:pending s) :push-display)
+         :on-change #(rf/dispatch [:connections/parameter-view :room-parameter-overlay? (.. % -target -checked)])}]
+       "Show parameters over Room preview"]
       [:label "Parameter visualization"
        [:select {:value (get-in db [:show :settings :controllers :push-display :parameter-view] "auto")
                  :disabled (contains? (:pending s) :push-display)
