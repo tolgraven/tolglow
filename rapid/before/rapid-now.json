@@ -1,0 +1,50 @@
+{
+  "elapsedMs": 2.844999998807907,
+  "aim": [
+    2,
+    3,
+    4
+  ],
+  "tint": [
+    1,
+    0,
+    0
+  ],
+  "startedAtBeat": 162.9916202740002,
+  "trace": [
+    {
+      "op": "launch",
+      "event": "request"
+    },
+    {
+      "op": "edit",
+      "param": "aim",
+      "event": "request"
+    },
+    {
+      "op": "edit",
+      "param": "tint",
+      "event": "request"
+    },
+    {
+      "op": "launch",
+      "event": "response",
+      "status": 200,
+      "accepted": true
+    },
+    {
+      "op": "edit",
+      "param": "tint",
+      "event": "response",
+      "status": 422,
+      "accepted": false
+    },
+    {
+      "op": "edit",
+      "param": "aim",
+      "event": "response",
+      "status": 422,
+      "accepted": false
+    }
+  ]
+}

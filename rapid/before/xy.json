@@ -1,0 +1,18 @@
+{
+  "initial": [
+    2,
+    3,
+    4
+  ],
+  "aim": [
+    2,
+    6,
+    4
+  ],
+  "expected": [
+    8,
+    6,
+    4
+  ],
+  "launched": false
+}
