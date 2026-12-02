@@ -221,10 +221,10 @@
                      :reply? identity-reply? :describe describe-identity}
    :push-3/identity-live-port {:role :push-3-live :issues [219] :request identity-request
                                :reply? identity-reply? :describe describe-identity}
-   :x-touch/identity {:role :x-touch :issues [310] :request identity-request
+   :x-touch/identity {:role :x-touch :issues [310] :request identity-request :optional-reply? true
                       :reply? identity-reply? :describe describe-identity
                       :note "MCU-mode X-Touch firmware 1.22 has not answered Universal Identity on hardware; use x-touch/device-query."}
-   :x-touch-ext/identity {:role :x-touch-ext :issues [310] :request identity-request
+   :x-touch-ext/identity {:role :x-touch-ext :issues [310] :request identity-request :optional-reply? true
                           :reply? identity-reply? :describe describe-identity
                           :note "MCU-mode XT firmware 1.22 has not answered Universal Identity on hardware; use x-touch-ext/device-query."}
    :x-touch/firmware {:role :x-touch :issues [310 553] :request (mcu-version-request 0x14)
@@ -1110,6 +1110,7 @@
     {:check (if extender? :x-touch-ext/motor :x-touch/motor) :issues [553 310] :port port :at (str (Instant/now))
      :settle-ms settle-ms :steps steps :after after :answer answer
      :verdict (cond (not= :answered (:verdict after)) :unresponsive
+                    (false? answer) :operator-rejected
                     readback? :readback
                     :else :no-position-readback)}))
 
@@ -1155,7 +1156,9 @@
            {:check (if extender? :x-touch-ext/lcd :x-touch/lcd) :issues [310 553] :port port :at (str (Instant/now))
             :messages (count @sent) :sysex (mapv hex (filter #(= 0xf0 (first %)) @sent))
             :after after :answer answer
-            :verdict (if (= :answered (:verdict after)) :sent :unresponsive)})))
+            :verdict (cond (not= :answered (:verdict after)) :unresponsive
+                           (false? answer) :operator-rejected
+                           :else :sent)})))
 
 (defn rate-check!
   "Send scribble-strip text at each rate in rates-hz for seconds each, then a
@@ -1310,8 +1313,12 @@
        (when-let [text (or (:ascii decoded) (:payload-ascii decoded))] (str "  \"" text "\""))
        (when error (str "  " (:message error)))))
 
-(def ^:private ok-verdicts
-  #{:answered :no-reply :passed :responsive :presented :sent :readback :no-position-readback})
+(defn receipt-ok?
+  "MCU firmware may ignore Universal Identity. All other probes require a reply."
+  [{:keys [check verdict]}]
+  (if (= verdict :no-reply)
+    (true? (get-in probes [check :optional-reply?]))
+    (contains? #{:answered :passed :responsive :presented :sent :readback :no-position-readback} verdict)))
 
 (defn- role-port [role direction]
   (try (:name (port role direction)) (catch Exception error (str "unresolved: " (.getMessage error)))))
@@ -1339,7 +1346,7 @@
    ... push-3-mode user|live    (User Mode + Poly Aftertouch, or back to Live Mode + MPE)
    ... display-chart BUS ADDRESS [SECONDS]
   Every check prints its receipt path. The exit status is 0 when each receipt
-  has an expected verdict (an honest :no-reply included) and 1 otherwise."
+  has an expected verdict and 1 otherwise. Only MCU Universal Identity may time out."
   [& [command target extra & more]]
   (let [unattended? (some #{"--unattended"} (concat [target extra] more))
         operator (cond-> (console-operator) unattended? (assoc :confirm! (constantly nil)))
@@ -1400,4 +1407,4 @@
                                                :payload-transfer-ms :errors :failure])])
           (do (println (:doc (meta #'-main))) []))]
     (shutdown-agents)
-    (System/exit (if (every? #(ok-verdicts (:verdict %)) receipts) 0 1))))
+    (System/exit (if (every? receipt-ok? receipts) 0 1))))

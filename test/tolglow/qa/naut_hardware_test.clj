@@ -61,6 +61,16 @@
   (is (= :no-reply (:verdict (kit/probe! :x-touch-ext/firmware {:transport (:transport (kit/virtual-peer))
                                                                  :timeout-ms 100})))))
 
+(deftest only-mcu-universal-identity-may-time-out
+  (doseq [check (keys kit/probes)]
+    (testing check
+      (let [silent (kit/probe! check {:transport (:transport (kit/virtual-peer)) :timeout-ms 5})]
+        (is (= :no-reply (:verdict silent)))
+        (is (= (contains? #{:x-touch/identity :x-touch-ext/identity} check)
+               (kit/receipt-ok? silent)))
+        (is (kit/receipt-ok? (assoc silent :verdict :answered)))
+        (is (false? (kit/receipt-ok? (assoc silent :verdict :error))))))))
+
 (deftest probes-report-transport-failures-instead-of-throwing
   (let [failing {:open! (fn [_] (throw (ex-info "MIDI device discovery is still running." {:reason :midi/discovery-pending})))
                  :send! (fn [& _]) :close! (fn [_])}
@@ -153,6 +163,17 @@
     (is (= :sent (:verdict receipt)))
     (is (every? #(= 0x15 (nth % 4)) (filter #(= 0xf0 (first %)) @sent)))
     (is (= (kit/rest-state true) (vec (take-last (count (kit/rest-state true)) (remove #(= 0x13 (nth % 5 nil)) @sent)))))))
+
+(deftest firmware-response-does-not-override-an-operator-observation
+  (doseq [[check options] [[kit/motor-check! {:positions [0.0] :settle-ms 0}]
+                           [kit/lcd-check! {:hold-ms 0}]]]
+    (let [receipt (check (assoc options
+                                :transport (:transport (kit/virtual-peer device-answers))
+                                :operator {:confirm! (constantly false)}))]
+      (is (= :answered (get-in receipt [:after :verdict])))
+      (is (false? (:answer receipt)))
+      (is (= :operator-rejected (:verdict receipt)))
+      (is (false? (kit/receipt-ok? receipt))))))
 
 (deftest display-chart-receipt-counts-transfers
   (let [writes (atom [])

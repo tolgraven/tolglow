@@ -30,11 +30,6 @@ command=${1:-status}
 seconds=${2:-12}
 
 # IORegistry reads; nothing here opens the device.
-ioreg_device() { ioreg -p IOUSB -r -n "Ableton Push 3" -l -w0 -d1 2>/dev/null; }
-display_owners() {
-  ioreg -r -n "Ableton Push 3 Display@0" -w0 2>/dev/null \
-    | sed -n 's/^.*+-o \([^<]*\) *<class AppleUSBHostInterfaceUserClient.*$/\1/p' | sed 's/ *$//'
-}
 libusb_path() {
   for candidate in /opt/homebrew/lib/libusb-1.0.dylib /usr/local/lib/libusb-1.0.dylib; do
     if [ -f "$candidate" ]; then echo "$candidate"; return 0; fi
@@ -42,14 +37,26 @@ libusb_path() {
   return 1
 }
 
-location=$(ioreg_device | sed -n 's/.*"locationID" = \([0-9]*\).*/\1/p' | head -1)
-address=$(ioreg_device | sed -n 's/.*"USB Address" = \([0-9]*\).*/\1/p' | head -1)
+device=$(ioreg -p IOUSB -r -n "Ableton Push 3" -l -w0 -d1)
+location=$(printf '%s\n' "$device" | sed -n 's/.*"locationID" = \([0-9]*\).*/\1/p' | head -1)
+address=$(printf '%s\n' "$device" | sed -n 's/.*"USB Address" = \([0-9]*\).*/\1/p' | head -1)
 if [ -z "${location:-}" ] || [ -z "${address:-}" ]; then
   echo "No tethered Ableton Push 3 in the IORegistry." >&2
   exit 2
 fi
 bus=$((location >> 24))
-owners=$(display_owners | tr '\n' ' ')
+owners=''
+if [ "$command" != list ]; then
+  if ! interface=$(ioreg -r -n "Ableton Push 3 Display@0" -w0) ||
+     ! printf '%s\n' "$interface" | grep -Eq '\+-o Ableton Push 3 Display@0[[:space:]]+<class '; then
+    echo "Could not verify the tethered Push 3 display interface or its owner." >&2
+    exit 4
+  fi
+  owners=$(printf '%s\n' "$interface" | sed -n 's/^.*+-o \([^<]*\) *<class AppleUSBHostInterfaceUserClient.*$/\1/p' | sed 's/ *$//' | tr '\n' ' ')
+  case "$interface" in
+    *'<class AppleUSBHostInterfaceUserClient'*) owners=${owners:-'unknown client'} ;;
+  esac
+fi
 
 case "$command" in
   status)
@@ -75,13 +82,14 @@ fi
 cd "$root"
 export JVM_OPTS="${JVM_OPTS:--Xmx3g}"
 case "$command" in
-  list) exec lein run -m afterglow.control.devices.push-3.qualification list ;;
-  inspect) exec lein run -m afterglow.control.devices.push-3.qualification inspect "$bus" "$address" ;;
-  show-chart) exec lein run -m tolglow.qa.naut-hardware display-chart "$bus" "$address" "$seconds" ;;
+  list) set -- afterglow.control.devices.push-3.qualification list ;;
+  inspect) set -- afterglow.control.devices.push-3.qualification inspect "$bus" "$address" ;;
+  show-chart) set -- tolglow.qa.naut-hardware display-chart "$bus" "$address" "$seconds" ;;
   show-features)
     if [ ! -f resources/studio/js/main.js ] || [ ! -d node_modules/playwright-core ]; then
-      echo "Check 8 needs npm ci and npm run studio:build in this worktree." >&2
+      echo "Check 8 needs npm ci and tolgraven-cpu run --mode host -- npm run studio:build in this worktree." >&2
       exit 5
     fi
-    exec lein run -m tolglow.qa.naut-display-features "$bus" "$address" "${2:-15}" "${3:-4310}" ;;
+    set -- tolglow.qa.naut-display-features "$bus" "$address" "${2:-15}" "${3:-4310}" ;;
 esac
+exec tolgraven-cpu run --mode host -- lein run -m "$@"

@@ -67,19 +67,32 @@
 ;; ---------------------------------------------------------------------------
 ;; One USB claim shared by every display session.
 
+(def ^:private ^:dynamic *completed-frame* nil)
+
 (defn shared-sink
   "Open the real Push 3 sink once. Returns {:sink .. :close! ..}; :sink is a
   sink whose open!/close! reuse that claim, so successive display sessions
-  (the Push session, the browser session) never re-run libusb_init. The last
-  captured image and a render count are kept for the receipts."
+  (the Push session, the browser session) never re-run libusb_init. Completed
+  transfers carry their image when calling the original presentation receipt."
   [real]
-  (let [handle ((:open! real)) latest (atom nil) renders (atom 0)
-        record! (fn [image] (reset! latest image) (swap! renders inc))]
-    {:handle handle :latest latest :renders renders
+  (let [handle ((:open! real))
+        renders (atom 0)
+        hold? (atom false)
+        render! (fn [_ image receipt]
+                  (when-not @hold?
+                    (let [submitted-at-ns (System/nanoTime)]
+                      ((:render-with-receipt! real) handle image
+                       (fn []
+                         (swap! renders inc)
+                         (when receipt
+                           (binding [*completed-frame* {:image image :submitted-at-ns submitted-at-ns}]
+                             (receipt))))))))]
+    {:handle handle :renders renders
+     :presentation-gate {:hold! #(reset! hold? true) :release! #(reset! hold? false)}
      :sink {:device :push-3 :input :image
             :open! (constantly handle)
-            :render! (fn [_ image] (record! image) ((:render! real) handle image))
-            :render-with-receipt! (fn [_ image receipt] (record! image) ((:render-with-receipt! real) handle image receipt))
+            :render! (fn [shared-handle image] (render! shared-handle image nil))
+            :render-with-receipt! render!
             :close! (fn [_] nil)}
      :close! #((:close! real) handle)}))
 
@@ -98,13 +111,16 @@
       (:scene view) (assoc :scene? true))))
 
 (defn- observed-transport
-  "Wrap display/transport so every presented view is recorded. Used only
+  "Record each USB-acknowledged view together with its capture. Used only
   while a session connects; the created transport keeps the wrapper."
   [original presented]
   (fn [options]
     (original (update options :presented!
-                      (fn [inner] (fn [view] (when inner (inner view))
-                                    (reset! presented {:at-ns (System/nanoTime) :view view})))))))
+                      (fn [inner]
+                        (fn [view]
+                          (when inner (inner view))
+                          (when *completed-frame*
+                            (reset! presented (assoc *completed-frame* :view view)))))))))
 
 (defn- local-time [] (.format (LocalDateTime/now (ZoneId/systemDefault)) (DateTimeFormatter/ofPattern "HH:mm:ss")))
 
@@ -114,9 +130,9 @@
 (defn- write-png! [^BufferedImage image file]
   (when image
     (io/make-parents file)
-    (ImageIO/write image "png" (io/file file))
-    (let [data (java.nio.file.Files/readAllBytes (.toPath (io/file file)))]
-      {:png (str file) :png-bytes (alength data) :png-sha256 (sha256 data)})))
+    (when (ImageIO/write image "png" (io/file file))
+      (let [data (java.nio.file.Files/readAllBytes (.toPath (io/file file)))]
+        {:png (str file) :png-bytes (alength data) :png-sha256 (sha256 data)}))))
 
 ;; ---------------------------------------------------------------------------
 ;; Operator input through the virtual Push 3.
@@ -128,12 +144,12 @@
       (doseq [bytes (kit/push-3-bytes synthetic-layout action)] (@emit! bytes) (Thread/sleep 5)))))
 
 (defn- wait-presented
-  "Wait for a presented view matching pred, newer than since-ns."
+  "Wait for a completed frame submitted after since-ns whose view matches pred."
   [{:keys [presented]} since-ns pred timeout-ms]
   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
     (loop []
-      (let [{:keys [at-ns view]} @presented]
-        (cond (and view (> at-ns since-ns) (pred view)) view
+      (let [{:keys [submitted-at-ns view] :as frame} @presented]
+        (cond (and view (> submitted-at-ns since-ns) (pred view)) frame
               (> (System/currentTimeMillis) deadline) nil
               :else (do (Thread/sleep 20) (recur)))))))
 
@@ -194,7 +210,8 @@
 
 (defn states
   "The fixed order. Each :enter! performs input and returns a map merged into
-  the receipt; :expect selects the presented view that starts the hold."
+  the receipt; :expect selects the completed frame that starts the hold.
+  :verify checks recorded input and follow-up evidence by key."
   [hold-ms]
   (let [short-hold (max 1 (quot (* hold-ms 8) 15))]
     [{:id :parameters :issues [219] :hold-ms hold-ms
@@ -212,27 +229,31 @@
                 (let [preview (show/cue-variation-preview (:runtime ctx) {:instance-id @(:instance-id ctx) :layout :full})
                       cell (first (filter #(and (= :generated (:kind %)) (note-of (:position %))) (:cells preview)))
                       before (params ctx)
-                      {:keys [hold! release!]} (:presentation-gate ctx)]
-                  ;; A replay holds the display capture across Up and the early press, so
-                  ;; the overlay cannot be presented before the press is handled. On
-                  ;; hardware the press simply races the first overlay capture.
-                  (when hold! (hold!))
+                      {:keys [hold! release!]} (or (:presentation-gate ctx) (get-in ctx [:shared :presentation-gate]))]
+                  ;; Hold new frames across Up and the early press. The sink keeps
+                  ;; refreshing the prior page until the first overlay can be sent.
+                  (hold!)
                   (try
                     (button! ctx :up)
                     ;; Immediately, before the first overlay capture can reach the screen.
                     ;; Input is handled synchronously, so params and ack are final here.
                     (emit-actions! ctx [[:press (:position cell) 100]])
-                    (let [early {:position (:position cell) :params-unchanged? (= before (params ctx)) :ack (last-ack ctx)}]
+                    (let [early {:position (:position cell)
+                                 :params-unchanged? (and (some? before) (= before (params ctx)))
+                                 :ack (last-ack ctx)}]
                       (emit-actions! ctx [[:lift (:position cell)]])
                       {:early-press early ::cell cell})
-                    (finally (when release! (release!))))))
+                    (finally (release!)))))
       :expect #(= :full (get-in % [:pad-overlay :layout]))
-      :after! (fn [ctx {cell ::cell}]
-                (let [before (params ctx)]
-                  (emit-actions! ctx [[:press (:position cell) 100] [:wait 300] [:lift (:position cell)] [:wait 300]])
-                  {:presented-press {:position (:position cell) :ack (last-ack ctx)
-                                     :changed (into {} (keep (fn [[k v]] (when (not= v (get before k)) [k {:before (get before k) :after v}])))
-                                                    (params ctx))}}))}
+      :after! (fn [ctx {cell ::cell view ::view}]
+                (when (and cell view)
+                  (let [before (params ctx)]
+                    (emit-actions! ctx [[:press (:position cell) 100] [:wait 300] [:lift (:position cell)] [:wait 300]])
+                    {:presented-press {:position (:position cell) :ack (last-ack ctx)
+                                       :changed (into {} (keep (fn [[k v]] (when (not= v (get before k)) [k {:before (get before k) :after v}])))
+                                                      (params ctx))}})))
+      :verify {:early-press-ignored #(true? (get-in % [:early-press :params-unchanged?]))
+               :presented-press-changed #(seq (get-in % [:presented-press :changed]))}}
 
      {:id :variation-rows :issues [547] :hold-ms short-hold
       :about "#547 Cue parameter rows overlay (Up again)"
@@ -245,8 +266,11 @@
       :about "#547 Knob looks overlay (Up after the rows): eight top-row slots; Up again closes it"
       :enter! (fn [ctx] (button! ctx :up) {})
       :expect #(= :knob-presets (get-in % [:pad-overlay :layout]))
-      :after! (fn [ctx _] (button! ctx :up)
-                {:closed? (some? (wait-presented ctx (System/nanoTime) #(nil? (:pad-overlay %)) 10000))})}
+      :after! (fn [ctx _]
+                (let [start-ns (System/nanoTime)]
+                  (button! ctx :up)
+                  {:closed? (some? (wait-presented ctx start-ns #(nil? (:pad-overlay %)) 10000))}))
+      :verify {:overlay-closed #(true? (:closed? %))}}
 
      {:id :ratio-chooser :issues [529] :hold-ms hold-ms
       :about "#529 Beat-ratio pad chooser opened by touching encoder 1 (Ember period)"
@@ -256,13 +280,16 @@
                   (emit-actions! ctx [[:touch :encoder-1]])
                   before))
       :expect #(= :beat-ratios (get-in % [:pad-overlay :layout]))
-      :after! (fn [ctx _]
-                (let [overlay (:pad-overlay (:view @(:presented ctx)))
-                      cell (first (filter #(and (not (:selected? %)) (:label %) (note-of (:position %))) (:cells overlay)))
-                      before (:period (params ctx))]
-                  (emit-actions! ctx [[:press (:position cell) 100] [:wait 300] [:lift (:position cell)] [:wait 200]])
-                  {:chosen {:position (:position cell) :label (:label cell) :period-before (str before)
-                            :period-after (str (:period (params ctx))) :ack (last-ack ctx)}}))}
+      :after! (fn [ctx {view ::view}]
+                (when-let [cell (first (filter #(and (not (:selected? %)) (:label %) (note-of (:position %)))
+                                               (get-in view [:pad-overlay :cells])))]
+                  (let [before (:period (params ctx))]
+                    (emit-actions! ctx [[:press (:position cell) 100] [:wait 300] [:lift (:position cell)] [:wait 200]])
+                    {:chosen {:position (:position cell) :label (:label cell) :period-before (str before)
+                              :period-after (str (:period (params ctx))) :ack (last-ack ctx)}})))
+      :verify {:period-changed (fn [{{:keys [period-before period-after]} :chosen}]
+                                 (and (not (str/blank? period-before)) (not (str/blank? period-after))
+                                      (not= period-before period-after)))}}
 
      {:id :ratio-chooser-closed :issues [529] :hold-ms short-hold
       :about "#529 Encoder 1 lifted: back to the parameter page"
@@ -286,7 +313,8 @@
      {:id :browser-back :issues [552] :hold-ms short-hold
       :about "#552 Back from the preview: the list again, first row still selected"
       :enter! (fn [ctx] (catalog-button! ctx :back) {})
-      :expect #(and (seq (get-in % [:saved-show-catalog :rows])) (nil? (get-in % [:saved-show-catalog :preview])))}
+      :expect #(and (true? (get-in % [:saved-show-catalog :rows 0 :selected?]))
+                    (nil? (get-in % [:saved-show-catalog :preview])))}
 
      {:id :browser-effects :issues [552] :hold-ms hold-ms
       :about "#552 Registered effects list (Next library)"
@@ -308,7 +336,8 @@
       ;; The Room projection carries no touched parameters at this revision
       ;; (#530 open), so the touch is checked on the device session instead.
       :expect #(and (= :simulator (:display-mode %)) (:scene %))
-      :after! (fn [ctx _] {:device-touches (device-touches ctx)})}
+      :after! (fn [ctx _] {:device-touches (device-touches ctx)})
+      :verify {:encoder-touches #(= ["encoder-2"] (:device-touches %))}}
 
      {:id :room-two-touch :issues [530] :hold-ms hold-ms
       :about "#530 Room preview with encoders 2 and 3 (level, tint) touched"
@@ -318,7 +347,8 @@
                 (let [touches (device-touches ctx)]
                   (emit-actions! ctx [[:untouch :encoder-3] [:untouch :encoder-2]])
                   (settings! ctx :parameters)
-                  {:device-touches touches}))}
+                  {:device-touches touches}))
+      :verify {:encoder-touches #(= ["encoder-2" "encoder-3"] (:device-touches %))}}
 
      {:id :parameters-one-touch :issues [530] :hold-ms hold-ms
       :about "#530 Parameter page with encoder 2 (level) touched"
@@ -328,108 +358,145 @@
      {:id :parameters-two-touch :issues [530] :hold-ms hold-ms
       :about "#530 Parameter page with encoders 2 and 3 (level, tint) touched"
       :enter! (fn [ctx] (emit-actions! ctx [[:touch :encoder-3]]) {})
-      :expect #(and (= :parameters (:display-mode %)) (= 2 (count (distinct (keep :param (:touched-parameters %))))))
+      :expect #(and (= :parameters (:display-mode %)) (= #{:level :tint} (into #{} (keep :param) (:touched-parameters %))))
       :after! (fn [ctx _] (emit-actions! ctx [[:untouch :encoder-3] [:untouch :encoder-2]]) {})}]))
 
 (defn- transfer-snapshot [stats]
   (select-keys @stats [:header-transfers :payload-transfers :bytes :errors]))
 
-(defn- run-state! [ctx {:keys [id issues about enter! expect after! hold-ms timeout-ms] :or {timeout-ms 20000}} index]
+(defn- run-state! [ctx {:keys [id issues about enter! expect after! verify hold-ms timeout-ms] :or {timeout-ms 20000}} index]
   (let [{:keys [stats shared out-dir]} ctx
         start-ns (System/nanoTime) start-local (local-time) renders-0 @(:renders shared)
         transfers-0 (transfer-snapshot stats)
         entered (try (enter! ctx) (catch Throwable error {:enter-error (str error)}))
         shown (when-not (:enter-error entered) (wait-presented ctx start-ns expect timeout-ms))
         reached-ms (/ (- (System/nanoTime) start-ns) 1e6)
-        view-at-hold (:view @(:presented ctx))
         _ (when shown (println (format "  %s %-22s shown after %.0f ms; holding %d s" (local-time) (name id) reached-ms (quot hold-ms 1000))))
         _ (when-not shown (println (format "  %s %-22s NOT reached in %d ms; holding anyway" (local-time) (name id) timeout-ms)))
         _ (Thread/sleep hold-ms)
-        image @(:latest shared)
-        png (write-png! image (io/file out-dir (format "%02d-%s.png" (inc index) (name id))))
-        after (when after! (try (after! ctx entered) (catch Throwable error {:after-error (str error)})))
-        transfers-1 (transfer-snapshot stats)]
+        png (when shown
+              (try (or (write-png! (:image shown) (io/file out-dir (format "%02d-%s.png" (inc index) (name id))))
+                       {:png-error "The completed frame could not be written as a PNG"})
+                   (catch Exception error {:png-error (str error)})))
+        after (when after!
+                (try (after! ctx (assoc entered ::view (:view shown)))
+                     (catch Throwable error {:after-error (str error)})))
+        evidence (merge (dissoc entered ::cell) after)
+        failures (when shown (into [] (keep (fn [[check passed?]] (when-not (passed? evidence) check))) verify))
+        transfers-1 (transfer-snapshot stats)
+        new-errors (subvec (vec (:errors transfers-1)) (count (:errors transfers-0)))]
     (merge {:state id :issues issues :about about
             :local-start start-local :local-end (local-time)
-            :verdict (if shown :shown :not-reached)
+            :verdict (cond (or (:enter-error entered) (:after-error after) (:png-error png)
+                               (seq failures) (seq new-errors)) :failed
+                           shown :shown
+                           :else :not-reached)
             :reached-ms reached-ms :held-ms hold-ms
-            :view (summarize-view (or shown view-at-hold))
+            :view (some-> shown :view summarize-view)
             :captured-frames (- @(:renders shared) renders-0)
             :transfers {:header (- (:header-transfers transfers-1) (:header-transfers transfers-0))
                         :payload (- (:payload-transfers transfers-1) (:payload-transfers transfers-0))
                         :bytes (- (:bytes transfers-1) (:bytes transfers-0))
-                        :new-errors (subvec (vec (:errors transfers-1)) (count (:errors transfers-0)))}}
+                        :new-errors new-errors}}
            png
-           (dissoc entered ::cell)
-           after)))
+           evidence
+           (when (seq failures) {:behavior-failures failures}))))
+
+(defn- check-verdict [states errors]
+  (cond (or (seq errors) (some #(= :failed (:verdict %)) states)) :failed
+        (and (seq states) (every? #(= :shown (:verdict %)) states)) :presented
+        :else :partial))
 
 (defn- save-catalog-shows!
   "Two small saved shows for the #552 list, written under out-dir."
   [out-dir]
   (vec (for [[show-id label] [[:naut-tour "Naut tour"] [:naut-rehearsal "Naut rehearsal"]]]
          (let [file (io/file out-dir (str (name show-id) ".transit"))
+               _ (io/make-parents file)
                saved (show/create-runtime {:workspace-options nil :workers 1 :model (assoc (demo/model) :show-id show-id)})]
-           (io/make-parents file)
            (try (show/save-show! saved file) (finally (show/stop! saved)))
            {:show-id show-id :name label :handle (keyword "naut" (name show-id)) :source-kind :named
             :revision (.lastModified file) :path file}))))
+
+(defn- show-states! [{:keys [runtime] :as ctx} capture hold-ms]
+  (let [running (atom true)
+        ticker (doto (Thread. #(while @running (try (show/tick! runtime) (catch Throwable _)) (Thread/sleep 10))
+                              "naut-display-ticker")
+                 (.setDaemon true) (.start))]
+    (try
+      (with-redefs [display/process-capture (if capture (constantly capture) display/process-capture)]
+        (mapv (fn [index state] (run-state! ctx state index)) (range) (states hold-ms)))
+      (finally
+        (try (disconnect! ctx)
+             (catch Throwable _)
+             (finally (reset! running false) (.join ticker 1000)))))))
+
+(defn- show-with-claimed-display!
+  [{:keys [bus address port hold-ms backend capture browser-executable out-dir presentation-gate runtime catalog-saves]
+    :or {hold-ms default-hold-ms
+         browser-executable "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}}
+   stage]
+  (vreset! stage :usb-claim)
+  (let [{stats :stats instrumented :backend} (kit/instrumented-backend
+                                               (or backend {:open! push3-usb/open! :write! push3-usb/write! :close! push3-usb/close!}))
+        claim-start (System/nanoTime)
+        claim-local (local-time)
+        _ (println (str claim-local " claiming the Push 3 display (bus " bus ", address " address "); expect about 25 s"))
+        shared (shared-sink (push3-display/sink {:bus bus :address address :backend instrumented}))
+        claim-ms (/ (- (System/nanoTime) claim-start) 1e6)
+        states (try
+                 (vreset! stage :display)
+                 (println (format "%s claimed after %.0f ms" (local-time) claim-ms))
+                 (show-states! {:runtime runtime :presented (atom nil) :device (atom nil) :emit! (atom nil)
+                                :instance-id (atom nil) :stats stats :shared shared :out-dir out-dir
+                                :catalog-saves catalog-saves :presentation-gate presentation-gate
+                                :display-options {:sink (:sink shared) :browser-executable browser-executable
+                                                  :url (str "http://127.0.0.1:" port "/push-display")}}
+                               capture hold-ms)
+                 (finally
+                   (try ((:close! shared))
+                        (catch Exception error
+                          (swap! stats update :errors conj (assoc (#'kit/error-data error) :stage :usb-close))))))
+        s @stats]
+    {:studio-port port
+     :claim {:local-start claim-local :ms claim-ms}
+     :input "virtual Push 3 at the MIDI transport boundary (kit/push-3-bytes, synthetic addresses); no Push 3 MIDI port opened"
+     :states states
+     :timetable (mapv #(select-keys % [:state :local-start :local-end :verdict]) states)
+     :transfers {:header (:header-transfers s) :payload (:payload-transfers s) :bytes (:bytes s)
+                 :opens (:opens s) :closes (:closes s) :errors (:errors s)}
+     :payload-transfer-ms (#'kit/distribution (:payload-ms s))
+     :descriptor (:descriptor s)
+     :verdict (check-verdict states (:errors s))}))
 
 (defn display-features!
   "Claim the tethered Push 3 once (bus/address from push3-display.sh status),
   start Studio on 127.0.0.1:port and show every check 8 state for hold-ms
   in order. :backend replaces the libusb backend and :capture the browser
-  capture (replay tests). :presentation-gate {:hold! f :release! f} (replay
-  tests) is called around the #547 early pad press, so a capture that blocks
-  between hold! and release! keeps the overlay from being presented before
-  that press is handled. Returns the receipt."
-  [{:keys [bus address port hold-ms backend capture browser-executable out-dir presentation-gate]
-    :or {port 4310 hold-ms default-hold-ms
-         browser-executable "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}}]
+  capture in replay tests. A presentation gate holds the #547 overlay until
+  the early pad press is handled. Tests can supply an alternate gate as
+  :presentation-gate {:hold! f :release! f}. Returns the receipt."
+  [{:keys [bus address port out-dir] :or {port 4310} :as options}]
   (let [started (Instant/now)
         out-dir (or out-dir (io/file kit/receipt-root (str "check-8-" (str/replace (str started) ":" ""))))
-        catalog-saves (save-catalog-shows! out-dir)
-        runtime (show/create-runtime {:model (feature-model) :workspace-options nil})
-        ticker (let [running (atom true)
-                     thread (doto (Thread. #(while @running (try (show/tick! runtime) (catch Throwable _)) (Thread/sleep 10))
-                                           "naut-display-ticker")
-                              (.setDaemon true) (.start))]
-                 (fn [] (reset! running false) (.join thread 1000)))
-        web (studio/listen! runtime {:host "127.0.0.1" :port port})
-        {stats :stats instrumented :backend} (kit/instrumented-backend
-                                               (or backend {:open! push3-usb/open! :write! push3-usb/write! :close! push3-usb/close!}))
-        claim-start (System/nanoTime) claim-local (local-time)
-        _ (println (str claim-local " claiming the Push 3 display (bus " bus ", address " address "); expect about 25 s"))
-        shared (shared-sink (push3-display/sink {:bus bus :address address :backend instrumented}))
-        claim-ms (/ (- (System/nanoTime) claim-start) 1e6)
-        _ (println (format "%s claimed after %.0f ms" (local-time) claim-ms))
-        ctx {:runtime runtime :presented (atom nil) :device (atom nil) :emit! (atom nil) :instance-id (atom nil)
-             :stats stats :shared shared :out-dir out-dir :catalog-saves catalog-saves
-             :presentation-gate presentation-gate
-             :display-options {:sink (:sink shared) :browser-executable browser-executable
-                               :url (str "http://127.0.0.1:" (:port web) "/push-display")}}
-        results (atom [])]
+        base {:check :push-3/display-features :issues [547 529 552 530] :at (str started)
+              :bus bus :address address}
+        stage (volatile! :catalog)]
     (try
-      (with-redefs [display/process-capture (if capture (constantly capture) display/process-capture)]
-        (doseq [[index state] (map-indexed vector (states hold-ms))]
-          (swap! results conj (run-state! ctx state index))))
-      (finally
-        (try (disconnect! ctx) (catch Throwable _))
-        (try ((:close! shared)) (catch Throwable _))
-        ((:stop! web)) (ticker) (show/stop! runtime)))
-    (let [s @stats states @results]
-      {:check :push-3/display-features :issues [547 529 552 530] :at (str started)
-       :bus bus :address address :studio-port (:port web)
-       :claim {:local-start claim-local :ms claim-ms}
-       :input "virtual Push 3 at the MIDI transport boundary (kit/push-3-bytes, synthetic addresses); no Push 3 MIDI port opened"
-       :states states
-       :timetable (mapv #(select-keys % [:state :local-start :local-end :verdict]) states)
-       :transfers {:header (:header-transfers s) :payload (:payload-transfers s) :bytes (:bytes s)
-                   :opens (:opens s) :closes (:closes s) :errors (:errors s)}
-       :payload-transfer-ms (#'kit/distribution (:payload-ms s))
-       :descriptor (:descriptor s)
-       :verdict (cond (seq (:errors s)) :failed
-                      (every? #(= :shown (:verdict %)) states) :presented
-                      :else :partial)})))
+      (let [catalog-saves (save-catalog-shows! out-dir)
+            _ (vreset! stage :runtime)
+            runtime (show/create-runtime {:model (feature-model) :workspace-options nil})]
+        (try
+          (vreset! stage :studio)
+          (let [web (studio/listen! runtime {:host "127.0.0.1" :port port})]
+            (try
+              (merge base (show-with-claimed-display! (assoc options :port (:port web) :out-dir out-dir
+                                                             :runtime runtime :catalog-saves catalog-saves)
+                                                       stage))
+              (finally ((:stop! web)))))
+          (finally (show/stop! runtime))))
+      (catch Throwable error
+        (assoc base :verdict :failed :failure (assoc (#'kit/error-data error) :stage @stage))))))
 
 (defn -main
   "lein run -m tolglow.qa.naut-display-features BUS ADDRESS [HOLD-SECONDS] [PORT]"
@@ -437,7 +504,7 @@
   (let [receipt (display-features! {:bus (parse-long bus) :address (parse-long address)
                                     :hold-ms (* 1000 (or (some-> hold parse-long) 15))
                                     :port (or (some-> port parse-long) 4310)})]
-    (pprint/pprint (select-keys receipt [:check :verdict :claim :timetable :transfers :payload-transfer-ms]))
+    (pprint/pprint (select-keys receipt [:check :verdict :failure :claim :timetable :transfers :payload-transfer-ms]))
     (println "receipt:" (kit/write-receipt! receipt))
     (shutdown-agents)
     (System/exit (if (#{:presented} (:verdict receipt)) 0 1))))

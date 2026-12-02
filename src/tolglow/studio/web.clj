@@ -261,23 +261,43 @@
         unavailable-message (constantly (data-response 503 {:message unavailable-message}))
         :else not-found))
 
-(defn- await-acknowledgement [reply]
-  (acknowledgement (deref reply 5000 {:status :pending :message "Command remains queued"})))
+(defn- await-acknowledgement
+  ([reply] (await-acknowledgement reply nil))
+  ([reply receipt-id]
+   ;; A pending reply names the client's receipt, which the projection
+   ;; settles later (#811).
+   (acknowledgement (deref reply 5000 (cond-> {:status :pending :message "Command remains queued"}
+                                        (string? receipt-id) (assoc :receipt-id receipt-id))))))
+
+(def issuer-operations
+  "Operations whose :source names who issued them, which decides human
+  override precedence, agent limits and who owns a scheduled event, a held
+  launch or a connected surface. Elsewhere :source is request data, such as
+  definition text or a video source."
+  #{:command :auto :settings :lighting-scene})
+
+(defn listener-source
+  "The source this listener assigns to a request: every HTTP client speaks as
+  the web operator surface. A client's own :adapter and any other field are
+  ignored, so it cannot claim to be the REPL, an agent, auto, a controller or
+  a device's connection. Its :session-id is kept as the tab's label (heartbeat
+  lease, held launches, its own cancels); it confers no adapter rights."
+  [json-params]
+  (let [session (get-in json-params [:source :session-id])]
+    (cond-> {:adapter :web}
+      (and (string? session) (<= 1 (count session) 128)) (assoc :session-id session))))
 
 (defn- submit-handler [submit! heartbeat! operation]
   (fn [{:keys [json-params]}]
     (heartbeat! (get-in json-params [:source :session-id]))
     (let [payload (cond-> json-params
-                    ;; Only a device's own connection may speak as that surface (#705).
-                    (and (= operation :command) (= "control-surface" (some-> (:op json-params) namespace))
-                         (#{:surface "surface"} (get-in json-params [:source :adapter])))
-                    (assoc-in [:source :adapter] :web)
+                    (issuer-operations operation) (assoc :source (listener-source json-params))
                     (and (= operation :command) (= :page/put (:op json-params))
                          (vector? (get-in json-params [:page :cells])))
                     (update-in [:page :cells] #(into {} (map (fn [{:keys [x y cue-id]}] [[x y] cue-id])) %))
                     (and (= operation :definition) (contains? json-params :source))
                     (assoc :definition (data/read-edn (:source json-params))))]
-      (await-acknowledgement (submit! operation payload)))))
+      (await-acknowledgement (submit! operation payload) (:receipt-id payload)))))
 
 (def ^:private history-operations #{:history/undo :history/redo :history/select})
 
@@ -502,7 +522,17 @@
    (post-actions "/api/video/shader/" video! ok {"audition" :audition} "Video mapping unavailable")
    {"/api/video/shader/save"
     (available video! "Video mapping unavailable"
-               #(await-acknowledgement (video! :save-glsl (:json-params %))))}
+               #(await-acknowledgement (video! :save-glsl (:json-params %))))
+    ;; Uniforms, size and rate as the next version, and its undo/redo (#673).
+    "/api/video/shader/edit"
+    (available video! "Video mapping unavailable"
+               #(await-acknowledgement (video! :save-shader (:json-params %))))
+    "/api/video/shader/undo"
+    (available video! "Video mapping unavailable"
+               #(await-acknowledgement (video! :undo-shader (:json-params %))))
+    "/api/video/shader/redo"
+    (available video! "Video mapping unavailable"
+               #(await-acknowledgement (video! :redo-shader (:json-params %))))}
    (post-actions "/api/fixtures/" fixture! acknowledgement
                  {"search" :search "refresh" :refresh "fetch" :fetch "import" :import "publish" :publish "patch" :patch
                   "aim-check" :aim-check "aim-fit" :aim-fit})

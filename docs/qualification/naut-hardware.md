@@ -1,42 +1,53 @@
 # Push 3 and X-Touch qualification on Naut
 
-This kit closes the hardware gates of #219, #543, #553 and #310 and records
+This kit exercises the hardware checks for #219, #543, #553 and #310 and records
 the tethered-display receipt for [Push display packaging](../push-display-packaging.md).
 It also gives the display route that #529, #547, #552 and #530 need. Each check
 is a command or REPL session that writes an EDN receipt under
 `target/qa/naut-hardware/`. Every scripted check also runs in
 `tolglow.qa.naut-hardware-test` against a virtual Push 3 or X-Touch at the same
-MIDI transport boundary. The physical device is the only untested part.
+MIDI transport boundary, with the physical observations recorded below.
 
 ## Operator script (Live quit, about 10 minutes)
 
-Run from this worktree. Every command prints its receipt path; answer each
-`[y/n]` question in the terminal. Nothing here touches lighting output, Live or
-the FT232R. Each `lein run` takes about 15 s to start.
+Run from the root of this worktree on Naut, using `tolgraven-cpu` in host mode.
+Use the paired Afterglow revision printed by the workflow pin check. Set
+`AFTERGLOW_ROOT` to its checkout if it is outside `../afterglow`. Every check
+prints its receipt path. Answer each `[y/n]` question in the terminal. Each
+JVM command takes about 15 s to start.
 
 ```sh
-export AFTERGLOW_ROOT=/Users/tol/CODE/pixTol/tolglow/.claude/worktrees/afterglow JVM_OPTS=-Xmx3g
-K="lein run -m tolglow.qa.naut-hardware"
+export AFTERGLOW_ROOT="${AFTERGLOW_ROOT:-../afterglow}"
+export JVM_OPTS="${JVM_OPTS:--Xmx3g}"
+pin=$(sed -nE 's/^ +ref: ([a-f0-9]{40})$/\1/p' .github/workflows/tests.yml | sort -u)
+printf 'Afterglow pin: %s\n' "$pin"
+test "$pin" = "$(git -C "$AFTERGLOW_ROOT" rev-parse HEAD)"
+
+naut() {
+  tolgraven-cpu run --mode host -- lein run -m tolglow.qa.naut-hardware "$@"
+}
 ```
+
+If the pin check fails, set `AFTERGLOW_ROOT` to a worktree at the printed revision.
 
 | # | Command | You do | You look at |
 | --- | --- | --- | --- |
-| 1 | `$K motor x-touch` | Hands off, then answer y/n | All nine faders (master included) travel to 3/4, 1/4, 1/2, the top and the bottom, stopping at each |
-| 2 | `$K motor x-touch-ext` | Same | The eight extender faders do the same |
-| 3 | `$K lcd x-touch` | Answer y/n | Top row `XTouch1`…`XTouch8`, bottom row colour names; backlights step off, red, green, yellow, blue, magenta, cyan, white, then match the names; REC, SOLO, MUTE, SELECT rows light in turn; rings sweep. Ends blank and white |
-| 4 | `$K lcd x-touch-ext` | Answer y/n | The same with `XT1`…`XT8` |
-| 5 | `$K rate x-touch` | Wait 20 s, answer y/n | The last 5 s alternate red/blue every 20 ms: a steady magenta, or visible flicker? |
+| 1 | `naut motor x-touch` | Hands off, then answer y/n | All nine faders (master included) travel to 3/4, 1/4, 1/2, the top and the bottom, stopping at each |
+| 2 | `naut motor x-touch-ext` | Same | The eight extender faders do the same |
+| 3 | `naut lcd x-touch` | Answer y/n | Top row `XTouch1`…`XTouch8`, bottom row colour names; backlights step off, red, green, yellow, blue, magenta, cyan, white, then match the names; REC, SOLO, MUTE, SELECT rows light in turn; rings sweep. Ends blank and white |
+| 4 | `naut lcd x-touch-ext` | Answer y/n | The same with `XT1`…`XT8` |
+| 5 | `naut rate x-touch` | Wait 20 s, answer y/n | The last 5 s alternate red/blue every 20 ms: a steady magenta, or visible flicker? |
 | 6 | `dev/qa/naut-hardware/push3-display.sh show-chart 12` | Wait about 25 s for the claim, then 12 s of chart; say what you saw in chat | `RED` `GREEN` `BLUE` `WHITE` left to right, `BOTTOM RIGHT` in the corner, a one-pixel outline, nothing wrapped or cut off |
-| 7 | `$K scenario x-touch/strips` | Follow 22 prompts on the main unit: SELECT twice, touch and move faders, PAN/SEND/PLUG-IN/USER with encoder turns and a push, SOLO and MUTE twice each, PLAY, STOP, PLAY again (check 4) | Scribble names and colours, fader motors reasserting on release, mode LEDs, the blinking MUTE, meters, PLAY/STOP LEDs |
-| 8 | `$K scenario x-touch/desk` | Follow 12 prompts across both units: BANK and CHANNEL on the main unit, SELECT twice and a fader on the extender (check 5) | Both LCDs through an extend link, paging, a mirror link and the unlink; the main fader following the extender's |
-| 9 | `$K push-3-mode user` then `$K capture-layout 1` | Press each prompted control once (8 pads, 9 encoder touches and turns, arrows, Mute, Select, touch strip) | Nothing on the display; the prompts |
-| 10 | `$K scenario push-3/pads target/qa/naut-hardware/push-3-layout-<time>.edn` then `$K push-3-mode live` | Follow the prompts: tap, hold, lean on a pad, Select+pad, encoder, Mute twice | Nothing; the receipt records each step |
+| 7 | `naut scenario x-touch/strips` | Follow 22 prompts on the main unit: SELECT twice, touch and move faders, PAN/SEND/PLUG-IN/USER with encoder turns and a push, SOLO and MUTE twice each, PLAY, STOP, PLAY again (check 4) | Scribble names and colours, fader motors reasserting on release, mode LEDs, the blinking MUTE, meters, PLAY/STOP LEDs |
+| 8 | `naut scenario x-touch/desk` | Follow 12 prompts across both units: BANK and CHANNEL on the main unit, SELECT twice and a fader on the extender (check 5) | Both LCDs through an extend link, paging, a mirror link and the unlink; the main fader following the extender's |
+| 9 | `naut push-3-mode user` then `naut capture-layout 1` | Press each prompted control once (8 pads, 9 encoder touches and turns, arrows, Mute, Select, touch strip) | Nothing on the display; the prompts |
+| 10 | `naut scenario push-3/pads "$layout_receipt"` then `naut push-3-mode live` | Set `layout_receipt` to the path printed in step 9. Follow the prompts: tap, hold, lean on a pad, Select+pad, encoder, Mute twice | Nothing; the receipt records each step |
 
 Steps 1 to 6 fit in ten minutes; steps 7 and 8 take about eight more and steps 9
 and 10 about five. `push-3-mode live` restores Live Mode and MPE aftertouch as
 found; run it even if step 10 is skipped.
-The automatic checks (`$K probe all`, the unattended motor, LCD and rate
-receipts and the chart receipt) already ran on 2026-11-26 and need nobody.
+The automatic checks (`naut probe all`, the unattended motor, LCD and rate
+receipts and the chart receipt) ran on 2026-11-26.
 Check 8 (display-dependent Push 3 features) ran unattended on 2026-11-26 with
 `dev/qa/naut-hardware/push3-display.sh show-features 15` (results below); what
 it showed still needs the operator's eyes.
@@ -301,7 +312,7 @@ Push 2 also has a `User Port`, and the X-Touch has `INT`. Afterglow's
 `:expected-input-name` compares only these names, so it cannot tell the units
 apart. The kit resolves the CoreMIDI4J entries by full name: `CoreMIDI4J - Ableton Push 3 User Port`,
 `CoreMIDI4J - X-Touch INT` and `CoreMIDI4J - X-Touch-Ext`. Run
-`lein run -m tolglow.qa.naut-hardware ports` to see the current indices. They
+`naut ports` to see the current indices. They
 change when devices are connected or removed.
 
 ### Live 12.4.5 (Log.txt and preference files, read only)
@@ -343,8 +354,9 @@ change when devices are connected or removed.
 1. Write down the preferences you will change and restore each one at the end:
    Live control-surface slots 4 and 5 as listed above, and Push 3's Aftertouch Mode (`MPE`).
    Do not save the Live set.
-2. Work in this branch's worktree with `export JVM_OPTS="-Xmx3g"`. All commands below run
-   from the repository root. Receipts land in `target/qa/naut-hardware/`.
+2. Follow the [operator setup](#operator-script-live-quit-about-10-minutes) for the
+   paired Afterglow revision and `naut` shell function. Run from the repository
+   root. Receipts land in `target/qa/naut-hardware/`.
 3. No lighting output is involved. The scenarios run an in-memory show with no sink.
 
 ### Handing a device to the kit and back
@@ -352,7 +364,7 @@ change when devices are connected or removed.
 | Device | Take from Live | Give back to Live | Confirm |
 | --- | --- | --- | --- |
 | X-Touch and XT | Live → Settings → Link, Tempo & MIDI: set Control Surface slots 4 (`XTouchXT`) and 5 (`XTouch`) to **None** | Set slot 4 back to `XTouchXT` and slot 5 to `XTouch`, with their inputs and outputs as listed above | `Log.txt` prints a new `Midi Remote Scripts:` block with both scripts. The LCD shows Live's track names again |
-| Push 3 MIDI | With Live running: switch Push 3 to **User Mode** ([Ableton manual, User Mode](https://www.ableton.com/en/push/manual/#user-mode)) and set **Aftertouch Mode** to **Poly** in Push's Setup. With Live quit: `lein run -m tolglow.qa.naut-hardware push-3-mode user` | Return to Live mode and Aftertouch Mode **MPE** (`push-3-mode live` with Live quit) | Pads launch Live clips again. `PushPreferences.json` shows `"aftertouch_mode": "mpe"`; `push-3-mode` receipts read the aftertouch mode back |
+| Push 3 MIDI | With Live running: switch Push 3 to **User Mode** ([Ableton manual, User Mode](https://www.ableton.com/en/push/manual/#user-mode)) and set **Aftertouch Mode** to **Poly** in Push's Setup. With Live quit: `naut push-3-mode user` | Return to Live mode and Aftertouch Mode **MPE** (`naut push-3-mode live` with Live quit) | Pads launch Live clips again. `PushPreferences.json` shows `"aftertouch_mode": "mpe"`. `push-3-mode` receipts read the aftertouch mode back |
 | Push 3 display | **Quit Live.** Live's Push 3 helper holds interface 0 even in User Mode | Start Live again and reopen the set without saving | `dev/qa/naut-hardware/push3-display.sh status` lists `Push3` as interface-0 holder again |
 
 ## Checks needing the operator
@@ -370,20 +382,23 @@ The times assume the operator is at the controllers with this page open.
 | 7 | Tethered display chart and descriptor receipt | #219, push-display-packaging | libusb; Live quit | 2 min |
 | 8 | Display-dependent Push 3 features | #529, #547, #552, #530 | Check 7 passed; Live quit | 10 min |
 
-Including the handoffs, the full pass takes about 40 minutes. Checks 1–6 work without libusb and without quitting Live.
+Including the handoffs, the full pass takes about 40 minutes. Checks 1–6 work
+without libusb. Quit Live for check 1 so the Push 3 answers the probes.
 
 ### 1. Identity and firmware probes (automatic once started)
 
 ```sh
-lein run -m tolglow.qa.naut-hardware probe all
-lein run -m tolglow.qa.naut-hardware probe push-3/identity    # or any single probe
+naut probe all
+naut probe push-3/identity    # or any single probe
 ```
 
 - Each probe sends one query and waits 1.5 s for the reply. Push 3: the Universal Identity
   Request `F0 7E 7F 06 01 F7` on the User Port (`push-3/identity`) and on the Live Port
   (`push-3/identity-live-port`). X-Touch and XT: the MCU version query `F0 00 00 66 dd 13 00 F7`
   and device query `F0 00 00 66 dd 00 F7` (`dd` = 14 main, 15 extender), plus Universal
-  Identity, which these units ignore.
+  Identity, which these units ignore. Silence is accepted only for the two
+  X-Touch Universal Identity probes. Other silent probes and transport errors
+  produce a nonzero exit status.
 - Receipt: `:verdict` (`:answered`, `:no-reply` or `:error` with the exception), reply bytes and
   latency, decoded fields, and a summary of any other input (counts by status byte and a
   sample). Results on this Mac are under "Hardware results" above. With Live running, the
@@ -394,8 +409,8 @@ lein run -m tolglow.qa.naut-hardware probe push-3/identity    # or any single pr
 Hand the Push 3 MIDI to the kit (User Mode, Poly Aftertouch), then run:
 
 ```sh
-lein run -m tolglow.qa.naut-hardware capture-layout      # all 8 pad rows
-lein run -m tolglow.qa.naut-hardware capture-layout 2    # bottom two rows only
+naut capture-layout      # all 8 pad rows
+naut capture-layout 2    # bottom two rows only
 ```
 
 - The kit opens only the Push 3 User Port **input**. Its transport has no output.
@@ -409,7 +424,9 @@ lein run -m tolglow.qa.naut-hardware capture-layout 2    # bottom two rows only
 ### 3. Push 3 pads, pressure, encoder and modifier (#219, #543)
 
 ```sh
-lein run -m tolglow.qa.naut-hardware scenario push-3/pads target/qa/naut-hardware/push-3-layout-<time>.edn
+# Replace the example with the receipt path printed by capture-layout.
+layout_receipt='target/qa/naut-hardware/push-3-layout-2026-11-26T061234.567Z.edn'
+naut scenario push-3/pads "$layout_receipt"
 ```
 
 Prompts in order. Each step passes when the committed show model shows the
@@ -432,7 +449,7 @@ received with a timestamp. The session sends no bytes to the Push 3. The test ch
 Set slots 4 and 5 to None, then run:
 
 ```sh
-lein run -m tolglow.qa.naut-hardware scenario x-touch/strips
+naut scenario x-touch/strips
 ```
 
 This connects the main unit through `show/connect-device! :x-touch`, so it runs
@@ -475,7 +492,7 @@ extender is no longer configured with its own channel offset.
 ### 5. Main unit and extender as one desk (#553, #310, #705, #706)
 
 ```sh
-lein run -m tolglow.qa.naut-hardware scenario x-touch/desk
+naut scenario x-touch/desk
 ```
 
 Both units attach as their own surfaces (`naut-x-touch`, `naut-x-touch-ext`),
@@ -507,9 +524,9 @@ colours, rings, meters and lit LEDs; the faders stay where they are, so run
 ### 4a. Motor sweep and LCD/LED pattern (#553, #310)
 
 ```sh
-lein run -m tolglow.qa.naut-hardware motor x-touch      # motor x-touch-ext for the extender
-lein run -m tolglow.qa.naut-hardware lcd x-touch        # lcd x-touch-ext
-lein run -m tolglow.qa.naut-hardware rest x-touch       # faders to zero, LCD blank, LEDs off
+naut motor x-touch      # motor x-touch-ext for the extender
+naut lcd x-touch        # lcd x-touch-ext
+naut rest x-touch       # faders to zero, LCD blank, LEDs off
 ```
 
 `motor` drives every fader to 0.75, 0.25, 0.5, 1.0 and 0 and records any message
@@ -517,13 +534,14 @@ the unit sends back; MCU units send none for motor moves (`:no-position-readback
 so the y/n answer is the travel evidence. `lcd` writes both rows, steps the
 backlight colours, lights the REC/SOLO/MUTE/SELECT rows and sweeps the rings.
 Both end at `rest-state` and probe firmware afterwards. Add `--unattended` to
-skip the y/n question.
+skip the y/n question. An explicit `n` records `:operator-rejected` and returns
+a nonzero exit status even if the firmware responds afterwards.
 
 ### 6. LCD/color rate and flicker (#310)
 
 ```sh
-lein run -m tolglow.qa.naut-hardware rate x-touch
-lein run -m tolglow.qa.naut-hardware rate x-touch-ext
+naut rate x-touch
+naut rate x-touch-ext
 ```
 
 The kit sends top-row LCD text at 10, 25 and 50 Hz for 5 s each, on fixed deadlines.
@@ -543,12 +561,15 @@ dev/qa/naut-hardware/push3-display.sh status      # IORegistry only
 dev/qa/naut-hardware/push3-display.sh list        # safe with Live running
 # Quit Live. Then:
 dev/qa/naut-hardware/push3-display.sh status      # interface-0 holder must be "none"
+mkdir -p target/qa/naut-hardware
 dev/qa/naut-hardware/push3-display.sh inspect > target/qa/naut-hardware/push-3-descriptor.edn
 dev/qa/naut-hardware/push3-display.sh show-chart 12
 ```
 
 - `inspect` and `show-chart` refuse while any process holds interface 0 (exit 4), and refuse
   without libusb (exit 3).
+- Before opening the device, `inspect`, `show-chart` and `show-features` require
+  a successful IORegistry check that finds interface 0 and no user client.
 - `show-chart` runs `tolglow.qa.naut-hardware display-chart`, which prints and writes a receipt:
   stage timing, first-frame time, frame and transfer counts, bytes, per-transfer durations,
   refresh rate, libusb errors and the verified descriptor. Expect about 25 s before the
@@ -560,38 +581,54 @@ dev/qa/naut-hardware/push3-display.sh show-chart 12
 
 ### 8. Display-dependent Push 3 features (#529, #547, #552, #530)
 
-These run on the tethered display, so Live stays quit. Start the Tolglow REPL
-(`lein repl`) and connect the Push 3 with the layout from check 2 and the
-display address from check 7:
+These run on the tethered display, so Live stays quit. Prepare the Studio
+production build in this worktree and start the Tolglow REPL on Naut.
+
+```sh
+npm ci
+tolgraven-cpu run --mode host -- npm run studio:build
+tolgraven-cpu run --mode host -- lein repl
+```
+
+Use the full eight-row layout receipt from `naut capture-layout` in check 2
+so every variation and ratio pad has an address. Use the bus and address
+from check 7. The session opens the Push 3 User Port for input and for
+variation-overlay LED feedback.
 
 ```clojure
 (require '[tolglow.show :as show] '[clojure.edn :as edn]
-         '[afterglow.control.devices.transports :as transports]
+         '[afterglow.control.devices.session :as device-session]
+         '[tolglow.studio :as studio]
+         '[tolglow.qa.naut-display-features :as features]
          '[tolglow.qa.naut-hardware :as kit])
-(def runtime (show/create-runtime {:model (kit/qualification-model) :workspace-options nil}))
-(def ticker (future (while true (show/tick! runtime) (Thread/sleep 10))))
 (def layout (:layout (edn/read-string (slurp "target/qa/naut-hardware/push-3-layout-<time>.edn"))))
+(def runtime (show/create-runtime {:model (features/feature-model) :workspace-options nil :recovery false}))
+(def web (studio/listen! runtime {:host "127.0.0.1" :port 4310}))
+(def ticker (future (while true (show/tick! runtime) (Thread/sleep 10))))
 (def display (show/push-browser-display runtime
                {:device :push-3 :usb {:bus 1 :address 12}  ; from push3-display.sh status
                 :browser-executable "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-                :url "http://127.0.0.1:4310/push-display"  ; Studio started on port 4310
+                :url (str "http://127.0.0.1:" (:port web) "/push-display")
                 :presentation-receipts? true}))
 (def push (show/connect-device! runtime :push-3
-            {:session-id "naut-push-3-display" :user-mode? true :expression-mode :poly-aftertouch
-             :cue-gestures? true :cue-variation-pads? true :display display :layout layout
-             :midi (kit/input-transport :push-3)
-             :encoder-bindings {:encoder-1 {:param :level} :encoder-2 {:param :count}}
-             :button-bindings {:select :cue-gesture :up :variation/cycle :right :page-right :left :page-left}}))
+            (-> features/push-options
+                (assoc :cue-gestures? true :display display :layout layout :midi (kit/midi-transport :push-3))
+                (assoc-in [:button-bindings :select] :cue-gesture))))
+(def launch (deref (show/submit! runtime {:op :cue/launch :cue-id :ember}) 3000 :timeout))
+(:status launch)
 ;; ... exercise as below, then:
-(show/disconnect-device! runtime "naut-push-3-display") (future-cancel ticker) (show/stop! runtime)
+(show/disconnect-device! runtime "naut-push-3-display")
+(future-cancel ticker)
+((:stop! web))
+(show/stop! runtime)
 ```
 
 | Issue | What to do | What to record |
 | --- | --- | --- |
-| #547 | Launch Tap, press Up (variation cycle), choose a pad variation, then press a pad before the overlay appears | Photo and clip of the overlay, the receipt showing the early press refused, the level change |
-| #529 | Touch encoder 1 on a running cue and wait for the chooser, select, lift | Clip of the chooser frame and the return to the cue grid |
-| #552 | Disconnect `push`, then connect through `tolglow.controllers.content-browser-display/connect-device!` with `:catalog-controls` on captured unused buttons, including `:next-kind` ([Browse saved shows](../push-display-packaging.md#browse-saved-shows)). Browse effects and cues, then open a working-recovery checkpoint | Photo of the list, selection preserved on Back, the restore receipt |
-| #530 | Press Layout for the simulator, touch one encoder, then two | Still and clip of the untouched, single-touch and two-touch layouts |
+| #547 | Once Ember's launch is `:accepted`, press Up (variation cycle), then press a pad before the overlay appears. Press it again after the overlay appears | Photo and clip of the overlay. Compare `(get-in @(:state runtime) [:model :instances (:instance-id launch) :params])` after each press and record `(:last-ack (device-session/snapshot push))` |
+| #529 | Cycle Up until the overlay closes. Touch encoder 1 on Ember and wait for the chooser, select a ratio, then lift | Clip of the chooser frame and the return to the cue grid |
+| #552 | Disconnect `push`, then follow [Browse saved shows](../push-display-packaging.md#browse-saved-shows) to connect through `tolglow.controllers.content-browser-display/connect-device!`. Map `:catalog-controls` to addresses verified on unused buttons, including `:next-kind`, and supply a throwaway saved show in `:catalog-saves` for preview. Browse shows, effects and cues. The separate checkpoint procedure requires a runtime with a checkpoint | Photo of the list and selection preserved on Back |
+| #530 | Select `:simulator` through `@(show/submit! runtime :settings {:scope :controllers :values {:push-display {:mode :simulator}}})`, then touch encoder 2 and add encoder 3. Repeat with `:parameters` | Stills and clips of the untouched, single-touch and two-touch layouts in both modes |
 
 **Scripted run.** With `node_modules` and a Studio production build in the
 worktree, and Live quit:
@@ -605,10 +642,13 @@ the table under "Push 3 display-dependent states", with one state added since
 that run: since #729 the variation cycle opens a knob-look overlay (eight
 top-row slots, `:knob-presets`) after the parameter rows, so the run now holds
 `knob-looks` after `variation-rows` and presses Up once more to close the
-overlay. It writes one receipt with a
-per-state entry (input, presented view, frames captured, transfers, PNG and its
-SHA-256). Input is a virtual Push 3 with synthetic addresses, so the operator
-only watches. `tolglow.qa.naut-display-features-test` runs the same sequence
+overlay. It writes one receipt with a per-state entry (input, presented view,
+frames captured, transfers, PNG and its SHA-256). Each PNG and view come from
+the same completed display transfer. The CLI succeeds when every expected
+view is presented and the scripted input checks pass. A failure during startup
+records its stage and error in the receipt and returns a nonzero exit status.
+Input is a virtual Push 3 with synthetic addresses, so the operator only
+watches. `tolglow.qa.naut-display-features-test` runs the same sequence
 with a replay backend and an injected capture. The REPL session above remains
 the way to drive the same states from the real controls once check 2 has a
 layout.
@@ -617,8 +657,7 @@ layout.
 
 - **#532 on Push:** check 4 exercises X-Touch SOLO and MUTE as #532 effect selection; this kit
   has no Push Solo/Mute step.
-- **#545:** the Select and Reorder grids are implemented for Push 2 only. Push 3 needs the
-  adapter first.
+- **#545:** the Select and Reorder grids are outside the Naut kit.
 - MPE expression (the operator's current Push setting) is not part of this kit. The kit uses
   Poly Aftertouch, which the User Mode profile supports.
 
@@ -637,10 +676,8 @@ layout.
   motor step of check 4 can only assert that feedback was sent, not that the
   fader arrived.
 
-- `open-push-3!` adds a refresh cadence only when a `:display` is given. Without one,
-  a MIDI-only Push 3 session never reaches its hold deadline, so with `:cue-gestures? true` a
-  long hold behaves like a tap. The kit passes `:schedule!` itself. The replay test
-  fails without it.
+- Afterglow's Push 3 session owns the hold cadence for MIDI-only connections
+  (afterglow#162). The kit uses that cadence for the pad scenario.
 - Pressure that arrives before the hold deadline does not change the held cue. Real pads send
   aftertouch continuously, so the replay sends pressure again after the deadline.
 - `transports/midi-transport` checks only `MidiDevice$Info.getName`, which is ambiguous
@@ -649,7 +686,7 @@ layout.
 ## Hardware-free verification
 
 ```sh
-lein test :only tolglow.qa.naut-hardware-test tolglow.qa.naut-display-features-test
+tolgraven-cpu run --mode host -- lein test tolglow.qa.naut-hardware-test tolglow.qa.naut-display-features-test
 ```
 
 This runs every probe, the full 89-control layout capture, the Push 3 pad scenario on the captured layout, both
