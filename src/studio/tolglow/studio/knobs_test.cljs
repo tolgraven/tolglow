@@ -231,6 +231,17 @@
              (@#'knobs/envelope-edit stepped {:attack "0" :release ""}))))
     (is (@#'knobs/saved-accelerate-offered? {:schema {:type :vector :step 0.5}}))))
 
+(deftest saved-envelope-keeps-authored-transit-decimal-and-integer-timings
+  (let [[decimal integer] (transit/decode "[\"~f1.234567890123456789\",\"~n3\"]")]
+    (doseq [[typed text] [[decimal "1.234567890123456789"] [integer "3"]]]
+      (let [link (assoc (saved-envelope-link) :envelope {:attack {:beats typed}})
+            open (:db (envelope-transition (envelope-db link) ::knobs/toggle-envelope))
+            draft (:db (envelope-transition open ::knobs/draft-envelope :accelerate "3/4"))
+            request (get-in (envelope-transition draft ::knobs/save-envelope) [:fx 0 1 :fields])]
+        (is (= text (:attack (@#'knobs/envelope-form (:envelope link)))))
+        (is (= {:accelerate {:beats (transit/->BeatFraction "3" "4")}} (:envelope-changes request)))
+        (is (identical? typed (get-in request [:expected-envelope :attack :beats])))))))
+
 (deftest changing-steps-keeps-acceleration-available-for-continuous-links
   (let [choice (some #(when (= "tint · saturation" (:label %)) %) (knobs/destination-choices show))
         target (knobs/knob-link-target (get-in show [:knobs :knobs 0]))

@@ -112,6 +112,50 @@
       (is (< (Math/abs (- x1 x2)) 1.0e-9) (pr-str {:t t :at-25 x1 :at-40 x2})))
     (is (= 0.1 (second (at-25 2900)) (second (at-40 2900))))))
 
+(deftest a-partial-envelope-edit-uses-the-current-link-and-keeps-motion-continuous
+  (let [rt (runtime)
+        original {:attack {:beats 1.0} :release {:bars 7/8} :accelerate {:beats 3/4}}
+        link (assoc (link original) :range [1/8 7/8] :unit :dmx)
+        repl-link (assoc link :range [1/4 7/8] :direction :down)
+        studio-edit {:op :knob/link :knob-id "k" :link (select-keys link [:id :destination])
+                     :expected-envelope (assoc original :attack {:beats 1})
+                     :envelope-changes {:attack {:beats 9/2}}}
+        knob #(get-in (model-of rt) [:knobs :knobs "k"])
+        saved #(first (:links (knob)))
+        position #(knobs/output-level (model-of rt) (knob) (saved))
+        velocity #(knobs/output-velocity (model-of rt) (knob) (saved))]
+    (try
+      (submit! rt 0 {:op :knob/create :knob-id "k" :name "K" :links [link]})
+      (submit! rt 10 {:op :knob/link :knob-id "k" :link repl-link :source {:adapter :repl}})
+      (turn! rt 20 0.0)
+      (turn! rt 100 1.0)
+      (show/tick! rt 300)
+      (let [before (position)
+            speed (velocity)
+            dimmer (level rt)]
+        (is (< 0.0 before 1.0))
+        (is (pos? speed))
+        (is (true? (:replaced? (submit! rt 300 studio-edit))))
+        (is (< (Math/abs (- before (position))) 1.0e-12))
+        (is (< (Math/abs (- speed (velocity))) 1.0e-12))
+        (is (< (Math/abs (- dimmer (level rt))) 1.0e-12))
+        (is (= (assoc original :attack {:beats 9/2}) (:envelope (saved))))
+        (is (= (select-keys repl-link [:range :direction :destination :unit])
+               (select-keys (saved) [:range :direction :destination :unit]))))
+      (let [before (knob)
+            reply (show/submit! rt :command (assoc studio-edit :envelope-changes {:attack {:beats 3}}))]
+        (show/tick! rt 300)
+        (let [ack (deref reply 5000 ::missing)]
+          (is (= :rejected (:status ack)))
+          (is (= :invalid-knob (:code ack)))
+          (is (= before (knob)))))
+      (submit! rt 300 (assoc studio-edit :expected-envelope (:envelope (saved))
+                            :envelope-changes {:attack nil :release nil :accelerate nil}))
+      (is (nil? (:envelope (saved))))
+      (is (nil? (:motion (knob))))
+      (is (== 1/4 (level rt)))
+      (finally (show/stop! rt)))))
+
 (deftest a-follower-freezes-on-stop-and-keeps-its-musical-time-across-a-rebase
   (let [rt (runtime)]
     (try

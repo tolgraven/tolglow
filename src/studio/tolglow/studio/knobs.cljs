@@ -2,6 +2,7 @@
   "Linked knobs panel (#666). Reads the shared :knobs projection and sends the
   same :knob/* owner commands as the REPL and Push. See docs/linked-knobs.md."
   (:require [clojure.string :as str]
+            [cognitect.transit :as wire]
             [re-frame.core :as rf]
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]
@@ -207,8 +208,13 @@
       (and exact? denominator) {unit (transit/->BeatFraction numerator (str/replace denominator #"^0+" ""))}
       :else {unit n})))
 
+(defn- tagged-duration-text [n]
+  ;; Standard Transit numeric tags retain the JVM's decimal and integer strings.
+  (when (or (wire/bigdec? n) (wire/bigint? n)) (.-rep ^js n)))
+
 (defn- positive-duration? [duration]
-  (when-let [[_ n] (first duration)] (pos? (transit/fraction-value n))))
+  (when-let [[_ n] (first duration)]
+    (pos? (if-let [text (tagged-duration-text n)] (js/Number text) (transit/fraction-value n)))))
 
 (defn- envelope-error [stages invalid-message]
   (cond
@@ -271,7 +277,9 @@
       (cond-> (nil? (:quantize link)) (dissoc :quantize))))
 
 (defn- duration-value-text [n]
-  (if (transit/fraction? n) (str (:numerator n) "/" (:denominator n)) (str n)))
+  (if (transit/fraction? n)
+    (str (:numerator n) "/" (:denominator n))
+    (or (tagged-duration-text n) (str n))))
 
 (defn- stage-unit [envelope stage]
   (or (ffirst (get envelope stage)) :beats))

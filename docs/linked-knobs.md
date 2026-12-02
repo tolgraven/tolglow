@@ -363,8 +363,8 @@ Use a decimal or exact fraction, such as `3/4`. Zero or a blank makes an attack
 or release immediate, or clears acceleration for a linear slew. A stage keeps
 its committed units, including bars or phrases set at the REPL. New stages use
 beats. The owner applies only the timing fields you changed, preserving the
-other timings and mapping settings. An accelerating link that is already
-moving carries its current level and velocity into the updated move.
+other timings and mapping settings. A moving link carries its current level
+and velocity into an updated envelope that uses acceleration.
 
 The open fields follow REPL edits while there is no local draft. If the
 envelope changes while you are typing, **Use current envelope** loads the
