@@ -665,7 +665,7 @@
                    calibration/disarm-restored photometry/disarm fog-scan/disarm)
          _ (when-not (or (nil? (:effect-log! options)) (ifn? (:effect-log! options)))
              (throw (ex-info "Effect log sink must be callable" {})))
-         _ (when-not (contains? #{nil true false} (:typed-layers? options))
+         _ (when-not (boolean? (get options :typed-layers? true))
              (throw (ex-info "Typed layers must be true or false" {:typed-layers? (:typed-layers? options)})))
          compile-worker (compile-worker options)
          reference (:section-reference options)

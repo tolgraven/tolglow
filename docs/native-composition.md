@@ -89,7 +89,8 @@ and restore the identity and order of active members and release tails.
 The [64-head compound benchmark](performance/compound-layers.md) compares
 individual launches, an opaque macro and a translucent transformed macro.
 The [pixel modifier benchmark](performance/pixel-modifiers.md) measures colour
-modifiers over 2,048 pixels, which Afterglow composes from typed colour columns.
+modifiers over 2,048 RGB pixels and checks the typed and general paths against
+the same captured ArtDMX output, including a white-only fixture.
 
 ## Edit sequence steps from code
 

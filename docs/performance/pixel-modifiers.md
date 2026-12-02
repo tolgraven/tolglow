@@ -2,18 +2,21 @@
 
 A colour modifier is a native layer member that rewrites the colour beneath
 it. Examples are the keyhole bloom, the colour guard, the shading bloom and
-the darkening sparkle. On a large pixel rig it used to cost more than a whole
-frame. Afterglow now composes these modifiers from typed colour columns into
-one owned typed batch (#908). The design is in
-[Afterglow's native layer notes](https://github.com/tolgraven/afterglow/blob/master/doc/architecture/native-layers.md#typed-colour-layers).
+the darkening sparkle. Afterglow composes eligible colour modifiers from typed
+colour columns into an owned typed batch. The implementation merged in
+Afterglow #175 and is included in Tolglow's paired revision `b80b3452`.
+[Afterglow's native layer notes](https://github.com/tolgraven/afterglow/blob/b80b3452fd36fa34712bffc4abcf3521f6c6c5ee/doc/architecture/native-layers.md#typed-colour-layers)
 
 ```sh
 AFTERGLOW_ROOT=../afterglow lein with-profile +benchmark run -m tolglow.perf.pixel-modifiers [warmup samples [pixels]]
 ```
 
-Every case runs the same moving positional wash over 2,048 RGB pixels, three
-channels each, at priority 10. Each modifier case adds modifiers over all
-pixels:
+The default run uses 100 warmup and 300 measured ticks, with 2,048 RGB pixels
+and one white-only head. Supply positive warmup and sample counts together.
+The optional pixel count must be between 128, which supplies two full rows of
+the grid, and 5,570,390, which leaves one Art-Net universe for the white head.
+Each case starts with the same moving positional RGB wash at priority 10 and
+a white level of 0.4. The modifiers target the entire rig.
 
 | Case | Modifier |
 | --- | --- |
@@ -25,30 +28,33 @@ pixels:
 | `:multiply-translucent` | The keyhole launched at instance opacity 0.6, so it mixes over the wash |
 | `:color-guard-hdr` | The colour guard over the same wash with HDR on, against `:wash-hdr` |
 
-The guard, shading bloom and sparkle use the same expressions as the
-post-effects in #920. The benchmark authors them directly, so it does not
-depend on that branch. Each case is a separate show runtime with two effect
-workers and an in-memory ArtDMX sink, and the cases are interleaved frame by
-frame. Every modifier must change its baseline's bytes on every frame.
+The guard, shading bloom and sparkle use the expressions from the #920
+post-effects. Each case runs an independent show runtime with two effect
+workers and an in-memory ArtDMX sink. The cases are interleaved tick by tick.
+Every warmup and measured tick must send one fresh capture covering all
+patched universes, each with a complete 512-byte DMX payload. The white-only
+head must send 102 in its DMX slot. Each modifier must change a patched RGB
+slot relative to its wash. The guard-and-sparkle case must also change a
+patched RGB slot relative to the guard alone.
 
 The `-general` lanes repeat each modifier case with the runtime option
 `:typed-layers? false`. That option composes every native layer on
 Afterglow's general path, and those lanes must send the same packets as the
-typed lanes on every frame. Afterglow reports in each frame's metadata
-whether typed composition rendered it, or why it fell back. When the paired
-Afterglow has the typed path (`:typed-path?` in the report), the benchmark
-fails if a typed lane renders any frame without it. Each lane's
-`:composition` counts its frames by outcome. The time is a complete
-`show/tick!`, including the effect workers' evaluation of each modifier's
-own output. Allocation counts the frame owner and the effect workers.
+typed lanes on every frame. The benchmark checks Afterglow's composition
+metadata to verify the path each modifier lane took. On companion revisions
+without typed composition, both lanes exercise the general path.
+`:typed-path?` records availability, `:composition` counts measured
+frames by path, and `:capture` reports the verified ticks per lane and
+patched universes. The timer measures a complete `show/tick!` with effect
+evaluation, composition and ArtDMX encoding. Packet validation and
+cross-lane comparisons run after each timed tick. Allocation counts the
+frame owner and the effect workers.
 
-## Results
+## Historical RGB measurements
 
-[Raw reports](../benchmarks/2026-11-28-pixel-modifiers.edn)
-
-All runs used an Apple M4 Pro with OpenJDK 25.0.2 and the benchmark
-profile's fixed 768 MiB heap. Each case ran 100 warmup and 300 measured
-frames. Other agents shared the machine.
+These November runs used a 2,048-head RGB rig on a shared Apple M4 Pro with
+OpenJDK 25.0.2 and a fixed 768 MiB heap. Each case ran 100 warmup and 300
+measured frames. [Raw reports](../benchmarks/2026-11-28-pixel-modifiers.edn)
 
 | Run | Tolglow | Afterglow | One-minute load average |
 | --- | --- | --- | --- |
@@ -71,20 +77,21 @@ The before run predates the translucent and HDR cases.
 
 **Before:** one modifier added 28.0 ms (`:multiply`), 21.9 ms
 (`:rotate-hue`), 28.1 ms (`:color-grade`) or 28.2 ms (`:color-guard`) to the
-wash's median. The guard and sparkle together added 56.8 ms. Every frame of
-the modifier cases exceeded 25 ms.
+wash's median. The guard and sparkle together added 56.8 ms. The hue turn
+exceeded 25 ms on 60 of 300 frames. Each other modifier case exceeded 25 ms
+on all 300 frames.
 
 **After:** an opaque single modifier adds between -0.05 and 0.07 ms to the
 median, which is within noise. The translucent keyhole adds 0.11 ms, the HDR
-guard 0.45 ms over the HDR wash, and the guard and sparkle 0.77 ms. No frame
-exceeded 25 ms. Every typed-lane frame reported typed composition.
+guard 0.45 ms over the HDR wash, and the guard and sparkle 0.77 ms. Every
+typed-lane frame reported typed composition and finished within 25 ms.
 
 In the same after run, the general-path lanes added 31.9 ms (`:multiply`),
 31.8 ms (translucent `:multiply`), 30.5 ms (HDR guard) and 63.5 ms (guard
 and sparkle). They sent the same DMX as the typed lanes on every frame.
 
-The speed comes from composing in primitive arrays rather than per-head maps
-and colour records. The translucent case is as fast as the opaque one. A
+The typed path replaces per-head maps and colour records with primitive arrays.
+The translucent and opaque keyhole timings were close in this run. A
 review measured the same thing at the `resolve-contributions` level: an
 opaque `:multiply` added 0.20 ms, layer opacity 0.8 added 0.23 ms, member
 opacity 0.6 added 0.21 ms and target weights of 0.9 added 0.30 ms, against
@@ -102,12 +109,12 @@ product and the composition report. The raw file keeps that run as
 
 ## Limits
 
-The typed path applies to typed batches, the default `:batch? true` runtime.
-A `:batch? false` runtime emits assignment rows, so its modifiers stay on the
-general path. The exception is a transform-only member such as the hue turn.
-Multi-member groups, `:targets :previous` and transforms of other attributes
-also stay on the general path. A frame's metadata names which of these
-applied.
+The default `:batch? true` runtime can compose typed colour batches. A
+`:batch? false` runtime emits assignment rows and uses the general path for
+modifiers that write input rows. A transform-only member such as the hue
+turn remains eligible for typed composition. Multi-member groups, dynamic
+`:targets :previous` and transforms of other attributes use the general
+path. Frame metadata reports typed composition or the fallback reason.
 
 The measurements exclude Studio and preview projection, and network or
-device output.
+device output. The 25 ms counts describe measured owner tick durations.

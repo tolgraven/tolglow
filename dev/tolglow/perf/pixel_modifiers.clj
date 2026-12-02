@@ -1,10 +1,9 @@
 (ns tolglow.perf.pixel-modifiers
   "Measure what one colour modifier adds to a complete show tick on a large
   pixel rig (#908). Every case runs the same positional wash over 2,048 RGB
-  pixels; each modifier case adds one native layer modifier at a higher
-  priority over all of them. The cases are interleaved frame by frame, two
-  effect workers render each case and an in-memory ArtDMX sink captures the
-  frame. Each modifier case must change the wash's bytes on every frame.
+  pixels and one white-only head. The higher-priority modifiers target the
+  entire rig. Each interleaved tick captures all patched universes in memory
+  and checks that the modifier changes RGB while preserving white.
 
   `-general` lanes repeat each modifier case on Afterglow's general native
   layer path (runtime option `:typed-layers? false`) and require byte-equal
@@ -16,6 +15,8 @@
 
     AFTERGLOW_ROOT=../afterglow lein with-profile +benchmark run -m tolglow.perf.pixel-modifiers [warmup samples [pixels]]"
   (:require [afterglow.control.model :as control]
+            [afterglow.output.artnet :as artnet]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [tolglow.bench-show :as bench]
             [tolglow.effects :as fx]
@@ -45,15 +46,84 @@
 
 (defn- floor [value] (op :floor value))
 
+(def ^:private pixels-per-universe 170)
+
+(def ^:private min-pixels 128)
+
+(def ^:private max-pixels (* pixels-per-universe 32767))
+
+(def ^:private dmx-offset 18)
+
+(def ^:private dmx-size 512)
+
+(def ^:private white-level 0.4)
+
+(def ^:private white-byte 102)
+
 (defn pixels
   "RGB pixels in a 64-column grid, 11 m wide and 5 m tall, three channels each."
   [n]
-  (mapv (fn [i]
-          (let [column (mod i 64) row (quot i 64) offset (* 3 i)]
-            {:id (str "pixel-" i) :universe (inc (quot offset 510)) :address (inc (mod offset 510))
-             :position [(- (* 11.0 (/ column 63.0)) 5.5) (* 5.0 (/ row (max 1.0 (dec (Math/ceil (/ n 64.0)))))) 0.0]
-             :channels {:red 1 :green 2 :blue 3}}))
-        (range n)))
+  (when-not (and (pos-int? n) (<= min-pixels n max-pixels))
+    (throw (ex-info "Pixel count must fit at least two rows and leave an Art-Net universe for the white fixture"
+                    {:pixels n :min-pixels min-pixels :max-pixels max-pixels})))
+  (let [last-row (double (quot (dec n) 64))]
+    (mapv (fn [i]
+            (let [column (mod i 64) row (quot i 64)]
+              {:id (str "pixel-" i) :universe (inc (quot i pixels-per-universe))
+               :address (inc (* 3 (mod i pixels-per-universe)))
+               :position [(- (* 11.0 (/ column 63.0)) 5.5) (* 5.0 (/ row last-row)) 0.0]
+               :channels {:red 1 :green 2 :blue 3}}))
+          (range n))))
+
+(defn capture-sink
+  "Capture owned ArtDMX packets at the show transport boundary. Reset :latest
+  before a tick and check the recorded frame number afterwards."
+  []
+  (let [latest (volatile! nil)]
+    {:latest latest
+     :description {:type :artdmx-capture :network false}
+     :send! (fn [universes frame-number]
+              (vreset! latest {:frame-number frame-number
+                               :sends (inc (:sends @latest 0))
+                               :packets (into {} (map (fn [[u bytes]] [u (artnet/artdmx-packet u 1 bytes)])) universes)}))
+     :close! (fn [])}))
+
+(defn- unsigned-byte [^bytes packet index]
+  (bit-and (aget packet index) 0xff))
+
+(defn captured-packets!
+  "Require one current send with a complete ArtDMX payload for every patched universe."
+  [sink frame-number expected-universes]
+  (let [{:keys [sends packets] captured-frame :frame-number} @(:latest sink)
+        actual-universes (set (keys packets))]
+    (when-not (and (= 1 sends) (= frame-number captured-frame) (= expected-universes actual-universes))
+      (throw (ex-info "Expected one complete ArtDMX capture for the current tick"
+                      {:frame-number frame-number :captured-frame captured-frame :sends sends
+                       :expected-universes expected-universes :actual-universes actual-universes})))
+    (doseq [[u ^bytes packet] packets]
+      (when-not (and (= (+ dmx-offset dmx-size) (alength packet))
+                     (= (dec u) (+ (unsigned-byte packet 14) (* 256 (unsigned-byte packet 15))))
+                     (= dmx-size (+ (* 256 (unsigned-byte packet 16)) (unsigned-byte packet 17))))
+        (throw (ex-info "Invalid ArtDMX packet for a patched universe" {:frame-number frame-number :universe u}))))
+    packets))
+
+(defn dmx-byte
+  "Read a one-based DMX slot from a validated packet capture."
+  [packets universe address]
+  (unsigned-byte (get packets universe) (+ dmx-offset (dec address))))
+
+(defn packets-equal? [a b]
+  (and (seq a) (= (set (keys a)) (set (keys b)))
+       (every? (fn [[u packet]] (Arrays/equals ^bytes packet ^bytes (get b u))) a)))
+
+(defn rgb-changed?
+  "Compare the occupied RGB payload slots, excluding the packet headers and spare channels."
+  [rgb-slots a b]
+  (boolean
+   (some (fn [[u slots]]
+           (let [end (+ dmx-offset slots)]
+             (not (Arrays/equals ^bytes (get a u) dmx-offset end ^bytes (get b u) dmx-offset end))))
+         rgb-slots)))
 
 (def ^:private wash-color
   "A moving positional wash with varied hue and saturation, so the HSV
@@ -114,7 +184,7 @@
 (defn- definitions [targets]
   (let [mask (fx/mix (fx/subtract 1.0 (p :keyhole-opacity)) 1.0 (bloom-band))]
     {:wash {:id :wash :version 1 :targets targets :priority 10 :params {}
-            :outputs {:color (fx/clamp wash-color)}}
+            :outputs {:color (fx/clamp wash-color) :white white-level}}
      ;; As tolglow.showcase.looks/bloom-keyhole.
      :keyhole {:id :keyhole :version 1 :targets targets :priority 50
                :params (assoc bloom-params :keyhole-opacity (number 0.85 0.0 1.0))
@@ -183,8 +253,12 @@
 (defn- typed-path?
   "Whether the paired Afterglow composes colour layers from typed columns."
   []
-  (some? (try (requiring-resolve 'afterglow.render.typed-layers/compose-group)
-              (catch Exception _ nil))))
+  (boolean
+   (when (or (find-ns 'afterglow.render.typed-layers)
+             (io/resource "afterglow/render/typed_layers.clj")
+             (io/resource "afterglow/render/typed_layers__init.class"))
+     (or (requiring-resolve 'afterglow.render.typed-layers/compose-group)
+         (throw (ex-info "Afterglow's typed layer namespace is missing compose-group" {}))))))
 
 ;; As tolglow.bench-movers/allocation-reader, which needs the benchmark profile.
 (defn- allocation-reader
@@ -199,50 +273,60 @@
                (.isThreadAllocatedMemoryEnabled ^com.sun.management.ThreadMXBean bean))
       #(reduce + (map (fn [id] (max 0 (.getThreadAllocatedBytes ^com.sun.management.ThreadMXBean bean id))) ids)))))
 
-(defn- packets-equal? [a b]
-  (and (seq a) (= (count a) (count b))
-       (every? true? (map #(Arrays/equals ^bytes %1 ^bytes %2) a b))))
-
-(defn- measure-frame [runtime {:keys [cues]} i allocated]
-  (let [bytes-before (when allocated (allocated))
+(defn- measure-frame [runtime {:keys [cues]} expected-universes i allocated]
+  (let [sink (:sink runtime)
+        _ (vreset! (:latest sink) nil)
+        bytes-before (when allocated (allocated))
         start (System/nanoTime)
         _ (show/tick! runtime (* 25.0 (inc i)))
         elapsed (/ (- (System/nanoTime) start) 1e6)
         bytes (when allocated (- (allocated) bytes-before))
-        {:keys [model output status]} @(:state runtime)]
-    (when (or (:error status) (:output-error status) (not= (count cues) (count (:instances model)))
-              (some :fault (vals (:instances model))) (empty? (:universes output)))
+        {:keys [model output status]} @(:state runtime)
+        instances (vals (:instances model))]
+    (when (or (:error status) (:output-error status) (not= (inc i) (:frame-number model))
+              (not= (frequencies cues) (frequencies (map :cue-id instances)))
+              (some :fault instances))
       (throw (ex-info "Pixel modifier benchmark frame failed"
-                      {:frame i :status status :faults (keep :fault (vals (:instances model)))})))
-    {:ms elapsed :bytes bytes :packets (deref (get-in runtime [:sink :latest]))
+                      {:frame i :cues cues :status status :faults (keep :fault instances)})))
+    {:ms elapsed :bytes bytes :packets (captured-packets! sink (inc i) expected-universes)
      ;; How Afterglow composed the frame's native layers, from its metadata.
      :composition (let [m (meta output)]
                     (cond (typed-key m) :typed (fallback-key m) (fallback-key m) :else :general))}))
 
 (defn- modifier-case? [lane] (> (count (:cues (cases lane))) 1))
 
+(defn- general-lane [id] (keyword (str (name id) "-general")))
+
 (defn- lanes [general?]
   (into (vec (keys cases))
-        (when general? (map #(keyword (str (name %) "-general")) (filter modifier-case? (keys cases))))))
+        (when general? (map general-lane (filter modifier-case? (keys cases))))))
 
 (defn- case-of [lane] (keyword (str/replace (name lane) #"-general$" "")))
 
 (defn- baseline [lane] (baselines (case-of lane) :wash))
 
-(defn- sample [runtimes lane-order typed? i allocated]
+(defn- sample [runtimes lane-order typed? {:keys [rgb-slots white-universe universes]} i allocated]
   (let [order (take (count lane-order) (drop (mod i (count lane-order)) (cycle lane-order)))
-        frames (into {} (map (fn [lane] [lane (measure-frame (runtimes lane) (cases (case-of lane)) i allocated)])) order)]
-    (doseq [lane lane-order :when (modifier-case? (case-of lane))
-            :let [packets (get-in frames [lane :packets])]]
-      (when (packets-equal? (get-in frames [(baseline lane) :packets]) packets)
-        (throw (ex-info "A modifier left the wash unchanged" {:frame i :lane lane})))
-      (if (not= lane (case-of lane))
-        (when-not (packets-equal? packets (get-in frames [(case-of lane) :packets]))
-          (throw (ex-info "The typed and general native layer paths produced different DMX" {:frame i :lane lane})))
-        ;; A regressed Afterglow pin must not measure the general path as typed.
-        (when (and typed? (not= :typed (get-in frames [lane :composition])))
-          (throw (ex-info "A typed lane rendered without the typed colour layer path"
-                          {:frame i :lane lane :composition (get-in frames [lane :composition])})))))
+        frames (into {} (map (fn [lane] [lane (measure-frame (runtimes lane) (cases (case-of lane)) universes i allocated)])) order)]
+    (doseq [lane lane-order
+            :let [case-id (case-of lane)
+                  general? (not= lane case-id)
+                  {:keys [packets composition]} (frames lane)
+                  context {:frame i :lane lane :composition composition}]]
+      (when-not (= white-byte (dmx-byte packets white-universe 1))
+        (throw (ex-info "The white-only fixture lost its wash level" context)))
+      (when (modifier-case? case-id)
+        (when-not (rgb-changed? rgb-slots packets (get-in frames [(baseline lane) :packets]))
+          (throw (ex-info "A modifier left the wash RGB unchanged" context)))
+        (when (= :guard-sparkle case-id)
+          (let [guard (if general? (general-lane :color-guard) :color-guard)]
+            (when-not (rgb-changed? rgb-slots packets (get-in frames [guard :packets]))
+              (throw (ex-info "The sparkle left the guarded RGB unchanged" context)))))
+        (when (and general? (not (packets-equal? packets (get-in frames [case-id :packets]))))
+          (throw (ex-info "The typed and general native layer paths produced different DMX" context)))
+        (let [expected (if (and typed? (not general?)) :typed :general)]
+          (when-not (= expected composition)
+            (throw (ex-info "A modifier lane rendered through the wrong composition path" (assoc context :expected expected)))))))
     (update-vals frames #(dissoc % :packets))))
 
 (defn- summarize [rows]
@@ -256,7 +340,14 @@
   each modifier case also runs on the general native layer path."
   ([warmup samples] (profile warmup samples 2048 true))
   ([warmup samples n general?]
-   (let [fixtures (pixels n)
+   (when-not (and (pos-int? warmup) (pos-int? samples))
+     (throw (ex-info "Warmup and sample counts must be positive integers" {:warmup warmup :samples samples})))
+   (let [rgb (pixels n)
+         white-universe (inc (:universe (peek rgb)))
+         fixtures (conj rgb {:id "white" :universe white-universe :address 1
+                             :position [0.0 1.0 0.0] :channels {:white 1}})
+         coverage {:rgb-slots (update-vals (frequencies (map :universe rgb)) #(* 3 %))
+                   :white-universe white-universe :universes (into #{} (map :universe) fixtures)}
          effects (definitions (mapv :id fixtures))
          lane-order (lanes general?)
          typed? (typed-path?)
@@ -266,15 +357,17 @@
          (let [spec (cases (case-of lane))
                cues (:cues spec)
                runtime (show/create-runtime (cond-> {:model (make-show fixtures effects spec) :workers 2 :batch? true
-                                                     :sink (bench/capture-sink)}
+                                                     :sink (capture-sink)}
                                               (not= lane (case-of lane)) (assoc :typed-layers? false)))]
            (vswap! runtimes assoc lane runtime)
            (run! (:compile runtime) (map #(dissoc (effects %) :priority) cues))))
-       (dotimes [i warmup] (sample @runtimes lane-order typed? i nil))
+       (dotimes [i warmup] (sample @runtimes lane-order typed? coverage i nil))
        (let [allocated (allocation-reader)
-             rows (mapv #(sample @runtimes lane-order typed? (+ warmup %) allocated) (range samples))
+             rows (mapv #(sample @runtimes lane-order typed? coverage (+ warmup %) allocated) (range samples))
              results (into {} (map (fn [lane] [lane (summarize (map lane rows))])) lane-order)]
          {:typed-path? typed?
+          :capture {:universes (:universes coverage) :white-universe white-universe
+                    :white-dmx white-byte :verified-ticks-per-lane (+ warmup samples)}
           :results results
           :added-median-ms (into {} (map (fn [lane] [lane (- (get-in results [lane :ms :p50])
                                                              (get-in results [(baseline lane) :ms :p50]))]))
@@ -286,10 +379,11 @@
     (.getSystemLoadAverage bean)))
 
 (defn -main [& args]
-  (let [[warmup samples n] (if (empty? args) [100 300 2048] (mapv parse-long args))
-        n (or n 2048)]
-    (when-not (and (#{0 2 3} (count args)) (pos-int? warmup) (pos-int? samples) (pos-int? n))
-      (throw (ex-info "Use optional positive warmup and sample counts, then an optional pixel count" {:args args})))
+  (let [[warmup samples n] (case (count args)
+                            0 [100 300 2048]
+                            2 (conj (mapv parse-long args) 2048)
+                            3 (mapv parse-long args)
+                            (throw (ex-info "Use optional warmup and sample counts, then an optional pixel count" {:args args})))]
     (try
       (let [load-before (load-average)
             result (profile warmup samples n true)]
