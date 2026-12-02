@@ -1,0 +1,209 @@
+diff --git a/docs/signal-tracks.md b/docs/signal-tracks.md
+index 3289d5013c..be41e621ca 100644
+--- a/docs/signal-tracks.md
++++ b/docs/signal-tracks.md
+@@ -66,6 +66,11 @@ the queue. A frame the full queue refuses is counted under
+ loses rows, never frame time. `finish!` detaches the observer, folds what is
+ queued and returns the bundle.
+ 
++The headless rehearsal driver waits for queue room between owner ticks when
++recording. Every resolved frame can then reach the writer at its original
++beat, even when a verse level stays in the model on a later frame. A writer
++fault ends the take and reports the recorder's progress.
++
+ Each recording ID has one attached recorder per show. A second `attach!`
+ for that ID raises `:already-recording` until the active recorder detaches.
+ Repeated calls to `finish!` return the same bundle, including after the ID
+diff --git a/src/tolglow/rehearsal.clj b/src/tolglow/rehearsal.clj
+index 0dca1f3e87..b5d1aa150d 100644
+--- a/src/tolglow/rehearsal.clj
++++ b/src/tolglow/rehearsal.clj
+@@ -70,9 +70,9 @@
+   "Tick the owner at time t until done? holds. The agent thread enqueues tool
+   commands that the owner only applies on a tick; the logical time does not
+   move while it waits."
+-  [rt t done?]
++  [tick! t done?]
+   (loop [n 0]
+-    (show/tick! rt t)
++    (tick! t)
+     (cond (done?) n
+           (> n 20000) (throw (ex-info "The rehearsal agent did not finish" {}))
+           :else (do (Thread/sleep 0 50000) (recur (inc n))))))
+@@ -420,6 +420,11 @@
+   (assoc passage :onsets [] :levels []
+          :gestures (filterv #(not= :param/set (get-in % [:command :op])) (:gestures passage))))
+ 
++(defn- check-signal-writer! [signals]
++  (let [{:keys [errors] :as progress} (recorder/progress signals)]
++    (when (seq errors)
++      (throw (ex-info "The rehearsal signal recorder could not fold a frame" progress)))))
++
+ (defn run-take
+   "Play passage through a fresh show owner with captured output, ticking it
+   in logical time. Returns the frames, the agent log, gesture and transport
+@@ -452,7 +457,17 @@
+                        (recorder/attach! rt (cond-> {:id (recording-id passage)
+                                                      :attached-to {:kind :rehearsal-take :passage (:id passage)
+                                                                    :take (:take passage) :seed (:seed passage)}}
+-                                              max-rows (assoc :max-rows max-rows))))]
++                                              max-rows (assoc :max-rows max-rows))))
++             tick! (fn [time-ms]
++                     (let [committed (show/tick! rt time-ms)]
++                       ;; Keep every frame at its own beat. Pause the driver
++                       ;; before it can queue the next audio block.
++                       (when signals
++                         (when-not (recorder/await-room! signals)
++                           (throw (ex-info "The rehearsal signal recorder did not make room for the next frame"
++                                           (recorder/progress signals))))
++                         (check-signal-writer! signals))
++                       committed))]
+          (loop [t 0.0
+                 progress (cond-> (initial-progress passage)
+                            signal-tracks (assoc :signal-replay {:bundle (signal-tracks/validate-bundle signal-tracks)
+@@ -463,7 +478,10 @@
+              (if (or (>= beat end-beat) (>= n max-frames))
+                (let [schedule (select-keys (show/schedule rt) [:recent])]
+                  (merge (select-keys progress [:gestures :transport])
+-                        (when signals {:signal-tracks (recorder/finish! signals)})
++                        (when signals
++                          (let [bundle (recorder/finish! signals)]
++                            (check-signal-writer! signals)
++                            {:signal-tracks bundle}))
+                         (when signal-tracks
+                           {:signal-replay (-> (:signal-replay progress)
+                                               (select-keys [:delivered])
+@@ -475,9 +493,9 @@
+                          :schedule schedule
+                          :status (select-keys (:status @(:state rt)) [:error])}))
+                (let [[progress pending] (deliver! rt callbacks passage progress t beat
+-                                                  (fn [result] (tick-until! rt t #(realized? result)) (observe!)))
++                                                  (fn [result] (tick-until! tick! t #(realized? result)) (observe!)))
+                      next-t (+ t frame-ms)
+-                     _ (show/tick! rt next-t)
++                     _ (tick! next-t)
+                      _ (observe!)
+                      record (frame-record (:model @(:state rt)) meter @captured categories passage next-t)]
+                  (recur next-t (settle progress pending (:beat record)) (conj frames record) (inc n)))))))
+diff --git a/src/tolglow/signal_tracks/recorder.clj b/src/tolglow/signal_tracks/recorder.clj
+index 76b4ebda2c..1eb0cb372c 100644
+--- a/src/tolglow/signal_tracks/recorder.clj
++++ b/src/tolglow/signal_tracks/recorder.clj
+@@ -77,16 +77,26 @@
+                  (show/detach-observer! runtime observer-id)
+                  (vreset! stopping true))}))
+ 
++(defn- wait-until! [ready? timeout-ms]
++  (let [deadline (+ (System/nanoTime) (* timeout-ms 1000000))]
++    (loop []
++      (cond (ready?) true
++            (> (System/nanoTime) deadline) false
++            :else (do (Thread/sleep 1) (recur))))))
++
+ (defn settle!
+   "Wait until the writer has folded every frame offered so far (default up
+   to 10 s). Returns true when it has. Never call it under the owner lock."
+   ([recorder] (settle! recorder 10000))
+   ([{:keys [^AtomicLong offered ^AtomicLong folded]} timeout-ms]
+-   (let [deadline (+ (System/nanoTime) (* timeout-ms 1000000))]
+-     (loop []
+-       (cond (>= (.get folded) (.get offered)) true
+-             (> (System/nanoTime) deadline) false
+-             :else (do (Thread/sleep 1) (recur)))))))
++   (wait-until! #(>= (.get folded) (.get offered)) timeout-ms)))
++
++(defn await-room!
++  "Wait for a free queue slot before ticking a manually driven show. The
++  caller must be the sole driver and must wait outside the owner lock."
++  ([recorder] (await-room! recorder 10000))
++  ([{:keys [^ArrayBlockingQueue queue]} timeout-ms]
++   (wait-until! #(pos? (.remainingCapacity queue)) timeout-ms)))
+ 
+ (defn progress
+   "Frames offered, folded and refused so far, and writer errors."
+diff --git a/test/tolglow/signal_tracks_test.clj b/test/tolglow/signal_tracks_test.clj
+index 458519cfe1..44034a19fd 100644
+--- a/test/tolglow/signal_tracks_test.clj
++++ b/test/tolglow/signal_tracks_test.clj
+@@ -107,6 +107,81 @@
+         (is (= [:accepted] (mapv :status receipts)))
+         (is (= (digests take) (digests replay)))))))
+ 
++(defn- pressure-passage []
++  (let [section (assoc (first passage/concert-sections) :bars 1)
++        low (* 0.4 0.45)]
++    (assoc (passage/concert 670 :b {:sections [section] :agent-lag-beats 8})
++           :onsets []
++           :levels [{:beat 0.0 :stem :bass :level 0.45}
++                    {:beat 0.5 :stem :bass :level low}
++                    {:beat 1.0 :stem :bass :level 0.45}]
++           :routes {:levels [{:stem :bass :cue-id :verse-wash :param :level}]}
++           :gestures [{:beat 0.0 :label "Launch the routed verse wash"
++                       :command {:op :cue/launch :cue-id :verse-wash :launch {:mode :persistent}}}])))
++
++(defn- run-with-full-signal-queue [script fold-error]
++  (let [attach! recorder/attach!
++        await-room! recorder/await-room!
++        first-fold? (volatile! true)
++        writer-parked (promise)
++        full-queue (promise)
++        release (promise)]
++    (try
++      (with-redefs [recorder/attach! (fn [rt options]
++                                      (attach! rt (assoc options :queue-capacity 1
++                                                         :before-fold (fn []
++                                                                        (when @first-fold?
++                                                                          (vreset! first-fold? false)
++                                                                          (deliver writer-parked true)
++                                                                          @release
++                                                                          (when fold-error (throw fold-error)))))))
++                    recorder/await-room! (fn [{:keys [runtime] :as recorder}]
++                                           (let [{:keys [offered folded refused]} (recorder/progress recorder)]
++                                             (when (and (= 2 offered) (zero? folded))
++                                               (deliver full-queue {:room? (await-room! recorder 0)
++                                                                    :owner-lock-held? (Thread/holdsLock (:lock runtime))
++                                                                    :beat (get-in @(:state runtime) [:model :transport :beat])
++                                                                    :pending-features? (some? (:features @(:audio-input runtime)))
++                                                                    :refused refused})))
++                                           (await-room! recorder 10000))]
++        (let [result (future (try {:take (rehearsal/run-take script {:record-signals? true :max-frames 7})}
++                                  (catch clojure.lang.ExceptionInfo error {:error error})))]
++          (let [boundary (deref full-queue 30000 nil)]
++            (is (true? (deref writer-parked 0 false)))
++            (deliver release true)
++            (assoc (deref result 30000 nil) :boundary boundary))))
++      (finally (deliver release true)))))
++
++(deftest a-rehearsal-keeps-the-original-port-beat-when-the-recorder-queue-fills
++  (let [script (pressure-passage)
++        {:keys [take boundary]} (run-with-full-signal-queue script nil)
++        bundle (:signal-tracks take)
++        replay (rehearsal/run-take script {:signal-tracks bundle :max-frames 7})]
++    (is (= {:room? false :owner-lock-held? false :beat 0.5 :pending-features? false :refused 0} boundary))
++    (is (= [0.75 250.0 (* 0.4 0.45) 1.0] (second (:rows (signal-tracks/track bundle "stem/bass/level")))))
++    (is (= {:frames 7 :frames-dropped 0 :truncated? false}
++           (select-keys (:recording bundle) [:frames :frames-dropped :truncated?])))
++    (is (= (frames take) (frames replay)))))
++
++(deftest agent-ticks-at-the-same-beat-also-wait-for-the-signal-queue
++  (let [script (assoc (pressure-passage) :agent-lag-beats 0)
++        {:keys [take boundary]} (run-with-full-signal-queue script nil)
++        bundle (:signal-tracks take)
++        recording (:recording bundle)
++        replay (rehearsal/run-take script {:signal-tracks bundle :max-frames 7})]
++    (is (= {:room? false :owner-lock-held? false :beat 0.0 :pending-features? false :refused 0} boundary))
++    (is (= [:accepted :accepted] (mapv :status (vals (get-in take [:agent 0 :receipts])))))
++    (is (< 7 (:frames recording)))
++    (is (= 0 (:frames-dropped recording)))
++    (is (= (frames take) (frames replay)))))
++
++(deftest a-writer-fault-under-pressure-refuses-the-rehearsal-recording
++  (let [{:keys [error boundary]} (run-with-full-signal-queue
++                                  (pressure-passage) (ex-info "Injected writer fault" {}))]
++    (is (= {:room? false :owner-lock-held? false :beat 0.5 :pending-features? false :refused 0} boundary))
++    (is (= "The rehearsal signal recorder could not fold a frame" (some-> error ex-message)))
++    (is (= ["Injected writer fault"] (:errors (ex-data error))))))
++
+ (deftest across-a-transport-stop-tracks-gain-no-beats-and-the-replay-holds-and-resumes
+   (let [stopped (assoc (passage/concert 670 :b) :stops [{:beat 66.0 :hold-ms 2000.0}])
+         take (rehearsal/run-take stopped {:record-signals? true})
