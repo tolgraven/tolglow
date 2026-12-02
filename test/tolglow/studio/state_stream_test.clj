@@ -1749,8 +1749,8 @@
 (deftest grouped-and-capped-surfaces-leave-the-pool-to-the-others
   ;; Pad-like leases share a :sample-group: a blocked one holds one thread and
   ;; the rest queue behind it in pass order. An ungrouped surface holds at most
-  ;; four threads. A timeline-like surface still samples on time.
-  (let [release (promise) entered (AtomicInteger.) order (atom [])
+  ;; four threads. The timeline can finish while both other surfaces stay blocked.
+  (let [release (promise) release-timeline (promise) entered (AtomicInteger.) order (atom [])
         active-pads (AtomicInteger.) peak-pads (atom 0)
         pads (fn [[_ i]] {:sample-group ::pad-service
                           :sample! (fn [committed]
@@ -1760,10 +1760,14 @@
                                        (when (and (zero? i) (= 1 (frame-of committed))) (deref release bound-ms nil))
                                        {:pad i :frame (frame-of committed)}
                                        (finally (.decrementAndGet active-pads))))})
+        timeline (fn [committed]
+                   (let [frame (frame-of committed)]
+                     (when (= 1 frame) (deref release-timeline bound-ms nil))
+                     {:frame frame}))
         store (query-stream/create (constantly nil) (fn [])
                                    {::pads pads
                                     ::stuck (blocking-surface entered release)
-                                    ::timeline (fn [_] {:sample! (fn [committed] {:frame (frame-of committed)})})}
+                                    ::timeline (fn [_] {:sample! timeline})}
                                    {:sample-wait-ms 100})
         pad-queries (mapv #(vector ::pads %) (range 5))
         stuck-queries (mapv #(vector ::stuck %) (range 6))
@@ -1771,18 +1775,33 @@
         sources (mapv (fn [n] {:model {:frame-number n}}) (range 2))
         source #(nth sources %)
         leases (query-stream/reconcile! store (source 0) (set all))
-        pass! (fn [n] (let [entries (query-stream/sample! store leases (source n))
-                            served (atom {})]
-                        (query-stream/serve-when-sampled! store entries [[:all (vec (keys entries))]]
-                                                          (fn [_] (reset! served (into {} (map (fn [[q e]] [q (query-stream/result e)])) entries))))
-                        @served))]
+        sample! #(query-stream/sample! store leases (source %))
+        serve! (fn [entries]
+                 (let [served (atom nil)]
+                   (query-stream/serve-when-sampled!
+                    store entries [[:all (vec (keys entries))]]
+                    (fn [_] (reset! served (update-vals entries query-stream/result))))
+                   @served))]
     (try
-      (is (= {:frame 0} (:value (get (pass! 0) [::timeline])))
-          "Before anything blocks, the first pass samples pads and the timeline")
+      (let [entries (sample! 0)]
+        (eventually "the initial timeline and pad samples to complete"
+                    #(every? (fn [q] (= 0 (get-in (query-stream/result (get entries q)) [:value :frame])))
+                             (conj pad-queries [::timeline]))))
       (eventually "four stuck samplers to enter" #(<= 4 (.get entered)))
-      (let [results (pass! 1)
+      (let [entries (sample! 1)
+            results (serve! entries)
             {:keys [threads queries]} (query-stream/sampling-status store)]
-        (is (= {:value {:frame 1}} (get results [::timeline])) "The timeline is never refused")
+        (is (contains? (query-stream/awaiting entries) [::timeline]) "The timeline sample was admitted and awaited")
+        (is (= 1 (get-in queries [[::timeline] :counts :late])) "This delivery reached its deadline")
+        (is (= {:value {:frame 0} :stale {:reason :late :frame-number 0}} (get results [::timeline]))
+            "The delivery deadline serves the last timeline sample while the next one waits")
+        (deliver release-timeline true)
+        (eventually "the same timeline sample to finish while the other surfaces are still blocked"
+                    #(= {:value {:frame 1}} (query-stream/result (get entries [::timeline]))))
+        (let [current (:queries (query-stream/sampling-status store))
+              sampling? #(get-in current [% :in-flight?])]
+          (is (sampling? [::pads 0]) "The grouped pad is still blocked")
+          (is (= 4 (count (filter sampling? stuck-queries))) "Four other workers are still blocked"))
         (is (= {:late 4 :busy 2} (frequencies (map #(get-in results [% :stale :reason]) stuck-queries)))
             "Only the surface's own queries past its four threads are refused")
         (is (= 4 (.get entered)) "Only four stuck queries enter a sampler")
@@ -1802,6 +1821,7 @@
         (is (= frames (sort frames)) "The pad service sees frames in pass order"))
       (is (= 1 @peak-pads) "Grouped pads sample one at a time")
       (finally
+        (deliver release-timeline true)
         (deliver release true)
         (query-stream/close! store false)))
     (eventually "the closed store's sampler workers to exit"
