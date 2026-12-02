@@ -662,9 +662,8 @@ async function zoom() {
   }
 }
 
-// Main-thread cost of the timeline with the Room rendering beside it: time in
-// every animation-frame callback (the Room, Reagent renders and the timeline
-// loop) with the panel open and hidden.
+// Compare elapsed time inside main-thread rAF callbacks, including the sampler,
+// with the Timeline open and hidden. The Room sampler measures presentations separately.
 async function frameBudget() {
   // The Room renders only while its canvas is in the viewport. At 1440 x 900
   // the open timeline pushes it below the fold, so the viewport is tall enough
@@ -697,9 +696,11 @@ async function frameBudget() {
     };
     await sleep(2000);
     const open = await measure(8000);
+    await page.screenshot({path: join(output, 'timeline-room-open.png')});
     await page.locator('#timeline-panel').getByRole('button', {name: 'Hide', exact: true}).click();
     await sleep(1000);
     const hidden = await measure(8000);
+    await page.screenshot({path: join(output, 'timeline-room-hidden.png')});
     await page.locator('#timeline-panel').getByRole('button', {name: 'Show', exact: true}).click();
     report.measurements.frameBudget = {viewport: '1440x1440 @1x', roomRendering: true, timelineOpen: open, timelineHidden: hidden,
       addedMedianMs: open.callbackMs.median - hidden.callbackMs.median, addedP95Ms: open.callbackMs.p95 - hidden.callbackMs.p95};
