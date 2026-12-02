@@ -1,0 +1,34 @@
+:unchanged
+:initial-turn {:frames 1, :first-ms 100, :last-ms 100, :plans 1, :per-frame {1 1}, :first-level 0.0, :last-level 0.0}
+:first-motion {:frames 37, :first-ms 120, :last-ms 840, :plans 0, :per-frame {0 37}, :first-level 0.0016000000000000007, :last-level 0.9996}
+:done {:frames 108, :first-ms 860, :last-ms 3000, :plans 0, :per-frame {0 108}, :first-level 1.0, :last-level 1.0}
+:total-plans 1
+:retarget
+:initial-turn {:frames 1, :first-ms 100, :last-ms 100, :plans 1, :per-frame {1 1}, :first-level 0.0, :last-level 0.0}
+:first-motion {:frames 19, :first-ms 120, :last-ms 480, :plans 0, :per-frame {0 19}, :first-level 0.0016000000000000007, :last-level 0.5100000000000002}
+:retarget {:frames 1, :first-ms 500, :last-ms 500, :plans 1, :per-frame {1 1}, :first-level 0.5500000000000003, :last-level 0.5500000000000003}
+:retarget-motion {:frames 42, :first-ms 520, :last-ms 1340, :plans 0, :per-frame {0 42}, :first-level 0.5884000000000003, :last-level 0.10039999999999993}
+:done {:frames 83, :first-ms 1360, :last-ms 3000, :plans 0, :per-frame {0 83}, :first-level 0.1, :last-level 0.1}
+:total-plans 2
+:projection-before {:plans 0}
+:live-snapshot-before {:plans 0}
+:rebase {:plans 0}
+:projection-after-rebase {:plans 0}
+:live-snapshot-after-rebase {:plans 0}
+:freeze {:plans 0}
+:restore-submit {:plans 1}
+:saved-motion-keys (:accel :beats :brake :commits :crossings :from :mark :next :own :segment :source :start :turn :velocity :written)
+:restore-tick {:plans 0}
+:projection-after-restore {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:restored-owner-motion-frame {:plans 0}
+:link-edit {:plans 1}
+:projection-after-link-edit {:plans 0}
