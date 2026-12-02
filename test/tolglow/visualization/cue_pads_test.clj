@@ -699,6 +699,22 @@
       (is (= pad (:ember (pads/present! service :push after main))))
       (is (= (:totals diagnostic) (:totals (pads/diagnostics service)))))))
 
+(deftest pad-wraps-follow-the-scalar-oscillator-at-floating-point-boundaries
+  ;; At 2050 ms the negative phase is still just left of the second wrap.
+  ;; A large phase may round onto the right side before the nominal edge.
+  (doseq [[phase times] [[-0.025 [25 50 2025 2050 2075]]
+                         [100000000.25 [125 1475 1500 1525]]]]
+    (let [service (pads/manager)
+          model (assoc-in (rig) [:registry :effects :ember :outputs :dimmer]
+                          (fx/saw {:period {:ms 2000} :phase phase :clock :absolute}))]
+      (pads/present! service :grid (at model 0) main)
+      (doseq [t times]
+        (dotimes [_ 8] (pads/govern! service 24 25))
+        (let [cycles (+ (/ t 2000.0) phase)
+              expected (- cycles (Math/floor cycles))
+              red (first (:ember (pads/present! service :grid (at model t) main)))]
+          (is (< (abs (- expected red)) 5.0e-8) (str "phase " phase ", time " t)))))))
+
 (deftest pad-readers-leave-show-state-and-lighting-output-unchanged
   ;; A guard against readers feeding back into the show, not deadline
   ;; evidence: tick! is synchronous here and govern! never reads the pad level.

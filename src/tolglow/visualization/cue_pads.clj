@@ -289,24 +289,36 @@
      :from color :to color}))
 
 (defn- next-wrap
-  "The first millisecond phase wrap within one governed window. Faster
-  oscillators keep their governed cadence when a whole cycle would not fit."
+  "Bracket the first millisecond phase wrap within one governed window.
+  Faster oscillators keep their governed cadence when a whole cycle would
+  not fit. Only the constant clock arithmetic is evaluated here."
   [wraps instance at interval]
   (when-not (get-in instance [:system :paused?])
-    (let [offset (get-in instance [:system :clock-offset-ms] 0)
-          start (:started-at-ms instance 0)]
+    (let [offset (double (get-in instance [:system :clock-offset-ms] 0))
+          start (double (:started-at-ms instance 0))]
       (reduce (fn [earliest {:keys [period-ms phase elapsed?]}]
                 (if (< period-ms interval)
                   earliest
-                  (let [origin (+ offset (if elapsed? start 0))
-                        elapsed (- at origin)
-                        coordinate (if elapsed? (max 0.0 elapsed) elapsed)
-                        cycle (+ (/ coordinate period-ms) phase)
-                        boundary (+ origin (* period-ms (- (inc (Math/floor cycle)) phase)))]
-                    (if (and (< at boundary) (<= boundary (+ at interval)))
-                      (min earliest boundary)
+                  (let [cycle (fn [t]
+                                ;; Keep the private-clock, elapsed clamp and
+                                ;; scalar expression's arithmetic order.
+                                (let [private-ms (- (double t) offset)
+                                      position (if elapsed? (max 0.0 (- private-ms start)) private-ms)]
+                                  (Math/floor (+ (/ position period-ms) phase))))
+                        initial (cycle at)
+                        until (:until earliest (+ at interval))]
+                    (if (< initial (cycle until))
+                      ;; A computed real-number boundary can land on the
+                      ;; wrong side in double precision. Keep one verified
+                      ;; point on each side, even for a large authored phase.
+                      (loop [before at after until steps 64]
+                        (let [mid (+ before (* 0.5 (- after before)))]
+                          (cond (or (zero? steps) (<= mid before) (>= mid after))
+                                {:until after :prediction before}
+                                (< initial (cycle mid)) (recur before mid (dec steps))
+                                :else (recur mid after (dec steps)))))
                       earliest))))
-              Double/POSITIVE_INFINITY wraps))))
+              nil wraps))))
 
 (defn- next-window
   "The next keyframe window. While playing, a chained window starts where the
@@ -320,17 +332,14 @@
         wrap-at (fn [at] (when (and playing? (seq wraps)) (next-wrap wraps instance at interval)))
         chained-wrap (when chain? (wrap-at (:until previous)))
         ;; A late reader may already be on the other side of the proposed window.
-        chain? (and chain? (or (nil? chained-wrap) (< t chained-wrap)))
+        chain? (and chain? (or (nil? chained-wrap) (< t (:until chained-wrap))))
         at (if chain? (:until previous) t)
         at-beat (if chain? (+ (:beat previous) (* (- at (:at previous)) (:rate previous))) beat)
         wrap (if chain? chained-wrap (wrap-at at))
-        wrap? (and wrap (< wrap Double/POSITIVE_INFINITY))
-        until (cond wrap? wrap playing? (+ at interval) :else Double/POSITIVE_INFINITY)
-        ;; Leave enough distance for clock translation and division to preserve
-        ;; the left side of the edge even when frame time has a large origin.
-        prediction (if wrap? (max at (- until (max 1.0e-6 (* 8.0 (Math/ulp (double until)))))) until)
+        until (cond wrap (:until wrap) playing? (+ at interval) :else Double/POSITIVE_INFINITY)
+        prediction (:prediction wrap until)
         base {:identity identity :timing timing :at at :until until :beat at-beat :rate (if playing? rate 0)
-              :playing? playing? :wrap? wrap?}]
+              :playing? playing? :wrap? (some? wrap)}]
     (try
       (let [inst (if instance
                    (assoc instance :params (try (waveforms/effective-params snapshot instance)
