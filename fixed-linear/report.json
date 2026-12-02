@@ -1,0 +1,1007 @@
+{
+  "revision": "252dccec49bbb4aa93d7d188e82f6883744c3b60",
+  "curve": "linear",
+  "kind": "fixed",
+  "browser": "156.0.8078.79",
+  "target": {
+    "startBeat": 4,
+    "stopBeat": 6,
+    "endBeat": 12,
+    "expectedLevel": 0.25
+  },
+  "frames": [
+    {
+      "name": "running-1",
+      "browser": {
+        "state": "running",
+        "eventId": "linear",
+        "title": "Linear dimmer · Running",
+        "zoom": "±2 bars",
+        "ppb": 59.4375,
+        "playheadX": 728.5,
+        "displayedBeat": 4.500021030494224,
+        "button": {
+          "x": 698.780029296875,
+          "y": 223,
+          "width": 475.5,
+          "height": 44,
+          "right": 1174.280029296875
+        },
+        "span": {
+          "x": 698.780029296875,
+          "y": 227,
+          "width": 475.5,
+          "height": 36,
+          "right": 1174.280029296875
+        },
+        "outline": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 698.780029296875,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 16,
+            "y": 0,
+            "screenX": 1174.280029296875,
+            "screenY": 231.15384647126734
+          },
+          "pointCount": 17,
+          "viewport": {
+            "x": 698.780029296875,
+            "y": 227,
+            "width": 475.5,
+            "height": 36,
+            "right": 1174.280029296875
+          },
+          "endX": 16
+        },
+        "fill": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 698.780029296875,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 16,
+            "y": 0,
+            "screenX": 1174.280029296875,
+            "screenY": 231.15384647126734
+          },
+          "pointCount": 17,
+          "viewport": {
+            "x": 698.780029296875,
+            "y": 227,
+            "width": 475.5,
+            "height": 36,
+            "right": 1174.280029296875
+          },
+          "endX": 16
+        }
+      },
+      "owner": {
+        "time-ms": 2250,
+        "beat": 4.499999999999992,
+        "ramps": [
+          {
+            "curve": "linear",
+            "destination": {
+              "target": "param",
+              "instance-id": "0:1",
+              "param": "level"
+            },
+            "shape": [
+              0,
+              0.0625,
+              0.125,
+              0.1875,
+              0.25,
+              0.3125,
+              0.375,
+              0.4375,
+              0.5,
+              0.5625,
+              0.625,
+              0.6875,
+              0.75,
+              0.8125,
+              0.875,
+              0.9375,
+              1
+            ],
+            "over": {
+              "beats": 8
+            },
+            "label": "Linear dimmer",
+            "key": "linear/{:target :param, :instance-id \"0:1\", :param :level}/2000",
+            "event-id": "linear",
+            "end-position": {
+              "bar": 2,
+              "beat": 4,
+              "phrase": 0
+            },
+            "start-beat": 3.999999999999994,
+            "cancellable?": true,
+            "start-position": {
+              "bar": 0,
+              "beat": 4,
+              "phrase": 0
+            },
+            "title": "Linear dimmer",
+            "source": {
+              "adapter": "repl",
+              "session-id": "cancelled-ramp-capture",
+              "scheduled-event-id": "linear"
+            },
+            "state": "running",
+            "from": 0,
+            "unit": "beats",
+            "category": "ramp",
+            "op": "param/ramp",
+            "end-beat": 11.999999999999993,
+            "to": 1
+          }
+        ],
+        "owner-frame": 91,
+        "dmx-u16": 4096
+      }
+    },
+    {
+      "name": "running-2",
+      "browser": {
+        "state": "running",
+        "eventId": "linear",
+        "title": "Linear dimmer · Running",
+        "zoom": "±2 bars",
+        "ppb": 59.4375,
+        "playheadX": 728.5,
+        "displayedBeat": 5.000042060988434,
+        "button": {
+          "x": 669.06005859375,
+          "y": 223,
+          "width": 475.5,
+          "height": 44,
+          "right": 1144.56005859375
+        },
+        "span": {
+          "x": 669.06005859375,
+          "y": 227,
+          "width": 475.5,
+          "height": 36,
+          "right": 1144.56005859375
+        },
+        "outline": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 669.06005859375,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 16,
+            "y": 0,
+            "screenX": 1144.56005859375,
+            "screenY": 231.15384647126734
+          },
+          "pointCount": 17,
+          "viewport": {
+            "x": 669.06005859375,
+            "y": 227,
+            "width": 475.5,
+            "height": 36,
+            "right": 1144.56005859375
+          },
+          "endX": 16
+        },
+        "fill": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 669.06005859375,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 16,
+            "y": 0,
+            "screenX": 1144.56005859375,
+            "screenY": 231.15384647126734
+          },
+          "pointCount": 17,
+          "viewport": {
+            "x": 669.06005859375,
+            "y": 227,
+            "width": 475.5,
+            "height": 36,
+            "right": 1144.56005859375
+          },
+          "endX": 16
+        }
+      },
+      "owner": {
+        "time-ms": 2500,
+        "beat": 4.99999999999999,
+        "ramps": [
+          {
+            "curve": "linear",
+            "destination": {
+              "target": "param",
+              "instance-id": "0:1",
+              "param": "level"
+            },
+            "shape": [
+              0,
+              0.0625,
+              0.125,
+              0.1875,
+              0.25,
+              0.3125,
+              0.375,
+              0.4375,
+              0.5,
+              0.5625,
+              0.625,
+              0.6875,
+              0.75,
+              0.8125,
+              0.875,
+              0.9375,
+              1
+            ],
+            "over": {
+              "beats": 8
+            },
+            "label": "Linear dimmer",
+            "key": "linear/{:target :param, :instance-id \"0:1\", :param :level}/2000",
+            "event-id": "linear",
+            "end-position": {
+              "bar": 2,
+              "beat": 4,
+              "phrase": 0
+            },
+            "start-beat": 3.999999999999994,
+            "cancellable?": true,
+            "start-position": {
+              "bar": 0,
+              "beat": 4,
+              "phrase": 0
+            },
+            "title": "Linear dimmer",
+            "source": {
+              "adapter": "repl",
+              "session-id": "cancelled-ramp-capture",
+              "scheduled-event-id": "linear"
+            },
+            "state": "running",
+            "from": 0,
+            "unit": "beats",
+            "category": "ramp",
+            "op": "param/ramp",
+            "end-beat": 11.999999999999993,
+            "to": 1
+          }
+        ],
+        "owner-frame": 101,
+        "dmx-u16": 8192
+      }
+    },
+    {
+      "name": "running-3",
+      "browser": {
+        "state": "running",
+        "eventId": "linear",
+        "title": "Linear dimmer · Running",
+        "zoom": "±2 bars",
+        "ppb": 59.4375,
+        "playheadX": 728.5,
+        "displayedBeat": 5.5000630914826445,
+        "button": {
+          "x": 639.3399658203125,
+          "y": 223,
+          "width": 475.5,
+          "height": 44,
+          "right": 1114.8399658203125
+        },
+        "span": {
+          "x": 639.3399658203125,
+          "y": 227,
+          "width": 475.5,
+          "height": 36,
+          "right": 1114.8399658203125
+        },
+        "outline": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 639.3399658203125,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 16,
+            "y": 0,
+            "screenX": 1114.8399658203125,
+            "screenY": 231.15384647126734
+          },
+          "pointCount": 17,
+          "viewport": {
+            "x": 639.3399658203125,
+            "y": 227,
+            "width": 475.5,
+            "height": 36,
+            "right": 1114.8399658203125
+          },
+          "endX": 16
+        },
+        "fill": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 639.3399658203125,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 16,
+            "y": 0,
+            "screenX": 1114.8399658203125,
+            "screenY": 231.15384647126734
+          },
+          "pointCount": 17,
+          "viewport": {
+            "x": 639.3399658203125,
+            "y": 227,
+            "width": 475.5,
+            "height": 36,
+            "right": 1114.8399658203125
+          },
+          "endX": 16
+        }
+      },
+      "owner": {
+        "time-ms": 2750,
+        "beat": 5.4999999999999885,
+        "ramps": [
+          {
+            "curve": "linear",
+            "destination": {
+              "target": "param",
+              "instance-id": "0:1",
+              "param": "level"
+            },
+            "shape": [
+              0,
+              0.0625,
+              0.125,
+              0.1875,
+              0.25,
+              0.3125,
+              0.375,
+              0.4375,
+              0.5,
+              0.5625,
+              0.625,
+              0.6875,
+              0.75,
+              0.8125,
+              0.875,
+              0.9375,
+              1
+            ],
+            "over": {
+              "beats": 8
+            },
+            "label": "Linear dimmer",
+            "key": "linear/{:target :param, :instance-id \"0:1\", :param :level}/2000",
+            "event-id": "linear",
+            "end-position": {
+              "bar": 2,
+              "beat": 4,
+              "phrase": 0
+            },
+            "start-beat": 3.999999999999994,
+            "cancellable?": true,
+            "start-position": {
+              "bar": 0,
+              "beat": 4,
+              "phrase": 0
+            },
+            "title": "Linear dimmer",
+            "source": {
+              "adapter": "repl",
+              "session-id": "cancelled-ramp-capture",
+              "scheduled-event-id": "linear"
+            },
+            "state": "running",
+            "from": 0,
+            "unit": "beats",
+            "category": "ramp",
+            "op": "param/ramp",
+            "end-beat": 11.999999999999993,
+            "to": 1
+          }
+        ],
+        "owner-frame": 111,
+        "dmx-u16": 12288
+      }
+    },
+    {
+      "name": "running-4",
+      "browser": {
+        "state": "running",
+        "eventId": "linear",
+        "title": "Linear dimmer · Running",
+        "zoom": "±2 bars",
+        "ppb": 59.4375,
+        "playheadX": 728.5,
+        "displayedBeat": 5.949947423764463,
+        "button": {
+          "x": 612.5999755859375,
+          "y": 223,
+          "width": 475.5,
+          "height": 44,
+          "right": 1088.0999755859375
+        },
+        "span": {
+          "x": 612.5999755859375,
+          "y": 227,
+          "width": 475.5,
+          "height": 36,
+          "right": 1088.0999755859375
+        },
+        "outline": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 612.5999755859375,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 16,
+            "y": 0,
+            "screenX": 1088.0999755859375,
+            "screenY": 231.15384647126734
+          },
+          "pointCount": 17,
+          "viewport": {
+            "x": 612.5999755859375,
+            "y": 227,
+            "width": 475.5,
+            "height": 36,
+            "right": 1088.0999755859375
+          },
+          "endX": 16
+        },
+        "fill": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 612.5999755859375,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 16,
+            "y": 0,
+            "screenX": 1088.0999755859375,
+            "screenY": 231.15384647126734
+          },
+          "pointCount": 17,
+          "viewport": {
+            "x": 612.5999755859375,
+            "y": 227,
+            "width": 475.5,
+            "height": 36,
+            "right": 1088.0999755859375
+          },
+          "endX": 16
+        }
+      },
+      "owner": {
+        "time-ms": 2975,
+        "beat": 5.949999999999987,
+        "ramps": [
+          {
+            "curve": "linear",
+            "destination": {
+              "target": "param",
+              "instance-id": "0:1",
+              "param": "level"
+            },
+            "shape": [
+              0,
+              0.0625,
+              0.125,
+              0.1875,
+              0.25,
+              0.3125,
+              0.375,
+              0.4375,
+              0.5,
+              0.5625,
+              0.625,
+              0.6875,
+              0.75,
+              0.8125,
+              0.875,
+              0.9375,
+              1
+            ],
+            "over": {
+              "beats": 8
+            },
+            "label": "Linear dimmer",
+            "key": "linear/{:target :param, :instance-id \"0:1\", :param :level}/2000",
+            "event-id": "linear",
+            "end-position": {
+              "bar": 2,
+              "beat": 4,
+              "phrase": 0
+            },
+            "start-beat": 3.999999999999994,
+            "cancellable?": true,
+            "start-position": {
+              "bar": 0,
+              "beat": 4,
+              "phrase": 0
+            },
+            "title": "Linear dimmer",
+            "source": {
+              "adapter": "repl",
+              "session-id": "cancelled-ramp-capture",
+              "scheduled-event-id": "linear"
+            },
+            "state": "running",
+            "from": 0,
+            "unit": "beats",
+            "category": "ramp",
+            "op": "param/ramp",
+            "end-beat": 11.999999999999993,
+            "to": 1
+          }
+        ],
+        "owner-frame": 120,
+        "dmx-u16": 15974
+      }
+    },
+    {
+      "name": "stopped-at-beat-6",
+      "browser": {
+        "state": "cancelled",
+        "eventId": "linear",
+        "title": "Linear dimmer · Cancelled",
+        "zoom": "±2 bars",
+        "ppb": 59.4375,
+        "playheadX": 728.5,
+        "displayedBeat": 5.999915878023131,
+        "button": {
+          "x": 609.6300048828125,
+          "y": 223,
+          "width": 118.859375,
+          "height": 44,
+          "right": 728.4893798828125
+        },
+        "span": {
+          "x": 609.6300048828125,
+          "y": 227,
+          "width": 118.859375,
+          "height": 36,
+          "right": 728.4893798828125
+        },
+        "outline": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 609.6300048828125,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 4,
+            "y": 0.75,
+            "screenX": 728.4893798828125,
+            "screenY": 251.92307800230898
+          },
+          "pointCount": 5,
+          "viewport": {
+            "x": 609.6300048828125,
+            "y": 227,
+            "width": 118.859375,
+            "height": 36,
+            "right": 728.4893798828125
+          },
+          "endX": 4
+        },
+        "fill": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 609.6300048828125,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 4,
+            "y": 0.75,
+            "screenX": 728.4893798828125,
+            "screenY": 251.92307800230898
+          },
+          "pointCount": 5,
+          "viewport": {
+            "x": 609.6300048828125,
+            "y": 227,
+            "width": 118.859375,
+            "height": 36,
+            "right": 728.4893798828125
+          },
+          "endX": 4
+        }
+      },
+      "owner": {
+        "time-ms": 3000,
+        "beat": 5.999999999999987,
+        "ramps": [
+          {
+            "stopped-value": 0.24999999999999914,
+            "curve": "linear",
+            "destination": {
+              "target": "param",
+              "instance-id": "0:1",
+              "param": "level"
+            },
+            "shape": [
+              0,
+              0.0625,
+              0.125,
+              0.1875,
+              0.25,
+              0.3125,
+              0.375,
+              0.4375,
+              0.5,
+              0.5625,
+              0.625,
+              0.6875,
+              0.75,
+              0.8125,
+              0.875,
+              0.9375,
+              1
+            ],
+            "over": {
+              "beats": 8
+            },
+            "label": "Linear dimmer",
+            "key": "linear/{:target :param, :instance-id \"0:1\", :param :level}/2000",
+            "event-id": "linear",
+            "end-position": {
+              "bar": 2,
+              "beat": 4,
+              "phrase": 0
+            },
+            "start-beat": 3.999999999999994,
+            "cancellable?": false,
+            "start-position": {
+              "bar": 0,
+              "beat": 4,
+              "phrase": 0
+            },
+            "title": "Linear dimmer",
+            "source": {
+              "adapter": "repl",
+              "session-id": "cancelled-ramp-capture",
+              "scheduled-event-id": "linear"
+            },
+            "state": "cancelled",
+            "from": 0,
+            "reason": "operator-cancel",
+            "unit": "beats",
+            "stopped-beat": 5.999999999999987,
+            "category": "ramp",
+            "op": "param/ramp",
+            "end-beat": 11.999999999999993,
+            "to": 1,
+            "stopped-level": 0.24999999999999914
+          }
+        ],
+        "owner-frame": 121,
+        "dmx-u16": 16384
+      }
+    },
+    {
+      "name": "stopped-detail",
+      "browser": {
+        "state": "cancelled",
+        "eventId": "linear",
+        "title": "Linear dimmer · Cancelled",
+        "zoom": "±2 bars",
+        "ppb": 59.4375,
+        "playheadX": 728.5,
+        "displayedBeat": 7.499978969505776,
+        "button": {
+          "x": 520.469970703125,
+          "y": 223,
+          "width": 118.859375,
+          "height": 44,
+          "right": 639.329345703125
+        },
+        "span": {
+          "x": 520.469970703125,
+          "y": 227,
+          "width": 118.859375,
+          "height": 36,
+          "right": 639.329345703125
+        },
+        "outline": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 520.469970703125,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 4,
+            "y": 0.75,
+            "screenX": 639.329345703125,
+            "screenY": 251.92307800230898
+          },
+          "pointCount": 5,
+          "viewport": {
+            "x": 520.469970703125,
+            "y": 227,
+            "width": 118.859375,
+            "height": 36,
+            "right": 639.329345703125
+          },
+          "endX": 4
+        },
+        "fill": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 520.469970703125,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 4,
+            "y": 0.75,
+            "screenX": 639.329345703125,
+            "screenY": 251.92307800230898
+          },
+          "pointCount": 5,
+          "viewport": {
+            "x": 520.469970703125,
+            "y": 227,
+            "width": 118.859375,
+            "height": 36,
+            "right": 639.329345703125
+          },
+          "endX": 4
+        }
+      },
+      "owner": {
+        "time-ms": 3750,
+        "beat": 7.499999999999981,
+        "ramps": [
+          {
+            "stopped-value": 0.24999999999999914,
+            "curve": "linear",
+            "destination": {
+              "target": "param",
+              "instance-id": "0:1",
+              "param": "level"
+            },
+            "shape": [
+              0,
+              0.0625,
+              0.125,
+              0.1875,
+              0.25,
+              0.3125,
+              0.375,
+              0.4375,
+              0.5,
+              0.5625,
+              0.625,
+              0.6875,
+              0.75,
+              0.8125,
+              0.875,
+              0.9375,
+              1
+            ],
+            "over": {
+              "beats": 8
+            },
+            "label": "Linear dimmer",
+            "key": "linear/{:target :param, :instance-id \"0:1\", :param :level}/2000",
+            "event-id": "linear",
+            "end-position": {
+              "bar": 2,
+              "beat": 4,
+              "phrase": 0
+            },
+            "start-beat": 3.999999999999994,
+            "cancellable?": false,
+            "start-position": {
+              "bar": 0,
+              "beat": 4,
+              "phrase": 0
+            },
+            "title": "Linear dimmer",
+            "source": {
+              "adapter": "repl",
+              "session-id": "cancelled-ramp-capture",
+              "scheduled-event-id": "linear"
+            },
+            "state": "cancelled",
+            "from": 0,
+            "reason": "operator-cancel",
+            "unit": "beats",
+            "stopped-beat": 5.999999999999987,
+            "category": "ramp",
+            "op": "param/ramp",
+            "end-beat": 11.999999999999993,
+            "to": 1,
+            "stopped-level": 0.24999999999999914
+          }
+        ],
+        "owner-frame": 151,
+        "dmx-u16": 16384
+      }
+    },
+    {
+      "name": "stopped-wide",
+      "browser": {
+        "state": "cancelled",
+        "eventId": "linear",
+        "title": "Linear dimmer · Cancelled",
+        "zoom": "±8 bars",
+        "ppb": 14.859375,
+        "playheadX": 728.5,
+        "displayedBeat": 7.500315457413251,
+        "button": {
+          "x": 676.4874877929688,
+          "y": 223,
+          "width": 44,
+          "height": 44,
+          "right": 720.4874877929688
+        },
+        "span": {
+          "x": 676.4874877929688,
+          "y": 227,
+          "width": 29.71875,
+          "height": 36,
+          "right": 706.2062377929688
+        },
+        "outline": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 676.4874877929688,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 4,
+            "y": 0.75,
+            "screenX": 706.2062377929688,
+            "screenY": 251.92307800230898
+          },
+          "pointCount": 5,
+          "viewport": {
+            "x": 676.4874877929688,
+            "y": 227,
+            "width": 29.71875,
+            "height": 36,
+            "right": 706.2062377929688
+          },
+          "endX": 4
+        },
+        "fill": {
+          "first": {
+            "x": 0,
+            "y": 1,
+            "screenX": 676.4874877929688,
+            "screenY": 258.84615517932286
+          },
+          "last": {
+            "x": 4,
+            "y": 0.75,
+            "screenX": 706.2062377929688,
+            "screenY": 251.92307800230898
+          },
+          "pointCount": 5,
+          "viewport": {
+            "x": 676.4874877929688,
+            "y": 227,
+            "width": 29.71875,
+            "height": 36,
+            "right": 706.2062377929688
+          },
+          "endX": 4
+        }
+      },
+      "owner": {
+        "time-ms": 3750,
+        "beat": 7.499999999999981,
+        "ramps": [
+          {
+            "stopped-value": 0.24999999999999914,
+            "curve": "linear",
+            "destination": {
+              "target": "param",
+              "instance-id": "0:1",
+              "param": "level"
+            },
+            "shape": [
+              0,
+              0.0625,
+              0.125,
+              0.1875,
+              0.25,
+              0.3125,
+              0.375,
+              0.4375,
+              0.5,
+              0.5625,
+              0.625,
+              0.6875,
+              0.75,
+              0.8125,
+              0.875,
+              0.9375,
+              1
+            ],
+            "over": {
+              "beats": 8
+            },
+            "label": "Linear dimmer",
+            "key": "linear/{:target :param, :instance-id \"0:1\", :param :level}/2000",
+            "event-id": "linear",
+            "end-position": {
+              "bar": 2,
+              "beat": 4,
+              "phrase": 0
+            },
+            "start-beat": 3.999999999999994,
+            "cancellable?": false,
+            "start-position": {
+              "bar": 0,
+              "beat": 4,
+              "phrase": 0
+            },
+            "title": "Linear dimmer",
+            "source": {
+              "adapter": "repl",
+              "session-id": "cancelled-ramp-capture",
+              "scheduled-event-id": "linear"
+            },
+            "state": "cancelled",
+            "from": 0,
+            "reason": "operator-cancel",
+            "unit": "beats",
+            "stopped-beat": 5.999999999999987,
+            "category": "ramp",
+            "op": "param/ramp",
+            "end-beat": 11.999999999999993,
+            "to": 1,
+            "stopped-level": 0.24999999999999914
+          }
+        ],
+        "owner-frame": 151,
+        "dmx-u16": 16384
+      },
+      "tapOutsideGraph": {
+        "x": 713.3468627929688,
+        "y": 245,
+        "hitRamp": true,
+        "pixelsPastGraph": 7.140625
+      }
+    }
+  ],
+  "errors": [],
+  "stopCommand": {
+    "operation": "schedule/cancel",
+    "eventId": "linear"
+  },
+  "previewWarnings": [],
+  "timelineChecksPassed": true,
+  "captureExitStatus": 0,
+  "productionInputRevision": "04e78675e17de9f7e5e4bc72f25fcc6817a9a2f1"
+}

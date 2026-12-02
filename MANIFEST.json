@@ -1,0 +1,76 @@
+{
+  "testedHead": "04e78675e17de9f7e5e4bc72f25fcc6817a9a2f1",
+  "baselineHead": "e2fd3850167c3a1f65d58f094d48851a43c03103",
+  "pairedAfterglow": "b80b3452fd36fa34712bffc4abcf3521f6c6c5ee",
+  "chromium": "156.0.8078.79",
+  "studioBuild": {
+    "command": "npm run studio:build",
+    "warnings": 0,
+    "studioMainSha256": "d837fc5c74f410cfa272642a90fc2b7187eb7dd6e10f73271ae495f3f69a28e7",
+    "computeWorkerSha256": "ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69"
+  },
+  "studioTest": {
+    "command": "npm run studio:test",
+    "tests": 662,
+    "assertions": 5162,
+    "failures": 0,
+    "errors": 0
+  },
+  "files": [
+    {
+      "path": "README.md",
+      "bytes": 3811,
+      "sha256": "21206ee282f6d9ca4d8a452a8270b79b6222b1726c2895c51d2ba4b048cb4c49"
+    },
+    {
+      "path": "cancelled-ramp.png",
+      "bytes": 70729,
+      "sha256": "9a9a21cc4f63600571be3e499e00149f6d4d55ea3095092785212408a0ce0388"
+    },
+    {
+      "path": "cancelled-ramp-playback.gif",
+      "bytes": 123856,
+      "sha256": "47a726c865bf530beb5d848647f9b990f93880fcb36ddc3d154b55ca2f1b2161"
+    },
+    {
+      "path": "browser-capture.cjs",
+      "bytes": 12369,
+      "sha256": "5a9c2ab1b1611af6d4752928c9cbea865a0828641e6347f72840aabb5c643666"
+    },
+    {
+      "path": "studio-capture.clj",
+      "bytes": 3233,
+      "sha256": "866e66c09f4c20ac14e101a411439fe8dd3e59fd54dedd6e9c6908344c06630d"
+    },
+    {
+      "path": "run-host.sh",
+      "bytes": 552,
+      "sha256": "c5f3a9f049cd761ca2bf2cdea1ada1e3821d85ee8f65bd7dd5cd4d238911c56f"
+    },
+    {
+      "path": "fixture.clj",
+      "bytes": 2516,
+      "sha256": "1857af63102eb1f1201e2b0b6f3e2e7f5d6b46ace86c51e5594d227e7e568503"
+    },
+    {
+      "path": "render-media.py",
+      "bytes": 3949,
+      "sha256": "64fa524ffe5413f677ff4a2eed577d242a3c16c26a9c8ca65e3cb15e4f97f9ce"
+    },
+    {
+      "path": "baseline-linear/report.json",
+      "bytes": 25722,
+      "sha256": "b7cec76028c5325f6d38e3d79d17972574853be71160a133e7dfddaa7d7c3e4d"
+    },
+    {
+      "path": "fixed-linear/report.json",
+      "bytes": 25939,
+      "sha256": "e80e20c00abd601894d93b1cb7110a617b4c3c618520043117d47ffddc28d563"
+    },
+    {
+      "path": "fixed-ease-in/report.json",
+      "bytes": 26227,
+      "sha256": "1694ebcbe7897744e27dc5334f44b7748219549100d47c58fcb4751c39e1ecfe"
+    }
+  ]
+}
