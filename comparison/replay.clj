@@ -192,11 +192,18 @@
      :single-handle (dissoc baseline :packets :duplicate-rejection :duplicate-before-finish :duplicate-tracks :duplicate-frames)
      :duplicate-handle (dissoc treatment :packets)}))
 
-(try
-  (let [[mode tolglow afterglow] *command-line-args*
-        repaired? (= "repaired" mode)]
-    (json/pprint {:mode mode :tolglow tolglow :afterglow afterglow
-                  :java (System/getProperty "java.version")
-                  :same-beat (same-beat-case repaired?)
-                  :duplicate-attachment (duplicate-attach-case repaired?)}))
-  (finally (shutdown-agents)))
+(let [status
+      (try
+        (let [[mode tolglow afterglow] *command-line-args*
+              repaired? (= "repaired" mode)]
+          (json/pprint {:mode mode :tolglow tolglow :afterglow afterglow
+                       :java (System/getProperty "java.version")
+                       :same-beat (same-beat-case repaired?)
+                       :duplicate-attachment (duplicate-attach-case repaired?)})
+          (flush)
+          0)
+        (catch Throwable error
+          (.printStackTrace error System/err)
+          1)
+        (finally (shutdown-agents)))]
+  (System/exit status))
