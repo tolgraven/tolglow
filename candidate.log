@@ -1,0 +1,69 @@
+:jdk "21.0.13" :clojure "1.12.7"
+:controlled {:before {:active 6, :live 6, :max 8}, :after {:active 6, :live 7, :max 8}, :timeline {:value {:frame 1}}, :stuck 4, :previous-result-published? true, :peak 7}
+:idle-expired {:threads {:active 0, :live 0, :max 8}, :store-open? true}
+:closed {:terminated? true, :threads 0}
+:candidate {:runs 48, :counter {:test 48, :pass 480, :fail 0, :error 0}, :sampled-threads {{:active 5, :live 6, :max 8} 48, {:active 0, :live 1, :max 8} 2, {:active 0, :live 0, :max 8} 48, {:active 0, :live 4, :max 8} 8, {:active 0, :live 5, :max 8} 7, {:active 0, :live 6, :max 8} 30, {:active 0, :live 3, :max 8} 1}}
+2026-12-02T21:15:42.742Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:15:42.813Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@85fe8eb{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@4ac5f18{STARTED}}
+2026-12-02T21:15:42.822Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@73ec9be9{HTTP/1.1, (http/1.1)}{127.0.0.1:34893}
+2026-12-02T21:15:42.824Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@2b498686{STARTING}[12.1.14,sto=0] @84ms
+2026-12-02T21:15:43.531Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@2b498686{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:15:43.537Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@73ec9be9{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-02T21:15:43.547Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:15:43.555Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@4af4bf92{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@13823ec8{STARTED}}
+2026-12-02T21:15:43.559Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@15ea5a6c{HTTP/1.1, (http/1.1)}{127.0.0.1:45141}
+2026-12-02T21:15:43.559Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@40612755{STARTING}[12.1.14,sto=0] @12ms
+2026-12-02T21:15:43.852Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@40612755{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:15:43.857Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@15ea5a6c{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+Dec 02, 2026 9:15:44 PM tolglow.studio.query_stream$run_logged_BANG_ invokeStatic
+WARNING: A Studio query sample did not finish cleanly
+clojure.lang.ExceptionInfo: wake failed {}
+	at tolglow.studio.state_stream_test$fn__78159$fn__78160.invoke(state_stream_test.clj:1758)
+	at tolglow.studio.query_stream$finish_sample_BANG_.invokeStatic(query_stream.clj:119)
+	at tolglow.studio.query_stream$finish_sample_BANG_.invoke(query_stream.clj:97)
+	at tolglow.studio.query_stream$run_sample_BANG_.invokeStatic(query_stream.clj:124)
+	at tolglow.studio.query_stream$run_sample_BANG_.invoke(query_stream.clj:121)
+	at tolglow.studio.query_stream$begin_flight_BANG_$fn__14658$fn__14661.invoke(query_stream.clj:200)
+	at tolglow.studio.query_stream$run_logged_BANG_.invokeStatic(query_stream.clj:138)
+	at tolglow.studio.query_stream$run_logged_BANG_.invoke(query_stream.clj:135)
+	at tolglow.studio.query_stream$drain_group_BANG_.invokeStatic(query_stream.clj:146)
+	at tolglow.studio.query_stream$drain_group_BANG_.invoke(query_stream.clj:142)
+	at tolglow.studio.query_stream$submit_sample_BANG_$fn__14637.invoke(query_stream.clj:160)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
+
+2026-12-02T21:15:44.256Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-02T21:15:44.268Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@2d7bad70{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@13ea8c08{STARTED}}
+2026-12-02T21:15:44.271Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@37275dbd{HTTP/1.1, (http/1.1)}{127.0.0.1:43537}
+2026-12-02T21:15:44.271Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@525384ec{STARTING}[12.1.14,sto=0] @15ms
+2026-12-02T21:15:44.428Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@525384ec{STOPPING}[12.1.14,sto=0]
+2026-12-02T21:15:44.431Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@37275dbd{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+:neighbor-tests {:test 7, :pass 56, :fail 0, :error 0}
+:intentional-policy-increase :five-threads-per-surface
+
+FAIL in (grouped-and-capped-surfaces-leave-the-pool-to-the-others) (state_stream_test.clj:1670)
+Only the surface's own queries past its four threads are refused
+expected: (= {:late 4, :busy 2} (frequencies (map (fn* [p1__77986#] (get-in results [p1__77986# :stale :reason])) stuck-queries)))
+  actual: (not (= {:late 4, :busy 2} {:late 5, :busy 1}))
+
+FAIL in (grouped-and-capped-surfaces-leave-the-pool-to-the-others) (state_stream_test.clj:1672)
+Only four stuck queries enter a sampler
+expected: (= 4 (.get entered))
+  actual: (not (= 4 5))
+:mutation-result :five-threads-per-surface {:test 1, :pass 8, :fail 2, :error 0}
+:intentional-policy-increase :nine-threads-in-pool
+
+FAIL in (grouped-and-capped-surfaces-leave-the-pool-to-the-others) (state_stream_test.clj:1674)
+Allocated workers stay within the global pool budget
+expected: (<= (:live threads) (:max threads) 8)
+  actual: (not (<= 6 9 8))
+:mutation-result :nine-threads-in-pool {:test 1, :pass 9, :fail 1, :error 0}
+:intentional-policy-increase :ignore-pad-group
+
+FAIL in (grouped-and-capped-surfaces-leave-the-pool-to-the-others) (state_stream_test.clj:1687)
+Grouped pads sample one at a time
+expected: (= 1 (clojure.core/deref peak-pads))
+  actual: (not (= 1 2))
+:mutation-result :ignore-pad-group {:test 1, :pass 9, :fail 1, :error 0}
