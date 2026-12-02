@@ -163,15 +163,17 @@ looks, recipes and agent `set` reproduce the same output.
   attack and a slow release a quick reversal turns about as fast as the
   attack could stop. A second turn keeps that stronger braking limit while
   the reversal is still stopping the inherited velocity. After the turn, the
-  release uses its own limit. Braking fits inside the 0–1 range: a move that cannot
+  release uses its own limit. Braking fits inside the 0–1 range. A move that cannot
   stop before an end within its limits brakes harder, just enough to come to
-  rest at the end, instead of hitting it at speed. Each move is planned when it starts as a few constant-acceleration
-  pieces (`tolglow.composition.follower`), so its level is a closed form of
+  rest at the end. The owner plans a few constant-acceleration segments once
+  per move (`tolglow.composition.follower`). Its level is a closed form of
   the transport beat: it freezes on stop, resumes without catching up, keeps
   its remaining musical time across a rebase and gives the same values at the
   same beats at any frame rate. Moves keep `:velocity` (range per beat),
-  `:accel` and `:brake` (range per beat²) in `:motion`, which a backup
-  restores and validates. The settling frame writes the exact plain value at
+  `:accel` and `:brake` (range per beat²) in `:motion`. Restore rebuilds the
+  plan from those saved inputs and drops a move if its plan is nonfinite.
+  Commands reject follower rates or takeovers that cannot be represented as
+  finite motion. The settling frame writes the exact plain value at
   the knob position. `:accelerate` needs an attack or release, as it is the
   time to reach their speed; alone it is refused. A stage of zero still moves
   at once that way, so attack without release jumps when falling (Studio
@@ -347,8 +349,10 @@ separated by spaces. **Steps** offers the parameter's own grid when it declares
 `:step`. A choice, a switch, an integer and a beat-ratio period start with an
 **Attack** and **Release** of 1 beat; clear them for none. A continuous
 destination also offers **Accelerate** (beats to full speed, blank for the
-linear slew), shown by the same test that refuses it for a stepped one, and
-a note appears when only one of attack and release is set. A link row shows a
+linear slew). Selecting a stepped option hides **Accelerate** and omits it
+from the submitted link. Switching back to **Continuous** before submitting
+restores the draft **Accelerate** value. A note appears when only one of
+attack and release is set. A link row shows a
 choice or switch range as values (`dot → wave`, `off → on`) and its envelope.
 The same picker adds a destination to a generated candidate, so it can be
 swept in the Room before it is kept ([generated knobs](generated-knobs.md#using-it-from-studio)).

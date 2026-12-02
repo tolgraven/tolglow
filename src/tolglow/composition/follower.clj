@@ -82,13 +82,15 @@
 
 (defn state
   "[position velocity] at elapsed time t (>= 0) of a planned move from x0 at
-  v0. From the end of the plan on, exactly [target 0.0]."
-  [x0 v0 target segments t]
-  (let [t (max 0.0 (double t))]
-    (if (>= t (duration segments))
-      [(double target) 0.0]
-      (loop [x (double x0) v (double v0) t t [[dt acc] & more :as pending] segments]
-        (cond
-          (empty? pending) [(double target) 0.0]
-          (< t dt) [(+ x (* v t) (* 0.5 acc t t)) (+ v (* acc t))]
-          :else (recur (+ x (* v dt) (* 0.5 acc dt dt)) (+ v (* acc dt)) (- t dt) more))))))
+  v0. From the end of the plan on, exactly [target 0.0]. A caller retaining
+  the plan can pass its precomputed duration."
+  ([x0 v0 target segments t] (state x0 v0 target segments t (duration segments)))
+  ([x0 v0 target segments t duration]
+   (let [t (max 0.0 (double t))]
+     (if (>= t duration)
+       [(double target) 0.0]
+       (loop [x (double x0) v (double v0) t t [[dt acc] & more :as pending] segments]
+         (cond
+           (empty? pending) [(double target) 0.0]
+           (< t dt) [(+ x (* v t) (* 0.5 acc t t)) (+ v (* acc t))]
+           :else (recur (+ x (* v dt) (* 0.5 acc dt dt)) (+ v (* acc dt)) (- t dt) more)))))))

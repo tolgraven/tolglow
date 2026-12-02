@@ -8,6 +8,7 @@
             [afterglow.output.artnet :as artnet]
             [clojure.test :refer [deftest is testing]]
             [tolglow.clock :as show-clock]
+            [tolglow.composition.follower :as follower]
             [tolglow.knobs :as knobs]
             [tolglow.persistence :as files]
             [tolglow.show :as show]))
@@ -147,14 +148,83 @@
       (turn! rt 300 0.2)
       (let [model (model-of rt)
             entry (get-in model [:knobs :knobs "k" :motion "level"])
-            restored (files/thaw (base-model) (files/freeze model))
+            backup (files/freeze model)
+            restored (files/thaw (base-model) backup)
             again (get-in restored [:knobs :knobs "k" :motion "level"])]
         (is (pos? (:velocity entry)) "the reversal took over a rising velocity")
         (is (= (select-keys entry [:from :beats :velocity :accel :start]) (select-keys again [:from :beats :velocity :accel :start])))
         (doseq [bad [{:accel -1.0} {:accel ##Inf} {:velocity "fast"} {:accel 1.0 :beats 0.0}]]
           (let [state (assoc-in (:knobs model) [:knobs "k" :motion "level"] (merge entry bad))]
-            (is (nil? (get-in (knobs/restore state {} 1 (beat rt)) [:knobs "k" :motion "level"])) (pr-str bad)))))
+            (is (nil? (get-in (knobs/restore state {} 1 (beat rt)) [:knobs "k" :motion "level"])) (pr-str bad))))
+        (let [corrupt (assoc-in backup [:model :knobs :knobs "k" :motion "level" :velocity] 1.0e200)
+              knob (get-in (files/thaw (base-model) corrupt) [:knobs :knobs "k"])]
+          (is (= (get-in model [:knobs :knobs "k" :links]) (:links knob)))
+          (is (nil? (:motion knob)) "a finite saved velocity can still produce an unrepresentable plan")))
       (finally (show/stop! rt)))))
+
+(deftest owner-and-projection-sample-one-plan-per-move-and-rebuild-it-on-restore
+  (let [rt (runtime)
+        plan follower/plan
+        plans (volatile! 0)
+        motion-path [:model :knobs :knobs "k" :motion "level"]]
+    (try
+      (with-redefs [follower/plan (fn [& inputs] (vswap! plans inc) (apply plan inputs))]
+        (submit! rt 0 {:op :knob/create :knob-id "k" :name "K" :links [(link envelope)]})
+        (turn! rt 100 1.0)
+        (doseq [t (range 120 300 20)]
+          (show/tick! rt t)
+          (knobs/knob-view (model-of rt) "k"))
+        (is (= 1 @plans))
+        (turn! rt 300 0.2)
+        (is (= 2 @plans))
+        (let [model (model-of rt)
+              rebased (show-clock/rebase model {:beat (+ 8.0 (beat rt)) :time-ms (:time-ms model)})
+              backup (files/freeze model)
+              current (get-in (knobs/knob-view model "k") [:links 0 :moving :level])
+              after (get-in (knobs/knob-view rebased "k") [:links 0 :moving :level])]
+          (is (< (Math/abs (- current after)) 1.0e-9))
+          (is (= 2 @plans))
+          (is (empty? (meta (get-in backup motion-path))))
+          (let [restored (files/thaw (base-model) backup)]
+            (is (= 3 @plans))
+            (knobs/knob-view restored "k")
+            (is (= 3 @plans)))))
+      (finally (show/stop! rt)))))
+
+(deftest an-unrepresentable-follower-is-refused-without-changing-a-linear-move
+  (let [rt (runtime)
+        at! (fn [t payload]
+              (let [reply (show/submit! rt payload)]
+                (show/tick! rt t)
+                (deref reply 5000 ::missing)))
+        tiny {:attack {:beats 1.0e-200} :release {:beats 1} :accelerate {:beats 1.0e-200}}
+        linear {:attack {:beats Double/MIN_VALUE} :release {:beats 1}}]
+    (try
+      (let [ack (at! 0 {:op :knob/create :knob-id "k" :name "K" :links [(link tiny)]})]
+        (is (= :rejected (:status ack)))
+        (is (re-find #"finite speed and acceleration" (str (:message ack)))))
+      (submit! rt 0 {:op :knob/create :knob-id "k" :name "K" :links [(link linear)]})
+      (turn! rt 100 1.0)
+      (let [ack (at! 100 {:op :knob/link :knob-id "k" :link (link envelope)})]
+        (is (= :rejected (:status ack)))
+        (is (re-find #"finite motion plan" (str (:message ack)))))
+      (show/tick! rt 101)
+      (is (= 1.0 (level rt)))
+      (finally (show/stop! rt)))))
+
+(deftest follower-settle-writes-the-exact-value-even-if-the-takeover-was-within-tolerance
+  (doseq [[env expected] [[envelope 1.0e-10] [(dissoc envelope :accelerate) 0.0]]]
+    (let [rt (runtime)
+          link (assoc (link env) :range [0.0 1.0e-10] :input [0.0 0.1])]
+      (try
+        (submit! rt 0 {:op :knob/create :knob-id "k" :name "K" :links [link]})
+        (turn! rt 100 1.0)
+        (show/tick! rt 300)
+        (turn! rt 350 0.2)
+        (is (= 0.0 (level rt)))
+        (show/tick! rt 1000)
+        (is (= expected (level rt)))
+        (finally (show/stop! rt))))))
 
 (deftest acceleration-is-refused-on-a-stepped-link
   (let [rt (runtime)]

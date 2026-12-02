@@ -127,6 +127,9 @@
                      (pos? (:step quantize))))
     "Quantize is :integer, {:ratios :preferred}, {:ratios :free} or {:step size}"))
 
+(defn- positive-stage? [envelope stage]
+  (when-let [duration (get envelope stage)] (pos? (val (first duration)))))
+
 (defn- envelope-error
   "Why an envelope is malformed, or nil. An envelope is {:attack d :release d},
   either optional, each one musical duration ({:beats 1}, {:bars 1/2}): the
@@ -139,24 +142,24 @@
   position and velocity."
   [envelope]
   (when (some? envelope)
-    (let [positive? (fn [k] (when-let [d (get envelope k)] (pos? (val (first d)))))]
-      (cond
-        (not (and (map? envelope) (every? #{:attack :release :accelerate} (keys envelope))
-                  (every? (fn [d] (and (map? d) (= 1 (count d)) (envelope-units (key (first d)))
-                                       (time/finite-number? (val (first d))) (not (neg? (val (first d))))
-                                       (<= (val (first d)) 64)))
-                          (vals envelope))))
-        "An envelope is {:attack {:beats n} :release {:beats n}}, optionally with :accelerate {:beats n}: musical durations from 0 to 64 (beats, bars or phrases)"
+    (cond
+      (not (and (map? envelope) (every? #{:attack :release :accelerate} (keys envelope))
+                (every? (fn [d] (and (map? d) (= 1 (count d)) (envelope-units (key (first d)))
+                                     (time/finite-number? (val (first d))) (not (neg? (val (first d))))
+                                     (<= (val (first d)) 64)))
+                        (vals envelope))))
+      "An envelope is {:attack {:beats n} :release {:beats n}}, optionally with :accelerate {:beats n}: musical durations from 0 to 64 (beats, bars or phrases)"
 
-        ;; Acceleration is the time to reach the attack or release speed, so it needs one.
-        (and (positive? :accelerate) (not (or (positive? :attack) (positive? :release))))
-        "Acceleration needs an attack or release: it is the time the level takes to reach their speed"))))
+      ;; Acceleration is the time to reach the attack or release speed, so it needs one.
+      (and (positive-stage? envelope :accelerate)
+           (not (or (positive-stage? envelope :attack) (positive-stage? envelope :release))))
+      "Acceleration needs an attack or release: it is the time the level takes to reach their speed")))
 
 (defn following?
   "Whether a link's moves follow with bounded acceleration (#914): a positive
   :accelerate in its envelope."
   [{:keys [envelope]}]
-  (boolean (when-let [d (:accelerate envelope)] (pos? (val (first d))))))
+  (boolean (positive-stage? envelope :accelerate)))
 
 (defn link-errors
   "Structural errors for one link, without consulting the show."
@@ -628,7 +631,7 @@
       (or (zero? beats) (>= elapsed (* (Math/abs d) (double beats)))) (double target)
       :else (+ (double from) (* (Math/signum d) (/ elapsed (double beats)))))))
 
-(defn- follower-plan
+(defn- build-follower-plan
   "A follower move's segments towards target: its speed limit is the whole
   range per :beats and its acceleration limit :accel, both fixed when it
   started. A velocity that points away from or past the target brakes at
@@ -636,15 +639,33 @@
   turns as fast as the move it reverses could stop; braking also fits inside
   the knob's 0-1 range, so the level never runs into an end at speed."
   [{:keys [from velocity beats accel brake]} target]
-  (follower/plan from (or velocity 0.0) target (/ 1.0 (double beats)) accel (or brake accel) 0.0 1.0))
+  (let [target (double target)
+        velocity (or velocity 0.0)
+        speed (/ 1.0 (double beats))]
+    (when (and (pos? speed) (time/finite-number? speed) (time/finite-number? velocity))
+      (let [segments (follower/plan from velocity target speed accel (or brake accel) 0.0 1.0)
+            duration (follower/duration segments)]
+        (when (and (time/finite-number? duration) (every? #(time/finite-number? (second %)) segments))
+          {:target target :segments segments :duration duration})))))
+
+(defn- follower-plan [entry target]
+  (let [cached (::follower-plan (meta entry))]
+    (if (= (double target) (:target cached)) cached (build-follower-plan entry target))))
+
+(defn- prepare-follower-motion [entry target]
+  ;; The plan is derived state carried with this immutable motion. Restore
+  ;; builds it from the saved coordinates and limits.
+  (when-let [plan (build-follower-plan entry target)]
+    (vary-meta entry assoc ::follower-plan plan)))
 
 (defn- follower-motion
   "[level velocity] of a follower move at beat, kept on the knob's 0-1 range
   (the plan already brakes inside it)."
   [{:keys [from velocity start] :as entry} target beat]
-  (let [[x v] (follower/state from (or velocity 0.0) target (follower-plan entry target)
-                              (- (double beat) (double start)))]
-    (if (<= 0.0 x 1.0) [x v] [(max 0.0 (min 1.0 x)) 0.0])))
+  (if-let [{:keys [segments duration]} (follower-plan entry target)]
+    (let [[x v] (follower/state from (or velocity 0.0) target segments (- (double beat) (double start)) duration)]
+      (if (<= 0.0 x 1.0) [x v] [(max 0.0 (min 1.0 x)) 0.0]))
+    [(double target) 0.0]))
 
 (defn envelope-level
   "The smoothed knob position of a move at beat: from its :from level towards
@@ -681,7 +702,7 @@
   target on the way."
   [link meter {:keys [start] :as entry} target beat]
   (if (:accel entry)
-    (>= (- (double beat) (double start)) (follower/duration (follower-plan entry target)))
+    (>= (- (double beat) (double start)) (:duration (follower-plan entry target) 0.0))
     (== (double target) (linear-level link meter entry target beat))))
 
 (defn display
@@ -804,6 +825,17 @@
     (and (= {} (:envelope link)) (not (stepped? link schema))) (dissoc link :envelope)
     :else link))
 
+(defn- meter [model] (get-in model [:transport :meter]))
+
+(defn- follower-accel [beats accelerate]
+  (let [beats (double beats)
+        accel (/ 1.0 (* beats (double accelerate)))]
+    (when (and (pos? accel) (time/finite-number? accel) (time/finite-number? (/ 1.0 beats)))
+      accel)))
+
+(def ^:private invalid-follower-rates
+  "Follower durations must produce finite speed and acceleration")
+
 (defn- checked-link
   "Validate a link structurally and against the current show. A link may target
   a cue that is not running yet; a missing or incompatible target is refused."
@@ -821,9 +853,11 @@
       (check (not (and (following? link) (stepped? link schema)))
              "Acceleration smooths a continuous link; a stepped link's crossings follow a linear move"
              {:link-id (:id link)}))
+    (when (following? link)
+      (let [{:keys [accelerate] :as durations} (envelope-beats link (meter model))]
+        (doseq [stage [:attack :release] :when (positive-stage? (:envelope link) stage)]
+          (check (follower-accel (durations stage) accelerate) invalid-follower-rates {:link-id (:id link)}))))
     (default-envelope link (:schema view))))
-
-(defn- meter [model] (get-in model [:transport :meter]))
 
 (defn- beat [model] (double (get-in model [:transport :beat] 0)))
 
@@ -831,11 +865,6 @@
   "Whether a link smooths the knob with a non-zero attack or release."
   [{:keys [envelope]}]
   (boolean (some (fn [d] (pos? (val (first d)))) (vals (select-keys envelope [:attack :release])))))
-
-(defn- move-beats
-  "Beats for the whole range in the direction of a move of d, in meter."
-  [link meter d]
-  (double (get (envelope-beats link meter) (if (pos? d) :attack :release))))
 
 (defn- settle-beat [{:keys [from start beats]} target]
   (+ (double start) (* (Math/abs (- (double target) (double from))) (double beats))))
@@ -860,12 +889,12 @@
   (when (map? source) (not-empty (select-keys source [:adapter :session-id :device-id :scheduled-event-id]))))
 
 (defn- outgoing-brake
-  "Keep the inherited brake until the stronger braking in the outgoing plan
-  has finished. The returned part of a reversal uses its own acceleration."
+  "Keep the inherited brake until its planned braking segment has finished,
+  including any coast before it. The rest of the move uses its own limit."
   [model {:keys [accel brake start] :as previous} target]
   (if (and accel brake (> brake accel))
     (loop [left (- (beat model) (double start))
-           [[duration rate] & remaining] (follower-plan previous target)]
+           [[duration rate] & remaining] (:segments (follower-plan previous target))]
       (cond
         (nil? duration) accel
         (and (< left duration) (> (Math/abs (double rate)) accel)) brake
@@ -878,18 +907,23 @@
   not shift it. The crossings are planned by `plan-move` once the destination
   schema is known."
   [model link level target source previous previous-target turn velocity]
-  (let [beats (move-beats link (meter model) (- (double target) (double level)))
-        accelerate (double (get (envelope-beats link (meter model)) :accelerate 0))]
+  (let [stage (if (> (double target) (double level)) :attack :release)
+        {:keys [accelerate] :as durations} (envelope-beats link (meter model))
+        beats (double (durations stage))]
     (cond-> {:from (double level) :start (beat model) :beats beats
              ;; The command that started the move names its commits, so each is unique.
              :turn (str (or turn (str "move/" (:revision model) "/" (beat model))))}
       ;; A follower (#914) takes over the outgoing velocity and reaches full speed,
       ;; one range per beats, in accelerate beats from rest.
-      (and (following? link) (pos? beats) (pos? accelerate))
+      (and (following? link) (positive-stage? (:envelope link) stage))
       (as-> entry
-        (let [accel (/ 1.0 (* beats accelerate))]
-          (assoc entry :velocity (double (or velocity 0.0)) :accel accel
-                 :brake (max accel (outgoing-brake model previous previous-target)))))
+        (let [accel (follower-accel beats accelerate)]
+          (check accel invalid-follower-rates {:link-id (:id link)})
+          (let [entry (assoc entry :velocity (double (or velocity 0.0)) :accel accel
+                                   :brake (max accel (outgoing-brake model previous previous-target)))
+                prepared (prepare-follower-motion entry target)]
+            (check prepared "The follower move needs a finite motion plan" {:link-id (:id link)})
+            prepared)))
       (move-source source) (assoc :source (move-source source))
       (contains? previous :written) (assoc :written (:written previous)))))
 
@@ -1301,12 +1335,16 @@
 
               :else
               (let [level (envelope-level link (meter model) entry target now)
-                    settled? (envelope-settled? link (meter model) entry target now)
+                    settled? (if (:accel entry)
+                               (envelope-settled? link (meter model) entry target now)
+                               (== level target))
                     value (resolve-value link schema level)
                     n (long (:commits entry 0))
                     ;; A follower approaches its value within rounding, so the settling frame
                     ;; writes the exact plain value (#914).
-                    changed? (if settled? (not (exactly-same? value written)) (not (same-value? value written)))
+                    changed? (if (and settled? (:accel entry))
+                               (not (every? #(exactly-same? value %) current))
+                               (not (same-value? value written)))
                     model (if changed? (commit-link model command time-ms knob link view value (id-base n) (:source entry)) model)]
                 (if settled?
                   (dissoc-motion model knob-id id)
@@ -1435,14 +1473,18 @@
   velocity and acceleration too, #914), and the step last committed. Counters, crossings and the recorded source are dropped:
   crossings are planned again against the current schema and commits carry
   the knob's own source. Anything else is dropped, per link."
-  [{:keys [motion links]} beat epoch]
+  [{:keys [motion links value]} beat epoch]
   (let [enveloped (set (map :id (filter enveloped? links)))
         following (set (map :id (filter following? links)))]
     (not-empty (into {} (for [[id entry] motion
                               :when (and (enveloped id) (motion-entry? entry))
-                              :let [start (if (and (time/finite-number? beat) (> (:start entry) beat)) (double beat) (:start entry))]]
-                          [id (-> (select-keys entry (if (following id) [:from :beats :written :velocity :accel :brake] [:from :beats :written]))
-                                  (assoc :start start :turn (str "restore/" epoch "/" start)))])))))
+                              :let [start (if (and (time/finite-number? beat) (> (:start entry) beat)) (double beat) (:start entry))
+                                    entry (-> (select-keys entry (if (following id) [:from :beats :written :velocity :accel :brake]
+                                                                    [:from :beats :written]))
+                                              (assoc :start start :turn (str "restore/" epoch "/" start)))
+                                    prepared (if (:accel entry) (prepare-follower-motion entry value) entry)]
+                              :when prepared]
+                          [id prepared])))))
 
 (defn- sanitized-motion
   "Saved knob state with each knob's malformed moves dropped, per link, so one
@@ -1489,14 +1531,25 @@
 (defn saved-state
   "Knob state for a backup: written as version 1 when no knob uses a version 2
   field (an envelope, a grid, an in-flight move or an agent creator), so a
-  plain backup still opens in an older build."
+  plain backup still opens in an older build. Follower plans are derived from
+  the saved motion data on restore."
   [knobs]
   (let [v2? (some (fn [knob]
                     (or (:motion knob) (:created-by knob)
                         (some #(or (contains? % :envelope) (and (map? (:quantize %)) (contains? (:quantize %) :step)))
                               (:links knob))))
                   (vals (:knobs knobs)))]
-    (cond-> knobs (not v2?) (assoc :schema-version 1))))
+    (if v2?
+      (update knobs :knobs update-vals
+              (fn [knob]
+                (cond-> knob
+                  (map? (:motion knob))
+                  (update :motion update-vals
+                          (fn [entry]
+                            (if (contains? (meta entry) ::follower-plan)
+                              (vary-meta entry dissoc ::follower-plan)
+                              entry))))))
+      (assoc knobs :schema-version 1))))
 
 ;; ---------------------------------------------------------------------------
 ;; Encoder surfaces (Push and other relative controllers)
