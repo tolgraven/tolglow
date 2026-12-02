@@ -829,3 +829,30 @@
         (at! f 17)
         (is (empty? (capture-instances rt))))
       (finally (show/stop! rt)))))
+
+(deftest setup-keeps-addresses-allocated-while-the-companion-answers
+  (let [{:keys [rt] :as f} (fixture)
+        entered (promise)
+        resume (promise)
+        setup! live-capture/setup!]
+    (try
+      (at! f 0)
+      (perform! f)
+      (start-bridge! f)
+      (show/capture-phrase! rt {:bars 1 :end-beat 4})
+      (with-redefs [live-capture/setup! (fn [connection desired]
+                                          (deliver entered true)
+                                          (when-not (deref resume 5000 false) (throw (ex-info "Setup barrier timed out" {})))
+                                          (setup! connection desired))]
+        (let [reply (future (show/setup-live-capture! rt))]
+          (try
+            (is (true? (deref entered 5000 false)))
+            (show/capture-phrase! rt {:bars 1 :end-beat 8})
+            (let [allocated (:layout @(:phrase-capture rt))]
+              (is (= #{:red :blue} (set (keys (:cues allocated)))))
+              (deliver resume true)
+              (is (:ready? (deref reply 5000 nil)))
+              (let [{:keys [layout last player]} @(:phrase-capture rt)]
+                (is (= allocated layout (:layout last) (:layout player)))))
+            (finally (deliver resume true)))))
+      (finally (show/stop! rt)))))

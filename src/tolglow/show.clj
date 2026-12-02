@@ -5979,26 +5979,34 @@
     layout
     (phrase-clip/allocate-layout layout (get-in @(:state runtime) [:model :registry]) {})))
 
-(defn- bind-capture-player!
-  "Bind the playback decoder to the capture tracks a setup read back. A
-  setup that could not inspect the Set (no :set) proves nothing and keeps
-  the previous binding. Running runs survive a rebinding
-  (phrase-clip/rebind-player); when a bound track is no longer found, every
-  run is released in order with playback."
+(defn- bind-capture-player
+  "Update the decoder only when the companion inspected the Set. Release
+  old runs when a bound track disappears, in order with pending playback."
   [state layout verdict]
-  (when (:set verdict)
+  (if-not (:set verdict)
+    state
     (let [tracks (live-connection/track-channels verdict)
-          names (into {} (keep (fn [{:keys [track-id name]}] (when (contains? tracks track-id) [track-id name])))
-                      (get-in verdict [:set :tracks]))]
-      (locking (:player-lock @state)
-        (swap! state (fn [s]
-                       (let [dropped (remove (set (keys tracks)) (keys (get-in s [:binding :tracks])))]
-                         (cond-> (assoc s :player (if-let [p (:player s)]
-                                                    (phrase-clip/rebind-player p layout tracks)
-                                                    (phrase-clip/player layout {:adapter :live-capture-clip} tracks))
-                                        :binding (when (seq tracks) {:tracks tracks :names names})
-                                        :stale nil)
-                           (and (seq dropped) (:player s)) (enqueue-capture {:type ::release :reason :tracks-dropped})))))))))
+          names (into {} (keep (fn [{:keys [track-id name]}]
+                                 (when (contains? tracks track-id) [track-id name])))
+                      (get-in verdict [:set :tracks]))
+          player (:player state)
+          dropped? (some #(not (contains? tracks %)) (keys (get-in state [:binding :tracks])))]
+      (cond-> (assoc state
+                     :player (if player
+                               (phrase-clip/rebind-player player layout tracks)
+                               (phrase-clip/player layout {:adapter :live-capture-clip} tracks))
+                     :binding (when (seq tracks) {:tracks tracks :names names})
+                     :stale nil)
+        (and player dropped?) (enqueue-capture {:type ::release :reason :tracks-dropped})))))
+
+(defn- apply-capture-setup [state initial-layout desired verdict]
+  ;; A capture can allocate new pitches and controllers while setup waits
+  ;; for the companion. Publish the track binding with those same addresses.
+  (let [latest (:layout state)
+        layout (if (:layout/version latest) latest initial-layout)]
+    (-> state
+        (assoc :layout layout :desired desired :setup (live-capture/setup-summary verdict))
+        (bind-capture-player layout verdict))))
 
 (defn- capture-setup-verdict!
   "Set the capture tracks up through conn, bind the playback decoder and
@@ -6012,8 +6020,8 @@
             live (get-in (sync/export-state (connections/sync (:connections runtime))) [:config :live])
             desired (live-capture/desired layout desired {:port (:feed-port live)})
             verdict (live-capture/setup! conn desired)]
-        (bind-capture-player! state layout verdict)
-        (swap! state assoc :layout layout :desired desired :setup (live-capture/setup-summary verdict))
+        (locking (:player-lock @state)
+          (swap! state apply-capture-setup layout desired verdict))
         verdict))))
 
 (defn- live-capture-setup! [runtime conn]
