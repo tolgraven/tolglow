@@ -158,6 +158,12 @@
   ^double [q ^double p]
   (let [q (decay q)] (if (< p q) (hermite-slope (/ p q)) 0.0)))
 
+(defn- add-correction [base adjustment]
+  (let [value (+ (double base) (double adjustment))]
+    (if (and (Double/isInfinite value) (finite? base) (finite? adjustment))
+      (Math/copySign Double/MAX_VALUE value)
+      value)))
+
 (defn value
   "The unconstrained value at progress p of a move from -> to on curve, taking
   over with incoming velocity m0 (per unit progress; nil for none) that decays
@@ -171,7 +177,8 @@
        (>= p 1.0) to
        (nil? m0) (zip-with (fn [a b] (+ (double a) (* e (- (double b) (double a))))) from to)
        :else (let [g (term q p) e0 (double (start-slope curve))]
-               (zip-with (fn [a b c] (+ (double a) (* e (- (double b) (double a))) (* g (double c))))
+               (zip-with (fn [a b c]
+                           (add-correction (+ (double a) (* e (- (double b) (double a)))) (* g (double c))))
                          from to (correction from to e0 m0)))))))
 
 (defn velocity

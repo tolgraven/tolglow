@@ -104,8 +104,9 @@ the destination's bounds as the output is, placed along `:from` → `:to` (its
 projection on that direction for a colour or vector). It can leave `[0, 1]`
 where the carried velocity swings past `:from`. Such a ramp to its own
 position (`:from` equal to `:to`) has no direction to place samples on and no
-`:shape`. Recent outcomes retain the constrained samples after their destination
-disappears or the show is restored. The current beat gives progress inside
+:shape`. Recent outcomes retain the destination type and bounds so the timeline
+can still sample their constrained shapes after the destination disappears or
+the show is restored. The current beat gives progress inside
 the span. An `:ms` ramp runs on
 the owner's millisecond clock. Its beats are placed at the current tempo and
 re-projected every frame, and a running one also carries `:remaining-ms`.

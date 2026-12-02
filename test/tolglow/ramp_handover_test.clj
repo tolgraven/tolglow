@@ -178,6 +178,22 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid ramp handover destination"
                             (restore (assoc-in backup (into ramp-path [:destination :param]) param)))))))
 
+(deftest saved-origins-belong-to-linear-integer-ramps
+  (let [backup (:backup (scenario :beats :beats :linear))
+        ramp-path [:model :event-subscribers :ramps 0]
+        stepped (update-in backup ramp-path #(-> %
+                                                 (dissoc :handover :handover-decay)
+                                                 (assoc :from 4 :to 10 :origin 4.25 :curve :linear)
+                                                 (assoc-in [:destination :param] :steps)))
+        restore #(files/thaw (live-model) %)]
+    (is (== 4.25 (get-in (restore stepped) [:event-subscribers :ramps 0 :origin])))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid stepped ramp origin"
+                          (restore (assoc-in stepped (conj ramp-path :origin) 3.25))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid stepped ramp destination"
+                          (restore (assoc-in stepped (conj ramp-path :curve) :ease-out))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid stepped ramp destination"
+                          (restore (assoc-in stepped (into ramp-path [:destination :param]) :level))))))
+
 (defn- simple-scenario
   "A ramp on param to first-to over 4 beats on curve from beat 0.5, superseded
   at beat 2.5 by a ramp to second-to over 2 beats on second-curve. Returns the
@@ -346,6 +362,47 @@
           (is (< (Math/abs (- 0.5625 (/ (value 625) 1.0e308))) 1.0e-9)))
         (show/tick! rt 1000)
         (is (== 0.0 (get-in @(:state rt) [:model :variables :large]))))
+      (finally (show/stop! rt)))))
+
+(deftest adding-a-finite-correction-keeps-the-emitted-value-finite
+  (doseq [sign [1.0 -1.0]]
+    (let [{:keys [rt]} (harness)]
+      (try
+        (let [ramp! (fn [t event-id to]
+                      (at! rt t {:op :param/ramp :event-id event-id :target :variable :variable :large
+                                 :to (* sign to) :over {:ms 1000} :source poster}))]
+          (is (= :accepted (:status (at! rt 0 {:op :variable/set :variable :large :value (* sign 1.1e308) :source poster}))))
+          (is (= :accepted (:status (ramp! 250 "a" 1.79e308))))
+          (is (= :accepted (:status (ramp! 1200 "b" 1.75e308))))
+          (is (Double/isFinite (:handover (first (ramps rt)))))
+          (let [model (:model @(:state rt))
+                value (get-in (subscribers/frame-overlays model 1500) [:variables :large])]
+            (is (== (* sign Double/MAX_VALUE) value)))
+          (show/tick! rt 2200)
+          (is (== (* sign 1.75e308) (get-in @(:state rt) [:model :variables :large]))))
+        (finally (show/stop! rt))))))
+
+(deftest an-unobserved-terminal-ramp-does-not-sample-its-timeline-curve
+  (let [{:keys [rt]} (harness)
+        sample-shape subscribers/handover-shape
+        sampled (atom [])]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+            ramp! (fn [t event-id to]
+                    (at! rt t {:op :param/ramp :event-id event-id :instance-id id :param :level :to to
+                               :over {:beats 1} :source poster}))]
+        (ramp! 250 "a" 1.0)
+        (ramp! 700 "b" 0.95)
+        (with-redefs [subscribers/handover-shape (fn [model ramp]
+                                                   (swap! sampled conj (:event-id ramp))
+                                                   (sample-shape model ramp))]
+          (show/tick! rt 1200)
+          (is (= 0.95 (get-in @(:state rt) [:model :instances id :params :level])))
+          (is (empty? @sampled) "the owner committed with no timeline observer")
+          (let [ramp (some #(when (= "b" (:event-id %)) %) (:ramps (show/timeline rt {:bars 2})))]
+            (is (= :completed (:state ramp)))
+            (is (= 2.0 (get (:shape ramp) 4)) "projection samples the clipped curve on demand")
+            (is (= ["b"] @sampled)))))
       (finally (show/stop! rt)))))
 
 (deftest a-ramp-to-its-own-position-swings-and-has-no-shape

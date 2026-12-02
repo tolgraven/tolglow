@@ -163,9 +163,7 @@
   Any other ramp draws its easing."
   [model {:keys [curve] :as entry}]
   (if (contains? entry :handover)
-    (let [shape (if (contains? entry :shape) (:shape entry) (subscribers/handover-shape model entry))]
-      (when (and (vector? shape) (= shape-samples (count shape)) (every? finite? shape))
-        (mapv #(round-to % 4) shape)))
+    (some->> (subscribers/handover-shape model entry) (mapv #(round-to % 4)))
     (curve-shape curve)))
 
 (defn- beats-per-ms [{:keys [bpm]}]

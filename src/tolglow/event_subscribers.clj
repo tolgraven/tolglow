@@ -560,18 +560,24 @@
 (defn- handover-schema? [schema]
   (or (nil? schema) (#{:number :color :vector :range} (:type schema))))
 
-(defn validate-handover-destinations!
-  "Check that saved ramp velocities and endpoints fit their destinations."
+(defn- stepped-ramp? [schema curve] (and (= :integer (:type schema)) (= :linear (or curve :linear))))
+
+(defn validate-ramp-destinations!
+  "Check that saved velocity handovers and stepped origins fit their destinations."
   [model]
-  (doseq [{:keys [destination event-id from to] :as ramp} (get-in model [:event-subscribers :ramps])
-          :when (contains? ramp :handover)]
+  (doseq [{:keys [destination event-id from to curve] :as ramp} (get-in model [:event-subscribers :ramps])
+          :when (or (contains? ramp :handover) (contains? ramp :origin))]
     (let [schema (schema-of model destination)]
-      (check (and (or (not= :param (:target destination)) schema) (handover-schema? schema))
-             "Invalid ramp handover destination" {:event-id event-id :destination destination})
-      (check (if schema
-               (and (params/valid-value? schema from) (params/valid-value? schema to))
-               (and (numeric-value? from) (numeric-value? to)))
-             "Invalid ramp handover endpoints" {:event-id event-id :destination destination}))))
+      (if (contains? ramp :origin)
+        (check (and (stepped-ramp? schema curve) (params/valid-value? schema from) (params/valid-value? schema to))
+               "Invalid stepped ramp destination" {:event-id event-id :destination destination})
+        (do
+          (check (and (or (not= :param (:target destination)) schema) (handover-schema? schema))
+                 "Invalid ramp handover destination" {:event-id event-id :destination destination})
+          (check (if schema
+                   (and (params/valid-value? schema from) (params/valid-value? schema to))
+                   (and (numeric-value? from) (numeric-value? to)))
+                 "Invalid ramp handover endpoints" {:event-id event-id :destination destination}))))))
 
 (def ^:private rampable-types #{:number :integer :color :vector :range :gradient})
 
@@ -603,6 +609,13 @@
 (defn- handover-bounds [schema]
   (if (= :color (:type schema)) (params/color-bounds schema) (:bounds schema)))
 
+(defn- shape-schema [model destination]
+  (let [schema (schema-of model destination)]
+    (cond
+      (and (nil? schema) (not= :param (:target destination))) nil
+      (and schema (handover-schema? schema)) {:type (:type schema) :bounds (handover-bounds schema)}
+      :else ::unavailable)))
+
 (defn- handover-value
   "A handover ramp's value at progress p, inside its destination type."
   [schema ramp p]
@@ -619,9 +632,8 @@
   be sampled."
   [model ramp]
   (try
-    (let [destination (:destination ramp)
-          schema (schema-of model destination)]
-      (when (and (handover-schema? schema) (or schema (not= :param (:target destination))))
+    (let [schema (if (contains? ramp :shape-schema) (:shape-schema ramp) (shape-schema model (:destination ramp)))]
+      (when (handover-schema? schema)
         (let [samples (mapv #(handover/fraction-of (:from ramp) (:to ramp)
                                                   (handover-value schema ramp (/ (double %) (dec shape-samples))))
                             (range shape-samples))]
@@ -639,7 +651,7 @@
             p (progress ramp (ramp-clock ramp beat now))
             q (:handover-decay ramp)
             inherited (:handover ramp)
-            bounds (handover-bounds schema)
+            [lo hi] (or (handover-bounds schema) [(- Double/MAX_VALUE) Double/MAX_VALUE])
             span (double (- end start))
             ;; A ramp started on this frame has not yet contributed motion.
             ;; It can still pass on velocity inherited from an earlier frame.
@@ -649,15 +661,13 @@
         (when slope
           (let [raw (handover/value from to curve (:handover ramp) q p)
                 clamp-velocity (fn [x dv]
-                                 (if (and bounds (or (<= x (first bounds)) (>= x (second bounds))))
+                                 (if (or (<= x lo) (>= x hi))
                                    0.0
                                    (/ (double dv) span)))
                 velocity (handover/zip-with clamp-velocity raw slope)]
             (if (= :range (:type schema))
               (mapv second (sort-by first (map vector raw velocity)))
               velocity)))))))
-
-(defn- stepped-ramp? [schema curve] (and (= :integer (:type schema)) (= :linear (or curve :linear))))
 
 (defn- stepped-value
   "An integer ramp's value at progress p: the whole number its continuous
@@ -719,8 +729,9 @@
                  ;; The planned span and curve let the timeline draw a finished ramp (#646).
                  (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms])
                  extra)
-    ;; An outcome's instance or schema may disappear before the next projection.
-    (contains? ramp :handover) (assoc :shape (handover-shape model ramp))))
+    ;; An outcome's instance or schema may disappear before it is drawn. Keep
+    ;; only the inputs here so the owner never samples a timeline curve.
+    (contains? ramp :handover) (assoc :shape-schema (shape-schema model (:destination ramp)))))
 
 (defn- remove-ramps [model pred status extra now]
   (let [ramps (get-in model [:event-subscribers :ramps] [])

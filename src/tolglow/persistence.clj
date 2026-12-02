@@ -471,7 +471,7 @@
     (when-let [bridge (:ableton integrations)] (validate-ableton! bridge [:integrations :ableton])))
   (when (contains? model :event-subscribers)
     (event-subscribers/validate-state (:event-subscribers model))
-    (event-subscribers/validate-handover-destinations! model))
+    (event-subscribers/validate-ramp-destinations! model))
   (cond-> model
     (get-in model [:integrations :agents]) (update-in [:integrations :agents] agents/validate-state)
     (get-in model [:integrations :fixtures]) (update-in [:integrations :fixtures] fixture-service/validate-state)
