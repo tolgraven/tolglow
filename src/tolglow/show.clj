@@ -4637,7 +4637,8 @@
 (defn timeline
   "Read the musical timeline Studio draws around now: scheduled and fired
   events, ramps, sections, the beat grid, the captured-audio lane and the
-  level meters. Pass {:bars n} for n bars either side (default 8). The
+  level meters. Pass {:bars n} or {:phrases n} for a window on either side
+  of now. Phrases follow the live meter. The default is eight bars. The
   three-argument form projects a given committed state. See docs/timeline.md."
   ([runtime] (timeline runtime {}))
   ([runtime options] (timeline runtime @(:state runtime) options))
