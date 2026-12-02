@@ -9,6 +9,8 @@
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
 // TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
 // section geometry and raw display-frame motion without changing stock gates.
+// For TIMELINE_QA_ONLY=waveform,recording, create the waveform-study file in
+// the control directory before starting the fixture host.
 // Headless desktop Chrome is not evidence for a foreground display or iPad Safari.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -22,6 +24,7 @@ const executablePath = process.env.CHROMIUM_PATH || '/Applications/Google Chrome
 const ffmpeg = process.env.FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg';
 mkdirSync(output, {recursive: true});
 mkdirSync(control, {recursive: true});
+const waveformStudy = existsSync(join(control, 'waveform-study'));
 const report = {origin, startedAt: new Date().toISOString(), checks: {}, measurements: {}};
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const flag = (name, on) => {
@@ -65,10 +68,24 @@ const snapshot = page => page.evaluate(() => {
     const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     const half = Math.floor(canvas.width / 2) + 2;
     let left = 0, right = 0, firstX = canvas.width, lastX = 0;
+    let pastAlpha = 0, futureAlpha = 0, lastFutureX = null;
     for (let y = 0; y < canvas.height; y += 2) for (let x = 0; x < canvas.width; x++) {
-      if (data[(y * canvas.width + x) * 4 + 3] > 0) { if (x < half) left++; else right++; firstX = Math.min(firstX, x); lastX = Math.max(lastX, x); }
+      const alpha = data[(y * canvas.width + x) * 4 + 3];
+      if (alpha > 0) {
+        if (x < half) {
+          left++;
+          pastAlpha = Math.max(alpha, pastAlpha);
+        } else {
+          right++;
+          futureAlpha = Math.max(alpha, futureAlpha);
+          lastFutureX = Math.max(lastFutureX ?? 0, x);
+        }
+        firstX = Math.min(firstX, x);
+        lastX = Math.max(lastX, x);
+      }
     }
-    audio = {left, right, firstX: firstX / canvas.width, lastX: lastX / canvas.width, width: canvas.width, height: canvas.height};
+    audio = {left, right, pastAlpha, futureAlpha, firstX: firstX / canvas.width, lastX: lastX / canvas.width,
+      lastFutureX: lastFutureX === null ? null : lastFutureX / canvas.width, width: canvas.width, height: canvas.height};
   }
   return {
     width: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth,
@@ -84,7 +101,8 @@ const snapshot = page => page.evaluate(() => {
     fills: all('.timeline-past .timeline-ramp-fill').map(el => ({state: el.dataset.state, ...box(el)})),
     sections: all('.timeline-section').map(el => ({source: el.dataset.source, state: el.dataset.state, text: el.textContent, ...box(el),
       opacity: getComputedStyle(el).color})),
-    match: document.querySelector('#timeline-panel .timeline-match')?.textContent || null,
+    match: document.querySelector('#timeline-panel .timeline-sections .timeline-match')?.textContent || null,
+    waveMatch: document.querySelector('#timeline-panel .timeline-wave-match')?.textContent || null,
     ticks: all('.timeline-grid .timeline-tick').map(el => ({kind: el.dataset.kind, label: el.querySelector('span')?.textContent || null, x: el.getBoundingClientRect().x})),
     meters: all('[role=meter]').map(el => ({id: el.dataset.meter, now: Number(el.getAttribute('aria-valuenow')), text: el.getAttribute('aria-valuetext'),
       unavailable: el.classList.contains('unavailable'), targets: el.querySelectorAll('.timeline-meter-mark.target').length})),
@@ -246,7 +264,10 @@ function layoutChecks(name, shot) {
     else assert.ok(event.chip.cx <= shot.now.x + tolerance, `${name}: ${event.state} ${event.id} is left of now`);
   }
   assert.ok(shot.audio && shot.audio.left > 200, name + ': the waveform is drawn in the past half');
-  assert.equal(shot.audio.right, 0, name + ': no live audio is drawn right of now');
+  if (!waveformStudy) {
+    assert.equal(shot.audio.right, 0, name + ': no live audio is drawn right of now');
+    assert.equal(shot.waveMatch, null, name + ': an older profile has no waveform confidence');
+  }
   return {viewport: shot.viewport, now: shot.now.x, events: shot.events.length, ramps: shot.ramps.length, smallestTarget:
     shot.targets.reduce((least, t) => Math.min(least, t.w, t.h), Infinity)};
 }
@@ -450,6 +471,97 @@ async function phone() {
   } finally { await context.close(); }
 }
 
+async function waitForWaveform(page, condition) {
+  const deadline = Date.now() + 12000;
+  let shot;
+  do {
+    shot = await snapshot(page);
+    if (condition(shot)) return shot;
+    await sleep(100);
+  } while (Date.now() < deadline);
+  assert.fail(`waveform did not reach the expected state: ${JSON.stringify({audio: shot.audio, match: shot.waveMatch})}`);
+}
+
+async function openAudioTimeline(page) {
+  await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+  await page.locator('#timeline-panel canvas').waitFor({timeout: 30000});
+}
+
+const fullReference = ({audio, waveMatch}) => waveMatch && audio?.left > 200 && audio.right > 200 && audio.lastFutureX > 0.9;
+const liveOnly = ({audio, waveMatch}) => !waveMatch && audio?.left > 200 && audio.right === 0;
+
+function checkReference(name, shot) {
+  const confidence = Number(shot.waveMatch?.match(/\b(\d{1,3})\s*%/)?.[1]);
+  assert.ok(confidence > 0 && confidence <= 100, name + ': a valid reference confidence is shown');
+  assert.ok(shot.audio.left > 200 && shot.audio.right > 200, name + ': the past and forecast both paint');
+  assert.equal(shot.audio.pastAlpha, 255, name + ': the live waveform keeps its opacity');
+  assert.ok(shot.audio.futureAlpha > 0 && shot.audio.futureAlpha < 192, name + ': the forecast is visibly dimmer');
+  return {confidence, ...shot.audio};
+}
+
+async function waveform() {
+  assert.ok(waveformStudy, 'create waveform-study before starting the host');
+  const desktop = await launch('matched-waveform', {width: 1440, height: 900});
+  try {
+    await openAudioTimeline(desktop.page);
+    const full = await waitForWaveform(desktop.page, fullReference);
+    pass('matched waveform paints a dimmer upcoming half', checkReference('desktop', full));
+    await desktop.page.screenshot({path: join(output, 'waveform-matched-desktop.png')});
+
+    flag('match-boundary', true);
+    // The matcher gives eight seconds of 120 BPM recording, or 16 beats.
+    // At ±8 bars this fits the first half of the future lane while lock holds.
+    const limited = await waitForWaveform(desktop.page, ({audio, waveMatch}) =>
+      waveMatch && audio?.right > 200 && audio.lastFutureX <= 0.76);
+    pass('the known playback edge limits the painted forecast', checkReference('playback edge', limited));
+    await desktop.page.screenshot({path: join(output, 'waveform-boundary-desktop.png')});
+    const ended = await waitForWaveform(desktop.page, liveOnly);
+    pass('the hard edge clears the forecast while live audio continues', ended.audio);
+    flag('match-boundary', false);
+    await waitForWaveform(desktop.page, fullReference);
+
+    flag('match-off', true);
+    const lost = await waitForWaveform(desktop.page, liveOnly);
+    await desktop.page.screenshot({path: join(output, 'waveform-lock-lost-desktop.png')});
+    flag('match-off', false);
+    const returned = await waitForWaveform(desktop.page, fullReference);
+    pass('match loss clears the future half and confidence, then both return',
+      {lost: lost.audio, returned: checkReference('reacquired', returned)});
+    assert.deepEqual(desktop.problems, []);
+  } finally {
+    flag('match-boundary', false);
+    flag('match-off', false);
+    await desktop.context.close();
+  }
+
+  const small = await launch('matched-waveform-phone', {width: 390, height: 844, touch: true, scale: 3});
+  try {
+    await openAudioTimeline(small.page);
+    const shown = await waitForWaveform(small.page, fullReference);
+    layoutChecks('matched waveform on phone', shown);
+    await small.page.getByRole('button', {name: 'Hide audio lane'}).tap();
+    await small.page.locator('#timeline-panel canvas').waitFor({state: 'detached'});
+    await small.page.getByRole('button', {name: 'Show audio lane'}).tap();
+    const reopened = await waitForWaveform(small.page, fullReference);
+    pass('phone paints the dimmer forecast after reopening Audio by touch', checkReference('phone', reopened));
+    await small.page.screenshot({path: join(output, 'waveform-matched-phone.png')});
+    assert.deepEqual(small.problems, []);
+  } finally { await small.context.close(); }
+}
+
+async function waveformLegacy() {
+  assert.ok(!waveformStudy, 'start the host without waveform-study to test an older profile');
+  const {context, page, problems} = await launch('legacy-waveform-phone', {width: 390, height: 844, touch: true, scale: 3});
+  try {
+    await openAudioTimeline(page);
+    const shown = await waitForWaveform(page, shot => liveOnly(shot) && /^Matched recording/.test(shot.match));
+    layoutChecks('older matched profile on phone', shown);
+    pass('older matched profiles keep the live waveform and omit the forecast', shown.audio);
+    await page.screenshot({path: join(output, 'waveform-legacy-phone.png')});
+    assert.deepEqual(problems, []);
+  } finally { await context.close(); }
+}
+
 async function zoom() {
   const {context, page, problems, profile} = await launch('zoom', {width: 1440, height: 900});
   try {
@@ -609,7 +721,8 @@ async function recording() {
   const timings = [];
   let cdp = null;
   try {
-    await ready(page);
+    if (waveformStudy) await openAudioTimeline(page);
+    else await ready(page);
     await page.evaluate(() => document.querySelector('#timeline-panel').scrollIntoView({block: 'start'}));
     await sleep(1000);
     cdp = await context.newCDPSession(page);
@@ -620,21 +733,32 @@ async function recording() {
       cdp.send('Page.screencastFrameAck', {sessionId}).catch(() => {});
     });
     await cdp.send('Page.startScreencast', {format: 'jpeg', quality: 90, maxWidth: 1280, maxHeight: 720, everyNthFrame: 1});
-    await sleep(3000);
-    const first = await snapshot(page);
-    const target = first.events.filter(e => e.state === 'pending' && /-(spot|slow|period|accent|wash)$/.test(e.id) && e.chip.cx - first.now.x > 80)
-      .sort((a, b) => a.chip.cx - b.chip.cx)[0];
-    if (target) {
-      await press(page, `#timeline-panel .timeline-event[data-event-id="${target.id}"]`, false);
-      await sleep(1500);
-      await page.locator('#timeline-panel .timeline-detail').getByRole('button', {name: /^Cancel event /}).click();
-      await sleep(2500);
-      await page.locator('#timeline-panel .timeline-detail').getByRole('button', {name: 'Close'}).click();
+    if (waveformStudy) {
+      await waitForWaveform(page, fullReference);
+      await sleep(2200);
+      flag('match-off', true);
+      await waitForWaveform(page, liveOnly);
+      await sleep(1400);
+      flag('match-off', false);
+      await waitForWaveform(page, fullReference);
+      await sleep(2400);
+    } else {
+      await sleep(3000);
+      const first = await snapshot(page);
+      const target = first.events.filter(e => e.state === 'pending' && /-(spot|slow|period|accent|wash)$/.test(e.id) && e.chip.cx - first.now.x > 80)
+        .sort((a, b) => a.chip.cx - b.chip.cx)[0];
+      if (target) {
+        await press(page, `#timeline-panel .timeline-event[data-event-id="${target.id}"]`, false);
+        await sleep(1500);
+        await page.locator('#timeline-panel .timeline-detail').getByRole('button', {name: /^Cancel event /}).click();
+        await sleep(2500);
+        await page.locator('#timeline-panel .timeline-detail').getByRole('button', {name: 'Close'}).click();
+      }
+      await setTempo(page, 96);
+      await sleep(6000);
+      await setTempo(page, 120);
+      await sleep(3000);
     }
-    await setTempo(page, 96);
-    await sleep(6000);
-    await setTempo(page, 120);
-    await sleep(3000);
   } finally {
     if (cdp) await cdp.send('Page.stopScreencast').catch(() => {});
     await setTempo(page, 120).catch(() => {});
@@ -700,10 +824,13 @@ async function desktopDiagnostics() {
 }
 
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, budget: frameBudget, recording, 'desktop-diagnostics': desktopDiagnostics};
+  phone, zoom, budget: frameBudget, waveform, 'waveform-legacy': waveformLegacy,
+  recording, 'desktop-diagnostics': desktopDiagnostics};
 try {
   for (const [name, step] of Object.entries(steps)) {
-    if (only ? only.split(',').includes(name) : name !== 'desktop-diagnostics') await step();
+    const enabled = only ? only.split(',').includes(name) :
+      name !== 'desktop-diagnostics' && name !== 'waveform-legacy' && (name !== 'waveform' || waveformStudy);
+    if (enabled) await step();
   }
   report.result = 'passed';
 } catch (error) {
@@ -713,6 +840,7 @@ try {
   console.error(error);
 } finally {
   flag('match-off', false);
+  flag('match-boundary', false);
   flag('feel', false);
   report.finishedAt = new Date().toISOString();
   writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2));

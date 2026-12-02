@@ -91,6 +91,19 @@
     (timeline/install! store nil 1100)
     (is (identical? events (cell :events)) "a window still loading keeps the previous lanes")))
 
+(deftest a-stale-timeline-sample-cannot-extend-the-match-lease
+  (let [store (timeline/new-store)
+        sample (assoc-in view [:audio :reference]
+                         {:available? true :confidence 0.91 :lock-key [:deck 3] :valid-for-ms 150})]
+    (reset! (:status store) :ready)
+    (timeline/install! store sample 1000)
+    (is (= 1150 (:deadline @(:match-clock store))))
+    (timeline/install! store sample 1100)
+    (is (= 1150 (:deadline @(:match-clock store))))
+    (reset! (:status store) :stale)
+    (timeline/install! store sample 1200)
+    (is (nil? @(:match-clock store)))))
+
 (deftest phrase-zoom-uses-the-committed-span-and-keeps-now-centred
   (let [store (store-with view)
         window {:bars 2048 :phrases 256 :past-beats 7168 :future-beats 7168 :from-beat -7154 :to-beat 7192.5}

@@ -9,8 +9,10 @@
   Choose a port other than 4190: Node's fetch refuses it as an unsafe port.
 
   Files in the control directory steer the scenario while it runs:
-  `match-off` stops the simulated recording match, `feel` selects the built-in
-  Squares personality for the track-feel slot, and `stop` shuts the show down."
+  `match-off` stops the simulated recording match, `match-boundary` limits it
+  to the next eight seconds of the recording, `feel` selects Squares for the
+  track-feel slot, and `stop` shuts the show down. Create `waveform-study`
+  before starting the host to use a 16-minute recording with waveform bins."
   (:require [tolglow.application :as app]
             [tolglow.demo :as demo]
             [tolglow.integrations.reference-position :as position]
@@ -104,40 +106,63 @@
   predicted section, and every browser check on an older host failed (#801)."
   4)
 
-(def ^:private profile
-  "A version 1 track profile of the same synthetic music: one section every
-  `section-beats`, in two alternating families."
+(defn- recording-waveform [duration-ms]
+  (let [bins-per-beat 4
+        frames-per-bin (long (/ (* sample-rate 60.0) track-bpm bins-per-beat))
+        frames (long (* duration-ms (/ sample-rate 1000.0)))
+        pattern (mapv (fn [index]
+                        (let [beat (quot index bins-per-beat)
+                              phase (/ (double (mod index bins-per-beat)) bins-per-beat)
+                              low (* (if (even? (quot beat section-beats)) 0.45 0.32)
+                                     (+ 0.45 (* 0.55 (Math/exp (* -5.0 phase)))))
+                              mid (if (odd? beat) (* 0.29 (Math/exp (* -6.0 phase))) 0.03)
+                              high (if (even? index) 0.16 0.04)
+                              peak (+ low mid high)
+                              rms (Math/sqrt (* 0.5 (+ (* low low) (* mid mid) (* high high))))]
+                          [(- peak) peak rms low mid high]))
+                      (range (* 2 section-beats bins-per-beat)))]
+    {:provenance {:sample-rate-hz (long sample-rate) :frames frames}
+     :waveform {:version 1 :frames-per-bin frames-per-bin
+                :bins (into [] (take (quot frames frames-per-bin)) (cycle pattern))}}))
+
+(defn- track-profile
+  "Version 1 profiles of the same synthetic music in alternating families."
+  [waveform?]
   (let [section-ms (* section-beats (/ 60000.0 track-bpm))
-        sections (long (Math/ceil (/ (* track-hours 3600000.0) section-ms)))]
-    {:version 1 :reference {:id "qa:timeline-track" :version "qa:1"}
-     :duration-ms (* sections section-ms)
-     :sections (mapv (fn [index]
-                       (cond-> {:id index :family-id (mod index 2)
-                                :start-position-ms (* index section-ms) :end-position-ms (* (inc index) section-ms)
-                                :start-beat (double (* index section-beats))
-                                :boundary-kind (if (zero? index) :file-start :confirmed-change)
-                                :boundary-confidence (if (zero? index) 1.0 (+ 0.6 (* 0.1 (mod index 4))))}
-                         (pos? index) (assoc :features {:signature {:bass-notes [(if (even? index) 48 84)]}})))
-                     (range sections))}))
+        duration-ms (if waveform? (* 16 60 1000.0) (* track-hours 3600000.0))
+        sections (long (Math/ceil (/ duration-ms section-ms)))]
+    (cond-> {:version 1 :reference {:id "qa:timeline-track" :version "qa:1"}
+             :duration-ms (* sections section-ms)
+             :sections (mapv (fn [index]
+                               (cond-> {:id index :family-id (mod index 2)
+                                        :start-position-ms (* index section-ms) :end-position-ms (* (inc index) section-ms)
+                                        :start-beat (double (* index section-beats))
+                                        :boundary-kind (if (zero? index) :file-start :confirmed-change)
+                                        :boundary-confidence (if (zero? index) 1.0 (+ 0.6 (* 0.1 (mod index 4))))}
+                                 (pos? index) (assoc :features {:signature {:bass-notes [(if (even? index) 48 84)]}})))
+                             (range sections))}
+      waveform? (merge (recording-waveform duration-ms)))))
 
 (defn- match-loop
   "Publish a simulated match of the live music against the profile every 100
   ms: the recording position that corresponds to the transport beat, and the
-  playback rate the current tempo implies. Stops publishing while `off?`.
-  Each match carries the recording's end as :until-position-ms, as a matcher
-  that knows the track length would. Past the end nothing more is published,
-  so the lock reports :unavailable :playback-boundary instead of a match with
-  nothing left to forecast."
-  [runtime running? off?]
+  playback rate the current tempo implies. Each match carries a hard end
+  position. The boundary marker fixes a shorter end until it is removed."
+  [runtime running? profile ^File directory]
   (let [{:keys [provenance alignment-options now-ms! publish!]} (show/section-reference-callbacks runtime)
-        end-ms (double (:duration-ms profile))]
-    (loop [state (position/new-state provenance alignment-options)]
+        recording-end (double (:duration-ms profile))
+        off (File. directory "match-off")
+        limit (File. directory "match-boundary")]
+    (loop [state (position/new-state provenance alignment-options) boundary-ms nil]
       (when @running?
         (Thread/sleep 100)
         (let [{:keys [beat bpm]} (get-in @(:state runtime) [:model :transport])
-              position-ms (* beat (/ 60000.0 track-bpm))]
-          (if (or (off?) (>= position-ms end-ms))
-            (recur state)
+              position-ms (* beat (/ 60000.0 track-bpm))
+              boundary-ms (when (.exists limit)
+                            (or boundary-ms (min recording-end (+ position-ms 8000.0))))
+              end-ms (or boundary-ms recording-end)]
+          (if (or (.exists off) (>= position-ms end-ms))
+            (recur state boundary-ms)
             (let [now (now-ms!)
                   observation {:type :match :provenance provenance :occurrence (:occurrence state) :observed-at-ms now
                                :match {:reference (:reference profile) :position-ms position-ms
@@ -145,7 +170,7 @@
                   next-state (try (position/advance state now observation)
                                   (catch clojure.lang.ExceptionInfo _ state))]
               (publish! next-state)
-              (recur next-state))))))))
+              (recur next-state boundary-ms))))))))
 
 ;; Scheduled content -----------------------------------------------------------------
 
@@ -229,6 +254,7 @@
 
 (defn -main [& [port control-dir]]
   (let [directory (File. (str control-dir))
+        profile (track-profile (.exists (File. directory "waveform-study")))
         runtime-ref (atom nil)
         running? (atom true)
         runtime (app/start! {:init {:components [:show] :modules [:web-server]}
@@ -258,7 +284,7 @@
       (show/audio-action! runtime :start {:default? true :sample-rate sample-rate :channels 1 :block-frames 480
                                           :analyzer-options {:sections {:beats-per-window 2}}})
       (spawn "timeline-qa-director" #(direct! runtime running?))
-      (spawn "timeline-qa-match" #(match-loop runtime running? (fn [] (.exists (File. directory "match-off")))))
+      (spawn "timeline-qa-match" #(match-loop runtime running? profile directory))
       (println "timeline-qa ready" (get-in runtime [:application :modules :web-server :port]))
       (flush)
       (follow-controls! runtime running? directory)
