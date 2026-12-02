@@ -3,7 +3,8 @@
 
   After each committed frame the owner hands the launches newly waiting for a
   grid boundary, with that committed model, to an owned worker. The worker
-  resolves each launch's targets and its capability verdict
+  processes one batch at a time and the owner coalesces changes into one
+  pending batch. The worker resolves each launch's targets and its capability verdict
   (`tolglow.spatial/prepare-launch`). At the beat, admission installs that
   work when everything it read is unchanged (same epoch, rig, scene groups,
   cue, launch and effect definition) and otherwise, or when the worker has
@@ -14,12 +15,15 @@
   (:require [tolglow.compiler.capability :as capability]
             [tolglow.cue-timing :as cue-timing]
             [tolglow.spatial :as spatial])
-  (:import (java.util.concurrent ExecutorService Executors RejectedExecutionException ThreadFactory)))
+  (:import (java.util.concurrent ArrayBlockingQueue ExecutorService RejectedExecutionException
+                                ThreadFactory ThreadPoolExecutor TimeUnit)))
 
 (defn- owned-executor []
-  (Executors/newSingleThreadExecutor
-   (reify ThreadFactory
-     (newThread [_ task] (doto (Thread. ^Runnable task "tolglow-launch-preparation") (.setDaemon true))))))
+  (ThreadPoolExecutor. 1 1 0 TimeUnit/MILLISECONDS
+                       (ArrayBlockingQueue. 1)
+                       (reify ThreadFactory
+                         (newThread [_ task]
+                           (doto (Thread. ^Runnable task "tolglow-launch-preparation") (.setDaemon true))))))
 
 (defn context
   "The :prepare-launches option: false or nil admits every launch inline, true
@@ -27,21 +31,21 @@
   (tests and replay run them themselves). Nil when off."
   [options]
   (let [choice (get options :prepare-launches false)
-        executor (when (true? choice) (delay (owned-executor)))
+        executor (when (true? choice) (owned-executor))
         submit (cond
                  (or (nil? choice) (false? choice)) nil
-                 (true? choice) (fn [task] (.execute ^ExecutorService @executor ^Runnable task))
+                 (true? choice) (fn [task] (.execute ^ExecutorService executor ^Runnable task))
                  (fn? choice) choice
                  :else (throw (ex-info "Prepare launches must be a boolean or a function" {:prepare-launches choice})))]
     (when submit
-      (let [state (atom {:submitted #{} :prepared {} :counts {}})]
+      (let [state (atom {:requests {} :prepared {} :counts {}})]
         {:submit submit :executor executor :state state
          ;; Bound for the owner's cycle as spatial/*prepared-launches*.
          :bindings {:lookup (fn [id]
-                              (let [{:keys [submitted prepared]} @state]
+                              (let [{:keys [requests prepared]} @state]
                                 (cond
                                   (contains? prepared id) (get prepared id)
-                                  (contains? submitted id) :not-ready)))
+                                  (contains? requests id) :not-ready)))
                     :outcome (fn [_ outcome] (swap! state update-in [:counts outcome] (fnil inc 0)))}}))))
 
 (defn- prepare-one
@@ -53,58 +57,96 @@
        (catch Throwable _ :unpreparable)))
 
 (defn- prepare-batch
-  "Prepare `commands` against one committed `model`, sharing one rig index."
-  [model commands]
+  "Prepare commands against one committed model, sharing one rig index."
+  [{:keys [model commands]}]
   (let [index (delay (capability/rig-index (get-in model [:rig :fixtures])))]
-    (into {} (map (fn [command] [(:command-id command) (prepare-one model command index)])) commands)))
+    (mapv (fn [[request command]]
+            [(:command-id command) request (prepare-one model command index)])
+          commands)))
+
+(defn- install-results [state results]
+  (if (:closed? state)
+    state
+    (-> state
+        (update :prepared
+                (fn [prepared]
+                  (reduce (fn [current [id request result]]
+                            ;; Work that was superseded or stopped waiting never becomes visible.
+                            (if (identical? request (get-in state [:requests id]))
+                              (assoc current id result)
+                              current))
+                          prepared results)))
+        (update-in [:counts :prepared] (fnil + 0) (count results)))))
+
+(defn- drain! [state]
+  (loop []
+    ;; Releasing the drain and checking for another batch are one transition.
+    ;; An owner that queues work after release will start the next drain.
+    (let [[previous] (swap-vals! state #(if (:batch %) (dissoc % :batch) (assoc % :draining? false)))]
+      (when-let [batch (:batch previous)]
+        (let [results (prepare-batch batch)]
+          (swap! state install-results results))
+        (recur)))))
+
+(defn- basis [model]
+  [(:epoch model) (get-in model [:rig :fixtures]) (:registry model)
+   (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {})])
+
+(defn- same-basis? [[epoch rig registry groups] [old-epoch old-rig old-registry old-groups]]
+  (and (= epoch old-epoch) (identical? rig old-rig) (identical? registry old-registry)
+       ;; Scene feedback may rewrite the group map on each frame. Membership is what is read.
+       (or (identical? groups old-groups)
+           (= (update-vals groups :fixture-ids) (update-vals old-groups :fixture-ids)))))
+
+(defn- refresh-requests [state model pending current-basis changed?]
+  (let [{:keys [requests prepared intents batch]} state
+        commands (cue-timing/scheduled-commands model)
+        fresh (into #{}
+                    (keep (fn [{:keys [command-id] :as command}]
+                            (let [previous (get prepared command-id)]
+                              (when (and (some? command-id)
+                                         (or (not (contains? requests command-id))
+                                             (not (identical? (get intents command-id) (get pending command-id)))
+                                             (and changed? (or (not (map? previous))
+                                                               (spatial/prepared-stale? previous model command)))))
+                                command-id))))
+                    commands)
+        request (Object.)
+        requests (into (select-keys requests (keys pending)) (map #(vector % request)) fresh)
+        queued (into fresh (map (comp :command-id second)) (:commands batch))
+        work (into []
+                   (keep (fn [{:keys [command-id] :as command}]
+                           (when (contains? queued command-id)
+                             [(get requests command-id) command])))
+                   commands)]
+    (assoc state :intents pending :basis current-basis :requests requests
+           :prepared (select-keys prepared (remove fresh (keys pending)))
+           :batch (when (seq work) {:model model :commands work}))))
+
+(defn- queue-work [state model pending]
+  (if (:closed? state)
+    state
+    (let [current-basis (when (seq pending) (basis model))
+          changed? (not (same-basis? current-basis (:basis state)))
+          next-state (if (or changed? (not (identical? pending (:intents state))))
+                       (refresh-requests state model pending current-basis changed?)
+                       state)]
+      (cond-> next-state (:batch next-state) (assoc :draining? true)))))
 
 (defn submit!
-  "On the owner after a frame commits: forget work for launches that no
-  longer wait (fired, cancelled, missed or restarted away) and hand the
-  newly scheduled ones, with this immutable `model`, to the worker, together
-  with any whose prepared work this model has made stale (a rig, group, cue
-  or definition edit), so a launch waiting several bars is prepared again
-  before its beat. A result the worker finishes after its launch stopped
-  waiting is dropped."
+  "Offer preparation for committed grid launches. One batch can be in flight
+  and one can wait. Edits replace pending work and invalidate old results.
+  No owner waits for the worker."
   [{:keys [submit state]} model]
-  (let [scheduled (cue-timing/scheduled-commands model)]
-    (when (or (seq scheduled) (seq (:submitted @state)))
-      (let [waiting (into #{} (keep :command-id) scheduled)
-            {known :submitted prepared :prepared seen :basis} @state
-            ;; What prepared work reads from the model; only when one of these
-            ;; changed can a prepared launch have gone stale.
-            groups (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {})
-            basis [(:epoch model) (get-in model [:rig :fixtures]) (:registry model) groups]
-            changed? (not (and seen (= (first seen) (first basis))
-                               (identical? (nth seen 1) (nth basis 1)) (identical? (nth seen 2) (nth basis 2))
-                               ;; A scene's feedback rewrites its group every frame; members are what matter.
-                               (or (identical? (nth seen 3) groups)
-                                   (= (update-vals (nth seen 3) :fixture-ids) (update-vals groups :fixture-ids)))))
-            fresh (into [] (filter (fn [{:keys [command-id] :as command}]
-                                     (and (some? command-id)
-                                          (or (not (contains? known command-id))
-                                              ;; Still preparing against an older model, or prepared and now stale.
-                                              (and changed?
-                                                   (let [ahead (get prepared command-id)]
-                                                     (or (nil? ahead)
-                                                         (and (map? ahead) (spatial/prepared-stale? ahead model command)))))))))
-                        scheduled)
-            again (into #{} (map :command-id) fresh)]
-        (swap! state (fn [s] (-> s
-                                 (assoc :basis basis)
-                                 (assoc :submitted (into (into #{} (filter waiting) (:submitted s)) again))
-                                 ;; Stale work is forgotten; its launch is not ready until prepared again.
-                                 (update :prepared #(apply dissoc (select-keys % waiting) again)))))
-        (when (seq fresh)
+  (let [pending (cue-timing/pending-launches model)]
+    (when (or (seq pending) (seq (:requests @state)))
+      (let [[previous next-state] (swap-vals! state queue-work model pending)]
+        (when (and (:draining? next-state) (not (:draining? previous)))
           (try
-            (submit (fn prepare-launches []
-                      (let [results (prepare-batch model fresh)]
-                        (swap! state (fn [s]
-                                       (-> s
-                                           (update :prepared merge (select-keys results (:submitted s)))
-                                           (update-in [:counts :prepared] (fnil + 0) (count results))))))))
-            ;; A stopped worker leaves these launches to inline admission.
-            (catch RejectedExecutionException _ nil)))))))
+            (submit (fn prepare-launches [] (drain! state)))
+            ;; The owner can retry the pending batch on its next frame.
+            (catch RejectedExecutionException _
+              (swap! state assoc :draining? false))))))))
 
 (defn counts
   "Launches prepared, and how admission used them: :installed, :verdict-stale
@@ -118,6 +160,7 @@
 
 (defn close!
   "Stop an owned worker without waiting for a preparation in progress."
-  [{:keys [executor]}]
-  (when (and executor (realized? executor))
-    (.shutdownNow ^ExecutorService @executor)))
+  [{:keys [executor state]}]
+  (swap! state #(-> % (assoc :closed? true :draining? false :requests {} :prepared {})
+                    (dissoc :intents :basis :batch)))
+  (when executor (.shutdownNow ^ExecutorService executor)))

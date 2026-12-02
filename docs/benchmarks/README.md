@@ -333,6 +333,18 @@ has not finished, it admits inline. There is no frame budget. Work made
 stale while a launch waits (a rig, group, cue or definition edit) is
 prepared again from the edited model.
 
+The worker holds one active batch and one pending batch. An edit replaces
+obsolete pending work with work against the latest committed model. A result
+becomes visible only while its exact request is still pending. A target that
+could not be prepared can be tried again after its basis changes. The owner
+admits a launch inline on its beat when preparation is absent or stale.
+
+The capture-only regression holds the worker through eight accepted cue edits
+and a near burst. It compares every captured payload, instance, and receipt
+with inline admission. The near burst fires on time while the worker is
+blocked. Only the original and final preparation bases are processed, and
+the far burst uses the final cue targets.
+
 **Output.** `bin/repl run tolglow.bench-reload-takeover 6 capture` runs 6
 grid bursts of 64 launches on the mixed rig with manual ticks (260 frames,
 owner compiles) inline, with every preparation finished ahead, and with the

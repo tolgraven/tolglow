@@ -3,8 +3,8 @@
   (#918). Each show runs beside an inline twin given the same inputs; every
   frame's captured DMX and the committed instances must be identical, so
   preparation only ever shortens admission. Tasks are held and run by the
-  test, except in the race, where a real thread races the beat. No clock is
-  read."
+  test, or run on a worker to exercise concurrency. Frame inputs use logical
+  time."
   (:require [afterglow.control.model :as control]
             [afterglow.sync :as sync]
             [afterglow.sync.session :as session]
@@ -74,7 +74,9 @@
         frames (atom [])
         {:keys [submit run!]} (held-tasks)
         rt (show/create-runtime {:model (show-model) :workspace-options nil :effect-log! (fn [_]) :workers 2
-                                 :prepare-launches (case prepare? :sync (fn [task] (task)) false nil submit)
+                                 :prepare-launches (cond (fn? prepare?) prepare?
+                                                         (= :sync prepare?) (fn [task] (task))
+                                                         prepare? submit)
                                  :sink {:send! (fn [universes _]
                                                  (reset! output (into (sorted-map) (map (fn [[u b]] [u (mapv #(bit-and 255 %) b)])) universes)))}})]
     (try
@@ -85,7 +87,7 @@
                                     :beat (get-in @(:state rt) [:model :transport :beat])}))
               (if (true? prepare?) run! (constantly 0)))
       {:frames @frames :counts (some-> (:launch-prep rt) launch-prep/counts)
-       :prep-state (some-> (:launch-prep rt) :state deref (select-keys [:submitted :prepared]))
+       :prep-state (some-> (:launch-prep rt) :state deref (select-keys [:requests :prepared]))
        :model (:model @(:state rt))}
       (finally (show/stop! rt)))))
 
@@ -129,7 +131,7 @@
             [frame before] (launch-frame prepared)]
         (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
         (is (= {:prepared 11 :installed 11} (:counts prepared)))
-        (is (= {:submitted #{} :prepared {}} (:prep-state prepared)) "Fired launches are forgotten")
+        (is (= {:requests {} :prepared {}} (:prep-state prepared)) "Fired launches are forgotten")
         (testing "every launch lands on the first frame at or past beat 1, in launch order"
           (is (< before 1.0))
           (is (<= 1.0 (:beat frame)))
@@ -154,7 +156,7 @@
                  (submit-all! rt (launches "late" {:beats 1}))
                  (ticks step! 25 500)
                  (when (:launch-prep rt)
-                   (is (= 1 (prepare!)) "The worker finishes only after the beat")
+                   (is (= 1 (prepare!)) "The delayed worker is released only after the beat")
                    (reset! late (launch-prep/counts (:launch-prep rt))))
                  (ticks step! 525 800)))
         [frame before] (launch-frame prepared)]
@@ -162,9 +164,9 @@
     (is (< before 1.0))
     (is (= 500 (:t frame)) "Launch latency stays 0 frames")
     (is (= 9 (count (:instances frame))))
-    (is (= {:not-ready 11 :prepared 11} @late))
-    (is (= {:not-ready 11 :prepared 11} (:counts prepared)))
-    (is (= {:submitted #{} :prepared {}} (:prep-state prepared)) "The late result was never kept")))
+    (is (= {:not-ready 11} @late))
+    (is (= {:not-ready 11} (:counts prepared)))
+    (is (= {:requests {} :prepared {}} (:prep-state prepared)) "Expired work is dropped before preparation begins")))
 
 (defn- basis-change
   "Schedule `commands`, prepare them, then send `change!` so it commits in
@@ -231,7 +233,7 @@
     (let [[inline prepared] (basis-change (fn [rt] (show/submit! rt :cue-cancel {:command-id "basis-3" :reason :operator-cancel})))]
       (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
       (is (= {:prepared 11 :installed 10} (:counts prepared)))
-      (is (= {:submitted #{} :prepared {}} (:prep-state prepared)))))
+      (is (= {:requests {} :prepared {}} (:prep-state prepared)))))
   (testing "epoch change: a restart misses every waiting launch"
     ;; A new epoch invalidates the grid queue, and its command IDs cannot be
     ;; scheduled again, so no prepared launch reaches admission in another
@@ -240,7 +242,7 @@
       (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
       (is (empty? (:instances (peek (:frames prepared)))))
       (is (= {:prepared 11} (:counts prepared)))
-      (is (= {:submitted #{} :prepared {}} (:prep-state prepared))))))
+      (is (= {:requests {} :prepared {}} (:prep-state prepared))))))
 
 (deftest stale-work-is-prepared-again-before-its-beat
   ;; A launch on the next bar (beat 4, t = 2000) made stale at beat 1 by a rig
@@ -264,6 +266,103 @@
       (is (<= 4.0 (:beat frame))))
     (is (= [(mapv rgb (range 5))] (landed prepared :rgbs)))
     (is (= {:prepared 22 :installed 11} (:counts prepared)))))
+
+(defn- put-pair! [rt selection]
+  (show/submit! rt {:op :cue/put :cue (-> (:pair cues) (dissoc :version)
+                                         (assoc :selector {:fixture-ids selection}))}))
+
+(deftest a-blocked-worker-keeps-only-the-latest-pending-batch
+  (let [tasks (atom [])
+        entered-old (promise) release-old (promise)
+        entered-new (promise) release-new (promise)
+        bases (atom [])
+        near (launches "near" {:beats 1})
+        far (launches "far" {:bars 1})
+        initial (fn [rt step!]
+                  (step! 0)
+                  (submit-all! rt (into far near))
+                  (step! 25))
+        change! (fn [rt step!]
+                  (doseq [[t fixture] (map vector (range 50 250 25) (cycle [(rgb 0) (rgb 5)]))]
+                    (let [receipt (put-pair! rt [fixture])]
+                      (step! t)
+                      (is (= :accepted (:status (deref receipt 1000 nil))))))
+                  (ticks step! 250 500))
+        inline (run-show false (fn [rt step! _]
+                                 (initial rt step!)
+                                 (change! rt step!)
+                                 (ticks step! 525 2100)))
+        prepare spatial/prepare-launch
+        prepared (with-redefs [spatial/prepare-launch
+                               (fn [model command index]
+                                 (when (= "far-0" (:command-id command))
+                                   (let [targets (get-in model [:registry :cues :pair :selector :fixture-ids])]
+                                     (case (count (swap! bases conj targets))
+                                       1 (do (deliver entered-old true) (deref release-old 10000 nil))
+                                       2 (do (deliver entered-new true) (deref release-new 10000 nil))
+                                       nil)))
+                                 (prepare model command index))]
+                   (run-show #(swap! tasks conj %)
+                             (fn [rt step! _]
+                               (initial rt step!)
+                               (let [[scheduled] (reset-vals! tasks [])
+                                     worker (Thread. ^Runnable (first scheduled))
+                                     state (get-in rt [:launch-prep :state])]
+                                 (is (= 1 (count scheduled)))
+                                 (.setDaemon worker true)
+                                 (.start worker)
+                                 (try
+                                   (is (deref entered-old 5000 false))
+                                   (change! rt step!)
+                                   (is (empty? @tasks) "Edits never queue another worker while one is in flight")
+                                   (is (= 11 (count (get-in @state [:batch :commands])))
+                                       "Only the far burst remains pending after the near burst fires")
+                                   (is (= 11 (:not-ready (launch-prep/counts (:launch-prep rt))))
+                                       "The owner lands all near launches inline while the worker is blocked")
+                                   (deliver release-old true)
+                                   (is (deref entered-new 5000 false))
+                                   (is (empty? (:prepared @state))
+                                       "The old basis and the launches that already fired never become ready")
+                                   (deliver release-new true)
+                                   (.join worker 5000)
+                                   (is (not (.isAlive worker)))
+                                   (ticks step! 525 2100)
+                                   (finally
+                                     (deliver release-old true)
+                                     (deliver release-new true)
+                                     (.join worker 10000)))))))
+        receipts (fn [run]
+                   (mapv #(cue-timing/receipt (:model run) (:command-id %)) (into far near)))
+        far-id (:instance-id (cue-timing/receipt (:model prepared) "far-7"))
+        far-frame (first (filter #(some (comp #{far-id} :id) (:instances %)) (:frames prepared)))
+        boundary-frame (first (filter #(<= 4.0 (:beat %)) (:frames inline)))]
+    (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
+    (is (= (receipts inline) (receipts prepared)) "Grid receipts, instance IDs and retry data match")
+    (is (= [[(rgb 1) (rgb 3)] [(rgb 5)]] @bases) "Only the original and the newest bases reach the worker")
+    (is (= {:not-ready 11 :prepared 33 :installed 11} (:counts prepared)))
+    (is (= (:t boundary-frame) (:t far-frame)) "The far burst starts on the first frame at or past beat 4")
+    (is (= [[(rgb 5)]] (mapv :targets (filter (comp #{far-id} :id) (:instances far-frame)))))
+    (is (= {:requests {} :prepared {}} (:prep-state prepared)))))
+
+(deftest an-unpreparable-launch-can-prepare-again-after-its-cue-is-corrected
+  (let [command (nth (launches "corrected" {:bars 1}) 7)
+        [inline prepared]
+        (twins (fn [rt step! prepare!]
+                 (step! 0)
+                 (put-pair! rt [:missing])
+                 (show/submit! rt command)
+                 (step! 25)
+                 (prepare!)
+                 (when-let [state (get-in rt [:launch-prep :state])]
+                   (is (= :unpreparable (get-in @state [:prepared (:command-id command)]))))
+                 (let [receipt (put-pair! rt [(rgb 4)])]
+                   (step! 50)
+                   (is (= :accepted (:status (deref receipt 1000 nil)))))
+                 (prepare!)
+                 (ticks step! 75 2050)))]
+    (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
+    (is (= [[(rgb 4)]] (landed prepared :pair)))
+    (is (= {:prepared 2 :installed 1} (:counts prepared)))))
 
 (deftest one-malformed-launch-leaves-the-rest-of-its-batch-prepared
   ;; Preparing a launch whose targets are not a vector throws on the worker.
@@ -303,7 +402,7 @@
     (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
     (is (empty? (:instances (peek (:frames prepared)))))
     (is (= {:prepared 11} (:counts prepared)))
-    (is (= {:submitted #{} :prepared {}} (:prep-state prepared)))))
+    (is (= {:requests {} :prepared {}} (:prep-state prepared)))))
 
 (deftest a-stopped-transport-holds-prepared-launches-and-resume-does-not-catch-up
   ;; Beat 0.6 at t = 300. Stopped until t = 900, the transport reaches beat 1
