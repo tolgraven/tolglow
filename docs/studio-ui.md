@@ -233,32 +233,23 @@ moving-axis calibration. Unmapped channels or invalid physical mappings block
 patching. Existing unsaved rig edits must be saved before adding an instance.
 The UI supports these three import families, not every fixture format.
 
-The preview consumes `output.values[fixture-id].emitted-color`, positions and
-pan/tilt values. It never invents light from an active cue indicator; blackout and
-master therefore affect the preview through resolved output. A single WebGL2
-fragment shader ray marches a finite room with floor/wall/ceiling surfaces,
-fixture bodies, cone illumination, attenuation and volumetric scattering. Colors
-are tone mapped for display, not photometrically calibrated fixture predictions.
+Room displays committed fixture output. Emitted colour, position and pan/tilt
+drive the scene, so dimming or blacking out the show also changes its preview.
+The renderer draws the venue and fixture meshes, updates shadows as needed,
+and combines their colour and depth with beams and fog. Glass and display
+effects such as bloom and tone mapping follow. The image is a visual aid for
+operating the rig. [Render path and measurements](research/webgl-vs-unity-wasm.md)
 
-A persistent CPU 32×16×32 density field starts with uneven low haze and accepts
-shaped plumes. Bounded drift, diffusion and decay evolve it independently of
-effect frames; a 3D texture supplies the ray marcher. Reducing atmosphere to zero
-removes visible volume while surfaces still receive light. The “Atmosphere” and
-“+ Plume” controls affect local preview fog only; they never trigger a physical fog
-machine. This is a coarse visual approximation, not fluid simulation.
+Quality settings budget the scene raster, fog and shadows separately. The light
+budget gives prominent fixtures full lighting and represents other emitting
+fixtures with cheaper beams and footprints. Manual atmosphere and plume controls
+operate the preview fog. The Room follows its display clock and suspends normal
+drawing when hidden or out of view. [Device measurements](performance/browser-room-device.md)
 
-The first sixteen fixtures and eight trusses are rendered, with a visible notice
-above those limits. Trusses are yaw-oriented metal box beams with analytic ray
-intersections. They stop fog integration at the nearest beam and obscure fixture
-bodies behind them; they are not detailed lattice meshes or a general shadow map.
-There are 40 ray steps on phone widths and 64 otherwise, bounded device-pixel
-ratios, one RAF loop capped at 30 fps, and a 10 Hz fog update. Hidden tabs/views pause graphics
-work. Drag or arrow keys orbit, wheel/pinch/+/- zoom, and Home or reset restores
-the camera. Graphics context loss has a visible recovery state. The preview
-currently lacks comprehensive light/shadow occlusion between scene objects,
-realistic gobos, fixture-specific optics, reflections, detailed truss meshes, architectural imports,
-Gaussian splats and accurate fog fluid dynamics. Those remain renderer work,
-not hidden simulated functionality.
+In the focused Room, WASD, HJKL and the arrow keys move the camera. Two-finger
+swipes also move it. Drag to look around in Walk or rotate around the target in
+Orbit. Escape returns to Orbit and Home restores the camera. Context loss and
+recovery are reported in the view. [Camera controls](../js/preview/camera-navigation.js)
 
 ### Room in its own window
 
