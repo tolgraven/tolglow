@@ -487,6 +487,21 @@
                     :base-value (get-in instance [:params id])
                     :effective-value (get displayed id))))
 
+(defn- room-parameter [instance displayed overrides samples parameter]
+  (when parameter
+    (let [id (:param parameter (:id parameter))
+          value (get displayed id)
+          active? (contains? overrides id)
+          period (get-in samples [id :period-beats])]
+      (cond-> (-> (select-keys parameter [:id :param :name :schema :component :component-label :vector-component?])
+                  (update :schema select-keys
+                          [:name :type :semantic/type :bounds :unit :units :dmx-bits :size
+                           :component-labels :component-schemas :ui/widget :visualization :choices :values :options])
+                  (display-parameter-value id instance displayed false))
+        (and (= :beat-ratio (get-in parameter [:schema :semantic/type])) (ratio? value)) (assoc :ratio-label (str value))
+        active? (assoc :source-state :active)
+        (and active? period) (assoc :source-period-beats period)))))
+
 (defn project-room-display
   "Read the visible controller bank from the Room capture's committed snapshot.
   Reuse committed parameter overrides and authored glyphs at display cadence."
@@ -496,23 +511,7 @@
       (let [overrides (get (snapshot-overrides snapshot) (:id instance))
             displayed (merge (:params instance) overrides)
             samples (get-in snapshot [:parameter-samples :sources (:id instance)])
-            rows (mapv (fn [parameter]
-                         (when parameter
-                           (let [id (:param parameter (:id parameter))
-                                 value (get displayed id)
-                                 period (get-in samples [id :period-beats])]
-                             (cond-> (-> (select-keys parameter [:id :param :name :schema :component :component-label
-                                                                :vector-component?])
-                                         (update :schema select-keys
-                                                 [:name :type :semantic/type :bounds :unit :units :dmx-bits :size
-                                                  :component-labels :component-schemas :ui/widget :visualization
-                                                  :choices :values :options])
-                                         (display-parameter-value id instance displayed false))
-                               (and (= :beat-ratio (get-in parameter [:schema :semantic/type])) (ratio? value))
-                               (assoc :ratio-label (str value))
-                               (contains? overrides id) (assoc :source-state :active)
-                               (and (contains? overrides id) period) (assoc :source-period-beats period)))))
-                       (take 8 (:parameters view)))
+            rows (mapv (partial room-parameter instance displayed overrides samples) (take 8 (:parameters view)))
             projected (assoc (select-keys view [:epoch :instance-id :definition-version :parameter-bank :parameter-view
                                                 :history-beats :touched-parameter :swatch :fine?])
                              :runtime-id (:runtime-id snapshot)

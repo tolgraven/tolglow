@@ -269,6 +269,14 @@
               (is (= 8 (count (:parameters (project (update bank :parameters into (repeat 10 (first slots))))))))
               (is (empty? (:parameters (project (update bank :epoch inc)))))
               (is (not-any? (fn [reader] ((:demanded? reader))) (vals @(:response-sample-readers runtime)))))
+            (let [bind (submit! :modulation-bind {:instance-id id :param :level
+                                                 :binding {:type :lfo :waveform :saw :period {:beats 1}
+                                                           :from 0.8 :to 0.8}})
+                  slot (get-in (project bank) [:parameters 0])]
+              (is (= :accepted (:status bind)))
+              (is (= 0.62 (:base-value slot)))
+              (is (= 0.8 (:effective-value slot)))
+              (is (= :active (:source-state slot))))
             (is (= :accepted (:status (settings false))))
             (let [hidden (project bank)]
               (is (= :simulator (:display-mode hidden)))
