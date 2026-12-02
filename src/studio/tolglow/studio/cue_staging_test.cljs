@@ -114,6 +114,14 @@
   {:show (assoc owner :revision 1 :staged-cues [(update stage :params assoc :position [0 0 0])])
    :connection {:connected? true}})
 
+(deftest the-stage-card-keeps-parameter-keys-across-control-modes
+  (doseq [[status control] [[:staged @#'views/parameter-control] [:staged nil] [:scheduled nil]]]
+    (let [card (@#'staging/stage-card (stage-db) (assoc stage :status status) nil control)
+          rows (some (fn [child] (when (and (vector? child) (= :div.cue-stage-params (first child)))
+                                   (second child)))
+                     card)]
+      (is (= ["level" "mode"] (mapv (comp :key meta) rows))))))
+
 (defn- step! [event]
   (let [result (effects event)]
     (when (:db result) (reset! rf-db/app-db (:db result)))

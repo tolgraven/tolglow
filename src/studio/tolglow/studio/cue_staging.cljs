@@ -354,12 +354,13 @@
       (for [[param schema] (sort-by (comp events/wire-id key) schema)
             :let [key (events/wire-id param)
                   value (get shown param (get shown (keyword key)))]]
-        ^{:key key}
-        (cond
-          (and editing? (numeric-schema schema)) [slider ref param schema value]
-          (and editing? parameter-control) [shared-control parameter-control ref param schema shown]
-          :else [:div.cue-stage-param [:span.cue-stage-param-name (or (:name schema) key)]
-                 [:output (widgets/value-label schema value)]]))]
+        (with-meta
+          (cond
+            (and editing? (numeric-schema schema)) [slider ref param schema value]
+            (and editing? parameter-control) [shared-control parameter-control ref param schema shown]
+            :else [:div.cue-stage-param [:span.cue-stage-param-name (or (:name schema) key)]
+                   [:output (widgets/value-label schema value)]])
+          {:key key}))]
      [:div.cue-stage-actions
       [:button.text-button {:type "button" :disabled (or (not connected?) (some? action) (nil? undo))
                             :on-click #(rf/dispatch [::history :history/undo ref])} "Undo"]
