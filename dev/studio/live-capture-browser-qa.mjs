@@ -59,6 +59,7 @@ try {
   const desktop = await launch('desktop', {width: 1440, height: 1000});
   const panel = await capturePanel(desktop.page);
   await panel.locator('#capture-send:not([disabled])').waitFor({timeout: 15000});
+  await panel.screenshot({path: join(output, 'capture-before-send.png')});
   await panel.locator('#capture-send').click();
   await panel.locator('#capture-live-status', {hasText: 'last send wrote'}).waitFor({timeout: 30000});
   const status = await json('/api/capture');
@@ -87,6 +88,7 @@ try {
   assert.equal(refocused.live.focus['clip-id'], clip);
   assert.deepEqual(desktop.problems, []);
   pass('Open clip in Live focuses the sent clip', refocused.live.focus);
+  await panel.screenshot({path: join(output, 'capture-after-focus.png')});
 
   const phone = await launch('phone', {width: 390, height: 844, scale: 3, touch: true});
   const small = await capturePanel(phone.page);
