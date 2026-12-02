@@ -28,7 +28,8 @@
   signal-tracks/new-recording (:id, :attached-to, :max-rows), plus
   :queue-capacity (default 1024 frames) and :before-fold, a function the
   writer thread calls before folding each frame (tests use it to stall the
-  writer). Returns the recorder for finish!."
+  writer). Returns the recorder for finish!. A second attachment with the
+  same ID is rejected until the active recorder is detached."
   [runtime {:keys [id queue-capacity before-fold] :or {queue-capacity default-queue-capacity} :as options}]
   (let [recording (signal-tracks/new-recording options)
         queue (ArrayBlockingQueue. (int queue-capacity))
@@ -51,22 +52,29 @@
                         @stopping nil
                         :else (recur)))))
                 (str "tolglow-signal-tracks-" id))
-        observer-id [::recorder id]]
+        observer-id [::recorder id]
+        observer {:frame! (fn [committed]
+                            (if (.offer queue (:model committed))
+                              (.incrementAndGet offered)
+                              (.incrementAndGet refused)))
+                  :events! (fn [& _])
+                  :tracing? (constantly false)
+                  :close! (fn [] (vreset! stopping true))}]
     (.setDaemon writer true)
-    (show/attach-observer! runtime observer-id
-                           (fn []
-                             ;; Under the owner lock: the baseline is the last committed model.
-                             (swap! state signal-tracks/start (:model @(:state runtime)))
-                             (.start writer)
-                             {:frame! (fn [committed]
-                                        (if (.offer queue (:model committed))
-                                          (.incrementAndGet offered)
-                                          (.incrementAndGet refused)))
-                              :events! (fn [& _])
-                              :tracing? (constantly false)
-                              :close! (fn [] (vreset! stopping true))}))
+    (when-not (identical? observer
+                          (show/attach-observer! runtime observer-id
+                                                 (fn []
+                                                   ;; The owner lock protects the committed baseline.
+                                                   (swap! state signal-tracks/start (:model @(:state runtime)))
+                                                   (.start writer)
+                                                   observer)))
+      (throw (ex-info "A signal recorder with this ID is already attached"
+                      {:signal-tracks/error :already-recording :id id})))
     {:runtime runtime :observer-id observer-id :state state :queue queue :writer writer
-     :offered offered :folded folded :refused refused :stopping stopping :errors errors}))
+     :offered offered :folded folded :refused refused :errors errors
+     :detached (delay
+                 (show/detach-observer! runtime observer-id)
+                 (vreset! stopping true))}))
 
 (defn settle!
   "Wait until the writer has folded every frame offered so far (default up
@@ -86,10 +94,10 @@
 
 (defn finish!
   "Stop recording, fold what is queued and return the finished bundle
-  (signal-tracks/finish). Throws if the writer cannot finish in time."
-  [{:keys [runtime observer-id state stopping ^Thread writer ^AtomicLong refused] :as recorder}]
-  (show/detach-observer! runtime observer-id)
-  (vreset! stopping true)
+  (signal-tracks/finish). Repeated calls return the same bundle. Throws if
+  the writer cannot finish in time."
+  [{:keys [detached state ^Thread writer ^AtomicLong refused] :as recorder}]
+  @detached
   (.join writer 10000)
   (when (.isAlive writer)
     (throw (ex-info "The signal track writer did not finish" (progress recorder))))

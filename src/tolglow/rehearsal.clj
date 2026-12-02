@@ -316,13 +316,13 @@
                 [[] taken] gestures)
         ;; Replayed controller writes, after the frame's other gestures.
         [gesture-entries taken]
-        (reduce (fn [[entries taken] {:keys [track row track-data]}]
+        (reduce (fn [[entries taken] {:keys [track index row track-data]}]
                   (let [{:keys [address]} track-data
                         [row-beat _ value _ instance-id] row
                         command {:op :param/set :param (:param address) :value value :instance-id instance-id
                                  :source (cond-> {:adapter (:adapter address)}
                                            (:session-id address) (assoc :session-id (:session-id address)))
-                                 :command-id (str "signal-replay:" track ":" row-beat)}
+                                 :command-id (str "signal-replay:" track ":" index)}
                         auto? (= :auto (get-in model [:instances instance-id :source :adapter]))]
                     [(conj entries {:label (str "Signal track " track) :beat row-beat :op :param/set
                                     :cue-id (:cue-id address) :param (:param address) :value value :target instance-id

@@ -66,6 +66,11 @@ the queue. A frame the full queue refuses is counted under
 loses rows, never frame time. `finish!` detaches the observer, folds what is
 queued and returns the bundle.
 
+Each recording ID has one attached recorder per show. A second `attach!`
+for that ID raises `:already-recording` until the active recorder detaches.
+Repeated calls to `finish!` return the same bundle, including after the ID
+has been attached again.
+
 ## Transport stop
 
 A stopped transport holds the beat, so nothing recorded while stopped
@@ -102,7 +107,9 @@ lines, the agent, Push launches and ends, stops and stem routes stay. Each
 row is delivered for the frame whose beat it was recorded at: events through
 the capture callbacks' event queue, port rows as one capture feature block,
 controller rows as the same `:param/set` command with the recorded source and
-instance. `:signal-replay` in the result lists what was delivered.
+instance. Each command ID includes its row's position in the track, so two
+writes on that track at the same beat both apply in order. `:signal-replay`
+in the result lists what was delivered.
 
 ## On a running show
 

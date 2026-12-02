@@ -62,6 +62,24 @@
         "each row is resolved by the frame whose beat it was recorded at")
     (is (= [:accepted :accepted] (keep #(when (re-find #"^Signal track" (:label %)) (:status %)) (:gestures replay))))))
 
+(deftest replay-applies-distinct-writes-on-one-track-at-the-same-beat
+  (let [passage (passage/concert 670 :b)
+        chorus-write (first (filter #(= :level (get-in % [:command :param])) (:gestures passage)))
+        earlier-write (-> chorus-write
+                          (update :beat - 0.125)
+                          (assoc-in [:command :value] 0.7))
+        passage (update passage :gestures #(vec (sort-by :beat (conj % earlier-write))))
+        take (rehearsal/run-take passage {:record-signals? true})
+        bundle (:signal-tracks take)
+        track-id "control/push-3/chorus-wash/level@push-3-rehearsal"
+        rows (:rows (signal-tracks/track bundle track-id))
+        replay (rehearsal/run-take passage {:signal-tracks bundle})
+        receipts (filter #(= (str "Signal track " track-id) (:label %)) (:gestures replay))]
+    (is (= 2 (count rows)))
+    (is (apply = (map first rows)))
+    (is (= [[0.7 :accepted] [0.35 :accepted]] (mapv (juxt :value :status) receipts)))
+    (is (= (frames take) (frames replay)))))
+
 (deftest across-a-transport-stop-tracks-gain-no-beats-and-the-replay-holds-and-resumes
   (let [stopped (assoc (passage/concert 670 :b) :stops [{:beat 66.0 :hold-ms 2000.0}])
         take (rehearsal/run-take stopped {:record-signals? true})
@@ -149,6 +167,36 @@
         (is (= [8 12 true] [(count (:rows level)) (:dropped level) (:truncated? level)]))
         (is (= (mapv #(/ % 1024.0) (range 1 9)) (mapv #(nth % 2) (:rows level))) "the first rows are kept")
         (is (true? (:truncated? recording))))
+      (finally (show/stop! rt)))))
+
+(deftest duplicate-attachments-and-stale-finishes-preserve-the-active-recorder
+  (let [rt (harness)
+        options {:id "reused" :attached-to {:kind :run-take :take-id "reused"}}
+        start (promise)
+        track-id "stem/bass/level"]
+    (try
+      (let [attachments (mapv (fn [_]
+                                (future
+                                  (deref start 5000 :timeout)
+                                  (try
+                                    (recorder/attach! rt options)
+                                    (catch clojure.lang.ExceptionInfo error
+                                      (:signal-tracks/error (ex-data error))))))
+                              (range 2))
+            _ (deliver start true)
+            results (mapv #(deref % 5000 :timeout) attachments)]
+        (is (= [:already-recording] (filterv keyword? results)))
+        (when-let [first-recorder (first (filter map? results))]
+          (play-frames! rt (counting-source) 0 2)
+          (let [first-bundle (recorder/finish! first-recorder)
+                next-recorder (recorder/attach! rt options)
+                stale-finishes (mapv (fn [_] (future (recorder/finish! first-recorder))) (range 2))]
+            (is (= [first-bundle first-bundle] (mapv #(deref % 12000 :timeout) stale-finishes)))
+            (play-frames! rt (counting-source) 2 3)
+            (let [next-bundle (recorder/finish! next-recorder)]
+              (is (= [2 3] (mapv #(count (:rows (signal-tracks/track % track-id)))
+                                 [first-bundle next-bundle])))
+              (is (= next-bundle (recorder/finish! next-recorder)))))))
       (finally (show/stop! rt)))))
 
 (deftest a-blocked-track-writer-does-not-delay-committed-frames
