@@ -39,6 +39,9 @@
 
 (defn snapshot [model eligible]
   {:eligible-fixture-ids eligible
+   :role-fixture-ids (when-let [declared (not-empty (roles/groups (:rig model)))]
+                       (let [eligible? (set eligible)]
+                         (update-vals declared #(filterv eligible? %))))
    :groups (mapv (fn [g]
                    (assoc (select-keys g [:group-id :fixture-ids :target :actual :status :source-effect-id
                                          :gain :instance-id :generation :target-var :effect-ids :allow-generated?
@@ -84,7 +87,7 @@
         _ (when (and (roles/role? group-id)
                      (or (nil? role) (and fixture-ids (not= (set fixture-ids) (set role)))))
             (fail "A role-named lighting group must be a role the rig declares, with its own fixtures" {:group group-id}))
-        selected (or fixture-ids (:fixture-ids old) role
+        selected (or fixture-ids role (:fixture-ids old)
                      (mapv :id (filter #(some #{group-id} (:groups %)) rig)))
         ids (set selected)
         known (set (map :id rig))

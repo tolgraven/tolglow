@@ -1602,12 +1602,12 @@ bad role, the same receipt on either side. Checked by
 simulated; Studio itself was not opened. [Fixture roles](fixture-roles.md)
 
 A lighting scene (**Perform → Lighting scenes**, `:lighting-scene` from the
-REPL) on a role-named group takes the role's fixtures. A role-shaped group ID
-the rig does not declare, or one that names other fixtures, is refused, so a
-controlled group never redefines a role. The controlled group keeps the
-fixtures it took; a later role edit does not move a running lighting scene
-until it is applied again, and while it runs its group answers the role's
-selector (controlled groups take precedence in target resolution).
+REPL) on a role-named group uses the rig's declared fixtures. An explicit
+fixture list must match the declaration. A rig edit leaves the running scene on
+its captured fixtures, and cue launches using the same group name resolve
+through that active scene. Choose **Apply target** or **Something different**
+to use the current role membership. Fixture ownership is checked when applying
+the change, so another controlled scene retains its fixtures.
 
 A Studio rig save sends the editor's draft. A draft that was already dirty
 before roles were declared from the REPL does not hold `:roles`, and saving it
