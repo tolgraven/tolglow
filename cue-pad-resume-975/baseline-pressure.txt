@@ -1,0 +1,2 @@
+:pressure-saw {:levels [[0 0 250]], :max-spent 6, :final-colors 21, :steady-deferred 0}
+:pressure-sine {:levels [[0 0 250]], :max-spent 6, :final-colors 21, :steady-deferred 0}
