@@ -108,6 +108,7 @@
             [tolglow.integrations.reference-position :as reference-position]
             [tolglow.integrations.section-patterns :as section-patterns]
             [tolglow.timeline :as timeline]
+            [tolglow.timeline.reference-waveform :as reference-waveform]
             [tolglow.persistence :as persistence]
             [tolglow.personalities :as personalities]
             [tolglow.operator-history :as operator-history]
@@ -793,6 +794,7 @@
       :section-player section-player
       :section-reference (when initial-position
                            {:initial initial-position
+                            :waveform (reference-waveform/prepare (:profile reference))
                             :input (atom {:epoch (:epoch model) :position initial-position
                                           :used-sessions #{(get-in initial-position [:provenance :session-id])}})})
       :sync-input (atom {:epoch (:epoch model) :events []})
@@ -4631,6 +4633,7 @@
   (when-let [profile (:profile (or (:section-pattern-state committed) (:section-patterns runtime)))]
     (when-let [{:keys [reference-state reference-now-ms]} (reference-evidence runtime (get-in committed [:model :epoch]))]
       {:profile profile
+       :waveform (get-in runtime [:section-reference :waveform])
        :lock (try (reference-position/snapshot reference-state reference-now-ms)
                   (catch clojure.lang.ExceptionInfo _ nil))})))
 

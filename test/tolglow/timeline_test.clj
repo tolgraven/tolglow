@@ -13,6 +13,7 @@
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.timeline :as timeline]
+            [tolglow.timeline.reference-waveform :as reference-waveform]
             [tolglow.transit :as transit])
   (:import [java.net URI]
            [java.net.http HttpClient WebSocket WebSocket$Listener]
@@ -428,6 +429,41 @@
 
 ;; Audio ----------------------------------------------------------------------------
 
+(deftest matched-waveform-follows-the-transport-lock-and-zoom
+  (let [quiet [-0.2 0.4 0.1 0.08 0.05 0.01]
+        peak [-0.97 1.0 0.81 0.04 0.03 0.8]
+        recording (assoc profile :duration-ms 90000.0
+                         :provenance {:sample-rate-hz 48000.0 :frames 4320000}
+                         :waveform {:version 1 :frames-per-bin 960
+                                    :bins (assoc (vec (repeat 4500 quiet)) 1005 peak)})
+        prepared (reference-waveform/prepare recording)
+        locked (lock 1.0 [[19800 19800] [19900 19900] [20000 20000]])
+        snapshot (position/snapshot locked 20000)
+        project (fn [lock window]
+                  (-> (timeline/view {:model (at-beat (live-model) 40)
+                                      :reference {:profile profile :waveform prepared :lock lock}} window)
+                      :audio :reference))
+        near (project snapshot {:bars 1})
+        far (project snapshot {:phrases 256})
+        edges (fn [reference]
+                (let [columns (vals (:columns reference))]
+                  [(apply min (map first columns)) (apply max (map second columns))]))]
+    (is (= [true 0.95 750.0] ((juxt :available? :confidence :valid-for-ms) near)))
+    (is (= [40.0 44.0] (edges near)))
+    (is (= [40.0 180.0] (edges far)) "ends at the final decoded frame")
+    (is (= peak (subvec (get-in near [:columns 1005]) 2)))
+    (is (<= 1 (count (:columns far)) 256))
+    (is (= 1.0 (apply max (map #(nth % 3) (vals (:columns far))))) "wide zoom retains the transient")
+    (is (= [40.0 40.75] (edges (project (assoc snapshot :rate 0.5 :until-position-ms 20187.5)
+                                        {:bars 1}))))
+    (is (= :expired (:reason (project (position/snapshot locked 20750) {:bars 1}))))
+    (is (= :reference-change (:reason (project (assoc-in snapshot [:reference :version] "changed") {:bars 1}))))
+    (doseq [op [:seek :loop :cut]]
+      (let [moved (position/advance locked 20100 {:type op :occurrence 0 :observed-at-ms 20100
+                                                  :provenance (:provenance snapshot)})]
+        (is (nil? (:columns (project (position/snapshot moved 20100) {:bars 1}))))))
+    (is (nil? (reference-waveform/prepare profile)) "legacy section-only profile")))
+
 (defn- bins [from to width]
   (mapv (fn [start] {:min -0.5 :max 0.5 :rms 0.25 :bands {:low 0.2 :mid 0.1 :high 0.05}
                      :start-time-ms (double start) :end-time-ms (double (+ start width)) :samples 480})
@@ -485,7 +521,7 @@
            (select-keys (:audio (timeline/view {:model paused})) [:available? :columns :timing-valid?])))
     (is (= {:available? false :reason :no-reference-waveform}
            (get-in (timeline/view {:model paused :waveform waveform}) [:audio :reference]))
-        "the matched-recording look-ahead is a named seam on this base"))
+        "legacy shows have no recording waveform"))
   (testing "a loop back keeps only audio captured since the transport restarted"
     (let [markers [{:time-ms 0.0 :beat 62.0} {:time-ms 500.0 :beat 63.0} {:time-ms 1000.0 :beat 0.0} {:time-ms 1500.0 :beat 1.0}]
           model (-> (live-model) (assoc :time-ms 1750.0) (update :transport assoc :beat 1.5 :time-ms 1750.0))

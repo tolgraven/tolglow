@@ -320,14 +320,16 @@
 (defn column-rect
   "Screen rectangle [x width y height] of one captured-audio column
   [start-beat end-beat min max ...], or nil when it is off the lane."
-  [column playhead {:keys [ppb centre width]} height]
-  (let [from (nth column 0) to (min (nth column 1) playhead)
+  ([column playhead scale height] (column-rect column playhead scale height :past))
+  ([column playhead {:keys [ppb centre width]} height side]
+   (let [from (if (= side :future) (max (nth column 0) playhead) (nth column 0))
+        to (if (= side :future) (nth column 1) (min (nth column 1) playhead))
         low (nth column 2) high (nth column 3)
         left (+ centre (* ppb (- from playhead)))
         right (+ centre (* ppb (- to playhead)))
         mid (/ height 2) half (- mid 1)]
     (when (and (< left right) (> right 0) (< left width))
-      [left (max 1 (- right left)) (- mid (* half high)) (max 1 (* half (- high low)))])))
+      [left (max 1 (- right left)) (- mid (* half high)) (max 1 (* half (- high low)))]))))
 
 ;; Text -------------------------------------------------------------------------------
 
