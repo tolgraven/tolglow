@@ -42,6 +42,7 @@
         rig-results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:rig-edit-results state))]
     (cond-> view
       (seq results) (assoc :checkpoint-results results)
+      (seq (:staged-command-outcomes state)) (assoc :staged-command-outcomes (:staged-command-outcomes state))
       ;; Receipts of rig saves Studio was told are pending (#811).
       (seq rig-results) (assoc :rig-edit-results rig-results))))
 
@@ -219,6 +220,7 @@
                                                     :receipt-count (count (:receipts scan)))))})
             :submit! #(show/submit! runtime %1 %2)
             :submit-history! #(show/submit! runtime :command %1 %2)
+            :submit-staged-action! (fn [_ payload] (show/submit-staged-action! runtime payload))
             :heartbeat! #(show/heartbeat! runtime %)
             :provider-get! #(agents/public-config (show/agent-manager runtime))
             :provider-put! #(agents/configure! (show/agent-manager runtime) %)

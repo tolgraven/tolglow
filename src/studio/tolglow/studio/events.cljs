@@ -463,6 +463,14 @@
 
 (declare settle-rig-pending)
 
+(defn- staged-requests-changed? [db show]
+  (and (or (seq (get-in db [:ui :cue-staging :requests])) (get-in db [:ui :cue-staging :error-ref]))
+       (let [before (:show db)]
+         (or (not= (projection/identity-of before) (projection/identity-of show))
+             (not (identical? (:history-command-outcomes before) (:history-command-outcomes show)))
+             (not (identical? (:staged-command-outcomes before) (:staged-command-outcomes show)))
+             (not (identical? (:staged-cues before) (:staged-cues show)))))))
+
 (defn- install-show [db server]
   (let [presentation (projection/presentation (:view server)
                                               (get-in db [:server-projection :view]) (:server-presentation db))
@@ -475,6 +483,7 @@
         page-id (get-in db [:ui :page-id])
         selected (get-in db [:ui :selected-instance])
         epoch-changed? (or runtime-changed? (and (:show db) (not= (get-in db [:show :epoch]) (:epoch show))))
+        reconnecting? (or (:awaiting-full? db) (not (get-in db [:connection :connected?])))
         checkpoint-view-changed? (and (:show-checkpoints db)
                                       (or (not (get-in db [:connection :connected?]))
                                           (not= (projection/identity-of (:view server))
@@ -518,6 +527,8 @@
            checkpoint-view-changed? (conj [:dispatch [:checkpoints/show-changed]])
            (and (not checkpoint-view-changed?) (checkpoints/queued-result updated))
            (conj [:dispatch [:checkpoints/receipt-pushed]])
+           (and (get-in db [:ui :cue-staging]) (or reconnecting? (staged-requests-changed? db show)))
+           (conj [:dispatch [:tolglow.studio.cue-staging/receipts-pushed reconnecting?]])
            (and (get-in db [:connections :visible?])
                 (or epoch-changed?
                     (not (identical? (:connection-status presentation)
@@ -589,6 +600,8 @@
                        (update :fx (fnil conj []) [:dispatch [:studio/reconcile-held]])
                        (and (:awaiting-full? db) (:show-checkpoints db))
                        (update :fx (fnil conj []) [:dispatch [:checkpoints/show-changed]])
+                       (and (:awaiting-full? db) (get-in db [:ui :cue-staging]))
+                       (update :fx (fnil conj []) [:dispatch [:tolglow.studio.cue-staging/receipts-pushed true]])
                        (and (:awaiting-full? db) (get-in db [:connections :visible?]))
                        (assoc :dispatch [:connections/pushed]))
           {:db (assoc db :awaiting-full? true)

@@ -24,7 +24,8 @@
             [tolglow.transit :as transit])
   (:import [java.io StringReader]
            [java.net URI]
-           [java.net.http HttpClient WebSocket WebSocket$Listener]
+           [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers
+            WebSocket WebSocket$Listener]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent CountDownLatch LinkedBlockingQueue TimeUnit]
@@ -235,6 +236,121 @@
                   (is (= 1 (get-in restart [:identity :epoch])))
                   (is (= [] (get-in restart [:view :history-command-outcomes]))))))
             (finally (.abort ^WebSocket (:socket client))))))
+      (finally (show/stop! runtime) (.stop server)))))
+
+(defn- post-staged-command [^HttpClient client port command]
+  (let [url (URI. (str "http://127.0.0.1:" port "/api/command"))
+        request (-> (HttpRequest/newBuilder url)
+                    (.header "Accept" "application/transit+json")
+                    (.header "Content-Type" "application/transit+json")
+                    (.POST (HttpRequest$BodyPublishers/ofString (transit/encode command)))
+                    (.build))]
+    (.sendAsync client request (HttpResponse$BodyHandlers/ofString))))
+
+(defn- await-queued-stage! [runtime command-id]
+  (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/SECONDS 5))
+        queue ^LinkedBlockingQueue (:queue runtime)]
+    (loop []
+      (if-let [message (some #(when (= command-id (get-in % [:payload :command-id])) %)
+                             (seq (.toArray queue)))]
+        message
+        (if (< (System/nanoTime) deadline)
+          (do (Thread/sleep 5) (recur))
+          (throw (ex-info "Expected a stage action in the owner queue" {:command-id command-id})))))))
+
+(deftest admitted-staged-actions-push-owner-replies-after-pending-http-or-client-abort
+  (let [runtime (show/create-runtime {:workers 1 :workspace-options nil})
+        raw (studio/handler runtime)
+        app (access/listener-handler raw {})
+        server (jetty/run-jetty app {:host "127.0.0.1" :port 0 :join? false})
+        port (.getLocalPort (first (.getConnectors server)))
+        http (HttpClient/newHttpClient)
+        scope {:runtime-id (:id runtime) :epoch 0 :source {:session-id "late-staging"}}
+        post #(post-staged-command http port (merge scope %))
+        pending-http {:status :pending :message "Command remains queued"}]
+    (try
+      (let [start (show/submit! runtime {:op :cue-stage/open :cue-id :ember :stage-id "warm"})]
+        (show/tick! runtime 0)
+        (is (= :accepted (:status @start))))
+      (let [client (connect server "late-staging")]
+        (try
+          (let [baseline (receive client)
+                cursor (atom baseline)
+                warm (first (get-in baseline [:view :staged-cues]))
+                open {:op :cue-stage/open :cue-id :ember :stage-id "later" :command-id "late-open"}
+                launch {:op :cue-stage/launch :stage-id "warm" :stage-sequence (:sequence warm)
+                        :expected-effect-version (dec (:effect-version warm)) :command-id "late-launch"}
+                safe-cancel {:op :cue-stage/cancel :stage-id "warm" :stage-sequence (:sequence warm)
+                             :command-id "aborted-cancel"}
+                requests [(post open) (post launch)]
+                _ (await-queued-stage! runtime "late-launch")
+                ;; Keep Cancel behind Launch so the latter observes the same opening.
+                cancelled (post safe-cancel)
+                _ (await-queued-stage! runtime "aborted-cancel")]
+            (is (nil? (get-in baseline [:view :staged-command-outcomes])))
+            (is (.cancel ^java.util.concurrent.CompletableFuture cancelled true))
+            (doseq [request requests]
+              (let [reply (.get ^java.util.concurrent.CompletableFuture request 12 TimeUnit/SECONDS)]
+                (is (= [200 pending-http] [(.statusCode reply) (transit/decode (.body reply))]))))
+            (show/tick! runtime 12)
+            (show/tick! runtime 13)
+            (acknowledge client baseline)
+            (let [next (await-stream-state! client cursor :late-staged-actions
+                                           #(= 3 (count (get-in % [:view :staged-command-outcomes]))))
+                  view (:view next)
+                  outcomes (into {} (map (juxt :command-id identity)) (:staged-command-outcomes view))]
+              (is (= [:cue-stage/open 0 "later" 1 :accepted]
+                     (mapv (get outcomes "late-open") [:op :epoch :stage-id :stage-sequence :status])))
+              (is (= [:cue-stage/launch 0 "warm" 0 :rejected :stage-revised]
+                     (mapv (get outcomes "late-launch") [:op :epoch :stage-id :stage-sequence :status :code])))
+              (is (= [:cue-stage/cancel 0 "warm" 0 :accepted]
+                     (mapv (get outcomes "aborted-cancel") [:op :epoch :stage-id :stage-sequence :status])))
+              (is (= ["later"] (mapv :stage-id (:staged-cues view))))
+              (is (empty? (:history-command-outcomes view)))
+              (is (nil? (:staged-command-outcomes (show/snapshot runtime))))
+              (is (every? #(not-any? % [:authority :operator-id :source :details]) (vals outcomes))))
+            (let [launch-later {:op :cue-stage/launch :stage-id "later" :stage-sequence 1
+                                :command-id "grid-launch" :grid {:bars 1}}
+                  scheduled (post launch-later)]
+              (await-queued-stage! runtime "grid-launch")
+              (show/tick! runtime 125)
+              (let [reply (.get scheduled 5 TimeUnit/SECONDS)]
+                (is (= 200 (.statusCode reply)))
+                (is (= {:status :pending :command-id "grid-launch"}
+                       (select-keys (transit/decode (.body reply)) [:status :command-id]))))
+              (send-control client {:op :resync})
+              (let [full (await-stream-state! client cursor :staged-resync
+                                             #(and (= :full (:kind %)) (= 4 (count (get-in % [:view :staged-command-outcomes])))))
+                    view (:view full)]
+                (is (= [:cue-stage/launch 1 :pending] (mapv (peek (:staged-command-outcomes view)) [:op :stage-sequence :status])))
+                (is (= ["grid-launch" :scheduled] (mapv (first (:staged-cues view)) [:launch-command-id :status]))))
+              (let [retry (post launch-later)]
+                (await-queued-stage! runtime "grid-launch")
+                (show/tick! runtime 126)
+                (.get retry 5 TimeUnit/SECONDS)
+                (is (= 4 (count (:staged-command-outcomes (studio/stream-view runtime @(:state runtime))))))))
+            (let [command (merge scope {:op :cue-stage/open :cue-id :ember :stage-id "raw" :command-id "raw-open"
+                                        :tolglow.cue-staging/stream-outcome? true})
+                  untrusted (future (raw {:request-method :post :uri "/api/command"
+                                         :headers {"host" "localhost" "accept" "application/transit+json"
+                                                   "content-type" "application/transit+json"}
+                                         :body (StringReader. (transit/encode command))}))]
+              (await-queued-stage! runtime "raw-open")
+              (show/tick! runtime 130)
+              (is (= :accepted (:status (transit/decode (:body (deref untrusted 2000 nil))))))
+              (is (= 4 (count (:staged-command-outcomes (studio/stream-view runtime @(:state runtime)))))))
+            (let [restart (show/submit! runtime {:op :show/restart})]
+              (show/tick! runtime 140)
+              (is (= :accepted (:status @restart)))
+              (let [reset (await-stream-state! client cursor :stage-restart #(= 1 (get-in % [:identity :epoch])))]
+                (is (nil? (get-in reset [:view :staged-command-outcomes])))))
+            (let [late-old (post (assoc open :command-id "old-epoch-open"))]
+              (await-queued-stage! runtime "old-epoch-open")
+              (show/tick! runtime 145)
+              (let [reply (.get late-old 5 TimeUnit/SECONDS)]
+                (is (= [422 :rejected] [(.statusCode reply) (:status (transit/decode (.body reply)))])))
+              (is (nil? (:staged-command-outcomes (studio/stream-view runtime @(:state runtime)))))))
+          (finally (.abort ^WebSocket (:socket client)))))
       (finally (show/stop! runtime) (.stop server)))))
 
 (deftest clients-get-the-latest-committed-show-at-their-own-pace
