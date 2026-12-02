@@ -1635,11 +1635,15 @@
   ;; the rest queue behind it in pass order. An ungrouped surface holds at most
   ;; four threads. A timeline-like surface still samples on time.
   (let [release (promise) entered (AtomicInteger.) order (atom [])
+        active-pads (AtomicInteger.) peak-pads (atom 0)
         pads (fn [[_ i]] {:sample-group ::pad-service
                           :sample! (fn [committed]
-                                     (swap! order conj [i (frame-of committed)])
-                                     (when (and (zero? i) (= 1 (frame-of committed))) (deref release bound-ms nil))
-                                     {:pad i :frame (frame-of committed)})})
+                                     (swap! peak-pads max (.incrementAndGet active-pads))
+                                     (try
+                                       (swap! order conj [i (frame-of committed)])
+                                       (when (and (zero? i) (= 1 (frame-of committed))) (deref release bound-ms nil))
+                                       {:pad i :frame (frame-of committed)}
+                                       (finally (.decrementAndGet active-pads))))})
         store (query-stream/create (constantly nil) (fn [])
                                    {::pads pads
                                     ::stuck (blocking-surface entered release)
@@ -1659,13 +1663,15 @@
     (try
       (is (= {:frame 0} (:value (get (pass! 0) [::timeline])))
           "Before anything blocks, the first pass samples pads and the timeline")
-      (eventually "four stuck samplers to enter" #(= 4 (.get entered)))
+      (eventually "four stuck samplers to enter" #(<= 4 (.get entered)))
       (let [results (pass! 1)
             {:keys [threads queries]} (query-stream/sampling-status store)]
         (is (= {:value {:frame 1}} (get results [::timeline])) "The timeline is never refused")
         (is (= {:late 4 :busy 2} (frequencies (map #(get-in results [% :stale :reason]) stuck-queries)))
             "Only the surface's own queries past its four threads are refused")
-        (is (<= (:live threads) 6) "The stuck surface holds four threads and the pads one, plus the timeline's")
+        (is (= 4 (.get entered)) "Only four stuck queries enter a sampler")
+        ;; The executor retains idle workers after a sample completes.
+        (is (<= (:live threads) (:max threads) 8) "Allocated workers stay within the global pool budget")
         (is (not-any? #(= :busy (get-in results [% :stale :reason])) pad-queries) "No pad is refused")
         (is (= :late (get-in results [[::pads 0] :stale :reason])) "The blocked pad is late")
         (is (every? #(or (= {:pad (second %) :frame 1} (:value (get results %)))
@@ -1678,9 +1684,12 @@
                                                        pad-queries))
       (let [frames (mapv second @order)]
         (is (= frames (sort frames)) "The pad service sees frames in pass order"))
+      (is (= 1 @peak-pads) "Grouped pads sample one at a time")
       (finally
         (deliver release true)
-        (query-stream/close! store false)))))
+        (query-stream/close! store false)))
+    (eventually "the closed store's sampler workers to exit"
+                #(zero? (get-in (query-stream/sampling-status store) [:threads :live])))))
 
 (deftest a-waiting-client-is-served-when-its-own-samples-finish
   (let [release (promise)
