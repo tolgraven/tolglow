@@ -413,6 +413,24 @@
             (is (= base (get reply "base"))))))
       (finally (show/stop! rt)))))
 
+(deftest reading-a-page-refreshes-a-retained-session
+  (let [rt (runtime)
+        store (ao/create-store {:max-sessions 2})
+        path ["rig" "fixtures"]]
+    (try
+      (show/tick! rt 0)
+      (let [input {:runtime-id (:id rt) :frame-rate (:frame-rate rt) :state @(:state rt)}
+            base-opts (fn [session]
+                        {:session session :base (get (ao/observe store input {:session session}) "token")})
+            a (base-opts "a")
+            b (base-opts "b")
+            page (ao/inspect store input path a)]
+        (base-opts "c")
+        (is (= page (ao/inspect store input path a)))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"base is no longer available"
+                              (ao/inspect store input path b))))
+      (finally (show/stop! rt)))))
+
 (deftest a-reduced-snapshot-page-continues-its-wire-identity
   (let [rig {:fixtures (mapv (fn [i] {:id (format "f-%02d" i) :position [(mod i 8) 0 (quot i 8)]
                                       :universe 1 :address (inc (* i 3))
@@ -481,9 +499,13 @@
         (is (= (get-in committed ["musical" :end]) (get-in ramps ["musical" "end_beat"])))
         (is (nil? (get-in ramps ["musical" "end_ms"])))
         (is (nil? (get-in ramps ["fixed" "end_beat"])))
-        (is (== 1250.0 (get-in ramps ["fixed" "end_ms"])))
+        (is (= 1250.0 (get-in ramps ["fixed" "end_ms"])))
         (is (empty? (schema-errors page)))
-        (is (seq (schema-errors (assoc page "rows" ["invalid"])))))
+        (is (seq (schema-errors (assoc page "rows" ["invalid"]))))
+        (is (empty? (schema-errors (show/agent-observation-page rt ["sched" "recent"] opts))))
+        (doseq [path [["sched" "legend" "ramps"] ["sched" "ramps" 0]]]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No such table"
+                                (show/agent-observation-page rt path opts)))))
       (finally (show/stop! rt)))))
 
 (deftest the-schema-has-one-source

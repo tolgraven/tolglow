@@ -290,11 +290,13 @@ A ramp has either an `end_beat` on the musical clock or an `end_ms` on the
 show's millisecond clock. The other value is null.
 
 An `inspect` response is a schema-valid page. With no base token it identifies
-the fitted snapshot of the latest committed frame. To append to a particular
+the fitted snapshot of the latest committed frame. Obtain a retained token
+with `show/agent-observation` or its HTTP equivalent. To append to a particular
 observation, pass its `base` token, session and profile. The page retains that
 observation's `id`, `token`, `digest` and `blocks`, including when its budgets
-were reduced to fit the wire cap. Rig and catalogue tables can continue across
-frames while their full content is unchanged. A running, schedule or look
+were reduced to fit the wire cap. A successful page refreshes its retained
+base. Rig and catalogue tables can continue across frames while their full
+content is unchanged. A running, schedule or look
 table needs the original committed frame. If a base is unavailable, Studio
 returns HTTP 409 and the REPL raises `:observation-page-stale`. Ask for a new
 observation before appending rows.

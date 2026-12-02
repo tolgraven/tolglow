@@ -1266,6 +1266,11 @@
       (throw (ex-info "Name a session to continue from a base" {:base base})))
     (get-in @(:sessions store) [:entries [session profile] :docs base])))
 
+(defn- refresh-basis [state session profile token per-session max-sessions]
+  (if-let [doc (get-in state [:entries [session profile] :docs token])]
+    (remember state session profile doc token per-session max-sessions)
+    state))
+
 (defn- fit-observation [store input {:keys [profile session base prior have]}]
   (let [cap (caps profile)
         fits? #(<= (estimate-tokens (encode %)) cap)]
@@ -1337,7 +1342,11 @@
   observation. A slow block may be continued while its unpaged content is
   unchanged. Other sections require the original committed frame."
   [store input path {:keys [offset limit profile session base] :or {offset 0 limit 64}}]
-  (let [[section & table-path] path
+  (let [path (when (sequential? path) (vec path))
+        [section & table-path] path
+        _ (when-not (or (some #{(vec table-path)} (table-paths section))
+                        (#{["rig" "groups"] ["sched" "recent"]} path))
+            (throw (ex-info "No such table" {:path path})))
         profile (parse-profile profile)
         session (parse-session session)
         prior (find-basis store session profile base)
@@ -1359,12 +1368,15 @@
       (throw (ex-info "No such table" {:path path})))
     (when-not (and (nat-int? offset) (pos-int? limit) (<= limit 256))
       (throw (ex-info "Inspect needs a nonnegative offset and a limit of 1 to 256" {:offset offset :limit limit})))
-    (let [doc (or prior (first (fit-observation store input {:profile profile :session session})))]
-      {"schema" schema "kind" "page" "path" (vec path) "id" (:id doc)
-       "token" (:token doc) "digest" (:digest doc) "blocks" (:blocks doc)
-       "legend" (if (vector? table) (get-in value ["legend" (last path)]) (get table "legend"))
-       "offset" offset "total" (count rows)
-       "rows" (if (vector? rows) (vec (take limit (drop offset rows))) (into (sorted-map) (take limit (drop offset rows))))})))
+    (let [doc (or prior (first (fit-observation store input {:profile profile :session session})))
+          page {"schema" schema "kind" "page" "path" path "id" (:id doc)
+                "token" (:token doc) "digest" (:digest doc) "blocks" (:blocks doc)
+                "legend" (if (vector? table) (get-in value ["legend" (last path)]) (get table "legend"))
+                "offset" offset "total" (count rows)
+                "rows" (if (vector? rows) (vec (take limit (drop offset rows))) (into (sorted-map) (take limit (drop offset rows))))}]
+      (when prior
+        (swap! (:sessions store) refresh-basis session profile base (:per-session store) (:max-sessions store)))
+      page)))
 
 ;; Resolving observed IDs ---------------------------------------------------------------------------
 
