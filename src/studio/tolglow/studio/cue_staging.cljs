@@ -253,7 +253,9 @@
                 accepted? (and success? (= :accepted (wire-keyword (:status response))) (some? (:revision response)))
                 db (-> db (forget-request command-id) (update-in (stage-path ref :in-flight) dissoc param))
                 db (if accepted?
-                     (cond-> db (not pending?) (assoc-in (stage-path ref :drafts param :revision) (:revision response)))
+                     (cond-> db
+                       (and (not pending?) (get-in db (stage-path ref :drafts param)))
+                       (assoc-in (stage-path ref :drafts param :revision) (:revision response)))
                      (cond-> (-> db
                                  (update-in (stage-path ref) dissoc :action)
                                  (assoc-in (conj ui-path :error)
@@ -344,13 +346,16 @@
           allowed? (if discard?
                      (and (not= :cancel (:kind action)) (recoverable? db ref action))
                      (not (:sent? action)))
-          slot (if discard? :discard :action)]
+          preserve? (or discard? (seq (get-in db (stage-path ref :in-flight))))
+          slot (if preserve? :discard :action)]
       (when (and stage (connected? db) allowed? (nil? (get-in db (stage-path ref :discard))))
         (let [cancel {:kind :cancel :command-id unique :sent? true}
               db (update-in db ui-path dissoc :error)
-              db (if discard?
-                   (-> db (update-in (stage-path ref) dissoc :queued)
-                       (assoc-in (stage-path ref slot) cancel))
+              db (if preserve?
+                   (cond-> (-> db
+                               (update-in (stage-path ref) dissoc :queued :drafts)
+                               (assoc-in (stage-path ref slot) cancel))
+                     (not (:sent? action)) (update-in (stage-path ref) dissoc :action))
                    (-> db
                        (forget-stage-requests ref)
                        (assoc-in (stage-path ref) {:action cancel})))]

@@ -434,3 +434,21 @@
       (is (nil? (request (step! (first (:dispatch-n pushed))))))
       (is (not (str/includes? (markup) "Studio could not confirm")))
       (is (str/includes? (markup) (str "data-stage-id=\"" stage-id "\""))))))
+
+(deftest refusing-cancel-does-not-forget-an-unconfirmed-edit
+  (reset! rf-db/app-db (stream-db))
+  (let [edit (request (step! [::staging/edit stage-ref :level 0.3]))]
+    (step! [::staging/launch stage-ref nil stage-versions])
+    (step! (:on-uncertain edit))
+    (let [cancel (request (step! [::staging/cancel stage-ref]))]
+      (is (= "cue-stage/cancel" (:op cancel)))
+      (step! (conj (:on-failure cancel) "Cancel refused."))
+      (is (str/includes? (markup) "Waiting for the show to confirm the edit…"))
+      (is (nil? (request (step! [::staging/launch stage-ref nil stage-versions]))))
+      (let [pushed (install-pushed! "after-cancel-refusal"
+                                    {:revision 2 :staged-cues [(assoc-in stage [:params :level] 0.3)]
+                                     :history-command-outcomes [{:status :accepted :epoch 0 :revision 2
+                                                                 :command-id (command-id edit)}]})]
+        (is (= 1 (count (:dispatch-n pushed))))
+        (is (nil? (request (step! (first (:dispatch-n pushed))))))
+        (is (= "cue-stage/launch" (:op (request (step! [::staging/launch stage-ref nil stage-versions])))))))))
