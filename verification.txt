@@ -1,0 +1,25 @@
+Final source revision for the browser checks and screenshots
+7f1fb64b5cd76b6473f01b323a9075400bcd6cb4
+
+Built runtime revision, whose application sources are identical
+bd2a2cd471adb75b372ae8e2255a79344ef6e48a
+
+Paired Afterglow revision
+b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+[:studio] Build completed. (288 files, 193 compiled, 0 warnings, 67.36s)
+[:compute-worker] Build completed. (66 files, 12 compiled, 0 warnings, 7.61s)
+ok Perform zooms from bars to 256 phrases and back
+ok overlapping timeline items can be selected individually
+Browser kept the same b648-swell ramp selected from pending through running and showed Stop ramp
+cb789543b78ce5ea944b8391d0e430a90c56bc39f4c0f67bcc23ec975e525fb2  resources/studio/js/main.js
+f3c9a222c86554bec71bf728d15cd6669a4b4c5d46c0c5c6fcac099e53441a9e  resources/studio/timeline.css
+[:studio-test] Build completed. (283 files, 282 compiled, 2 warnings, 27.46s)
+Ran 142 tests containing 1190 assertions.
+0 failures, 0 errors.
+
+Zoom animation recorded at cbc6ea95b242ee4eb2e5a33187620a9012e50708. It shows the zoom and grouped controls before the internal selection identity update. This clip does not select an event.
+Captured 89 Chromium frames over 15.45 seconds
+
+On the stable capture transport, keyboard selection matched the exact option key.
+Native keyboard selected exact fixture occurrence b712-settle (pending/b712-settle) at ±256 phrases
