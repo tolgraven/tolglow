@@ -216,7 +216,7 @@
 (rf/reg-fx :studio/http http!)
 (rf/reg-fx :studio/scroll-top (fn [_] (.scrollTo js/window #js {:top 0 :behavior "auto"})))
 (rf/reg-fx :studio/send-command
-  (fn [{:keys [op fields epoch session runtime-id on-success on-failure on-uncertain timeout-ms beacon?]}]
+  (fn [{:keys [op fields epoch session runtime-id on-success on-failure on-uncertain timeout-ms beacon? typed?]}]
     (let [payload (merge {:op op :epoch epoch :command-id (str (random-uuid))
                           :source {:adapter "web" :session-id session}} fields
                          (when runtime-id {:runtime-id runtime-id}))]
@@ -224,7 +224,7 @@
         (.sendBeacon js/navigator "/api/command"
                      (js/Blob. #js [(js/JSON.stringify (clj->js payload))] #js {:type "application/json"}))
         (http! {:path "/api/command" :body payload :on-success on-success :on-failure on-failure
-                :on-uncertain on-uncertain :timeout-ms timeout-ms})))))
+                :on-uncertain on-uncertain :timeout-ms timeout-ms :typed? typed?})))))
 (rf/reg-fx :studio/download
   (fn [_]
     (-> (js/fetch "/api/export")

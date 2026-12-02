@@ -63,6 +63,8 @@
 
 (def ^:private envelope-units #{:beats :bars :phrases})
 
+(def ^:private envelope-stages #{:attack :release :accelerate})
+
 (def max-grid-steps
   "Most values a {:step size} link may step through; a finer grid is continuous in practice."
   1024)
@@ -143,7 +145,7 @@
   [envelope]
   (when (some? envelope)
     (cond
-      (not (and (map? envelope) (every? #{:attack :release :accelerate} (keys envelope))
+      (not (and (map? envelope) (every? envelope-stages (keys envelope))
                 (every? (fn [d] (and (map? d) (= 1 (count d)) (envelope-units (key (first d)))
                                      (time/finite-number? (val (first d))) (not (neg? (val (first d))))
                                      (<= (val (first d)) 64)))
@@ -1116,6 +1118,32 @@
         (throw (ex-info (str "An agent can " what " only on knobs it created; this knob belongs to the operator")
                         {:control/error :not-agent-knob :details {:knob-id (:id knob)}}))))))
 
+(defn- same-envelope? [saved expected]
+  (or (= saved expected)
+      ;; Transit round-trips a whole floating-point value through JS as an
+      ;; integer. Ratios retain their exact JVM type.
+      (and (map? saved) (map? expected) (= (set (keys saved)) (set (keys expected)))
+           (every? (fn [[stage duration]]
+                     (let [[unit n] (first duration)
+                           draft (get expected stage)]
+                       (or (= duration draft)
+                           (and (map? draft) (= 1 (count draft)) (float? n)
+                                (integer? (get draft unit)) (== n (get draft unit))))))
+                   saved))))
+
+(defn- change-link-envelope [saved {:keys [link envelope-changes expected-envelope] :as command}]
+  (check (and saved (not (:dangling saved)) (= (:destination saved) (:destination link))
+              (contains? command :expected-envelope)
+              (same-envelope? (:envelope saved) expected-envelope))
+         "The knob link changed. Reopen its envelope to use the current timings."
+         {:link-id (:id link)})
+  (check (and (map? envelope-changes) (seq envelope-changes) (every? envelope-stages (keys envelope-changes)))
+         "Name the envelope stages to change")
+  (assoc saved :envelope
+         (reduce-kv (fn [envelope stage duration]
+                      (if (nil? duration) (dissoc envelope stage) (assoc envelope stage duration)))
+                    (or (:envelope saved) {}) envelope-changes)))
+
 (defn apply-operation
   "Pure [model command] operation for afterglow.control.model/apply-domain-command."
   [model {:keys [op knob-id] :as command}]
@@ -1159,13 +1187,17 @@
       ;; Replacing a moving link carries its move on from the level it outputs now
       ;; (with the new link's envelope), or writes the new link's plain value.
       (let [knob (knob! model knob-id)
-            link (checked-link model (:link command))
             links (:links knob)
-            index (first (keep-indexed #(when (= (:id link) (:id %2)) %1) links))
+            id (link-id (get-in command [:link :id]))
+            index (first (keep-indexed #(when (= id (:id %2)) %1) links))
+            saved (when index (nth links index))
+            link (checked-link model (if (contains? command :envelope-changes)
+                                       (change-link-envelope saved command)
+                                       (:link command)))
             _ (when index (agent-owns! knob command "replace a link"))
             previous (get-in knob [:motion (:id link)])
-            level (when previous (output-level model knob (nth links index)))
-            velocity (if (and previous (following? link)) (output-velocity model knob (nth links index)) 0.0)
+            level (when previous (output-level model knob saved))
+            velocity (if (and previous (following? link)) (output-velocity model knob saved) 0.0)
             knob (cond-> (assoc knob :links (if index (assoc links index link) (conj links link)))
                    previous (update :motion dissoc (:id link))
                    (and previous (enveloped? link) (not (and (== level (double (:value knob))) (zero? velocity))))
@@ -1175,7 +1207,7 @@
             [model outcomes writes knob]
             (if previous
               (let [[m o w k] (knob-value-writes model (assoc knob :links [link] :previous-value (:value knob))
-                                                 {(:id link) previous} {(:id link) (nth links index)})]
+                                                 {(:id link) previous} {(:id link) saved})]
                 [m o w (cond-> (-> k (assoc :links (:links knob)) (dissoc :previous-value)) (empty? (:motion k)) (dissoc :motion))])
               [model [] [] knob])]
         {:model (assoc-in model [:knobs :knobs knob-id] knob)
