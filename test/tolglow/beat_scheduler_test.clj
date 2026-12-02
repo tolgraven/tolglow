@@ -178,8 +178,8 @@
             series (concat frames [down-start] down)
             ramp (first (get-in (show/snapshot rt) [:schedule :ramps]))]
         (is (= :accepted (:status superseded)))
-        (is (= {:event-id "up" :status :cancelled :reason :superseded :by "down"}
-               (select-keys (last (filter #(= "up" (:event-id %)) (recent rt))) [:event-id :status :reason :by])))
+        (is (= {:event-id "up" :status :cancelled :reason :superseded :by "down" :value 0.5}
+               (select-keys (last (filter #(= "up" (:event-id %)) (recent rt))) [:event-id :status :reason :by :value])))
         (is (= 0.5 (:from ramp)) "the new ramp starts from the old ramp's value at its start beat")
         (is (<= 127 down-start 128))
         (is (every? #(<= (Math/abs (long %)) 17) (map - (rest series) series))
