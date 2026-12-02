@@ -1,0 +1,66 @@
+{
+  "elapsedMs": 0.7700000032782555,
+  "aim": [
+    8,
+    6,
+    4
+  ],
+  "tint": [
+    0,
+    1,
+    0
+  ],
+  "scheduled": {
+    "dueBeat": 144,
+    "params": {
+      "aim": [
+        8,
+        6,
+        4
+      ],
+      "tint": [
+        0,
+        1,
+        0
+      ]
+    },
+    "statusText": "Launches at beat 144"
+  },
+  "startedAtBeat": 144.08168105400034,
+  "trace": [
+    {
+      "op": "edit",
+      "param": "aim",
+      "event": "request"
+    },
+    {
+      "op": "edit",
+      "param": "tint",
+      "event": "request"
+    },
+    {
+      "op": "edit",
+      "param": "aim",
+      "event": "response",
+      "status": 200,
+      "accepted": true
+    },
+    {
+      "op": "edit",
+      "param": "tint",
+      "event": "response",
+      "status": 200,
+      "accepted": true
+    },
+    {
+      "op": "launch",
+      "event": "request"
+    },
+    {
+      "op": "launch",
+      "event": "response",
+      "status": 200,
+      "accepted": true
+    }
+  ]
+}

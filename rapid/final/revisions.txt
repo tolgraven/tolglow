@@ -1,0 +1,4 @@
+Product SHA 18fd36ddd7cc3103baef3f0ddeed902b27ef1e42
+QA SHA e51ab7074904c6f6f93b514b1848f9444ab16177
+Afterglow SHA b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
