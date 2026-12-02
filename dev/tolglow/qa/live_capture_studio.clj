@@ -31,19 +31,23 @@
                        {:id id :status :executed :result {}}))}))))
 
 (defn- perform!
-  "Launch the demo's first two cues a beat apart and end them, as a
-  performer would, so the buffer holds a short phrase."
+  "Record two cues and hold the beat so browser startup cannot age them out."
   [runtime]
   (let [cues (take 2 (sort (keys (get-in @(:state runtime) [:model :registry :cues]))))
         source {:adapter :qa :session-id "performer"}
-        launch (fn [cue] (:instance-id (deref (show/submit! runtime {:op :cue/launch :cue-id cue :source source
-                                                                      :launch {:mode :persistent}})
-                                               2000 nil)))
+        submit! (fn [command]
+                  (let [ack (deref (show/submit! runtime (assoc command :source source)) 5000 :timed-out)]
+                    (when-not (= :accepted (:status ack))
+                      (throw (ex-info "The Capture fixture could not record its phrase"
+                                      {:command command :ack ack})))
+                    ack))
+        launch (fn [cue] (:instance-id (submit! {:op :cue/launch :cue-id cue :launch {:mode :persistent}})))
         ids (doall (for [cue cues] (let [id (launch cue)] (Thread/sleep 600) id)))]
     (Thread/sleep 600)
-    (doseq [id ids :when id]
-      (deref (show/submit! runtime {:op :instance/end :instance-id id :source source}) 2000 nil)
+    (doseq [id ids]
+      (submit! {:op :instance/end :instance-id id})
       (Thread/sleep 300))
+    (submit! {:op :transport/set :transport {:playing? false}})
     cues))
 
 (defn- repl-actions! [^File directory runtime]
