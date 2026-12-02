@@ -6,6 +6,7 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.authoring.variation-control :as variations]
             [tolglow.demo :as demo]
+            [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.studio.display :as display]
@@ -477,6 +478,99 @@
   (doseq [mode [:poly-aftertouch :mono-aftertouch]]
     (testing (name mode)
       (exercise-ratio-pads mode))))
+
+(defn- xyz-model []
+  (assoc-in (fixture-model) [:registry :effects :ember :params :xyz]
+            {:type :vector :size 3 :default [0 1 2] :bounds [-20 20]
+             :component-schemas [{:bounds [-14 7]} {:bounds [-6 15]} {:bounds [0 7] :step 1}]}))
+
+(deftest push-3-xyz-keeps-one-draft-until-lift-and-records-one-undoable-edit
+  (doseq [mode [:poly-aftertouch :mono-aftertouch]]
+    (testing (name mode)
+      (let [runtime (show/create-runtime {:model (xyz-model) :workspace-options nil})]
+        (try
+          (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
+                {:keys [device packet! press! lift! present! overlay]}
+                (ratio-pad-session runtime mode {[0 7] 13 [7 0] 14 [0 0] 15}
+                                   {:encoder-bindings {:period {:param :xyz} :level {:param :level}}})
+                parameter #(get-in (model runtime) [:instances id :params %])
+                xyz #(parameter :xyz)
+                history #(get-in (model runtime) [:control :edit-history])]
+            (packet! [0x92 9 127])
+            (is (= :xyz-pads (:layout (overlay))))
+            (is (= [0 1 2] (:coordinates (overlay))))
+            (press! 13)
+            (present!)
+            (press! 13)
+            (is (= [0 1 2] (:coordinates (overlay))))
+            (lift! 13)
+            (packet! [0x92 10 127])
+            (let [level (parameter :level)]
+              (packet! [0xb2 20 1])
+              (is (> (parameter :level) level)))
+            (packet! [0x82 10 0])
+            (is (= :xyz-pads (:layout (overlay))))
+            (let [prior-cursor (:cursor (history))]
+              (press! 13)
+              (is (= [-14 15 2] (:coordinates (overlay))))
+              (packet! [0xb2 19 63])
+              (is (= [-14 15 7] (:coordinates (overlay))))
+              (packet! [0xb2 19 127])
+              (is (== 6 (peek (:coordinates (overlay)))))
+              (press! 14)
+              (is (= [-14 15 6.0] (:coordinates (overlay))))
+              (lift! 14)
+              (present!)
+              (press! 14)
+              (is (= [7 -6 6.0] (:coordinates (overlay))))
+              (is (= [0 1 2] (xyz)))
+              (is (= prior-cursor (:cursor (history))))
+              (packet! [0x82 9 0])
+              (is (nil? (overlay)))
+              (is (= [7 -6 6.0] (xyz)))
+              (is (= #{id} (set (keys (:instances (model runtime))))))
+              (present!)
+              (press! 14)
+              (lift! 14)
+              (lift! 13)
+              (is (nil? (get-in (session/snapshot device) [:local :pad-overlay-generation])))
+              (let [{:keys [cursor position nodes open]} (history)
+                    {before :before after :after parent :parent :keys [target]} (get nodes cursor)
+                    undo (show/submit! runtime :command
+                           {:op :history/undo :expected-cursor cursor :expected-history-position position}
+                           {:operator-id "xyz-replay"})]
+                (is (= [:instance-param id :xyz] target))
+                (is (= prior-cursor parent))
+                (is (= [[0 1 2] [7 -6 6.0]] [before after]))
+                (is (empty? open))
+                (is (map? (persistence/freeze (model runtime))))
+                (show/tick! runtime 0)
+                (is (= :accepted (:status @undo)))
+                (is (= [0 1 2] (xyz)))))
+            (is (empty? (:errors (session/snapshot device)))))
+          (finally (show/stop! runtime)))))))
+
+(deftest push-3-xyz-lift-refuses-to-overwrite-a-queued-edit
+  (let [runtime (show/create-runtime {:model (xyz-model) :workspace-options nil})]
+    (try
+      (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
+            {:keys [device packet! press! lift! present!]}
+            (ratio-pad-session runtime :poly-aftertouch {[7 0] 14}
+                               {:encoder-bindings {:period {:param :xyz}}})
+            value [1 2 3]]
+        (packet! [0x92 9 127])
+        (present!)
+        (press! 14)
+        (lift! 14)
+        (let [other (show/submit! runtime {:op :param/set :instance-id id :param :xyz :value value})]
+          (packet! [0x82 9 0])
+          (is (= :accepted (:status @other)))
+          (is (= value (get-in (model runtime) [:instances id :params :xyz])))
+          (is (nil? (get-in (model runtime) [:control :edit-history :cursor])))
+          (is (every? #(not= :history/set-vector (:op %))
+                      (map :command (vals (get-in (model runtime) [:control :history])))))
+          (is (empty? (:errors (session/snapshot device))))))
+      (finally (show/stop! runtime)))))
 
 (deftest push-3-free-ratios-include-the-current-value-at-a-bounded-grid-position
   (let [runtime (show/create-runtime {:model (fixture-model) :workspace-options nil})]

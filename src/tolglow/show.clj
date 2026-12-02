@@ -35,6 +35,7 @@
             [tolglow.controllers.push-knobs :as push-knobs]
             [tolglow.param-nudge :as param-nudge]
             [tolglow.controllers.push-variations :as push-variations]
+            [tolglow.controllers.push-xyz :as push-xyz]
             [tolglow.surface.link :as surface]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
@@ -1162,14 +1163,17 @@
     (when (and gesture (= [actor control-id gesture-id] ((juxt :actor :control-id :gesture-id) gesture)))
       gesture)))
 
-(defn- dispatch-ratio-pad-sample [runtime model payload time-ms {:keys [operator-id] ::keys [push-source] :as authority}]
-  (let [session-id (:session-id push-source)
+(defn- dispatch-push-pad-edit [runtime model payload time-ms {:keys [operator-id] ::keys [push-source] :as authority}]
+  (let [xyz? (= :history/set-vector (:op payload))
+        session-id (:session-id push-source)
         trusted? (and (= :push-3 (:adapter push-source)) (= push-source (:source payload))
-                      operator-id (= operator-id (get-in @(:devices runtime) [session-id ::ratio-pad-operator])))
+                      operator-id (= operator-id (get-in @(:devices runtime) [session-id ::pad-overlay-operator])))
         cached (get-in model [:control :history (:command-id payload)])
         failure (cond
-                  (not trusted?) [:operator-required "A ratio pad sample needs its connected Push 3 session"]
-                  (and (nil? cached) (not (push-variations/admissible-ratio-pad-sample? model payload)))
+                  (not trusted?) [:operator-required "A pad edit needs its connected Push 3 session"]
+                  (and (nil? cached) xyz? (not (push-xyz/admissible? model payload)))
+                  [:stale-xyz-pad "The XYZ draft no longer matches the current cue"]
+                  (and (nil? cached) (not xyz?) (not (push-variations/admissible-ratio-pad-sample? model payload)))
                   [:stale-ratio-pad "The shown ratio pad no longer matches the current cue"])]
     (if-let [[code message] failure]
       {:model model :events [] :ack {:status :rejected :command-id (:command-id payload) :code code :message message}}
@@ -1576,8 +1580,9 @@
     (= :cue/cancel-launch (:op payload))
     (cue-timing/cancel-owned model (cue-clock-identity runtime model) time-ms payload command)
 
-    (and (= :gesture/sample (:op payload)) (contains? payload :sample-context))
-    (dispatch-ratio-pad-sample runtime model payload time-ms authority)
+    (or (= :history/set-vector (:op payload))
+        (and (= :gesture/sample (:op payload)) (contains? payload :sample-context)))
+    (dispatch-push-pad-edit runtime model payload time-ms authority)
 
     (and (= :gesture/end (:op payload)) (push-gesture-terminal? payload authority))
     (let [gesture (open-push-gesture model (push-gesture-key payload authority))]
@@ -4080,7 +4085,7 @@
   #{:blackout/set :master/set :transport/set
     :param/set :param/nudge :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel
-    :history/undo :history/redo :history/select
+    :history/set-vector :history/undo :history/redo :history/select
     :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set
@@ -4263,8 +4268,8 @@
                        (if-let [waiting (::hold result)]
                         (assoc acc 5 (conj (or held []) waiting))
                       (let [command (when (= :command (:type message)) (:payload message))
-                            ;; The reducer supplies the committed sample or rollback value.
-                            gesture-write (when (#{:gesture/sample :gesture/cancel} (:op command))
+                            ;; The reducer supplies the committed edit or rollback value.
+                            gesture-write (when (#{:gesture/sample :gesture/cancel :history/set-vector} (:op command))
                                             (first (filter (comp #{:param/changed} :type) (:events result))))]
                         (when-let [candidate (:candidate result)]
                           (vswap! retired conj (connections/commit-restore! (:connections runtime) candidate))
@@ -5039,7 +5044,8 @@
   for exact beat-ratio edits on both models and the Push 2 Note-button overlay.
   Set :cue-variation-pads? true on Push 3 with captured pads and a dedicated
   :variation/cycle button in :button-bindings. The display must support
-  presentation receipts. This option also enables exact beat-ratio edits.
+  presentation receipts. This option also enables exact beat-ratio edits and
+  the bounded XYZ chooser for encoder bindings to authored XYZ vectors.
   Push 3 accepts :cue-grid {:buttons {id action}} with captured, unbound
   User Mode buttons for :cue-grid/select, :cue-grid/reorder,
   :cue-grid/page-up and :cue-grid/page-down (tolglow.surface.push-3). It
@@ -5178,7 +5184,7 @@
                                                        (heartbeat! runtime id)
                                                        (let [payload (assoc command :expected-epoch epoch)
                                                              gesture? (and push-source (= push-source (:source command))
-                                                                           (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
+                                                                           (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/set-vector}
                                                                             (:op command)))
                                                              quantized? (or (= :cue/cancel-launch (:op command))
                                                                             (and (= :cue/launch (:op command))
@@ -5193,7 +5199,7 @@
                                                                   gesture? (assoc :completion reply)))))}))
             device (cond-> device
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
-                     push-3-variation-pads? (assoc ::ratio-pad-operator operator-id)
+                     push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
                      restore-lease (assoc ::restore-lease restore-lease))]
         (if (locking (:lock runtime)
               (when (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
