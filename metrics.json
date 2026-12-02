@@ -1,0 +1,26 @@
+{
+  "before": {
+    "handover_dmx_u16": 32768,
+    "peak_dmx_u16": 32768,
+    "peak_percent": 50.000762951094835,
+    "peak_beat_after_handover": 0.0,
+    "peak_ms_after_handover": 0,
+    "outgoing_level_per_beat": 1.0000762951094833,
+    "incoming_level_per_beat": -0.06256198977645511,
+    "velocity_jump_dmx8_per_frame": 13.548638132295714,
+    "planned_end_dmx_u16": 0,
+    "last_sample_before_end_dmx_u16": 205
+  },
+  "after": {
+    "handover_dmx_u16": 32768,
+    "peak_dmx_u16": 41774,
+    "peak_percent": 63.743038071259626,
+    "peak_beat_after_handover": 0.3,
+    "peak_ms_after_handover": 150,
+    "outgoing_level_per_beat": 1.0000762951094833,
+    "incoming_level_per_beat": 0.9945830472266703,
+    "velocity_jump_dmx8_per_frame": 0.07003891050586464,
+    "planned_end_dmx_u16": 0,
+    "last_sample_before_end_dmx_u16": 205
+  }
+}
