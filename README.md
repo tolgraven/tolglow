@@ -24,3 +24,9 @@ To regenerate just the images from the included trace, run `python3 "$media/rend
 
 - **PNG** — Controlled socket trace showing the original test failing on a stale full frame and the revised test acknowledging that frame and reading the fresh patch. Both runs close two sockets and release each scope once.
 - **GIF** — Progressive diagram of the same captured frames, acknowledgements, release outcomes, socket closes, and test assertions.
+
+## Two further socket retirement cases
+
+At Tolglow `785b9a1aaf273659b72cdd8456354c7a1e00b007` with Afterglow `b80b3452fd36fa34712bffc4abcf3521f6c6c5ee`, both clients had to acknowledge the late full snapshot before the sampler could produce the fresh patch. The probes exercise disconnecting during lease retirement and sending an invalid control while subscribed. All 12 assertions passed. The full Java 21 namespace passed 38 tests with 353 assertions.
+
+Use the classpath from `lein classpath` in the Tolglow checkout with the paired Afterglow sources configured. Run `clojure.main /path/to/retirements.clj` on that classpath. The probe uses the production WebSocket server over loopback. [Recorded counters](retirements.log)

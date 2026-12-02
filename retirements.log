@@ -1,0 +1,2 @@
+shutdown-waits-for-a-retirement-already-claimed-by-a-socket {:test 1, :pass 6, :fail 0, :error 0} :acknowledged-late-frame true :fresh-patch true
+invalid-control-closes-the-socket-before-its-lease-finishes {:test 1, :pass 6, :fail 0, :error 0} :acknowledged-late-frame true :fresh-patch true
