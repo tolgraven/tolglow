@@ -1,0 +1,37 @@
+{:java 21, :before "e2fd3850167c3a1f65d58f094d48851a43c03103", :after "4295397d150caa7ed15189b88bb9b0178e08e7a7", :afterglow "b80b3452fd36fa34712bffc4abcf3521f6c6c5ee"}
+{:event :begin, :revision :before}
+{:event :frame, :scope :broken, :kind :full, :result nil, :revision :before}
+{:event :ack, :scope :broken, :kind :full, :revision :before}
+{:event :frame, :scope :broken, :kind :full, :result {:error :unavailable, :stale {:reason :late}}, :revision :before}
+{:event :assertion, :status :fail, :actual (not (= {:value :broken} {:error :unavailable, :stale {:reason :late}})), :revision :before}
+{:event :frame, :scope :healthy, :kind :full, :result nil, :revision :before}
+{:event :ack, :scope :healthy, :kind :full, :revision :before}
+{:event :frame, :scope :healthy, :kind :full, :result {:value :healthy}, :revision :before}
+{:event :assertion, :status :pass, :actual (= {:value :healthy} {:value :healthy}), :revision :before}
+{:event :release, :scope :healthy, :outcome :returned, :revision :before}
+{:event :release, :scope :broken, :outcome :threw, :message "Scoped release failed", :revision :before}
+{:event :assertion, :status :pass, :actual (= [1001 "Studio stopped"] [1001 "Studio stopped"]), :revision :before}
+{:event :assertion, :status :pass, :actual (= [1001 "Studio stopped"] [1001 "Studio stopped"]), :revision :before}
+{:event :assertion, :status :pass, :actual (empty? {}), :revision :before}
+{:event :assertion, :status :pass, :actual (= {[:tolglow.studio.state-stream-test/scoped :broken] 1, [:tolglow.studio.state-stream-test/scoped :healthy] 1} {[:tolglow.studio.state-stream-test/scoped :broken] 1, [:tolglow.studio.state-stream-test/scoped :healthy] 1}), :revision :before}
+{:event :summary, :counts {:test 1, :pass 5, :fail 1, :error 0}, :revision :before}
+{:event :begin, :revision :after}
+{:event :frame, :scope :broken, :kind :full, :result nil, :revision :after}
+{:event :ack, :scope :broken, :kind :full, :revision :after}
+{:event :frame, :scope :broken, :kind :full, :result {:error :unavailable, :stale {:reason :late}}, :revision :after}
+{:event :ack, :scope :broken, :kind :full, :revision :after}
+{:event :frame, :scope :broken, :kind :patch, :result {:value :broken}, :revision :after}
+{:event :ack, :scope :broken, :kind :patch, :revision :after}
+{:event :assertion, :status :pass, :actual (= {:value :broken} {:value :broken}), :revision :after}
+{:event :frame, :scope :healthy, :kind :full, :result nil, :revision :after}
+{:event :ack, :scope :healthy, :kind :full, :revision :after}
+{:event :frame, :scope :healthy, :kind :full, :result {:value :healthy}, :revision :after}
+{:event :ack, :scope :healthy, :kind :full, :revision :after}
+{:event :assertion, :status :pass, :actual (= {:value :healthy} {:value :healthy}), :revision :after}
+{:event :release, :scope :healthy, :outcome :returned, :revision :after}
+{:event :release, :scope :broken, :outcome :threw, :message "Scoped release failed", :revision :after}
+{:event :assertion, :status :pass, :actual (= [1001 "Studio stopped"] [1001 "Studio stopped"]), :revision :after}
+{:event :assertion, :status :pass, :actual (= [1001 "Studio stopped"] [1001 "Studio stopped"]), :revision :after}
+{:event :assertion, :status :pass, :actual (empty? {}), :revision :after}
+{:event :assertion, :status :pass, :actual (= {[:tolglow.studio.state-stream-test/scoped :broken] 1, [:tolglow.studio.state-stream-test/scoped :healthy] 1} {[:tolglow.studio.state-stream-test/scoped :healthy] 1, [:tolglow.studio.state-stream-test/scoped :broken] 1}), :revision :after}
+{:event :summary, :counts {:test 1, :pass 6, :fail 0, :error 0}, :revision :after}
