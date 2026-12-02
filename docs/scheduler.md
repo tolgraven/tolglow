@@ -203,8 +203,8 @@ place of a top-level timing key.
   integer ramps inherit the exact unrounded position from another linear integer
   ramp and use it to plan step crossings. No velocity is carried when the new
   curve cannot start with a finite slope (`:step`, `:power` below 1, a bezier
-  with a vertical start) or
-  across beat and millisecond ramps without a transport tempo. Gesture
+  with a vertical start), the correction overflows, or the ramps use different
+  clocks without a transport tempo. Gesture
   takeover, modulation precedence and motion speed are unchanged: nothing is
   clamped or refused for how fast a destination moves. `takeover` in
   `event_subscribers.clj` decides what a newcomer inherits; the term itself

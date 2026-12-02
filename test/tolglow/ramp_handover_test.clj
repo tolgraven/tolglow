@@ -170,6 +170,10 @@
                           (restore (assoc-in backup (conj ramp-path :origin) 0.5))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid ramp handover endpoints"
                           (restore (assoc-in backup (conj ramp-path :to) 2.0))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid ramp handover velocity"
+                          (restore (update-in backup ramp-path merge {:from 1.0e308 :to 0.0 :curve :ease-out
+                                                                       :handover 2.0e307
+                                                                       :destination {:target :variable :variable :large}}))))
     (doseq [param [:steps :g]]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid ramp handover destination"
                             (restore (assoc-in backup (into ramp-path [:destination :param]) param)))))))
@@ -324,6 +328,25 @@
             (is (== (if moving? 0.125 0.0) (:from ramp)))
             (is (== (if moving? 0.5 0.0) (:handover ramp)))))
         (finally (show/stop! rt))))))
+
+(deftest an-unrepresentable-correction-keeps-the-authored-easing
+  (let [{:keys [rt]} (harness)]
+    (try
+      (let [ramp! (fn [t event-id to curve]
+                    (at! rt t {:op :param/ramp :event-id event-id :target :variable :variable :large
+                               :to to :over {:ms 500} :curve curve :source poster}))]
+        (is (= :accepted (:status (at! rt 0 {:op :variable/set :variable :large :value 9.0e307 :source poster}))))
+        (is (= :accepted (:status (ramp! 250 "a" 1.1e308 :linear))))
+        (is (= :accepted (:status (ramp! 500 "b" 0.0 :ease-out))))
+        (let [ramp (first (ramps rt))
+              model (:model @(:state rt))
+              value #(get-in (subscribers/frame-overlays model %) [:variables :large])]
+          (is (not (contains? ramp :handover)))
+          (is (< (Math/abs (- 1.0 (/ (value 500) 1.0e308))) 1.0e-9))
+          (is (< (Math/abs (- 0.5625 (/ (value 625) 1.0e308))) 1.0e-9)))
+        (show/tick! rt 1000)
+        (is (== 0.0 (get-in @(:state rt) [:model :variables :large]))))
+      (finally (show/stop! rt)))))
 
 (deftest a-ramp-to-its-own-position-swings-and-has-no-shape
   (let [{:keys [rt]} (harness)]

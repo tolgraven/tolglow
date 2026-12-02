@@ -136,6 +136,12 @@
   [from to e0 m0]
   (zip-with (fn [a b m] (- (double m) (* (- (double b) (double a)) e0))) from to m0))
 
+(defn finite-correction?
+  "Can the equal-shaped endpoints and velocity produce a finite correction?"
+  [from to curve m0]
+  (let [e0 (start-slope curve)]
+    (and (finite? e0) (finite-tree? (correction from to e0 m0)))))
+
 (defn- decay
   "The decay fraction q in (0, 1]: nil means the whole span."
   ^double [q]

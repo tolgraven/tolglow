@@ -317,7 +317,8 @@
         (check (and (handover/finite-tree? (:handover ramp)) (handover/movable? (:from ramp) (:to ramp))
                     (not (contains? ramp :origin))
                     (handover/same-shape? (:handover ramp) (:from ramp))
-                    (registry/finite-number? (try (handover/start-slope (:curve ramp)) (catch Exception _ nil)))
+                    (try (handover/finite-correction? (:from ramp) (:to ramp) (:curve ramp) (:handover ramp))
+                         (catch Exception _ false))
                     (or (nil? (:handover-decay ramp))
                         (and (registry/finite-number? (:handover-decay ramp)) (< 0 (:handover-decay ramp)) (<= (:handover-decay ramp) 1))))
                "Invalid ramp handover velocity" {:event-id (:event-id ramp)}))
@@ -872,7 +873,8 @@
           (when (handover/same-shape? v from)
             (let [velocity (handover/scale v (* rate (double over)))
                   decay (min 1.0 (/ (double (- (:end previous) (:start previous))) rate (double over)))]
-              (when (and (handover/finite-tree? velocity) (registry/finite-number? decay) (pos? decay))
+              (when (and (handover/finite-tree? velocity) (registry/finite-number? decay) (pos? decay)
+                         (handover/finite-correction? from to curve velocity))
                 {:handover velocity :handover-decay decay}))))))))
 
 (defn- takeover
