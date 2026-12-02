@@ -5,10 +5,12 @@
             [afterglow.control.devices.session :as session]
             [clojure.test :refer [deftest is testing]]
             [tolglow.authoring.variation-control :as variations]
+            [tolglow.controllers.push-xyz :as push-xyz]
             [tolglow.demo :as demo]
             [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
+            [tolglow.studio.access :as access]
             [tolglow.studio.display :as display]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.transit :as transit])
@@ -49,9 +51,15 @@
   (let [response (while-ticking runtime
                    #(handler {:request-method :post :uri uri
                               :headers {"host" "localhost" "content-type" "application/transit+json"
+                                        "x-tolglow-form" "studio-v1"
                                         "accept" "application/transit+json"}
                               :body (ByteArrayInputStream. (.getBytes (transit/encode payload) "UTF-8"))}))]
     [(:status response) (transit/decode (:body response))]))
+
+(defn- studio-history [handler]
+  (-> (handler {:request-method :get :uri "/api/state"
+                :headers {"host" "localhost" "accept" "application/transit+json"}})
+      :body transit/decode :operator-history))
 
 (defn- capture []
   (let [receive (atom nil) sent (atom []) views (atom []) awaiting? (atom false)
@@ -534,21 +542,65 @@
               (lift! 14)
               (lift! 13)
               (is (nil? (get-in (session/snapshot device) [:local :pad-overlay-generation])))
-              (let [{:keys [cursor position nodes open]} (history)
+              (let [{:keys [cursor nodes open]} (history)
                     {before :before after :after parent :parent :keys [target]} (get nodes cursor)
-                    undo (show/submit! runtime :command
-                           {:op :history/undo :expected-cursor cursor :expected-history-position position}
-                           {:operator-id "xyz-replay"})]
+                    listener (access/listener-handler (studio/handler runtime) {})
+                    {:keys [current-id position] :as view} (studio-history listener)
+                    by-id (into {} (map (juxt :id identity) (:nodes view)))
+                    [runtime-id _ epoch] (:identity view)
+                    [http-status undo] (post runtime listener "/api/command"
+                                            {:op :history/undo :runtime-id runtime-id :expected-epoch epoch
+                                             :expected-cursor current-id :expected-history-position position})]
                 (is (= [:instance-param id :xyz] target))
                 (is (= prior-cursor parent))
                 (is (= [[0 1 2] [7 -6 6.0]] [before after]))
                 (is (empty? open))
                 (is (map? (persistence/freeze (model runtime))))
-                (show/tick! runtime 0)
-                (is (= :accepted (:status @undo)))
+                (is (nil? (:target-unavailable-reason (by-id cursor))))
+                (is (nil? (:unavailable-reason (by-id prior-cursor))))
+                (is (= [200 :accepted prior-cursor] [http-status (:status undo) (:history-cursor undo)]))
                 (is (= [0 1 2] (xyz)))))
             (is (empty? (:errors (session/snapshot device)))))
           (finally (show/stop! runtime)))))))
+
+(deftest push-3-xyz-honors-integer-components-on-pads-and-turns
+  (doseq [[authored-step step increment] [[nil nil 1] [2 nil 2] [2 3 3]]]
+    (let [schema-path [:registry :effects :ember :params :xyz :component-schemas]
+          axes [{:type :integer :bounds [0 10]}
+                {:type :integer :bounds [-3 4]}
+                (cond-> {:type :integer :bounds [0.2 10.8]} authored-step (assoc :step authored-step))]
+          runtime (show/create-runtime {:model (assoc-in (xyz-model) schema-path axes) :workspace-options nil})]
+      (try
+        (let [id (:instance-id (submit! runtime {:op :cue/launch :cue-id :ember}))
+              {:keys [device packet! present! press! lift! overlay]}
+              (ratio-pad-session runtime :poly-aftertouch {[2 5] 13}
+                                 {:encoder-bindings {:period (cond-> {:param :xyz} step (assoc :step step))}})
+              coords #(:coordinates (overlay))
+              selection (push-xyz/open-encoder (model runtime) id :xyz [[2 5]])
+              command {:instance-id id :param :xyz :expected-value [0 1 2] :xyz-basis (:basis selection)}]
+          (doseq [delta [Double/NaN Double/POSITIVE_INFINITY Double/NEGATIVE_INFINITY]]
+            (is (= selection (:state (push-xyz/edit-encoder selection {:type :encoder :delta delta})))))
+          (is (= (update selection :draft assoc 2 (+ 2 increment))
+                 (:state (push-xyz/edit-encoder selection {:type :encoder :delta 1 :step step :fine? true}))))
+          (is (push-xyz/admissible? (model runtime) (assoc command :value [3 2 1])))
+          (is (not (push-xyz/admissible? (model runtime) (assoc command :value [3.5 2 1]))))
+          (packet! [0x92 9 127])
+          (present!)
+          (press! 13)
+          (lift! 13)
+          (is (= [3 2 2] (coords)))
+          (packet! [0xb2 19 1])
+          (is (= [3 2 (+ 2 increment)] (coords)))
+          (packet! [0xb2 19 63])
+          (is (= [3 2 10] (coords)))
+          (packet! [0xb2 19 127])
+          (is (= [3 2 (- 10 increment)] (coords)))
+          (packet! [0xb2 19 65])
+          (is (= [3 2 1] (coords)))
+          (packet! [0x82 9 0])
+          (is (= [3 2 1] (get-in (model runtime) [:instances id :params :xyz])))
+          (is (empty? (:errors (session/snapshot device)))))
+        (finally (show/stop! runtime))))))
 
 (deftest push-3-xyz-lift-refuses-to-overwrite-a-queued-edit
   (let [runtime (show/create-runtime {:model (xyz-model) :workspace-options nil})]

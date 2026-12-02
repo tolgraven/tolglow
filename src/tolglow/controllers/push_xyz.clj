@@ -1,15 +1,28 @@
 (ns tolglow.controllers.push-xyz
   "The bounded XYZ editor for the receipt-gated Push 3 pad overlay."
-  (:require [afterglow.control.bindings :as bindings]
-            [afterglow.control.params :as params]
+  (:require [afterglow.control.params :as params]
             [tolglow.authoring.parameter-controls :as controls]
             [tolglow.param-nudge :as nudge]))
 
-(defn- within-ranges? [ranges value]
+(defn- native-integer [value]
+  (if (<= Long/MIN_VALUE value Long/MAX_VALUE) (long value) value))
+
+(defn- integer-bound [value upper?]
+  (let [whole (bigint value)]
+    (native-integer (cond
+                      (and upper? (> whole value)) (dec' whole)
+                      (and (not upper?) (< whole value)) (inc' whole)
+                      :else whole))))
+
+(defn- axis-schema [{:keys [type bounds] :as schema}]
+  (when (and (#{:number :integer} type) bounds)
+    (let [[low high] bounds
+          limits (if (= :integer type) [(integer-bound low false) (integer-bound high true)] bounds)]
+      (when (apply <= limits) (assoc schema :bounds limits)))))
+
+(defn- valid-coordinates? [axes value]
   (and (vector? value) (= 3 (count value))
-       (every? true? (map (fn [[low high] coordinate]
-                           (and (params/finite-number? coordinate) (<= low coordinate high)))
-                         ranges value))))
+       (every? true? (map params/valid-value? axes value))))
 
 (defn- target-basis [model instance-id param]
   (let [{:keys [cue-id effect-version definition params phase]} (get-in model [:instances instance-id])
@@ -17,23 +30,25 @@
         schema (get-in definition [:params param])
         value (get params param)]
     (when (and (= :running phase) cue (= :xyz (controls/compound-widget schema)))
-      (let [axes (nudge/component-schemas schema)
-            ranges (mapv :bounds axes)
-            z-step (:step (peek axes))]
-        (when (and (= 3 (count ranges)) (every? some? ranges) (within-ranges? ranges value)
+      (let [axes (mapv axis-schema (nudge/component-schemas schema))]
+        (when (and (= 3 (count axes)) (every? some? axes) (valid-coordinates? axes value)
                    (params/valid-value? schema value))
           {:instance-id instance-id :param param :cue-id cue-id :cue-version (:version cue)
-           :effect-version effect-version :schema schema
-           :z-step (when (and (params/finite-number? z-step) (pos? z-step)) z-step)
+           :effect-version effect-version :schema schema :axes axes
            :title (str (or (:name cue) (name cue-id)) " · " (controls/title param schema))
-           :ranges ranges :value value})))))
+           :value value})))))
 
-(defn- coordinate [[low high :as bounds] index]
-  (cond
-    (or (zero? index) (== low high)) low
-    (= 7 index) high
-    :else (let [fraction (/ index 7.0)]
-            (bindings/clamp (+ (* (- 1.0 fraction) low) (* fraction high)) bounds))))
+(defn- coordinate [{:keys [type bounds]} index]
+  (let [[low high] bounds]
+    (cond
+      (or (zero? index) (== low high)) low
+      (= 7 index) high
+      ;; Seven intervals cannot land halfway between integers. Add three
+      ;; before dividing to round exact arithmetic to the nearest integer.
+      (= :integer type) (native-integer (+' low (quot (+' (*' index (-' high low)) 3) 7)))
+      :else (let [fraction (/ index 7.0)
+                  value (+ (* (- 1.0 fraction) low) (* fraction high))]
+              (max low (min high value))))))
 
 (defn open-encoder [model instance-id param positions]
   (when-let [basis (target-basis model instance-id param)]
@@ -44,9 +59,9 @@
   (when (= basis (target-basis model (:instance-id basis) (:param basis)))
     (if (= selection (:cache-key prior))
       prior
-      (let [[x-range y-range] (:ranges basis)
+      (let [[x-axis y-axis] (:axes basis)
             cells (mapv (fn [[x y :as position]]
-                          {:position position :value [(coordinate x-range x) (coordinate y-range y)]})
+                          {:position position :value [(coordinate x-axis x) (coordinate y-axis y)]})
                         positions)]
         {:cache-key selection
          :view {:layout :xyz-pads :basis basis :cells cells}
@@ -59,13 +74,26 @@
     (when-let [[x y] (some #(when (= position (:position %)) (:value %)) (:cells presented))]
       {:state (assoc selection :draft [x y (peek draft)] :selected position)})))
 
+(defn- z-value [{:keys [type bounds step]} current delta override fine?]
+  (let [[low high] bounds
+        integer-axis? (= :integer type)
+        valid-step? #(and (params/finite-number? %) (pos? %) (or (not integer-axis?) (integer? %)))
+        increment (some #(when (valid-step? %) %) [override step])]
+    (cond
+      (not (params/finite-number? delta)) current
+      integer-axis? (if (integer? delta)
+                      (let [value (+' current (*' delta (or increment 1)))]
+                        (native-integer (max low (min high value))))
+                      current)
+      :else (let [increment (double (or increment (- (/ high 100.0) (/ low 100.0))))
+                  increment (if fine? (/ increment 10.0) increment)
+                  value (+ (double current) (* delta increment))]
+              (max low (min high value))))))
+
 (defn edit-encoder [{:keys [basis draft] :as selection} {:keys [type control-id delta fine? step]}]
   (case type
-    :encoder (let [[low high :as bounds] (peek (:ranges basis))
-                   step (or step (:z-step basis) (- (/ high 100.0) (/ low 100.0)))
-                   step (if fine? (/ (double step) 10.0) (double step))
-                   current (peek draft)
-                   value (bindings/clamp (+ (double current) (* delta step)) bounds)]
+    :encoder (let [current (peek draft)
+                   value (z-value (peek (:axes basis)) current delta step fine?)]
                {:state (if (== current value) selection (assoc-in selection [:draft 2] value))})
     :encoder-touch (when (not= (:value basis) draft)
                      {:commands [{:op :history/set-vector :control-id control-id :instance-id (:instance-id basis)
@@ -76,4 +104,4 @@
 (defn admissible? [model {:keys [instance-id param value expected-value xyz-basis]}]
   (let [current (target-basis model instance-id param)]
     (and current (= current xyz-basis) (= expected-value (:value current))
-         (within-ranges? (:ranges current) value) (params/valid-value? (:schema current) value))))
+         (valid-coordinates? (:axes current) value) (params/valid-value? (:schema current) value))))
