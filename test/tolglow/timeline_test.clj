@@ -445,15 +445,14 @@
                       :audio :reference))
         near (project snapshot {:bars 1})
         far (project snapshot {:phrases 256})
-        edges (fn [reference]
-                (let [columns (vals (:columns reference))]
-                  [(apply min (map first columns)) (apply max (map second columns))]))]
+        edges (fn [reference] ((juxt :from-beat :to-beat) (:placement reference)))]
     (is (= [true 0.95 750.0] ((juxt :available? :confidence :valid-for-ms) near)))
     (is (= [40.0 44.0] (edges near)))
     (is (= [40.0 180.0] (edges far)) "ends at the final decoded frame")
-    (is (= peak (subvec (get-in near [:columns 1005]) 2)))
+    (is (= [0.0 0.04] ((juxt :origin-beat :beats-per-bin) (:placement near))))
+    (is (= peak (get-in near [:columns 1005])))
     (is (<= 1 (count (:columns far)) 256))
-    (is (= 1.0 (apply max (map #(nth % 3) (vals (:columns far))))) "wide zoom retains the transient")
+    (is (= 1.0 (apply max (map second (vals (:columns far))))) "wide zoom retains the transient")
     (is (= [40.0 40.75] (edges (project (assoc snapshot :rate 0.5 :until-position-ms 20187.5)
                                         {:bars 1}))))
     (is (= :expired (:reason (project (position/snapshot locked 20750) {:bars 1}))))
@@ -462,6 +461,23 @@
       (let [moved (position/advance locked 20100 {:type op :occurrence 0 :observed-at-ms 20100
                                                   :provenance (:provenance snapshot)})]
         (is (nil? (:columns (project (position/snapshot moved 20100) {:bars 1}))))))
+    (testing "a viewport on the tier threshold keeps rows across small alignment corrections"
+      (let [tempo (/ 127.0 60000.0)
+            future-beats (* 20420.0 tempo)
+            views (mapv (fn [frame]
+                          (let [time (+ 35000.0 (* 25.0 frame))
+                                position-ms (+ time (* 1.6 (Math/sin (/ frame 38.0))))]
+                            (reference-waveform/project
+                              {:profile profile :waveform prepared :lock (assoc snapshot :position-ms position-ms)}
+                              (* time tempo) future-beats tempo)))
+                        (range 16))]
+        (is (= #{(* 160.0 tempo)} (set (map #(get-in % [:placement :beats-per-bin]) views))))
+        (is (every? #(<= 1 (count (:columns %)) 256) views))
+        (is (apply distinct? (map #(get-in % [:placement :origin-beat]) views)))
+        (is (every? (fn [[a b]]
+                      (let [shared (filter #(contains? b %) (keys a))]
+                        (and (seq shared) (every? #(identical? (a %) (b %)) shared))))
+                    (partition 2 1 (map :columns views))))))
     (is (nil? (reference-waveform/prepare profile)) "legacy section-only profile")))
 
 (deftest a-delayed-timeline-query-keeps-the-committed-recording-position
@@ -487,6 +503,7 @@
           (swap! clock + 300.0)
           (let [late (read-wave)]
             (is (= (:columns immediate) (:columns late)))
+            (is (= (:placement immediate) (:placement late)))
             (is (= 450.0 (:valid-for-ms late))))
           (is (true? (publish! (position/advance locked @clock {:type :loop :occurrence 0
                                                                  :provenance provenance :observed-at-ms @clock}))))
