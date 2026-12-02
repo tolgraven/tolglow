@@ -328,15 +328,19 @@ async function replacement(page, trace, result) {
     result.confirmationLayout = await card.locator('.cue-stage-state').evaluate(status => {
       const box = status.getBoundingClientRect();
       const header = status.closest('.cue-stage-head').getBoundingClientRect();
+      const card = status.closest('.cue-stage').getBoundingClientRect();
+      const panel = status.closest('.cue-staging-panel').getBoundingClientRect();
       const range = document.createRange();
       range.selectNodeContents(status);
       const lines = [...range.getClientRects()];
-      const left = Math.max(box.left, header.left);
-      const right = Math.min(box.right, header.right);
-      return {lines: lines.length, width: box.width,
-              overflow: Math.max(0, ...lines.map(line => Math.max(left - line.left, line.right - right)))};
+      const left = Math.max(box.left, header.left, card.left, panel.left);
+      const right = Math.min(box.right, header.right, card.right, panel.right);
+      return {lines: lines.length, width: box.width, whiteSpace: getComputedStyle(status).whiteSpace,
+              overflow: Math.max(0, status.scrollWidth - status.clientWidth,
+                                 ...lines.map(line => Math.max(left - line.left, line.right - right)))};
     });
-    assert.ok(result.confirmationLayout.lines > 0 && result.confirmationLayout.overflow <= 1,
+    assert.ok(result.confirmationLayout.lines > 0 && result.confirmationLayout.overflow <= 1 &&
+              result.confirmationLayout.whiteSpace !== 'nowrap',
               'confirmation text is visible within its card: ' + JSON.stringify(result.confirmationLayout));
     result.checkOnly = await checkOnly(page, trace);
     await discard.click();
