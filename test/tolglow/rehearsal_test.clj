@@ -16,6 +16,26 @@
 
 (def club-review (delay (rehearsal/club 670)))
 
+(deftest transient-owner-errors-survive-the-final-healthy-frame
+  (let [render-var (ns-resolve 'tolglow.show 'render-frame)
+        render @render-var
+        attempts (atom [])
+        fail-at #{250.0 375.0}
+        render! (fn [rt before model t options]
+                  (swap! attempts conj t)
+                  (when (fail-at t)
+                    (throw (ex-info "Failed rehearsal frame" {:time-ms t})))
+                  (render rt before model t options))
+        song (assoc (passage/concert 670 :b) :agent-lag-beats 8)
+        take (with-redefs-fn {render-var render!}
+               #(rehearsal/run-take song {:max-frames 5}))]
+    (is (= [250.0 375.0] (filter fail-at @attempts)))
+    (is (= 625.0 (last @attempts)))
+    (is (= {:error {:message "Failed rehearsal frame" :details {:time-ms 375.0}}
+            :error-count 2 :first-error-ms 250.0 :last-error-ms 375.0}
+           (:status take)))
+    (is (= {} (:status (rehearsal/run-take song {:max-frames 5}))))))
+
 (deftest the-club-passage-replays-exactly-from-its-seed
   (is (= (rehearsal/replay-signature @club-take) (rehearsal/replay-signature (rehearsal/run-take (passage/club 670)))))
   (is (not= (map :dmx-hash (:frames @club-take)) (map :dmx-hash (:frames (rehearsal/run-take (passage/club 671)))))
