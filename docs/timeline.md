@@ -155,8 +155,9 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
 - **Events** are icons coloured by action category. Overlapping events take
   separate lines, up to six. When those are full (a dense stretch, a narrow
   screen), an event drops its caption and may cover a neighbour's caption,
-  which is shortened; touch targets and ramp bars do not overlap. Only what
-  still does not fit shares the last line. Fired events are dimmed, a rejected
+  which is shortened. In a wide overview, a count on the last line opens a
+  picker for overlapping events and ramps. Choose an item for its details
+  and the usual cancel or stop action. Fired events are dimmed, a rejected
   event is red and a cancelled or missed one is dashed.
 - **Ramps** are bars from start to end with the easing curve inside. The part
   left of now is filled: that is the ramp's progress.

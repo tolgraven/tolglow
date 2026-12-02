@@ -246,11 +246,29 @@
                             :data-state (wire (:state item))}
    [curve (:shape item) (model/falling? item) true]])
 
+(defn overflow-picker [{:keys [items] :as group} select!]
+  (let [label (str "Choose from " (count items) " overlapping timeline items")]
+    (into [:select.timeline-event.timeline-overflow
+           {:style (item-style group)
+            :data-overflow (count items) :aria-label label :title label :value ""
+            :on-change (fn [event]
+                         (let [value (.. event -target -value)]
+                           (when-let [item (some #(when (= value (:key %)) %) items)]
+                             (select! item))))}
+           [:option {:value "" :disabled true} (str "+" (count items))]]
+          (for [item items]
+            ^{:key (:key item)} [:option {:value (:key item)} (model/item-label item)]))))
+
 (defn events-lane [store selected select!]
-  (when-let [{:keys [scale origin]} (geometry store)]
+  (when-let [{:keys [scale origin window]} (geometry store)]
     (let [boxes (concat (map #(model/event-box scale origin %) (part store :events))
                         (map #(model/ramp-box scale origin %) (part store :ramps)))
           {:keys [items lines assignment]} (model/stack boxes @(:lines store) 4)
+          items (if (model/overview? window)
+                  (let [beat (get-in @(:playhead store) [:sample :beat])
+                        visible-left (model/x scale origin (- beat (:past-beats window)))]
+                    (model/group-overflow items visible-left))
+                  items)
           ramps (filter #(= :ramp (:kind %)) items)]
       (reset! (:lines store) assignment)
       [:div.timeline-lane-body {:style {:height (px (* (max 1 lines) model/line-height))}}
@@ -260,9 +278,11 @@
        (into [layer store {:scale scale :origin origin :class "interactive"}]
              (for [item items
                    :let [selected? (= selected (model/stack-id item))]]
-               (if (= :ramp (:kind item))
-                 ^{:key (:key item)} [ramp-button item selected? select!]
-                 ^{:key (:key item)} [event-button item selected? select!])))
+               (with-meta (case (:kind item)
+                            :overflow [overflow-picker item select!]
+                            :ramp [ramp-button item selected? select!]
+                            [event-button item selected? select!])
+                 {:key (:key item)})))
        (when (empty? items) [:p.timeline-empty "Nothing scheduled in this window"])])))
 
 (defn audio-lane [store]

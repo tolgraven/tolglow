@@ -137,6 +137,39 @@
     (is (str/includes? (html [timeline/events-lane (store-with (assoc view :events [] :ramps [])) nil identity])
                        "Nothing scheduled in this window"))))
 
+(deftest overview-overflow-replaces-overprint-and-can-select-and-cancel-an-event
+  (let [pending (second (:events view))
+        events (mapv (fn [index]
+                       (assoc pending :event-id (str "drop-" index) :key (str "pending/drop-" index "/0")
+                                      :title (str "Drop " index)))
+                     (range 7))
+        narrow (assoc view :events events)
+        wide (assoc narrow :window {:bars 1024 :phrases 256 :past-beats 4096 :future-beats 4096
+                                    :from-beat -4080 :to-beat 4124})
+        store (store-with wide)
+        chosen (atom nil)
+        select! #(reset! chosen %)
+        markup (html [timeline/events-lane store nil select!])
+        find-node (fn [hiccup tag]
+                    (some #(when (and (vector? %) (= tag (first %))) %)
+                          (tree-seq sequential? seq hiccup)))
+        picker-node (find-node (timeline/events-lane store nil select!) timeline/overflow-picker)
+        picker (apply (first picker-node) (rest picker-node))]
+    (is (= 5 (count (re-seq #"<button[^>]*data-event-id" markup))))
+    (is (str/includes? markup "aria-label=\"Choose from 3 overlapping timeline items\""))
+    (is (str/includes? (element markup "data-overflow=\"3\"") "width:44.00px"))
+    (is (str/includes? markup ">+3</option>"))
+    (is (not (str/includes? markup "class=\"timeline-ramp-fill\"")))
+    (is (not (str/includes? (html [timeline/events-lane (store-with narrow) nil select!]) "data-overflow")))
+    ((:on-change (second picker)) #js {:target #js {:value "pending/drop-6/0"}})
+    (is (= "drop-6" (:event-id @chosen)))
+    (let [sent (atom nil)
+          cancel (find-node (timeline/detail-panel @chosen true) :button.button.timeline-cancel)]
+      (with-redefs [rf/dispatch #(reset! sent %)] ((:on-click (second cancel))))
+      (is (= [:studio/command "schedule/cancel" {:event-ids ["drop-6"]}] @sent)))
+    ((:on-change (second picker)) #js {:target #js {:value "swell/dest/16.0"}})
+    (is (= "Stop ramp" (model/action-label @chosen)))))
+
 (deftest selected-events-show-details-and-cancel-through-the-shared-command
   (let [store (store-with view)
         scale (model/scale 800 (:window view))

@@ -196,6 +196,26 @@
       (is (= 7 (count (filter #(= (dec model/max-lines) (:line %)) items))))))
   (is (= {:items [] :lines 0 :assignment {}} (model/stack []))))
 
+(deftest overview-overflow-groups-only-overlapping-items-on-the-last-line
+  (let [row (dec model/max-lines)
+        ramp (box "ramp" -90 65 :kind :ramp :line row)
+        upper (box "upper" 0 44 :kind :event :line 4)
+        first-event (box "first" 20 64 :kind :event :line row)
+        chained (box "chained" 60 104 :kind :event :line row)
+        separate (box "separate" 104 148 :kind :event :line row)
+        later (box "later" 190 234 :kind :event :line row)
+        last-event (box "last" 220 270 :kind :event :line row)
+        [unaffected first-group adjacent second-group]
+        (model/group-overflow [ramp upper first-event chained separate later last-event] 15)]
+    (is (false? (model/overview? {:bars 32})))
+    (is (true? (model/overview? {:bars 64 :phrases 16})))
+    (is (= upper unaffected))
+    (is (= separate adjacent) "touching bounds do not overlap")
+    (is (= [:overflow "overflow/ramp" row 15 59] ((juxt :kind :key :line :left :right) first-group)))
+    (is (= [ramp first-event chained] (:items first-group)) "overlap chains stay together")
+    (is (= [later last-event] (:items second-group)))
+    (is (= [190 234] ((juxt :left :right) second-group)))))
+
 (deftest ramp-curves-are-drawn-from-the-projected-easing-samples
   (let [shape [0 0.125 0.5 0.875 1]]
     (is (= "0,1.0000 1,0.8750 2,0.5000 3,0.1250 4,0.0000" (model/curve-points shape false)))

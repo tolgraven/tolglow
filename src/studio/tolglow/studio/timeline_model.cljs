@@ -34,6 +34,9 @@
   (let [[count unit] (if bars [bars "bar"] [phrases "phrase"])]
     (str count " " unit (when (not= 1 count) "s"))))
 
+(defn overview? [{:keys [bars]}]
+  (> bars (:bars (peek bar-steps))))
+
 ;; Beats to pixels -------------------------------------------------------------
 
 (defn scale
@@ -200,8 +203,8 @@
   when its neighbours leave the window; new items then take the lowest line
   free of everything already placed. When every line is taken, an event drops
   its caption, and it or a ramp may sit over a neighbour's caption, which is
-  shortened or dropped; touch targets and ramp bars never overlap. Only what still does not fit shares
-  the last line. Returns {:items :lines :assignment}."
+  shortened or dropped. Only what still does not fit shares the last line.
+  Returns {:items :lines :assignment}."
   ([items] (stack items {} 2))
   ([items previous gap]
    (let [ordered (sort-by (juxt :left :key) items)
@@ -231,6 +234,30 @@
      {:items (vec (sort-by (juxt :left :key) placed))
       :lines (if (seq placed) (inc (apply max (map :line placed))) 0)
       :assignment (into {} (mapcat (fn [item] [[(stack-id item) (:line item)] [(:event-id item) (:line item)]])) placed)})))
+
+(defn group-overflow
+  "Replace overlapping groups on the last line with touch-sized picker boxes.
+  `items` are in stack order. Keep the picker in view for a group that starts
+  off the left edge, without extending it past the group's original bounds."
+  [items visible-left]
+  (let [last-line (dec max-lines)
+        {last-row true other-rows false} (group-by #(= last-line (:line %)) items)
+        groups (reduce (fn [groups item]
+                         (let [group (peek groups)]
+                           (if (and group (< (:left item) (:right group)))
+                             (conj (pop groups) (-> group (update :items conj item) (update :right max (:right item))))
+                             (conj groups {:items [item] :right (:right item)}))))
+                       [] last-row)]
+    (->> groups
+         (map (fn [{:keys [items right]}]
+                (let [head (first items)]
+                  (if (next items)
+                    (let [left (min (- right target) (max visible-left (:left head)))]
+                      {:kind :overflow :key (str "overflow/" (stack-id head))
+                       :line last-line :left left :right (+ left target) :items items})
+                    head))))
+         (concat other-rows)
+         (sort-by (juxt :left :key)))))
 
 (defn curve-points
   "SVG polyline points for a ramp's sampled easing in a box

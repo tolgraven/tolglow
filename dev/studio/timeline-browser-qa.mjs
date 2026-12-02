@@ -74,7 +74,7 @@ const snapshot = page => page.evaluate(() => {
     viewport: viewport && box(viewport), now: now && box(now),
     readout: document.querySelector('#timeline-panel .timeline-readout')?.textContent,
     zoom: document.querySelector('#timeline-panel .timeline-zoom')?.textContent,
-    events: all('.timeline-event').map(el => ({id: el.dataset.eventId, category: el.dataset.category, state: el.dataset.state,
+    events: all('.timeline-event:not([data-overflow])').map(el => ({id: el.dataset.eventId, category: el.dataset.category, state: el.dataset.state,
       label: el.getAttribute('aria-label'), colour: getComputedStyle(el).color, ...box(el),
       chip: box(el.querySelector('.timeline-chip'))})),
     ramps: all('.timeline-ramp').map(el => ({id: el.dataset.eventId, state: el.dataset.state, ...box(el),
@@ -496,11 +496,27 @@ async function zoom() {
     assert.ok(minGridSpacing >= 6.5, 'the widest ruler keeps phrase marks separated');
     // The QA host's four-hour recording covers this entire future window.
     const future = far.sections.filter(section => section.state === 'predicted');
-    const forecastEnd = Math.max(...future.map(section => section.x + section.w));
-    const futureWidth = far.viewport.x + far.viewport.w - far.now.x;
-    const forecastCoverage = (forecastEnd - far.now.x) / futureWidth;
-    assert.ok(forecastCoverage >= 0.9, 'the matched recording supplies sections across the wide window');
+    const rightEdge = far.viewport.x + far.viewport.w;
+    const lastVisibleStart = Math.max(...future.filter(section => section.x <= rightEdge).map(section => section.x));
+    const forecastReach = (lastVisibleStart - far.now.x) / (rightEdge - far.now.x);
+    assert.ok(forecastReach >= 0.9, 'the matched recording supplies sections across the wide window');
     await capture('zoom-03-256-phrases');
+    const overflow = panel.getByRole('combobox', {name: /overlapping timeline items/}).first();
+    await overflow.waitFor();
+    const choices = await overflow.locator('option').allTextContents().then(options => options.slice(1));
+    assert.ok(choices.length >= 2, 'the crowded row offers multiple individual events');
+    const target = await overflow.boundingBox();
+    assert.ok(target.width >= 44 && target.height >= 44, 'the crowded row has a 44 px selection target');
+    await overflow.press('Space');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    const detail = panel.getByRole('region', {name: 'Selected event'});
+    await detail.waitFor();
+    const title = await detail.locator('header strong').textContent();
+    assert.ok(await detail.getAttribute('data-event-id'), 'the selected detail identifies the event');
+    assert.ok(choices.some(choice => choice.startsWith(title + ', ')), 'choosing a grouped event opens its individual detail');
+    await capture('zoom-overflow-selection');
+    await detail.getByRole('button', {name: 'Close', exact: true}).click();
     for (const step of steps.slice(0, -1).reverse()) {
       await closer.click();
       await atStep(step);
@@ -514,7 +530,8 @@ async function zoom() {
     assert.ok(returned.ticks.some(tick => tick.kind === 'beat'), 'beat lines return at the default zoom');
     await capture('zoom-04-return');
     assert.deepEqual(problems, [], 'no page errors during the zoom round trip');
-    pass('Perform zooms from bars to 256 phrases and back', {steps: seen, minGridSpacing, forecastCoverage, forecastSections: future.length});
+    pass('Perform zooms from bars to 256 phrases and back', {steps: seen, minGridSpacing, forecastReach, forecastSections: future.length});
+    pass('overlapping timeline items can be selected individually', {choices: choices.length, selected: title});
   } finally {
     await context.close();
     rmSync(profile, {recursive: true, force: true});
