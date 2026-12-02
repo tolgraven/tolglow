@@ -6,6 +6,7 @@
   advanced, and no stateful signal is evaluated."
   (:require [afterglow.render.easing :as easing]
             [afterglow.time :as time]
+            [tolglow.composition.handover :as handover]
             [tolglow.event-subscribers :as subscribers]))
 
 (def version 1)
@@ -176,14 +177,33 @@
   [transport beat now-ms instant-ms]
   (+ beat (* (beats-per-ms transport) (- instant-ms now-ms))))
 
-(defn- ramp-span [transport beat now-ms {:keys [unit start end]}]
+(defn- ramp-span [transport beat now-ms state {:keys [unit start end at-beat time-ms stopped-bpm]}]
   (when (and (finite? start) (finite? end))
     (if (= :ms unit)
-      [(ms->beat transport beat now-ms start) (ms->beat transport beat now-ms end)]
+      (let [stopped? (and (= :cancelled state) (finite? at-beat) (finite? time-ms))
+            [anchor-beat anchor-ms] (if stopped? [at-beat time-ms] [beat now-ms])
+            transport (cond-> transport
+                        (and stopped? (finite? stopped-bpm)) (assoc :bpm stopped-bpm))]
+        [(ms->beat transport anchor-beat anchor-ms start) (ms->beat transport anchor-beat anchor-ms end)])
       [(double start) (double end)])))
 
+(defn- stopped-progress [{:keys [unit start end at-beat time-ms]}]
+  (let [clock (if (= :ms unit) time-ms at-beat)]
+    (when (and (finite? clock) (< start end))
+      (max 0.0 (min 1.0 (/ (- clock start) (- end start)))))))
+
+(defn- stopped-level [model {:keys [from to value curve] :as entry}]
+  (let [level (if (some? value)
+                (when (and (handover/movable? from to) (handover/movable? from value))
+                  (handover/fraction-of from to value))
+                (when-let [p (stopped-progress entry)]
+                  (if (contains? entry :handover)
+                    (subscribers/handover-level model entry p)
+                    (try (easing/sample curve p) (catch clojure.lang.ExceptionInfo _ nil)))))]
+    (when (finite? level) level)))
+
 (defn- ramp-bar [model transport beat now-ms state entry]
-  (when-let [[start-beat end-beat] (ramp-span transport beat now-ms entry)]
+  (when-let [[start-beat end-beat] (ramp-span transport beat now-ms state entry)]
     (let [curve (:curve entry :linear)]
       (cond-> (-> (select-keys entry [:event-id :label :source :destination :from :to :handover :handover-decay :over :unit
                                   :reason :by])
@@ -194,7 +214,10 @@
                          :start-beat start-beat :end-beat end-beat :curve curve
                          :shape (ramp-shape model (assoc entry :curve curve))
                          :cancellable? (= :running state)))
-        (= :cancelled state) (assoc :stopped-beat (:at-beat entry))
+        (= :cancelled state) (assoc :stopped-beat (:at-beat entry)
+                                   :stopped-level (stopped-level model (assoc entry :curve curve)))
+        (and (= :cancelled state) (some? (:value entry)))
+        (assoc :stopped-value (:value entry))
         ;; A millisecond ramp ends on the owner's clock, not on a beat.
         (and (= :running state) (= :ms (:unit entry)))
         (assoc :remaining-ms (round-to (max 0.0 (- (:end entry) now-ms)) 0))))))
@@ -215,8 +238,9 @@
                  :curve curve :shape (curve-shape curve)
                  :cancellable? (= :scheduled (:origin entry)))))))
 
-(defn- overlaps? [{:keys [from-beat to-beat]} {:keys [start-beat end-beat]}]
-  (and (<= start-beat to-beat) (>= end-beat from-beat)))
+(defn- overlaps? [{:keys [from-beat to-beat]} {:keys [start-beat end-beat stopped-beat]}]
+  (let [end (if (finite? stopped-beat) (max start-beat (min end-beat stopped-beat)) end-beat)]
+    (and (<= start-beat to-beat) (>= end from-beat))))
 
 (defn- events-and-ramps
   "Split the shared schedule projection into point events and ramp bars inside

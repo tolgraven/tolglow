@@ -205,13 +205,12 @@
 
 ;; Lanes ---------------------------------------------------------------------------------
 
-(defn- curve [shape falling? fill?]
-  (when-let [points (model/curve-points shape falling?)]
-    (let [last-x (dec (count shape))]
-      [:svg.timeline-curve {:view-box (str "0 -0.15 " last-x " 1.3") :preserve-aspect-ratio "none"
-                            :aria-hidden true :focusable "false"}
-       (when fill? [:polygon {:points (str "0,1.15 " points " " last-x ",1.15")}])
-       [:polyline {:points points :vector-effect "non-scaling-stroke"}]])))
+(defn- curve [{:keys [shape shape-progress stopped-level] :as item} fill?]
+  (when-let [{:keys [end-x points]} (model/curve-path shape (model/falling? item) shape-progress stopped-level)]
+    [:svg.timeline-curve {:view-box (str "0 -0.15 " end-x " 1.3") :preserve-aspect-ratio "none"
+                          :aria-hidden true :focusable "false"}
+     (when fill? [:polygon {:points (str "0,1.15 " points " " end-x ",1.15")}])
+     [:polyline {:points points :vector-effect "non-scaling-stroke"}]]))
 
 (defn- item-style [{:keys [left right line]}]
   {:left (px left) :top (px (* line model/line-height)) :width (px (- right left))})
@@ -228,23 +227,23 @@
      (when (pos? caption) [:span.timeline-caption title])]))
 
 (defn- ramp-button [item selected? select!]
-  (let [{:keys [event-id state title shape span]} item]
+  (let [{:keys [event-id state title span]} item]
     [:button.timeline-ramp
      {:type "button" :style (item-style item) :class (when selected? "selected")
       :data-event-id event-id :data-category "ramp" :data-state (wire state)
       :aria-label (model/item-label item) :aria-pressed selected?
       :title (str title " · " (model/state-label state))
       :on-click #(select! item)}
-     [:span.timeline-ramp-span {:style {:width (px (max 8 span))}}
-      [curve shape (model/falling? item) false]]
+     [:span.timeline-ramp-span {:style {:width (px span)}}
+      [curve item false]]
      [:span.timeline-ramp-label [icon :ramp] title]]))
 
 (defn- ramp-fill
   "The same bar in the past-only half: the part left of now is the progress."
   [item]
-  [:div.timeline-ramp-fill {:style (assoc (item-style item) :width (px (max 8 (:span item))))
+  [:div.timeline-ramp-fill {:style (assoc (item-style item) :width (px (:span item)))
                             :data-state (wire (:state item))}
-   [curve (:shape item) (model/falling? item) true]])
+   [curve item true]])
 
 (defn overflow-picker [{:keys [items] :as group} select!]
   (let [label (str "Choose from " (count items) " overlapping timeline items")]
@@ -262,7 +261,7 @@
 (defn events-lane [store selected select!]
   (when-let [{:keys [scale origin window]} (geometry store)]
     (let [boxes (concat (map #(model/event-box scale origin %) (part store :events))
-                        (map #(model/ramp-box scale origin %) (part store :ramps)))
+                        (keep #(model/ramp-box scale origin %) (part store :ramps)))
           {:keys [items lines assignment]} (model/stack boxes @(:lines store) 4)
           selected-key (:key (model/selected-item items selected))
           choose! (fn [item] (select! (when (not= selected-key (:key item)) item)))
@@ -415,7 +414,7 @@
     (when-let [{:keys [scale origin]} (geometry store)]
       (model/selected-item
        (concat (map #(model/event-box scale origin %) (part store :events))
-               (map #(model/ramp-box scale origin %) (part store :ramps)))
+               (keep #(model/ramp-box scale origin %) (part store :ramps)))
        selected))))
 
 (defn detail-panel [item connected?]
@@ -445,9 +444,26 @@
             (when (false? playing?) " · stopped"))
        "Waiting for the show")]))
 
+(defn status-line
+  "The timeline's loading, unavailable or behind-sampling status, if any."
+  [store]
+  (let [status @(:status store)
+        [text compact] (case status
+                         :error ["The timeline is unavailable for this show." "Unavailable"]
+                         :loading (when (nil? (part store :window))
+                                    ["Waiting for the timeline…" "Waiting for sample…"])
+                         :stale [@(:stale store) (if (part store :window) "Earlier sample" "Waiting for sample…")]
+                         nil)]
+    (when text
+      [:span.timeline-status.muted {:role "status" :title text :data-stale (when (= :stale status) true)}
+       [:span.timeline-status-full text]
+       [:span.timeline-status-compact {:aria-hidden true} compact]])))
+
 (defn- toolbar [store {:keys [open?] :as settings}]
   [:div.panel-top.timeline-top
-   [:div [:span.section-label "TIMELINE"] (when open? [readout store])]
+   [:div.timeline-heading
+    [:div.timeline-title [:span.section-label "TIMELINE"] (when open? [readout store])]
+    (when open? [status-line store])]
    [:div.timeline-tools
     (when open?
       (let [request (window-request settings)
@@ -475,15 +491,6 @@
           (let [watch (js/ResizeObserver. (fn [_] (reset! (:width store) (.-clientWidth el))))]
             (.observe watch el)
             (vreset! observer watch)))))))
-
-(defn status-line
-  "The timeline's loading, unavailable or behind-sampling status, if any."
-  [store]
-  (case @(:status store)
-    :error [:p.timeline-status {:role "status"} "The timeline is unavailable for this show."]
-    :loading (when (nil? (part store :window)) [:p.timeline-status {:role "status"} "Waiting for the timeline…"])
-    :stale [:p.timeline-status {:role "status" :data-stale true} @(:stale store)]
-    nil))
 
 (defn- selection [store selected]
   (when-let [item (selected-item store selected)]
@@ -519,7 +526,6 @@
          [lane store collapsed :grid "Grid" [grid-lane store]]
          [:div.timeline-now-layer {:aria-hidden true} [:div.timeline-now [:span "NOW"]]]]
         [meters-panel store]]
-       [status-line store]
        [selection store selected]])
     (finally
       (stop-loop! store)

@@ -137,6 +137,24 @@
     (is (str/includes? (html [timeline/events-lane (store-with (assoc view :events [] :ramps [])) nil identity])
                        "Nothing scheduled in this window"))))
 
+(deftest cancelled-ramp-outline-and-fill-retain-their-beats-through-zoom
+  (let [ramp (assoc (first (:ramps view)) :state :cancelled :cancellable? false
+                    :start-beat 11.875 :end-beat 19.875 :stopped-beat 12.125 :stopped-level 0.01)
+        projection (assoc view :events [] :ramps [ramp])
+        store (store-with projection)
+        zoomed (update projection :window assoc :bars 4 :past-beats 16 :future-beats 16 :from-beat 0)
+        lane #(html [timeline/events-lane store nil identity])]
+    (doseq [[frame time left width] [[projection 1000 "193.75" "12.50"] [zoomed 1100 "96.88" "6.25"]]]
+      (timeline/install! store frame time)
+      (let [markup (lane)
+            tag (partial element markup)]
+        (is (str/includes? (tag "class=\"timeline-ramp\"") (str "left:" left "px;top:0.00px;width:44.00px")))
+        (is (str/includes? (tag "class=\"timeline-ramp-span\"") (str "width:" width "px")))
+        (is (str/includes? (tag "class=\"timeline-ramp-fill\"") (str "left:" left "px;top:0.00px;width:" width "px")))
+        (is (= 2 (count (re-seq #"viewBox=\"0 -0.15 0.125 1.3\"" markup))))
+        (is (str/includes? markup "points=\"0,1.0000 0.125,0.9900\""))
+        (is (str/includes? markup "points=\"0,1.15 0,1.0000 0.125,0.9900 0.125,1.15\""))))))
+
 (deftest overview-overflow-replaces-overprint-and-can-select-and-cancel-an-event
   (let [pending (second (:events view))
         events (mapv (fn [index]

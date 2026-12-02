@@ -141,8 +141,16 @@
     (testing "a quarter-beat ramp is still a 44 px target, and its drawn span stays true"
       (is (= [540 584 3.75] ((juxt :left :right :span) (model/ramp-box scale 60.0 (assoc ramp :end-beat 96.25))))))
     (testing "a stopped ramp ends where it was cancelled"
-      (is (= [540 660 120] ((juxt :left :right :span)
-                            (model/ramp-box scale 60.0 (assoc ramp :state :cancelled :stopped-beat 104.0))))))))
+      (is (= [540 660 120 0.5] ((juxt :left :right :span :shape-progress)
+                                (model/ramp-box scale 60.0 (assoc ramp :state :cancelled :stopped-beat 104.0))))))
+    (testing "a missing stop uses the planned span, and stops outside it are clamped"
+      (let [stopped (assoc ramp :state :cancelled)
+            progress (fn [item] (:shape-progress (model/ramp-box scale 60.0 item)))]
+        (is (= 0 (progress (assoc stopped :stopped-beat 90))))
+        (is (= 1 (progress (assoc stopped :stopped-beat 120))))
+        (is (= 1 (progress stopped)))
+        (is (= 0 (progress (assoc ramp :end-beat 96))))
+        (is (nil? (model/ramp-box scale 60.0 (dissoc ramp :start-beat))))))))
 
 (defn- box [id left right & {:as extra}]
   (merge {:event-id id :key id :left left :right right} extra))
@@ -217,16 +225,27 @@
     (is (= [190 234] ((juxt :left :right) second-group)))))
 
 (deftest ramp-curves-are-drawn-from-the-projected-easing-samples
-  (let [shape [0 0.125 0.5 0.875 1]]
-    (is (= "0,1.0000 1,0.8750 2,0.5000 3,0.1250 4,0.0000" (model/curve-points shape false)))
-    (is (= "0,0.0000 1,0.1250 2,0.5000 3,0.8750 4,1.0000" (model/curve-points shape true))
+  (let [shape [0 0.125 0.5 0.875 1]
+        points (fn [shape falling?] (:points (model/curve-path shape falling? 1 nil)))]
+    (is (= "0,1.0000 1,0.8750 2,0.5000 3,0.1250 4,0.0000" (points shape false)))
+    (is (= "0,0.0000 1,0.1250 2,0.5000 3,0.8750 4,1.0000" (points shape true))
         "a falling ramp is the same curve mirrored")
-    (is (str/includes? (model/curve-points [0 1.4 1] false) "1,-0.1000") "spring overshoot is kept, clipped to the box")
-    (is (nil? (model/curve-points nil false)))
-    (is (nil? (model/curve-points [0 nil 1] false))))
+    (is (str/includes? (points [0 1.4 1] false) "1,-0.1000") "spring overshoot is kept, clipped to the box")
+    (is (nil? (points nil false)))
+    (is (nil? (points [0 nil 1] false))))
   (is (true? (model/falling? {:from 0.8 :to 0.2})))
   (is (false? (model/falling? {:from 0.2 :to 0.8})))
   (is (false? (model/falling? {:from [1 0 0] :to [0 1 0]})) "colours have no direction; the curve rises"))
+
+(deftest cancelled-ramp-curves-end-at-the-elapsed-progress-and-level
+  (is (= {:end-x 1 :points "0,1.0000 1,0.7500"}
+         (model/curve-path [0 0.25 0.5 0.75 1] false 0.25 nil)))
+  (let [shape [0 0.0625 0.25 0.5625 1]]
+    (is (= {:end-x 1.5 :points "0,1.0000 1,0.9375 1.5,0.8438"}
+           (model/curve-path shape false 0.375 nil)) "older history interpolates between the projected samples")
+    (is (= {:end-x 1.5 :points "0,0.0000 1,0.0625 1.5,0.1406"}
+           (model/curve-path shape true 0.375 0.140625)) "the owner can supply an exact stop level between samples")
+    (is (nil? (model/curve-path shape false 0 0)))))
 
 (deftest sections-and-audio-columns-map-to-screen-pixels
   (let [scale (model/scale 960 window)]
