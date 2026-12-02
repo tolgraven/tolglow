@@ -1310,7 +1310,9 @@
       (let [changed (await-stream-state! operator operator-cursor :terminal-output-update (fresh-output? 1 "QQ=="))]
         (is (= 0 (get-in changed [:view :frame-number]))))
       (send-control operator {:op :queries :queries []})
-      (await-stream-state! operator operator-cursor :terminal-output-unsubscribed #(= {} (get-in % [:view :subscriptions])))
+      (await-stream-state! operator operator-cursor :terminal-output-unsubscribed
+                           (fn [{:keys [kind view]}]
+                             (and (= :full kind) (= {} (:subscriptions view)))))
       (is (zero? (watches)))
       (is (silence? spectator))
       (finally (.abort ^WebSocket (:socket operator)) (.abort ^WebSocket (:socket spectator))
