@@ -176,7 +176,7 @@
     (is (= fired (model/selected-item [fired] (model/selection-id pending))))))
 
 (deftest selecting-a-ramp-keeps-its-exact-occurrence
-  (let [running (first (:ramps view))
+  (let [running (model/ramp-box (model/scale 800 (:window view)) 0.0 (first (:ramps view)))
         cancelled (assoc running :key "swell/dest/earlier" :state :cancelled :cancellable? false)
         ramps [cancelled running]
         selected (model/selection-id running)
