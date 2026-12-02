@@ -19,7 +19,8 @@
 
 (defn model []
   (let [guard (post/color-guard :guard {:defaults {:min-saturation 0.75}})
-        blackout (post/group-blackout :blackout)]
+        blackout (post/group-blackout :blackout)
+        left-ids (set left)]
     (-> (demo/model)
         (assoc-in [:registry :effects :guard] guard)
         (assoc-in [:registry :effects :blackout] blackout)
@@ -27,7 +28,10 @@
                                             :priority 900 :selector {:fixture-ids right} :swatch "#d9a441"})
         (assoc-in [:registry :cues :left-out] (post/blackout-cue :left-out :blackout {:fixture-ids left}
                                                                  :name "Left blackout"))
-        (assoc-in [:settings :output-response] {:enabled? true :global {:release {:ms 2500}}})
+        (update-in [:rig :fixtures] (fn [fixtures]
+                                    (mapv #(cond-> % (left-ids (:id %)) (update :groups (fnil conj []) :blackout-side))
+                                          fixtures)))
+        (assoc-in [:settings :output-response] {:enabled? true :groups {:blackout-side {:release {:ms 2500}}}})
         (assoc-in [:pages :main :cells [0 3]] :left-out)
         (assoc-in [:pages :main :cells [1 3]] :guard))))
 
