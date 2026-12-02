@@ -7,12 +7,29 @@
 
 (defn- close? [a b] (< (js/Math.abs (- a b)) 1e-9))
 
-(deftest zoom-steps-stay-inside-the-server-window-range
-  (is (= 4 (model/zoom 8 :in)))
-  (is (= 16 (model/zoom 8 :out)))
-  (is (= 1 (model/zoom 1 :in)))
-  (is (= 32 (model/zoom 32 :out)))
-  (is (= 4 (model/zoom 7 :in)) "an unknown size falls back to the default step"))
+(deftest zoom-traverses-from-one-bar-through-256-phrases-and-back
+  (let [meter {:beats-per-bar 4 :bars-per-phrase 4}
+        steps [{:bars 1} {:bars 2} {:bars 4} {:bars 8} {:bars 16} {:bars 32}
+               {:phrases 16} {:phrases 32} {:phrases 64} {:phrases 128} {:phrases 256}]]
+    (doseq [[closer wider] (partition 2 1 steps)]
+      (is (= wider (model/zoom closer meter :out)))
+      (is (= closer (model/zoom wider meter :in))))
+    (is (nil? (model/zoom (first steps) meter :in)))
+    (is (nil? (model/zoom (peek steps) meter :out)))
+    (is (= {:bars 4} (model/zoom {:bars 7} meter :in)))
+    (is (= {:bars 8} (model/zoom {:bars 7} meter :out)))))
+
+(deftest zoom-uses-the-current-meter-to-cross-between-bars-and-phrases
+  (let [long {:beats-per-bar 3.5 :bars-per-phrase 8}
+        short {:beats-per-bar 4 :bars-per-phrase 2}]
+    (is (= {:phrases 8} (model/zoom {:bars 32} long :out)))
+    (is (= {:bars 32} (model/zoom {:phrases 8} long :in)))
+    (is (= {:bars 8} (model/zoom {:phrases 8} short :in)))
+    (is (= {:bars 32} (model/zoom {:phrases 8} short :out)))
+    (is (= {:phrases 32} (model/zoom {:bars 32} short :out)))
+    (is (= {:bars 32} (model/zoom {:bars 16} nil :out)) "bar steps are available before the first sample")
+    (is (nil? (model/zoom {:bars 32} nil :out)) "wait for the meter before crossing from bars into phrases")
+    (is (nil? (model/zoom {:phrases 16} nil :in)) "wait before comparing a phrase window with the bar steps")))
 
 (deftest now-is-at-the-centre-and-beats-map-linearly-to-pixels
   (let [scale (model/scale 960 window)]
@@ -87,11 +104,25 @@
     (testing "wide enough: every beat, labelled bars and phrases"
       (is (= [[:bar true] [:beat nil] [:beat nil] [:beat nil] [:phrase true]] (mapv (juxt :kind :label?) (marks 15))))
       (is (true? (:phrase-label? (last (marks 15))))))
-    (testing "zoomed out: beats go first, then bar labels, then bars; phrases always stay"
+    (testing "zoomed out: beats go first, then bar labels, then bars"
       (is (= [:bar :phrase] (mapv :kind (marks 6))))
       (is (= [false true] (mapv :label? (marks 6))))
       (is (= [:phrase] (mapv :kind (marks 1.5))))
-      (is (false? (:phrase-label? (first (marks 1.5))))))))
+      (is (true? (:phrase-label? (first (marks 1.5))))))))
+
+(deftest phrase-guide-and-label-strides-stay-anchored-across-the-window
+  (let [meter {:beats-per-bar 3.5 :bars-per-phrase 2}
+        marks (fn [from to source-stride]
+                (-> (for [phrase (range from to) :when (zero? (mod phrase source-stride))]
+                      {:kind :phrase :phrase phrase :bar (* 2 phrase) :beat (* 7 phrase)})
+                    (model/grid-marks {:ppb (/ 1 7)} meter)))
+        all (marks -200 201 1)
+        sparse (marks -199 210 16)]
+    (is (= (range -200 201 8) (map :phrase all)))
+    (is (= [-192 -128 -64 0 64 128 192] (map :phrase (filter :label? all))))
+    (is (= [-128 0 128] (map :phrase (filter :phrase-label? all))))
+    (is (= (range -192 210 16) (map :phrase sparse)))
+    (is (= (filter :label? all) (filter :label? sparse)))))
 
 (deftest events-are-touch-targets-centred-on-their-beat
   (let [scale (model/scale 960 window)

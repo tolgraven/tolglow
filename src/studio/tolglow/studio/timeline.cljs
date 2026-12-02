@@ -1,7 +1,7 @@
 (ns tolglow.studio.timeline
   "Musical timeline for the Perform view (#646). Now is fixed at the centre:
   the left half has played and the right half is upcoming. The panel leases
-  the shared [:timeline/view {:bars n}] projection, the same map the REPL reads
+  the shared [:timeline/view window] projection, the same map the REPL reads
   with (show/timeline runtime), and only maps its beats to pixels. One
   animation-frame loop owned by the mounted panel slides the lanes under the
   centre line between committed transport samples."
@@ -19,6 +19,9 @@
 
 (defn settings [db]
   (merge {:open? true :bars model/default-bars :collapsed #{}} (get-in db [:ui :timeline])))
+
+(defn window-request [{:keys [bars zoom-window]}]
+  (or zoom-window {:bars bars}))
 
 (rf/reg-sub ::settings (fn [db _] (settings db)))
 
@@ -419,19 +422,21 @@
             (when (false? playing?) " · stopped"))
        "Waiting for the show")]))
 
-(defn- toolbar [store {:keys [bars open?]}]
+(defn- toolbar [store {:keys [open?] :as settings}]
   [:div.panel-top.timeline-top
    [:div [:span.section-label "TIMELINE"] (when open? [readout store])]
    [:div.timeline-tools
     (when open?
-      [:<>
-       [:button.icon-button {:type "button" :aria-label "Zoom in: show fewer bars" :title "Show fewer bars"
-                             :disabled (= bars (first model/zoom-steps))
-                             :on-click #(set-ui! :bars (model/zoom bars :in))} "+"]
-       [:output.timeline-zoom {:aria-label "Visible window"} (str "±" bars (if (= 1 bars) " bar" " bars"))]
-       [:button.icon-button {:type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
-                             :disabled (= bars (last model/zoom-steps))
-                             :on-click #(set-ui! :bars (model/zoom bars :out))} "−"]])
+      (let [request (window-request settings)
+            meter (part store :meter)
+            closer (model/zoom request meter :in)
+            wider (model/zoom request meter :out)]
+        [:<>
+         [:button.icon-button {:type "button" :aria-label "Zoom in: show fewer bars" :title "Show fewer bars"
+                               :disabled (nil? closer) :on-click #(set-ui! :zoom-window closer)} "+"]
+         [:output.timeline-zoom {:aria-label "Visible window"} (str "±" (model/window-label request))]
+         [:button.icon-button {:type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
+                               :disabled (nil? wider) :on-click #(set-ui! :zoom-window wider)} "−"]]))
     [:button.text-button {:type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
      (if open? "Hide" "Show")]]])
 
@@ -469,8 +474,8 @@
                ;; playhead comes from the same samples and never passes the
                ;; newest one, so it holds still while the old events show.
                feed (r/track! (fn []
-                                (let [bars (:bars @(rf/subscribe [::settings]))
-                                      result @(rf/subscribe [:studio/remote-result [query-id {:bars bars}]])
+                                (let [request (window-request @(rf/subscribe [::settings]))
+                                      result @(rf/subscribe [:studio/remote-result [query-id request]])
                                       ;; A :stale result holds the last completed sample
                                       ;; while the show's sampler is behind (#906).
                                       status (cond (socket/behind? result) :stale (:error result) :error
@@ -480,10 +485,10 @@
                                   (when (not= status @(:status store)) (reset! (:status store) status))
                                   (install! store (:value result) (.now js/performance)))))
                _ (start-loop! store)]
-    (let [{:keys [bars collapsed selected]} @(rf/subscribe [::settings])]
+    (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
        [:div.timeline-body
-        [:div.timeline-lanes {:role "group" :aria-label (str "Timeline, " bars " bars either side of now")}
+        [:div.timeline-lanes {:role "group" :aria-label (str "Timeline, " (model/window-label (window-request settings)) " either side of now")}
          [:div.timeline-viewport {:ref viewport} [guides store]]
          [lane store collapsed :events "Events" [events-lane store selected select!]]
          [lane store collapsed :audio "Audio" [audio-lane store]]

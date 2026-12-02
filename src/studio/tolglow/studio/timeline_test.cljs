@@ -62,7 +62,13 @@
 
 (deftest settings-default-to-eight-bars-with-every-lane-open
   (is (= {:open? true :bars 8 :collapsed #{}} (timeline/settings {})))
-  (is (= 4 (:bars (timeline/settings {:ui {:timeline {:bars 4}}}))))
+  (is (= {:bars 8} (timeline/window-request (timeline/settings {}))))
+  (let [settings (timeline/settings {:ui {:timeline {:bars 4}}})]
+    (is (= {:bars 4} (timeline/window-request settings)))
+    (is (= {:phrases 256} (timeline/window-request (assoc settings :zoom-window {:phrases 256}))))
+    (is (= {:bars 32} (timeline/window-request (assoc settings :zoom-window {:bars 32})))))
+  (is (= "1 bar" (model/window-label {:bars 1})))
+  (is (= "256 phrases" (model/window-label {:phrases 256})))
   (testing "selecting the selected item again closes its details"
     (let [chosen (timeline/toggle-selection {} "drop")]
       (is (= "drop" (get-in chosen [:ui :timeline :selected])))
@@ -84,6 +90,19 @@
       (is (= 20.05 (model/position @(:playhead store) 1055))))
     (timeline/install! store nil 1100)
     (is (identical? events (cell :events)) "a window still loading keeps the previous lanes")))
+
+(deftest phrase-zoom-uses-the-committed-span-and-keeps-now-centred
+  (let [store (store-with view)
+        window {:bars 2048 :phrases 256 :past-beats 7168 :future-beats 7168 :from-beat -7154 :to-beat 7192.5}
+        zoomed (assoc view :window window :meter {:beats-per-bar 3.5 :bars-per-phrase 8}
+                           :position {:bar 5 :beat 2.5 :phrase 0})]
+    (timeline/install! store zoomed 1030)
+    (let [scale (model/scale @(:width store) @(get-in store [:parts :window]))
+          origin @(:origin store)
+          beat (model/position @(:playhead store) 1030)]
+      (is (= window @(get-in store [:parts :window])))
+      (is (= (/ 800 14336) (:ppb scale)))
+      (is (= 400 (+ (model/x scale origin beat) (model/offset scale origin beat)))))))
 
 (deftest events-are-icons-by-category-and-ramps-are-bars-with-their-curve
   (let [store (store-with view)

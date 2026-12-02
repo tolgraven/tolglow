@@ -1,11 +1,12 @@
 (ns tolglow.studio.timeline-model
-  "Pixel mapping for the musical timeline. Every musical quantity (beats, bars,
-  phrases, ramp spans, easing samples, section boundaries) arrives in the shared
-  [:timeline/view] projection. This namespace only turns beats into pixels,
-  smooths the playhead between committed samples and lays items out."
+  "Zoom choices and pixel mapping for the musical timeline. The transport meter
+  orders the zoom choices. Every musical quantity drawn on the timeline arrives
+  in the shared [:timeline/view] projection."
   (:require [clojure.string :as str]))
 
-(def zoom-steps [1 2 4 8 16 32])
+(def ^:private bar-steps (mapv #(hash-map :bars %) [1 2 4 8 16 32]))
+
+(def ^:private phrase-steps (mapv #(hash-map :phrases %) [1 2 4 8 16 32 64 128 256]))
 
 (def default-bars 8)
 
@@ -16,11 +17,22 @@
 (def max-lines 6)
 
 (defn zoom
-  "Next window size in bars: :in shows fewer bars, :out more."
-  [bars direction]
-  (let [index (or (first (keep-indexed #(when (= bars %2) %1) zoom-steps)) 3)
-        next-index (case direction :in (dec index) :out (inc index))]
-    (nth zoom-steps (max 0 (min (dec (count zoom-steps)) next-index)))))
+  "The next narrower or wider query window, or nil at the end of the range.
+  Keep the close bar steps and switch to phrases once the meter is known."
+  [request {:keys [bars-per-phrase]} direction]
+  (let [bars (fn [{:keys [bars phrases]}]
+               (or bars (when bars-per-phrase (* phrases bars-per-phrase))))]
+    (when-let [span (bars request)]
+      (let [steps (if bars-per-phrase
+                    (into bar-steps (filter #(> (bars %) (:bars (peek bar-steps)))) phrase-steps)
+                    bar-steps)]
+        (case direction
+          :in (first (filter #(< (bars %) span) (rseq steps)))
+          :out (first (filter #(> (bars %) span) steps)))))))
+
+(defn window-label [{:keys [bars phrases]}]
+  (let [[count unit] (if bars [bars "bar"] [phrases "phrase"])]
+    (str count " " unit (when (not= 1 count) "s"))))
 
 ;; Beats to pixels -------------------------------------------------------------
 
@@ -100,18 +112,31 @@
 
 (def ^:private min-label-px 34)
 
+(def ^:private min-phrase-label-px 96)
+
+(defn- mark-stride [pixels separation]
+  (loop [stride 1]
+    (if (and (pos? pixels) (< (* pixels stride) separation))
+      (recur (* 2 stride))
+      stride)))
+
 (defn grid-marks
-  "Choose which projected lines to draw and label at this zoom, from their
-  pixel spacing alone. Phrase boundaries are always drawn and labelled."
+  "Choose which projected lines to draw and label at this zoom. Phrase mark
+  strides start at phrase zero so labels stay put as the window rolls."
   [lines {:keys [ppb]} {:keys [beats-per-bar bars-per-phrase]}]
   (let [bar-px (* ppb beats-per-bar)
-        phrase-px (* bar-px bars-per-phrase)]
+        phrase-px (* bar-px bars-per-phrase)
+        phrase-mark (mark-stride phrase-px min-line-px)
+        bar-label (mark-stride phrase-px min-label-px)
+        phrase-label (mark-stride phrase-px min-phrase-label-px)]
     (into []
-          (keep (fn [{:keys [kind] :as line}]
+          (keep (fn [{:keys [kind phrase] :as line}]
                   (case kind
                     :beat (when (>= ppb min-line-px) line)
                     :bar (when (>= bar-px min-line-px) (assoc line :label? (>= bar-px min-label-px)))
-                    :phrase (assoc line :label? true :phrase-label? (>= phrase-px 96))
+                    :phrase (when (zero? (mod phrase phrase-mark))
+                              (assoc line :label? (zero? (mod phrase bar-label))
+                                          :phrase-label? (zero? (mod phrase phrase-label))))
                     nil)))
           lines)))
 

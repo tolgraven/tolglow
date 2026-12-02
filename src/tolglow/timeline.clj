@@ -11,12 +11,12 @@
 (def version 1)
 
 (def query-id
-  "Studio state-stream query: [:timeline/view {:bars n}]."
+  "Studio state-stream query with a window in bars or phrases."
   :timeline/view)
 
 (def default-bars 8)
 
-(def max-bars 32)
+(def ^:private grid-intervals 96)
 
 (def ^:private beat-line-bars
   "Quarter-note lines are listed up to this many bars a side; wider windows
@@ -37,24 +37,29 @@
     x))
 
 (defn options
-  "Validate a window request: {:bars n} shows n bars before and after now."
-  [{:keys [bars] :or {bars default-bars} :as request}]
-  (when-not (and (or (nil? request) (map? request)) (every? #{:bars} (keys request))
-                 (integer? bars) (<= 1 bars max-bars))
-    (throw (ex-info (str "A timeline window is {:bars n} with n from 1 to " max-bars) {:options request})))
-  {:bars bars})
+  "Validate a symmetric window in bars or transport phrases. The default is eight bars."
+  [request]
+  (let [request (if (or (nil? request) (= {} request)) {:bars default-bars} request)]
+    (when-not (and (map? request) (= 1 (count request))
+                   (let [[unit n] (first request)]
+                     (and (#{:bars :phrases} unit) (integer? n) (<= 1 n Integer/MAX_VALUE))))
+      (throw (ex-info "A timeline window needs one positive 32-bit count in :bars or :phrases"
+                      {:options request})))
+    request))
 
 ;; Window and grid -------------------------------------------------------------
 
 (defn- window
   "Visible span plus a one-bar margin, snapped to bars so that the listed
   events, ramps, sections and grid lines change only at a bar crossing."
-  [beat meter bars]
-  (let [bpb (:beats-per-bar meter)
+  [beat meter {:keys [bars phrases]}]
+  (let [bars (or bars (*' phrases (:bars-per-phrase meter)))
+        bpb (:beats-per-bar meter)
         bar (Math/floor (/ beat bpb))
-        span (double (* bars bpb))]
-    {:bars bars :past-beats span :future-beats span
-     :from-beat (double (* bpb (- bar bars 1))) :to-beat (double (* bpb (+ bar bars 2)))}))
+        span (* (double bars) bpb)]
+    (cond-> {:bars bars :past-beats span :future-beats span
+             :from-beat (* bpb (- bar bars 1)) :to-beat (* bpb (+ bar bars 2))}
+      phrases (assoc :phrases phrases))))
 
 (defn- multiples
   "Exact multiples of step within [from, to], as [index beat] pairs."
@@ -64,19 +69,31 @@
         last-index (long (Math/floor (double (/ (rationalize to) step))))]
     (for [index (range first-index (inc last-index))] [index (double (* step index))])))
 
+(defn- grid-stride
+  "Select a power of two before enumerating lines, keeping marks aligned to beat zero."
+  [intervals]
+  (loop [stride 1]
+    (if (> intervals (*' grid-intervals stride))
+      (recur (*' 2 stride))
+      stride)))
+
 (defn grid
-  "Beat, bar and phrase lines counted from beat zero in the transport meter,
-  the same origin the scheduler's :at and :grid positions use. A line carries
-  its zero-based :bar and :phrase index where it starts one."
+  "Musical boundaries in the transport meter. Wide windows sample aligned bars
+  and phrases at larger intervals while preserving their absolute indices."
   [meter {:keys [from-beat to-beat bars]}]
   (let [{:keys [beats-per-bar bars-per-phrase]} meter
-        phrase-beats (* beats-per-bar bars-per-phrase)
-        beats (when (<= bars beat-line-bars)
+        bar-count (+' (*' 2 bars) 3)
+        bar-stride (grid-stride bar-count)
+        phrase-stride (grid-stride (/ bar-count bars-per-phrase))
+        phrase-beats (*' beats-per-bar bars-per-phrase)
+        beats (when (and (<= bars beat-line-bars) (<= (*' bar-count beats-per-bar) 192))
                 (for [[_ beat] (multiples 1 from-beat to-beat)] [beat {:beat beat :kind :beat}]))
-        bar-lines (for [[index beat] (multiples beats-per-bar from-beat to-beat)]
-                    [beat {:beat beat :kind :bar :bar index}])
-        phrases (for [[index beat] (multiples phrase-beats from-beat to-beat)]
-                  [beat {:beat beat :kind :phrase :bar (* index bars-per-phrase) :phrase index}])]
+        bar-lines (when (< bar-stride bars-per-phrase)
+                    (for [[i beat] (multiples (*' beats-per-bar bar-stride) from-beat to-beat)]
+                      [beat {:beat beat :kind :bar :bar (*' i bar-stride)}]))
+        phrases (for [[i beat] (multiples (*' phrase-beats phrase-stride) from-beat to-beat)
+                      :let [phrase (*' i phrase-stride)]]
+                  [beat {:beat beat :kind :phrase :bar (*' phrase bars-per-phrase) :phrase phrase}])]
     ;; Later kinds win where lines coincide: phrase over bar over beat.
     {:lines (vec (vals (into (sorted-map) (concat beats bar-lines phrases))))}))
 
@@ -460,14 +477,14 @@
   inputs: :waveform (the capture manager's timeline history), :reference
   {:profile :lock} from the section reference, :reference-waveform (unused
   seam) and :feel (the active track-feel personality, shown as given).
-  Options: {:bars n} either side of now."
+  Options: {:bars n} or {:phrases n} either side of now."
   ([inputs] (view inputs {}))
   ([{:keys [model output waveform reference reference-waveform feel]} request]
-   (let [{:keys [bars]} (options request)
+   (let [request (options request)
          transport (:transport model)
          meter (time/normalize-meter (:meter transport))
          beat (double (or (:beat transport) 0.0))
-         window (window beat meter bars)
+         window (window beat meter request)
          {:keys [events ramps]} (events-and-ramps model beat window)]
      {:version version
       :beat beat :bpm (:bpm transport) :playing? (boolean (:playing? transport))

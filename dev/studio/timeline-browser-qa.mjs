@@ -3,9 +3,10 @@
 //   lein run -m tolglow.qa.timeline 4191 target/timeline-qa/control
 //   CHROMIUM_PATH=... node dev/studio/timeline-browser-qa.mjs http://127.0.0.1:4191 target/timeline-qa/out target/timeline-qa/control
 //
-// Uses the production Studio build, headless Chrome and the real GPU. It
+// Uses the production Studio build and headless Chrome. It
 // asserts the layout and behaviour, writes stills, a recording (timeline.mp4,
 // through the system ffmpeg; FFMPEG_PATH overrides it) and report.json.
+// TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
 // Headless desktop Chrome is not evidence for a foreground display or iPad Safari.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -38,7 +39,8 @@ async function launch(name, {width, height, touch = false, scale = 1}) {
   const profile = resolve(output, '..', 'chrome-profile-' + name + '-' + Date.now());
   const context = await chromium.launchPersistentContext(profile, {
     executablePath, headless: true,
-    args: ['--headless=new', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
+    args: ['--headless=new', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
+           '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
            '--autoplay-policy=no-user-gesture-required'],
     viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: false,
   });
@@ -446,6 +448,79 @@ async function phone() {
   } finally { await context.close(); }
 }
 
+async function zoom() {
+  const {context, page, problems, profile} = await launch('zoom', {width: 1440, height: 900});
+  try {
+    await ready(page);
+    const panel = page.locator('#timeline-panel');
+    await panel.locator('.timeline-section[data-state=predicted]').first().waitFor({timeout: 30000});
+    const wider = panel.getByRole('button', {name: /^Zoom out/});
+    const closer = panel.getByRole('button', {name: /^Zoom in/});
+    const steps = [
+      ['1 bar', 4], ['2 bars', 8], ['4 bars', 16], ['8 bars', 32],
+      ['16 bars', 64], ['32 bars', 128], ['16 phrases', 256],
+      ['32 phrases', 512], ['64 phrases', 1024], ['128 phrases', 2048], ['256 phrases', 4096],
+    ];
+    const seen = [];
+    const atStep = async ([label, beats]) => {
+      // The toolbar updates before the owner result arrives. Wait for the
+      // actual pixels-per-beat committed by the timeline query as well.
+      await page.waitForFunction(({label, beats}) => {
+        const panel = document.querySelector('#timeline-panel');
+        const viewport = panel.querySelector('.timeline-viewport');
+        const layer = panel.querySelector('.timeline-grid .timeline-layer');
+        return panel.querySelector('.timeline-zoom').textContent === '±' + label &&
+          Math.abs(Number(layer?.dataset.ppb) * 2 * beats - viewport.clientWidth) <= 1;
+      }, {label, beats}, {timeout: 10000});
+      const shot = await snapshot(page);
+      assert.ok(Math.abs(shot.now.x - shot.viewport.cx) <= 1.5, 'now is centred at ' + label);
+      assert.ok(shot.overflow <= 0, 'no horizontal overflow at ' + label);
+      seen.push({label, beats, ticks: shot.ticks.length});
+      return shot;
+    };
+    const capture = name => panel.screenshot({path: join(output, name + '.png')});
+    const defaultIndex = 3;
+    const initial = await atStep(steps[defaultIndex]);
+    assert.ok(initial.ticks.some(tick => tick.kind === 'beat'), 'the default ruler shows beat lines');
+    await capture('zoom-01-bars');
+    for (const step of steps.slice(defaultIndex + 1, -1)) {
+      await wider.click();
+      await atStep(step);
+      if (step[0] === '16 phrases') await capture('zoom-02-phrases');
+    }
+    await wider.click();
+    const far = await atStep(steps.at(-1));
+    assert.ok(await wider.isDisabled(), 'zoom out stops at 256 phrases');
+    assert.ok(far.ticks.length > 1 && far.ticks.every(tick => tick.kind === 'phrase'), 'the widest ruler draws phrase marks');
+    const minGridSpacing = Math.min(...far.ticks.slice(1).map((tick, i) => tick.x - far.ticks[i].x));
+    assert.ok(minGridSpacing >= 6.5, 'the widest ruler keeps phrase marks separated');
+    // The QA host's four-hour recording covers this entire future window.
+    const future = far.sections.filter(section => section.state === 'predicted');
+    const forecastEnd = Math.max(...future.map(section => section.x + section.w));
+    const futureWidth = far.viewport.x + far.viewport.w - far.now.x;
+    const forecastCoverage = (forecastEnd - far.now.x) / futureWidth;
+    assert.ok(forecastCoverage >= 0.9, 'the matched recording supplies sections across the wide window');
+    await capture('zoom-03-256-phrases');
+    for (const step of steps.slice(0, -1).reverse()) {
+      await closer.click();
+      await atStep(step);
+    }
+    assert.ok(await closer.isDisabled(), 'zoom in stops at 1 bar');
+    for (const step of steps.slice(1, defaultIndex + 1)) {
+      await wider.click();
+      await atStep(step);
+    }
+    const returned = await snapshot(page);
+    assert.ok(returned.ticks.some(tick => tick.kind === 'beat'), 'beat lines return at the default zoom');
+    await capture('zoom-04-return');
+    assert.deepEqual(problems, [], 'no page errors during the zoom round trip');
+    pass('Perform zooms from bars to 256 phrases and back', {steps: seen, minGridSpacing, forecastCoverage, forecastSections: future.length});
+  } finally {
+    await context.close();
+    rmSync(profile, {recursive: true, force: true});
+  }
+}
+
 // Main-thread cost of the timeline with the Room rendering beside it: time in
 // every animation-frame callback (the Room, Reagent renders and the timeline
 // loop) with the panel open and hidden.
@@ -553,7 +628,7 @@ async function recording() {
 }
 
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, budget: frameBudget, recording};
+  phone, zoom, budget: frameBudget, recording};
 try {
   for (const [name, step] of Object.entries(steps)) if (!only || only.split(',').includes(name)) await step();
   report.result = 'passed';
