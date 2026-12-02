@@ -143,17 +143,22 @@ try {
 
   const liveTab = page.locator('.perform-section-tabs').getByRole('button', {name: /^Live/});
   if (await liveTab.isVisible()) await liveTab.click();
-  const floor = page.getByRole('slider', {name: 'Saturation floor', exact: true}).first();
+  const guard = page.locator('article.live-effect-card').filter({
+    has: page.getByRole('heading', {name: 'Colour guard', exact: true}),
+  });
+  await guard.getByRole('button', {name: 'Expand Colour guard controls', exact: true}).click();
+  const floor = guard.getByRole('spinbutton', {name: 'Saturation floor exact value', exact: true});
   await floor.waitFor();
   assert.equal(Number(await floor.inputValue()), 0.75);
-  await floor.press('Home');
+  await floor.fill('0');
+  await floor.press('Tab');
   const guardFloor = snapshot => snapshot.instances.find(instance => instance['cue-id'] === 'guard')?.params['min-saturation'];
   await until(snapshot => guardFloor(snapshot) === 0, 'Studio writes the typed saturation floor to the owner');
   await until(snapshot => Math.abs(saturation(emitted(snapshot, 'head-7')) - saturation(emitted(snapshot, 'head-2'))) < 0.01,
               'the Studio edit removes the guard from its selected heads');
   await writeFile(replRequest, 'set guard floor from REPL');
   await until(snapshot => guardFloor(snapshot) === 0.75, 'the REPL edit reaches the owner');
-  await page.waitForFunction(() => [...document.querySelectorAll('input[aria-label="Saturation floor"]')]
+  await page.waitForFunction(() => [...document.querySelectorAll('input[aria-label="Saturation floor exact value"]')]
     .some(input => input.offsetParent && Number(input.value) === 0.75));
   assert.ok(saturation(emitted(await state(), 'head-7')) > saturation(left) + 0.08);
   await floor.scrollIntoViewIfNeeded();
