@@ -58,7 +58,8 @@
   (and (string? value) (<= 1 (count value) 128)))
 
 (defn- action-outcome [epoch [{:keys [expected-epoch payload] :as entry} [_ ack]]]
-  (when (and (::stream-outcome? entry) (= epoch expected-epoch))
+  ;; A delayed HTTP request may arrive after the owner enters a new epoch.
+  (when (and (::stream-outcome? entry) (= epoch expected-epoch (get payload :epoch epoch)))
     (let [{:keys [op command-id]} payload
           {:keys [status code reason message revision]} ack
           stage-id (get payload :stage-id (when (= :cue-stage/open op) command-id))

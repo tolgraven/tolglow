@@ -343,7 +343,13 @@
               (show/tick! runtime 140)
               (is (= :accepted (:status @restart)))
               (let [reset (await-stream-state! client cursor :stage-restart #(= 1 (get-in % [:identity :epoch])))]
-                (is (nil? (get-in reset [:view :staged-command-outcomes]))))))
+                (is (nil? (get-in reset [:view :staged-command-outcomes])))))
+            (let [late-old (post (assoc open :command-id "old-epoch-open"))]
+              (await-queued-stage! runtime "old-epoch-open")
+              (show/tick! runtime 145)
+              (let [reply (.get late-old 5 TimeUnit/SECONDS)]
+                (is (= [422 :rejected] [(.statusCode reply) (:status (transit/decode (.body reply)))])))
+              (is (nil? (:staged-command-outcomes (studio/stream-view runtime @(:state runtime)))))))
           (finally (.abort ^WebSocket (:socket client)))))
       (finally (show/stop! runtime) (.stop server)))))
 
