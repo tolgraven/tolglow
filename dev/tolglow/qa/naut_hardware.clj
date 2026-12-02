@@ -4,7 +4,8 @@
   same transport boundary, so the receipts and assertions are identical. Nothing
   here discovers devices on require, arms lighting output or talks to Live. See
   docs/qualification/naut-hardware.md for the operator procedure."
-  (:require [afterglow.control.codecs.x-touch :as xt-codec]
+  (:require [afterglow.control.codecs.midi :as midi]
+            [afterglow.control.codecs.x-touch :as xt-codec]
             [afterglow.control.devices.push-3.display :as push3-display]
             [afterglow.control.devices.push-3.qualification :as push3-qualification]
             [afterglow.control.devices.push-3.usb :as push3-usb]
@@ -377,10 +378,10 @@
 
 (defn- channel-type [bytes]
   (let [status (first bytes)]
-    (when (and (integer? status) (<= 0x80 status 0xef) (= 3 (count bytes)))
-      (case (bit-and status 0xf0)
-        0x90 (if (pos? (nth bytes 2)) :note-on :note-off)
-        0x80 :note-off 0xa0 :poly-pressure 0xb0 :control-change 0xe0 :pitch-bend nil))))
+    (when (and (integer? status) (<= 0x80 status 0xef))
+      (try
+        (:type (midi/decode bytes))
+        (catch clojure.lang.ExceptionInfo _ nil)))))
 
 (defn- capture-sample [layout {:keys [kind id]} bytes]
   (let [channel (bit-and (first bytes) 0x0f) data (second bytes)]

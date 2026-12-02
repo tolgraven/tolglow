@@ -101,6 +101,18 @@
                                        :operator {:prompt! (fn [& _])} :timeout-ms 100 :settle-ms 10})]
       (is (= [{:kind :pad :id [0 0]}] (:skipped result))))))
 
+(deftest capture-learns-the-channel-from-a-two-byte-pressure-message
+  (let [{:keys [transport emit!]} (kit/virtual-peer)
+        prompt! (fn [& _]
+                  (doseq [bytes [[0xfe] [0xc1 12] [0xd3 0x80] [0xd4 17 0] [0xd2 63]]]
+                    (emit! bytes)))
+        result (kit/capture-layout! {:transport transport
+                                     :plan [{:kind :mono-pressure :id :mono-pressure}]
+                                     :operator {:prompt! prompt!}
+                                     :timeout-ms 500 :settle-ms 0})]
+    (is (= {:mono-pressure {:channel 2}} (:layout result)))
+    (is (= [] (:skipped result)))))
+
 (deftest layout-capture-advances-while-active-sensing-continues
   (let [{:keys [transport emit!]} (kit/virtual-peer)
         closed? (promise)
