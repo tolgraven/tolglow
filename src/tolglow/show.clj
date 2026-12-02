@@ -4237,6 +4237,8 @@
                                                      :source {:adapter :reactive :session-id (:id runtime)})}))
                  physical-receipts (output-scheduler/drain-receipts! (:publisher runtime))
                  physical-now ((:now-ms (:publisher runtime)))
+                 frame-reference (when-let [input (get-in runtime [:section-reference :input])]
+                                   (assoc @input :frame-at-ms (or (:deadline-ms output-slot) physical-now)))
                  clock-generation @(:presentation-clock runtime)
                  [clock-model audio-clock-confidence] (source-clock-model runtime (:model before) time-ms)
                  ;; Millisecond show progress stands still over an interval that
@@ -4382,6 +4384,7 @@
                                    :rig-edit-results (rig-edit-results before message-receipts)
                                    :transport-generation @(:presentation-clock runtime)
                                    :audio-clock-confidence (when-not (or restored? @restarted-generation) audio-clock-confidence))
+                 next-state (cond-> next-state frame-reference (assoc :timeline-reference frame-reference))
                  fired-outcomes (cue-timing/fired-outcomes (:model next-state))
                  next-state (if (seq fired-outcomes) (update next-state :model cue-timing/clear-fired-outcomes) next-state)
                  next-state (advance-section-patterns runtime before next-state (or restored? @restarted-generation))
@@ -4627,16 +4630,35 @@
      :compact (subscribers/compact-view (:model @(:state runtime)))
      :full (schedule runtime))))
 
-(defn- timeline-reference
-  "The matched recording's sections and the current reference lock, when a
-  section reference is attached to this show."
-  [runtime committed]
-  (when-let [profile (:profile (or (:section-pattern-state committed) (:section-patterns runtime)))]
-    (when-let [{:keys [reference-state reference-now-ms]} (reference-evidence runtime (get-in committed [:model :epoch]))]
-      {:profile profile
-       :waveform (get-in runtime [:section-reference :waveform])
-       :lock (try (reference-position/snapshot reference-state reference-now-ms)
-                  (catch clojure.lang.ExceptionInfo _ nil))})))
+(defn- timeline-lock
+  "Place recording geometry at the physical instant of the committed beat.
+  The current lock can revoke that forecast while a timeline query is queued."
+  [captured current now]
+  (let [{:keys [position frame-at-ms]} captured
+        live (reference-position/snapshot current now)
+        same-session? (and (= (:provenance position) (:provenance current))
+                           (= (:occurrence position) (:occurrence current))
+                           (= (:generation position) (:generation current)))]
+    (cond
+      (not= :locked (:status live)) live
+      (and same-session? (<= (:now-ms position 0) frame-at-ms))
+      (let [at-frame (reference-position/snapshot position frame-at-ms)]
+        (if (= :locked (:status at-frame))
+          (let [remaining (- (:valid-for-ms at-frame) (max 0.0 (- now frame-at-ms)))]
+            (if (pos? remaining)
+              (assoc at-frame :valid-for-ms (min remaining (:valid-for-ms live)))
+              {:status :unavailable :reason :expired}))
+          at-frame))
+      :else {:status :unavailable :reason :waiting})))
+
+(defn- timeline-reference [runtime committed]
+  (let [epoch (get-in committed [:model :epoch])
+        captured (:timeline-reference committed)]
+    (when (and captured (= epoch (:epoch captured)))
+      (when-let [{:keys [reference-state reference-now-ms]} (reference-evidence runtime epoch)]
+        {:profile (:profile (or (:section-pattern-state committed) (:section-patterns runtime)))
+         :waveform (get-in runtime [:section-reference :waveform])
+         :lock (timeline-lock captured reference-state reference-now-ms)}))))
 
 (defn timeline
   "Read the musical timeline Studio draws around now: scheduled and fired

@@ -86,8 +86,9 @@
           derived {:clock {:bar (:bar position) :phrase (:phrase position)
                            :beat (when (number? (:beat position)) (js/Math.floor (:beat position)))
                            :bpm (:bpm view) :playing? (:playing? view)}
-                   :audio-status {:available? (:available? audio) :timing-valid? (:timing-valid? audio)
-                                  :empty? (empty? (:columns audio)) :confidence (:confidence reference)}}]
+                   :audio-status (cond-> {:available? (:available? audio) :timing-valid? (:timing-valid? audio)
+                                              :empty? (empty? (:columns audio))}
+                                   (:available? reference) (assoc :confidence (:confidence reference)))}]
       (if (and (:available? reference) (= :ready @(:status store)))
         (let [key (:lock-key reference)
               deadline (+ now (:valid-for-ms reference))]
