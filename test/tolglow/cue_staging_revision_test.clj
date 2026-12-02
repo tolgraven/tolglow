@@ -99,6 +99,14 @@
         (is (= [0.0 0.5] (get-in stage [:schema :level :bounds])))
         (is (= 0.5 (get-in stage [:params :level])))
         (is (= {:effect-version 2 :adjusted {:level [0.6 0.5]}} (:revised stage))))
+      (testing "a click deferred while its edit was in flight cannot launch newly clamped values"
+        (let [stage (staged rt "s")
+              launch {:op :cue-stage/launch :stage-id "s" :stage-sequence (:sequence stage)
+                      :expected-cue-version (:cue-version stage) :expected-effect-version (dec (:effect-version stage))}]
+          (is (= :stage-revised (:code (apply-at! rt launch 21))))
+          (is (= :stage-revised (:code (apply-at! rt (assoc launch :grid {:bars 1}) 22))))
+          (is (empty? (:instances (model rt))))
+          (is (= :staged (:status (staged rt "s"))))))
       (testing "the clamp advanced the edit's generation, so its undo conflicts"
         (is (= :history-conflict (:code (undo! rt 25)))))
       (is (= :invalid-params (:code (apply-at! rt {:op :cue-stage/edit :stage-id "s" :param :level :value 0.9

@@ -30,7 +30,9 @@
   - `{:op :cue-stage/launch :stage-id id}`, with optional `:grid`;
   - `{:op :cue-stage/cancel :stage-id id}`.
   An edit, gesture, launch or cancellation can include :stage-sequence from
-  the projected stage's :sequence to address that particular opening.
+  the projected stage's :sequence to address that particular opening. A launch
+  may also carry :expected-cue-version and :expected-effect-version from the
+  stage the operator saw.
   Agents have no staging tool; staging is an operator rehearsal surface."
   (:require [afterglow.control.edit-history :as edit-history]
             [afterglow.control.model :as control]
@@ -430,6 +432,12 @@
       (= :stale (:status current))
       (rejected model payload (get-in current [:stale :code] :stage-stale) (get-in current [:stale :message]))
 
+      (or (and (contains? payload :expected-cue-version)
+               (not= (:expected-cue-version payload) (:cue-version current)))
+          (and (contains? payload :expected-effect-version)
+               (not= (:expected-effect-version payload) (:effect-version current))))
+      (rejected model payload :stage-revised "The cue or effect definition changed. Check the staged values before launching.")
+
       (= :scheduled (:status current))
       (rejected model payload :launch-pending "This staged cue is already scheduled to launch")
 
@@ -516,10 +524,10 @@
   "Staged cues as Studio, Push and the REPL read them. A stage has no
   instance ID; its parameters are history targets of kind :staged-param."
   [model]
-  (mapv (fn [{:keys [id sequence cue-id effect-id definition params launch status launch-command-id stale revised last-launch]}]
+  (mapv (fn [{:keys [id sequence cue-id cue-version effect-id effect-version definition params launch status launch-command-id stale revised last-launch]}]
           (let [receipt (when launch-command-id (cue-timing/receipt model launch-command-id))]
-            (cond-> {:stage-id id :sequence sequence :cue-id cue-id
-                     :cue-label (or (get-in model [:registry :cues cue-id :name]) cue-id)
+            (cond-> {:stage-id id :sequence sequence :cue-id cue-id :cue-version cue-version
+                     :effect-version effect-version :cue-label (or (get-in model [:registry :cues cue-id :name]) cue-id)
                      :swatch (get-in model [:registry :cues cue-id :swatch])
                      :effect-id effect-id :effect-label (or (:name definition) effect-id)
                      :status status :params params :schema (get definition :params {}) :launch launch}

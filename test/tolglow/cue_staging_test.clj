@@ -293,6 +293,10 @@
       (is (= [200 "s"] (let [[status body] (post! runtime local (merge envelope {:op "cue-stage/open" :cue-id "ember"
                                                                                   :stage-id "s" :command-id "open"}) 0)]
                          [status (:stage-id body)])))
+      (testing "the Studio edit route preserves the opening seen by its client"
+        (let [[status reply] (post! runtime local (merge envelope {:op "cue-stage/edit" :stage-id "s" :stage-sequence 99
+                                                                   :param "level" :value 0.8 :command-id "old-edit"}) 1)]
+          (is (= [422 :stage-replaced] [status (:code reply)]))))
       (testing "a bare handler has no operator authority for history"
         (is (= :operator-required
                (:code (second (post! runtime app (merge envelope {:op "cue-stage/edit" :stage-id "s" :param "level"

@@ -339,7 +339,7 @@
       (and (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel} op) (contains? payload :stage-id))))
 
 (def ^:private staged-edit-keys
-  [:op :stage-id :param :value :command-id :control-id :gesture-id :sequence :last-sequence
+  [:op :stage-id :stage-sequence :param :value :command-id :control-id :gesture-id :sequence :last-sequence
    :temporary? :epoch :show-id :runtime-id])
 
 (defn- staged-edit-handler [submit-history! heartbeat!]
