@@ -661,6 +661,7 @@
 (defn- configure-runtime
   [compute-owner {:keys [model sink workers agent-options batch?] :or {workers 2 batch? true} :as options}]
    (let [model (-> (or model (demo/model))
+                   signal-tracks/prepare-stored-model
                    prefabs/startup
                    (update :rig pixel-layout/prepare-startup)
                    calibration/disarm-restored photometry/disarm fog-scan/disarm)
@@ -1695,7 +1696,7 @@
                        {:model (video-history/apply-edit model payload)
                         :ack {:status :accepted}}))
     :personality (personalities/apply-operation model payload)
-    :signal-tracks (signal-tracks/apply-operation model payload)
+    :signal-tracks (signal-tracks/apply-prepared-operation model payload)
     :event-subscriber (let [inline-registration (::inline-registration payload)]
                         (when (and inline-registration (nil? (get-in runtime [:event-callbacks :inline-handlers])))
                           (throw (ex-info "Restart the runtime to enable process-local callback registrations" {})))
@@ -4175,6 +4176,12 @@
 
 (declare ^:private owner-cycle!)
 
+(def ^:private ^:dynamic *owner-cycle-thread* nil)
+
+(defn- on-owner-thread? [runtime]
+  (or (identical? *owner-cycle-thread* (Thread/currentThread))
+      (Thread/holdsLock (:lock runtime))))
+
 (defn tick!
   "Advance one owner cycle; restore resources/model together, then retire IO
   outside the owner lock. Reactive actions from the previous publication enter
@@ -4182,15 +4189,16 @@
   ([runtime] (tick! runtime (now-ms runtime)))
   ([runtime time-ms] (tick! runtime time-ms nil))
   ([runtime time-ms output-slot]
-   (if-let [{:keys [tick-lock]} (:observer-worker runtime)]
-     ;; The previous cycle's observers finish before this cycle reads its
-     ;; inputs, so commands they submit land as they would inline. The tick
-     ;; lock keeps a second caller from starting a cycle between another
-     ;; caller's settle and commit; it is never held by a fold.
-     (locking tick-lock
-       (settle-observers! runtime)
-       (owner-cycle! runtime time-ms output-slot))
-     (owner-cycle! runtime time-ms output-slot))))
+   (binding [*owner-cycle-thread* (Thread/currentThread)]
+     (if-let [{:keys [tick-lock]} (:observer-worker runtime)]
+       ;; The previous cycle's observers finish before this cycle reads its
+       ;; inputs, so commands they submit land as they would inline. The tick
+       ;; lock keeps a second caller from starting a cycle between another
+       ;; caller's settle and commit; it is never held by a fold.
+       (locking tick-lock
+         (settle-observers! runtime)
+         (owner-cycle! runtime time-ms output-slot))
+       (owner-cycle! runtime time-ms output-slot)))))
 
 (defn- owner-cycle!
   "The body of one owner cycle (see tick!)."
@@ -4536,10 +4544,14 @@
          (when (and (= :import type) authority) (require-import-device! runtime authority))
          (when (contains? (get output-arming type) (keyword (:op payload)))
            (require-devices! runtime [type (keyword (:op payload))]))
+         (when (and (or (= :import type) (and (= :signal-tracks type) (signal-tracks/put-operation? payload)))
+                    (on-owner-thread? runtime))
+           (throw (ex-info "Imports must be submitted outside the lighting owner cycle" {})))
          (let [;; A client's receipt for a rig edit travels beside the payload (#811).
                receipt-id (when (#{:rig :fixture-patch} type) (:receipt-id payload))
                payload (cond-> payload (#{:rig :fixture-patch} type) (dissoc :receipt-id))
                payload (if (= :rig type) (prepare-rig-edit before payload) payload)
+               payload (if (= :signal-tracks type) (signal-tracks/prepare-operation payload) payload)
                payload (if (and (= :fog-calibration type) (= :fit (:op payload)))
                          (merge payload (fog-scan/prepare-fit before (:session-id payload) (:trace @(:venue-fog runtime))))
                          payload)
@@ -4604,6 +4616,8 @@
 (defn submit!
   "Enqueue an operation. Full restores are validated and resource-prepared off
   the frame-owner lock, then committed atomically by the next owner cycle.
+  Signal track puts also run validation on the submitting thread before
+  enqueuing, so submit them outside the owner cycle.
   Use :cue-schedule and :cue-cancel for explicit musical launch timing.
   Host adapters pass authenticated operator authority as a separate argument.
   Serialized payloads cannot confer operator privileges."

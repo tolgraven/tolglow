@@ -281,6 +281,9 @@
             (show/tick! rt 60.0)
             (is (= :accepted (:status (deref reply 1000 ::missing)))))
           (is (= bundle (recorder/bundle rt id)) "the restored show holds the same tracks")
+          (let [reply (recorder/store! rt bundle)]
+            (show/tick! rt 65.0)
+            (is (= :accepted (:status (deref reply 1000 nil))) "the restore prepared the byte index for further edits"))
           (let [receipt (recorder/remove! rt id)]
             (show/tick! rt 70.0)
             (is (= :accepted (:status (deref receipt 1000 nil)))))
@@ -298,6 +301,145 @@
           (signal-tracks/validate-bundle (assoc-in bundle [:tracks hash] (update track :rows pop)))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"does not hold"
           (signal-tracks/validate-bundle (update bundle :tracks dissoc hash))))))
+
+(defn- example-bundle [recording-id track-id row-count]
+  (let [recording (:recording (signal-tracks/finish
+                               (signal-tracks/new-recording {:id recording-id :attached-to {:kind :rehearsal-take}})))
+        track {:id track-id :source :port :kind :audio :unit :normalized :range [0.0 1.0]
+               :address {:signal :rms :transport :audio} :dropped 0 :truncated? false
+               :rows (mapv (fn [n] [(/ n 4.0) (* n 125.0) (/ n row-count 1.0) 1.0]) (range row-count))}
+        hash (signal-tracks/content-hash track)]
+    {:recording (assoc recording :tracks {track-id hash}) :tracks {hash track}}))
+
+(deftest bundle-shape-is-checked-before-content-hashes
+  (let [bundle (example-bundle "example" "audio/rms" 2)
+        hash (get-in bundle [:recording :tracks "audio/rms"])
+        extra (:tracks (example-bundle "extra" "audio/other" 1))
+        malformed [(assoc-in bundle [:recording :tempo] [{:beat 0 :time-ms 0 :bpm 0 :playing? true}])
+                   (assoc-in bundle [:recording :tempo] (vec (repeat 1025 {:beat 0 :time-ms 0 :bpm 120 :playing? true})))
+                   (update bundle :tracks merge extra)
+                   (assoc-in bundle [:tracks hash :rows] (vec (repeat 65537 [0 0 0 1])))
+                   (assoc-in bundle [:tracks hash :range] 1)]]
+    (with-redefs [signal-tracks/content-hash (fn [_] (is false "Malformed data must be refused before hashing"))]
+      (doseq [candidate malformed]
+        (is (thrown? clojure.lang.ExceptionInfo (signal-tracks/validate-bundle candidate)))))))
+
+(deftest version-one-digests-ignore-repl-print-settings
+  (let [legacy {:id "unreferenced" :source :port :range [0 1] :rows [] :dropped 0 :truncated? false}
+        track (assoc (signal-tracks/track (example-bundle "example" "audio/rms" 2) "audio/rms")
+                     :metadata #:source{:name "test" :value 0})
+        expected (signal-tracks/content-hash track)]
+    (is (= "sha256:70b9af7e53af9786ec00310ff248190895d63c980d1b8a92b211e41be286279b"
+           (signal-tracks/content-hash legacy)))
+    (is (= expected
+           (binding [*print-level* 1 *print-length* 1 *print-meta* true *print-dup* true
+                     *print-readably* false *print-namespace-maps* true]
+             (signal-tracks/content-hash (with-meta track {:origin :repl})))))))
+
+(deftest a-scheduled-show-continues-publishing-while-signal-preparation-is-suspended
+  (let [bundle (example-bundle "large" "audio/rms" 4096)
+        entered (promise)
+        release (promise)
+        published (promise)
+        packets (atom #{})
+        calls (atom [])
+        original signal-tracks/content-hash
+        rt (show/start! {:model (passage/model 120) :recovery false :workspace-options nil}
+                        (constantly {:send! (fn [_ frame]
+                                              (when (realized? entered)
+                                                (when (>= (count (swap! packets conj frame)) 3)
+                                                  (deliver published true))))}))]
+    (try
+      (with-redefs [signal-tracks/content-hash
+                    (fn [track]
+                      (let [thread (Thread/currentThread)]
+                        (swap! calls conj thread)
+                        (deliver entered thread)
+                        @release
+                        (original track)))]
+        (let [submission (future {:thread (Thread/currentThread) :reply (recorder/store! rt bundle)})]
+          (is (instance? Thread (deref entered 10000 nil)))
+          (is (true? (deref published 10000 false)) "Capture sink publishes distinct frames while validation is suspended")
+          (is (nil? (recorder/bundle rt "large")))
+          (is (not (realized? submission)))
+          (deliver release true)
+          (let [{:keys [thread reply]} (deref submission 10000 nil)]
+            (is (= {:status :accepted :id "large" :tracks 1} (some-> reply (deref 10000 nil))))
+            (is (= [thread] @calls) "Only the submitting worker computed a digest")
+            (is (= bundle (recorder/bundle rt "large"))))))
+      (finally (deliver release true) (show/stop! rt)))))
+
+(deftest pending-preparation-checks-the-live-store-budget-on-commit
+  (let [first-bundle (example-bundle "first" "audio/rms" 128)
+        second-bundle (example-bundle "second" "audio/other" 128)
+        shared (assoc-in first-bundle [:recording :id] "shared")
+        entered (promise)
+        release (promise)
+        original signal-tracks/content-hash
+        rt (harness)
+        send! (fn [op time-ms]
+                (let [reply (show/submit! rt :signal-tracks op)]
+                  (show/tick! rt time-ms)
+                  (deref reply 5000 nil)))]
+    (try
+      (with-redefs [signal-tracks/max-stored-bytes 7000
+                    signal-tracks/content-hash (fn [track]
+                                                 (when (= "audio/other" (:id track))
+                                                   (deliver entered true)
+                                                   @release)
+                                                 (original track))]
+        (let [pending (future (recorder/store! rt second-bundle))]
+          (is (true? (deref entered 5000 false)))
+          (is (= :accepted (:status (send! {:op "put" :bundle first-bundle} 125.0))))
+          (is (= :accepted (:status (send! {:op :put :bundle shared} 250.0))) "Shared content consumes bytes once")
+          (deliver release true)
+          (let [reply (deref pending 5000 nil)]
+            (show/tick! rt 375.0)
+            (let [ack (some-> reply (deref 5000 nil))]
+              (is (= :rejected (:status ack)))
+              (is (re-find #"signal budget" (:message ack "")))))
+          (is (nil? (recorder/bundle rt "second")))
+          (is (= :accepted (:status (send! {:op :remove :id "shared"} 500.0))))
+          (is (= :accepted (:status (send! {:op :remove :id "first"} 625.0))))
+          (is (= :accepted (:status (send! {:op :put :bundle second-bundle} 750.0))))
+          (is (= :accepted (:status (send! {:op :put :bundle second-bundle} 875.0))))
+          (is (= second-bundle (recorder/bundle rt "second")))))
+      (finally (deliver release true) (show/stop! rt)))))
+
+(deftest the-owner-cycle-cannot-enter-signal-track-preparation
+  (let [bundle (example-bundle "reentry" "audio/rms" 1)
+        rt (harness)
+        backup (show/export-show-source rt)
+        reply (promise)]
+    (try
+      (show/attach-observer! rt ::submit-from-owner
+                             (fn [] {:frame! (fn [_] (deliver reply [(recorder/store! rt bundle)
+                                                                      (show/submit! rt :import {:source backup})]))
+                                     :events! (fn [& _]) :tracing? (constantly false) :close! (fn [])}))
+      (with-redefs [signal-tracks/content-hash (fn [_] (is false "The owner must not hash recording contents"))]
+        (show/tick! rt 125.0)
+        (is (= [:rejected :rejected] (mapv #(:status (deref % 5000 nil)) (deref reply 5000 []))))
+        (is (nil? (recorder/bundle rt "reentry"))))
+      (finally (show/stop! rt)))))
+
+(deftest a-prepared-submission-does-not-cross-a-full-show-restore
+  (let [rt (harness)
+        bundle (example-bundle "old-epoch" "audio/rms" 1)
+        saved (show/export-show-source rt)
+        entered (promise)
+        release (promise)
+        original signal-tracks/content-hash]
+    (try
+      (with-redefs [signal-tracks/content-hash (fn [track] (deliver entered true) @release (original track))]
+        (let [submission (future (recorder/store! rt bundle))]
+          (is (true? (deref entered 5000 false)))
+          (let [restored (show/submit! rt :import {:source saved})]
+            (show/tick! rt 125.0)
+            (is (= :accepted (:status (deref restored 5000 nil)))))
+          (deliver release true)
+          (is (= :rejected (:status (some-> (deref submission 5000 nil) (deref 5000 nil)))))
+          (is (nil? (recorder/bundle rt "old-epoch")))))
+      (finally (deliver release true) (show/stop! rt)))))
 
 (deftest a-grid-summary-is-derived-from-a-track
   (let [level {:id "stem/bass/level" :source :port :range [0.0 1.0]

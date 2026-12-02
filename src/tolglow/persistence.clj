@@ -734,7 +734,7 @@
         model (cond-> model
                 (get-in saved [:control :edit-history])
                 (update-in [:control :edit-history] restore-edit-history ids epoch))]
-    (validate-model (sensors/prepare-restored-model model))))
+    (signal-tracks/prepare-stored-model (validate-model (sensors/prepare-restored-model model)))))
 
 (defn write-string "Freeze and serialize one schema-2 show as Transit JSON."
   ([model] (write-string model nil))

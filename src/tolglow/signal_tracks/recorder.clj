@@ -106,7 +106,8 @@
 
 (defn store!
   "Store a finished bundle in the show, replacing a recording with the same
-  ID. Returns the receipt promise the next frame delivers."
+  ID. Prepares it on the calling thread, outside the lighting owner cycle.
+  Returns a receipt promise for preparation rejection or the owner commit."
   [runtime bundle]
   (show/submit! runtime :signal-tracks {:op :put :bundle bundle}))
 
