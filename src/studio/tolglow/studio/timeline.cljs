@@ -444,9 +444,26 @@
             (when (false? playing?) " · stopped"))
        "Waiting for the show")]))
 
+(defn status-line
+  "The timeline's loading, unavailable or behind-sampling status, if any."
+  [store]
+  (let [status @(:status store)
+        [text compact] (case status
+                         :error ["The timeline is unavailable for this show." "Unavailable"]
+                         :loading (when (nil? (part store :window))
+                                    ["Waiting for the timeline…" "Waiting for sample…"])
+                         :stale [@(:stale store) (if (part store :window) "Earlier sample" "Waiting for sample…")]
+                         nil)]
+    (when text
+      [:span.timeline-status.muted {:role "status" :title text :data-stale (when (= :stale status) true)}
+       [:span.timeline-status-full text]
+       [:span.timeline-status-compact {:aria-hidden true} compact]])))
+
 (defn- toolbar [store {:keys [open?] :as settings}]
   [:div.panel-top.timeline-top
-   [:div [:span.section-label "TIMELINE"] (when open? [readout store])]
+   [:div.timeline-heading
+    [:div.timeline-title [:span.section-label "TIMELINE"] (when open? [readout store])]
+    (when open? [status-line store])]
    [:div.timeline-tools
     (when open?
       (let [request (window-request settings)
@@ -474,15 +491,6 @@
           (let [watch (js/ResizeObserver. (fn [_] (reset! (:width store) (.-clientWidth el))))]
             (.observe watch el)
             (vreset! observer watch)))))))
-
-(defn status-line
-  "The timeline's loading, unavailable or behind-sampling status, if any."
-  [store]
-  (case @(:status store)
-    :error [:p.timeline-status {:role "status"} "The timeline is unavailable for this show."]
-    :loading (when (nil? (part store :window)) [:p.timeline-status {:role "status"} "Waiting for the timeline…"])
-    :stale [:p.timeline-status {:role "status" :data-stale true} @(:stale store)]
-    nil))
 
 (defn- selection [store selected]
   (when-let [item (selected-item store selected)]
@@ -518,7 +526,6 @@
          [lane store collapsed :grid "Grid" [grid-lane store]]
          [:div.timeline-now-layer {:aria-hidden true} [:div.timeline-now [:span "NOW"]]]]
         [meters-panel store]]
-       [status-line store]
        [selection store selected]])
     (finally
       (stop-loop! store)
