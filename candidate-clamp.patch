@@ -1,0 +1,30 @@
+--- a/src/tolglow/audio/capture.clj
++++ b/src/tolglow/audio/capture.clj
+@@ -410,8 +410,17 @@
+                                 (vreset! tracker (drift/observe t (- nominal-end origin) (- arrived nominal-end buffered-ms))))
+                             correction (if-let [t @tracker] (:correction-ms t) 0.0)
+                             drift-metrics (if-let [t @tracker] (drift/metrics t) {:tracking? false :sample-clock :host})
+-                            timing-valid? (and stream-valid? (or (nil? @tracker) (drift/valid? @tracker)))
+                             started (+ nominal-start correction)
++                            ;; The arrival clamp can bypass the normal slew and
++                            ;; move the new block backward by more than the
++                            ;; analyzer's half-sample continuity tolerance.
++                            clock-discontinuity? (and device-clock? (:last-end-ms state)
++                                                      (< started (- (:last-end-ms state) (/ 500.0 (:sample-rate config)))))
++                            state (if clock-discontinuity?
++                                    (assoc (analysis/new-analyzer (:analyzer-options config)) :sequence (:sequence state))
++                                    state)
++                            timing-valid? (and stream-valid? (not clock-discontinuity?)
++                                               (or (nil? @tracker) (drift/valid? @tracker)))
+                             end (+ started (* 1000.0 (/ n (:sample-rate config))))
+                             _ (when-not (>= arrived (- end 1.0e-7))
+                                 (throw (failure :capture-clock-skew "Capture clock precedes the sample counter; check source timing")))
+@@ -425,7 +434,7 @@
+                                    :channels (:channels config) :input-channel (:input-channel config)
+                                    :source-id (:run-id run)
+                                    :started-at-ms started :clock clock :timing-valid? timing-valid?
+-                                   :discontinuity? (or possible-overflow? (pos? lost) (pos? discarded))}
++                                   :discontinuity? (or clock-discontinuity? possible-overflow? (pos? lost) (pos? discarded))}
+                             specs (when-let [specs! (:shape-specs! callbacks)]
+                                     (try (specs!) (catch Exception _ nil)))
+                             [bank jobs] (advance-shapes @shape-state specs block)

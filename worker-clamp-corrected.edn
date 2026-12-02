@@ -1,0 +1,33 @@
+{:expected-drop
+ {:block 6038,
+  :nominal-ms 60380.0,
+  :ordinary-delay-ms 4.0,
+  :one-block-delay-ms 0.05},
+ :result {:status :completed},
+ :blocks
+ [{:block 6037,
+   :generation 1,
+   :declared-valid? true,
+   :arrived-ms 61374.0,
+   :end-ms 61370.0,
+   :drift {:state :locked, :correction-ms 0.0, :clamps 0}}
+  {:block 6038,
+   :generation 2,
+   :declared-valid? false,
+   :arrived-ms 61380.05,
+   :end-ms 61379.950000000004,
+   :drift
+   {:state :locked, :correction-ms -0.04999999999708962, :clamps 1}}
+  {:block 6039,
+   :generation 2,
+   :declared-valid? true,
+   :arrived-ms 61394.0,
+   :end-ms 61389.958333333336,
+   :drift
+   {:state :locked, :correction-ms -0.04166666666375629, :clamps 1}}],
+ :shape-window-containing-clamp nil,
+ :next-whole-window
+ {:status :ok,
+  :window
+  {:index 31, :start-beat 124.0, :end-beat 128.0, :samples 96001},
+  :confidence 0.9999869148275626}}
