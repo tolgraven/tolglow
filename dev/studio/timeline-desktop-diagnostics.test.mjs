@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import transit from 'transit-js';
+import {compareGeometry, compareMotion, stateObserver} from './timeline-desktop-diagnostics.mjs';
+
+const keyword = transit.keyword;
+const asMap = fields => transit.map(Object.entries(fields).flatMap(([key, value]) => [keyword(key), value]));
+const wire = value => transit.writer('json').write(asMap(value));
+const query = [keyword('timeline/view'), asMap({bars: 8})];
+const owner = {runtimeId: 'runtime', showId: 'venue', epoch: 0};
+
+test('an observer follows acknowledged full/patch tokens and records stale owner sources', () => {
+  const samples = [], faults = [];
+  const observer = stateObserver(samples, faults);
+  const result = asMap({value: asMap({
+    beat: 50, 'time-ms': 25000, 'playing?': true,
+    sections: asMap({items: [asMap({label: 'Bass change', source: keyword('causal'), 'start-beat': 40})]}),
+    grid: asMap({lines: [asMap({kind: keyword('bar'), beat: 40})]}),
+  })});
+  const view = asMap({'runtime-id': 'runtime', 'show-id': keyword('venue'), epoch: 0, 'frame-number': 12,
+    subscriptions: transit.map([query, result])});
+  const protocol = 'tolglow-state/2';
+  observer.received(wire({protocol, kind: keyword('full'), token: 'first', view}));
+  assert.deepEqual(samples, []);
+  observer.sent(wire({op: keyword('ack'), token: 'first'}));
+  assert.deepEqual(samples[0].causal, [{label: 'Bass change', beat: 40}]);
+  observer.received(wire({protocol, kind: keyword('patch'), token: 'second', 'base-token': 'first', changes: [
+    [keyword('set'), [keyword('frame-number')], 13],
+    [keyword('set'), [keyword('subscriptions'), query, keyword('stale')], asMap({reason: keyword('late'), 'frame-number': 12})],
+  ]}));
+  observer.sent(wire({op: keyword('ack'), token: 'second'}));
+  assert.deepEqual(samples.map(({frame, beat, stale}) => ({frame, beat, stale})), [
+    {frame: 12, beat: 50, stale: null}, {frame: 13, beat: 50, stale: {reason: 'late', frame: 12}},
+  ]);
+  observer.sent(wire({op: keyword('resync')}));
+  observer.received(wire({protocol, kind: keyword('full'), token: 'after-resync', view}));
+  observer.sent(wire({op: keyword('ack'), token: 'after-resync'}));
+  assert.equal(samples.at(-1).token, 'after-resync');
+  assert.deepEqual(faults, []);
+});
+
+test('the observer refuses to attribute a patch to the wrong base', () => {
+  const samples = [], faults = [];
+  const observer = stateObserver(samples, faults);
+  observer.received(wire({protocol: 'tolglow-state/2', kind: keyword('patch'),
+    token: 'patch', 'base-token': 'missing', changes: []}));
+  observer.sent(wire({op: keyword('ack'), token: 'patch'}));
+  assert.deepEqual(samples, []);
+  assert.match(faults[0], /no matching base/);
+});
+
+test('a correctly positioned owner boundary can fail the phrase oracle by 118.875 pixels', () => {
+  const ticks = [{kind: 'phrase', beat: 32}, {kind: 'bar', beat: 40}, {kind: 'phrase', beat: 48}];
+  const causal = [{label: 'Bass change', beat: 40}];
+  const grid = {origin: 32, x: 461.03125, ppb: 951 / 64};
+  const x = beat => grid.x + (beat - grid.origin) * grid.ppb;
+  const probe = {at: 135, grid, viewport: {left: 253, centre: 728.5},
+    ticks: ticks.map(row => ({kind: row.kind, x: x(row.beat)})),
+    causal: causal.map(row => ({label: row.label, x: x(row.beat)}))};
+  const samples = [
+    {...owner, at: 110, beat: 49.9, token: 'before', causal, ticks},
+    {...owner, at: 151, beat: 50.1, token: 'after', causal, ticks},
+  ];
+  const matched = compareGeometry(probe, samples);
+  assert.equal(matched.status, 'aligned-with-owner-off-phrase');
+  assert.equal(matched.visible[0].phraseErrorPx, 118.875);
+  assert.equal(compareGeometry({...probe, causal: [{label: 'Bass change', x: x(40) + 12}]}, samples).status, 'mismatch');
+  assert.equal(compareGeometry(probe, [samples[0], {...samples[1], causal: []}]).status, 'unqualified');
+});
+
+test('motion diagnostics distinguish interpolation, hold and overshoot', () => {
+  const samples = [
+    {...owner, at: 0, timeMs: 5000, beat: 10, playing: true},
+    {...owner, at: 25, timeMs: 5025, beat: 10.05, playing: true},
+    {...owner, at: 55, timeMs: 5025, beat: 10.05, playing: true, stale: {reason: 'late'}},
+  ];
+  const frames = [
+    {at: 26, x: 0, beat: 10}, {at: 35, x: -0.2, beat: 10.02},
+    {at: 49, x: -0.5, beat: 10.05}, {at: 66, x: -0.5, beat: 10.05},
+    {at: 101, x: -0.6, beat: 10.06},
+  ];
+  const report = compareMotion(frames, samples);
+  assert.equal(report.movedFraction, 0.75);
+  assert.equal(report.intermediate, 1);
+  assert.equal(report.heldAtCommit, 1);
+  assert.equal(report.staleSamples, 1);
+  assert.equal(report.beyondCommit, 1);
+  assert.equal(report.backwards, 0);
+});
