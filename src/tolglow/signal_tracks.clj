@@ -246,7 +246,7 @@
                           (double (if (finite? (:beat event)) (:beat event) beat))])))
             recording fresh-events)))
 
-(defn- control-rows [recording model beat last-id]
+(defn- control-rows [recording model beat last-id target-instance]
   (reduce (fn [recording id]
             (let [{:keys [command ack]} (get-in model [:control :history id])
                   {:keys [op source param value instance-id]} command
@@ -254,7 +254,8 @@
                   instance (get-in model [:instances instance-id])
                   cue-id (or (:cue-id instance) (:cue-id command))]
               (if-not (and (= :param/set op) (= :accepted (:status ack)) (subscribers/human-source? source)
-                           (finite? value) (some? instance-id) (id? param))
+                           (finite? value) (some? instance-id) (id? param)
+                           (or (nil? target-instance) (= target-instance instance-id)))
                 recording
                 (let [schema (get-in instance [:definition :params param])
                       source (select-keys source [:adapter :session-id])]
@@ -269,27 +270,29 @@
 (defn observe
   "Fold a committed model. Rows are positioned in the segment the frame
   interval began in. A clock discontinuity opens the next segment after
-  the frame. A new show epoch starts with fresh input baselines."
-  [recording model]
-  (let [last (::last recording)
-        segment (tempo-segment model)]
-    (cond
-      (nil? last) (start recording model)
-      (not= (:epoch last) (:epoch model)) (assoc (note-tempo recording segment) ::last (baseline model))
-      :else
-      (let [index (::segment-index recording)
-            beat (:beat segment)
-            recording (if (some? index)
-                        (-> recording
-                            (assoc ::position [index (segment-offset (::segment recording) (:time-ms segment))])
-                            (event-rows model beat (:event-count last))
-                            (port-rows model beat (:ports last))
-                            (control-rows model beat (:history-id last)))
-                        recording)]
-        (-> recording
-            (update :frames inc)
-            (note-tempo segment)
-            (assoc ::last (baseline model)))))))
+  the frame. A new show epoch starts with fresh input baselines. When given a
+  target instance, keep human parameter writes only for that instance."
+  ([recording model] (observe recording model nil))
+  ([recording model target-instance]
+   (let [last (::last recording)
+         segment (tempo-segment model)]
+     (cond
+       (nil? last) (start recording model)
+       (not= (:epoch last) (:epoch model)) (assoc (note-tempo recording segment) ::last (baseline model))
+       :else
+       (let [index (::segment-index recording)
+             beat (:beat segment)
+             recording (if (some? index)
+                         (-> recording
+                             (assoc ::position [index (segment-offset (::segment recording) (:time-ms segment))])
+                             (event-rows model beat (:event-count last))
+                             (port-rows model beat (:ports last))
+                             (control-rows model beat (:history-id last) target-instance))
+                         recording)]
+         (-> recording
+             (update :frames inc)
+             (note-tempo segment)
+             (assoc ::last (baseline model))))))))
 
 (defn finish
   "The finished bundle: {:recording r :tracks {hash track}}. The recording

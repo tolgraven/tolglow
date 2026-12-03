@@ -544,15 +544,19 @@
               (finally (show/stop! replay))))))
       (finally (show/stop! restored) (show/stop! rt)))))
 
-(deftest a-rehearsal-recording-replays-pitch-loss-and-reopening
+(defn- pitch-route-model [bpm]
   (let [source "audio/bass-pitch-hz"
         patch {:version 1 :id :pitch :revision 1
                :sources {source {:kind :audio :range [20 180] :timeout {:beats 16}}}
                :destinations {:wash {:cue-id :chorus-wash :param :level :range [0.0 1.0] :base 0.0 :combine :max}}
-               :routes [{:id :pitch-to-wash :source source :destination :wash}]}
+               :routes [{:id :pitch-to-wash :source source :destination :wash}]}]
+    (-> (passage/model bpm) (routing/save patch 0.0) (routing/set-enabled true 0.0))))
+
+(deftest a-rehearsal-recording-replays-pitch-loss-and-reopening
+  (let [source "audio/bass-pitch-hz"
         p (assoc (control-passage :level []) :levels
                  (mapv (fn [beat] {:beat beat :stem :bass :level 0.2}) [0.25 0.5 0.75 1.0]))
-        model (-> (passage/model (:bpm p)) (routing/save patch 0.0) (routing/set-enabled true 0.0))
+        model (pitch-route-model (:bpm p))
         pitch-at {125.0 {:bass-pitch-hz 60.0 :bass-pitch-confidence 0.76}
                   250.0 {:bass-pitch-hz nil :bass-pitch-confidence 0.21}
                   375.0 {:bass-pitch-hz 72.0 :bass-pitch-confidence 0.82}
@@ -597,6 +601,99 @@
           playback (rehearsal/run-take p {:model model :signal-tracks bundle})]
       (is (= #{0 2} (:closed-pitch-rows pitch)) "the recording begins with a release of an already open gate")
       (is (= (digests take) (digests playback))))))
+
+(deftest a-selected-live-run-keeps-its-actual-take-identity-and-replays-its-signals
+  (let [p (update (control-passage :level []) :gestures conj
+                  {:beat 1.0 :label "End chorus wash" :select {:cue-id :chorus-wash}
+                   :command {:op :instance/end :force? true}})
+        model (pitch-route-model (:bpm p))
+        outputs (atom {})
+        captured (atom nil)
+        rt (show/create-runtime {:model model :sink {:send! (fn [universes _] (reset! captured (update-vals universes vec)))}
+                                 :live-runs {:record-id "selected"} :workers 1 :workspace-options nil})
+        restored (show/create-runtime {:workers 1 :workspace-options nil})
+        tick! (fn [t]
+                (show/tick! rt t)
+                (swap! outputs assoc t (hash (into (sorted-map) @captured))))
+        command! (fn [command t]
+                   (let [receipt (show/submit! rt :command (assoc command :source passage/push))]
+                     (tick! t)
+                     (deref receipt 3000 {:status :missing})))
+        features! (:features! (show/audio-callbacks rt))]
+    (try
+      (let [capture (recorder/attach-run! rt {:id "selected.pitched" :launch-command-id "washed"})]
+        (features! {:time-ms 0.0 :rms 0.23})
+        (tick! 0.0)
+        (let [launch (command! (assoc (get-in p [:gestures 0 :command]) :command-id "washed") 125.0)
+              instance (:instance-id launch)]
+          (is (= :accepted (:status launch)))
+          (is (= :running (try (recorder/finish! capture)
+                               (catch clojure.lang.ExceptionInfo error (:signal-tracks/error (ex-data error))))))
+          (doseq [[t hz confidence] [[125.0 60.0 0.76] [250.0 nil 0.21] [375.0 72.0 0.82]]]
+            (features! {:time-ms t :bass-pitch-hz hz :bass-pitch-confidence confidence})
+            (tick! (+ t 125.0)))
+          (is (= :accepted (:status (command! {:op :instance/end :instance-id instance :force? true} 625.0))))
+          (features! {:time-ms 625.0 :bass-pitch-hz 90.0 :bass-pitch-confidence 0.95})
+          (tick! 750.0)
+          (let [take (get-in (show/live-runs-record rt) [:takes "selected.1"])
+                bundle (recorder/finish! capture)
+                pitch (signal-tracks/track bundle "audio/bass-pitch-hz")
+                take-digests (mapv @outputs [125.0 250.0 375.0 500.0 625.0])]
+            (is (= :ended (:phase take)))
+            (is (= {:kind :run-take :take-id (:take-id take) :cue-id :chorus-wash :instance-id instance
+                    :start-beat 1/4 :end-beat 5/4}
+                   (get-in bundle [:recording :attached-to])))
+            (is (= [5 0 false] ((juxt :frames :frames-dropped :truncated?) (:recording bundle))))
+            (is (= [[60.0 0.76] [60.0 0.21] [72.0 0.82]] (mapv #(subvec % 2 4) (:rows pitch))))
+            (is (= #{1} (:closed-pitch-rows pitch)))
+            (is (nil? (signal-tracks/track bundle "audio/rms")) "an observation that resolved before launch is outside the take")
+            (is (= bundle (recorder/finish! capture)))
+            (let [put (recorder/store! rt bundle)]
+              (tick! 875.0)
+              (is (= :accepted (:status (deref put 5000 nil)))))
+            (let [restore (show/submit! restored :import {:source (show/export-show-source rt)})]
+              (show/tick! restored 0.0)
+              (is (= :accepted (:status (deref restore 5000 nil)))))
+            (let [loaded (recorder/bundle restored "selected.pitched")
+                  replay (rehearsal/run-take p {:model model :signal-tracks loaded :max-frames 5})
+                  no-signals (rehearsal/run-take p {:model model :max-frames 5})]
+              (is (= bundle loaded))
+              (is (= take-digests (digests replay)))
+              (is (not= take-digests (digests no-signals)))
+              (is (zero? (get-in replay [:signal-replay :undelivered])))))))
+      (finally (show/stop! restored) (show/stop! rt)))))
+
+(deftest a-run-recorder-follows-its-launch-among-overlapping-instances
+  (let [rt (show/create-runtime {:model (passage/model 120.0) :workers 1 :workspace-options nil
+                                 :live-runs {:record-id "overlap" :max-takes 1}})
+        command! (fn [t payload]
+                   (let [receipt (show/submit! rt :command (assoc payload :source passage/push))]
+                     (show/tick! rt t)
+                     (deref receipt 3000 {:status :missing})))
+        launch {:op :cue/launch :cue-id :chorus-wash :launch {:mode :persistent}}
+        write (fn [id value] {:op :param/set :instance-id id :param :level :value value})
+        end (fn [id] {:op :instance/end :instance-id id :force? true})]
+    (try
+      (show/tick! rt 0.0)
+      (let [first-id (:instance-id (command! 125.0 (assoc launch :command-id "earlier")))
+            capture (recorder/attach-run! rt {:id "overlap" :launch-command-id "later" :max-rows 1})
+            selected-id (:instance-id (command! 250.0 (assoc launch :command-id "later")))]
+        (is (and first-id selected-id (not= first-id selected-id)))
+        (is (= :accepted (:status (command! 375.0 (write first-id 0.1)))))
+        (is (= :accepted (:status (command! 500.0 (write selected-id 0.4)))))
+        (is (= :accepted (:status (command! 625.0 (write selected-id 0.6)))))
+        (is (= :accepted (:status (command! 750.0 (end selected-id)))))
+        (let [bundle (recorder/finish! capture)
+              track (signal-tracks/track bundle "control/push-3/chorus-wash/level@push-3-rehearsal")]
+          (is (= "overlap.2" (get-in bundle [:recording :attached-to :take-id])))
+          (is (= [[0.4 selected-id]] (mapv (fn [[_ _ value _ instance]] [value instance]) (:rows track))))
+          (is (= [1 true] ((juxt :dropped :truncated?) track)))
+          (is (= :accepted (:status (command! 875.0 (end first-id)))))
+          (let [next-id (:instance-id (command! 1000.0 launch))]
+            (is (= :accepted (:status (command! 1125.0 (end next-id))))))
+          (is (nil? (get-in (show/live-runs-record rt) [:takes "overlap.2"])))
+          (is (= bundle (recorder/finish! capture)) "a finished bundle outlives the bounded run record")))
+      (finally (show/stop! rt)))))
 
 (deftest archived-audio-replay-keeps-feature-and-pitch-confidence
   (let [recording (:recording (version-one-fixture :ordered))
