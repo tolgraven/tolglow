@@ -1,0 +1,11 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/tmp/tolglow-884-xr8-next/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/tmp/tolglow-884-xr8-next/tmp
+WARNING: agent already refers to: #'clojure.core/agent in namespace: user, being replaced by: #'user/agent
+{:translation {:small {:default nil, :reason :unsupported-attribute}, :large {:default nil, :reason :unsupported-attribute}}}
+Execution error (ExceptionInfo) at user/require! (capture.clj:43).
+XR8 capture assertion failed
+
+Full report at:
+/tmp/tolglow-884-xr8-next/tmp/clojure-14383040340265752854.edn
+Error encountered performing task 'run' with profile(s): 'base,system,user,provided,dev,offline'
+Suppressed exit

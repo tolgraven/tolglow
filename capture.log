@@ -1,0 +1,10 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/tmp/tolglow-884-xr8-next/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/tmp/tolglow-884-xr8-next/tmp
+WARNING: agent already refers to: #'clojure.core/agent in namespace: user, being replaced by: #'user/agent
+{:translation {:small {:default :dimmer-pulse, :rejected []}, :large {:default :dimmer-pulse, :rejected []}}}
+:small-off {:peak-hz 10, :capacity-share 0.125, :held-packets 0, :events []}
+:small-on {:peak-hz 10, :capacity-share 0.125, :held-packets 0, :events []}
+:large-off {:peak-hz 10, :capacity-share 0.875, :held-packets 0, :events []}
+:large-on {:peak-hz 3, :capacity-share 0.875, :held-packets 33, :events [{:limit-hz 3, :reasons [:luminance], :scope :direct-agent-launch, :held-heads 7, :reason :flash-guard, :status :limiting, :instance-ids ["0:2"], :rate-hz 3}]}
+:large-operator {:peak-hz 10, :capacity-share 0.875, :held-packets 0, :events []}
+:fast-unknown-off {:peak-hz 11, :capacity-share 0.125, :held-packets 0, :events []}

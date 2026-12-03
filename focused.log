@@ -1,0 +1,9 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/tmp/tolglow-884-xr8-next/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/tmp/tolglow-884-xr8-next/tmp
+
+lein test tolglow.rig.capability-substitution-test
+
+lein test tolglow.flash-guard-test
+
+Ran 51 tests containing 1113 assertions.
+0 failures, 0 errors.
