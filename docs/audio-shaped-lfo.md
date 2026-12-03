@@ -192,7 +192,7 @@ confidence at least 0.8 and the pitch within 1 Hz of 82.5 Hz. At 180 BPM and
 −30 ms the guard moves the tail onto the delayed synth's 3/8-beat echo attack.
 The paced capture and shape workers also check +10 ms at 120 BPM and −25 ms
 at 180 BPM. These tolerances describe the injected passage and fixed offsets.
-Device-clock drift and hardware qualification remain open on [#912](https://github.com/tolgraven/tolglow/issues/912).
+Hardware qualification remains open on [#912](https://github.com/tolgraven/tolglow/issues/912).
 
 Before the guard, the delayed synth scored 0.91–0.93 when its audio led the
 transport by 50 samples (roughly 1 ms at 48 kHz), 0.62–0.66 at 100 samples,
@@ -200,6 +200,32 @@ and 0 at 300 samples. The incoming downbeat was inside YIN's 67 ms full-band
 tail. The original paced QA source also failed this way when it started its
 passage at the beat of its first read. The source now reports its opening
 time as `:started-at-ms`. [#878](https://github.com/tolgraven/tolglow/issues/878)
+
+## Device sample clocks
+
+JavaSound capture measures the input device's sample clock against the host.
+One-second minimum delivery delays feed a fit over up to 16 seconds. The
+fit adjusts sample timestamps and accounts for queued input frames. Capture
+status exposes the estimate, correction, timing state and actual observation
+size in `[:metrics :clock-drift]`. Files and injected host-clock sources retain
+their existing timestamps and block size.
+
+Capture accepts settings from 1 through 16,384 frames. JavaSound still requests
+the configured buffer size. For a device-clock source, the worker reads at most
+1,024 frames or 50 ms, whichever is shorter, for each drift observation and
+analysis block. This bounds timestamp corrections between blocks and gives the
+delay-floor fit more observations at low sample rates.
+
+A correction beyond the tracking bound or too far behind its target makes the
+capture timing invalid. If the arrival clamp would overlap the previous block
+by more than half a sample, capture restarts sample analysis at the corrected
+timestamp. That block carries invalid musical timing and discards the
+interrupted cycle window. The next complete window can be shaped.
+
+The deterministic device-clock measurements and before-and-after clamp
+reproduction are recorded in the [#912 evidence](https://github.com/tolgraven/tolglow/issues/912#issuecomment-7357471613).
+A physical input trace is still required to establish driver delivery cadence
+and hardware timestamp accuracy.
 
 ## Measured
 
