@@ -216,3 +216,62 @@
         (is (seq held))
         (is (apply = held) (pr-str (distinct held)))
         (is (not= (first held) (reduce max after)))))))
+
+
+(deftest a-stem-and-manual-knob-turn-keep-their-own-modulation-provenance
+  (doseq [envelope [nil {:attack {:beats 1}}]]
+    (testing (if envelope "enveloped link" "direct link")
+      (let [swell {:id :swell :version 1
+                   :params {:swell {:type :number :default 0.0 :bounds [0.0 1.0]}}
+                   :outputs {:dimmer {:op :param :key :swell}}}
+            initial (-> (model)
+                        (assoc-in [:registry :effects :swell] swell)
+                        (assoc-in [:registry :cues :knob] {:id :knob :version 1 :effect-id :swell}))
+            runtime (show/create-runtime {:model initial :workspace-options nil :recovery false
+                                          :workers 1 :sink {:send! (fn [_ _])}})
+            at! (fn [ms type payload]
+                  (let [receipt (show/submit! runtime type payload)]
+                    (show/tick! runtime ms)
+                    (let [result (deref receipt 3000 {:status :stalled})]
+                      (is (= :accepted (:status result)) (pr-str [type result]))
+                      result)))
+            current #(:model @(:state runtime))]
+        (try
+          (let [wash (:instance-id (at! 0.0 :command {:op :cue/launch :cue-id :wash}))
+                cue (:instance-id (at! 0.0 :command {:op :cue/launch :cue-id :knob}))
+                target {:kind :param :cue-id :wash :param :level}
+                link (cond-> {:id "dimmer" :range [0.0 1.0] :destination target}
+                       envelope (assoc :envelope envelope))]
+            (at! 0.0 :command {:op :knob/create :knob-id :swell :name "Swell" :links [link]})
+            (at! 0.0 :modulation-start {:id :pulse :seed 4 :every {:beats 1}
+                                       :select {:instance-ids [wash]} :params [:level] :ranges {:level [0.1 0.2]}})
+            (doseq [route! [#(stems/route-level! runtime :guitar :knob :swell {:range [0.0 0.4]})
+                            #(stems/route-knob! runtime :guitar :swell)]]
+              (let [{:keys [saved enabled]} (route!)]
+                (show/tick! runtime 0.0)
+                (is (= :accepted (:status (deref saved 3000 nil))))
+                (is (= :accepted (:status (deref enabled 3000 nil))))))
+            ((:features! (show/audio-callbacks runtime)) {:time-ms 10.0 :stems {:guitar {:level 0.75 :onset-count 0}}
+                                                         :capture {:run-id "stem-provenance"}})
+            (show/tick! runtime 20.0)
+            (when envelope
+              (is (= {:type :patch :origin :patch :patch-id :stems}
+                     (get-in (current) [:knobs :knobs :swell :motion "dimmer" :source]))))
+            (doseq [time [200.0 400.0 600.0]] (show/tick! runtime time))
+            (is (= 0.75 (get-in (current) [:instances wash :params :level])))
+            (is (< (abs (- 0.3 (get-in (current) [:instances cue :params :swell]))) 1.0e-9))
+            (is (nil? (get-in (current) [:modulation :holds wash :level])))
+            (is (number? (get-in (show/snapshot runtime) [:modulation :overrides wash :level])))
+            (let [commands (map #(get-in (current) [:control :history % :command])
+                                (get-in (current) [:control :history-order]))
+                  linked-writes (filter #(and (= :param/set (:op %)) (= wash (:instance-id %))) commands)]
+              (is (seq linked-writes))
+              (is (every? #(= {:type :patch :origin :patch :patch-id :stems}
+                              (select-keys (:source %) [:type :origin :patch-id]))
+                          linked-writes)))
+            (at! 610.0 :command {:op :knob/set :knob-id :swell :value 0.2})
+            (doseq [time [800.0 1000.0 1200.0]] (show/tick! runtime time))
+            (is (= 0.2 (get-in (current) [:instances wash :params :level])))
+            (is (contains? (get-in (current) [:modulation :holds wash :level]) :until-beat))
+            (is (nil? (get-in (show/snapshot runtime) [:modulation :overrides wash :level]))))
+          (finally (show/stop! runtime)))))))

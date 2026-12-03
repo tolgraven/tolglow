@@ -191,7 +191,7 @@
            (when-not (or (nil? dangling) (and (map? dangling) (keyword? (:reason dangling))))
              ["A dangling marker needs a keyword :reason"]))))))
 
-(def ^:private source-keys #{:adapter :session-id :device-id :scheduled-event-id})
+(def ^:private source-keys #{:adapter :session-id :device-id :scheduled-event-id :type :origin :patch-id})
 
 (defn- motion-entry?
   "A well-formed in-flight move: a 0–1 :from level, finite :start beat and
@@ -903,7 +903,7 @@
     0.0))
 
 (defn- move-source [source]
-  (when (map? source) (not-empty (select-keys source [:adapter :session-id :device-id :scheduled-event-id]))))
+  (when (map? source) (not-empty (select-keys source source-keys))))
 
 (defn- outgoing-brake
   "Keep the inherited brake until its planned braking segment has finished,

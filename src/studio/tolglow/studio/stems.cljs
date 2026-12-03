@@ -95,8 +95,8 @@
 
 (rf/reg-event-fx :stems/route-knob
   (fn [{:keys [db]} [_ stem knob]]
-    ;; The owner resolves the knob's text ID to a knob made with a keyword ID.
-    (let [spec (stem-routes/with-knob-route (current-spec db) (keyword stem) knob {})]
+    (let [knob-id (patchbay/selected-knob-id db knob)
+          spec (stem-routes/with-knob-route (current-spec db) (keyword stem) knob-id {})]
       {:db (assoc-in db [:stems :pending] [stem :knob])
        :studio/http {:path "/api/patch/save" :body (merge (show-identity db) {:source (pr-str spec)})
                      :on-success [:stems/knob-saved stem knob] :on-failure [:stems/failed]}})))
@@ -114,13 +114,13 @@
 
 (rf/reg-sub :stems/state (fn [db _] (:stems db)))
 
-(rf/reg-sub :stems/show (fn [db _] {:show (:show db) :spec (current-spec db)}))
+(rf/reg-sub :stems/show (fn [db _] {:show (:show db) :knobs (patchbay/knob-options db) :spec (current-spec db)}))
 
 (defn- level-text [level-db] (if (number? level-db) (str (.toFixed level-db 1) " dB") "—"))
 
 (defn- route-lines [cues knobs {:keys [onsets ports]}]
   (let [cue-name (fn [id] (or (some #(when (= (wire id) (wire (:id %))) (:name %)) cues) (wire id)))
-        knob-name (fn [id] (or (some #(when (= (wire id) (wire (:id %))) (:name %)) knobs) (wire id)))]
+        knob-name (fn [id] (or (some #(when (= id (:id %)) (:label %)) knobs) (wire id)))]
     (concat
      (for [{:keys [subscriber-id enabled? actions]} onsets
            {:keys [op select]} actions :when (= "cue/launch" (wire op))]
@@ -130,14 +130,14 @@
         [:button.icon-button {:type "button" :aria-label (str "Remove " (wire subscriber-id))
                               :on-click #(rf/dispatch [:stems/unroute-onset subscriber-id])} "×"]])
      (for [{:keys [route-id feature cue-id param knob-id]} ports]
-       ^{:key (str "port-" (wire route-id))}
+       ^{:key (str "port-" (pr-str route-id))}
        (if knob-id
          [:li.stem-route {:data-kind "knob"} [:span (str (str/capitalize (wire feature)) " → knob " (knob-name knob-id))]]
          [:li.stem-route {:data-kind "level"} [:span (str (str/capitalize (wire feature)) " → " (cue-name cue-id) " · " (wire param))]])))))
 
-(defn- route-form [stem show busy?]
+(defn- route-form [stem show knobs busy?]
   (let [choice (r/atom {:cue "" :param "" :knob ""})]
-    (fn [stem show busy?]
+    (fn [stem show knobs busy?]
       (let [{:keys [cue param knob]} @choice
             params (patchbay/parameter-options show cue)]
         [:div.stem-route-form
@@ -158,7 +158,7 @@
          [:label [:span "Knob"]
           [:select {:aria-label (str stem " knob") :value (or knob "") :on-change #(swap! choice assoc :knob (text %))}
            [:option {:value ""} "Linked knob"]
-           (for [k (get-in show [:knobs :knobs])] ^{:key (wire (:id k))} [:option {:value (wire (:id k))} (:name k)])]]
+           (for [{:keys [value label]} knobs] ^{:key value} [:option {:value value} label])]]
          [:button.button {:type "button" :disabled (or busy? (str/blank? knob))
                           :on-click #(rf/dispatch [:stems/route-knob stem knob])} "Turn knob with level"]]))))
 
@@ -178,7 +178,7 @@
       :component-will-unmount (fn [_] (some-> @timer js/clearTimeout))
       :reagent-render (fn [_count] [:i.stem-onset {:class (when @lit? "lit") :aria-hidden true}])})))
 
-(defn- stem-card [{:keys [id channel preset]} feature routes show busy?]
+(defn- stem-card [{:keys [id channel preset]} feature routes show knobs busy?]
   (let [count (:onset-count feature)
         stem (wire id) level (max 0 (min 1 (or (:level feature) 0)))]
     [:article.stem-card {:aria-label (str "Stem " stem)}
@@ -198,9 +198,9 @@
                                        "—")]]
       [:div [:small "Last onset"] [:strong (if (number? (:last-onset-beat feature))
                                              (str "beat " (.toFixed (:last-onset-beat feature) 2)) "—")]]]
-     (let [lines (route-lines (:cues show) (get-in show [:knobs :knobs]) routes)]
+     (let [lines (route-lines (:cues show) knobs routes)]
        (if (seq lines) [:ul.stem-routes lines] [:p.small.muted "Not routed yet."]))
-     [route-form stem show busy?]]))
+     [route-form stem show knobs busy?]]))
 
 (defn- editor [s width running?]
   (let [rows (get-in s [:audio-form :stems] [])
@@ -231,7 +231,7 @@
     :reagent-render
     (fn [s]
       (let [{:keys [subscribers pending error notice]} @(rf/subscribe [:stems/state])
-            {:keys [show spec]} @(rf/subscribe [:stems/show])
+            {:keys [show knobs spec]} @(rf/subscribe [:stems/show])
             audio (:audio s) running? (contains? #{"starting" "running" "stopping"} (:state audio))
             width (js/Number (get-in s [:audio-form :channels]))
             configured (get-in audio [:config :stems])
@@ -251,6 +251,6 @@
            [:div.stem-cards
             (for [stem configured]
               ^{:key (wire (:id stem))}
-              [stem-card stem (feature-of (:id stem)) (get routes (keyword (wire (:id stem)))) show (some? pending)])])
+              [stem-card stem (feature-of (:id stem)) (get routes (keyword (wire (:id stem)))) show knobs (some? pending)])])
          (when error [:p.connection-error {:role "alert"} error])
          (when notice [:p.small {:role "status"} notice])]))}))
