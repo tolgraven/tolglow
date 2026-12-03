@@ -272,7 +272,7 @@
                   instance (get-in model [:instances instance-id])
                   cue-id (or cue-id (:cue-id instance) (:cue-id command))
                   schema (or schema (get-in instance [:definition :params param]))
-                  gesture (when (and write (id? (:adapter source))
+                  gesture (when (and write (subscribers/human-source? source)
                                      (not (#{:live-playback :tolglow-feedback} (:origin source)))
                                      (every? id? [operator-id control-id gesture-id]))
                             [operator-id control-id gesture-id op (:type schema)])]

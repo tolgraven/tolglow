@@ -191,8 +191,9 @@ Live clip playback continues to use the run record's existing parameter moves.
 Pass `:record-gestures? true` to `tracks/attach!` or `tracks/attach-run!` to
 record numeric operator samples and cancellation values. The owner supplies
 the canonical value of each accepted write before a later command can replace
-it. Each row keeps the same position and recording-wide order as other signal
-rows. The track also identifies the gesture and its owner at each gesture row.
+it. The trace admits changed values from recognized human controller adapters.
+Each row keeps the same position and recording-wide order as other signal rows.
+The track also identifies the gesture and its owner at each gesture row.
 Ordinary undo still records one transaction per completed edit.
 
 ```clojure

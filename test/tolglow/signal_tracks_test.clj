@@ -535,6 +535,15 @@
                                   [(merge second-gesture (assoc (sample 1 0.3) :command-id "second-sample")) true]
                                   [(assoc overwrite :value 0.9) false]
                                   [(assoc second-gesture :op :gesture/cancel) true]]))))
+        (doseq [[index source] [[1 {:adapter :automation}]
+                                [2 {:adapter :push-3 :session-id "trace" :origin :live-playback}]]]
+          (let [non-human (assoc gesture :source source :gesture-id (str "non-human-" index))]
+            (is (= [:accepted :accepted :accepted]
+                   (mapv :status
+                         (run! (+ 250.0 (* 125.0 index))
+                               [[(assoc non-human :op :gesture/begin :temporary? true) true]
+                                [(assoc non-human :op :gesture/sample :sequence 1 :value 0.35) true]
+                                [(assoc non-human :op :gesture/cancel) true]]))))))
         (is (= 0.9 (get-in @(:state runtime) [:model :instances id :params :level])))
         (let [bundle (wire/decode (wire/encode (recorder/finish! capture)))
               track (signal-tracks/track bundle "control/push-3/ember/level@trace")]
