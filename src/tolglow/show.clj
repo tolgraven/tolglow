@@ -465,14 +465,17 @@
   [runtime]
   (group-channels/projection (:model @(:state runtime))))
 
-(defn- hold-manual-params [model result {:keys [op source instance-id param control-id gesture-id]} authority]
+(defn- hold-manual-params [model result {:keys [op source instance-id param control-id gesture-id component]} authority]
   (let [owner (when (#{:gesture/sample :gesture/end :gesture/cancel} op)
                 [(:operator-id authority) control-id gesture-id])]
     (cond
       (#{:gesture/end :gesture/cancel} op)
       (if (get-in result [:model :modulation])
-        (update-in result [:model :modulation] modulation/settle-gesture-hold instance-id param owner
-                   (= :gesture/end op))
+        (let [commit? (and (= :gesture/end op)
+                           (or (nil? component)
+                               (not= (edit-history/position (get-in model [:control :edit-history]))
+                                     (get-in result [:ack :history-position]))))]
+          (update-in result [:model :modulation] modulation/settle-gesture-hold instance-id param owner commit?))
         result)
 
       (or authority (and (not= :patch (:type source)) (not= :live-playback (:origin source))))

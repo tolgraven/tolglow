@@ -518,6 +518,54 @@
           (is (empty? (:errors (device-session/snapshot device)))))
         (finally (show/stop! runtime))))))
 
+(deftest component-ends-commit-modulation-only-when-they-record-an-edit
+  (doseq [[scenario cursor discarded after hold-after]
+          [[:no-op 0 nil [0.25 0.5 0.75] {:until-beat 4}]
+           [:external-write 0 :history-conflict [0.4 0.7 0.8] {:until-beat 4}]
+           [:ordinary-edit 1 nil [0.375 0.5 0.75] {:until-beat nil}]]]
+    (testing (name scenario)
+      (let [model (assoc-in (demo/model) [:registry :effects :ember :params :offset]
+                            {:type :vector :size 3 :bounds [0 1] :default [0.25 0.5 0.75]})
+            runtime (show/create-runtime {:model model :workspace-options nil :workers 1 :recovery false})
+            authority {:operator-id "component-operator"}]
+        (try
+          (let [id (:instance-id (apply-at! runtime :command {:op :cue/launch :cue-id :ember} 0))
+                model #(:model @(:state runtime))
+                hold #(get-in (model) [:modulation :holds id :offset])
+                history #(get-in (model) [:control :edit-history])
+                offset #(get-in (model) [:instances id :params :offset])
+                send! (fn [time payload] (apply-at! runtime :command payload time authority))
+                x {:instance-id id :param :offset :component 0 :control-id :x :gesture-id :turn-x}
+                y (assoc x :component 1 :control-id :y :gesture-id :turn-y)]
+            (is (= :accepted (:status (apply-at! runtime :modulation-start
+                                                {:id :active :seed 42 :every {:beats 1/4} :params [:level]
+                                                 :select {:instance-ids [id]} :ranges {:level [0.1 0.4]}} 100))))
+            (is (= :accepted (:status (apply-at! runtime :modulation-hold
+                                                {:instance-id id :params [:offset] :until-beat 4} 110))))
+            (is (= :accepted (:status (send! 120 (assoc x :op :gesture/begin)))))
+            (is (= :accepted (:status (send! 130 (assoc y :op :gesture/begin :temporary? true)))))
+            (is (= :accepted (:status (send! 140 (assoc x :op :gesture/sample :sequence 1 :value 0.375)))))
+            (is (= :accepted (:status (send! 150 (assoc y :op :gesture/sample :sequence 1 :value 0.625)))))
+            (is (= [0.375 0.625 0.75] (offset)))
+            (is (nil? (:until-beat (hold))))
+            (case scenario
+              :no-op (is (= :accepted (:status (send! 160 (assoc x :op :gesture/sample :sequence 2 :value 0.25)))))
+              :external-write
+              (is (= :accepted (:status (apply-at! runtime :command
+                                                  {:op :param/set :instance-id id :param :offset :value after
+                                                   :source {:type :patch :origin :live-playback}} 160))))
+              :ordinary-edit nil)
+            (let [end (send! 170 (assoc x :op :gesture/end :last-sequence (if (= :no-op scenario) 2 1)))]
+              (is (= [:accepted cursor discarded] ((juxt :status :history-cursor :discarded) end))))
+            (is (= [[:instance-param id :offset 1]] (vec (keys (:open (history))))))
+            (is (nil? (:until-beat (hold))) "The sampled sibling still holds modulation.")
+            (let [cancel (send! 180 (assoc y :op :gesture/cancel))]
+              (is (= [:accepted cursor discarded] ((juxt :status :history-cursor :discarded) cancel))))
+            (is (= after (offset)))
+            (is (= hold-after (hold)))
+            (is (empty? (:open (history)))))
+          (finally (show/stop! runtime)))))))
+
 (defn- open-history-push! [runtime & [options]]
   (let [input (atom nil)
         midi {:open! (fn [receive!] (reset! input receive!) :capture)
