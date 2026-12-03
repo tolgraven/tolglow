@@ -4,6 +4,7 @@
             [afterglow.runtime.replay :as replay]
             [clojure.test :refer [deftest is]]
             [tolglow.automation.prediction :as prediction]
+            [tolglow.composition.response :as response]
             [tolglow.effects :as fx]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.modulation :as modulation]
@@ -265,6 +266,72 @@
         (is (= [51 102 0 0 204 153 0 0] (subvec forecast 0 8)))
         (submit-at! runtime 100 :command {:op :cue/launch :cue-id :prospective :launch launch})
         (is (= (peek @packets) forecast)))
+      (finally (show/stop! runtime)))))
+
+(deftest hypothetical-frame-applies-the-authored-response-to-running-and-proposed-cues
+  (let [packets (atom [])
+        runtime (virtual-show packets)
+        preview (fn [proposals] (forecast-packet (show/hypothetical-frame runtime proposals)))
+        proposal [{:id :prospective :params {:draw 0.8}}]
+        mute {:id :mute :params [:draw] :operation :multiply :range [0.0 0.0]}]
+    (try
+      (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current})
+      (submit-at! runtime 0 :response mute)
+      (let [snapshot @(:state runtime)
+            sent @packets]
+        (is (zero? (get (peek sent) 0)))
+        (is (= (peek sent) (preview [])))
+        (is (= [0 0] (mapv (preview proposal) [0 4])))
+        (is (identical? snapshot @(:state runtime)))
+        (is (= sent @packets)))
+      (submit-at! runtime 1 :response-delete {:id :mute})
+      (is (nil? (::prediction/authored-response @(:state runtime))))
+      (is (= (peek @packets) (preview [])))
+      (is (= [51 204] (mapv (preview proposal) [0 4])))
+      (finally (show/stop! runtime)))))
+
+(deftest hypothetical-frame-reuses-the-owner-response-with-held-and-paused-clocks
+  (let [packets (atom [])
+        runtime (virtual-show packets)
+        check-preview (fn [proposals]
+                        (let [snapshot @(:state runtime)
+                              cached @(:response-cache runtime)
+                              sent @packets
+                              compile! (fn [_] (throw (ex-info "Forecast recompiled the owner response" {})))]
+                          (is (identical? (:middleware cached) (::prediction/authored-response snapshot)))
+                          (with-redefs [response/compile-middleware compile!]
+                            (is (= (peek sent) (forecast-packet (show/hypothetical-frame runtime []))))
+                            (let [a (forecast-packet (show/hypothetical-frame runtime proposals))]
+                              (is (= a (forecast-packet (show/hypothetical-frame runtime proposals))))
+                              (is (identical? snapshot @(:state runtime)))
+                              (is (identical? cached @(:response-cache runtime)))
+                              (is (= sent @packets))
+                              a))))]
+    (try
+      (let [id (:instance-id (submit-at! runtime 0 :command
+                                        {:op :cue/launch :cue-id :current :launch {:params {:draw 1.0}}}))]
+        (submit-at! runtime 0 :response {:id :swell :params [:draw] :envelope {:attack {:ms 4000}}})
+        (submit-at! runtime 1 :modulation-bind
+                    {:instance-id id :param :draw
+                     :binding {:type :lfo :waveform :saw :period {:beats 1}
+                               :phase-reference :transport :from 0.8 :to 0.8}})
+        (show/tick! runtime 1000)
+        (is (= 0.8 (get-in @(:state runtime) [:resolved-param-overrides id :draw])))
+        (is (= 1.0 (get-in @(:state runtime) [:model :instances id :params :draw])))
+        (is (= [51 51] (mapv (check-preview [{:id :prospective :params {:draw 0.8}}]) [0 4])))
+        (submit-at! runtime 1100 :command {:op :instance/pause :instance-id id})
+        (let [held (get (peek @packets) 0)]
+          (show/tick! runtime 1500)
+          (is (= held (get (check-preview []) 0)))
+          (submit-at! runtime 2000 :command {:op :transport/set :transport {:playing? false}})
+          (show/tick! runtime 5000)
+          (is (= held (get (check-preview []) 0)))
+          (submit-at! runtime 5000 :command {:op :transport/set :transport {:playing? true}})
+          (show/tick! runtime 6000)
+          (is (= held (get (check-preview []) 0)))
+          (submit-at! runtime 6000 :command {:op :instance/resume :instance-id id})
+          (show/tick! runtime 6100)
+          (is (< held (get (check-preview []) 0)))))
       (finally (show/stop! runtime)))))
 
 (deftest hypothetical-frame-refuses-a-stale-or-missing-owner-render

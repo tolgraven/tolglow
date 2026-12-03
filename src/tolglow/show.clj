@@ -410,8 +410,8 @@
 (defn hypothetical-frame
   "Forecast registered cue launches over a copy of the last committed show.
   Existing instances keep their committed revisions, resolved parameters and
-  layer priorities. The raw forecast uses the sampled master, effect groups,
-  pause look and held fixture positions. Pass [] to evaluate the copied
+  layer priorities. The raw forecast uses the sampled master, authored
+  responses, effect groups, pause look and held fixture positions. Pass [] to evaluate the copied
   instances at the committed time. Read the snapshot for the actual packet.
   A missing or failed owner frame refuses the forecast."
   [runtime cues]
@@ -4012,10 +4012,9 @@
         model (variable-blocks/collect-events model (:variable-observation before) variables)
         variable-inputs (when variables (:variables (variable-blocks/resolved model variables)))
         sampling (when sampling-session (vreset! sampling-session (cadence/begin runtime before model)))
+        active-responses? (some #(not= false (:enabled? %)) (:responses model))
         ;; Display response leases poll external predicates; only the live owner reads them.
-        response-frame (when (and (not audition?)
-                                  (some #(not= false (:enabled? %)) (:responses model))
-                                  (response-samples-demanded? runtime))
+        response-frame (when (and (not audition?) active-responses? (response-samples-demanded? runtime))
                          {:show-id (:show-id model) :epoch (:epoch model) :time-ms time-ms
                           :transport-generation @(:presentation-clock runtime)
                           :frame-number (inc (get model :frame-number 0))
@@ -4205,6 +4204,8 @@
               (lighting-levels/publish updated (lighting-scenes/groups updated) (:lighting-capacity frame)))
      :output frame :variable-observation variables :video-latch video-latch
      ::prediction/frame-master frame-master
+     ;; Only the authored transform is pure. Lease predicates and capture stay owner-only.
+     ::prediction/authored-response (when active-responses? response)
      ;; The light gain the fixtures rendered with; projector outputs follow it (#673).
      :projector-gain (if (:blackout? render-options) 0.0 (double (:master render-options)))
      ::waveforms/response-frame response-frame

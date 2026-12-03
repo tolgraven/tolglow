@@ -40,9 +40,10 @@ use `tolglow.expressive/preview` with a declared device kind.
 `(show/hypothetical-frame runtime [{:id :ember}])` previews a registered cue
 using its admitted definition and launch parameters at the committed instant.
 The preview keeps live state and output sink history intact. Running cues keep
-their committed revisions, sampled parameters and layer priorities. The raw
-render applies effect group levels, the last sampled master and the configured
-pause look. A fixture keeps its committed position on axes with no writer.
+their committed revisions, sampled parameters and layer priorities. The forecast
+applies the owner's authored response envelopes after the sampled parameter
+overrides. The raw render applies effect group levels, the last sampled master
+and the configured pause look. A fixture keeps its committed position on axes with no writer.
 Synchronized aim path launch checks use the committed pose. Pass `[]` to sample at the
 committed time. While playing, a launch preview samples at the longest attack
 of the admitted cues, with the sampled inputs held steady. While stopped, both

@@ -43,7 +43,7 @@
                     [model (max offset (attack-ms definition clock))])))
               [initial start-offset] (map-indexed vector cues)))))
 
-(defn- sample-frame [model patch cues time-ms standby-block {:keys [params priorities output master] :as capture}]
+(defn- sample-frame [model patch cues time-ms standby-block {:keys [params priorities output master authored-response] :as capture}]
   (let [clock (time/frame-clock (assoc model :time-ms time-ms))
         [prediction-model attack-offset] (admit-cues model cues clock capture)
         ;; The owner holds both effect clocks while stopped (#699). While
@@ -62,7 +62,10 @@
                            prediction-model)
         overrides (when (seq params) (select-keys params existing-ids))
         priorities (when (seq priorities) (select-keys priorities existing-ids))
-        inputs (when (seq overrides) (modulation/middleware overrides))
+        modulation-inputs (when (seq overrides) (modulation/middleware overrides))
+        inputs (if (and authored-response modulation-inputs)
+                 (comp authored-response modulation-inputs)
+                 (or authored-response modulation-inputs))
         compile-step (fn [definition]
                        (let [step (compiler/compile-effect definition)]
                          (state-migration/attach nil definition
@@ -72,7 +75,7 @@
         group-levels (when capture (group-channels/frame-levels prediction-model))
         result (engine/advance (assoc prediction-model :transport sample-clock)
                                (cond-> {:time-ms sample-time :fixtures (:fixtures patch) :transport sample-clock}
-                                 inputs (assoc :keyframe-params overrides)
+                                 modulation-inputs (assoc :keyframe-params overrides)
                                  (seq priorities) (assoc ::engine/priority-overrides priorities)
                                  group-levels (assoc ::engine/opacity-factors group-levels))
                                compile-step)
@@ -110,7 +113,7 @@
   resolved inputs fixed. Prospective launches use their requested parameters.
   A supplied patch cache is used only for the snapshot's fixture vector."
   ([snapshot cues] (committed-frame snapshot cues nil))
-  ([{:keys [model resolved-param-overrides parameter-samples output status ::frame-master]}
+  ([{:keys [model resolved-param-overrides parameter-samples output status ::frame-master ::authored-response]}
     cues {:keys [fixtures compiled]}]
    (when (or (:error status) (nil? output) (nil? frame-master))
      (throw (ex-info "A newly rendered owner frame is required for a forecast"
@@ -122,4 +125,5 @@
      (sample-frame model patch cues (:time-ms model 0.0) nil
                    {:params resolved-param-overrides
                     :priorities (:priority-overrides parameter-samples)
+                    :authored-response authored-response
                     :output output :master frame-master}))))
