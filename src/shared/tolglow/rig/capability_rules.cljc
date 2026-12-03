@@ -12,8 +12,8 @@
           :white [:white-to-rgb]}})
 
 (def layout-type-ids
-  "Stable fixture-pair IDs for density preferences on untyped pixel layouts."
-  {:path :pixel-layout/path :grid :pixel-layout/grid})
+  "Tagged pair IDs for density preferences on untyped pixel layouts."
+  {:path [:pixel-layout :path] :grid [:pixel-layout :grid]})
 
 (def max-overrides 128)
 
@@ -24,6 +24,19 @@
 
 (defn- fixture-pair? [pair]
   (and (vector? pair) (= 2 (count pair)) (every? fixture-type-id? pair)))
+
+(defn layout-pair?
+  "Recognize a directed strip/matrix pair of generic layout IDs."
+  [pair]
+  (let [{:keys [path grid]} layout-type-ids]
+    (and (vector? pair) (every? vector? pair)
+         (or (= [path grid] pair) (= [grid path] pair)))))
+
+(defn- pair? [pair]
+  (or (fixture-pair? pair) (layout-pair? pair)))
+
+(defn- pair-attribute? [pair attribute]
+  (or (= :density attribute) (fixture-pair? pair)))
 
 (defn- order? [attribute order]
   (when-let [row (get-in table [:rows attribute])]
@@ -53,11 +66,14 @@
         (refuse! [:settings settings-scope :overrides]
                  (str "Expected up to " max-overrides " fixture-type pairs")))
       (reduce-kv (fn [settings pair rows]
-                   (when-not (and (fixture-pair? pair) (map? rows) (seq rows))
-                     (refuse! [:settings settings-scope :overrides pair] "Expected a fixture-type pair and at least one capability row"))
+                   (when-not (and (pair? pair) (map? rows) (seq rows))
+                     (refuse! [:settings settings-scope :overrides pair] "Expected a fixture-type pair or a strip/matrix pair with at least one capability row"))
                    (let [rows (cond-> rows
                                 (contains? rows :density) (update :density #(expand-saved-order :density %)))]
                      (doseq [[attribute order] rows]
+                       (when-not (pair-attribute? pair attribute)
+                         (refuse! [:settings settings-scope :overrides pair attribute]
+                                  "A generic strip/matrix preference supports only density"))
                        (when-not (order? attribute order)
                          (refuse! [:settings settings-scope :overrides pair attribute]
                                   "Place each candidate of a supported capability row exactly once")))
@@ -65,13 +81,15 @@
                  value overrides))))
 
 (defn edit-settings
-  "Reorder one fixture-pair row, or clear its preference with :order nil.
+  "Reorder one fixture-type or generic layout pair, or clear its row with :order nil.
   When supplied, :expected-order must match the saved row (nil for no override).
   The legacy density order is expanded for both saved rows and their guards."
   [current {:keys [fixture-pair attribute order expected-order] :as edit}]
   (when-not (and (= #{:fixture-pair :attribute :order} (disj (set (keys edit)) :expected-order))
-                 (fixture-pair? fixture-pair))
-    (refuse! [:fixture-pair] "Supply a source and target fixture type, attribute and candidate order"))
+                 (pair? fixture-pair))
+    (refuse! [:fixture-pair] "Supply two fixture types or a directed strip/matrix pair"))
+  (when-not (pair-attribute? fixture-pair attribute)
+    (refuse! [:attribute] "A generic strip/matrix preference supports only density"))
   (when-not (and (get-in table [:rows attribute]) (or (nil? order) (order? attribute order)))
     (refuse! [:order] "Place each candidate of a supported capability row exactly once or clear the row"))
   (let [expected-order (expand-saved-order attribute expected-order)
@@ -88,8 +106,9 @@
                   (update current :overrides dissoc fixture-pair))))))
 
 (defn candidate-order
-  "Use type IDs from patched heads; untyped fixtures use the built-in row."
-  [model attribute source target]
-  (let [saved (settings (get-in model [:settings settings-scope]))
-        pair (mapv :fixture-type-id [source target])]
-    (get-in saved [:overrides pair attribute] (get-in table [:rows attribute]))))
+  "Use a directed pair or the type IDs of two patched heads."
+  ([model attribute pair]
+   (let [saved (settings (get-in model [:settings settings-scope]))]
+     (get-in saved [:overrides pair attribute] (get-in table [:rows attribute]))))
+  ([model attribute source target]
+   (candidate-order model attribute (mapv :fixture-type-id [source target]))))

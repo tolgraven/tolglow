@@ -365,12 +365,14 @@ many matrix pixels as strip pixels.
 Extrusion remains the default when the strip count equals the column count.
 To prefer a snake on ordinary generated layouts, save the density order on
 the target show. Use the actual source and target fixture-type IDs when every
-pixel in each layout has the same declared type.
+pixel in each layout has the same declared type. The tagged pair in this
+example addresses layouts independently of preferences for real fixture types.
+Generic layout pairs support density in either direction.
 
 ```clojure
 (show/submit! matrix-runtime :settings
   {:scope :capability-substitution
-   :values {:fixture-pair [:pixel-layout/path :pixel-layout/grid]
+   :values {:fixture-pair [[:pixel-layout :path] [:pixel-layout :grid]]
             :attribute :density
             :order [:unroll :extrude :blocks :sample-point :sample-row]}})
 ```
