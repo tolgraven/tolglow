@@ -868,6 +868,10 @@
   [:section.panel
    [:div.panel-top [:span.section-label "MIDI"] [checkbox s [:sync-form :midi :enabled?] "Enabled" disabled?]]
    [:div.form-body
+    (case (get-in s [:sync :midi-connection :state])
+      "connected" [status-chip true "MIDI connected"]
+      "disconnected" [:p.connection-error {:role "status"} "MIDI connection lost. Use Disconnect, then Connect enabled adapters."]
+      nil)
     [:div.form-row
      (for [[direction title capability] [[:input "Input port" :input?] [:output "Output port" :output?]]
            :let [midi (get-in s [:sync-form :midi])
