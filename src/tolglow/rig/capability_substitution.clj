@@ -52,10 +52,12 @@
 (defn- constant-output? [{:keys [evaluate inputs frame-only?]}]
   (and evaluate (empty? inputs) (not frame-only?)))
 
-(defn- footprint-problem [outputs target-id throws]
+(defn- footprint-problem [effect outputs target-id throws]
   (let [aim (last (filter #(and (= :aim (:attribute %)) (addressed? target-id %)) outputs))]
     (cond
       (not (valid-throws? throws)) :invalid-footprint-geometry
+      (some #(= :aim (:attribute %)) (get-in effect [:layer :transforms]))
+      :footprint-layered-aim
       (not (constant-output? aim)) :footprint-needs-constant-aim)))
 
 (defn- fixed-writes [outputs target-id]
@@ -193,7 +195,7 @@
                                                     :fixed-beam (not target-zoom?)))
                                          (map (fn [id]
                                                 (let [problem (when (= :preserve-footprint id)
-                                                                (footprint-problem outputs target-id normalized-throws))]
+                                                                (footprint-problem effect outputs target-id normalized-throws))]
                                                   (if problem
                                                     {:id id :reason problem}
                                                     (assoc (audition model patch budget-context target cue

@@ -257,15 +257,27 @@
 (deftest an-ineligible-footprint-preference-falls-through-to-degrees
   (let [model (assoc-in (target-model typed-target) [:settings rules/settings-scope]
                         (rules/edit-settings nil pair-edit))
-        request (footprint-input (footprint-effect))]
+        request (footprint-input (footprint-effect))
+        aim (update (:position typed-target) 2 + 5.0)
+        layered (assoc (effect 0.75 (fx/aim aim) (fx/intensity (fx/sine {:period {:beats 1}})))
+                       :layer {:transforms [{:attribute :aim
+                                             :value {:op :add
+                                                     :args [{:op :incoming :attribute :aim}
+                                                            {:op :multiply
+                                                             :args [{:op :incoming :attribute :dimmer} [1.0 0.0 1.0]]}]}}]})]
+    (is (empty? (compiler/definition-errors :effects layered)))
     (doseq [[variant reason]
             [[(dissoc request :normalized-throws) nil]
              [(assoc request :normalized-throws [0.6 0.0]) :invalid-footprint-geometry]
              [(assoc request :effect (effect 0.75)) :footprint-needs-constant-aim]
+             [(assoc request :effect layered) :footprint-layered-aim]
              [(assoc request :effect (effect 0.75 (fx/aim [100 3.5 -1.5]))) :footprint-aim-unreachable]]]
       (let [result (substitution/zoom-candidates model variant)]
         (is (= :preserve-degrees (:default result)))
-        (is (= reason (get-in result [:rejected 0 :reason])))))))
+        (is (= reason (get-in result [:rejected 0 :reason])))))
+    ;; An explicit aim takes precedence over a direct pan write in the renderer.
+    (let [with-pan-layer (assoc-in request [:effect :layer :transforms] [{:attribute :pan :value 0.25}])]
+      (is (= :preserve-footprint (:default (substitution/zoom-candidates model with-pan-layer)))))))
 
 (deftest a-footprint-request-saturates-to-the-target-optics
   (let [request (assoc (footprint-input (footprint-effect)) :normalized-throws [1.0 0.5])

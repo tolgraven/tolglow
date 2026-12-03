@@ -1820,8 +1820,9 @@ candidate in `:default` and keeps the other admitted candidates available.
 Each edit supplies all three candidate IDs once. Use `:order nil` to clear the
 preference for that pair. The show saves up to 128 fixture-type pairs under
 `[:settings :capability-substitution]` in the `xrig-rules/1` format. Untyped
-fixtures and shows without a preference use the built-in order. An absent throw
-or unsuitable aim falls through to the next valid candidate.
+fixtures and shows without a preference use the built-in order. An absent throw,
+unreachable aim, or native layer that rewrites the aim point falls through
+to the next valid candidate.
 
 The REPL and Studio's existing Transit `POST /api/settings` use the same
 settings owner. Studio’s `GET /api/settings` reads the saved order and its
