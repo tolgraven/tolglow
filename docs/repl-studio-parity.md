@@ -1320,6 +1320,13 @@ LFO** send the commands above; an invalid setting from either side is refused
 with the reason and the previous configuration stays. A REPL configure
 appears in the open panel on the next snapshot.
 
+In **Connections → Audio input**, **Clock drift** reads the live capture
+metrics at `[:metrics :clock-drift]`, the same values the REPL sees through
+`tolglow.audio.capture/status`. Device-clock tracking shows the estimated ppm
+and applied timestamp correction. It marks timing invalid when the tracker
+falls behind or exceeds its bound. Host-clock sources report **host clock**.
+Physical driver cadence and timestamp accuracy remain open on [#912](https://github.com/tolgraven/tolglow/issues/912).
+
 **Tracked gaps.** Linked knobs reach a bound LFO's period and endpoints, not
 the audio LFO's band or morph time. Physical input and recorded material are
 open on [issue #676](https://github.com/tolgraven/tolglow/issues/676).

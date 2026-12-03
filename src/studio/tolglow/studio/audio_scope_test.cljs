@@ -76,3 +76,30 @@
       (is (.includes (renderToStaticMarkup (r/as-element [audio-scope/panel])) "<svg")
           "the scope draws the lane's waveform"))
     (finally (frame-stream/reset-all!))))
+
+(deftest clock-drift-renders-from-the-connections-lane
+  (let [previous @db/app-db
+        committed (assoc base :connections {:visible? true :audio {:running? true :state "running"}})]
+    (frame-stream/reset-all!)
+    (try
+      (reset! db/app-db committed)
+      (doseq [[drift expected] [[nil "—"]
+                                [{:tracking? false :sample-clock :host} "host clock"]
+                                [{:tracking? true :state :measuring} "measuring"]
+                                [{:tracking? true :state :locked :ppm -96.93 :correction-ms 60.0848}
+                                 "-97 ppm · 60.08 ms"]
+                                [{:tracking? true :state "locked" :ppm 12.0 :correction-ms 0.5}
+                                 "+12 ppm · 0.50 ms"]
+                                [{:tracking? true :state :behind :ppm -12.0 :correction-ms 3.1}
+                                 "-12 ppm · 3.10 ms · catching up · timing invalid"]
+                                [{:tracking? true :state :out-of-bound :ppm 1004.2 :correction-ms -72.344}
+                                 "+1004 ppm · -72.34 ms · out of bound · timing invalid"]]]
+        (frame-stream/install! :connections {:token expected :value {:audio-metrics {:clock-drift drift}}})
+        (frame-stream/notify! :connections)
+        (let [markup (renderToStaticMarkup (r/as-element [connections/connection-view committed (connections/state committed)]))]
+          (is (.includes markup (str "<span>Clock drift</span><strong>" expected "</strong>")) expected)))
+      (is (= (:audio (:connections committed)) (:audio (:connections @db/app-db)))
+          "live drift readings stay outside app-db")
+      (finally
+        (frame-stream/reset-all!)
+        (reset! db/app-db previous)))))
