@@ -32,6 +32,7 @@
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.personalities :as personalities]
             [tolglow.signals :as signals]
+            [tolglow.signal-tracks :as signal-tracks]
             [tolglow.composition.response :as response]
             [tolglow.composition.sequence :as sequence]
             [tolglow.composition :as composition]
@@ -395,6 +396,10 @@
   (when (contains? (:extensions model) knob-presets/state-key)
     (check! (knob-presets/valid-saved-state? (get-in model [:extensions knob-presets/state-key]))
             [:extensions knob-presets/state-key] "Invalid knob looks"))
+  ;; Signal tracks (#885).
+  (when (contains? (:extensions model) signal-tracks/state-key)
+    (check! (signal-tracks/valid-saved-state? (get-in model [:extensions signal-tracks/state-key]))
+            [:extensions signal-tracks/state-key] "Invalid signal tracks"))
   ;; Video edit history (#672-#674).
   (when (contains? (:extensions model) video-history/state-key)
     (check! (video-history/valid-saved-state? (get-in model [:extensions video-history/state-key]))

@@ -1650,6 +1650,34 @@ cannot start one. Close these when an operator can start a Room rehearsal and
 read its review in Studio, from the same `tolglow.rehearsal` operations
 ([issue #670](https://github.com/tolgraven/tolglow/issues/670)).
 
+## Record signal tracks
+
+The common data is the show model's signal track store
+(`[:extensions :tolglow.signal-tracks/store]`), written by the
+`:signal-tracks` message (`{:op :put :bundle b}`, `{:op :remove :id id}`).
+Recording itself is a frame observer on the same runtime, so whatever Studio
+or the REPL sends while it runs (a Push grab, a stem route, a stop) is
+recorded the same way. [Signal tracks](signal-tracks.md)
+
+```clojure
+(require '[tolglow.signal-tracks.recorder :as tracks])
+(def recorder (tracks/attach! runtime {:id "set-1" :attached-to {:kind :run-take :take-id "run-1"}}))
+;; perform from Studio, Push or the REPL
+@(tracks/store! runtime (tracks/finish! recorder))
+(tracks/recordings runtime)
+@(tracks/remove! runtime "set-1")   ; refused for an unknown ID, with its message
+```
+
+A stored recording survives a show save, checkpoint and restore made from
+either side, since both save through the same show file.
+
+**Tracked gaps.** Studio cannot start or stop a recording, list stored
+recordings, read a track's per-grid summary or choose tracks for a sharing
+package; Push cannot either. The store is in every snapshot's model export but
+has no projection. Close these when Studio reads `tracks/recordings` and
+`tracks/summary` through the same operations
+([issue #885](https://github.com/tolgraven/tolglow/issues/885)).
+
 ## Stage a cue before launching it
 
 A staged cue waits with its own parameter values and renders nothing until it launches. In Studio, open a cue's actions (long press, or Shift + F10 on a focused cell) and choose **Stage and adjust**. The staged card appears under the cue grid in **Perform → Cues**. Each slider release records one edit. Colour, choice and unbounded parameters use the shared parameter controls and are set without a history step, as on a running cue. **Undo** and **Redo** on the card move only through that cue's own steps in the shared operator history, the same tree that **Operator history** shows. **Launch now** launches immediately. When the launch grid is set, **Launch on bar** (or the chosen grid) launches at the boundary. **Cancel** discards the stage without launching. [Issue #477](https://github.com/tolgraven/tolglow/issues/477) · [Operator history](https://github.com/tolgraven/tolglow/issues/510)
