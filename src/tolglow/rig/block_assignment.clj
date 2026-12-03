@@ -79,7 +79,8 @@
             {:keys [coarse fine]} (vals (:compiled-channels (get compiled id)))
             [universe index] [coarse fine]
             :when (some? index)]
-      (let [^BitSet slots (or (.get by-universe universe)
+      (let [universe (long universe)
+            ^BitSet slots (or (.get by-universe universe)
                              (let [empty-slots (BitSet. 512)]
                                (.put by-universe universe empty-slots)
                                empty-slots))]

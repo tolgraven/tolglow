@@ -47,11 +47,12 @@
 (defn- destination []
   (update-in (showcase/model) [:rig :fixtures]
              (fn [fixtures]
-               (mapv (fn [fixture]
-                       (if (= :tube-5-head-1 (:id fixture))
-                         (-> fixture
-                             (assoc :universe 8 :address 511 :footprint 7)
-                             (assoc-in [:channels :blue] [3 7]))
+               (mapv (fn [{:keys [id] :as fixture}]
+                       (case id
+                         :tube-5-head-1 (-> fixture
+                                          (assoc :universe 8 :address 511 :footprint 7)
+                                          (assoc-in [:channels :blue] [3 7]))
+                         :tube-6-head-1 (update fixture :universe bigint)
                          fixture)) fixtures))))
 
 (deftest cue-catalog-and-source-heads-keep-typed-identities-and-the-pinned-effect
