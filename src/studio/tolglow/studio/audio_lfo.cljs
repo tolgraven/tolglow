@@ -55,9 +55,8 @@
   ([duration format-number]
    (if-let [[unit amount] (first duration)]
      (let [unit (events/wire-id unit)
-           singular (subs unit 0 (dec (count unit)))]
-       (str (if (wire/fraction? amount) (pr-str amount) (format-number amount))
-            " " (if (preset-amount? amount 1) singular unit)))
+           text (if (wire/fraction? amount) (pr-str amount) (format-number amount))]
+       (str text " " (if (= text "1") (subs unit 0 (dec (count unit))) unit)))
      "—")))
 
 (def ^:private current-duration "current")
@@ -65,9 +64,7 @@
 (defn duration-choices [choices duration]
   (if (duration-key choices duration)
     choices
-    (let [label (window-label duration)
-          matches-preset-label? (some (fn [[_ _ preset]] (= label (window-label preset))) choices)]
-      (into [[current-duration (if matches-preset-label? (window-label duration str) label)]] choices))))
+    (into [[current-duration (window-label duration str)]] choices)))
 
 (defn- choice-value [choices key] (some (fn [[k _ value]] (when (= k key) value)) choices))
 
