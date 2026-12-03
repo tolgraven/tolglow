@@ -130,6 +130,7 @@
             [tolglow.sensors.osc :as sensor-osc]
             [tolglow.fixtures.library :as fixture-service]
             [tolglow.rig.aim-calibration :as aim-calibration]
+            [tolglow.rig.capability-rules :as capability-rules]
             [tolglow.rig :as rig]
             [tolglow.fixtures.patch :as fixture-patch]
             [tolglow.rig.rdm :as rdm]
@@ -736,6 +737,7 @@
          _ (lighting-scenes/validate-state! model)
          _ (personalities/validate-state! model)
          _ (lighting/validate! (:settings model))
+         _ (capability-rules/settings (get-in model [:settings capability-rules/settings-scope]))
          _ (group-channels/validate-state! model)
          _ (when (contains? (:settings model) :section-patterns)
              (section-patterns/override-settings (get-in model [:settings :section-patterns])))
@@ -1290,6 +1292,8 @@
   (let [current (get-in model [:settings scope] {})]
     (cond
       (= scope :spatial) (spatial/edit-settings current values)
+      (= scope capability-rules/settings-scope)
+      (capability-rules/edit-settings (get-in model [:settings scope]) values)
       (and (= scope :expressive) device-id)
       (let [id (or (some #(when (= (keyword %) (keyword device-id)) %) (keys (:devices current)))
                    (keyword device-id))]
@@ -2190,6 +2194,8 @@
     (let [{:keys [scope values]} payload]
       (when-not (and (keyword? scope) (map? values) (registry/data? values))
         (throw (ex-info "Settings require a named scope and portable values" {})))
+      (when (and (= scope capability-rules/settings-scope) (human-holds/agent-source? (:source payload)))
+        (throw (ex-info "Capability substitutions are operator settings" {:code :operator-required})))
       (when (and (= scope :output) (contains? values :presentation))
         (output-scheduler/validate-options (:presentation values)))
       ;; Video settings are validated and recorded for undo only through :video-mapping.

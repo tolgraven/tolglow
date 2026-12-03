@@ -7,13 +7,13 @@
             [tolglow.compiler :as compiler]
             [tolglow.compiler.capability :as capability]
             [tolglow.lighting-budget :as budget]
-            [tolglow.registry :as registry]))
+            [tolglow.registry :as registry]
+            [tolglow.rig.capability-rules :as rules]))
 
 (def table
   "Ordered candidate IDs by attribute. New transforms are added as data here
   and implemented against the same validation, admission and audition path."
-  {:schema "xrig-rules/1"
-   :rows {:zoom [:preserve-degrees :fixed-beam]}})
+  rules/table)
 
 (defn- measured-range [fixture]
   (when (and (map? (:channels fixture)) (capability/capable? fixture :zoom)
@@ -33,26 +33,48 @@
      :report {:requested-deg requested-deg :target-deg deg
               :saturated? (not (== deg requested-deg))}}))
 
+(defn- footprint-replacement [target source-deg [source-throw target-throw :as throws]]
+  (let [source-slope (Math/tan (Math/toRadians (/ source-deg 2.0)))
+        scale (double (max source-throw target-throw))
+        rise (* (/ source-throw scale) source-slope)
+        run (/ target-throw scale)
+        target-deg (Math/toDegrees (* 2.0 (Math/atan2 rise run)))]
+    (update (zoom-replacement target target-deg) :report assoc
+            :source-deg source-deg :normalized-throws throws)))
+
+(defn- valid-throws? [throws]
+  (and (vector? throws) (= 2 (count throws))
+       (every? #(and (registry/finite-number? %) (pos? (double %))) throws)))
+
 (defn- addressed? [target-id {:keys [targets]}]
   (or (nil? targets) (some #{target-id} targets)))
 
-(defn- fixed-writes [effect target-id]
-  (let [{:keys [outputs]} (compiler/compile-plan effect)]
-    (into []
-          (keep-indexed (fn [index {:keys [attribute evaluate inputs frame-only? blend] :as output}]
-                          (when (and (= :zoom attribute) (addressed? target-id output))
-                            (let [level (when (and evaluate (= :replace blend) (empty? inputs) (not frame-only?))
-                                          (evaluate {}))]
-                              {:index index
-                               :level (when (and (registry/finite-number? level) (<= 0 level 1))
-                                        (double level))}))))
-          outputs)))
+(defn- constant-output? [{:keys [evaluate inputs frame-only?]}]
+  (and evaluate (empty? inputs) (not frame-only?)))
 
-(defn- rewrite [candidate effect target writes]
+(defn- footprint-problem [outputs target-id throws]
+  (let [aim (last (filter #(and (= :aim (:attribute %)) (addressed? target-id %)) outputs))]
+    (cond
+      (not (valid-throws? throws)) :invalid-footprint-geometry
+      (not (constant-output? aim)) :footprint-needs-constant-aim)))
+
+(defn- fixed-writes [outputs target-id]
+  (into []
+        (keep-indexed (fn [index {:keys [attribute evaluate blend] :as output}]
+                        (when (and (= :zoom attribute) (addressed? target-id output))
+                          (let [level (when (and (= :replace blend) (constant-output? output))
+                                        (evaluate {}))]
+                            {:index index
+                             :level (when (and (registry/finite-number? level) (<= 0 level 1))
+                                      (double level))}))))
+        outputs))
+
+(defn- rewrite [candidate effect target writes throws]
   (let [replacements (into {}
                            (map (fn [{:keys [index requested-deg]}]
                                   [index (case candidate
                                            :preserve-degrees (zoom-replacement target requested-deg)
+                                           :preserve-footprint (footprint-replacement target requested-deg throws)
                                            :fixed-beam {:report {:requested-deg requested-deg
                                                                  :target-deg (:beam-angle target)
                                                                  :dropped? true}})]))
@@ -64,7 +86,7 @@
                                           (when (some? value) (assoc output :value value))
                                           output))))
                       (registry/output-entries (:outputs effect)))]
-    {:effect (assoc effect :outputs outputs :targets [(:id target)])
+    {:id candidate :effect (assoc effect :outputs outputs :targets [(:id target)])
      :report (mapv (fn [{:keys [index]}] (assoc (:report (get replacements index)) :output-index index))
                    writes)}))
 
@@ -93,14 +115,17 @@
                    (> (abs (- predicted-deg target-deg)) 1.0e-9)))
       {:reason :zoom-prediction-mismatch :target-deg target-deg :predicted-deg predicted-deg})))
 
-(defn- audition [model patch budget-context target cue {:keys [effect] :as proposal}]
+(defn- audition [model patch budget-context target cue {:keys [id effect] :as proposal}]
   (let [errors (compiler/definition-errors :effects effect {:publication? true})]
     (if (seq errors)
       {:reason :invalid-candidate :errors errors}
       (try
         (let [{:keys [reason predicted-look] :as result} (predict model patch budget-context target cue effect)]
-          (if reason result
-              (or (zoom-mismatch proposal predicted-look) (merge proposal result {:cue cue}))))
+          (cond
+            reason result
+            (and (= :preserve-footprint id) (not (true? (:aim-reachable? predicted-look))))
+            {:reason :footprint-aim-unreachable}
+            :else (or (zoom-mismatch proposal predicted-look) (merge proposal result {:cue cue}))))
         (catch clojure.lang.ExceptionInfo error
           (if-let [ack (:ack (ex-data error))]
             {:reason :launch-rejected :ack ack}
@@ -119,13 +144,16 @@
   "Audition static normalized zoom writes on one already matched target head.
   Supply the target model (e.g. (:model (show/export-show runtime))) and
   {:source-head source-fixture :target-id head-id :effect definition :cue cue}.
-  Effect targets must already use target IDs. Effects with direct output
-  block bindings, reactive inputs or layer transforms that read or write zoom
-  are outside this slice. Each returned effect and cue is
-  scoped to that head for standalone audition, retaining the supplied IDs and
+  Optionally supply :normalized-throws [source target] for known aim points.
+  The footprint alternative preserves cone width in those room units when
+  the translated output has a constant, reachable aim. Effect targets must use
+  target IDs. Effects with direct output block bindings, reactive inputs or
+  layer transforms that read or write zoom are outside this slice. Each
+  returned effect and cue is scoped to the matched head for standalone
+  audition, retaining the supplied IDs and
   revisions. Only admitted candidates with a hypothetical look are offered.
   Lookup, publication and physical output remain the caller's responsibility."
-  [model {:keys [source-head target-id effect cue]}]
+  [model {:keys [source-head target-id effect cue normalized-throws]}]
   (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
         target (get-in patch [:by-id target-id])
         base {:schema (:schema table) :attribute :zoom :target-id target-id
@@ -147,7 +175,8 @@
       (layer-uses-zoom? effect) (fail :layer-uses-zoom)
       :else
       (try
-        (let [writes (fixed-writes effect target-id)
+        (let [{:keys [outputs]} (compiler/compile-plan effect)
+              writes (fixed-writes outputs target-id)
               target-zoom? (capability/capable? target :zoom)]
           (cond
             (empty? writes) (fail :no-zoom-write)
@@ -160,13 +189,22 @@
                   candidates (into []
                                    (comp (filter #(case %
                                                     :preserve-degrees target-zoom?
+                                                    :preserve-footprint (and target-zoom? (some? normalized-throws))
                                                     :fixed-beam (not target-zoom?)))
                                          (map (fn [id]
-                                                (assoc (audition model patch budget-context target cue
-                                                                 (rewrite id effect target writes)) :id id))))
-                                   (get-in table [:rows :zoom]))
+                                                (let [problem (when (= :preserve-footprint id)
+                                                                (footprint-problem outputs target-id normalized-throws))]
+                                                  (if problem
+                                                    {:id id :reason problem}
+                                                    (assoc (audition model patch budget-context target cue
+                                                                     (rewrite id effect target writes normalized-throws))
+                                                           :id id))))))
+                                   (rules/candidate-order model :zoom source-head target))
                   offered (filterv (complement :reason) candidates)]
               (assoc base :candidates offered :default (:id (first offered))
                      :rejected (filterv :reason candidates)))))
         (catch clojure.lang.ExceptionInfo error
-          (fail :invalid-effect {:errors (:errors (ex-data error)) :message (ex-message error)}))))))
+          (let [{:keys [code errors path]} (ex-data error)]
+            (if (= :invalid-capability-rules code)
+              (fail code {:path path :message (ex-message error)})
+              (fail :invalid-effect {:errors errors :message (ex-message error)}))))))))

@@ -46,6 +46,7 @@
             [tolglow.spatial.cues :as spatial-cues]
             [tolglow.fixtures.library :as fixture-service]
             [tolglow.rig :as rig]
+            [tolglow.rig.capability-rules :as capability-rules]
             [afterglow.runtime.keyframes.storage :as keyframe-storage]
             [tolglow.rig.pixel-storage :as pixel-storage]
             [tolglow.event-subscribers :as event-subscribers]
@@ -435,6 +436,9 @@
        (catch clojure.lang.ExceptionInfo error
          (check-errors! (:errors (ex-data error)) [:extensions personalities/state-key])))
   (lighting/validate! (:settings model))
+  (try (capability-rules/settings (get-in model [:settings capability-rules/settings-scope]))
+       (catch clojure.lang.ExceptionInfo error
+         (fail! (:path (ex-data error)) (ex-message error))))
   (when (contains? (:settings model) :section-patterns)
     (section-patterns/override-settings (get-in model [:settings :section-patterns])))
   (prefabs/validate! (get-in model [:settings :prefabs]))
