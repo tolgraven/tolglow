@@ -7,6 +7,7 @@
             [afterglow.sync :as sync]
             [afterglow.sync.session :as session]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.clock :as clock]
             [tolglow.connections :as connections]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.persistence :as files]
@@ -155,11 +156,187 @@
     (is (empty? (:upcoming after-seek)))
     (is (= [["drop" :fired nil] ["outro" :missed :clock-discontinuity]]
            (mapv (juxt :event-id :status :reason) (:recent after-seek))))
+    (is (= [20.0 400] ((juxt :at-beat :time-ms) (first (:recent after-seek)))) "the forward seek moves the fired outcome with the transport")
+    (is (= [20.0 500] ((juxt :at-beat :time-ms) (second (:recent after-seek))))
+        "the missed outcome carries the seek frame's beat and time, not the previous frame's")
     (is (= [1 1 1 1] (mapv :instances looped)) "looping back past bar 2 and bar 4 fires neither again")
     (is (= [["drop" :fired nil] ["outro" :missed :clock-discontinuity]]
            (mapv (juxt :event-id :status :reason) (:recent after-seek))))
     (testing "replaying the same command and clock log gives identical ArtDmx output"
       (is (= packets (:packets (launch-scenario)))))))
+
+(defn- clocked-harness
+  "A harness following an injected MIDI clock. step! samples beat at time-ms
+  (a forward seek when epoch? marks a new source epoch) and runs one owner tick."
+  []
+  (let [{:keys [rt] :as h} (harness)
+        manager (connections/sync (:connections rt))
+        step! (fn [position time-ms & [epoch?]]
+                (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms time-ms
+                                                   :beat position :bpm 120 :playing? true :confidence 1
+                                                   :discontinuity? (boolean epoch?)})
+                (show/tick! rt time-ms))]
+    (sync/select-source! manager :midi-clock)
+    (assoc h :step! step!)))
+
+(defn- due [rt] (mapv (juxt :event-id :due-beat) (:upcoming (show/schedule rt))))
+
+(defn- outcomes [rt] (mapv (juxt :event-id :status :reason) (recent rt)))
+
+(defn- post-bar-two! [rt time-ms]
+  (at! rt time-ms {:op :schedule/post :source agent
+                   :events [{:id "next-bar" :op :cue/launch :cue-id :wash :grid {:bars 1}}
+                            {:id "bar-2" :op :cue/launch :cue-id :wash :at {:bar 2}}]}))
+
+(defn- tempo-only-link-harness []
+  (let [{:keys [rt] :as h} (harness)
+        manager (connections/sync (:connections rt))]
+    (sync/configure! manager {:selected-source :ableton-link :link {:follow-transport? false}})
+    (session/apply-clock! manager nil {:type :clock :source-id :ableton-link :time-ms 100
+                                       :beat 7.9 :bpm 120.0 :playing? true :confidence 1.0})
+    (show/tick! rt 100)
+    (assoc h :lose-link! (fn [time-ms]
+                           (session/apply-clock! manager nil {:type :source/lost :source-id :ableton-link :time-ms time-ms})
+                           (show/tick! rt time-ms)))))
+
+(deftest a-phase-nudge-keeps-grid-and-position-targets-and-a-seek-requantizes
+  ;; #936: a backward Link correction just past a bar line used to re-quantize a
+  ;; next-bar :grid event onto the bar just crossed, so it fired a bar early.
+  (let [{:keys [rt step!]} (clocked-harness)
+        post! (fn [time-ms & events]
+                (at! rt time-ms {:op :schedule/post :source agent
+                                 :events (mapv #(assoc % :op :cue/launch :cue-id :wash) events)}))]
+    (try
+      (step! 3.9 100)
+      (is (= :accepted (:status (post! 100 {:id "on-four" :grid {:bars 1}} {:id "bar-2" :at {:bar 2}}))))
+      (is (= [["on-four" 4.0] ["bar-2" 8.0]] (due rt)))
+      (testing "a backward nudge before the bar line keeps the boundary ahead"
+        (step! 3.96 130)
+        (step! 3.86 160)
+        (is (= [["on-four" 4.0] ["bar-2" 8.0]] (due rt)))
+        (is (empty? (recent rt))))
+      (step! 4.03 190)
+      (is (= [["on-four" :fired nil]] (outcomes rt)))
+      (is (= :accepted (:status (post! 190 {:id "next-bar" :grid {:bars 1}}))))
+      (is (= [["bar-2" 8.0] ["next-bar" 8.0]] (due rt)))
+      (testing "a quarter-beat nudge across the bar line moves no target and fires nothing early or twice"
+        (step! 3.78 220)
+        (is (= 3.78 (beat rt)))
+        (is (= [["bar-2" 8.0] ["next-bar" 8.0]] (due rt)))
+        (is (= [["on-four" :fired nil]] (outcomes rt)))
+        (step! 4.06 250)
+        (step! 7.9 300)
+        (is (= [["bar-2" 8.0] ["next-bar" 8.0]] (due rt)))
+        (is (= [["on-four" :fired nil]] (outcomes rt))))
+      (testing "the pure owner rebase agrees in both directions, as in the issue's reproduction"
+        (let [model (:model @(:state rt))
+              nudged #(mapv (juxt :event-id :due-beat)
+                            (:upcoming (subscribers/schedule-view (clock/rebase model {:beat (+ 7.9 %)}))))]
+          (is (= [["bar-2" 8.0] ["next-bar" 8.0]] (nudged -0.2) (nudged -0.1) (nudged 0.05)))
+          (is (= [["bar-2" 8.0] ["next-bar" 8.0]] (nudged 0.2))
+              "a forward nudge across the bar line leaves both due now, not missed")
+          (is (= [["next-bar" 4.0] ["bar-2" 8.0]] (nudged -3.9))
+              "a backward seek beyond the tolerance re-quantizes the grid event")))
+      (step! 8.02 330)
+      (is (= [["on-four" :fired nil] ["bar-2" :fired nil] ["next-bar" :fired nil]] (outcomes rt)))
+      (step! 7.95 360)
+      (step! 8.1 400)
+      (is (= 3 (count (outcomes rt))) "re-crossing bar 2 after a nudge fires nothing twice")
+      (is (= 3 (count (get-in @(:state rt) [:model :instances]))))
+      (testing "a real backward seek re-quantizes :grid events and keeps later positions"
+        (is (= :accepted (:status (post! 400 {:id "seek-grid" :grid {:bars 1}} {:id "bar-4" :at {:bar 4}}
+                                         {:id "phrase" :grid {:phrases 1}}))))
+        (is (= [["seek-grid" 12.0] ["bar-4" 16.0] ["phrase" 16.0]] (due rt)))
+        (step! 2.0 450)
+        (is (= [["seek-grid" 4.0] ["bar-4" 16.0] ["phrase" 16.0]] (due rt)))
+        (step! 4.02 500)
+        (step! 4.1 530)
+        (is (= [["bar-4" 16.0] ["phrase" 16.0]] (due rt)))
+        (is (= ["seek-grid" :fired nil] (peek (outcomes rt))))
+        (is (= 4 (count (outcomes rt))) "it fires once on the new timeline"))
+      (testing "a real forward seek misses passed positions and re-quantizes :grid events"
+        (step! 20.0 560 true)
+        (is (= [["phrase" 32.0]] (due rt)))
+        (is (= ["bar-4" :missed :clock-discontinuity] (peek (outcomes rt))))
+        (is (= 4 (count (get-in @(:state rt) [:model :instances])))))
+      (finally (show/stop! rt)))))
+
+(deftest a-short-explicit-source-epoch-change-still-seeks
+  (let [{:keys [rt step!]} (clocked-harness)]
+    (try
+      (step! 7.9 100)
+      (let [posted (post-bar-two! rt 100)]
+        (is (= :accepted (:status posted)))
+        (is (= [["next-bar" 8.0] ["bar-2" 8.0]] (due rt)))
+        (let [model (:model @(:state rt))
+              next-epoch (inc (get-in model [:transport :source-epoch]))
+              sought (clock/rebase model {:beat 8.1 :source-epoch next-epoch})]
+          (is (= [["next-bar" 12.0]]
+                 (mapv (juxt :event-id :due-beat) (:upcoming (subscribers/schedule-view sought))))))
+        (step! 8.1 130 true)
+        (is (= [["next-bar" 12.0]] (due rt)))
+        (is (= [["bar-2" :missed :clock-discontinuity]] (outcomes rt)))
+        (is (empty? (get-in @(:state rt) [:model :instances]))))
+      (finally (show/stop! rt)))))
+
+(deftest a-link-tempo-nudge-keeps-the-target-and-a-meter-seek-uses-the-new-grid
+  (let [{:keys [rt]} (harness)
+        manager (connections/sync (:connections rt))
+        step! (fn [time-ms beat changes]
+                (session/apply-clock! manager nil
+                  (merge {:type :clock :source-id :ableton-link :time-ms time-ms
+                          :beat beat :bpm 120.0 :playing? true :confidence 1.0} changes))
+                (show/tick! rt time-ms))]
+    (try
+      (sync/configure! manager {:selected-source :ableton-link :link {:follow-transport? true}})
+      (step! 100 4.03 {})
+      (is (= :accepted (:status (post-bar-two! rt 100))))
+      (is (= [["next-bar" 8.0] ["bar-2" 8.0]] (due rt)))
+      (let [grid-generation @(:grid-clock rt)
+            presentation-generation @(:presentation-clock rt)]
+        (step! 125 3.78 {:bpm 90.0})
+        (is (= {:beat 3.78 :bpm 90.0}
+               (select-keys (:transport (show/snapshot rt)) [:beat :bpm])))
+        (is (= [["next-bar" 8.0] ["bar-2" 8.0]] (due rt)))
+        (is (= [grid-generation (inc presentation-generation)]
+               [@(:grid-clock rt) @(:presentation-clock rt)]))
+        (is (empty? (recent rt)))
+        (step! 150 3.78 {:bpm 90.0 :discontinuity? true :meter {:beats-per-bar 3 :bars-per-phrase 4}})
+        (is (= [["next-bar" 6.0] ["bar-2" 8.0]] (due rt)))
+        (is (= [(inc grid-generation) (+ 2 presentation-generation)]
+               [@(:grid-clock rt) @(:presentation-clock rt)]))
+        (step! 200 6.02 {:bpm 90.0 :meter {:beats-per-bar 3 :bars-per-phrase 4}})
+        (is (= [["bar-2" 8.0]] (due rt)))
+        (is (= [["next-bar" :fired nil]] (outcomes rt))))
+      (finally (show/stop! rt)))))
+
+(deftest a-local-tick-after-link-loss-fires-scheduled-actions-it-crosses
+  (let [{:keys [rt lose-link!]} (tempo-only-link-harness)]
+    (try
+      (is (= :accepted (:status (post-bar-two! rt 100))))
+      (is (= [["next-bar" 8.0] ["bar-2" 8.0]] (due rt)))
+      (let [generation @(:presentation-clock rt)]
+        (lose-link! 200)
+        (is (= 8.1 (beat rt)))
+        (is (= (inc generation) @(:presentation-clock rt)))
+        (is (= [["next-bar" :fired nil] ["bar-2" :fired nil]] (outcomes rt))))
+      (finally (show/stop! rt)))))
+
+(deftest a-local-resume-without-a-link-peer-keeps-scheduled-actions
+  (let [{:keys [rt lose-link!]} (tempo-only-link-harness)]
+    (try
+      (lose-link! 100)
+      (is (= :accepted (:status (post-bar-two! rt 100))))
+      (at! rt 100 {:op :transport/set :transport {:playing? false}})
+      (show/tick! rt 110)
+      (at! rt 200 {:op :transport/set :transport {:playing? true}})
+      (let [generation @(:presentation-clock rt)]
+        (is (= [["next-bar" 8.0] ["bar-2" 8.0]] (due rt)))
+        (show/tick! rt 300)
+        (is (= 8.1 (beat rt)))
+        (is (= generation @(:presentation-clock rt)))
+        (is (= [["next-bar" :fired nil] ["bar-2" :fired nil]] (outcomes rt))))
+      (finally (show/stop! rt)))))
 
 (deftest superseding-ramp-continues-without-a-jump-and-a-human-gesture-cancels
   (let [{:keys [rt packets]} (harness)]
@@ -175,8 +352,8 @@
             series (concat frames [down-start] down)
             ramp (first (get-in (show/snapshot rt) [:schedule :ramps]))]
         (is (= :accepted (:status superseded)))
-        (is (= {:event-id "up" :status :cancelled :reason :superseded :by "down"}
-               (select-keys (last (filter #(= "up" (:event-id %)) (recent rt))) [:event-id :status :reason :by])))
+        (is (= {:event-id "up" :status :cancelled :reason :superseded :by "down" :value 0.5}
+               (select-keys (last (filter #(= "up" (:event-id %)) (recent rt))) [:event-id :status :reason :by :value])))
         (is (= 0.5 (:from ramp)) "the new ramp starts from the old ramp's value at its start beat")
         (is (<= 127 down-start 128))
         (is (every? #(<= (Math/abs (long %)) 17) (map - (rest series) series))
@@ -190,8 +367,9 @@
             (is (= :accepted (:status begun)))
             (is (= :accepted (:status sampled)))
             (is (empty? (get-in (show/snapshot rt) [:schedule :ramps])))
-            (is (= {:event-id "down" :status :cancelled :reason :human-override}
-                   (select-keys (last (recent rt)) [:event-id :status :reason])))
+            (is (= {:event-id "down" :status :cancelled :reason :human-override :time-ms 3500}
+                   (select-keys (last (recent rt)) [:event-id :status :reason :time-ms]))
+                "the override carries the gesture command's time, not the previous frame's")
             (is (= :gesture/begin (get-in (last (recent rt)) [:by :op])))
             (show/tick! rt 4000)
             (is (= 0.9 (level rt id)) "the human value stays; the ramp no longer writes"))))
@@ -373,6 +551,20 @@
     (is (= [30.0 38.0] ((juxt :start :end) (first (:ramps s)))) "the ramp keeps its elapsed musical progress")
     (is (= [["bar5" :missed :clock-discontinuity]] (mapv (juxt :event-id :status :reason) (:recent s))))
     (is (= s (subscribers/validate-state s)))
+    (testing "recent outcomes take the same offset on the beat clock and keep their millisecond instants"
+      (let [history [{:event-id "a" :op :cue/launch :status :fired :due-beat 4.0 :at-beat 4.25 :time-ms 2050.0}
+                     {:event-id "b" :op :param/ramp :category :ramp :status :completed :unit :beats
+                      :start 2.0 :end 6.0 :at-beat 6.0 :time-ms 3000.0 :destination {:target :master}}
+                     {:event-id "c" :op :param/ramp :category :ramp :status :cancelled :unit :ms
+                      :start 1000.0 :end 5000.0 :at-beat 8.0 :time-ms 4000.0 :destination {:target :master}}]
+            looped (:event-subscribers (subscribers/rebase-clock
+                                        (-> model (assoc-in [:transport :beat] 2.0)
+                                            (assoc-in [:event-subscribers :runs] [])
+                                            (assoc-in [:event-subscribers :recent] history))
+                                        -8.0 2.0))]
+        (is (= [[-3.75 -4.0 nil nil 2050.0 -8.0] [-2.0 nil -6.0 -2.0 3000.0 -8.0] [0.0 nil 1000.0 5000.0 4000.0 -8.0]]
+               (mapv (juxt :at-beat :due-beat :start :end :time-ms :rebased-beats) (:recent looped))))
+        (is (= looped (subscribers/validate-state looped)))))
     (testing "a small forward phase correction leaves a crossed bar due now instead of missed"
       (let [nudged (subscribers/rebase-clock (assoc-in model [:transport :beat] 20.01) 0.02 20.01)]
         (is (= ["soon" "bar5" "bar10"] (mapv (comp :event-id :scheduled) (get-in nudged [:event-subscribers :runs]))))
@@ -382,7 +574,21 @@
                         (assoc (:event-subscribers model) :runs [(run 1 "next-phrase" {:grid {:phrases 1}} 16.0 :absolute)]))
             seeked (subscribers/rebase-clock (assoc-in grid [:transport :beat] 37.0) 27.0 37.0)]
         (is (= [48.0] (mapv :due-beat (get-in seeked [:event-subscribers :runs]))))
-        (is (empty? (get-in seeked [:event-subscribers :recent])))))))
+        (is (empty? (get-in seeked [:event-subscribers :recent])))))
+    (testing "a small backward phase correction just past a bar line moves no :grid or :at target (#936)"
+      (let [after-bar (-> model (assoc-in [:transport :beat] 19.94)
+                          (assoc-in [:event-subscribers :runs] [(run 1 "wait" {:in {:beats 2}} 22.0 :relative)
+                                                                (run 2 "next-bar" {:grid {:bars 1}} 24.0 :absolute)
+                                                                (run 3 "bar6" {:at {:bar 6}} 24.0 :absolute)]))
+            runs #(mapv (juxt (comp :event-id :scheduled) :due-beat) (get-in % [:event-subscribers :runs]))
+            nudged (subscribers/rebase-clock after-bar -0.1 19.94)
+            sought (subscribers/rebase-clock (assoc-in after-bar [:transport :beat] 19.74) -0.3 19.74)]
+        (is (= [["wait" 21.9] ["next-bar" 24.0] ["bar6" 24.0]] (runs nudged)))
+        (is (empty? (get-in nudged [:event-subscribers :recent])))
+        (is (= nudged (update nudged :event-subscribers subscribers/validate-state)))
+        (is (= [["wait" 21.7] ["next-bar" 20.0] ["bar6" 24.0]] (runs sought))
+            "beyond the tolerance it is a seek, and the grid step re-quantizes")
+        (is (= [true true true false false] (mapv subscribers/phase-nudge? [-1/4 0 1/4 -0.26 0.26])))))))
 
 (deftest a-position-already-past-is-rejected-at-post
   (let [{:keys [rt]} (harness)]
@@ -770,4 +976,181 @@
           (testing "cancelling the gesture returns to the value it took over, not the ramp's start"
             (is (= :accepted (:status (at! rt 3250 (assoc gesture :op :gesture/cancel) operator))))
             (is (== 0.5 (level rt id))))))
+      (finally (show/stop! rt)))))
+
+(defn- back-to-back-scenario
+  "Ramp a then ramp b on one parameter, b due on the beat a ends; a scheduled
+  set c on the beat b ends; ramp d cut short by ramp e; f cancelled while
+  pending. Frames tick every period ms from first-ms, so most land between
+  beats. At 120 BPM from beat 0 at 0 ms, beat = ms/500."
+  ([] (back-to-back-scenario 125 250))
+  ([period first-ms]
+   (let [{:keys [rt packets]} (harness)]
+     (try
+       (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+             ramp (fn [event-id to beats at] {:id event-id :op :param/ramp :instance-id id :param :level
+                                              :to to :over {:beats beats} :at {:beat at}})
+             posted (at! rt 100 {:op :schedule/post :source agent
+                                 :events [(ramp "a" 0.5 4 1) (ramp "b" 1.0 4 5)
+                                          {:id "c" :op :param/set :instance-id id :param :level :value 0.2 :at {:beat 9}}
+                                          (ramp "d" 0.8 4 10) (ramp "e" 0.4 2 12)
+                                          {:id "f" :op :param/set :instance-id id :param :level :value 0.0 :at {:bar 8}}]})
+             b-start (volatile! nil)
+             series (mapv (fn [t]
+                            (show/tick! rt t)
+                            (when-let [b (and (nil? @b-start) (some #(when (= "b" (:event-id %)) %)
+                                                                        (get-in @(:state rt) [:model :event-subscribers :ramps])))]
+                              (vreset! b-start {:dmx (dimmer (peek @packets)) :level (level rt id) :ramp b}))
+                            [t (dimmer (peek @packets))])
+                          (range first-ms 7250 period))
+             cancelled (at! rt 7250 {:op :schedule/cancel :event-ids ["f"] :source agent})]
+         {:posted posted :cancelled cancelled :series series :b-start @b-start
+          :level (level rt id) :recent (recent rt) :history (vals (get-in @(:state rt) [:model :control :history]))
+          :packets @packets :id id})
+       (finally (show/stop! rt))))))
+
+(defn- check-back-to-back [period first-ms]
+  (let [{:keys [posted cancelled series b-start level recent history id]} (back-to-back-scenario period first-ms)
+        outcome (fn [event-id status] (first (filter #(and (= event-id (:event-id %)) (= status (:status %))) recent)))
+        context (pr-str {:period period :first-ms first-ms})]
+    (is (= :accepted (:status posted)) context)
+    (is (= :accepted (:status cancelled)) context)
+    (is (= [["a" :fired nil] ["a" :completed nil] ["b" :fired nil] ["b" :completed nil] ["c" :fired nil]
+            ["d" :fired nil] ["d" :cancelled :superseded] ["e" :fired nil] ["e" :completed nil] ["f" :cancelled :operator-cancel]]
+           (mapv (juxt :event-id :status :reason) recent))
+        (str "a ramp whose planned span ends on the beat the next ramp or set is due completed; only d, cut short, "
+             "was superseded " context))
+    (testing (str "each completed ramp commits its exact target before the next starts " context)
+      (is (= 0.5 (:value (outcome "a" :completed))))
+      (is (= 1.0 (:value (outcome "b" :completed))))
+      (is (some #(= {:op :param/set :instance-id id :param :level :value 0.5 :source (assoc agent :scheduled-event-id "a")}
+                    (select-keys (:command %) [:op :instance-id :param :value :source]))
+                history))
+      (is (some #(= {:op :param/set :instance-id id :param :level :value 1.0 :source (assoc agent :scheduled-event-id "b")}
+                    (select-keys (:command %) [:op :instance-id :param :value :source]))
+                history))
+      (is (= 0.5 (:level b-start)) "b starts on a committed 0.5, so it is not taken for an outside write")
+      (is (= [0.5 1.0 5.0] ((juxt :from :to :due-start) (:ramp b-start))))
+      (is (= "e" (:by (outcome "d" :cancelled))))
+      (is (= 0.4 level)))
+    (testing (str "the output never jumps across the ramp-to-ramp hand-overs, up to the set c at beat 9 " context)
+      (is (<= 127 (:dmx b-start) 128))
+      (let [c-ms (:time-ms (outcome "c" :fired))
+            ramped (mapv second (take-while #(< (first %) c-ms) series))]
+        (is (every? #(<= (Math/abs (long %)) 10) (map - (rest ramped) ramped)) (str ramped))
+        (is (= 51 (some #(when (= c-ms (first %)) (second %)) series)) "the set lands on the frame that crosses beat 9")))
+    (testing (str "every outcome carries the time of the frame or command that committed it " context)
+      (is (every? #(< (Math/abs (- (:time-ms %) (* 500.0 (:at-beat %)))) 1.0e-6) recent)
+          (pr-str (mapv (juxt :event-id :status :at-beat :time-ms) recent))))))
+
+(deftest a-ramp-that-reached-its-end-is-completed-when-the-next-takes-over
+  (check-back-to-back 125 250)
+  (testing "off-grid frame periods: the outcome is decided musically, not by frame phase or float error"
+    (doseq [period (concat (range 11 41) [16.667 33.3])]
+      (check-back-to-back period 101)))
+  (testing "a replay gives identical output and outcomes"
+    (doseq [[period first-ms] [[125 250] [25 101] [18 101]]]
+      (let [one (back-to-back-scenario period first-ms)
+            two (back-to-back-scenario period first-ms)]
+        (is (= (:packets one) (:packets two)) (str period))
+        (is (= (:recent one) (:recent two)) (str period))))))
+
+(deftest recent-outcomes-move-with-the-transport-across-a-loop
+  (let [{:keys [rt]} (harness)
+        manager (connections/sync (:connections rt))
+        step! (fn [position at & [discontinuity?]]
+                (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms at
+                                                   :beat position :bpm 120 :playing? true :confidence 1
+                                                   :discontinuity? (boolean discontinuity?)})
+                (show/tick! rt at))]
+    (try
+      (sync/select-source! manager :midi-clock)
+      (step! 0.0 100)
+      (is (= :accepted (:status (at! rt 100 {:op :schedule/post :source agent
+                                             :events [{:id "drop" :op :cue/launch :cue-id :wash
+                                                       :launch {:mode :persistent} :at {:bar 1}}
+                                                      {:id "swell" :op :param/ramp :cue-id :wash :param :level
+                                                       :to 1.0 :over {:beats 2} :at {:bar 1}}]}))))
+      (doseq [[position at] [[2.0 1100] [4.0 2100] [5.0 2600] [6.5 3350] [7.0 3600]]] (step! position at))
+      (let [before (recent rt)
+            schedule (show/schedule rt)
+            before-view (show/timeline rt {:bars 2})]
+        (is (= [["drop" :fired 4.0 2100] ["swell" :fired 4.0 2100] ["swell" :completed 6.5 3350]]
+               (mapv (juxt :event-id :status :at-beat :time-ms) before)))
+        (is (and (empty? (:upcoming schedule)) (empty? (:ramps schedule)))
+            "only recent outcomes hold beats, so the loop below rebases them on their own")
+        (step! 1.0 3700 true)
+        (let [after (recent rt)
+              view (show/timeline rt {:bars 2})]
+          (testing "each outcome keeps its distance behind the transport, and its original time"
+            (is (= [["drop" :fired -2.0 -2.0 2100 -6.0] ["swell" :fired -2.0 -2.0 2100 -6.0]
+                    ["swell" :completed 0.5 nil 3350 -6.0]]
+                   (mapv (juxt :event-id :status :at-beat :due-beat :time-ms :rebased-beats) after)))
+            (is (= [-2.0 0.0] ((juxt :start :end) (last after))) "the finished ramp's span moves with it"))
+          (testing "the timeline still lists them behind now after the loop"
+            (is (= [["drop" :fired -2.0]] (mapv (juxt :event-id :state :beat) (:events view))))
+            (is (= [["swell" :completed -2.0 0.0]]
+                   (mapv (juxt :event-id :state :start-beat :end-beat) (:ramps view))))
+            (is (= [4.0] (mapv :posted-due-beat (:events view))) "the beat it was posted for stays readable")
+            (is (= (map :key (:events before-view)) (map :key (:events view)))
+                "an outcome keeps its key across the loop, so Studio keeps its element and focus")
+            (is (= (map :key (:ramps before-view)) (map :key (:ramps view)))))
+          (testing "a later outcome lands on the new timeline without moving the rebased ones"
+            (is (= :accepted (:status (at! rt 3800 {:op :schedule/post :source agent
+                                                     :events [{:id "again" :op :param/set :cue-id :wash :param :level
+                                                               :value 0.5 :at {:beat 2}}]}))))
+            (step! 2.0 4200)
+            (is (= [-2.0 -2.0 0.5 2.0] (mapv :at-beat (recent rt))))
+            (is (not (contains? (last (recent rt)) :rebased-beats))))))
+      (finally (show/stop! rt)))))
+
+(deftest a-millisecond-ramp-ending-within-a-frame-of-the-next-is-completed
+  (doseq [extra? [false true] period (range 11 41)]
+    (let [{:keys [rt]} (harness)]
+      (try
+        (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))]
+          (at! rt 100 {:op :schedule/post :source agent
+                       :events (cond-> [{:id "m" :op :param/ramp :instance-id id :param :level :to 0.5
+                                         :over {:ms 2000} :at {:beat 1}}]
+                                 ;; An unrelated command admitted first on the same frame moves the
+                                 ;; model's :time-ms to now; the outcome must not depend on it.
+                                 extra? (conj {:id "x" :op :param/set :instance-id id :param :tint
+                                               :value [0.1 0.2 0.3] :at {:beat 5}})
+                                 true (conj {:id "n" :op :param/ramp :instance-id id :param :level :to 1.0
+                                             :over {:beats 2} :at {:beat 5}}))})
+          (doseq [t (range 101 3000 period)] (show/tick! rt t))
+          (let [m (filterv #(= "m" (:event-id %)) (recent rt))]
+            (is (= [[:fired nil] [:completed nil]] (mapv (juxt :status :reason) m))
+                (str "a 2000 ms ramp due at beat 1 ends as the next is due at beat 5; period " period
+                     (when extra? ", after an unrelated same-beat set")))
+            (is (= 0.5 (:value (second m))))))
+        (finally (show/stop! rt))))))
+
+(deftest a-ramp-that-fired-late-hands-over-where-it-is
+  (let [{:keys [rt step!]} (clocked-harness)]
+    (try
+      (step! 0.0 100)
+      (let [id (:instance-id (at! rt 100 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+            ramp (fn [event-id to beats at] {:id event-id :op :param/ramp :instance-id id :param :level
+                                             :to to :over {:beats beats} :at {:beat at}})]
+        (at! rt 100 {:op :schedule/post :source agent :events [(ramp "a" 0.5 4 1) (ramp "b" 1.0 4 5)]})
+        ;; A forward phase correction on the same source epoch crosses beat 1.
+        (step! 0.5 350) (step! 0.9 550) (step! 1.15 600)
+        (doseq [k (range 1 80)] (step! (+ 1.15 (* 0.05 k)) (+ 600 (* 25 k))))
+        (is (= [["a" :fired nil] ["a" :cancelled :superseded]]
+               (mapv (juxt :event-id :status :reason) (take 2 (recent rt))))
+            "a's plan ended at beat 5, but it started 0.15 beats late and is still 0.15 beats from its end")
+        (is (= 0.0 (level rt id)) "a's target was not committed early")
+        (let [b (some #(when (= "b" (:event-id %)) %) (get-in @(:state rt) [:model :event-subscribers :ramps]))]
+          (is (< (Math/abs (- 0.48125 (:from b))) 1.0e-9) "b takes over from where a actually was, not from a's target")
+          (is (= 5.0 (:due-start b)))))
+      (finally (show/stop! rt)))))
+
+(deftest a-takeover-adds-keys-but-never-replaces-core-ramp-fields
+  (let [{:keys [rt]} (harness)]
+    (try
+      (with-redefs [subscribers/takeover (fn [& _] {:from 0.0 :origin 7 :start 999.0 :base 42 :due-start -1.0})]
+        (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))]
+          (at! rt 250 {:op :param/ramp :event-id "r" :instance-id id :param :level :to 1.0 :over {:beats 4} :source agent})
+          (is (= [7 0.5 0.0 0.5] ((juxt :origin :start :base :due-start) (first (get-in @(:state rt) [:model :event-subscribers :ramps])))))))
       (finally (show/stop! rt)))))

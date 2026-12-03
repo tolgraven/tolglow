@@ -150,7 +150,9 @@
     "/api/sensors/audience-zone" "/api/sensors/pair" "/api/sensors/configure" "/api/sensors/arm" "/api/sensors/calibrate" "/api/sensors/osc/start" "/api/sensors/osc/stop"
     "/api/repl/eval" "/api/repl/interrupt" "/api/repl/scratch" "/api/repl/session"
     "/api/patch/save" "/api/patch/enabled" "/api/video/shader/save"
-    "/api/modulation/start" "/api/modulation/stop" "/api/modulation/hold" "/api/modulation/resume" "/api/modulation/cue"})
+    "/api/video/shader/edit" "/api/video/shader/undo" "/api/video/shader/redo"
+    "/api/modulation/start" "/api/modulation/stop" "/api/modulation/hold" "/api/modulation/resume" "/api/modulation/cue"
+    "/api/agent-goal"})
 
 (defn guard-request [db request]
   (if (and (:body request) (guarded-paths (:path request)))
@@ -171,7 +173,12 @@
                      (:fx effects) (update :fx #(mapv (fn [[kind value]]
                                                         [kind (if (= kind :studio/http) (guard-request db value) value)]) %)))))))))
 
-(defn http! [{:keys [path body typed? raw-response? on-success on-failure on-uncertain timeout-ms]}]
+(defn http!
+  "Fetch `path`. `on-success` gets the decoded response; `on-failure` gets an
+  error message. With `on-uncertain`, a definite refusal goes to
+  `on-rejection`, when given, as the whole acknowledgement (with its
+  :details), and an uncertain outcome to `on-uncertain`."
+  [{:keys [path body typed? raw-response? on-success on-failure on-uncertain on-rejection timeout-ms]}]
   (let [controller (js/AbortController.)
         timeout (js/setTimeout #(.abort controller) (or timeout-ms 5000))]
     (-> (js/fetch path
@@ -195,19 +202,23 @@
                                     rejected? (contains? #{:rejected "rejected"} (:status data))]
                                 (if (or (not (.-ok response)) rejected? (:error data))
                                   (throw (if (and on-uncertain (or rejected? (and (<= 400 status 499) (not= 408 status))))
-                                           (ex-info (str (error-message data)) {::definite-http-failure true})
+                                           (ex-info (str (error-message data))
+                                                    (cond-> {::definite-http-failure true}
+                                                      rejected? (assoc ::rejection (assoc data :status :rejected))))
                                            (js/Error. (str (error-message data)))))
                                   data)))))))
         (.then #(dispatch-result on-success %))
         (.catch (fn [error]
-                  (if (and on-uncertain (not (::definite-http-failure (ex-data error))))
-                    (rf/dispatch on-uncertain)
-                    (dispatch-result (or on-failure [:studio/failure]) (error-message error)))))
+                  (let [{::keys [definite-http-failure rejection]} (ex-data error)]
+                    (cond
+                      (and on-uncertain (not definite-http-failure)) (rf/dispatch on-uncertain)
+                      (and on-rejection rejection) (rf/dispatch (conj on-rejection rejection))
+                      :else (dispatch-result (or on-failure [:studio/failure]) (error-message error))))))
         (.finally #(js/clearTimeout timeout)))))
 (rf/reg-fx :studio/http http!)
 (rf/reg-fx :studio/scroll-top (fn [_] (.scrollTo js/window #js {:top 0 :behavior "auto"})))
 (rf/reg-fx :studio/send-command
-  (fn [{:keys [op fields epoch session runtime-id on-success on-failure on-uncertain timeout-ms beacon?]}]
+  (fn [{:keys [op fields epoch session runtime-id on-success on-failure on-uncertain timeout-ms beacon? typed?]}]
     (let [payload (merge {:op op :epoch epoch :command-id (str (random-uuid))
                           :source {:adapter "web" :session-id session}} fields
                          (when runtime-id {:runtime-id runtime-id}))]
@@ -215,7 +226,7 @@
         (.sendBeacon js/navigator "/api/command"
                      (js/Blob. #js [(js/JSON.stringify (clj->js payload))] #js {:type "application/json"}))
         (http! {:path "/api/command" :body payload :on-success on-success :on-failure on-failure
-                :on-uncertain on-uncertain :timeout-ms timeout-ms})))))
+                :on-uncertain on-uncertain :timeout-ms timeout-ms :typed? typed?})))))
 (rf/reg-fx :studio/download
   (fn [_]
     (-> (js/fetch "/api/export")
@@ -452,6 +463,25 @@
   (let [ids (into #{} (map (comp wire-id :id)) instances)]
     (into {} (filter (fn [[[id] _]] (contains? ids id))) views)))
 
+(declare settle-rig-pending)
+
+(defn settle-agent-goal-draft
+  "Retire a saved draft when the show projection reaches its acknowledged revision."
+  [db]
+  (let [saved-at (get-in db [:ui :agent-goals :awaiting])
+        shown-at (get-in db [:show :revision])]
+    (if (and (some? saved-at) (some? shown-at) (<= saved-at shown-at))
+      (update-in db [:ui :agent-goals] dissoc :draft :awaiting)
+      db)))
+
+(defn- staged-requests-changed? [db show]
+  (and (or (seq (get-in db [:ui :cue-staging :requests])) (get-in db [:ui :cue-staging :error-ref]))
+       (let [before (:show db)]
+         (or (not= (projection/identity-of before) (projection/identity-of show))
+             (not (identical? (:history-command-outcomes before) (:history-command-outcomes show)))
+             (not (identical? (:staged-command-outcomes before) (:staged-command-outcomes show)))
+             (not (identical? (:staged-cues before) (:staged-cues show)))))))
+
 (defn- install-show [db server]
   (let [presentation (projection/presentation (:view server)
                                               (get-in db [:server-projection :view]) (:server-presentation db))
@@ -464,6 +494,7 @@
         page-id (get-in db [:ui :page-id])
         selected (get-in db [:ui :selected-instance])
         epoch-changed? (or runtime-changed? (and (:show db) (not= (get-in db [:show :epoch]) (:epoch show))))
+        reconnecting? (or (:awaiting-full? db) (not (get-in db [:connection :connected?])))
         checkpoint-view-changed? (and (:show-checkpoints db)
                                       (or (not (get-in db [:connection :connected?]))
                                           (not= (projection/identity-of (:view server))
@@ -472,6 +503,7 @@
                              :server-projection server :server-presentation presentation)
                     settle-history
                     spatial-drafts/settle
+                    settle-agent-goal-draft
                     (assoc-in [:ui :page-id] (if (some #(= page-id (:id %)) (:pages show)) page-id (:id (first (:pages show))))))
         updated (settle-connection-drafts updated (:server-presentation db) (get-in db [:server-projection :view]))
         updated (cond-> updated
@@ -479,11 +511,12 @@
                   (checkpoints/replaces-rig-draft? db (:view server)) (assoc-in [:ui :rig-dirty?] false)
                   epoch-changed? (dissoc :ending-holds :section-pattern-request)
                   epoch-changed? (update-in [:ui :definition] dissoc :publishing? :publication)
-                  epoch-changed? (update :ui dissoc :macro-append-intents :typed-page-id)
+                  epoch-changed? (update :ui dissoc :macro-append-intents :typed-page-id :agent-goals)
                   (and epoch-changed? (get-in db [:ui :macro-picker])) (update :ui dissoc :macro-picker :action-cell)
                   epoch-changed? (update-in [:ui :auto-form] dissoc :target-activity? :activity-target))
         updated (if (some #(= selected (:id %)) (:instances show)) updated
                   (assoc-in updated [:ui :selected-instance] (:id (last (:instances show)))))
+        [updated rig-toast] (settle-rig-pending updated show)
         updated (if (get-in updated [:ui :rig-dirty?])
                   (let [previous (get-in db [:show :rig :room :measured-fog])
                         current (get-in show [:rig :room :measured-fog])]
@@ -495,6 +528,7 @@
                   (assoc-in updated [:ui :rig-draft] (:rig show)))]
     {:db (checkpoints/carry-restore-draft db updated)
      :fx (cond-> []
+           rig-toast (conj [:dispatch (into [:studio/toast] rig-toast)])
            (and (or (:recover-held? updated) (and epoch-changed? (seq (:pointers db))))
                 (or (:awaiting-full? db) epoch-changed? (not= (:revision show) (get-in db [:show :revision]))
                     (not= (:pending-cue-launches show) (get-in db [:show :pending-cue-launches]))))
@@ -505,6 +539,8 @@
            checkpoint-view-changed? (conj [:dispatch [:checkpoints/show-changed]])
            (and (not checkpoint-view-changed?) (checkpoints/queued-result updated))
            (conj [:dispatch [:checkpoints/receipt-pushed]])
+           (and (get-in db [:ui :cue-staging]) (or reconnecting? (staged-requests-changed? db show)))
+           (conj [:dispatch [:tolglow.studio.cue-staging/receipts-pushed reconnecting?]])
            (and (get-in db [:connections :visible?])
                 (or epoch-changed?
                     (not (identical? (:connection-status presentation)
@@ -576,6 +612,8 @@
                        (update :fx (fnil conj []) [:dispatch [:studio/reconcile-held]])
                        (and (:awaiting-full? db) (:show-checkpoints db))
                        (update :fx (fnil conj []) [:dispatch [:checkpoints/show-changed]])
+                       (and (:awaiting-full? db) (get-in db [:ui :cue-staging]))
+                       (update :fx (fnil conj []) [:dispatch [:tolglow.studio.cue-staging/receipts-pushed true]])
                        (and (:awaiting-full? db) (get-in db [:connections :visible?]))
                        (assoc :dispatch [:connections/pushed]))
           {:db (assoc db :awaiting-full? true)
@@ -829,11 +867,23 @@
                         {:grid grid :command-id press-id :gesture-id press-id})
               [1 :on-failure] (if grid [:studio/failure] [:studio/held-failed]))))
 
+(defn authored-held? [cue]
+  (or (= "held" (some-> (:launch-mode cue) wire-id)) (true? (:held cue))))
+
+(defn press-mode
+  "An authored held cue or a blackout identified by the show owner follows the
+  press and release of its pad. Other cues use Studio's selected launch mode."
+  [db cue-id]
+  (let [blackouts (get-in db [:server-projection :view :held-blackout-cue-ids])]
+    (if (or (authored-held? (cue db cue-id)) (some #(= cue-id (wire-id %)) blackouts))
+      "held"
+      (get-in db [:ui :launch-mode]))))
+
 (rf/reg-event-fx :studio/gesture-down [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ {:keys [pointer-id cue-id page-id] :as input}]]
     (let [recent? (recent-page? db page-id)]
       (when-not (or (get-in db [:pointers pointer-id]) (and recent? (nil? cue-id)))
-        (let [mode (get-in db [:ui :launch-mode])
+        (let [mode (press-mode db cue-id)
               held? (and cue-id (= mode "held") (or recent? (not (get-in db [:ui :edit?]))))
               pointer (merge input (select-keys (:show db) [:epoch :runtime-id])
                              {:press-id unique :mode mode :held? held? :recent-page? recent?
@@ -1311,25 +1361,72 @@
                    :universe universe :address address :channels {:dimmer 1 :red 2 :green 3 :blue 4 :white 5 :pan [6 7] :tilt [8 9] :focus 10 :zoom 11 :strobe 12}
                    :rgbw-policy "extract-min" :capabilities ["color" "dimmer" "movement" "focus" "strobe"]}]
       {:db (-> db (update-in [:ui :rig-draft :fixtures] conj fixture) (assoc-in [:ui :rig-dirty?] true))})))
-(rf/reg-event-fx :studio/rig-save
-  (fn [{:keys [db]} _]
+(rf/reg-event-fx :studio/rig-save [(rf/inject-cofx :studio/unique)]
+  (fn [{:keys [db unique]} _]
     (let [rig (get-in db [:ui :rig-draft])
           path [:room :measured-fog]
           typed (get-in db (into [:server-projection :view :rig] path))
           ;; Preserve the phone's typed method and metadata on unrelated layout edits.
           body (cond-> (projection/rig-request rig (get-in db [:server-projection :view :rig]))
-                 (and typed (= (get-in rig path) (projection/presentation typed))) (assoc-in path typed))]
+                 (and typed (= (get-in rig path) (projection/presentation typed))) (assoc-in path typed)
+                 ;; The show reports this edit's outcome under this receipt (#811).
+                 true (assoc :receipt-id unique))]
       (if-let [message (fog/room-error (:room rig))]
         {:dispatch [:studio/toast message true]}
         {:studio/http {:path "/api/rig" :body body
                        :on-success [:studio/rig-saved rig (get-in db [:show :epoch]) (get-in db [:show :runtime-id])]}}))))
+(defn- rig-saved-message [unchanged?]
+  (if unchanged? "Rig saved. Preview and output use this layout." "Rig saved. Your newer edits remain unsaved."))
+
+(defn pending-ack?
+  "True for an acknowledgement the server sent while the command still
+  waits in the show's queue, such as a rig edit whose compiles are not done
+  (#811)."
+  [ack]
+  (= "pending" (some-> (:status ack) name)))
+
 (rf/reg-event-fx :studio/rig-saved
-  (fn [{:keys [db]} [_ rig epoch runtime-id _]]
+  (fn [{:keys [db]} [_ rig epoch runtime-id ack]]
     (when (and (= epoch (get-in db [:show :epoch])) (= runtime-id (get-in db [:show :runtime-id])))
-      (let [unchanged? (= rig (get-in db [:ui :rig-draft]))]
-        {:db (assoc-in db [:ui :rig-dirty?] (not unchanged?))
-         :dispatch [:studio/toast (if unchanged? "Rig saved. Preview and output use this layout."
-                                    "Rig saved. Your newer edits remain unsaved.")]}))))
+      (if (pending-ack? ack)
+        ;; Still waiting: the draft stays dirty until the show applies or
+        ;; refuses the edit (see `settle-rig-pending`).
+        {:db (assoc-in db [:ui :rig-pending] {:rig rig :basis (get-in db [:show :rig]) :epoch epoch :runtime-id runtime-id
+                                              :receipt-id (:receipt-id ack)})
+         :dispatch [:studio/toast "The show is compiling the new rig. It applies when ready." false]}
+        (let [unchanged? (= rig (get-in db [:ui :rig-draft]))]
+          {:db (-> db (assoc-in [:ui :rig-dirty?] (not unchanged?)) (update :ui dissoc :rig-pending))
+           :dispatch [:studio/toast (rig-saved-message unchanged?)]})))))
+
+(defn settle-rig-pending
+  "Settle a rig save the server acknowledged as pending (#811) against the
+  newly installed `show`, by the receipt the show publishes for it under
+  :rig-edit-results: accepted saves the draft, rejected keeps it unsaved
+  with the show's message. A reply without a receipt (an older server)
+  falls back to watching the rig: applied once it differs from the rig the
+  save was made against, refused once no rig edit is pending and the rig is
+  unchanged. Returns [db toast-or-nil]."
+  [db show]
+  (let [{:keys [rig basis epoch runtime-id receipt-id] :as pending} (get-in db [:ui :rig-pending])
+        receipt (when receipt-id (some #(when (= receipt-id (:id %)) %)
+                                       (get-in db [:server-projection :view :rig-edit-results])))
+        saved (fn [db]
+                (let [unchanged? (= rig (get-in db [:ui :rig-draft]))]
+                  [(-> db (assoc-in [:ui :rig-dirty?] (not unchanged?)) (update :ui dissoc :rig-pending))
+                   [(rig-saved-message unchanged?) false]]))
+        refused (fn [db message]
+                  [(update db :ui dissoc :rig-pending)
+                   [(str "The show did not apply the rig edit" (when message (str ": " message)) ". Your draft is still unsaved.") true]])]
+    (cond
+      (nil? pending) [db nil]
+      (or (not= epoch (:epoch show)) (not= runtime-id (:runtime-id show))) [(update db :ui dissoc :rig-pending) nil]
+      receipt-id (cond
+                   (nil? receipt) [db nil]
+                   (= "accepted" (some-> (:status receipt) name)) (saved db)
+                   :else (refused db (:message receipt)))
+      (not= basis (:rig show)) (saved db)
+      (nil? (get-in show [:status :rig-edit-pending])) (refused db nil)
+      :else [db nil])))
 
 (defn- definition-owner [db]
   (select-keys (:show db) [:runtime-id :epoch]))

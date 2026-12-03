@@ -1,13 +1,16 @@
 (ns tolglow.studio.projection-test
-  (:require [afterglow.render.frame :as render]
+  (:require [afterglow.control.devices.push-view :as push-view]
+            [afterglow.render.frame :as render]
             [clojure.test :refer [deftest is testing]]
             [clojure.data.json :as json]
+            [tolglow.demo :as demo]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.studio.display :as display]
             [tolglow.studio.projection :as projection]
             [tolglow.studio.parameter-precision :as precision]
-            [tolglow.studio.web :as web]))
+            [tolglow.studio.web :as web]
+            [tolglow.waveforms :as waveforms]))
 
 (def view
   {"runtime-id" "runtime" "show-id" "main" "epoch" 0 "revision" 2 "frame-number" 10
@@ -207,4 +210,95 @@
           (let [view (project (assoc panel :display-mode mode))]
             (is (= 16 (get-in view [:parameters 0 :schema :dmx-bits])) (str mode))
             (is (= (= mode :audio) (contains? view :audio-waveform))))))
+      (finally (show/stop! runtime)))))
+
+(deftest push-room-keeps-the-committed-scene-and-selected-encoder-bank
+  (let [first-bank (mapv #(keyword (str "channel-" %)) (range 8))
+        model (-> (demo/model)
+                  (update-in [:registry :effects :breathe :params]
+                             merge (zipmap first-bank (repeat demo/level))
+                             {:tint {:type :color :name "Tint" :default [0.8 0.1 0.2]}
+                              :period {:type :number :default 4/3 :bounds [1/2 32] :unit :beats :semantic/type :beat-ratio}})
+                  (assoc-in [:registry :effects :breathe :param-order] (into first-bank [:level :tint :period]))
+                  (assoc-in [:registry :effects :breathe :outputs :pan] (demo/param :level)))
+        runtime (show/create-runtime {:model model :workers 1 :workspace-options nil})
+        submit! (fn [type payload]
+                  (let [receipt (show/submit! runtime type payload)]
+                    (show/tick! runtime (+ 10 (get-in @(:state runtime) [:model :time-ms])))
+                    @receipt))
+        unexpected (fn [& _] (throw (ex-info "Room capture must reuse the committed parameter values" {})))]
+    (try
+      (let [launch (submit! :command {:op :cue/launch :cue-id :breathe})
+            id (:instance-id launch)
+            settings (fn [enabled?]
+                       (submit! :settings {:scope :controllers
+                                           :values {:push-display {:mode :simulator :camera :panorama
+                                                                   :room-parameter-overlay? enabled?}}}))
+            [level tint :as touches] [{:instance-id id :param :level :encoder 0 :component 0}
+                                       {:instance-id id :param :tint :encoder 1 :component 0}]
+            model (:model @(:state runtime))
+            bank (push-view/view {:selected-instance id :selected-cue :breathe
+                                  :page-id :main :origin [0 0] :parameter-banks {id 1}
+                                  :display-mode :simulator}
+                                 model (push-view/cue-index model)
+                                 {:touched-parameter tint :touched-parameters touches})
+            transport (with-redefs [display/browser-display #(assoc % :open! (constantly {}) :close! identity)]
+                        (show/push-browser-display runtime {}))
+            handle ((:open! transport))
+            project (:project! transport)]
+        (try
+          (is (= :accepted (:status launch)))
+          (is (= :accepted (:status (submit! :command {:op :param/set :instance-id id :param :level :value 0.62}))))
+          (with-redefs [waveforms/resolved-inputs unexpected waveforms/cached-preview unexpected]
+            (let [shown (project bank)
+                  wire-view (wire shown)
+                  slots (:parameters shown)]
+              (is (= :simulator (:display-mode shown)))
+              (is (true? (:room-parameter-overlay? shown)))
+              (is (= 8 (count (get-in shown [:scene :output :values]))))
+              (is (= {:index 1 :offset 8 :count 2 :total 11} (:parameter-bank shown)))
+              (is (= [:level :tint :period] (mapv :param slots)))
+              (is (= [0.62 [0.8 0.1 0.2] 4/3] (mapv :value slots)))
+              (is (= [:number :color :number] (mapv #(get-in % [:schema :type]) slots)))
+              (is (= 16 (get-in slots [0 :schema :dmx-bits])))
+              (is (= "4/3" (get-in wire-view ["parameters" 2 "ratio-label"])))
+              (is (= touches (:touched-parameters shown)))
+              (is (= tint (:touched-parameter shown)))
+              (is (= [level] (:touched-parameters (project (assoc bank :touched-parameter level :touched-parameters [level])))))
+              (is (= [] (:touched-parameters (project (assoc bank :touched-parameter nil :touched-parameters [])))))
+              (is (= 8 (count (:parameters (project (update bank :parameters into (repeat 10 (first slots))))))))
+              (is (empty? (:parameters (project (update bank :epoch inc)))))
+              (is (not-any? (fn [reader] ((:demanded? reader))) (vals @(:response-sample-readers runtime)))))
+            (let [bind (submit! :modulation-bind {:instance-id id :param :level
+                                                 :binding {:type :lfo :waveform :saw :period {:beats 1}
+                                                           :from 0.8 :to 0.8}})
+                  slot (get-in (project bank) [:parameters 0])]
+              (is (= :accepted (:status bind)))
+              (is (= 0.62 (:base-value slot)))
+              (is (= 0.8 (:effective-value slot)))
+              (is (= :active (:source-state slot))))
+            (is (= :accepted (:status (settings false))))
+            (let [hidden (project bank)]
+              (is (= :simulator (:display-mode hidden)))
+              (is (= :panorama (get-in hidden [:scene :camera])))
+              (is (nil? (:parameters hidden)))
+              (is (nil? (:touched-parameters hidden))))
+            (is (= :rejected (:status (settings "false"))))
+            (is (= :accepted (:status (settings true))))
+            (let [room (project bank)
+                  rig (project (assoc bank :display-mode :rig))
+                  picker (project (assoc bank :target-picker {:open? true}))
+                  pad (project (assoc bank :pad-overlay {:layout :beat-ratios}))
+                  catalog (project (assoc bank :display-mode :saved-shows :saved-show-catalog {:page 1}))]
+              (is (= touches (:touched-parameters room)))
+              (is (map? (get-in rig [:scene :editor])))
+              (is (nil? (:parameters rig)))
+              (is (:open? (:target-picker picker)))
+              (is (nil? (:scene picker)))
+              (is (= :parameters (:display-mode pad)))
+              (is (= :beat-ratios (get-in pad [:pad-overlay :layout])))
+              (is (nil? (:scene pad)))
+              (is (= {:page 1} (:saved-show-catalog catalog)))
+              (is (nil? (:scene catalog)))))
+          (finally ((:close! transport) handle))))
       (finally (show/stop! runtime)))))

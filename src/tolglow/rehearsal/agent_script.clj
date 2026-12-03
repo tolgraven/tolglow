@@ -58,6 +58,12 @@
     (assoc mood :enabled? true
            :seed (random/derive-seed (or (:take-seed passage) (:seed passage)) :agent (:id section) i))))
 
+(defn- section-names [sections]
+  (let [names (mapv (comp name :id) sections)]
+    (if (= (count names) (count (set names)))
+      names
+      (mapv (fn [index section-name] (str index ":" section-name)) (range) names))))
+
 (defn anchor-events
   "schedule_events entries for a concert: each section's anchor cue at its
   first bar for the section's length, and in a chorus a level ramp that
@@ -65,16 +71,16 @@
   [passage]
   (vec
    (mapcat
-    (fn [{:keys [id anchor start-bar bars kind]}]
+    (fn [{:keys [id anchor start-bar bars kind]} section-name]
       (when anchor
-        (cond-> [{:id (str "anchor-" (name id)) :label (str "Anchor " (name id))
+        (cond-> [{:id (str "anchor-" section-name) :label (str "Anchor " (name id))
                   :op "cue/launch" :cue-id (name anchor)
                   :launch {:mode "one-shot" :duration {:bars bars}} :at {:bar start-bar}}]
           (= :chorus kind)
-          (conj {:id (str "build-" (name id)) :label (str "Build " (name id))
+          (conj {:id (str "build-" section-name) :label (str "Build " (name id))
                  :op "param/ramp" :cue-id (name anchor) :param "level" :to 1.0
                  :over {:bars 4} :curve "ease-in" :at {:bar start-bar :beat 1}}))))
-    (:sections passage))))
+    (:sections passage) (section-names (:sections passage)))))
 
 (defn schedules?
   "Whether the agent puts its change on the section line with configure_auto's
@@ -96,7 +102,7 @@
          line (double (* passage/beats-per-bar (:start-bar section)))
          at? (and (schedules? passage) (<= beat line))
          run-id (str "rehearsal:" (name (:id passage)) (when (:take passage) (str ":" (name (:take passage))))
-                     ":" (name (:id section)))]
+                     ":" (nth (section-names (:sections passage)) i))]
      {:run-id run-id
       :section-id (:id section)
       :beat line

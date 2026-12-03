@@ -113,10 +113,18 @@
             (is (= [3 0.5] [(cursor) (level)]))
             (is (= [nil 0 1 1] (mapv :parent-id (:nodes (show/operator-history runtime)))))
             (apply-at! runtime :command {:op :param/set :instance-id id :param :level :value 0.8} 45)
-            (is (= :history-conflict (:code (:body (post-history! runtime local
-                                                    (merge scope {:op :history/undo :expected-cursor 3
-                                                                  :expected-history-position 7}) {} 50)))))
-            (is (= [3 0.8] [(cursor) (level)])))))
+            (let [history (show/operator-history runtime)
+                  command (merge scope {:op :history/undo :expected-cursor 3 :expected-history-position 7})
+                  local-receipt (apply-at! runtime :command (assoc command :command-id "repl-conflict") 50
+                                           {:operator-id "repl/history-fixture"})
+                  studio-receipt (post-history! runtime local command {} 51)
+                  feedback [:rejected :history-conflict
+                            "A parameter changed after this edit was recorded. History kept the current value."]]
+              (is (= feedback (mapv local-receipt [:status :code :message])))
+              (is (= 422 (:status studio-receipt)))
+              (is (= feedback (mapv (:body studio-receipt) [:status :code :message])))
+              (is (= history (show/operator-history runtime)))
+              (is (= [3 0.8] [(cursor) (level)]))))))
       (finally (show/stop! runtime)))))
 
 (deftest snapshots-and-repl-share-committed-operator-history

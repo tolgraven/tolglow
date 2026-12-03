@@ -3,7 +3,8 @@
   (:require [afterglow.control.edit-history :as history]
             [afterglow.control.model :as control]
             [afterglow.control.params :as params]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [tolglow.cue-staging :as cue-staging]))
 
 (def ^:private outcome-limit 256)
 
@@ -32,15 +33,16 @@
                   (string? actor) (first (str/split actor #"/" 2)))]
     (case channel
       "push-2" "Push 2"
+      "push-3" "Push 3"
       "studio" "Studio"
       "repl" "REPL"
       "Operator")))
 
 (defn- target-unavailability [instance parameter]
-  (let [schema (get-in instance [:definition :params parameter])]
+  (let [{:keys [type] :as schema} (get-in instance [:definition :params parameter])]
     (cond
       (not= :running (:phase instance)) "The edited instance is no longer running."
-      (not (and (#{:number :integer} (:type schema))
+      (not (and (or (#{:number :integer} type) (history/compound-types type))
                 (params/valid-value? schema (get-in instance [:params parameter]))))
       "The edited parameter is no longer available.")))
 
@@ -48,13 +50,19 @@
   (let [node {:id id :parent-id parent :sequence id}]
     (if (nil? target)
       node
-      (let [[target-kind instance-id parameter] target
-            instance (when (= :instance-param target-kind) (get-in model [:instances instance-id]))
-            target-unavailable (target-unavailability instance parameter)]
+      (let [[target-kind target-id parameter] target
+            ;; An edit to a staged cue (#477); its launch hands the edit to the instance.
+            stage-id (when (= cue-staging/target-kind target-kind) target-id)
+            target-unavailable (if stage-id
+                                 (cue-staging/unavailable-reason model target)
+                                 (target-unavailability (when (= :instance-param target-kind)
+                                                          (get-in model [:instances target-id]))
+                                                        parameter))]
         (cond-> (merge (assoc node :actor (actor-label actor) :parameter parameter :before before :after after)
-                       (select-keys (or target-display (control/edit-target-display model target))
+                       (select-keys (or target-display (control/edit-target-display model target cue-staging/edit-targets))
                                     [:cue-id :cue-label :effect-id :effect-label]))
-          target-unavailable (assoc :target-unavailable-reason target-unavailable))))))
+          target-unavailable (assoc :target-unavailable-reason target-unavailable)
+          stage-id (assoc :stage-id stage-id))))))
 
 (defn- blocked-destinations [nodes cursor]
   (let [by-id (into {} (map (juxt :id identity)) nodes)

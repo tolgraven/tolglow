@@ -2,7 +2,9 @@
   "Ring bindings for an existing Tolglow show. The web server and browser
   projections are acquired only when this adapter is attached."
   (:require [clojure.data.json :as json]
+            [clojure.string :as str]
             [ring.adapter.jetty :as jetty]
+            [tolglow.agent-observation :as agent-observation]
             [tolglow.studio.access :as access]
             [tolglow.show :as show]
             [tolglow.spatial.targets :as targets]
@@ -38,8 +40,13 @@
   signals or membership separately through the state stream's query controls."
   [runtime state]
   (let [view (dissoc (show/project-snapshot runtime state) :spatial)
-        results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:checkpoint-results state))]
-    (cond-> view (seq results) (assoc :checkpoint-results results))))
+        results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:checkpoint-results state))
+        rig-results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:rig-edit-results state))]
+    (cond-> view
+      (seq results) (assoc :checkpoint-results results)
+      (seq (:staged-command-outcomes state)) (assoc :staged-command-outcomes (:staged-command-outcomes state))
+      ;; Receipts of rig saves Studio was told are pending (#811).
+      (seq rig-results) (assoc :rig-edit-results rig-results))))
 
 (defn- bind! [runtime id]
   (show/attach-observer! runtime id
@@ -64,13 +71,9 @@
                                  ;; Sampled on the stream worker from each committed state.
                                  timeline/query-id
                                  (fn [[_ request]]
-                                   (let [request (timeline/options request)]
+                                   (let [request (if (= timeline/follow-options request) request (timeline/options request))]
                                      {:sample! #(show/timeline runtime % request)}))
-                                 cue-pads/query-id
-                                 (fn [query]
-                                   (let [lease (Object.) service (:cue-pad-previews runtime)]
-                                     {:sample! #(cue-pads/present! service lease % query)
-                                      :close! #(cue-pads/release! service lease)}))}
+                                 cue-pads/query-id (cue-pads/studio-surface (:cue-pad-previews runtime))}
                       :client-fault! #(faults/offer! (:effect-logs runtime) [%])
                       :observe-status! #(connections/observe-status! (:connections runtime) %)
                       :capture-status (fn []
@@ -119,6 +122,16 @@
        (keep #(get-in % [:state-stream :client-faults])) (mapcat deref)
        (sort-by :at) (take-last 64) vec))
 
+(defn query-sampling
+  "How each attached Studio server samples its query surfaces (timeline, pad
+  previews, development sources), one map per server: totals of completed, failed,
+  late, skipped and :busy samples, the sampler threads in use, and for each
+  leased surface its counts, whether a sample is in flight and the :stale
+  marker Studio shows while that query's sampling is behind.
+  (tolglow.studio/query-sampling runtime)"
+  [runtime]
+  (into [] (keep #(some-> (:state-stream %) state-stream/sampling-status)) (vals @(:observers runtime))))
+
 (def ^:private checkpoint-wait-ms 5000)
 
 (defn- checkpoint-action! [runtime action payload]
@@ -157,6 +170,34 @@
     (catch java.io.IOException error
       (throw (ex-info "Could not access the show checkpoint" {:code :checkpoint-io} error)))))
 
+(defn- bounded-param [query k pattern]
+  (let [v (get query k)]
+    (when (some? v)
+      (when-not (and (string? v) (<= (count v) 2048) (re-matches pattern v))
+        (throw (ex-info (str "Invalid " k) {:parameter k})))
+      v)))
+
+(defn agent-observation-response
+  "Wire JSON for /api/agent/observation and its /page: the same projection as
+  show/agent-observation and show/agent-observation-page."
+  [runtime op query]
+  (let [session (bounded-param query "session" #"[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,63}")
+        profile (bounded-param query "profile" #"tick|compact|full")
+        base (bounded-param query "base" #"[A-Za-z0-9-]{1,64}")]
+    (case op
+      :observe
+      (let [have (some-> (bounded-param query "have" #"sha256:[0-9a-f]{16}(,sha256:[0-9a-f]{16}){0,7}") (str/split #","))]
+        (agent-observation/encode
+         (show/agent-observation runtime {:profile profile :session session :base base :have have})))
+      :page
+      (let [path (or (bounded-param query "path" #"[a-z_]+(\.[a-z_]+)?") (throw (ex-info "Missing path" {})))
+            number #(some-> (bounded-param query % #"[0-9]{1,6}") parse-long)]
+        (agent-observation/canonical-json
+         (show/agent-observation-page runtime (str/split path #"\.")
+                                      (cond-> {:profile profile :session session :base base}
+                                        (number "offset") (assoc :offset (number "offset"))
+                                        (number "limit") (assoc :limit (number "limit")))))))))
+
 (defn handler
   "Create the portable Ring application for this explicitly owned runtime."
   ([runtime] (handler runtime (bind! runtime :studio)))
@@ -184,6 +225,7 @@
                            (let [definitions (get-in @(:state runtime) [:model :registry kind])]
                              (or (get definitions id)
                                  (when (keyword? id) (get definitions (subs (str id) 1))))))
+            :agent-observation! (partial agent-observation-response runtime)
             :export! #(show/export-show-source runtime)
             :checkpoint! (partial checkpoint-action! runtime)
             :show-identity! #(let [model (:model @(:state runtime))]
@@ -209,6 +251,7 @@
                                                     :receipt-count (count (:receipts scan)))))})
             :submit! #(show/submit! runtime %1 %2)
             :submit-history! #(show/submit! runtime :command %1 %2)
+            :submit-staged-action! (fn [_ payload] (show/submit-staged-action! runtime payload))
             :heartbeat! #(show/heartbeat! runtime %)
             :provider-get! #(agents/public-config (show/agent-manager runtime))
             :provider-put! #(agents/configure! (show/agent-manager runtime) %)

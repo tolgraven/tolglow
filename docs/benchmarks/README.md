@@ -253,6 +253,72 @@ Ordinary frames were unchanged (p50 3.7 to 4.3 ms).
 - Afterglow's command admission and history;
 - packing the 64 new contributions.
 
+#810 trimmed these; see the next section.
+
+## Launch admission
+
+#810 sampled the owner during the same grid-burst beat frame after #798, on
+the mixed rig in background mode (JDK 25), and attributed what the engine
+does not account for. It also counted the bytes the owner allocates in that
+frame, which other load disturbs far less than time.
+
+**Where the time went, and what changed.**
+- *Command histories (Afterglow).* Trimming the 1,024-entry history order
+  copied it on every accepted command and every settled grid launch: 128
+  copies in the frame. tolgraven/afterglow#170 keeps it as a view and copies
+  at most once per 1,024 appends.
+- *Target plans (Afterglow).* Each new launch missed the plan memo, and each
+  miss swept the whole 2,048-slot table. A miss now sweeps the next 32 slots.
+- *Run record.* Picking a lane scanned the held lanes of the cue (2,080
+  probes for 64 launches of one cue); it now takes the lowest free lane from
+  a set. A full record no longer rebuilds its take order per launch.
+- *Run-record failure.* A launch whose source is a bare keyword, which the
+  control model admits (the benchmark corpus uses one), made every fold
+  fail, so the record never advanced and each frame folded the history
+  again. When those commands left the bounded history, one frame folded all
+  960 launches it held: 65 ms in the pooled REPL. That source is now
+  recorded as `{:type :performance-profile}`.
+- *Capability report.* Each launch narrowed its program and found its heads
+  twice; now once, and the outputs' addressed sets are built only when some
+  head lacks an attribute.
+- *Sync observation.* It built a set of the whole previous history order
+  every frame; it now reads the new tail.
+- *Observers.* With `:background-observers` (on in `start!` and in this
+  benchmark's background mode), the phrase-capture and run-record folds run
+  on one owned thread after the frame. The next owner cycle and every reader
+  first finish a fold still waiting, so results equal inline folding.
+
+The launch path itself is unchanged: launch order, instance IDs, first-frame
+output and one revision per effect. Captured DMX over 6 bursts (260 frames,
+manual ticks) has the same digest before and after, with observers inline
+and in the background.
+
+**Measurement.** The machine was heavily loaded by other work throughout
+(load average 10 to 80 on 14 cores; ordinary frames ran 6 to 19 ms against
+4.3 ms in #798), so wall times here are not comparable with the table above.
+Runs alternated master sources (Afterglow `8d969a15`) and branch sources
+(Afterglow `755dadc3`) in one pooled JVM, JDK 25.0.2, 20 bursts each, beat
+frame:
+
+| Harness, load | Before wall p50 | After wall p50 | Before owner CPU p50 | After owner CPU p50 | Owner allocation p50 |
+| --- | --- | --- | --- | --- | --- |
+| Burst harness, load 10 to 14 (two pairs) | 12.9, 13.7 ms | 10.0, 10.9 ms | 11.7, 12.1 ms | 8.6, 9.5 ms | 19.8 → 14.6 MB |
+| `bench-reload-takeover 20 mixed background bursts`, load 19 to 50 (three pairs) | 24.7 to 40.5 ms | 16.9 to 24.0 ms | 18.5 to 21.6 ms | 12.0 to 15.5 ms | 17.1 → 14.5 MB |
+
+| `bench-reload-takeover 20 mixed background bursts` after the review fixes (branch `058eac4e`, Afterglow `992b2008`), load 14 to 20 (two pairs) | 14.6, 15.1 ms | 11.3, 11.5 ms | 12.6, 13.6 ms | 10.0, 10.2 ms | 17.1 → 14.7 MB |
+
+In the burst harness runs master's run record is failing (above), so its beat
+frames skip most of that fold; its p99 frame is the 196 MB catch-up fold.
+Launch latency stayed 0 frames in every run.
+
+The acceptance target, a beat-frame p50 below 8 ms, was not measurable on
+this machine at this load. Scaling #798's 11.4 ms by the measured owner-CPU
+reduction (about a quarter) gives roughly 8.5 ms; a quiet-machine run of
+`bin/repl run tolglow.bench-reload-takeover 20 mixed background bursts`
+settles it. What remains in the frame is the engine and renderer for 164
+instances, waveform sampling, and about 1.4 ms of launch admission proper
+(64 × 20 µs in isolation).
+
 ## Publication checks
 
 #784 measured the owner cost of publishing effect revisions in the
@@ -331,3 +397,47 @@ frame, adoption latency stayed 1 frame, and ordinary frames ran p50 2.9 to
 Excluded: the worker's own CPU time (one validation and one compile per
 publication, on its thread), inline mode, physical output and Studio/browser
 load.
+
+## Rig edits
+
+#811 added a `:rig-edit` case to the reload-takeover benchmark above. It moves
+one fixture that no probe aims by a centimetre, half a frame before an owner
+cycle, with every probe, base cue and fan instance running. That is 37
+programs on the showcase and 100 on the mixed rig.
+
+**Where the time went.** The frame that applied a rig edit compiled the new
+patch and every running effect's program for the new rig. On the mixed rig
+`render/compile-patch` alone took about 150 ms (pooled JVM, JDK 25.0.2), more
+than the 100 program compiles.
+
+**The fix.** With a worker, the owner holds the edit while the worker
+compiles the patch and the running programs ahead of other compiles. The
+cycle that finds them ready applies the edit, and its frame renders the new
+rig with both. See [effect fault isolation](../effect-fault-isolation.md).
+
+`bin/repl run tolglow.bench-reload-takeover 10 showcase mixed background inline`,
+both modes in one pooled JVM, Tolglow `7d783658` (after the review of #881:
+launches go ahead of a held edit, no fallback bound), Afterglow `ef539be0`,
+JDK 25.0.2, Apple M4 Pro. The load average rose from 17 to 27–32 during the
+run as other work started. 10 edits per case; tick p50 / max ms:
+
+| Case | Edit frame | Adoption frame | Over 25 ms (edit, adoption) | Adoption latency (frames) | Owner compiles in frames |
+| --- | --- | --- | --- | --- | --- |
+| Showcase, inline | 16.7 / 29.2 | same frame | 2 of 10 | 0 | 37 |
+| Showcase, background | 6.1 / 46.2 | 11.4 / 30.0 | 1, 2 of 10 | 1 to 5 | 0 |
+| Mixed, inline | 101.6 / 112.8 | same frame | 10 of 10 | 0 | 100 |
+| Mixed, background | 7.2 / 11.8 | 6.7 / 8.2 | 0 | 2 to 5 | 0 |
+
+On the showcase, background ordinary frames in the same run ran p50 10.3,
+p95 58.7 ms against 4.7 / 13.0 for the inline profile run a minute later, so
+its maxima reflect the load, not the edit. On the mixed rig the worker's
+patch compile and 100 programs take 2 to 5 frames of wall time. Takeover
+and edit frame compiles stayed 0 in background mode. One grid-burst round on
+the mixed rig compiled 6 launch programs in its beat frame: the worker had
+not warmed them in time under this load, so the launch fallback (#774)
+compiled them. An earlier run at `f5837e1f`, with load 16 to 23, had 0. The
+report is `2026-11-28-rig-edit.edn`.
+
+Excluded: the submitting thread's own `rig/prepare-edit`, which also compiles
+the patch to validate the edit (about 120 to 250 ms, off the frame), and the
+worker's CPU time.

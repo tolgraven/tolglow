@@ -1,0 +1,316 @@
+// Opt-in observation of the existing Timeline browser fixture (#646).
+import transit from 'transit-js';
+
+const protocol = 'tolglow-state/2';
+const field = (map, key) => map?.get?.(transit.keyword(key));
+const word = value => transit.isKeyword(value) ? String(value).slice(1) : value;
+const read = payload => transit.reader('json').read(String(payload));
+
+const timelineQuery = query => Array.isArray(query) && word(query[0]) === 'timeline/view' &&
+  (field(query[1], 'follow?') === true || field(query[1], 'bars') === 8);
+const viewFields = new Set(['runtime-id', 'show-id', 'epoch', 'frame-number', 'subscriptions']);
+const sampleFields = new Set(['beat', 'time-ms', 'playing?', 'sections', 'grid']);
+
+function relevant([root, query, part, value]) {
+  return root === undefined || (viewFields.has(word(root)) &&
+    (word(root) !== 'subscriptions' || query === undefined ||
+      (timelineQuery(query) && (word(part) !== 'value' || value === undefined || sampleFields.has(word(value))))));
+}
+
+function changeEntry(parent, key, value, remove) {
+  if (Array.isArray(parent)) {
+    if (remove) throw new Error('A state patch cannot remove a vector entry');
+    const copy = parent.slice();
+    copy[key] = value;
+    return copy;
+  }
+  // Keep decoded maps immutable. In transit-js 0.8.874, updating an
+  // existing key via the mutable hashed map can leave its old value.
+  const entries = [];
+  parent.forEach((child, entry) => {
+    if (!transit.equals(entry, key)) entries.push(entry, child);
+  });
+  if (!remove) entries.push(key, value);
+  return transit.map(entries);
+}
+
+function applyChange(view, [op, path, value]) {
+  const remove = word(op) === 'remove';
+  if (!remove && word(op) !== 'set') throw new Error('Unsupported Timeline state patch');
+  if (path.length === 0) {
+    if (remove) throw new Error('A patch cannot remove the view');
+    return value;
+  }
+  if (!relevant(path)) return view;
+  const applyAt = (parent, index) => {
+    const key = path[index];
+    if (index === path.length - 1) return changeEntry(parent, key, value, remove);
+    const child = Array.isArray(parent) ? parent[key] : parent.get(key);
+    return changeEntry(parent, key, applyAt(child, index + 1), false);
+  };
+  return applyAt(view, 0);
+}
+
+function timelineSample(view, token) {
+  let result;
+  field(view, 'subscriptions')?.forEach((entry, query) => {
+    if (timelineQuery(query) && (!result || field(query[1], 'follow?') === true)) result = entry;
+  });
+  const sample = field(result, 'value');
+  const stale = field(result, 'stale');
+  if (!result) return null;
+  return {
+    token,
+    runtimeId: field(view, 'runtime-id'),
+    showId: word(field(view, 'show-id')),
+    epoch: field(view, 'epoch'),
+    frame: field(view, 'frame-number'),
+    stale: stale ? {reason: word(field(stale, 'reason')), frame: field(stale, 'frame-number')} : null,
+    error: word(field(result, 'error')),
+    beat: field(sample, 'beat'),
+    timeMs: field(sample, 'time-ms'),
+    playing: field(sample, 'playing?'),
+    causal: (field(field(sample, 'sections'), 'items') || [])
+      .filter(row => word(field(row, 'source')) === 'causal')
+      .map(row => ({label: field(row, 'label'), beat: field(row, 'start-beat')})),
+    ticks: (field(field(sample, 'grid'), 'lines') || [])
+      .map(row => ({kind: word(field(row, 'kind')), beat: field(row, 'beat')})),
+  };
+}
+
+export function stateObserver(samples, faults) {
+  let view;
+  let token;
+  let pending;
+  return {
+    received(payload) {
+      try {
+        pending = read(payload);
+      } catch (error) {
+        faults.push(String(error));
+        pending = null;
+      }
+    },
+    sent(payload) {
+      try {
+        const message = read(payload);
+        const op = word(field(message, 'op'));
+        if (op === 'resync') {
+          view = null;
+          token = null;
+          pending = null;
+        }
+        if (op !== 'ack') return;
+        const accepted = field(message, 'token');
+        if (accepted === token) return;
+        if (field(pending, 'protocol') !== protocol || field(pending, 'token') !== accepted) {
+          throw new Error('A state ACK has no matching recorded envelope');
+        }
+        const kind = word(field(pending, 'kind'));
+        if (kind === 'full') view = field(pending, 'view');
+        else if (kind === 'patch' && view && field(pending, 'base-token') === token) {
+          for (const change of field(pending, 'changes')) view = applyChange(view, change);
+        } else throw new Error('A recorded state patch has no matching base');
+        token = accepted;
+        pending = null;
+        const sample = timelineSample(view, token);
+        if (sample) {
+          if (samples.length === 4096) samples.splice(0, 2048);
+          samples.push(sample);
+        }
+      } catch (error) {
+        faults.push(String(error));
+        view = null;
+        token = null;
+      }
+    },
+  };
+}
+
+export async function observeState(page, context) {
+  const samples = [];
+  const faults = [];
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).pathname !== '/api/state/stream') return;
+    const observer = stateObserver(samples, faults);
+    socket.on('framereceived', ({payload}) => observer.received(payload));
+    socket.on('framesent', ({payload}) => observer.sent(payload));
+  });
+  await context.addInitScript(() => {
+    const sends = [];
+    window.__timelineQaSends = sends;
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      const result = send.call(this, data);
+      if (typeof data === 'string' && data.length < 1024 && this.url.includes('/api/state/stream')) {
+        // Only timestamps and small outbound frames are kept on Chrome's
+        // main thread. Transit decoding happens in the Node test process.
+        if (sends.length === 8192) sends.splice(0, 4096);
+        sends.push([performance.now(), data]);
+      }
+      return result;
+    };
+  });
+  return {
+    async evidence() {
+      const sends = await page.evaluate(() => window.__timelineQaSends);
+      const ackTimes = new Map();
+      for (const [at, payload] of sends) {
+        const message = read(payload);
+        const token = field(message, 'token');
+        if (word(field(message, 'op')) === 'ack' && !ackTimes.has(token)) ackTimes.set(token, at);
+      }
+      return {
+        samples: samples.map(sample => ({...sample, at: ackTimes.get(sample.token)})),
+        faults: [...faults],
+      };
+    },
+  };
+}
+
+export const captureGeometry = page => page.evaluate(() => {
+  const grid = document.querySelector('#timeline-panel .timeline-grid .timeline-layer');
+  const viewport = document.querySelector('#timeline-panel .timeline-viewport').getBoundingClientRect();
+  const centre = viewport.x + viewport.width / 2;
+  const ticks = [...grid.querySelectorAll('.timeline-tick')].map(el => ({
+    kind: el.dataset.kind, x: el.getBoundingClientRect().x,
+  }));
+  const causal = [...document.querySelectorAll('#timeline-panel .timeline-section[data-source=causal]')].map(el => ({
+    label: el.querySelector('strong').textContent, x: el.getBoundingClientRect().x,
+  }));
+  return {at: performance.now(), viewport: {left: viewport.x, right: viewport.right, centre},
+    grid: {x: grid.getBoundingClientRect().x, ppb: Number(grid.dataset.ppb), origin: Number(grid.dataset.origin)},
+    ticks, causal};
+});
+
+export const captureMotion = (page, duration) => page.evaluate(duration => new Promise(resolve => {
+  const grid = document.querySelector('#timeline-panel .timeline-grid .timeline-layer');
+  const frames = [];
+  const read = rafAt => {
+    const transform = grid?.isConnected ? getComputedStyle(grid).transform : 'none';
+    const x = transform === 'none' ? null : new DOMMatrixReadOnly(transform).m41;
+    const ppb = Number(grid?.dataset.ppb);
+    const beat = x !== null && Number.isFinite(ppb) && ppb > 0
+      ? Number(grid.dataset.origin) + (Number(grid.dataset.centre) - x) / ppb
+      : null;
+    // The browser gives all callbacks in one animation frame the same RAF
+    // timestamp. The local read time shares the socket observer's clock.
+    frames.push({at: performance.now(), rafAt, x, beat});
+    if (rafAt - frames[0].rafAt < duration) requestAnimationFrame(read);
+    else resolve(frames);
+  };
+  requestAnimationFrame(read);
+}), duration);
+
+const usable = sample => Number.isFinite(sample?.at) && Number.isFinite(sample.beat) && !sample.error;
+const sameOwner = (a, b) => a.epoch === b.epoch && a.showId === b.showId && a.runtimeId === b.runtimeId;
+const geometryKey = sample => JSON.stringify([sample.causal, sample.ticks]);
+
+export function compareGeometry(probe, samples) {
+  // An ACK precedes the UI's render. Use a stable source bracket rather than
+  // attribute a DOM read to whichever network packet happened to arrive last.
+  const bracket = samples.filter(sample => usable(sample) && sample.at >= probe.at - 120 && sample.at <= probe.at + 35);
+  const first = bracket[0];
+  if (!first || !bracket.some(sample => sample.at <= probe.at && !sample.stale) ||
+      !bracket.some(sample => sample.at > probe.at && !sample.stale) ||
+      !bracket.every(sample => sameOwner(first, sample) && geometryKey(first) === geometryKey(sample))) {
+    return {status: 'unqualified', reason: 'No stable acknowledged geometry across the DOM read'};
+  }
+  const xForBeat = beat => probe.grid.x + (beat - probe.grid.origin) * probe.grid.ppb;
+  const matches = (drawn, expected, identity) => drawn.length === expected.length &&
+    drawn.every((row, index) => row[identity] === expected[index][identity] &&
+      Math.abs(row.x - xForBeat(expected[index].beat)) <= 2);
+  if (!matches(probe.ticks, first.ticks, 'kind') || !matches(probe.causal, first.causal, 'label')) {
+    return {status: 'mismatch', ownerTokens: bracket.map(sample => sample.token)};
+  }
+  const phrase = probe.ticks.filter(tick => tick.kind === 'phrase').map(tick => tick.x);
+  const visible = probe.causal.flatMap((row, index) => row.x >= probe.viewport.left + 1 && row.x <= probe.viewport.centre
+    ? [{x: row.x, beat: first.causal[index].beat, phraseErrorPx: Math.min(...phrase.map(tick => Math.abs(tick - row.x)))}]
+    : []);
+  if (visible.length === 0 || phrase.length === 0) return {status: 'unqualified', reason: 'No visible causal boundary or phrase tick'};
+  return {
+    status: visible.some(row => row.phraseErrorPx > 2) ? 'aligned-with-owner-off-phrase' : 'aligned-with-owner-on-phrase',
+    ownerTokens: bracket.map(sample => sample.token),
+    visible,
+  };
+}
+
+export function compareMotion(frames, samples) {
+  // The playhead blends over one advancing owner period and snaps at gaps of
+  // 250 ms or jumps over 4.5 beats (timeline_model.cljs).
+  const maxBlendMs = 250;
+  const maxBlendBeats = 4.5;
+  const beatTolerance = 0.003;
+  const known = sample => usable(sample) && Number.isFinite(sample.timeMs);
+  const sameCommit = (a, b) => known(a) && known(b) && sameOwner(a, b) &&
+    a.timeMs === b.timeMs && a.beat === b.beat;
+  const valid = frames.map((frame, i) => [frame.at, frame.rafAt, frame.x, frame.beat].every(Number.isFinite) &&
+    (i === 0 || (frame.at > frames[i - 1].at && frame.rafAt > frames[i - 1].rafAt)));
+  const invalidFrames = valid.filter(frame => !frame).length;
+  const ordered = samples.filter(sample => Number.isFinite(sample?.at)).sort((a, b) => a.at - b.at);
+  let next = 0;
+  let latest;
+  let prior;
+  let commitAt;
+  let blendUntil = null;
+  let moved = 0;
+  let heldAtCommit = 0;
+  let intermediate = 0;
+  let beyondCommit = 0;
+  let backwards = 0;
+  let unsettled = 0;
+  let unpaired = 0;
+  for (const [index, frame] of frames.entries()) {
+    if (!valid[index]) continue;
+    while (next < ordered.length && ordered[next].at <= frame.at) {
+      const sample = ordered[next++];
+      if (!sameCommit(sample, latest) || sample.playing !== latest.playing) {
+        commitAt = sample.at;
+        blendUntil = null;
+        if (known(sample) && known(latest) && sample.playing && latest.playing && !sample.stale && sameOwner(sample, latest)) {
+          const period = sample.timeMs - latest.timeMs;
+          const advance = sample.beat - latest.beat;
+          if (period > 0 && period < maxBlendMs && advance > 0 && advance <= maxBlendBeats) {
+            blendUntil = sample.at + period;
+          }
+        }
+      }
+      latest = sample;
+    }
+    if (index === 0 || !valid[index - 1]) {
+      prior = latest;
+      continue;
+    }
+    const before = frames[index - 1];
+    const dx = frame.x - before.x;
+    if (dx !== 0) moved++;
+    if (!(known(latest) && known(prior) && latest.playing && prior.playing && sameOwner(latest, prior))) unpaired++;
+    else {
+      const distance = latest.beat - frame.beat;
+      if (frame.beat < before.beat - beatTolerance) backwards++;
+      if (distance < -beatTolerance) beyondCommit++;
+      if (dx === 0 && Math.abs(distance) <= beatTolerance) heldAtCommit++;
+      if (sameCommit(latest, prior)) {
+        // Qualify steps within the owner period measured from ACK. A repeat
+        // of the same sample leaves the original window in place.
+        if (blendUntil !== null && frame.at <= blendUntil && dx < 0 &&
+            frame.beat > before.beat && distance > beatTolerance) intermediate++;
+        if (before.at >= commitAt + maxBlendMs && Math.abs(distance) > beatTolerance) unsettled++;
+      }
+    }
+    prior = latest;
+  }
+  const during = ordered.filter(sample => sample.at >= frames[0]?.at && sample.at <= frames.at(-1)?.at);
+  const fresh = ordered.filter((sample, i) => sample.at >= frames[0]?.at && sample.at <= frames.at(-1)?.at &&
+    known(sample) && !sample.stale && !sameCommit(sample, ordered[i - 1]));
+  const gaps = fresh.slice(1).map((sample, i) => sample.at - fresh[i].at);
+  const intervals = Math.max(0, frames.length - 1);
+  return {
+    intervals, invalidFrames, moved, movedFraction: intervals > 0 && invalidFrames === 0 ? moved / intervals : null, heldAtCommit,
+    intermediate, beyondCommit, backwards, unsettled, unpaired, acceptedSamples: during.length,
+    staleSamples: during.filter(sample => sample.stale).length, freshSamples: fresh.length,
+    maxFreshGapMs: gaps.length > 0 ? Math.max(...gaps) : null,
+    firstFreshMs: fresh.length > 0 ? fresh[0].at - frames[0].at : null,
+    lastFreshAgoMs: fresh.length > 0 ? frames.at(-1).at - fresh.at(-1).at : null,
+  };
+}

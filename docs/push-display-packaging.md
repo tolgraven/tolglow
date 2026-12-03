@@ -91,6 +91,19 @@ the simulator or **Shift + Layout** for the rig. **Mix** cycles through the came
 positions. In the rig view, **Page left/right** selects a fixture. **Device** returns
 to parameters. You can also set the initial view and lens in the show settings.
 
+In Studio, open **Connections → Frame delivery** and set **Push display view**
+to **Room preview**. The top strip mirrors the selected cue's current Parameters page.
+Touch an encoder to expand its visible parameter over the scene. Holding
+several encoders expands their values together. Release them to return to the compact strip.
+Clear **Show parameters over Room preview** for an unobstructed view. In show
+code, set `[:settings :controllers :push-display :room-parameter-overlay?]`
+to `false` for the same result. Existing shows default to the visible strip.
+
+Custom Push 3 User Mode layouts currently report touches by parameter ID.
+A remapped control highlights its parameter wherever it appears in the current
+bank. An off-bank control can still change its parameter. Physical alignment
+for custom encoder assignments is tracked in [Afterglow #177](https://github.com/tolgraven/afterglow/issues/177).
+
 ```clojure
 {:settings {:controllers {:push-display {:mode :rig
                                         :camera :fit
@@ -160,6 +173,12 @@ Choose the MIDI input and output of the device’s User port from the port list.
 ```
 
 The offscreen page renders the same CSS parameter widgets, waveform and history views, page grid, simulator and rig controls as Push 2. Bind captured buttons to `:display/parameters`, `:display/pages`, `:display/simulator`, `:display/rig` and `:display/camera` as needed. The bindable actions use the capture’s actual IDs. The display view follows the instance selected by a User Mode or MPE pad. Choosing a different lens or display does not launch a cue. A frame repeatedly sent to USB uses the last packed raster. Only the scheduled display worker asks the browser for new visuals.
+
+### XYZ pad chooser
+
+In Poly or Mono Aftertouch, enable `:cue-variation-pads? true` with a captured `:variation/cycle` button and a display configured with `:presentation-receipts? true`. Bind a captured encoder and its touch to an authored `:vector` parameter with `:size 3` and bounded XYZ components. Bounds can come from the whole vector or each `:component-schemas` entry. Component ranges are limited by the vector's bounds when both are declared. Use the pad chooser on encoders outside a configured `:vector-encoders` takeover.
+
+Touch the encoder to open the chooser once the grid is free. Columns set X, rows set Y, and turning the held encoder adjusts Z within its range. Pad presses apply to the draft after the display confirms the current frame. Lift the encoder to write the three coordinates as one operator-history edit and return to the cue grid. An external write to the vector or a change to the captured cue definition invalidates the draft. Studio's operator history can undo the edit in one step.
 
 ### Display start and refresh rate
 

@@ -71,7 +71,9 @@
         (cond
           (not (current-session? runtime runtime-id selection)) (reject :stale-session)
           (nil? snapshot) (reject :stale-save-source)
-          :else (assoc snapshot :target-show-id target-show-id)))
+          :else (cond-> (assoc snapshot :target-show-id target-show-id)
+                  (and checkpoint? (= :recovery source-kind))
+                  (assoc :store-directory (some-> (:recovery runtime) deref :legacy-signal-track-directory)))))
       plan)))
 
 (defn preview
@@ -110,8 +112,8 @@
          (= :rejected (:status selected)) selected
          (not= token (:token selected)) (reject :stale-save-source)
          :else {:status :submitted
-                :receipt (show/submit! runtime :import {:runtime-id runtime-id
-                                                        :expected-epoch (:epoch selection)
-                                                        :expected-source-show-id (:target-show-id selected)
-                                                        :source (:source selected)}
-                                       device)})))))
+                :receipt (show/submit-local-restore! runtime {:runtime-id runtime-id
+                                                              :expected-epoch (:epoch selection)
+                                                              :expected-source-show-id (:target-show-id selected)
+                                                              :source (:source selected)}
+                                                     device (:path selected) (:store-directory selected))})))))

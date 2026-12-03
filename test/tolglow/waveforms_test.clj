@@ -319,10 +319,19 @@
       (is (= #{{:message "earlier reader failed" :details {:reader :earlier} :count 3}
                {:message "reader failed" :details {:reader :broken} :count 3}}
              (set (show/response-sample-faults runtime))) "one bounded record per lease")
+      (is (= #{{:message "earlier reader failed" :repeated? true} {:message "reader failed" :repeated? true}}
+             (set (get-in (show/snapshot runtime) [:status :response-sample-faults])))
+          "Studio's status projection carries the messages, without the ticking count or ex-data")
+      (let [projected #(get-in (show/snapshot runtime) [:status :response-sample-faults])
+            before (projected)]
+        (show/tick! runtime 160)
+        (show/tick! runtime 170)
+        (is (= 5 (apply max (map :count (show/response-sample-faults runtime)))) "the REPL count keeps ticking")
+        (is (= before (projected)) "a steady failure leaves the Studio projection unchanged frame to frame"))
       (let [release (show/lease-response-samples! runtime)]
         (show/tick! runtime 175)
         (is (some? (::waveforms/response-frame @(:state runtime))) "other leases still demand samples")
-        (is (= #{4} (set (map :count (show/response-sample-faults runtime))))
+        (is (= #{6} (set (map :count (show/response-sample-faults runtime))))
             "every lease is polled even when one already demands samples")
         (release))
       (broken)
@@ -433,7 +442,13 @@
     (is (= 2 (:generation gap)))
     (is (= 200.0 (:start-time-ms (waveforms/capture-view gap))))
     (is (= 10.0 (:duration-ms (waveforms/capture-view gap))))
-    (is (= 480 (:sample-end gap)))))
+    (is (= 480 (:sample-end gap)))
+    (testing "a timestamp step under half a sample is drift correction, not a gap (#912)"
+      (let [nudged (waveforms/capture-block b (block (sine 50 480 960) (+ 20.0 (/ 250.0 48000.0))))
+            skipped (waveforms/capture-block b (block (sine 50 480 960) (+ 20.0 (/ 1000.0 48000.0))))]
+        (is (= 1 (:generation nudged)))
+        (is (= 1440 (:sample-end nudged)))
+        (is (= 2 (:generation skipped)) "a whole sample is a gap")))))
 
 (deftest beat-markers-follow-authoritative-clock-and-fractional-bars
   (let [clock {:time-ms 0 :beat 0 :bpm 120 :source :link :source-epoch 7 :epoch 2

@@ -19,6 +19,7 @@
             [afterglow.runtime.events :as staging]
             [tolglow.events :as show-events]
             [tolglow.event-subscribers :as subscribers]
+            [tolglow.human-holds :as human-holds]
             [tolglow.events.callbacks :as event-callbacks]
             [afterglow.runtime.executor :as executor]
             [afterglow.runtime.reuse :as reuse]
@@ -32,10 +33,15 @@
             [tolglow.effects.block-trace :as block-trace]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.controllers.page-overview :as page-overview]
+            [tolglow.controllers.push-color :as push-color]
             [tolglow.controllers.push-knobs :as push-knobs]
+            [tolglow.param-nudge :as param-nudge]
             [tolglow.controllers.push-variations :as push-variations]
+            [tolglow.controllers.push-xyz :as push-xyz]
             [tolglow.surface.link :as surface]
+            [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
+            [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
             [tolglow.effects.variable-blocks :as variable-blocks]
             [tolglow.effects.prefabs :as prefabs]
@@ -65,13 +71,17 @@
             [tolglow.knobs :as knobs]
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.knob-presets :as knob-presets]
+            [tolglow.agent-goals :as agent-goals]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.lighting-levels :as lighting-levels]
             [tolglow.clock :as show-clock]
+            [tolglow.cue-staging :as cue-staging]
             [tolglow.cue-timing :as cue-timing]
             [tolglow.expressive :as expressive]
             [tolglow.signals :as signals]
+            [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.signal-tracks.legacy :as legacy-tracks]
             [afterglow.reactive :as graph]
             [tolglow.observations :as observations]
             [afterglow.reactive.registry :as reactive-registry]
@@ -98,6 +108,7 @@
             [tolglow.show.scene-draft :as scene-draft]
             [tolglow.show.recovery :as recovery]
             [tolglow.show.lighting :as lighting]
+            [tolglow.lighting-budget.agent-policy :as budget-policy]
             [tolglow.show.position-hold :as position-hold]
             [tolglow.show.programs :as programs]
             [tolglow.show.publication :as publication]
@@ -106,9 +117,12 @@
             [tolglow.integrations.reference-position :as reference-position]
             [tolglow.integrations.section-patterns :as section-patterns]
             [tolglow.timeline :as timeline]
+            [tolglow.timeline.reference-waveform :as reference-waveform]
             [tolglow.persistence :as persistence]
             [tolglow.personalities :as personalities]
             [tolglow.operator-history :as operator-history]
+            [tolglow.operator-owned :as operator-owned]
+            [tolglow.effects.post :as post-effects]
             [tolglow.connections :as connections]
             [tolglow.repl.sessions :as repl-manager]
             [tolglow.development :as development]
@@ -118,6 +132,7 @@
             [tolglow.sensors.osc :as sensor-osc]
             [tolglow.fixtures.library :as fixture-service]
             [tolglow.rig.aim-calibration :as aim-calibration]
+            [tolglow.rig.capability-rules :as capability-rules]
             [tolglow.rig :as rig]
             [tolglow.fixtures.patch :as fixture-patch]
             [tolglow.rig.rdm :as rdm]
@@ -139,14 +154,15 @@
             [tolglow.integrations.live-parameters :as live-params]
             [tolglow.routing :as routing]
             [afterglow.reactive.clock :as reactive-clock]
+            [tolglow.agent-observation :as agent-observation]
             [tolglow.agents :as agents]
             [afterglow.control.devices.repl :as devices]
             [taoensso.timbre :as timbre]
             [tolglow.composition.response :as response]
             [tolglow.composition.envelope :as envelope]
             [tolglow.compiler.video :as video-output]
+            [tolglow.video.edit-history :as video-history]
             [tolglow.video.hub :as video-hub]
-            [tolglow.video.mapping :as video-mapping]
             [tolglow.video.preview :as video-preview]
             [tolglow.video.sampler :as video-sampler]
             [tolglow.video.shader :as video-shader]
@@ -154,7 +170,7 @@
             [tolglow.video.source :as video-source]
             [tolglow.video.surface-cues :as video-surface-cues])
   (:import [java.util Arrays UUID]
-           [java.util.concurrent LinkedBlockingQueue]))
+           [java.util.concurrent ExecutorService Executors LinkedBlockingQueue ThreadFactory]))
 
 (defn- clock-time [clock]
   (let [{:keys [origin-nanos time-ms]} @clock]
@@ -170,15 +186,39 @@
 
 (defn- error-data [error] {:message (.getMessage ^Throwable error) :details (ex-data error)})
 
+(defn- new-device-retirement-state
+  "Retired device sessions (#226): :closing holds the session IDs whose close
+  has not returned, :abandoned those still open when stop! stopped waiting.
+  :refused counts connects refused with :device/closing (#907), and
+  :last-refusal is the latest one, from whichever surface asked, until that
+  ID next connects."
+  []
+  {:pending 0 :retired 0 :failed 0 :reopen-failed 0 :abandoned 0 :late 0 :refused 0 :closing #{}})
+
+(defn- device-session-id [device] (get-in device [:options :session-id]))
+
 (defn- checkpoint-results [before message-receipts]
   (let [finished (keep (fn [[{::keys [checkpoint-request]} [_ ack]]]
                          (when checkpoint-request
-                           (cond-> (merge checkpoint-request (select-keys ack [:status :epoch]))
+                           (cond-> (merge checkpoint-request (select-keys ack [:status :epoch :signal-track-recovery]))
                              (contains? (:details ack) :received-epoch) (assoc :reason :stale-show-session))))
                        message-receipts)]
     (if (seq finished)
       (vec (take-last 32 (concat (:checkpoint-results before) finished)))
       (:checkpoint-results before))))
+
+(defn- rig-edit-results
+  "The last 32 outcomes of rig edits a client asked a receipt for (#811), so
+  Studio can settle a save the server acknowledged as pending by its
+  receipt rather than by watching the rig change."
+  [before message-receipts]
+  (let [finished (keep (fn [[{::keys [rig-receipt]} [_ ack]]]
+                         (when rig-receipt
+                           (merge rig-receipt (select-keys ack [:status :message :code :revision]))))
+                       message-receipts)]
+    (if (seq finished)
+      (vec (take-last 32 (concat (:rig-edit-results before) finished)))
+      (:rig-edit-results before))))
 
 (defn- scene-eligible-ids [runtime fixtures]
   (let [cache (:scene-eligible runtime)
@@ -223,7 +263,7 @@
     (let [legacy (some-> (:recovery runtime) deref (recovery/legacy-offer show-id))]
       (cond-> folder legacy (assoc :legacy-checkpoints legacy)))))
 
-(declare ^:private audition-projection)
+(declare ^:private audition-projection response-sample-fault-view)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -254,7 +294,8 @@
             :video (let [shaders (when (shader-producer/active? (:shader-video runtime))
                                    (shader-producer/status (:shader-video runtime)))]
                      (when (or shaders (seq (get-in model [:settings :video :sources])) (seq (get-in model [:settings :video :mappings]))
-                               (seq (get-in model [:settings :video :surfaces])))
+                               (seq (get-in model [:settings :video :surfaces]))
+                               (seq (get-in model [:extensions video-history/state-key])))
                        (video-preview/project (:video runtime) (:video-latch snapshot) fixtures (:video-preview-plans runtime) model
                                               (:video-surface-views runtime) shaders)))
             :personalities (:projection (personality-views runtime model))
@@ -268,6 +309,7 @@
             :effects (mapv #(assoc (get definitions [% nil]) :categories (registry/definition-categories %))
                             (sort-by (comp str :id) (vals (get-in model [:registry :effects]))))
             :cues (vec (sort-by (comp str :id) (vals (get-in model [:registry :cues]))))
+            :held-blackout-cue-ids (cue-staging/held-blackout-cue-ids model)
             :groups (categories/group-view model)
             :active-instance-order (mapv :id (instance-order/ordered model))
             :effective-instance-order (mapv :id (instance-order/ordered-with-priorities
@@ -298,7 +340,9 @@
                                                      :draft-revision (get-in audition [:draft :revision]))
                                         (:frame-revision audition) (assoc :frame-revision (:frame-revision audition)))))
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
+            :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
             :operator-history (operator-history/project (:id runtime) model)
+            :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
             :history-command-outcomes (:history-command-outcomes snapshot [])
             :parameter-source-outcomes (:parameter-source-outcomes snapshot [])
             :pages (mapv (fn [page] (update page :cells
@@ -349,19 +393,63 @@
                      :lighting-activity (:lighting-activity output)
                      :universes (vec (sort (keys (:universes output))))}
             :status (merge status {:running? @(:running runtime)
+                                   ;; Response-sample lease predicates that threw. The count
+                                   ;; ticks every frame, so Studio gets only whether it repeated;
+                                   ;; the count and ex-data stay with the REPL record.
+                                   :response-sample-faults (response-sample-fault-view runtime)
                                    :compute (compute/status (:compute runtime))
                                    :movement (compute/movement-status (:compute runtime) output)
                                    :effect-logs (effect-faults/status (:effect-logs runtime))
                                    :audio-returns (duplex/status (:audio-returns runtime))
                                    :output-scheduler (output-scheduler/status (:publisher runtime))
+                                   :device-retirement (some-> (:device-retirement-state runtime) deref)
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
+
+(defn- agent-observation-input [runtime state]
+  {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})
+
+(defn agent-observation
+  "What a show-control agent reads (#849): `tolglow-agent-obs/1` projected on
+  the calling thread from the latest committed state. Read-only: it never
+  advances or re-evaluates show state. The first call returns a snapshot;
+  pass the token you applied as :base to receive a delta. Each :session keeps
+  its own bases. Studio serves the same projection at /api/agent/observation.
+  See docs/agent-observation.md.
+
+    (def snap (show/agent-observation runtime {:profile :compact :session \"planner\"}))
+    (show/agent-observation runtime {:profile :compact :session \"planner\" :base (get snap \"token\")})
+
+  Options: :session, :profile (:tick, :compact or :full), :base, :have (block
+  digests already held, sent as the digest alone)."
+  ([runtime] (agent-observation runtime {}))
+  ([runtime options]
+   (agent-observation/observe (:agent-observations runtime)
+                              (agent-observation-input runtime @(:state runtime)) options)))
+
+(defn agent-observation-page
+  "Rows of one observation table past a page marked `more`. The page
+  identifies a fitted snapshot of the latest committed state. Pass the
+  observation token as :base with the same :session and :profile to
+  continue that observation or receive a stale-page refusal.
+
+    (show/agent-observation-page runtime [\"rig\" \"fixtures\"]
+      {:offset 25 :session \"planner\" :base (get snap \"token\")})"
+  ([runtime path] (agent-observation-page runtime path {}))
+  ([runtime path options]
+   (agent-observation/inspect (:agent-observations runtime)
+                              (agent-observation-input runtime @(:state runtime)) path options)))
 
 (defn operator-history
   "Read the same committed operator history shown in Studio."
   [runtime]
   (operator-history/project (:id runtime) (:model @(:state runtime))))
+
+(defn staged-cues
+  "Read the staged cues Studio shows: each stage's cue, status and values (#477)."
+  [runtime]
+  (cue-staging/projection (:model @(:state runtime))))
 
 (defn variables
   "All show variables from one committed frame, for headless callers and the REPL."
@@ -381,7 +469,9 @@
 
 (defn attach-observer!
   "Install a frame observer once under the show owner. Its callbacks enqueue data
-  only. close! runs outside the owner lock when the show stops."
+  only; they run under the owner lock, so they must not read the run record or
+  the phrase capture (`live-runs`, `capture-action!`), which refuse there.
+  close! runs outside the owner lock when the show stops."
   [runtime id create!]
   (locking (:lock runtime)
     (when-not @(:running runtime) (throw (ex-info "Show stopped" {})))
@@ -412,7 +502,20 @@
 (defn response-sample-faults
   "The first failure and failure count of each current response-sample lease whose predicate threw."
   [runtime]
-  (into [] (keep :fault) (vals @(:response-sample-readers runtime))))
+  (into [] (keep :fault) (some-> (:response-sample-readers runtime) deref vals)))
+
+(def ^:private fault-message-limit 240)
+
+(defn- response-sample-fault-view
+  "The stable part of each response-sample fault for the Studio stream: a
+  bounded message and whether it repeated. Steady failures change nothing."
+  [runtime]
+  (mapv (fn [{:keys [message count]}]
+          (let [message (str message)]
+            {:message (if (> (clojure.core/count message) fault-message-limit)
+                        (subs message 0 fault-message-limit) message)
+             :repeated? (> (or count 1) 1)}))
+        (response-sample-faults runtime)))
 
 (defn- record-response-sample-fault! [runtime lease error]
   ;; Bounded: one entry per live lease, keeping the first failure and a count.
@@ -438,15 +541,56 @@
                 demanded?))
           false (some-> (:response-sample-readers runtime) deref)))
 
+(def ^:private ^:dynamic *pure-bindings*
+  "Collects the pure bindings one program compile creates, or nil."
+  nil)
+
+(defn- bind-pure
+  "reuse/evaluator, recording the binding in the compile that created it."
+  [declaration calculate]
+  (let [bound (reuse/evaluator declaration calculate)]
+    (when-let [^java.util.List collected *pure-bindings*]
+      (.add collected bound))
+    bound))
+
+(defn- recording-bindings
+  "Wrap a definition -> step compiler so each step carries, as ::pure-bindings
+  metadata, the pure bindings its compile created (#875)."
+  [compiler]
+  (fn [definition]
+    (let [collected (java.util.ArrayList.)
+          step (binding [*pure-bindings* collected] (compiler definition))]
+      (if (and (seq collected) (instance? clojure.lang.IObj step))
+        (vary-meta step assoc ::pure-bindings (vec collected))
+        step))))
+
+(defn- release-pure-bindings!
+  "A pure binding keeps its last output while its program stays cached, even
+  after every instance running it has released. Clear the bindings of
+  programs the previous frame ran and this frame did not, so a released or
+  replaced cue retains nothing (#875). Runs on the frame owner, outside any
+  CAS retry."
+  [runtime used]
+  (when-let [frame-bindings (:pure-bindings runtime)]
+    (doseq [bound @frame-bindings :when (not (contains? used bound))]
+      (reuse/clear! bound))
+    (reset! frame-bindings used)))
+
+(defn retained-pure-bindings
+  "Pure bindings of the programs the last frame ran that still retain a value.
+  For tests and diagnostics."
+  [runtime]
+  (filterv reuse/retains? (some-> (:pure-bindings runtime) deref)))
+
 (defn- compiler-context
   "The rig's compiler and program cache. `submit` runs compiles off the frame
   owner (see tolglow.show.programs). GPU expression groups prepare against
   the show's compute session, so a show using them compiles on the owner."
   [fixtures batch? compute-owner submit]
   (let [gpu? (compute/expressions-enabled? compute-owner)
-        options (cond-> {:enabled? batch? :bind-pure reuse/evaluator}
+        options (cond-> {:enabled? batch? :bind-pure bind-pure}
                   gpu? (assoc :prepare-group (compute/group-preparer compute-owner)))]
-    (assoc (programs/context (batch/compiler-for-rig fixtures options) (when-not gpu? submit))
+    (assoc (programs/context (recording-bindings (batch/compiler-for-rig fixtures options)) (when-not gpu? submit))
            :fixtures fixtures)))
 
 (defn- cached-compile [compiler-context]
@@ -532,23 +676,56 @@
   (let [choice (get options :background-compile false)]
     (cond
       (or (nil? choice) (false? choice)) nil
-      (true? choice) {:owned (delay (programs/worker))}
-      (fn? choice) {:submit choice}
+      (true? choice) {:owned (delay (programs/worker)) :progress (atom {:started 0 :finished 0})}
+      (fn? choice) {:submit choice :progress (atom {:started 0 :finished 0})}
       :else (throw (ex-info "Background compile must be a boolean or a function" {:background-compile choice})))))
 
-(defn- compile-submit [worker]
-  (cond
-    (:submit worker) (:submit worker)
-    (:owned worker) (fn [task] ((:submit @(:owned worker)) task))))
+(defn- observer-worker
+  "The :background-observers option: true folds each committed model into
+  the phrase-capture buffer and the run record on one owned thread after the
+  frame, instead of on the owner inside it. False or nil (the default) folds
+  on the owner, which keeps manual ticks single-threaded."
+  [options]
+  (let [choice (get options :background-observers false)]
+    (cond
+      (or (nil? choice) (false? choice)) nil
+      (true? choice) {:pending (atom clojure.lang.PersistentQueue/EMPTY) :lock (Object.) :errors (atom {})
+                      ;; Serializes tick! callers across settle and cycle.
+                      :tick-lock (Object.)
+                      :executor (delay (java.util.concurrent.Executors/newSingleThreadExecutor
+                                        (reify java.util.concurrent.ThreadFactory
+                                          (newThread [_ task]
+                                            (doto (Thread. ^Runnable task "tolglow-committed-observers") (.setDaemon true))))))}
+      :else (throw (ex-info "Background observers must be a boolean" {:background-observers choice})))))
+
+(defn- compile-submit
+  "Submit to the compile worker. Each task's start and end are counted in
+  :progress, a heartbeat that lets a held rig edit tell a dead or idle worker
+  from one busy with a long task (#811). A task keeps its metadata, such as
+  `programs/ahead`."
+  [worker]
+  (when-let [submit (cond
+                      (:submit worker) (:submit worker)
+                      (:owned worker) (fn [task] ((:submit @(:owned worker)) task)))]
+    (let [progress (:progress worker)]
+      (fn [task]
+        (submit (with-meta (fn []
+                             (swap! progress update :started inc)
+                             (try (task) (finally (swap! progress update :finished inc))))
+                  (meta task)))))))
 
 (defn- configure-runtime
   [compute-owner {:keys [model sink workers agent-options batch?] :or {workers 2 batch? true} :as options}]
    (let [model (-> (or model (demo/model))
+                   signal-tracks/prepare-stored-model
+                   (assoc-in timeline/window-path (timeline/options (:timeline-window options)))
                    prefabs/startup
                    (update :rig pixel-layout/prepare-startup)
                    calibration/disarm-restored photometry/disarm fog-scan/disarm)
          _ (when-not (or (nil? (:effect-log! options)) (ifn? (:effect-log! options)))
              (throw (ex-info "Effect log sink must be callable" {})))
+         _ (when-not (boolean? (get options :typed-layers? true))
+             (throw (ex-info "Typed layers must be true or false" {:typed-layers? (:typed-layers? options)})))
          compile-worker (compile-worker options)
          reference (:section-reference options)
          music (when-let [policy (:section-patterns options)]
@@ -558,11 +735,13 @@
                             (when-not (and music (:profile reference))
                               (throw (ex-info "A section reference requires an enabled pattern policy and track profile" {})))
                             (reference-position/new-state (:provenance reference) (:position-options reference)))
+         prepared-waveform (reference-waveform/prepare (:profile reference))
          section-player (when (contains? reference :mpv)
                           (mpv-session/create (:mpv reference) (:profile reference) initial-position))
          _ (lighting-scenes/validate-state! model)
          _ (personalities/validate-state! model)
          _ (lighting/validate! (:settings model))
+         _ (capability-rules/settings (get-in model [:settings capability-rules/settings-scope]))
          _ (group-channels/validate-state! model)
          _ (when (contains? (:settings model) :section-patterns)
              (section-patterns/override-settings (get-in model [:settings :section-patterns])))
@@ -636,17 +815,34 @@
                     :output (render/resolve-frame patch [] {:include-values? (not batch?) :compact-values? batch?})
                     :status {}})
       :queue (LinkedBlockingQueue. 256) :cue-release-queue (LinkedBlockingQueue. 256)
+      :signal-writes {:pending (atom #{}) :outcomes (atom [])
+                      :executor (delay (Executors/newSingleThreadExecutor
+                                        (reify ThreadFactory
+                                          (newThread [_ task]
+                                            (doto (Thread. ^Runnable task "tolglow-signal-save-check")
+                                              (.setDaemon true))))))}
       ;; Owner only, under the lock: messages a cycle held back, in order (#784).
       :held-messages (atom [])
+      ;; Owner only: the rig a held rig edit is compiling for, and the
+      ;; compiler context of one released this cycle (#811).
+      :rig-preparation (atom nil) :rig-adoption (atom nil)
       :push-gesture-ends (volatile! {})
       :ingress-order (volatile! 0) :lock (Object.) :running (atom true)
       :venue-fog (atom {}) :fog-deadlines (atom nil)
       :clock clock :sink sink :pause-layer-cache (volatile! nil)
       :adaptive-keyframes (:adaptive-keyframes options) :cue-pad-previews (cue-pads/manager)
       :capture-effect-samples? (:capture-effect-samples? options)
+      :recorded-auto-launches (:recorded-auto-launches options)
+      :recorded-auto-turns (:recorded-auto-turns options)
+      :capture-auto-turns? (or (:capture-auto-turns? options) (some? (:recorded-auto-turns options)))
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
+      ;; Owner only: counts the clock discontinuities that move grid launches,
+      ;; every presentation-clock step except a phase nudge (#936).
+      :grid-clock (volatile! 0)
+      ;; Owner only: pure bindings of the programs the last frame ran (#875).
+      :pure-bindings (atom #{})
       :independent-output? (boolean (:independent-output? options))
       :preview-only (preview-only-options (:preview-only options))
       :show-folder (show-folder-options (:show-folder options))
@@ -659,6 +855,7 @@
       :audio-returns (duplex/create) :open-audio-returns! (get options :open-audio-returns! duplex/open-java!)
       :variable-plan (volatile! nil) :scene-eligible (atom {}) :scene-plans (volatile! {})
       :personality-views (atom nil)
+      :agent-observations (agent-observation/create-store)
       :scene-draft (atom nil) :audition-options (:audition options)
       :audition-worker (delay (java.util.concurrent.Executors/newSingleThreadExecutor
                                 (reify java.util.concurrent.ThreadFactory
@@ -670,6 +867,7 @@
       :section-player section-player
       :section-reference (when initial-position
                            {:initial initial-position
+                            :waveform prepared-waveform
                             :input (atom {:epoch (:epoch model) :position initial-position
                                           :used-sessions #{(get-in initial-position [:provenance :session-id])}})})
       :sync-input (atom {:epoch (:epoch model) :events []})
@@ -681,6 +879,12 @@
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
       :connections owned :devices (atom {}) :device-reconnects (atom {}) :surface-refusals (atom {}) :development development
+      ;; Sessions a restore or epoch change retires close on one serial lane
+      ;; per session ID, off the render thread (#226, #905). A lane's thread
+      ;; exits once its queue is empty; the monitor wakes stop!'s bounded wait.
+      :device-retirement-lanes (atom {:lanes {} :stopped? false})
+      :device-retirement-idle (Object.)
+      :device-retirement-state (atom (new-device-retirement-state))
       :rdm (rdm/create (merge (:rdm-options options)
                              {:state rdm-state :model! #(get @(:state @runtime-ref) :model)
                               :identity! #(let [runtime @runtime-ref]
@@ -688,6 +892,8 @@
                               :publish! #(submit! @runtime-ref :rdm-update (merge %1 %2))}))
       :response-cache (atom {:responses [] :middleware identity})
       :compute compute-owner :compiler-context compiler-context :batch? batch?
+      ;; false composes every native layer on Afterglow's general path (#908).
+      :typed-layers? (:typed-layers? options true)
       :state-migrations (atom {})
       :parameter-precision (atom nil)
       :optics-plan (atom (reflections/plan (:rig model)))
@@ -695,6 +901,7 @@
                     :brightness-gains (preview/brightness-gains fixtures)})
       :compile (cached-compile compiler-context)
       :compile-worker compile-worker
+      :observer-worker (observer-worker options)
       ;; Video sources open on their own thread, outside the lighting frame (#672).
       :video (video-hub/create (:video-options options {}))
       ;; Shader cues render on their own cadence, outside the lighting frame (#673).
@@ -712,12 +919,19 @@
   "Create an unscheduled show. The CPU backend is the default. Explicit
   :compute-backend :native-gpu acquires one session owned by this show.
   :worker-timeout-ms sets the per-frame effect worker deadline (default 500).
+  :timeline-window sets this runtime's initial timeline zoom in bars or phrases.
   :background-compile true compiles the programs of published revisions and
   first launches on an owned worker, off the frame: a revision is adopted,
   by all its instances together, once its programs are ready, and a first
   launch renders from then (`start!` turns it on). The default compiles them
   on the owner before the engine runs, which keeps manual ticks
   deterministic; a function receives each compile task instead.
+  :typed-layers? false composes every native layer on Afterglow's general
+  path instead of its typed colour path, for oracle checks and profiling.
+  :background-observers true folds each committed model into the phrase
+  capture and the run record on an owned thread after the frame; the owner
+  finishes any fold still waiting before its next cycle, and readers before
+  they read (`start!` turns it on).
   :spatial-sampling {:workers n :partitions n :min-fixtures n} bounds the
   workers that sample volume fields on a large patch; {:workers 1} is serial.
   An enabled :section-patterns policy publishes pattern intents from opted-in
@@ -811,33 +1025,94 @@
 
 (def ^:private gesture-ops #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel})
 
+(defn- written-destinations
+  "The destinations a committed command wrote, from its events: parameters,
+  master, show variables and, for an opacity command, instance opacity. A
+  :gesture/begin writes nothing but takes its parameter."
+  [result {:keys [op instance-id param action]}]
+  (let [;; A group action reports every system change; only its opacity actions write opacity.
+        system-op (if (= :group/apply op) (:op action) op)]
+    (cond-> (vec (keep (fn [{:keys [type] :as event}]
+                         (case type
+                           :param/changed {:target :param :instance-id (:instance-id event) :param (:param event)}
+                           :master/changed {:target :master}
+                           :variable/changed {:target :variable :variable (:variable event)}
+                           :instance/system-changed
+                           (when (#{:instance/opacity-set :instance/opacity-toggle} system-op)
+                             {:target :opacity :instance-id (:instance-id event)})
+                           nil))
+                       (:events result)))
+      (= :gesture/begin op) (conj {:target :param :instance-id instance-id :param param}))))
+
+(defn- human-write?
+  "The human-override rule: a gesture, trusted operator authority or a human
+  operator surface (subscribers/human-source?)."
+  [{:keys [op source]} authority]
+  (boolean (or (some? authority) (gesture-ops op) (subscribers/human-source? source))))
+
 (defn- override-ramps
   "A committed write outside the scheduler cancels running ramps on the same
   destination. Gestures and human surfaces record :human-override; other
   sources (agents, reactive actions) record :superseded. Writers that bypass
   this path are caught by subscribers/advance-ramps from the committed value."
-  [result {:keys [op source instance-id param command-id action]} authority]
+  [result {:keys [op source command-id time-ms] :as envelope} authority]
   (if-not (seq (get-in result [:model :event-subscribers :ramps]))
     result
-    (let [;; A group action reports every system change; only its opacity actions write opacity.
-          system-op (if (= :group/apply op) (:op action) op)
-          destinations (cond-> (vec (keep (fn [{:keys [type] :as event}]
-                                            (case type
-                                              :param/changed {:target :param :instance-id (:instance-id event) :param (:param event)}
-                                              :master/changed {:target :master}
-                                              :variable/changed {:target :variable :variable (:variable event)}
-                                              :instance/system-changed
-                                              (when (#{:instance/opacity-set :instance/opacity-toggle} system-op)
-                                                {:target :opacity :instance-id (:instance-id event)})
-                                              nil))
-                                          (:events result)))
-                         (= :gesture/begin op) (conj {:target :param :instance-id instance-id :param param}))
-          human? (or (some? authority) (gesture-ops op) (subscribers/human-source? source))]
+    (let [destinations (written-destinations result envelope)]
       (if (seq destinations)
-        (update result :model subscribers/override destinations (if human? :human-override :superseded)
+        (update result :model subscribers/override destinations
+                (if (human-write? envelope authority) :human-override :superseded)
                 (cond-> {:op op :command-id command-id}
-                  (map? source) (assoc :source (select-keys source [:adapter :session-id :device-id]))))
+                  (map? source) (assoc :source (select-keys source [:adapter :session-id :device-id :requested-by])))
+                time-ms)
         result))))
+
+(defn- hold-human-writes
+  "The same human writes that override a ramp hold their destinations against
+  agents (#854): a gesture's begin and samples while it lasts, its end or
+  cancel releasing it into the grace, and any other human write for the grace
+  alone. The gesture's owner is the one modulation holds use."
+  [result {:keys [op source instance-id param control-id gesture-id] :as envelope} authority]
+  (if-not (human-holds/starts-hold? source (human-write? envelope authority))
+    result
+    (let [owner (when (and (gesture-ops op) instance-id) [(:operator-id authority) control-id gesture-id])]
+      (case op
+        (:gesture/end :gesture/cancel) (cond-> result owner (update :model human-holds/release owner))
+        (:gesture/begin :gesture/sample)
+        (cond-> result instance-id (update :model #(-> (subscribers/ensure-state %)
+                                                       (human-holds/touch [{:target :param :instance-id instance-id :param param}]
+                                                                          source owner))))
+        (let [destinations (remove #(= :master (:target %)) (written-destinations result envelope))]
+          (cond-> result (seq destinations) (update :model #(-> (subscribers/ensure-state %)
+                                                                (human-holds/touch destinations source nil)))))))))
+
+(defn- agent-write-destinations
+  "The destinations a direct agent command would write: a parameter, an
+  instance's opacity or ending, or a show variable. Scheduled writes are
+  checked by the scheduler when posted and when due."
+  [{:keys [op instance-id param variable]}]
+  (case op
+    (:param/set :param/nudge) (when instance-id [{:target :param :instance-id instance-id :param param}])
+    (:instance/opacity-set :instance/opacity-toggle) (when instance-id [{:target :opacity :instance-id instance-id}])
+    (:instance/end :instance/kill :instance/release) (when instance-id [{:target :instance :instance-id instance-id}])
+    :variable/set [{:target :variable :variable variable}]
+    nil))
+
+(defn- held-refusal
+  "The rejected receipt for an agent command a performer's hold refuses."
+  [model envelope hold]
+  (control/apply-domain-command
+   model envelope
+   (fn [_ _]
+     (throw (ex-info (str "A performer holds " (pr-str (:destination hold))
+                          "; agents stay off it until the control is released and its grace ends")
+                     {:control/error :human-held :details (human-holds/refusal model hold)})))))
+
+(defn- destination-hold
+  "The performer's hold, if any, that refuses these destinations now."
+  [model destinations]
+  (let [beat (double (get-in model [:transport :beat] 0))]
+    (some #(human-holds/holding model % beat) destinations)))
 
 (defn- committed-values
   "ID -> row lookup into the last committed frame, rich or compact. Rows are
@@ -851,14 +1126,41 @@
             (when-let [index (and compact (get @indices id))]
               (first (render/project-compact compact [index]))))))))
 
+(defn- requester
+  "The source a non-command message speaks for: its :origin, which Studio's
+  HTTP routes set, or a map :source. A definition's :source is its EDN text."
+  [payload]
+  (or (:origin payload) (when (map? (:source payload)) (:source payload))))
+
+(declare ^:private command*)
+
 (defn- command
+  "Admit one owner command through `command*`, then hold its source to the
+  budget limits bound to a cue parameter (#901): an agent command that would
+  raise one is rejected with code :agent-budget-loosening and leaves the model
+  as it was. Grid launches, linked knob writes and every other caller that is
+  handed this function go through the same check."
   ([model payload time-ms] (command model payload time-ms nil))
   ([model payload time-ms authority]
-   (let [previous (get-in model [:control :history (:command-id payload) :command])
+   (let [result (command* model payload time-ms authority)]
+     (budget-policy/guard-result
+      model (assoc payload :command-id (or (:command-id payload) (get-in result [:ack :command-id]))) result))))
+
+(defn- command*
+  ([model payload time-ms] (command* model payload time-ms nil))
+  ([model payload time-ms authority]
+   (let [model (cond-> model
+                 (and (= :transport/set (:op payload)) (get-in payload [:transport :meter])) human-holds/expire)
+         ;; A staged cue's own launch reads the stage's values as it fires (#477).
+         payload (cue-staging/prepare-launch model payload)
+         previous (get-in model [:control :history (:command-id payload) :command])
          time-ms (or (:time-ms previous) time-ms)
          payload (cond-> (prefabs/prepare-command model payload)
                    (::group-channels/text-addresses? (meta payload))
-                   (group-channels/resolve-text-address model previous))
+                   (group-channels/resolve-text-address model previous)
+                   ;; A relative edit resolves against the committed value and commits as param/set (#813).
+                   (= :param/nudge (:op payload))
+                   (as-> p (param-nudge/as-set model p previous)))
          ;; Declarative code may use string identities (generated pages do).
          ;; JSON keyword normalization must still address those existing objects.
          payload (reduce (fn [p [field entries]]
@@ -867,21 +1169,36 @@
                                (assoc p field s) p))) payload
                          [[:cue-id (get-in model [:registry :cues])]
                           [:page-id (:pages model)]])
-         envelope (merge {:command-id (str (UUID/randomUUID))
+         command-id (if (contains? payload :command-id)
+                      (:command-id payload)
+                      (str (random-uuid)))
+         envelope (merge {:command-id command-id
                           :show-id (:show-id model) :epoch (:epoch model)
                           :source {:adapter :studio :session-id "studio"}}
                          payload {:time-ms time-ms})
          operation (:op envelope)
          variation? (variations/operations operation)
+         ;; Protected cues check the caller's explicit source before the legacy default.
+         owned (operator-owned/refusal model (assoc envelope :source (:source payload)))
+         ;; An operator-owned refusal wins over the no-op nudge receipt.
+         unchanged-nudge? (and (not owned) (= :param/nudge operation) (::param-nudge/unchanged envelope))
          admit (fn [model]
                  (cond
+                   owned {:model model :events []
+                          :ack (merge (select-keys model [:show-id :epoch :revision])
+                                      {:command-id (:command-id envelope)} owned)}
                    variation? (variations/apply-command model envelope)
+                   ;; A nudge as-set could not resolve: rejected with its reason.
+                   (= :param/nudge operation)
+                   (control/apply-domain-command model envelope param-nudge/refuse!)
                    (group-channels/operation? operation)
                    (control/apply-domain-command model envelope group-channels/apply-operation)
                    (surface/operations operation)
                    (control/apply-domain-command model envelope surface/apply-operation)
                    (subscribers/operations operation)
                    (control/apply-domain-command model envelope subscribers/apply-operation)
+                   (= :timeline/zoom operation)
+                   (control/apply-domain-command model envelope timeline/apply-zoom)
                    ;; Linked knobs (#666).
                    (knobs/operations operation)
                    (control/apply-domain-command model envelope knobs/apply-operation)
@@ -894,6 +1211,9 @@
                    ;; Knob looks (#547).
                    (knob-presets/operations operation)
                    (control/apply-domain-command model envelope knob-presets/apply-operation)
+                   ;; Staged cue launches (#477).
+                   (cue-staging/domain-operations operation)
+                   (control/apply-domain-command model envelope cue-staging/apply-operation)
                    :else (spatial/apply-command model envelope authority)))
          ;; A gesture takes over a ramped parameter from the ramp's current frame
          ;; value. Its begin writes nothing, so without this the parameter would
@@ -903,14 +1223,32 @@
                 (subscribers/hold model [{:target :param :instance-id (:instance-id envelope) :param (:param envelope)}]
                                   time-ms)
                 model)
-         result (let [result (admit held)]
+         agent? (human-holds/agent-source? (:source envelope))
+         hold (when (and agent? (nil? previous))
+                (destination-hold model (agent-write-destinations envelope)))
+         admit (if hold (fn [model] (held-refusal model envelope hold)) admit)
+         result (if unchanged-nudge?
+                  ;; A nudge at a bound changes nothing and commits nothing.
+                  {:model model :events [] :ack (param-nudge/unchanged-receipt model envelope)}
+                  (let [result (admit held)]
                   ;; A refused gesture leaves the ramp and its destination untouched.
                   (if (or (identical? held model) (= :accepted (get-in result [:ack :status])))
                     result
-                    (admit model)))
-         accepted? (= :accepted (get-in result [:ack :status]))]
-     (cond
-       (and accepted? (= (:revision model) (get-in result [:model :revision])))
+                    (admit model))))
+         accepted? (= :accepted (get-in result [:ack :status]))
+         changed? (not= (:revision model) (get-in result [:model :revision]))
+         held-change (when (and accepted? changed? agent?)
+                       ;; The validated group's events name its actual opacity destinations.
+                       ;; Ending a held instance through any command is refused as well.
+                       (or (when (= :group/apply operation)
+                             (destination-hold model (written-destinations result envelope)))
+                           (human-holds/ended-held-instance model (:model result)
+                                                           (double (get-in model [:transport :beat] 0)))))]
+     (cue-staging/complete-launch
+      (cond
+       unchanged-nudge? result
+
+       (and accepted? (not changed?))
        (assoc result :replayed? true)
 
        (and accepted? (= :show/restart (:op payload)) (not= (:epoch model) (get-in result [:model :epoch])))
@@ -922,10 +1260,14 @@
                                             {:kind :command :id (or (get-in payload [:source :adapter]) :studio)}
                                             (:events result))))))
 
+       held-change (held-refusal model envelope held-change)
+
        (and accepted? (not variation?))
        (-> (hold-manual-params model result payload authority)
-           (override-ramps envelope authority))
-       :else result))))
+           (override-ramps envelope authority)
+           (hold-human-writes envelope authority))
+       :else result)
+      envelope))))
 
 (defn- apply-sensor-result [result time-ms]
   (loop [model (:model result) pending (seq (:commands result)) receipts []]
@@ -957,6 +1299,8 @@
   (let [current (get-in model [:settings scope] {})]
     (cond
       (= scope :spatial) (spatial/edit-settings current values)
+      (= scope capability-rules/settings-scope)
+      (capability-rules/edit-settings (get-in model [:settings scope]) values)
       (and (= scope :expressive) device-id)
       (let [id (or (some #(when (= (keyword %) (keyword device-id)) %) (keys (:devices current)))
                    (keyword device-id))]
@@ -994,31 +1338,44 @@
                              :receipts (if evicted (subvec receipts 1) receipts)})
            :ack ack})))))
 
-(defn- cue-clock-identity [runtime {:keys [show-id epoch transport]}]
+(defn- cue-clock-identity
+  "The clock a pending grid launch or scheduled Room apply belongs to. A seek,
+  loop or source change replaces it; a phase nudge does not (#936)."
+  [runtime {:keys [show-id epoch transport]}]
   [show-id epoch (:source transport) (:source-epoch transport)
-   (:source-selection-epoch transport) @(:presentation-clock runtime)])
+   (:source-selection-epoch transport) @(:grid-clock runtime)])
 
-(defn- push-gesture-terminal? [payload {::keys [push-source]}]
+(defn- device-gesture-terminal? [payload {::keys [push-source x-touch-source]}]
   (and (#{:gesture/end :gesture/cancel} (:op payload))
-       (#{:push-2 :push-3} (:adapter push-source)) (:session-id push-source)
-       (= push-source (:source payload))))
+       (let [source (case (get-in payload [:source :adapter])
+                      (:push-2 :push-3) push-source
+                      :x-touch x-touch-source
+                      nil)]
+         (and (:session-id source) (= source (:source payload))))))
 
-(defn- push-gesture-key [{:keys [instance-id param control-id gesture-id]} {:keys [operator-id]}]
-  [[:instance-param instance-id param] operator-id control-id gesture-id])
+(defn- device-gesture-key [{:keys [control-id gesture-id] :as payload} {:keys [operator-id]}]
+  [(cue-staging/gesture-target payload) operator-id control-id gesture-id])
 
-(defn- open-push-gesture [model [target actor control-id gesture-id]]
+(defn- open-device-gesture [model [target actor control-id gesture-id]]
   (let [gesture (get-in model [:control :edit-history :open target])]
     (when (and gesture (= [actor control-id gesture-id] ((juxt :actor :control-id :gesture-id) gesture)))
       gesture)))
 
-(defn- dispatch-ratio-pad-sample [runtime model payload time-ms {:keys [operator-id] ::keys [push-source] :as authority}]
-  (let [session-id (:session-id push-source)
+(defn- dispatch-push-pad-edit [runtime model payload time-ms {:keys [operator-id] ::keys [push-source] :as authority}]
+  (let [vector? (= :history/set-vector (:op payload))
+        color? (and vector? (contains? payload :color-pad-basis))
+        session-id (:session-id push-source)
         trusted? (and (= :push-3 (:adapter push-source)) (= push-source (:source payload))
-                      operator-id (= operator-id (get-in @(:devices runtime) [session-id ::ratio-pad-operator])))
+                      operator-id (= operator-id (get-in @(:devices runtime) [session-id ::pad-overlay-operator])))
         cached (get-in model [:control :history (:command-id payload)])
         failure (cond
-                  (not trusted?) [:operator-required "A ratio pad sample needs its connected Push 3 session"]
-                  (and (nil? cached) (not (push-variations/admissible-ratio-pad-sample? model payload)))
+                  (not trusted?) [:operator-required "A pad edit needs its connected Push 3 session"]
+                  cached nil
+                  color? (when-not (push-color/admissible? model payload)
+                           [:stale-color-pad "The color or gradient draft no longer matches the current cue"])
+                  vector? (when-not (push-xyz/admissible? model payload)
+                            [:stale-xyz-pad "The XYZ draft no longer matches the current cue"])
+                  (not (push-variations/admissible-ratio-pad-sample? model payload))
                   [:stale-ratio-pad "The shown ratio pad no longer matches the current cue"])]
     (if-let [[code message] failure]
       {:model model :events [] :ack {:status :rejected :command-id (:command-id payload) :code code :message message}}
@@ -1039,6 +1396,8 @@
      :variable-plan (volatile! nil) :scene-plans (volatile! {})
      :optics-plan (atom (reflections/plan (:rig model)))
      :compiler-context context :compile (cached-compile context) :compile-worker nil
+     :rig-preparation (atom nil) :rig-adoption (atom nil)
+     :pure-bindings (atom #{})
      :state-migrations (atom {})
      :compute nil :executor nil :spatial-sampling nil}))
 
@@ -1191,6 +1550,8 @@
       (not= [(:show-id model) (:epoch model)]
             [(:show-id payload (:show-id model)) (:epoch payload (:epoch model))])
       (reject :stale-epoch "The audition belongs to another show session")
+      (and (contains? payload :expected-revision) (not= (:expected-revision payload) (:revision model)))
+      (reject :stale-revision "Show revision changed")
       (nil? (knob-candidates/candidate model)) (reject :no-candidate "Generate a candidate first")
       (not (and (number? value) (Double/isFinite (double value)) (<= 0 value 1)))
       (reject :invalid-value "An audition value is between 0 and 1")
@@ -1245,14 +1606,16 @@
   "Install an auto request now: end the looks the previous session still
   owns, then start a new session named owner-id. Returns the model with the
   installed :config, :enabled? and :state."
-  [model request time-ms owner-id]
+  [model request time-ms owner-id replay-session]
   (let [{:keys [config enabled?]} (auto-request model request)
         old-state (get-in model [:auto :state])
         model (if old-state
                 (reduce (fn [m c] (:model (command m c time-ms))) model
                         (:commands (policy/stop-plan model old-state time-ms)))
                 model)
-        state (when enabled? (policy/initial-state (:seed request 0) time-ms owner-id))]
+        state (when enabled?
+                (cond-> (policy/initial-state (:seed request 0) time-ms owner-id)
+                  replay-session (assoc ::policy/replay-session replay-session)))]
     {:config config :enabled? enabled? :state state
      :model (assoc model :auto (cond-> {:enabled? enabled? :config config :state state}
                                  ;; Settings another build wrote travel with a kept plan.
@@ -1361,7 +1724,9 @@
     (let [fixtures (get-in model [:rig :fixtures])
           ;; An earlier queued rig edit may still be provisional. Validation
           ;; can reuse a matching cache without changing the output patch.
-          plans (when (and runtime (= fixtures (:fixtures @(:patch runtime)))) (auto-plans runtime fixtures))]
+          plans (if (and runtime (= fixtures (:fixtures @(:patch runtime))))
+                  (auto-plans runtime fixtures)
+                  (select-keys runtime [:recorded-auto-launches :recorded-auto-turns]))]
       (policy/advance (assoc model :fixtures fixtures) (get-in model [:auto :config]) (get-in model [:auto :state])
                       time-ms plans))))
 
@@ -1376,11 +1741,12 @@
   planner, is rejected and recorded in the schedule's recent outcomes,
   leaving auto mode and its looks as they were. The step's command ID names
   the new session, so a replay is deterministic."
-  [runtime model {:keys [request command-id time-ms]}]
+  [runtime model {:keys [request command-id time-ms ::subscribers/auto-post]}]
   (try
-    (let [{:keys [model enabled?]} (configure-auto model request time-ms command-id)
+    (let [replay-session (when auto-post [:schedule (:command-id auto-post) (:event-id auto-post)])
+          {:keys [model enabled?]} (configure-auto model request time-ms command-id replay-session)
           planned (trial-auto-plan runtime model time-ms)
-          model (if planned (advance-auto-plan model time-ms planned) model)]
+          model (if planned (advance-auto-plan runtime model time-ms planned) model)]
       {:model model :events [] :result {:enabled? enabled?}})
     (catch InterruptedException error
       (.interrupt (Thread/currentThread))
@@ -1392,10 +1758,38 @@
 (defn- scheduler-host
   "Host operations the beat scheduler applies through the show owner."
   [runtime]
-  {:auto/configure #(scheduled-auto-configure runtime %1 %2)})
+  {:auto/configure #(scheduled-auto-configure runtime %1 %2)
+   :capture-auto-turns? (:capture-auto-turns? runtime)})
+
+(def ^:private edit-history-ops
+  #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select})
+
+(defn- admit-gesture
+  "A gesture naming a staged cue (#477) goes through the stage's history
+  target; any other through the ordinary reducer."
+  [model payload time-ms authority]
+  (if (cue-staging/routes? payload)
+    (cue-staging/route (cue-staging/refresh model) payload #(command %1 %2 time-ms authority))
+    (command model payload time-ms authority)))
 
 (defn- dispatch-owner-command [runtime model payload time-ms authority]
-  (cond
+  (let [;; History travel and gestures can reach staged cue parameters (#477).
+        authority (cond-> authority (edit-history-ops (:op payload)) cue-staging/with-edit-targets)]
+   (cond
+    ;; Only the staging path builds a history :edit-target (#477); a caller names a stage.
+    (contains? payload :edit-target)
+    {:model model :events []
+     :ack (merge (select-keys model [:show-id :epoch :revision])
+                 {:status :rejected :command-id (:command-id payload) :code :invalid-command
+                  :message "Address a staged cue with :stage-id, not :edit-target"})}
+
+    ;; Staged cue launches (#477): stage edits share the operator history.
+    (cue-staging/operations (:op payload))
+    (let [identity (cue-clock-identity runtime model)]
+      (cue-staging/dispatch model payload authority
+                            {:command #(command %1 %2 time-ms %3)
+                             :schedule #(cue-timing/schedule %1 identity time-ms %2 command)}))
+
     (scene-draft/operations (:op payload))
     (scene-draft-command runtime model payload time-ms)
 
@@ -1423,12 +1817,17 @@
     (= :cue/cancel-launch (:op payload))
     (cue-timing/cancel-owned model (cue-clock-identity runtime model) time-ms payload command)
 
-    (and (= :gesture/sample (:op payload)) (contains? payload :sample-context))
-    (dispatch-ratio-pad-sample runtime model payload time-ms authority)
+    (or (= :history/set-vector (:op payload))
+        (and (= :gesture/sample (:op payload)) (contains? payload :sample-context)))
+    (dispatch-push-pad-edit runtime model payload time-ms authority)
 
-    (and (= :gesture/end (:op payload)) (push-gesture-terminal? payload authority))
-    (let [gesture (open-push-gesture model (push-gesture-key payload authority))]
-      (command model (cond-> payload gesture (assoc :last-sequence (:last-sequence gesture))) time-ms authority))
+    (and (= :gesture/end (:op payload)) (device-gesture-terminal? payload authority))
+    (let [gesture (open-device-gesture model (device-gesture-key payload authority))]
+      (admit-gesture model (cond-> payload gesture (assoc :last-sequence (:last-sequence gesture))) time-ms authority))
+
+    ;; After the Push terminal and ratio-pad branches, so a Push gesture on a stage (#871) keeps them.
+    (cue-staging/routes? payload)
+    (admit-gesture model payload time-ms authority)
 
     ;; Linked knobs (#666): the knob value commits, then each linked write uses `command`.
     (knobs/value-operations (:op payload))
@@ -1438,27 +1837,81 @@
     (knob-presets/value-operations (:op payload))
     (knobs/set-value model payload time-ms authority command)
 
-    :else (command model payload time-ms authority)))
+    :else (command model payload time-ms authority))))
 
 (defn- require-import-device! [runtime {:keys [session-id lease]}]
   (when-not (and lease (identical? lease (get-in @(:devices runtime) [session-id ::restore-lease])))
     (throw (ex-info "Checkpoint restore belongs to a retired device session" {:code :stale-device-session}))))
 
+(def ^:private publication-types
+  "Messages that publish an effect revision checked on the worker (#784,
+  #811)."
+  #{:definition :aim-path :modulation-cue})
+
+(defn- modulation-cue-definition [model {:keys [id modulation] :as payload}]
+  {:id id :version (inc (get-in model [:registry :effects id :version] 0)) :name (:name payload "Parameter rhythm")
+   :params {} :outputs {} :modulation modulation :categories [:modulation]
+   :tags [:modulation] :duration {:bars 4}})
+
+(defn- publication-kind [{:keys [type payload]}]
+  (if (= :definition type) (:kind payload) :effects))
+
+(defn- published-definition
+  "The revision a publication `message` derives against `model`. An aim path
+  reads the `committed` frame's head values."
+  [model {:keys [type payload]} committed]
+  (case type
+    :definition (publication/revision model payload)
+    :aim-path (aim-paths/definition model payload committed)
+    :modulation-cue (modulation-cue-definition model payload)))
+
 (defn- prepare-publication!
-  "Check a :definition `message` on the compile worker, ahead of the compiles
+  "Check a publication `message` on the compile worker, ahead of the compiles
   queued there, and return it carrying the promise of that check (#784).
   `model` is the model to check against, or nil for the last committed one
-  when the worker runs. Without a worker the message is returned unchanged
-  and the owner checks it itself."
-  [runtime message model]
+  when the worker runs; `committed` likewise the head values an aim path
+  reads. Without a worker the message is returned unchanged and the owner
+  checks it itself."
+  ([runtime message model] (prepare-publication! runtime message model nil))
+  ([runtime message model committed]
   (if-let [submit (some-> (:compile-worker runtime) compile-submit)]
     (let [prepared (promise)
           task (programs/ahead
-                (fn [] (deliver prepared (publication/prepare (or model (:model @(:state runtime))) (:payload message)))))]
+                (fn [] (deliver prepared (publication/prepare-derived
+                                          (or model (:model @(:state runtime))) (publication-kind message)
+                                          #(published-definition % message (or committed (committed-values runtime)))))))]
       (try (submit task)
            (catch java.util.concurrent.RejectedExecutionException _ (deliver prepared {:unchecked true})))
       (assoc message ::prepared prepared))
-    message))
+    message)))
+
+(defn- publication-verdict
+  "The owner's check of the revision `definition` (captured as `captured`)
+  that publication `message` derives against `model`, or {::hold message}.
+  A worker checked it before the owner saw it (#784). Until its verdict is
+  ready, or when it checked another revision than the owner now derives, the
+  owner holds it, and the messages that depend on it, for one cycle. A
+  publication already held once, or whose second preparation is stale too,
+  is checked on the owner instead: a short inline check costs less than
+  holding input any longer."
+  [runtime message model kind definition captured]
+  (let [prepared (::prepared message)
+        checked (cond
+                  (nil? prepared) (publication/check kind definition captured)
+                  (not (realized? prepared)) (if (::held? message)
+                                               (publication/check kind definition captured)
+                                               ::pending)
+                  :else (or (publication/verdict-for @prepared definition captured)
+                            (if (::reprepared? message)
+                              (publication/check kind definition captured)
+                              ::stale)))]
+    (case checked
+      ::pending {::hold (assoc message ::held? true)}
+      ::stale {::hold (prepare-publication! runtime (assoc message ::reprepared? true ::held? true) model
+                                            aim-paths/*committed-values*)}
+      checked)))
+
+(declare rig-submit)
 
 (defn- apply-message [model {:keys [type payload expected-epoch authority] :as message} time-ms & [runtime]]
   (when (and (some? expected-epoch) (not= expected-epoch (:epoch model)))
@@ -1470,18 +1923,32 @@
     :cue-cancel (cue-timing/cancel model (cue-clock-identity runtime model) payload)
     :spatial-cue (spatial-cues/spawn model payload time-ms command)
     :autopilot-authored (autopilot/accept-authored model payload time-ms command)
-    :lighting-scene {:model (lighting-scenes/apply-request model payload time-ms) :ack {:status :accepted}}
-    :video-mapping (if (= :surface-cue (:op payload))
-                     (video-surface-cues/spawn model payload time-ms command)
-                    (do
-                     ;; Refuse a file source outside the show directory here,
-                     ;; with its code, rather than saving it and listing it unavailable.
-                     (when (and (= :put-source (:op payload)) (#{:image :feed} (get-in payload [:source :kind]))
-                                (contains? (:source payload) :file))
-                       (video-source/resolve-file (get-in payload [:source :file]) (:roots (:video runtime))))
-                     {:model (update-in model [:settings :video] video-mapping/apply-operation payload)
-                      :ack {:status :accepted}}))
+    :lighting-scene
+    (let [updated (budget-policy/admit-scene model (lighting-scenes/apply-request model payload time-ms) (:source payload))
+          ;; A scene change that relaunches or ends a held instance is refused to an agent (#854).
+          hold (when (human-holds/agent-source? (:source payload))
+                 (human-holds/ended-held-instance model updated (double (get-in model [:transport :beat] 0))))]
+      (if hold
+        {:model model
+         :ack {:status :rejected :code :human-held :details (human-holds/refusal model hold)
+               :message (str "A performer holds " (pr-str (:destination hold)) "; this scene change would replace it")}}
+        {:model updated :ack {:status :accepted}}))
+    :video-mapping (case (:op payload)
+                     :surface-cue (video-surface-cues/spawn model payload time-ms command)
+                     ;; Undo and redo of video settings edits share this queue (#672, #674).
+                     ;; :expected-entry names the step the caller saw.
+                     (:undo :redo) (let [next (video-history/step model (:op payload) (:expected-entry payload))]
+                                     {:model next :ack {:status :accepted :history (video-history/summary next)}})
+                     (do
+                       ;; Refuse a file source outside the show directory here,
+                       ;; with its code, rather than saving it and listing it unavailable.
+                       (when (and (= :put-source (:op payload)) (#{:image :feed} (get-in payload [:source :kind]))
+                                  (contains? (:source payload) :file))
+                         (video-source/resolve-file (get-in payload [:source :file]) (:roots (:video runtime))))
+                       {:model (video-history/apply-edit model payload)
+                        :ack {:status :accepted}}))
     :personality (personalities/apply-operation model payload)
+    :signal-tracks {:model model :ack {::deferred-signal-write true}}
     :event-subscriber (let [inline-registration (::inline-registration payload)]
                         (when (and inline-registration (nil? (get-in runtime [:event-callbacks :inline-handlers])))
                           (throw (ex-info "Restart the runtime to enable process-local callback registrations" {})))
@@ -1527,26 +1994,9 @@
     (let [{:keys [kind]} payload
           definition (publication/revision model payload)
           captured (publication/captured model kind definition)
-          prepared (::prepared message)
-          ;; A worker checked this revision before the owner saw it (#784).
-          ;; Until its verdict is ready, or when it checked another revision
-          ;; than the current registry now derives, the owner holds it, and
-          ;; the messages that depend on it, for one cycle. A publication
-          ;; already held once, or whose second preparation is stale too, is
-          ;; checked on the owner instead: a short inline check costs less
-          ;; than holding input any longer.
-          checked (cond
-                    (nil? prepared) (publication/check kind definition captured)
-                    (not (realized? prepared)) (if (::held? message)
-                                                 (publication/check kind definition captured)
-                                                 ::pending)
-                    :else (or (publication/verdict-for @prepared definition captured)
-                              (if (::reprepared? message)
-                                (publication/check kind definition captured)
-                                ::stale)))]
-      (case checked
-        ::pending {::hold (assoc message ::held? true)}
-        ::stale {::hold (prepare-publication! runtime (assoc message ::reprepared? true ::held? true) model)}
+          checked (publication-verdict runtime message model kind definition captured)]
+      (if (::hold checked)
+        checked
         (do
           (some-> (:failure checked) throw)
           ;; A shader cue that alone exceeds the show's pixel budget could never render (#673).
@@ -1558,9 +2008,23 @@
                 (let [message (str "This shader renders " rate " pixels per second; the show's budget is " budget)]
                   (throw (ex-info message {:code :shader/over-budget :rate rate :budget budget
                                            :errors [{:path [:shader :size] :message message}]}))))))
-          (update (binding [spatial/*checked* checked]
-                    (command model {:op :registry/publish :kind kind :definition definition} time-ms))
-                  :ack merge {:kind kind :id (:id definition) :version (:version definition)}))))
+          ;; A Studio or REPL shader edit (#673) carries its undo history step.
+          (when-let [edit (:video/shader-edit payload)]
+            (when-not (and (= :effects kind) (= (:effect-id edit) (:id definition)))
+              (throw (ex-info "A shader edit names another effect" {:code :shader/history-moved})))
+            (video-history/check-shader-edit! model edit definition))
+          (let [publication (cond-> {:op :registry/publish :kind kind :definition definition}
+                              (requester payload) (assoc :source (requester payload)))
+                result (update (binding [spatial/*checked* checked]
+                                 (command model publication time-ms))
+                               :ack merge {:kind kind :id (:id definition) :version (:version definition)})
+                edit (:video/shader-edit payload)]
+            (cond-> result
+              (and edit (not= :rejected (get-in result [:ack :status])))
+              (update :model video-history/record-shader edit (:version definition))
+              ;; A publication without a step leaves nothing safe to undo.
+              (and (nil? edit) (= :effects kind) (not= :rejected (get-in result [:ack :status])))
+              (update :model video-history/forget-shader (:id definition)))))))
     :material-edit
     (let [{:keys [settings] :as result} (material-design/edit model payload)]
       (if settings
@@ -1602,14 +2066,16 @@
           _ (when (some #(= (:id fixture) (:id %)) fixtures)
               (throw (ex-info "Fixture ID already exists" {:id (:id fixture)})))
           fixtures (conj (vec fixtures) fixture)
-          _ (render/compile-patch fixtures)]
+          ;; With a worker the held edit compiles its patch there and is
+          ;; refused with the same failure (#811).
+          _ (when-not (rig-submit runtime) (render/compile-patch fixtures))]
       {:model (-> model (assoc-in [:rig :fixtures] fixtures) (update :revision inc))
        :ack {:status :accepted :fixture-id (:id fixture)}})
     :composition {:model (composition/save model payload) :ack {:status :accepted}}
     :composition-append (apply-composition-append model payload)
     :composition-cards {:model (composition/set-cards model (:id payload) (select-keys payload composition/card-changes))
                         :ack {:status :accepted :id (:id payload)}}
-    :composition-run {:model (composition/start model (:id payload) time-ms) :ack {:status :accepted}}
+    :composition-run {:model (composition/start model (:id payload) time-ms (requester payload)) :ack {:status :accepted}}
     :composition-stop {:model (composition/stop model (:id payload) time-ms) :ack {:status :accepted}}
     ;; Template groups (#812): the REPL and Studio send the same messages.
     :template-group (let [model (template-groups/save model payload)
@@ -1617,7 +2083,7 @@
                       {:model model :ack {:status :accepted :id (:id group) :version (:version group)}})
     :template-group-remove {:model (template-groups/remove-group model (:id payload)) :ack {:status :accepted :id (:id payload)}}
     :template-group-launch
-    (let [model (template-groups/launch model payload time-ms)
+    (let [model (template-groups/launch model payload time-ms (requester payload))
           group (template-groups/lookup model (:id payload))
           placement (if (some? (:placement payload)) (:placement payload) template-groups/default-placement)]
       ;; A role bound to a volume that is empty now is allowed, and reported.
@@ -1627,7 +2093,7 @@
                                     :run-id run-id :version (:version group)}
                              (seq empty-roles) (assoc :empty-roles empty-roles))}))
     :template-group-relaunch
-    (let [model (template-groups/relaunch model payload time-ms)
+    (let [model (template-groups/relaunch model payload time-ms (requester payload))
           group (template-groups/lookup model (:id payload))
           placement (if (some? (:placement payload)) (:placement payload) template-groups/default-placement)]
       {:model model :ack {:status :accepted :id (:id group) :placement placement :version (:version group)}})
@@ -1661,8 +2127,15 @@
                   (update :revision inc))
        :ack (assoc (select-keys result [:placements :collisions :overflow]) :status :accepted :page-id id)})
     (:modulation-bind :modulation-unbind)
-    (let [edit (if (= type :modulation-bind) parameter-sources/bind parameter-sources/unbind)
-          updated (update (edit model payload) :revision inc)]
+    (let [;; Validate against the definitions the last frame sampled: its
+          ;; deferred compiles keep their captured definition (#774).
+          hold (when runtime (:program-hold @(:state runtime)))
+          updated (update (if (= type :modulation-bind)
+                            ;; A move to another activation carries its phase at this command's clock.
+                            (parameter-sources/bind model payload {:time-ms time-ms :transport (:transport model)}
+                                                    (when hold (programs/frame-view model hold)))
+                            (parameter-sources/unbind model payload))
+                          :revision inc)]
       {:model updated
        :ack {:status :accepted :instance-id (:instance-id payload) :param (:param payload)
              :revision (:revision updated)}})
@@ -1696,56 +2169,73 @@
     :surface-aim (surface-aim/apply-operation model payload)
     :aim-path
     (let [definition (aim-paths/definition model payload aim-paths/*committed-values*)
-          id (:id definition)
-          synchronized? (get-in definition [:editor :sync-arrival?])
-          requested-cue-id (:cue-id payload id)
-          wire-id (fn [v] (if (keyword? v) (subs (str v) 1) (str v)))
-          previous (some #(when (= (wire-id requested-cue-id) (wire-id (:id %))) %)
-                         (vals (get-in model [:registry :cues])))
-          cue-id (:id previous requested-cue-id)
-          _ (when (and previous (not= id (:effect-id previous)))
-              (throw (ex-info "That cue belongs to another effect; choose a new cue ID" {:cue-id cue-id})))
-          _ (compiler/compile-effect definition)
-          published (command model {:op :registry/publish :kind :effects :definition definition} time-ms)
-          _ (when (= :rejected (get-in published [:ack :status]))
-              (throw (ex-info "Cannot publish aim path" (:ack published))))
-          cue (merge previous {:id cue-id :effect-id id :name (:name definition)
-                               :version (aim-paths/next-version (:registry model) :cues cue-id)
-                               :reload-policy (if synchronized? :pinned :preserve-state)})
-          result (apply-message (:model published)
-                                {:type :agent-cue :payload {:page-id (:page-id payload :paths) :cue cue}} time-ms)]
-      (when (= :rejected (get-in result [:ack :status]))
-        (throw (ex-info "Cannot publish aim path cue" (:ack result))))
-      (update result :ack merge
-              (cond-> {:effect-id id :cue-id cue-id :version (:version definition)}
-                synchronized?
-                (assoc :arrival-duration (get-in definition [:editor :arrival-duration])
-                       :arrival-duration-ms (get-in definition [:editor :arrival-duration-ms])))))
+          ;; Checked once, on the worker when there is one (#811).
+          checked (publication-verdict runtime message model :effects definition
+                                       (publication/captured model :effects definition))]
+      (if (::hold checked)
+        checked
+        (let [id (:id definition)
+              synchronized? (get-in definition [:editor :sync-arrival?])
+              requested-cue-id (:cue-id payload id)
+              wire-id (fn [v] (if (keyword? v) (subs (str v) 1) (str v)))
+              previous (some #(when (= (wire-id requested-cue-id) (wire-id (:id %))) %)
+                             (vals (get-in model [:registry :cues])))
+              cue-id (:id previous requested-cue-id)
+              _ (when (and previous (not= id (:effect-id previous)))
+                  (throw (ex-info "That cue belongs to another effect; choose a new cue ID" {:cue-id cue-id})))
+              _ (some-> (:failure checked) throw)
+              published (binding [spatial/*checked* checked]
+                          (command model {:op :registry/publish :kind :effects :definition definition} time-ms))
+              _ (when (= :rejected (get-in published [:ack :status]))
+                  (throw (ex-info "Cannot publish aim path" (:ack published))))
+              cue (merge previous {:id cue-id :effect-id id :name (:name definition)
+                                   :version (aim-paths/next-version (:registry model) :cues cue-id)
+                                   :reload-policy (if synchronized? :pinned :preserve-state)})
+              result (apply-message (:model published)
+                                    {:type :agent-cue :payload {:page-id (:page-id payload :paths) :cue cue}} time-ms)]
+          (when (= :rejected (get-in result [:ack :status]))
+            (throw (ex-info "Cannot publish aim path cue" (:ack result))))
+          (update result :ack merge
+                  (cond-> {:effect-id id :cue-id cue-id :version (:version definition)}
+                    synchronized?
+                    (assoc :arrival-duration (get-in definition [:editor :arrival-duration])
+                           :arrival-duration-ms (get-in definition [:editor :arrival-duration-ms])))))))
     :modulation-cue
-    (let [id (:id payload) config (:modulation payload)
-          previous (get-in model [:registry :effects id])
-          definition {:id id :version (inc (:version previous 0)) :name (:name payload "Parameter rhythm")
-                      :params {} :outputs {} :modulation config :categories [:modulation]
-                      :tags [:modulation] :duration {:bars 4}}
-          _ (compiler/compile-effect definition)
-          published (command model {:op :registry/publish :kind :effects :definition definition} time-ms)
-          _ (when (= :rejected (get-in published [:ack :status]))
-              (throw (ex-info "Cannot publish modulation effect" (:ack published))))
-          cue-result (apply-message (:model published)
-                                    {:type :agent-cue :payload {:page-id (:page-id payload :agent)
-                                                               :cue {:id id :effect-id id :name (:name definition)
-                                                                    :version (inc (get-in model [:registry :cues id :version] 0))
-                                                                    :reload-policy :preserve-state}}} time-ms)]
-      (update cue-result :ack assoc :effect-id id :cue-id id))
+    (let [id (:id payload)
+          definition (modulation-cue-definition model payload)
+          ;; Checked once, on the worker when there is one (#811).
+          checked (publication-verdict runtime message model :effects definition
+                                       (publication/captured model :effects definition))]
+      (if (::hold checked)
+        checked
+        (let [_ (some-> (:failure checked) throw)
+              published (binding [spatial/*checked* checked]
+                          (command model {:op :registry/publish :kind :effects :definition definition} time-ms))
+              _ (when (= :rejected (get-in published [:ack :status]))
+                  (throw (ex-info "Cannot publish modulation effect" (:ack published))))
+              cue-result (apply-message (:model published)
+                                        {:type :agent-cue :payload {:page-id (:page-id payload :agent)
+                                                                   :cue {:id id :effect-id id :name (:name definition)
+                                                                        :version (inc (get-in model [:registry :cues id :version] 0))
+                                                                        :reload-policy :preserve-state}}} time-ms)]
+          (update cue-result :ack assoc :effect-id id :cue-id id))))
     :variable-block (variable-edit/apply-edit model payload)
+    ;; Operator goals for the agent (#857): one command for the REPL and Studio.
+    :agent-goal (agent-goals/apply-command model payload)
     :audio-return-configure
     (apply-message model {:type :settings :payload {:scope :audio-returns :values (:config payload)}} time-ms runtime)
     :settings
     (let [{:keys [scope values]} payload]
       (when-not (and (keyword? scope) (map? values) (registry/data? values))
         (throw (ex-info "Settings require a named scope and portable values" {})))
+      (when (and (= scope capability-rules/settings-scope) (human-holds/agent-source? (:source payload)))
+        (throw (ex-info "Capability substitutions are operator settings" {:code :operator-required})))
       (when (and (= scope :output) (contains? values :presentation))
         (output-scheduler/validate-options (:presentation values)))
+      ;; Video settings are validated and recorded for undo only through :video-mapping.
+      (when (= scope :video)
+        (throw (ex-info "Edit video settings with :video-mapping operations (tolglow.video.mapping)"
+                        {:code :video/use-video-mapping})))
       (if (= scope :effect-group-channels)
         (dispatch-owner-command runtime model
                                 (assoc (select-keys payload [:command-id :show-id :epoch :expected-revision :source])
@@ -1764,11 +2254,20 @@
               _ (when (= scope :studio) (registry/validate-public-query-ids! (:public-queries settings)))
               _ (when (= scope :lighting-capacity) (capacity/settings settings))
               _ (when (= scope :controllers) (surface/validate-settings! settings))
+              ;; The grace that keeps agents off a touched control is the operator's (#854).
+              _ (when (= scope human-holds/settings-scope)
+                  (when (human-holds/agent-source? (:source payload))
+                    (throw (ex-info "Agents cannot change how long a performer's hold keeps them off a control" {})))
+                  (human-holds/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
+              model (cond-> model (= scope human-holds/settings-scope) human-holds/expire)
               updated (-> (if (= scope :fog-control)
                             (fog-control/configure model values)
                             (assoc-in model [:settings scope] settings))
+                           (cond-> (= scope human-holds/settings-scope) human-holds/expire)
+                          ;; An agent may only tighten the budget (agent-policy/policy).
+                          (cond-> (= scope :lighting-budget) (as-> m (budget-policy/admit model m (:source payload))))
                           (update :revision inc))]
           {:model updated :ack {:status :accepted :revision (:revision updated)}})))
     :auto
@@ -1778,11 +2277,13 @@
       (let [request (apply dissoc payload auto-envelope-keys)
             ;; The epoch and revision name the session: unique within a show
             ;; session and the same on replay.
-            {:keys [model enabled?]} (configure-auto model request time-ms (str "auto/" (:epoch model) "/" (:revision model)))
+            owner-id (str "auto/" (:epoch model) "/" (:revision model))
+            replay-session (when (:capture-auto-turns? runtime) [:configure (or (:command-id payload) owner-id)])
+            {:keys [model enabled?]} (configure-auto model request time-ms owner-id replay-session)
             ;; Stop auto means stop: a change still waiting on its line would start it again.
             {model :model withdrawn :event-ids} (if enabled? {:model model}
                                                   (subscribers/withdraw model #{:auto/configure} :auto-stopped
-                                                                        (:source payload)))
+                                                                        (:source payload) time-ms))
             waiting (mapv :event-id (subscribers/upcoming model :auto/configure))]
         (trial-auto-plan runtime model time-ms)
         {:model (update model :revision inc)
@@ -1793,10 +2294,13 @@
     :import
     (do
       (when authority (require-import-device! runtime authority))
-      {:model (staging/collect (staging/begin (:model payload)) :show {:kind :studio :id :import}
-                               [{:type :show/restored}])
+      {:model (staging/collect (staging/begin
+                                (assoc-in (:model payload) timeline/window-path (timeline/selected-window model)))
+                               :show {:kind :studio :id :import} [{:type :show/restored}])
        :restore? true :restored-output (:frame-output payload)
-       :candidate (:candidate payload) :ack {:status :accepted :epoch (get-in payload [:model :epoch])}})
+       :candidate (:candidate payload)
+       :ack (cond-> {:status :accepted :epoch (get-in payload [:model :epoch])}
+              (:signal-track-recovery payload) (assoc :signal-track-recovery (:signal-track-recovery payload)))})
     (throw (ex-info "Unknown studio operation" {:type type}))))
 
 (defn- adopt-equal-rig!
@@ -1873,11 +2377,25 @@
       (let [middleware (response/compile-middleware (filterv #(not= false (:enabled? %)) responses))]
         (reset! (:response-cache runtime) {:responses responses :middleware middleware}) middleware))))
 
+(defn- take-adopted-rig!
+  "The compiler context of a rig edit released this cycle (#811) when it was
+  compiled for `fixtures`, else nil. The slot is emptied either way; a
+  context the frame does not render is retired."
+  [runtime fixtures]
+  (when-let [{:keys [context] :as adopted} (some-> (:rig-adoption runtime) deref)]
+    (reset! (:rig-adoption runtime) nil)
+    (if (= fixtures (:fixtures adopted))
+      context
+      (do (programs/retire! context) nil))))
+
 (defn- prepare-compiler! [runtime fixtures]
-  (when-not (= fixtures (:fixtures @(:compiler-context runtime)))
-    (programs/retire! @(:compiler-context runtime))
-    (reset! (:compiler-context runtime)
-            (compiler-context fixtures (:batch? runtime) (:compute runtime) (compile-submit (:compile-worker runtime))))))
+  (let [adopted (take-adopted-rig! runtime fixtures)]
+    (if (= fixtures (:fixtures @(:compiler-context runtime)))
+      (some-> adopted programs/retire!)
+      (do (programs/retire! @(:compiler-context runtime))
+          (reset! (:compiler-context runtime)
+                  (or adopted
+                      (compiler-context fixtures (:batch? runtime) (:compute runtime) (compile-submit (:compile-worker runtime)))))))))
 
 (defn- advance-transport [model time-ms]
   (let [transport (:transport model)
@@ -1890,27 +2408,33 @@
   (delay
     (let [patch (patch! runtime fixtures)]
       {:patch patch :meter (delay (capacity-plan! runtime patch))
-       :previous-budget (get-in @(:state runtime) [:lighting-history :budget])})))
+       :previous-budget (get-in @(:state runtime) [:lighting-history :budget])
+       :recorded-auto-launches (:recorded-auto-launches runtime)
+       :recorded-auto-turns (:recorded-auto-turns runtime)})))
 
-(defn- advance-auto-plan [model time-ms {:keys [state commands reasons]}]
+(defn- advance-auto-plan [runtime model time-ms {:keys [state commands reasons]}]
   (let [fixtures (get-in model [:rig :fixtures])
-        [model state rejected]
-        (reduce (fn [[m s rejected] c]
+        before (get-in model [:auto :state])
+        capture? (and (:capture-auto-turns? runtime) (not= (:tick before) (:tick state)))
+        [model state rejected launches]
+        (reduce (fn [[m s rejected launches] c]
                   (let [{:keys [model ack]} (command m c time-ms)
                         launch? (= :cue/launch (:op c))]
                     (cond
                       (and launch? (= :accepted (:status ack)) (:instance-id ack))
-                      [model (policy/record-launch s (:instance-id ack) (get-in model [:instances (:instance-id ack)])) rejected]
+                      [model (policy/record-launch s (:instance-id ack) (get-in model [:instances (:instance-id ack)])) rejected
+                       (cond-> launches capture? (conj {:cue-id (:cue-id c) :params (get-in c [:launch :params])}))]
                       ;; A launch the show refuses at dispatch is remembered too (#217).
                       (and launch? (= :rejected (:status ack)))
                       [model (policy/record-refusal s (assoc model :fixtures fixtures) (:cue-id c) ack (get-in c [:launch :params]))
-                       (conj rejected {:cue-id (:cue-id c) :code (:code ack) :message (:message ack)})]
-                      :else [model s rejected])))
-                [model state []] commands)
+                       (conj rejected {:cue-id (:cue-id c) :code (:code ack) :message (:message ack)}) launches]
+                      :else [model s rejected launches])))
+                [model state [] []] commands)
         reasons (cond-> reasons (seq rejected) (conj {:reason :launch-refused :refused rejected}))]
     ;; Keep the last decision's reasons visible between decisions.
     (cond-> (assoc-in model [:auto :state] state)
-      (seq reasons) (assoc-in [:auto :reasons] reasons))))
+      (seq reasons) (assoc-in [:auto :reasons] reasons)
+      capture? (update ::auto-turns (fnil conj []) {:key (policy/replay-turn-key before time-ms) :launches launches}))))
 
 (defn- stop-failed-auto
   "Switch auto mode off after a planner failure and end the looks it still
@@ -1942,7 +2466,7 @@
                          {:failed {:reason :planner-failed :message (or (.getMessage e) (.getName (class e)))}}))]
       (if-let [failure (:failed planned)]
         (stop-failed-auto model time-ms failure)
-        (advance-auto-plan model time-ms planned)))
+        (advance-auto-plan runtime model time-ms planned)))
     model))
 
 (defn- output-retirement [runtime {:keys [compiled retirement] :as context}]
@@ -2070,8 +2594,7 @@
                       (when (= epoch (:epoch @(:audio-input runtime)))
                         (swap! (:audio-input runtime) assoc :features features
                                :arrived-at-ms ((get-in runtime [:publisher :now-ms])))))))
-     ;; Audio-shaped LFOs (#676): the worker reads the specs and returns the
-     ;; newest extraction per LFO. The mailbox keeps the newest per LFO.
+     ;; Audio-shaped LFOs (#676): keep the latest current window per LFO.
      :shape-specs! (fn []
                      (let [model (get-in @(:state runtime) [:model])]
                        (when (and @(:running runtime) (= epoch (:epoch model)))
@@ -2079,8 +2602,10 @@
      :shapes! (fn [shapes]
                 (when (current?)
                   (locking (:audio-input runtime)
-                    (when (= epoch (:epoch @(:audio-input runtime)))
-                      (swap! (:audio-input runtime) update :shapes merge shapes)))))
+                    (let [model (:model @(:state runtime))]
+                      (when (= epoch (:epoch model) (:epoch @(:audio-input runtime)))
+                        (swap! (:audio-input runtime) update :shapes
+                               #(audio-lfo/collect-extractions model % shapes)))))))
      :done! (fn [result]
               (when (current?)
                 (swap! (:state runtime)
@@ -2364,13 +2889,15 @@
 (defn- source-clock-model [runtime model time-ms]
   (let [{:keys [selected-source selection-epoch clock follow-transport?]}
         (session/clock-at (connections/sync (:connections runtime)) time-ms)
+        local-fallback? (and (false? follow-transport?) (or (nil? clock) (:stale? clock)))
+        before (:transport model)
         model (assoc-in model [:transport :source-selection-epoch] selection-epoch)]
     (if-let [captured (cond
                         (= :manual selected-source)
                         (assoc (:transport (advance-transport model time-ms))
                                :source :manual :source-epoch 0 :confidence 1.0)
 
-                        (and (false? follow-transport?) (or (nil? clock) (:stale? clock)))
+                        local-fallback?
                         ;; Tempo-only Link must never change local playback just
                         ;; because a peer has not arrived or has disconnected.
                         (assoc (:transport (advance-transport model time-ms))
@@ -2381,27 +2908,41 @@
                           (false? follow-transport?) (assoc :playing? (get-in model [:transport :playing?]))
                           (and (false? follow-transport?) (false? (get-in model [:transport :playing?])))
                           (assoc :beat (get-in model [:transport :beat]))))]
-      (let [before (:transport model)
-            discontinuity? (or (not= (:source before :manual) (:source captured))
-                               (not= (:source-epoch before 0) (:source-epoch captured))
-                               (< (:beat captured) (:beat before))
-                               (and (some? follow-transport?) (:playing? captured)
-                                    (or (false? (:playing? before)) (:link-phase-held? before))))
+      (let [source-changed? (or (not= (:source before :manual) (:source captured))
+                                (not= (:source-selection-epoch before 0) selection-epoch))
+            source-discontinuity? (or source-changed?
+                                      (not= (:source-epoch before 0) (:source-epoch captured))
+                                      (and (some? follow-transport?) (not local-fallback?) (:playing? captured)
+                                           (or (false? (:playing? before)) (:link-phase-held? before))))
+            backward? (< (:beat captured) (:beat before))
+            discontinuity? (or source-discontinuity? backward?)
+            ;; A small backward correction from the same running source is a
+            ;; phase nudge (#936): it rebases, but grid launches keep their target.
+            nudge? (and backward? (not source-discontinuity?)
+                        (subscribers/phase-nudge? (- (:beat captured) (:beat before))))
             confidence (:confidence captured)
             captured (select-keys captured [:time-ms :beat :bpm :playing? :meter :source :source-epoch])
+            ;; Entering tempo-only fallback advances the local beat. Fence the
+            ;; former peer's work, but keep the scheduler's phase tolerance.
+            explicit-seek? (and source-discontinuity? (or source-changed? (not local-fallback?)))
+            clock-rebase (when discontinuity?
+                           (assoc captured :discontinuity? (boolean explicit-seek?)))
             ;; Rebase from the original model once, before applying the captured beat.
-            model (if discontinuity? (show-clock/rebase model captured) (update model :transport merge captured))]
+            model (if clock-rebase
+                    (show-clock/rebase model clock-rebase)
+                    (update model :transport merge captured))]
         (when discontinuity? (vswap! (:presentation-clock runtime) inc))
+        (when (and discontinuity? (not nudge?)) (vswap! (:grid-clock runtime) inc))
         ;; A local Play command may already have flipped :playing? before the
         ;; subsequent Link sample arrives. Remember that musical anchors were
         ;; frozen until we have the resumed peer phase to rebase them against.
         [(if (and (false? follow-transport?) (false? (:playing? captured)))
            (assoc-in model [:transport :link-phase-held?] true)
            (update model :transport dissoc :link-phase-held?))
-         confidence])
+         confidence clock-rebase])
       [(update model :transport assoc :time-ms time-ms :playing? false
                :source selected-source :source-epoch nil)
-       nil])))
+       nil nil])))
 
 (defn- consume-sync! [runtime model]
   (let [captured (locking (:sync-input runtime)
@@ -2413,6 +2954,15 @@
                   model (:events captured))
           (assoc-in [:variables :sync :events] (:events captured))
           (routing/admit-sync (:events captured))) model)))
+
+(defn- observer-error!
+  "Report an observer failure in status. With background observers the
+  worker keeps it until the owner's next cycle publishes it, since only the
+  owner writes the committed state."
+  [runtime k error]
+  (if-let [worker (:observer-worker runtime)]
+    (swap! (:errors worker) assoc k (error-data error))
+    (swap! (:state runtime) assoc-in [:status k] (error-data error))))
 
 (defn- observe-phrase-capture!
   "Fold the committed model into the capture buffer and record what it cost.
@@ -2428,7 +2978,7 @@
                                      (update :cost #(-> % (update :samples inc) (update :total-ns + ns)
                                                         (update :max-ns max ns) (assoc :last-ns ns)))))))
           (catch Exception error
-            (swap! (:state runtime) assoc-in [:status :phrase-capture-error] (error-data error))))))))
+            (observer-error! runtime :phrase-capture-error error)))))))
 
 (defn- run-clip-envelope [runtime model]
   {:command-id (str (UUID/randomUUID)) :show-id (:show-id model) :epoch (:epoch model) :time-ms (now-ms runtime)})
@@ -2436,7 +2986,9 @@
 (def ^:private run-clip-inbox-limit 256)
 
 (defn- advance-run-player!
-  "Owner-thread playback of run clips: decode the queued run-clip events, bind
+  "Playback of run clips, after each committed frame: on the owner, or with
+  :background-observers on the observer thread (or whichever thread settles
+  the observers). Decode the queued run-clip events, bind
   launch receipts from their reply promises (accepted or rejected), and send
   the moves and releases playing takes have reached. The player lock is held
   only while the pure player runs; commands are submitted after it is
@@ -2568,10 +3120,12 @@
     (fn [cue-id lane device] (boolean (some #{device} (get-in status [[cue-id lane] :present]))))))
 
 (defn- advance-live-devices!
-  "Owner-thread step for parameter devices (#625): decode slot values Live
-  reported into commands, and collect Tolglow's accepted writes for Live. Only
-  pure work happens here; requests to the companion leave on the runtime's
-  one writer thread and commands go through submit!, so the owner never waits."
+  "Step for parameter devices (#625) after each committed frame, on the owner
+  or, with :background-observers, on the observer thread: decode slot values
+  Live reported into commands, and collect Tolglow's accepted writes for Live.
+  Only pure work happens here; requests to the companion leave on the
+  runtime's one writer thread and commands go through submit!, so neither
+  thread waits on Live."
   [runtime state model]
   (let [start (System/nanoTime)
         catalog (device-catalog model)
@@ -2648,23 +3202,82 @@
     (when (:enabled? @state)
       (let [start (System/nanoTime)]
         (try
-          (let [record (live-runs/observe-model (:record @state) model)
+          (let [{:keys [record take-watches]} @state
+                watches (some-> take-watches deref)
+                {:keys [record bound completed]} (if (seq watches)
+                                                   (live-runs/observe-with-completions record model
+                                                                                       (update-vals watches #(deref (:instance %))))
+                                                   {:record (live-runs/observe-model record model)})
                 ns (- (System/nanoTime) start)]
             (swap! state (fn [s] (-> s (assoc :record record)
                                      (update :cost #(-> % (update :samples inc) (update :total-ns + ns)
                                                         (update :max-ns max ns) (assoc :last-ns ns))))))
+            (doseq [[watch-key instance-id] bound :when instance-id]
+              (vreset! (:instance (get watches watch-key)) instance-id))
+            (doseq [[watch-key take] completed
+                    :let [watch (get watches watch-key)]]
+              (deliver (:completion watch) take)
+              (swap! take-watches #(if (identical? watch (get % watch-key)) (dissoc % watch-key) %)))
             (advance-run-player! runtime state model)
             (advance-live-devices! runtime state model))
           (catch Exception error
-            (swap! (:state runtime) assoc-in [:status :live-runs-error] (error-data error))))))))
+            (observer-error! runtime :live-runs-error error)))))))
+
+(defn- fold-observers! [runtime model]
+  (observe-phrase-capture! runtime model)
+  (observe-live-runs! runtime model))
+
+(defn- settle-observers!
+  "Fold every committed model the background observers have not folded yet,
+  in commit order, on the calling thread. The owner calls this before each
+  cycle, outside its lock, and readers call it before reading a buffer or
+  record, so each sees exactly what inline folding would have produced; the
+  worker has normally finished already.
+
+  It refuses to run on a thread holding the owner lock (a frame or event
+  observer, say): a fold submits commands, which takes that lock, so waiting
+  there for a fold in progress could deadlock. Models are taken one at a
+  time, and a fold that throws anything is reported in status and does not
+  keep the models after it from being folded."
+  [runtime]
+  (when-let [{:keys [pending lock]} (:observer-worker runtime)]
+    (when (Thread/holdsLock (:lock runtime))
+      (throw (ex-info "Read the run record and phrase capture outside the show owner lock" {})))
+    (locking lock
+      (loop []
+        (let [[queued _] (swap-vals! pending #(if (seq %) (pop %) %))]
+          (when-let [model (peek queued)]
+            (try (fold-observers! runtime model)
+                 (catch Throwable error (observer-error! runtime :observer-error error)))
+            (recur)))))))
+
+(defn- publish-observer-errors!
+  "Write failures the background observers kept into status. Only the owner
+  (or the thread stopping the show) calls this."
+  [runtime]
+  (when-let [errors (get-in runtime [:observer-worker :errors])]
+    (when-let [failed (not-empty (first (swap-vals! errors (constantly {}))))]
+      (swap! (:state runtime) update :status merge failed))))
+
+(defn- observe-committed!
+  "After the frame is handed to output: fold the committed model on the
+  owner, or queue it for the background observers."
+  [runtime model]
+  (if-let [{:keys [pending executor]} (:observer-worker runtime)]
+    (do ;; Failures of earlier folds, where inline folding would have put them.
+        (publish-observer-errors! runtime)
+        (swap! pending conj model)
+        (.execute ^java.util.concurrent.ExecutorService @executor #(settle-observers! runtime)))
+    (fold-observers! runtime model)))
 
 (defn live-run-clip!
   "Queue one run-clip playback event from the companion's run-track watch
   (live-runs/player) for the owner. The event's :beat is stamped here with the
   show transport beat at arrival, the one place Live song time meets the show
   clock; Live's :song-beat is kept only for diagnostics. Decoding and every
-  command happen on the owner thread at its next cycle, so this never waits
-  for rendering. Needs a previous sync-live-runs!, which binds clips to takes.
+  command happen after the next committed frame (on the owner, or on the
+  observer thread with :background-observers), so this never waits for
+  rendering. Needs a previous sync-live-runs!, which binds clips to takes.
   The Live bridge calls this for `run-clip` callbacks; the REPL can call it
   too. At most 256 events wait; more are counted and dropped."
   [runtime event]
@@ -2689,18 +3302,28 @@
           {:status :queued}
           {:status :dropped :reason :inbox-full})))))
 
+(defn- accepted-since
+  "IDs of the commands `after` accepted that `before` had not, in acceptance
+  order. Accepted commands append to the history order, so within an epoch
+  they are its tail after the last ID `before` held: reading them costs the
+  new commands, not a pass over the bounded history."
+  [before after]
+  (let [order (get-in after [:control :history-order])]
+    (if (= (:epoch before) (:epoch after))
+      (let [known (get-in before [:control :history])]
+        (reverse (take-while #(not (contains? known %)) (if (vector? order) (rseq order) (reverse order)))))
+      order)))
+
 (defn- observe-sync-commands! [runtime before after receipts events fired-outcomes]
   (let [manager (connections/sync (:connections runtime))
-        old-ids (if (= (:epoch before) (:epoch after))
-                  (set (get-in before [:control :history-order])) #{})
         epoch (:epoch after)
         fired (filter #(= epoch (get-in % [:ack :epoch])) fired-outcomes)
-        skip-ids (into old-ids (map #(get-in % [:ack :command-id])) fired)
+        fired-ids (into #{} (map #(get-in % [:ack :command-id])) fired)
         history (get-in after [:control :history])
         gesture-writes (into {} (keep (fn [[_ ack _ _ write]]
                                         (when write [(:command-id ack) write])))
                              receipts)
-        from-history (keep #(when-not (skip-ids %) (get history %)) (get-in after [:control :history-order]))
+        from-history (keep #(when-not (fired-ids %) (get history %)) (accepted-since before after))
         outcomes (if (seq fired) (sort-by #(get-in % [:ack :revision]) (concat fired from-history)) from-history)]
     (doseq [[_ ack command] receipts :when (#{:rejected :pending :cancelled} (:status ack))]
       (acknowledge-sync! runtime manager command ack epoch))
@@ -2724,7 +3347,110 @@
             :when source]
       (acknowledge-sync! runtime manager {:op :cue/launch :source source} data epoch))))
 
-(defn- finish-resource-work! [runtime retired candidates devices restored-generation restarted-generation]
+(def ^:private device-retirement-stop-ms
+  "How long stop! waits for queued device retirements."
+  1000)
+
+(defn- detach-devices!
+  "Owner lock only: take every connected session out of the device map and
+  mark its ID :closing in the same critical section, so no connect can claim
+  the ID before retire-devices! has closed the old session (#226)."
+  [runtime]
+  (let [detached (vals (first (swap-vals! (:devices runtime) (constantly {}))))]
+    (when-let [state (:device-retirement-state runtime)]
+      (swap! state update :closing into (map device-session-id detached)))
+    detached))
+
+(defn- run-retirement-lane!
+  "Run one session ID's queued retirement tasks in order until its queue is
+  empty, then drop the lane and wake stop!. Each task records its own errors."
+  [runtime id]
+  (let [lanes (:device-retirement-lanes runtime)]
+    (loop []
+      (when-let [task (peek (get-in @lanes [:lanes id]))]
+        (try ((:run! task)) (catch Throwable _))
+        (let [after (swap! lanes (fn [s]
+                                   (let [queue (pop (get-in s [:lanes id]))]
+                                     (if (seq queue) (assoc-in s [:lanes id] queue) (update s :lanes dissoc id)))))]
+          (if (contains? (:lanes after) id)
+            (recur)
+            (let [^Object idle (:device-retirement-idle runtime)]
+              (locking idle (.notifyAll idle)))))))))
+
+(defn- start-lane-thread!
+  "Start the daemon thread that runs session ID id's retirement lane."
+  [runtime id]
+  (.start (doto (Thread. ^Runnable #(run-retirement-lane! runtime id) (str "tolglow-device-retirement " id))
+            (.setDaemon true))))
+
+(defn- enqueue-retirement!
+  "Append tasks, {:run! f :unstarted! g} maps, to session ID id's lane. The
+  first task of an idle lane starts that lane's daemon thread, so a lane
+  exists only while it has work and holds at most one thread. If no thread
+  can start, the lane is dropped and each of its tasks records that it never
+  ran; a close never runs on the caller, which may be the render thread.
+  Returns whether stop! had already run."
+  [runtime id tasks]
+  (let [lanes (:device-retirement-lanes runtime)
+        [before] (swap-vals! lanes update-in [:lanes id] (fnil into clojure.lang.PersistentQueue/EMPTY) tasks)]
+    (when-not (contains? (:lanes before) id)
+      (try (start-lane-thread! runtime id)
+           (catch Throwable error
+             (let [[dropped] (swap-vals! lanes update :lanes dissoc id)]
+               (doseq [task (get-in dropped [:lanes id])]
+                 (try ((:unstarted! task) error) (catch Throwable _))))
+             (let [^Object idle (:device-retirement-idle runtime)]
+               (locking idle (.notifyAll idle))))))
+    (:stopped? before)))
+
+(defn- retire-devices!
+  "Close retired device sessions off the render thread that committed the
+  retirement (#226), on one serial lane per session ID (#905). A display or
+  MIDI write that never returns holds only its own session's lane: other
+  sessions close and other restored devices reopen without waiting for it.
+  reopen, {:session-id id :run! f}, queues f on id's lane after that ID's
+  close, so a restored device reopens once the session it replaces has
+  closed. Until its close returns, a session ID stays in :closing and
+  connect-device! refuses it. The status :device-retirement counts sessions
+  :pending, :retired, :failed (close threw, :last-error has :stage :close,
+  or no lane thread could start, :stage :lane) and :reopen-failed (:stage
+  :reopen). A retirement queued after stop! is counted as :late; its lane
+  is still a daemon thread of its own."
+  [runtime devices {reopen-id :session-id reopen! :run! :as reopen}]
+  (when (or (seq devices) reopen)
+    (let [state (or (:device-retirement-state runtime) (atom (new-device-retirement-state)))
+          ids (mapv device-session-id devices)
+          failed! (fn [state counter stage error]
+                    (-> state (update counter (fnil inc 0))
+                        (assoc :last-error {:stage stage
+                                            :message (or (.getMessage ^Throwable error) (.getName (class error)))
+                                            :class (.getName (class error))})))
+          close-task (fn [device id]
+                       {:run! (fn []
+                                (let [error (try (devices/close! device) nil
+                                                 (catch Throwable error error))]
+                                  (swap! state (fn [s] (cond-> (-> s (update :pending dec) (update :closing disj id))
+                                                         error (failed! :failed :close error)
+                                                         (nil? error) (update :retired inc))))))
+                        ;; The session was never closed: it keeps its ID in :closing.
+                        :unstarted! (fn [error]
+                                      (swap! state #(-> % (update :pending dec) (failed! :failed :lane error))))})
+          reopen-task {:run! (fn []
+                               (try (reopen!)
+                                    (catch Throwable error (swap! state failed! :reopen-failed :reopen error))))
+                       :unstarted! (fn [error] (swap! state failed! :reopen-failed :lane error))}
+          ;; Grouped by ID in their original order; the reopen joins its own ID's lane.
+          lanes (cond-> (reduce (fn [lanes [device id]] (update lanes id (fnil conj []) (close-task device id)))
+                                {} (map vector devices ids))
+                  reopen (update reopen-id (fnil conj []) reopen-task))]
+      (swap! state #(-> % (update :pending + (count devices)) (update :closing into ids)))
+      (if (:device-retirement-lanes runtime)
+        (when (some true? (mapv (fn [[id tasks]] (enqueue-retirement! runtime id tasks)) lanes))
+          (swap! state update :late (fnil inc 0)))
+        ;; A runtime created before a REPL reload has no retirement lanes.
+        (doseq [task (mapcat val lanes)] ((:run! task)))))))
+
+(defn- finish-resource-work! [runtime retired candidates restored-generation restarted-generation]
   (when (and restarted-generation @(:running runtime))
     (try (connections/rebind-restart! (:connections runtime) restarted-generation
                                       (audio-callbacks runtime) (sync-callbacks runtime))
@@ -2733,9 +3459,9 @@
              (swap! (:state runtime) assoc-in [:status :restart-input-error] (error-data error))))))
   ;; User/device callbacks can dispatch while they close. Never run this under
   ;; the model owner lock, and attempt every resource even after a failure.
+  ;; Retired device sessions close on their own worker (retire-devices!).
   (doseq [cleanup (concat (map #(fn [] (connections/retire! %)) retired)
-                          (map #(fn [] (connections/abort-prepared! %)) candidates)
-                          (map #(fn [] (devices/close! %)) devices))]
+                          (map #(fn [] (connections/abort-prepared! %)) candidates))]
     (try (cleanup)
          (catch Exception error
            (swap! (:state runtime) assoc-in [:status :cleanup-error] (error-data error)))))
@@ -2877,6 +3603,274 @@
       (reset! (:scheduled-seen context) (into #{} (map scheduled-key) scheduled))
       (when (seq fresh)
         (programs/warm-more! context (fn [] (keep #(command-program model %) fresh)))))))
+
+(def ^:private rig-edit-idle-ms
+  "Owner-clock milliseconds a held rig edit waits while its worker runs no
+  task at all, neither starting nor finishing one, before it treats the
+  worker as lost (#811): its work was dropped or never started."
+  2000)
+
+(def ^:private rig-edit-task-ms
+  "Owner-clock milliseconds one worker task may run, with no other task
+  starting or finishing, before a held rig edit treats the worker as hung
+  (#811). Far longer than any compile; the edit's own patch compile is waited
+  for regardless."
+  10000)
+
+(defn- rig-submit
+  "The worker a rig edit compiles on, or nil when this show compiles on the
+  owner: no worker, an audition, or GPU expression groups."
+  [runtime]
+  (when (and runtime (not (compute/expressions-enabled? (:compute runtime))))
+    (some-> (:compile-worker runtime) compile-submit)))
+
+(defn- running-programs
+  "The programs the engine compiles for `model`'s instances, in launch order."
+  [model]
+  (into [] (comp (map #(programs/program (:definition %) %)) (distinct)) (sort-by :order (vals (:instances model)))))
+
+(defn- compile-rig-patch
+  "`fixtures`' patch, brightness gains, capability index (#798) and output
+  retirement from the patch `cached` holds. Throws as `render/compile-patch`
+  refuses the rig."
+  [fixtures cached]
+  (let [patch (render/compile-patch fixtures)]
+    {:compiled patch :brightness-gains (preview/brightness-gains fixtures) :previous (:compiled cached)
+     :capability-index (capability/rig-index fixtures)
+     :retirement (retirement/plan (:retirement cached) (:compiled cached) patch)}))
+
+(defn- prepared-patch
+  "`compile-rig-patch` on the worker, or the failure the edit is refused
+  with. {:unchecked true} when the worker could not finish it: the owner
+  then compiles it itself."
+  [fixtures cached]
+  (try
+    (compile-rig-patch fixtures cached)
+    (catch Exception failure (if (instance? InterruptedException failure) {:unchecked true} {:failure failure}))
+    (catch Throwable _ {:unchecked true})))
+
+(defn- retire-rig-preparation!
+  "Drop the preparation of a rig edit that will not be applied (#811): the
+  held edit was refused, became a no-op or was replaced. Its queued compiles
+  and warm-tier work stop."
+  [runtime]
+  (when-let [prepared (some-> (:rig-preparation runtime) deref)]
+    (programs/retire! (:context prepared))
+    (reset! (:rig-preparation runtime) nil)))
+
+(defn- start-rig-preparation!
+  "Compile, off the frame, what the edited rig in `model` needs before the
+  owner applies the edit (#811): the patch and its capability index first,
+  then each running effect's program on a new compiler context, both ahead
+  of other queued compiles, and then that context's warm tier."
+  [runtime submit model time-ms]
+  (let [fixtures (get-in model [:rig :fixtures])
+        cached @(:patch runtime)
+        context (compiler-context fixtures (:batch? runtime) (:compute runtime) submit)
+        patch (promise)
+        prepared {:fixtures fixtures :rig (:rig model) :context context :patch patch
+                  :since-frame (inc (get model :frame-number 0))
+                  ;; Instances running when it was first held; later ones were
+                  ;; launched on the old rig and are re-targeted at release.
+                  :instance-ids (set (keys (:instances model))) :launches {}
+                  :heartbeat-seen nil :heartbeat-at time-ms :patch-started (atom false)}]
+    (retire-rig-preparation! runtime)
+    (reset! (:rig-preparation runtime) prepared)
+    (try (submit (programs/ahead (fn []
+                                   (reset! (:patch-started prepared) true)
+                                   (deliver patch (prepared-patch fixtures cached)))))
+         (catch java.util.concurrent.RejectedExecutionException _ (deliver patch {:unchecked true})))
+    (programs/prepare! context (running-programs model))
+    (warm-programs! runtime context model)
+    prepared))
+
+(defn- install-rig-patch!
+  "Make `patch` (from `compile-rig-patch`) the runtime's compiled patch for
+  `fixtures`, with its capability index, so launches admitted later in the
+  same cycle index the new rig once (#798, #811)."
+  [runtime fixtures {:keys [compiled brightness-gains previous retirement capability-index]}]
+  (let [cached @(:patch runtime)]
+    (when-not (identical? fixtures (:fixtures cached))
+      (reset! (:patch runtime) {:fixtures fixtures :compiled compiled :brightness-gains brightness-gains
+                                :capability-index capability-index
+                                :retirement (if (identical? previous (:compiled cached))
+                                              retirement
+                                              (retirement/plan (:retirement cached) (:compiled cached) compiled))}))))
+
+(defn- release-rig-edit!
+  "Apply a held rig edit's `result` with what its preparation compiled: the
+  patch is installed now, and the compiler context moves to the adoption slot
+  that the frame's `prepare-compiler!` takes, where a later preparation in the
+  same cycle cannot retire it. Prepared programs of instances that ended
+  while the edit waited are dropped."
+  [runtime result {:keys [context fixtures] :as prepared} patch needed]
+  (reset! (:rig-preparation runtime) nil)
+  (programs/keep-prepared! context needed)
+  (some-> (:rig-adoption runtime) deref :context programs/retire!)
+  (reset! (:rig-adoption runtime) {:fixtures fixtures :context context})
+  (install-rig-patch! runtime fixtures patch)
+  ;; The rig the worker compiled for, so identity checks keep hitting.
+  (if (= (get-in result [:model :rig]) (:rig prepared))
+    (assoc-in result [:model :rig] (:rig prepared))
+    (assoc-in result [:model :rig :fixtures] fixtures)))
+
+(defn- held-launches
+  "{instance-id launch} for `instance-ids` from `model`'s command history:
+  the launch map each one was admitted with, its :selector included."
+  [model instance-ids]
+  (into {} (keep (fn [[_ {:keys [ack command]}]]
+                   (when (contains? instance-ids (:instance-id ack)) [(:instance-id ack) (:launch command)])))
+        (get-in model [:control :history])))
+
+(defn- retargeted
+  "`instance`'s targets on `model`'s rig, whose fixture IDs are `ids`: a
+  selector is resolved again, as the launch resolved it, from the launch's
+  own selector or, when the launch has left the command history (evicted, or
+  started outside a command such as a Room draft), from its cue's. Explicit
+  targets lose fixtures the rig no longer has. An untargeted instance is
+  unchanged."
+  [model ids instance launch]
+  (let [kept (when (some? (:targets instance)) (filterv ids (:targets instance)))
+        selector (if launch
+                   (:selector launch)
+                   (get-in model [:registry :cues (:cue-id instance) :selector]))]
+    (cond
+      selector (try (targets/resolve-ids model selector) (catch Exception _ kept))
+      (some? (:targets instance)) kept
+      :else nil)))
+
+(defn- retarget-held-launches
+  "`edited` with each instance launched while the rig edit waited (on the old
+  rig) re-targeted for the edited rig, so fixtures the edit adds are included
+  and removed ones dropped, as a launch after the edit resolves them (#811).
+  Their programs are then compiled on the worker like the others. Each
+  instance is resolved once per preparation: its rig is fixed, and scene
+  groups change only through messages that wait behind the edit."
+  [runtime edited]
+  (let [prepared @(:rig-preparation runtime)
+        fresh (into [] (remove (:instance-ids prepared)) (keys (:instances edited)))]
+    (if (empty? fresh)
+      edited
+      (let [cached (:retargets prepared)
+            unseen (into #{} (remove #(contains? cached %)) fresh)
+            retargets (if (empty? unseen)
+                        cached
+                        (let [launches (held-launches edited unseen)
+                              ids (into #{} (map :id) (get-in edited [:rig :fixtures]))
+                              found (into (or cached {})
+                                          (map (fn [id]
+                                                 (let [instance (get-in edited [:instances id])]
+                                                   [id {:from (:targets instance)
+                                                        :to (retargeted edited ids instance (get launches id))}])))
+                                          unseen)]
+                          (swap! (:rig-preparation runtime) assoc :retargets found)
+                          found))]
+        (reduce (fn [model id]
+                  (let [{:keys [from to]} (get retargets id)]
+                    (if (or (= from to) (not= from (get-in model [:instances id :targets])))
+                      model
+                      (assoc-in model [:instances id :targets] to))))
+                edited fresh)))))
+
+(defn- worker-stall
+  "Why a held rig edit should stop waiting for its worker (#811), from the
+  worker's heartbeat on the owner clock `time-ms`: :dead when the owned
+  worker has terminated, :stalled when no task has started or finished for
+  `rig-edit-idle-ms` while none runs, or for `rig-edit-task-ms` while one
+  does. Otherwise nil."
+  [runtime time-ms]
+  (let [{:keys [heartbeat-seen heartbeat-at]} @(:rig-preparation runtime)
+        worker (:compile-worker runtime)
+        {:keys [started finished] :as heartbeat} (some-> worker :progress deref)
+        owned (:owned worker)]
+    (cond
+      (and owned (realized? owned) ((:terminated? @owned))) :dead
+      (not= heartbeat heartbeat-seen)
+      (do (swap! (:rig-preparation runtime) assoc :heartbeat-seen heartbeat :heartbeat-at time-ms) nil)
+      (>= (- time-ms heartbeat-at) (if (> started finished) rig-edit-task-ms rig-edit-idle-ms)) :stalled
+      :else nil)))
+
+(defn- hold-rig-edit
+  "Apply `message`'s `result` now, or hold the message while the worker
+  compiles for the rig it edits (#811). A message whose result changes the
+  patched fixtures is held, in its order, until the new patch and every
+  running effect's program for the new rig are compiled, however long the
+  worker takes. The cycle that then applies it renders the new rig with
+  them, so no frame compiles them and no frame mixes the two rigs. While it
+  is held, launches go ahead on the current rig and their programs join what
+  the edit waits for; messages that may read or write the rig wait behind it
+  (see `waits-behind?`).
+
+  Instances launched while it waits are re-targeted for the edited rig, and
+  their programs compiled with the rest.
+
+  If the worker refused a task, could not finish the patch, has died, or
+  stalled (see `worker-stall`), the edit is applied now: its patch compiles
+  here, so a patch that fails refuses this message alone, and the frame
+  compiles the programs. A stalled worker that is running the edit's own
+  patch compile is waited for instead of compiling a second copy. A patch the worker
+  could not compile refuses the edit. Without a worker, for a restore or a
+  new show session, the result applies as before and the frame compiles."
+  [runtime model message result time-ms]
+  (let [before (get-in model [:rig :fixtures])
+        edited (:model result)
+        fixtures (get-in edited [:rig :fixtures])
+        submit (when-not (or (::hold result) (:restore? result) (:candidate result)
+                             (identical? fixtures before) (nil? edited)
+                             (not= (:epoch model) (:epoch edited))
+                             (= :rejected (get-in result [:ack :status])))
+                 (rig-submit runtime))]
+    (if (or (nil? submit) (= fixtures before))
+      result
+      (let [prepared (let [prepared @(:rig-preparation runtime)]
+                       (if (and prepared (= fixtures (:fixtures prepared)))
+                         prepared
+                         (start-rig-preparation! runtime submit edited time-ms)))
+            {:keys [context patch]} prepared
+            done (when (realized? patch) @patch)
+            edited (retarget-held-launches runtime edited)
+            result (assoc result :model edited)
+            needed (running-programs edited)]
+        (when-let [failure (:failure done)]
+          (retire-rig-preparation! runtime)
+          (throw failure))
+        (cond
+          (and (:compiled done) (every? #(programs/ready? context %) needed))
+          (release-rig-edit! runtime result prepared done needed)
+
+          (let [stall (worker-stall runtime time-ms)]
+            (and (or (programs/worker-failed? context) (:unchecked done) stall)
+                 ;; Its own patch compile, started and still running, is waited for.
+                 (not (and (= :stalled stall) (nil? done) @(:patch-started prepared)))))
+          (let [patch (or (when (:compiled done) done)
+                          (try (compile-rig-patch fixtures @(:patch runtime))
+                               (catch Exception failure (retire-rig-preparation! runtime) (throw failure))))]
+            (release-rig-edit! runtime result prepared patch needed))
+
+          :else
+          (do (programs/prepare! context needed)
+              (swap! (:rig-preparation runtime) assoc :needed needed)
+              {::hold (assoc message ::rig-edit true)}))))))
+
+(defn- rig-edit-status
+  "The rig edit the owner holds while the worker compiles for it (#811), or
+  nil: the frame it was first held, and how many of the programs it waits
+  for, and whether its patch, are ready."
+  [runtime model]
+  (when-let [{:keys [context patch since-frame needed]} (some-> (:rig-preparation runtime) deref)]
+    (let [needed (or needed (running-programs model))]
+      {:since-frame since-frame :patch-ready? (realized? patch)
+       :programs (count needed) :programs-ready (count (filter #(programs/ready? context %) needed))})))
+
+(defn- prepare-held-rig-edit!
+  "Queue on the worker the programs a held rig edit needs for `model`, the
+  cycle's committed model, so instances launched this cycle do not delay its
+  release by another cycle (#811)."
+  [runtime model]
+  (when-let [{:keys [context rig]} (some-> (:rig-preparation runtime) deref)]
+    (let [needed (running-programs (retarget-held-launches runtime (assoc model :rig rig)))]
+      (programs/prepare! context needed)
+      (swap! (:rig-preparation runtime) assoc :needed needed))))
 
 (defn- spatial-levels
   "Split the frame's group levels into those the spatial native-member mix
@@ -3052,8 +4046,12 @@
                    (let [dry (modulation-middleware context)]
                      (waveforms/capture-response dry (response dry))))
                  (comp response modulation-middleware))
+        used-bindings (java.util.concurrent.ConcurrentHashMap/newKeySet)
         compile-step (fn [definition]
-                       (let [step (spatial-cues/with-aims definition ((:compile runtime) definition))]
+                       (let [compiled ((:compile runtime) definition)
+                             _ (when-let [bindings (::pure-bindings (meta compiled))]
+                                 (.addAll used-bindings bindings))
+                             step (spatial-cues/with-aims definition compiled)]
                          ;; Certified literals have no parameter schemas, and
                          ;; these transforms touch only declared parameters.
                          ;; :migrate reloads call this pure transform once, at takeover.
@@ -3077,6 +4075,7 @@
                                        ;; An audition evaluates serially, off the live worker pool.
                                        (if audition? mapv (executor/mapper (:executor runtime))))
                        :model subscribers/without-frame-overlays model engine-ramps)
+        _ (release-pure-bindings! runtime (set used-bindings))
         manual-aim (surface-aim/contribution model patch)
         pause-layer (pause-layer! runtime model)
         meter-opts (get-in model [:settings :lighting-capacity])
@@ -3124,7 +4123,9 @@
                                 :previous-values (or (get-in before [:output :values]) {})
                                 :previous-compact (get-in before [:output :compact])}
                          hdr? (assoc :hdr hdr-opts)
-                         (:observe-hdr? space) (assoc :observe-hdr? true))
+                         (:observe-hdr? space) (assoc :observe-hdr? true)
+                         (false? (:typed-layers? runtime)) (assoc :typed-layers? false)
+                         (post-effects/masks? model) (assoc :blackout-ids (post-effects/blackout-ids model)))
         followers (into #{} (keep :follower) (get-in model [:rig :edge-tracking]))
         resolved (effect-faults/resolve-output result
                    ;; A head no effect positions this frame holds its last committed pose.
@@ -3164,7 +4165,7 @@
                    (lighting/finish-frame before (:model result) patch meter-plan budget (:output resolved)
                      (lighting/contributions standby (:contributions result) extra-blocks) time-ms
                      calibrating? hard-off?
-                     (get limit :effective-master frame-master)))
+                     (get limit :effective-master frame-master) (:blackout-ids render-options)))
         delivered (or (:frame finished) (:output resolved))
         frame (cond-> delivered
                 setpoint (assoc :fog-control (:status setpoint) :fog-demands (:leases setpoint))
@@ -3196,9 +4197,14 @@
                                :live-routing (when-not audition? (live-sync/parameter-routing (connections/sync (:connections runtime)))))
      :resolved-param-overrides input-overrides
      :reload-waits (:waits programs)
+     ;; The definitions this frame sampled; binds validate against the same view.
+     :program-hold (select-keys programs [:deferred :downgraded])
      :modulation-view (select-keys modulation-result [:overrides :diagnostics])
-     :status (let [failures (programs/repeated-failures @(:compiler-context runtime))]
+     :status (let [failures (programs/repeated-failures @(:compiler-context runtime))
+                   rig-edit (rig-edit-status runtime model)]
                (cond-> {:frame-ms (/ (- (System/nanoTime) started) 1.0e6) :last-intents (:intents result)}
+                 ;; A rig edit waiting for the worker's compiles (#811).
+                 rig-edit (assoc :rig-edit-pending rig-edit)
                  ;; A program that keeps failing transiently is still retried; this says so.
                  (seq failures) (assoc :compile-failures failures)))})))
 
@@ -3208,7 +4214,7 @@
   Steps commit at the boundary's logical time and beat when the cycle allows
   it, otherwise at the earliest consistent time and beat after it; the
   sampled transport is then restored. A clock change or a backward beat jump
-  misses the boundary. Edits go to the cycle's draft view."
+  misses the boundary; a phase nudge keeps it. Edits go to the cycle's draft view."
   [runtime state model time-ms]
   (let [{:keys [draft pending-apply]} @state
         {:keys [command due-beat clock grid last-beat]} pending-apply
@@ -3224,7 +4230,8 @@
 
       (not= clock (cue-clock-identity runtime model)) (missed :clock-changed)
 
-      (and (number? last-beat) (< beat last-beat)) (missed :clock-moved-back)
+      (and (number? last-beat) (< beat last-beat) (not (subscribers/phase-nudge? (- beat last-beat))))
+      (missed :clock-moved-back)
 
       (or (not playing?) (< beat due-beat))
       (do (swap! state assoc-in [:pending-apply :last-beat] beat) model)
@@ -3239,7 +4246,9 @@
           (do (reset! state {:last-outcome (outcome :applied {:revision (:revision ack) :time-ms at :beat at-beat})})
               (assoc applied :transport transport))
           (do (swap! state #(-> % (dissoc :pending-apply)
-                                (assoc :last-outcome (outcome :missed (select-keys ack [:code :message])))))
+                                ;; A refusal is not a missed boundary (#901).
+                                (assoc :last-outcome (outcome (if (= :agent-budget-loosening (:code ack)) :rejected :missed)
+                                                              (select-keys ack [:code :message])))))
               model))))))
 
 (def ^:private owner-draft-keys
@@ -3399,13 +4408,14 @@
 (def ^:private independent-commands
   "Commands that neither read nor write the registry or pages, so they never
   wait behind a held publication (#784): blackout, master, transport,
-  parameters and ramps, gestures and edit history, instance controls, group
-  and selection controls, knobs, audio LFOs and control-surface links. Any
+  parameters and ramps, gestures and holds, edit history, instance controls,
+  group and selection controls, knobs, audio LFOs and control-surface links. Any
   command not listed here waits, so a new command is safe until classified."
-  #{:blackout/set :master/set :transport/set
-    :param/set :param/ramp :variable/set
+  #{:blackout/set :master/set :transport/set :cue-stage/cancel
+    :param/set :param/nudge :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel
-    :history/undo :history/redo :history/select
+    :holds/clear :holds/release-session
+    :history/set-vector :history/undo :history/redo :history/select
     :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set
@@ -3429,6 +4439,12 @@
   #{:rdm-update :sensor-audience-zone :sensor-configure :sensor-arm :sensor-calibrate
     :modulation-bind :modulation-unbind :modulation-hold :modulation-resume :surface-aim})
 
+(def ^:private rig-independent-message-types
+  "Independent message types that also go ahead of a held rig edit (#811).
+  Device, sensor and surface aim input may read or write the rig, so they
+  wait behind one."
+  #{:modulation-bind :modulation-unbind :modulation-hold :modulation-resume})
+
 (defn- message-class
   "How a message of `type` (and command `op`) relates to a held publication:
   :independent never waits; :launch waits when it launches what is held;
@@ -3448,16 +4464,22 @@
 
 (defn- waits-behind?
   "True when `message` must wait behind the `held` messages, a publication
-  waiting for its check and what waits with it (#784). Safe by default: only
-  messages `message-class` lists as independent go ahead (blackout, master,
-  transport, parameters, gestures, instance and controller input), and
-  launches of cues and effects nothing held touches. Everything else, any
-  message that may read or write the registry included, waits in order."
+  waiting for its check, a rig edit waiting for its compiles (#811), and what
+  waits with them (#784). Safe by default: only messages `message-class`
+  lists as independent go ahead (blackout, master, transport, parameters,
+  gestures, instance and controller input), and launches of cues and effects
+  nothing held touches. A launch goes ahead of a held rig edit on the current
+  rig, keeping its quantize boundary, and the edit waits for its program too;
+  device, sensor and surface aim input, which may read or write the rig, wait
+  behind one. Everything else, any message that may read or write the
+  registry included, waits in order."
   [model held {:keys [type payload]}]
   (let [held-ids (fn [kind]
                    (into #{} (keep (fn [{held-type :type held-payload :payload}]
                                      (case held-type
                                        :definition (when (= kind (:kind held-payload)) (get-in held-payload [:definition :id]))
+                                       :aim-path (if (= :effects kind) (:id held-payload) (:cue-id held-payload (:id held-payload)))
+                                       :modulation-cue (:id held-payload)
                                        :command (when (= :cues kind)
                                                   (or (get-in held-payload [:cue :id]) (:cue-id held-payload)))
                                        nil)))
@@ -3471,17 +4493,64 @@
                               (contains? (held-ids :effects) effect-id))))
         held-launch? (fn [{held-type :type held-payload :payload}]
                        (or (= :cue-schedule held-type)
-                           (and (= :command held-type) (contains? launch-commands (:op held-payload)))))]
-    (case (message-class type (:op payload))
-      :independent false
-      :launch (launch-waits? (if (= :cue-schedule type) (:command payload) payload))
-      :cancel (boolean (some held-launch? held))
-      :dependent true)))
+                           (and (= :command held-type) (contains? launch-commands (:op held-payload)))))
+        rig-edit? (some ::rig-edit held)]
+    (if (and (= :command type) (= :cue-stage/cancel (:op payload)))
+      ;; A committed stage can cancel its waiting launch while a publication
+      ;; is held. An open that still waits keeps its place ahead of Cancel.
+      (nil? (cue-staging/stage model (:stage-id payload)))
+      (case (message-class type (:op payload))
+        :independent (boolean (and rig-edit? (not= :command type) (not (contains? rig-independent-message-types type))))
+        :launch (launch-waits? (if (= :cue-schedule type) (:command payload) payload))
+        :cancel (boolean (some held-launch? held))
+        :dependent true))))
+
+(defn- push-stage-cancel? [{:keys [op source]} {::keys [push-source]}]
+  (and (= :cue-stage/cancel op) (:session-id push-source) (= source push-source)))
+
+(defn- stage-opening-key [{:keys [type payload expected-epoch]}]
+  (when (and (= :command type) (some? (:stage-id payload)) (some? (:stage-sequence payload)))
+    [expected-epoch (select-keys payload [:show-id :epoch :source :stage-id :stage-sequence])]))
+
+(defn- cancel-before-stage-launch
+  "Keep an unadmitted launch behind an authenticated Push cancellation of
+  that exact opening, including launches held in an earlier owner cycle.
+  All other messages retain their intake order."
+  [messages]
+  (let [cancels (into #{} (keep (fn [{:keys [payload authority] :as message}]
+                                 (when (push-stage-cancel? payload authority)
+                                   (stage-opening-key message)))) messages)]
+    (if (empty? cancels)
+      messages
+      (first
+        (reduce (fn [[ready held remaining] {:keys [payload authority] :as message}]
+                  (let [key (stage-opening-key message)]
+                    (cond
+                      (and (remaining key) (= :cue-stage/launch (:op payload)))
+                      [ready (update held key (fnil conj []) message) remaining]
+
+                      (and (remaining key) (push-stage-cancel? payload authority))
+                      [(into (conj ready message) (get held key)) (dissoc held key) (disj remaining key)]
+
+                      :else [(conj ready message) held remaining])))
+                [[] {} cancels] messages)))))
 
 (def ^:private ingress-order
   (reify java.util.Comparator
     (compare [_ left right]
       (Long/compare (:ingress-order left) (:ingress-order right)))))
+
+(declare ^:private owner-cycle! ^:private enqueue-signal-write!)
+
+(def ^:private ^:dynamic *owner-cycle-thread* nil)
+
+(defn- on-owner-thread? [runtime]
+  (or (identical? *owner-cycle-thread* (Thread/currentThread))
+      (Thread/holdsLock (:lock runtime))))
+
+(defn- require-off-owner-import! [runtime]
+  (when (on-owner-thread? runtime)
+    (throw (ex-info "Imports must be submitted outside the lighting owner cycle" {}))))
 
 (defn tick!
   "Advance one owner cycle; restore resources/model together, then retire IO
@@ -3490,6 +4559,42 @@
   ([runtime] (tick! runtime (now-ms runtime)))
   ([runtime time-ms] (tick! runtime time-ms nil))
   ([runtime time-ms output-slot]
+   (binding [*owner-cycle-thread* (Thread/currentThread)]
+     (if-let [{:keys [tick-lock]} (:observer-worker runtime)]
+       ;; The previous cycle's observers finish before this cycle reads its
+       ;; inputs, so commands they submit land as they would inline. The tick
+       ;; lock keeps a second caller from starting a cycle between another
+       ;; caller's settle and commit; it is never held by a fold.
+       (locking tick-lock
+         (settle-observers! runtime)
+         (owner-cycle! runtime time-ms output-slot))
+       (owner-cycle! runtime time-ms output-slot)))))
+
+(defn- admit-bound-message
+  "Hold every message to the budget limits bound to a cue parameter (#901).
+  A command checks itself in `command`, which also serves grid launches and
+  linked writes; every other message is checked here for its payload's
+  source, and a refusal throws, so the owner rejects the message with code
+  :agent-budget-loosening and the model stays as it was."
+  [model {:keys [type payload]} result]
+  (if (and (not= :command type) (map? (:model result)) (not (::hold result)) (not (:restore? result)))
+    (update result :model #(budget-policy/admit-bound model % (requester payload)))
+    result))
+
+(defn- restored-frame-model [model]
+  (cond-> (effect-keyframes/without-checkpoints model)
+    (get-in model fog-deadline/saved-ids-path) (update :extensions dissoc ::fog-deadline/saved-automatic-pumps)))
+
+(defn- restored-frame [patch model saved-output]
+  (if saved-output
+    (update saved-output :universes
+            #(fog-deadline/restore-packet patch (get-in model fog-deadline/saved-ids-path)
+                                          (into {} (map (fn [[u values]] [u (byte-array (map unchecked-byte values))])) %)))
+    (render/resolve-frame patch [] {:blackout? true})))
+
+(defn- owner-cycle!
+  "The body of one owner cycle (see tick!)."
+  [runtime time-ms output-slot]
    (let [frame-start-ns (System/nanoTime)
          retired (volatile! []) candidates (volatile! []) retired-devices (volatile! [])
          restored-generation (volatile! nil) restarted-generation (volatile! nil)
@@ -3521,6 +4626,7 @@
                  _ (when-let [held (seq @(:held-messages runtime))]
                      (reset! (:held-messages runtime) [])
                      (.addAll messages 0 ^java.util.Collection (vec held)))
+                 messages (if (pos? release-count) (cancel-before-stage-launch messages) messages)
                  _ (vreset! candidates (vec (keep #(get-in % [:payload :candidate]) messages)))
                  reactive-error (volatile! nil)
                  actions (try (connections/drain-actions! (:connections runtime))
@@ -3531,8 +4637,9 @@
                                                      :source {:adapter :reactive :session-id (:id runtime)})}))
                  physical-receipts (output-scheduler/drain-receipts! (:publisher runtime))
                  physical-now ((:now-ms (:publisher runtime)))
-                 clock-generation @(:presentation-clock runtime)
-                 [clock-model audio-clock-confidence] (source-clock-model runtime (:model before) time-ms)
+                 frame-reference (when-let [input (get-in runtime [:section-reference :input])]
+                                   (assoc @input :frame-at-ms (or (:deadline-ms output-slot) physical-now)))
+                 [clock-model audio-clock-confidence clock-rebase] (source-clock-model runtime (:model before) time-ms)
                  ;; Millisecond show progress stands still over an interval that
                  ;; began stopped, as beat progress does (#699).
                  held-ms (let [previous (:model before)]
@@ -3552,15 +4659,18 @@
                       ;; blackout, master, transport and controller input
                       ;; included, goes ahead (#784).
                       (and held (waits-behind? model held message))
-                      (assoc acc 5 (conj held (cond-> message (= :definition (:type message)) (assoc ::held? true))))
+                      (assoc acc 5 (conj held (cond-> message (contains? publication-types (:type message)) (assoc ::held? true))))
                       :else
                     (try
-                      (let [result (apply-message model message (if restored? (:time-ms model) time-ms) owner-runtime)]
+                      (let [cycle-ms (if restored? (:time-ms model) time-ms)
+                            applied (apply-message model message cycle-ms owner-runtime)
+                            admitted (admit-bound-message model message applied)
+                            result (hold-rig-edit runtime model message admitted cycle-ms)]
                        (if-let [waiting (::hold result)]
                         (assoc acc 5 (conj (or held []) waiting))
                       (let [command (when (= :command (:type message)) (:payload message))
-                            ;; The reducer supplies the committed sample or rollback value.
-                            gesture-write (when (#{:gesture/sample :gesture/cancel} (:op command))
+                            ;; The reducer supplies the committed edit or rollback value.
+                            gesture-write (when (#{:gesture/sample :gesture/cancel :history/set-vector} (:op command))
                                             (first (filter (comp #{:param/changed} :type) (:events result))))]
                         (when-let [candidate (:candidate result)]
                           (vswap! retired conj (connections/commit-restore! (:connections runtime) candidate))
@@ -3569,11 +4679,11 @@
                             (vreset! restoring-device (when after-restore! (assoc authority :receipt reply)))
                             (reset! (:device-reconnects runtime) (if after-restore! {session-id lease} {})))
                           ;; Detach atomically; opening sessions also verify their captured epoch.
-                          (vswap! retired-devices into (vals (first (swap-vals! (:devices runtime) (constantly {}))))))
+                          (vswap! retired-devices into (detach-devices! runtime)))
                         (when (and (not (:candidate result)) (not= (:epoch model) (get-in result [:model :epoch])))
                           (vreset! restarted-generation (connections/commit-restart! (:connections runtime) (:model result)))
                           (reset! (:device-reconnects runtime) {})
-                          (vswap! retired-devices into (vals (first (swap-vals! (:devices runtime) (constantly {}))))))
+                          (vswap! retired-devices into (detach-devices! runtime)))
                         (when-let [[key handler] (:inline-registration result)]
                           (when (fn? handler) (vswap! inline-registrations assoc key handler)))
                         [(:model result) (conj receipts [reply (:ack result) command (:replayed? result) gesture-write])
@@ -3590,6 +4700,9 @@
                        (fog-scan/expire physical-now)) [] false nil [] nil] messages)
                  ;; Held messages keep their prepared restore for a later cycle.
                  _ (reset! (:held-messages runtime) (vec held))
+                 ;; A rig edit refused on re-apply, or now a no-op, leaves its
+                 ;; preparation behind: stop its compiles (#811).
+                 _ (when-not (some ::rig-edit held) (retire-rig-preparation! runtime))
                  _ (when held (vreset! candidates (vec (keep #(get-in % [:payload :candidate]) processed))))
                  time-ms (if restored? (:time-ms model) time-ms)
                  _ (when (or restored? @restarted-generation)
@@ -3600,6 +4713,8 @@
                        (reset! (:sync-input runtime) {:epoch (:epoch model) :events []}))
                      (locking (:audio-input runtime)
                        (reset! (:audio-input runtime) {:epoch (:epoch model) :events [] :features nil})))
+                 ;; Staged cues follow their cue's definition before a grid launch fires (#477).
+                 model (cue-staging/refresh model)
                  model (if (cue-timing/active? model)
                          (cue-timing/advance model (cue-clock-identity runtime model) time-ms @(:leases runtime) command)
                          model)
@@ -3613,7 +4728,9 @@
                                    (if (and session (#{:web "web"} (get-in instance [:source :adapter]))
                                             (= :held (:launch-mode instance))
                                             (= :running (:phase instance)) (> (- time-ms seen) 10000))
-                                     (:model (command m {:op :instance/end :instance-id (:id instance)} time-ms)) m)))
+                                     ;; The lapsed web session ends its own hold.
+                                     (:model (command m {:op :instance/end :instance-id (:id instance)
+                                                         :source (:source instance)} time-ms)) m)))
                                model (vals (:instances model)))
                  photo-session (photometry/current model)
                  model (if (and photo-session (not= (:base-rig photo-session) (:rig model))) (photometry/disarm model) model)
@@ -3630,15 +4747,8 @@
                      {:parameter-samples params :modulation-view {:overrides random}
                       :resolved-param-overrides (merge-with merge random (:overrides params))
                       :keyframes (effect-keyframes/restored model)
-                      :model (cond-> (effect-keyframes/without-checkpoints model) (get-in model fog-deadline/saved-ids-path)
-                               (update :extensions dissoc ::fog-deadline/saved-automatic-pumps))
-                      :output (if restored-output
-                                (update restored-output :universes
-                                        #(fog-deadline/restore-packet
-                                           (patch! runtime (get-in model [:rig :fixtures]))
-                                           (get-in model fog-deadline/saved-ids-path)
-                                           (into {} (map (fn [[u values]] [u (byte-array (map unchecked-byte values))])) %)))
-                                (render/resolve-frame (patch! runtime (get-in model [:rig :fixtures])) [] {:blackout? true}))
+                      :model (restored-frame-model model)
+                      :output (restored-frame (patch! runtime (get-in model [:rig :fixtures])) model restored-output)
                       :status {:restored? true :frame-ms 0}})
                    (try
                      (let [model (-> (advance-sensors! runtime model time-ms)
@@ -3647,6 +4757,8 @@
                                      (composition/advance time-ms) (advance-auto time-ms runtime)
                                      (audio-return/advance (duplex/frame-input! (:audio-returns runtime)) time-ms routing/admit-sync)
                                      (routing/advance time-ms command)
+                                     ;; Linked-knob envelope moves commit the steps they cross (#667).
+                                     (knobs/advance-envelopes time-ms command)
                                      ;; Macro, automation and routing writes above can override a ramp this frame.
                                      (subscribers/advance-ramps time-ms))]
                        (render-frame runtime before model time-ms
@@ -3658,17 +4770,26 @@
                                         (render/resolve-frame (patch! runtime (get-in model [:rig :fixtures])) [] {:blackout? true})
                                         (:output before))))))
                  message-receipts (map vector processed receipts)
-                 operations (keep (fn [[message [_ ack _ replayed?]]]
-                                    (when-not replayed?
-                                      {:operation (:type message) :command (get-in message [:payload :op])
-                                       :ack ack :emitter-id (or (get-in message [:authority :operator-id])
-                                                              (get-in message [:payload :source :adapter]))}))
-                                  message-receipts)
+                 signal-outcomes (get-in runtime [:signal-writes :outcomes])
+                 operations (concat @signal-outcomes
+                                    (keep (fn [[message [_ ack _ replayed?]]]
+                                            (when-not (or replayed? (::deferred-signal-write ack))
+                                              {:operation (:type message) :command (get-in message [:payload :op])
+                                               :ack ack :emitter-id (or (get-in message [:authority :operator-id])
+                                                                      (get-in message [:payload :source :adapter]))}))
+                                          message-receipts))
                  ;; Confidence belongs to this live clock sample and its resource generation.
                  next-state (assoc next-state
                                    :checkpoint-results (checkpoint-results before message-receipts)
+                                   :rig-edit-results (rig-edit-results before message-receipts)
                                    :transport-generation @(:presentation-clock runtime)
                                    :audio-clock-confidence (when-not (or restored? @restarted-generation) audio-clock-confidence))
+                 next-state (cond-> next-state frame-reference (assoc :timeline-reference frame-reference))
+                 next-state (if (:capture-auto-turns? runtime)
+                              (-> next-state
+                                  (assoc :auto-turns (get-in next-state [:model ::auto-turns] []))
+                                  (update :model dissoc ::auto-turns))
+                              next-state)
                  fired-outcomes (cue-timing/fired-outcomes (:model next-state))
                  next-state (if (seq fired-outcomes) (update next-state :model cue-timing/clear-fired-outcomes) next-state)
                  next-state (advance-section-patterns runtime before next-state (or restored? @restarted-generation))
@@ -3680,10 +4801,14 @@
                                      (:history-command-outcomes before []) [])
                  previous-source-outcomes (if (= epoch (get-in before [:model :epoch]))
                                             (:parameter-source-outcomes before []) [])
+                 previous-staged-outcomes (if (= epoch (get-in before [:model :epoch]))
+                                            (:staged-command-outcomes before []) [])
                  next-state (assoc next-state :history-command-outcomes
                                    (operator-history/committed-outcomes previous-outcomes epoch message-receipts)
                                    :parameter-source-outcomes
-                                   (parameter-sources/committed-outcomes previous-source-outcomes epoch message-receipts))]
+                                   (parameter-sources/committed-outcomes previous-source-outcomes epoch message-receipts)
+                                   :staged-command-outcomes
+                                   (cue-staging/committed-outcomes previous-staged-outcomes epoch message-receipts))]
              (when (or (seq (get-in next-state [:output :fog-demands])) @(:fog-deadlines runtime))
                (swap! (:fog-deadlines runtime) fog-deadline/remember
                       (or (:frame-id presentation-token) (get-in next-state [:model :frame-number] 0))
@@ -3693,6 +4818,8 @@
              (reset! (:state runtime) (waveforms/remember-frame!
                                         (:state runtime)
                                         (dissoc next-state :autopilot-author-request :pending-reactive-faults)))
+             (when (seq @signal-outcomes) (reset! signal-outcomes []))
+             (prepare-held-rig-edit! runtime (:model next-state))
              (commit-draft-view! runtime draft-initial @draft-view)
              (vreset! author-request (:autopilot-author-request next-state))
              (event-callbacks/publish! (:event-callbacks runtime) (:model next-state) @inline-registrations)
@@ -3700,7 +4827,10 @@
                       (into (vec (:fault-events next-state)) (keep (fn [event]
                               (when (= :event/handler-failed (:type event))
                                 (assoc (:data event) :type :event/handler-failed)))) (:events committed)))
-             (doseq [[reply ack] receipts] (deliver reply ack))
+             (doseq [[message [reply ack]] message-receipts]
+               (if (::deferred-signal-write ack)
+                 (enqueue-signal-write! runtime message)
+                 (deliver reply ack)))
              (when-not restored?
                (try (observe-sync-commands! runtime (:model before) (:model next-state) receipts
                                            (:events committed) fired-outcomes)
@@ -3718,8 +4848,7 @@
                   (catch Exception error
                     (swap! (:state runtime) assoc-in [:status :output-error] (error-data error))))
              ;; After the frame is handed to output, so the fold never delays it.
-             (when-not restored? (observe-phrase-capture! runtime (:model next-state)))
-             (when-not restored? (observe-live-runs! runtime (:model next-state)))
+             (when-not restored? (observe-committed! runtime (:model next-state)))
              (let [observers (vals @(:observers runtime))
                    publication (try (connections/publish! (:connections runtime) (effect-keyframes/source (block-trace/source next-state) (:keyframes next-state))
                                             (boolean (some (fn [observer] ((:tracing? observer))) observers)))
@@ -3745,21 +4874,26 @@
                                    ;; A transport discontinuity rebased the live model by this beat
                                    ;; step; a stopped interval held its millisecond progress.
                                    (cond-> []
-                                     (not= clock-generation @(:presentation-clock runtime))
+                                     clock-rebase
                                      (conj {:timeline (:timeline draft-initial)
                                             :from-beat (get-in before [:model :transport :beat])
-                                            :beat (get-in next-state [:model :transport :beat])})
+                                            :beat (get-in next-state [:model :transport :beat])
+                                            :discontinuity? (:discontinuity? clock-rebase)})
                                      (pos? held-ms) (conj {:timeline (:timeline draft-initial) :held-ms held-ms})))))))
        (finally
          (when @committed-bound? (pop-thread-bindings))
+         ;; First, so a later failure cannot leave detached IDs in :closing.
+         (retire-devices! runtime @retired-devices nil)
          (when-let [request @author-request]
            (authoring/request! (agent-manager runtime) request #(submit! runtime :autopilot-authored %)))
          (effect-faults/offer! (:effect-logs runtime) @committed-fault-events)
-         (finish-resource-work! runtime @retired @candidates @retired-devices
+         (finish-resource-work! runtime @retired @candidates
                                 @restored-generation @restarted-generation)
-         (when-let [{:keys [receipt] :as device} @restoring-device]
-           (when (and (realized? receipt) (= :accepted (:status @receipt)))
-             (reopen-restoring-device! runtime device)))
+         ;; Queued on the restored device's own lane, behind only its old session's close.
+         (retire-devices! runtime []
+                          (when-let [{:keys [receipt session-id] :as device} @restoring-device]
+                            (when (and (realized? receipt) (= :accepted (:status @receipt)))
+                              {:session-id session-id :run! #(reopen-restoring-device! runtime device)})))
          (rdm/reconcile! (:rdm runtime))
          (let [model (:model @(:state runtime))]
            (when @(:running runtime)
@@ -3767,7 +4901,7 @@
            ;; Hand the committed shader uniforms to their producer; it never
            ;; renders here, and a stopped producer ignores them (#673).
            (shader-producer/sync! (:shader-video runtime) (video-shader/requests model))
-           (let [^Object signal (:video-frame-signal runtime)] (locking signal (.notifyAll signal)))))))))
+           (let [^Object signal (:video-frame-signal runtime)] (locking signal (.notifyAll signal))))))))
 
 (defn- prepare-rig-edit [model proposed]
   (let [basis (:rig model)
@@ -3782,33 +4916,37 @@
                    (update :fixtures (partial fixture-service/admit-placements types)))]
     {:basis basis :rig (rig/prepare-edit basis proposed)}))
 
-(defn- ingress-queue [runtime type payload]
+(defn- ingress-queue [runtime type payload authority]
   (if (or (= type :cue-cancel)
-          (and (= type :command) (= :cue/cancel-launch (:op payload))))
+          (and (= type :command)
+               (or (= :cue/cancel-launch (:op payload))
+                   (push-stage-cancel? payload authority))))
     (:cue-release-queue runtime)
     (:queue runtime)))
 
-(defn- enqueue-push-gesture-end! [runtime {:keys [payload authority reply expected-epoch] :as message}]
+(defn- enqueue-device-gesture-end! [runtime {:keys [payload authority reply expected-epoch] :as message}]
   ;; Under the owner lock, each open gesture or queued begin can reserve only
   ;; one end or cancel. Both sources are bounded and drained in the same owner cycle.
   (let [ends (:push-gesture-ends runtime)
-        key (push-gesture-key payload authority)
+        key (device-gesture-key payload authority)
         queued-begin? (fn [queued]
                         (and (= :command (:type queued)) (= :gesture/begin (get-in queued [:payload :op]))
                              (= expected-epoch (:expected-epoch queued)) (= authority (:authority queued))
-                             (= key (push-gesture-key (:payload queued) (:authority queued)))))]
+                             (= key (device-gesture-key (:payload queued) (:authority queued)))))]
     (cond
       (contains? @ends key)
       (deliver reply {:status :rejected :code :gesture-end-queued :command-id (:command-id payload)})
 
-      (or (open-push-gesture (:model @(:state runtime)) key)
+      (or (open-device-gesture (:model @(:state runtime)) key)
           (some queued-begin? (iterator-seq (.iterator ^LinkedBlockingQueue (:queue runtime))))
           (some queued-begin? @(:held-messages runtime)))
       (vswap! ends assoc key message)
 
       :else (deliver reply {:status :rejected :code :unknown-gesture :command-id (:command-id payload)}))))
 
-(defn- enqueue! [runtime type payload authority checkpoint-request]
+(declare ^:private check-restored-signal-save!)
+
+(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory]}]
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
@@ -3820,7 +4958,13 @@
          (when (and (= :import type) authority) (require-import-device! runtime authority))
          (when (contains? (get output-arming type) (keyword (:op payload)))
            (require-devices! runtime [type (keyword (:op payload))]))
-         (let [payload (if (= :rig type) (prepare-rig-edit before payload) payload)
+         (when (or (= :import type) (and (= :signal-tracks type) (signal-tracks/put-operation? payload)))
+           (require-off-owner-import! runtime))
+         (let [;; A client's receipt for a rig edit travels beside the payload (#811).
+               receipt-id (when (#{:rig :fixture-patch} type) (:receipt-id payload))
+               payload (cond-> payload (#{:rig :fixture-patch} type) (dissoc :receipt-id))
+               payload (if (= :rig type) (prepare-rig-edit before payload) payload)
+               payload (if (= :signal-tracks type) (signal-tracks/prepare-operation payload) payload)
                payload (if (and (= :fog-calibration type) (= :fit (:op payload)))
                          (merge payload (fog-scan/prepare-fit before (:session-id payload) (:trace @(:venue-fog runtime))))
                          payload)
@@ -3836,9 +4980,14 @@
                                _ (venue-fog/validate-saved! (:model document))
                                restored-before (persistence/thaw before document)
                                restored (calibration/disarm-restored restored-before)
-                               prepared (connections/prepare-restore (:connections runtime) restored)]
-                           (vreset! candidate prepared)
-                           {:model restored :frame-output (when-not calibration-armed? (:frame-output document)) :candidate prepared})
+                               frame-output (when-not calibration-armed? (:frame-output document))
+                               prepared (connections/prepare-restore (:connections runtime) restored)
+                               _ (vreset! candidate prepared)
+                               {model :model result :result}
+                               (legacy-tracks/prepare restored sidecar-directory
+                                                     #(check-restored-signal-save! runtime prepared % frame-output))]
+                           {:model model :frame-output frame-output :candidate (assoc prepared :model model)
+                            :signal-track-recovery result})
                          (if (= :calibration type)
                            (do
                              (when (= :solved (:op payload)) (throw (ex-info "Solve results must be computed by the host" {})))
@@ -3849,21 +4998,31 @@
                                         :result (calibration-session/solve scan (calibration/resolve-fixture-ids before (:verified-axis-fixture-ids payload)))))
                                (dissoc payload :runtime-id :expected-epoch)))
                            (dissoc payload :runtime-id :expected-epoch)))
-               queue (ingress-queue runtime type payload)
+               queue (ingress-queue runtime type payload authority)
                accepted? (locking (:lock runtime)
                            (when (and (= :import type) authority) (require-import-device! runtime authority))
                            (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
                                 (let [message (cond-> {:type type :payload payload :reply reply :expected-epoch epoch
                                                        :ingress-order (vswap! (:ingress-order runtime) inc)}
                                                 (and (#{:command :import} type) authority) (assoc :authority authority)
-                                                checkpoint-request (assoc ::checkpoint-request checkpoint-request))]
-                                  (if (and (= :command type) (push-gesture-terminal? payload authority))
-                                    (do (enqueue-push-gesture-end! runtime message) true)
+                                                checkpoint-request (assoc ::checkpoint-request checkpoint-request)
+                                                staged-outcome? (assoc ::cue-staging/stream-outcome? true)
+                                                (string? receipt-id)
+                                                (assoc ::rig-receipt {:id receipt-id
+                                                                      :identity {:runtime-id (:id runtime) :show-id (:show-id before)
+                                                                                 :epoch epoch}}))]
+                                  (if (and (= :command type) (device-gesture-terminal? payload authority))
+                                    (do (enqueue-device-gesture-end! runtime message) true)
                                     ;; Messages a cycle held back still count against the
                                     ;; queue's 256 slots (#784).
-                                    (and (< (+ (.size ^LinkedBlockingQueue queue) (count @(:held-messages runtime))) 256)
+                                    ;; Blackout, master, transport and the other commands
+                                    ;; that never wait are not crowded out by held messages (#811).
+                                    (and (< (+ (.size ^LinkedBlockingQueue queue)
+                                               (if (and (= :command type) (= :independent (message-class type (:op payload))))
+                                                 0 (count @(:held-messages runtime))))
+                                            256)
                                          (.offer ^LinkedBlockingQueue queue
-                                                 (if (= :definition type) (prepare-publication! runtime message nil) message)))))))]
+                                                 (if (contains? publication-types type) (prepare-publication! runtime message nil) message)))))))]
            (when-not accepted? (throw (ex-info "Show changed or command queue is full" {})))))
        (catch Exception error
          (when @candidate (connections/abort-prepared! @candidate))
@@ -3876,6 +5035,9 @@
 (defn submit!
   "Enqueue an operation. Full restores are validated and resource-prepared off
   the frame-owner lock, then committed atomically by the next owner cycle.
+  Signal track puts validate on the submitting thread before enqueuing.
+  Their receipts resolve after the complete save check and model commit.
+  Submit them outside the owner cycle.
   Use :cue-schedule and :cue-cancel for explicit musical launch timing.
   Host adapters pass authenticated operator authority as a separate argument.
   Serialized payloads cannot confer operator privileges."
@@ -3883,10 +5045,28 @@
   ([runtime type payload] (submit! runtime type payload nil))
   ([runtime type payload authority] (enqueue! runtime type payload authority nil)))
 
+(defn submit-staged-action!
+  "Submit a stage action from Studio's trusted listener and retain its owner
+  reply for the committed Studio stream."
+  [runtime payload]
+  (enqueue! runtime :command payload nil {:staged-outcome? (cue-staging/stage-actions (:op payload))}))
+
 (defn quantized-cue-status
   "Return a queued, fired, cancelled or missed launch receipt by command ID."
   [runtime command-id]
   (cue-timing/receipt (:model @(:state runtime)) command-id))
+
+(defn clear-holds!
+  "Clear performer holds at once so agents may write again (#854): every hold,
+  or the one on destination. Studio's Clear in the Scheduled list sends the
+  same command. Returns the receipt promise.
+
+    @(clear-holds! runtime)
+    @(clear-holds! runtime {:target :param :instance-id \"1:3\" :param :level})"
+  ([runtime] (clear-holds! runtime nil))
+  ([runtime destination]
+   (submit! runtime (cond-> {:op :holds/clear :source {:adapter :repl :session-id "repl"}}
+                      destination (assoc :destination destination)))))
 
 (defn schedule
   "Read the beat-clock schedule Studio shows: upcoming events (scheduled and
@@ -3898,31 +5078,53 @@
      :compact (subscribers/compact-view (:model @(:state runtime)))
      :full (schedule runtime))))
 
-(defn- timeline-reference
-  "The matched recording's sections and the current reference lock, when a
-  section reference is attached to this show."
-  [runtime committed]
-  (when-let [profile (:profile (or (:section-pattern-state committed) (:section-patterns runtime)))]
-    (when-let [{:keys [reference-state reference-now-ms]} (reference-evidence runtime (get-in committed [:model :epoch]))]
-      {:profile profile
-       :lock (try (reference-position/snapshot reference-state reference-now-ms)
-                  (catch clojure.lang.ExceptionInfo _ nil))})))
+(defn- timeline-lock
+  "Place recording geometry at the physical instant of the committed beat.
+  The current lock can revoke that forecast while a timeline query is queued."
+  [captured current now]
+  (let [{:keys [position frame-at-ms]} captured
+        live (reference-position/snapshot current now)
+        same-session? (and (= (:provenance position) (:provenance current))
+                           (= (:occurrence position) (:occurrence current))
+                           (= (:generation position) (:generation current)))]
+    (cond
+      (not= :locked (:status live)) live
+      (and same-session? (<= (:now-ms position 0) frame-at-ms))
+      (let [at-frame (reference-position/snapshot position frame-at-ms)]
+        (if (= :locked (:status at-frame))
+          (let [remaining (- (:valid-for-ms at-frame) (max 0.0 (- now frame-at-ms)))]
+            (if (pos? remaining)
+              (assoc at-frame :valid-for-ms (min remaining (:valid-for-ms live)))
+              {:status :unavailable :reason :expired}))
+          at-frame))
+      :else {:status :unavailable :reason :waiting})))
+
+(defn- timeline-reference [runtime committed]
+  (let [epoch (get-in committed [:model :epoch])
+        captured (:timeline-reference committed)]
+    (when (and captured (= epoch (:epoch captured)))
+      (when-let [{:keys [reference-state reference-now-ms]} (reference-evidence runtime epoch)]
+        {:profile (:profile (or (:section-pattern-state committed) (:section-patterns runtime)))
+         :waveform (get-in runtime [:section-reference :waveform])
+         :lock (timeline-lock captured reference-state reference-now-ms)}))))
 
 (defn timeline
-  "Read the musical timeline Studio draws around now: scheduled and fired
-  events, ramps, sections, the beat grid, the captured-audio lane and the
-  level meters. Pass {:bars n} for n bars either side (default 8). The
-  three-argument form projects a given committed state. See docs/timeline.md."
-  ([runtime] (timeline runtime {}))
+  "Read the musical timeline Studio draws around now. By default it follows
+  the runtime's committed zoom. Pass {:bars n} or {:phrases n} for an explicit
+  window on either side of now. Phrases follow the live meter. The three-
+  argument form projects a given committed state. See docs/timeline.md."
+  ([runtime] (timeline runtime timeline/follow-options))
   ([runtime options] (timeline runtime @(:state runtime) options))
   ([runtime {:keys [model output] :as committed} options]
-   (timeline/view {:model model :output output
-                   :waveform (audio/history-waveform (connections/audio (:connections runtime)))
-                   :reference (timeline-reference runtime committed)
-                   ;; The active track-feel personality (#647), from the same
-                   ;; cached projection the snapshot carries as :personalities.
-                   :feel (get-in (personality-views runtime model) [:projection :active])}
-                  options)))
+   (let [follow? (= timeline/follow-options options)
+         request (if follow? (timeline/selected-window model) options)
+         view (timeline/view {:model model :output output
+                              :waveform (audio/history-waveform (connections/audio (:connections runtime)))
+                              :reference (timeline-reference runtime committed)
+                              ;; The same cached track-feel projection as the snapshot.
+                              :feel (get-in (personality-views runtime model) [:projection :active])}
+                             request)]
+     (cond-> view follow? (assoc :request request)))))
 
 (defn post-events!
   "Validate and enqueue a batch of beat-clock events atomically. Returns the
@@ -3989,6 +5191,8 @@
                       (vswap! candidates conj candidate))
                     (deliver (:reply message) {:status :rejected :message "Show stopped"}))
                   (reset! (:held-messages runtime) [])
+                  (doseq [reply (first (reset-vals! (get-in runtime [:signal-writes :pending]) #{}))]
+                    (deliver reply {:status :rejected :message "Show stopped"}))
                   (doseq [message (vals @(:push-gesture-ends runtime))]
                     (deliver (:reply message) {:status :rejected :message "Show stopped"}))
                   (vreset! (:push-gesture-ends runtime) {})
@@ -4001,6 +5205,15 @@
                              [#(some-> (:recovery runtime) deref recovery/close!)
                               #(waveforms/forget-frames! (:state runtime))
                               #(when (realized? (:parameter-frames runtime)) (parameter-frames/stop! @(:parameter-frames runtime)))
+                              ;; The last committed folds finish here, as inline folding
+                              ;; finished them in their own cycle; the worker is then
+                              ;; let go without interrupting a fold, and fold failures
+                              ;; reach status.
+                              #(when-let [{:keys [executor]} (:observer-worker runtime)]
+                                 (try (settle-observers! runtime)
+                                      (finally
+                                        (publish-observer-errors! runtime)
+                                        (when (realized? executor) (.shutdown ^java.util.concurrent.ExecutorService @executor)))))
                               #(when-let [writer (some-> (:live-runs runtime) deref :device-writer)]
                                  (when (realized? writer) (.shutdownNow ^java.util.concurrent.ExecutorService @writer)))
                               #(event-callbacks/close! (:event-callbacks runtime))
@@ -4009,8 +5222,12 @@
                               #(send-output! runtime (render/idle-universes (:compiled @(:patch runtime))) 0 nil)
                               #(mpv-session/close! (:section-player runtime))
                               #(effect-faults/close! (:effect-logs runtime))
+                              #(let [executor (get-in runtime [:signal-writes :executor])]
+                                 (when (realized? executor) (.shutdownNow ^ExecutorService @executor)))
                               #(compute/close! (:compute runtime))
                               #(programs/retire! @(:compiler-context runtime))
+                              #(some-> (:rig-preparation runtime) deref :context programs/retire!)
+                              #(some-> (:rig-adoption runtime) deref :context programs/retire!)
                               #(when-let [worker (get-in runtime [:compile-worker :owned])]
                                  (when (realized? worker) ((:close! @worker))))
                               #(when (realized? (:audition-worker runtime))
@@ -4024,6 +5241,27 @@
                                        (doseq [device (vals @(:devices runtime))]
                                          (try (devices/close! device) (catch Exception _)))
                                        (reset! (:devices runtime) {})))
+                              ;; Queued retirements still run, for up to one second. A close that
+                              ;; is still blocked after that keeps its device claimed until its
+                              ;; write returns; it is reported as :abandoned. A late tick's
+                              ;; retirement still closes on a lane thread and counts as :late.
+                              (fn [] (when-let [lanes (:device-retirement-lanes runtime)]
+                                 (swap! lanes assoc :stopped? true)
+                                 (let [^Object idle (:device-retirement-idle runtime)
+                                       deadline (+ (System/nanoTime) (* 1000000 device-retirement-stop-ms))]
+                                   ;; Lanes notify under this monitor, so no wakeup is lost.
+                                   (locking idle
+                                     (loop []
+                                       (let [remaining (quot (- deadline (System/nanoTime)) 1000000)]
+                                         (when (and (seq (:lanes @lanes)) (pos? remaining))
+                                           (.wait idle remaining)
+                                           (recur))))))
+                                 (when (seq (:lanes @lanes))
+                                   (let [{:keys [pending closing]}
+                                         (swap! (:device-retirement-state runtime) #(assoc % :abandoned (:pending %)))]
+                                     (swap! (:state runtime) assoc-in [:status :cleanup-error]
+                                            {:message "Retired device sessions were still closing when the show stopped"
+                                             :details {:pending pending :closing closing}})))))
 
                               #(.close ^java.io.Closeable (:executor runtime))
                               #(some-> ^java.io.Closeable (:spatial-sampling runtime) .close)
@@ -4060,23 +5298,30 @@
   [runtime state]
   (update (project-snapshot runtime state) :personalities personalities/without-icons))
 
-(defn dispatch-tool!
+(defn- agent-actor? [actor]
+  (and (string? actor) (not (str/blank? actor)) (<= (count actor) 128)))
+
+(defn- dispatch-resolved-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI."
-  [runtime tool arguments metadata]
-  (let [state @(:state runtime)
-        model (:model state)
-        _ (when (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model)))
-            (throw (ex-info "Agent run belongs to a previous show session" {})))
-        arguments (if (= "set_lighting_scene" tool)
-                    (venue-tools/scene-request model arguments)
-                    (data/normalize-json arguments))
+  [runtime {:keys [model] :as state} tool arguments metadata]
+  (let [;; The envelope below names the agent; a tool argument cannot.
+        ;; dispatch-tool! normalized and resolved the arguments already.
+        arguments (apply dissoc (if (= "set_lighting_scene" tool)
+                                  (venue-tools/scene-request model arguments)
+                                  arguments)
+                         [:source :command-id :epoch :show-id :expected-epoch :expected-revision])
         ;; An agent owns what its conversation posted, across runs (turns), so it
         ;; can cancel or stop a change it scheduled in an earlier turn (#767).
-        envelope (merge (select-keys metadata [:epoch :show-id :expected-epoch])
+        ;; :expected-revision carries a proposer reply's basis revision (#863):
+        ;; the owner refuses the command as :stale-revision once the show moved on.
+        envelope (merge (select-keys metadata [:epoch :show-id :expected-epoch :expected-revision])
                         {:command-id (:command-id metadata)
-                         :source (if-let [conversation (:conversation-id metadata)]
-                                   {:adapter :agent :session-id conversation :run-id (:run-id metadata)}
-                                   {:adapter :agent :session-id (:run-id metadata)})})
+                         :source (cond-> (if-let [conversation (:conversation-id metadata)]
+                                           {:adapter :agent :session-id conversation :run-id (:run-id metadata)}
+                                           {:adapter :agent :session-id (:run-id metadata)})
+                                   ;; The session stays the poster; :actor attributes the subagent or
+                                   ;; profile whose proposal it posted (#854).
+                                   (agent-actor? (:actor metadata)) (assoc :actor (:actor metadata)))})
         [type payload]
         (case tool
           "configure_energy_scene" [:event-subscriber (merge (select-keys envelope [:expected-epoch])
@@ -4088,8 +5333,12 @@
           "launch_cue" [:command (merge envelope arguments {:op :cue/launch})]
           "stop_instance" [:command (merge envelope arguments {:op :instance/end})]
           "set_parameter" [:command (merge envelope arguments {:op :param/set})]
-          "knob_candidate" [:command (merge envelope (dissoc arguments :op)
-                                            {:op (keyword "knob-candidate" (name (:op arguments)))})]
+          "knob_candidate" [:command (merge (dissoc arguments :op)
+                                            {:op (keyword "knob-candidate" (name (:op arguments)))}
+                                            ;; Last, so tool fields cannot replace its source or command ID.
+                                            envelope)]
+          ;; The envelope is merged last, so tool fields cannot replace its source or command ID.
+          "knob" [:command (merge (knob-candidates/knob-tool-command model arguments (:source envelope)) envelope)]
           "schedule_events" [:command (merge envelope {:op :schedule/post :events (vec (:events arguments))})]
           "cancel_scheduled" [:command (merge envelope (select-keys arguments [:event-ids :label :destination])
                                               (when (:mine? arguments) {:posted-by (select-keys (:source envelope) [:adapter :session-id])})
@@ -4098,7 +5347,7 @@
           "set_lighting_scene" [:lighting-scene (merge envelope arguments)]
           "configure_energy_autopilot" [:settings (merge (venue-tools/autopilot-request model arguments)
                                                          (select-keys envelope [:expected-epoch]))]
-          "set_lighting_budget" [:settings (merge (venue-tools/budget-request model arguments) (select-keys envelope [:expected-epoch]))]
+          "set_lighting_budget" [:settings (merge (venue-tools/budget-request model arguments) (select-keys envelope [:expected-epoch :source]))]
           ;; An :at waits for its line on the scheduler, posted by this agent run (#767).
           "configure_auto" [:auto (merge (:configuration arguments) (select-keys arguments [:at])
                                          (select-keys envelope [:expected-epoch :command-id :source]))]
@@ -4109,6 +5358,62 @@
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       (deref (submit! runtime type payload) 5000 {:status :pending :message "Command remains queued"}))))
+
+(defn- unresolved-refusal
+  "An owner-style refusal for a tool call naming IDs that do not resolve: the
+  :status, :code and :message of an owner refusal, :details {:index} for an
+  event of a batch (as the schedule's own refusals give it), and every
+  error with its path."
+  [errors]
+  (let [[root index] (:path (first errors))
+        event? (and (= :events root) (integer? index))]
+    {:status :rejected :code :unresolved-id
+     :message (str (when event? (str "Event " index ": ")) (:message (first errors)))
+     :details (cond-> {:errors errors} event? (assoc :index index))
+     :errors errors}))
+
+(defn dispatch-tool!
+  "Agent and REPL tool boundary; all mutation uses the same owner queue as UI.
+  IDs an agent observation sent as `~` digests (#923) are first resolved to
+  the real cue, effect, instance, fixture, group, event and parameter IDs of
+  the committed show, and so are plain textual IDs (\"wash\" names the cue
+  :wash, including in an event's select.ids). A tool call naming an unknown
+  or ambiguous one is refused whole, with the path of each, before anything
+  is submitted."
+  [runtime tool arguments metadata]
+  (let [{:keys [model] :as state} @(:state runtime)
+        _ (when (or (and (contains? metadata :show-id) (not= (:show-id metadata) (:show-id model)))
+                    (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model))))
+            (throw (ex-info "Agent run belongs to a previous show session" {})))
+        ;; Resolve after the textual normalization, so a resolved string ID is
+        ;; not turned into a keyword of the same name afterwards. Venue tools
+        ;; translate their own arguments and get them as sent.
+        arguments (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
+        {:keys [value errors]} (agent-observation/resolve-tool model tool arguments)]
+    (if (seq errors)
+      (unresolved-refusal errors)
+      ;; The owner must use the epoch that supplied the references even if the
+      ;; caller did not pass a chat admission epoch (for example, in the REPL).
+      (dispatch-resolved-tool! runtime state tool value
+                               (assoc metadata :expected-epoch (get metadata :expected-epoch (:epoch model)))))))
+
+(defn resolve-observed-ids
+  "Resolve the show IDs in one tool call's arguments as dispatch-tool! does
+  (#923), without dispatching: `~` digests from an agent observation and
+  textual IDs, at the tool's declared reference paths, against the latest
+  committed show. With :session and :basis (a token that session observed),
+  an ID the basis showed and the show no longer has is :stale-id. #853's
+  decision lowering calls
+  agent-observation/resolve-decision.
+
+    (show/resolve-observed-ids runtime \"launch_cue\" {:cue-id \"~5e7cb0d6de07\"})
+    ;; => {:value {:cue-id <the real cue ID>} :errors []}"
+  ([runtime tool arguments] (resolve-observed-ids runtime tool arguments {}))
+  ([runtime tool arguments options]
+   (agent-observation/resolve-tool (:model @(:state runtime)) tool
+                                   (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
+                                   (assoc (select-keys options [:session :basis])
+                                          :store (:agent-observations runtime)))))
 
 (defn start-chat!
   "Start a chat on this show. The initial snapshot and tool calls are bound to
@@ -4140,9 +5445,13 @@
 (defn- push-parameter-projector []
   (let [cache (waveforms/create-cache)
         precision-cache (atom nil)]
-    (fn [snapshot view capture]
-      (->> (waveforms/project-display cache snapshot view capture)
-           (precision/push-view precision-cache (:model snapshot))))))
+    (fn
+      ([snapshot view capture]
+       (->> (waveforms/project-display cache snapshot view capture)
+            (precision/push-view precision-cache (:model snapshot))))
+      ([snapshot room-view]
+       (some->> (waveforms/project-room-display snapshot room-view)
+                (precision/push-view precision-cache (:model snapshot)))))))
 
 (defn- leasing-response-samples
   "Retain exact response inputs on committed frames only while this display is
@@ -4167,19 +5476,19 @@
   (let [project-parameters (push-parameter-projector)
         pages (volatile! nil)
         scene-cache (push-scene/create-cache)
-        ;; Whether the last projected view read parameter values. Scene,
-        ;; block-trace and pad-overlay views do not, so the owner keeps no
-        ;; response samples for them.
+        ;; Only the parameter and audio pages need retained response inputs.
+        ;; The Room strip reads committed values at the display cadence.
         reading? (atom true)]
     (leasing-response-samples runtime #(deref reading?)
      (display/browser-display
      (assoc options :project!
-            (fn [view]
+            (fn [requested]
               (let [snapshot (assoc @(:state runtime) :runtime-id (:id runtime))
                     model (:model snapshot)
-                    view (push-knobs/project-display model view)
+                    config (get-in model [:settings :controllers :push-display])
+                    view (push-knobs/project-display model requested)
                     mode (if (:pad-overlay view) :parameters
-                             (or (:display-mode view) (get-in model [:settings :controllers :push-display :mode]) :parameters))
+                             (or (:display-mode view) (:mode config) :parameters))
                     _ (reset! reading? (and (not (:pad-overlay view)) (contains? #{:parameters :audio} mode)))
                     view (cond-> (assoc view :display-mode mode)
                            (#{:parameters :audio} mode)
@@ -4192,11 +5501,18 @@
                                              (audio/waveform (connections/audio (:connections runtime))))]
                                (project-parameters snapshot view capture))
                              (= :block-trace mode) (block-trace/project-display (:id runtime) model view)
-                             (#{:simulator :rig} mode) (push-scene/project-display scene-cache snapshot
-                                                      (assoc view :runtime-id (:id runtime)))
-                             :else view)]
-                (cond-> (page-overview/project-display pages model visual)
-                  (personalities/active model) (assoc :personality (:push (personality-views runtime model)))))))))))
+                             (#{:simulator :rig} mode)
+                             (let [scene (push-scene/project-display scene-cache snapshot (assoc view :runtime-id (:id runtime)))]
+                               (cond-> scene
+                                 (and (= :simulator mode) (:scene scene) (:room-parameter-overlay? config true))
+                                 (merge (project-parameters snapshot view)
+                                        {:room-parameter-overlay? true})))
+                             :else view)
+                    projected (cond-> (page-overview/project-display pages model visual)
+                                (personalities/active model) (assoc :personality (:push (personality-views runtime model))))]
+                ;; Parameter projection rebuilds the view map. The blank frame
+                ;; must still acknowledge the generation that closed the pad grid.
+                (vary-meta projected #(merge (meta requested) %)))))))))
 
 (defn- push-native-display [runtime]
   (let [project-parameters (push-parameter-projector)]
@@ -4248,6 +5564,8 @@
               (.setDaemon true)))
     receipt))
 
+(declare capture-action!)
+
 (defn connect-device!
   "Explicit REPL connection; no devices open at application startup. kind is
   :push-2/:push-3/:push-3-midi/:seaboard/:x-touch/:midi/:osc/:sensor. Options select ports,
@@ -4257,12 +5575,24 @@
   the step size. Override Accent with :temporary-encoder-modifier in the
   connection options, using a button CC on Push 2 or a button ID on Push 3.
   Temporary edits cover typed cue params on Push 2 and numeric params on Push 3.
+  Undo uses a free native Push 2 CC 119 or a captured Push 3 :undo button.
+  Shift + Undo redoes a single available branch. Choose between branches in
+  Studio. :history-button remaps general history to another free button CC
+  or captured button ID, or disables it with false.
+  To stage a cue, enable :staged-cue-launch true on Push 2 or set
+  :staged-cue-launch {:cancel-button :delete :undo-button :undo} on Push 3
+  using IDs from that device's captured layout. Hold Shift and a cue pad,
+  then touch and turn its numeric parameter encoders. Release the pad to
+  launch immediately or at :launch-grid. Delete cancels, Undo travels this
+  stage's last step, and Shift + Undo redoes it. Push 3 uses its configured
+  :encoder-bindings to find parameters.
   Push 2 accepts :native-display? true for the Wayang parameter display.
   An explicit :display transport takes precedence. Set :cue-variations? true
   for exact beat-ratio edits on both models and the Push 2 Note-button overlay.
   Set :cue-variation-pads? true on Push 3 with captured pads and a dedicated
   :variation/cycle button in :button-bindings. The display must support
-  presentation receipts. This option also enables exact beat-ratio edits.
+  presentation receipts. This option also enables exact beat-ratio edits and
+  the bounded XYZ chooser for encoder bindings to authored XYZ vectors.
   Push 3 accepts :cue-grid {:buttons {id action}} with captured, unbound
   User Mode buttons for :cue-grid/select, :cue-grid/reorder,
   :cue-grid/page-up and :cue-grid/page-down (tolglow.surface.push-3). It
@@ -4270,6 +5600,15 @@
   running launches; Select commits that surface's :selected and Reorder
   sends :instance/move-after, as Studio does. :columns (8) widens the
   content for a Push extended to the right.
+  Push 2 accepts the same :cue-grid with button CCs ({48 :cue-grid/select
+  88 :cue-grid/reorder 62 :cue-grid/page-up 63 :cue-grid/page-down}, which
+  :active-cue-grid? true also selects) and registers an
+  :ableton/push-2-grid surface whose :grid runs the same Tolglow grid
+  (tolglow.surface.push-2); Afterglow's own Push 2 active cue grid is not
+  used. Push 2 and Push 3 grids link with each other like any cue grids.
+  :capture-button (a button CC on Push 2, a captured User Mode button ID on
+  Push 3) runs the retrospective Capture of capture-action! on each press,
+  as Studio's Capture button and capture-phrase! do (#671).
   X-Touch accepts :effect-group-view :manual or :overlay. Group faders occupy
   the first strips, followed by any configured cue channels. Each X-Touch or
   extender registers a control surface under its session ID; its window is
@@ -4277,11 +5616,23 @@
   separately connected surfaces with link-surfaces!. X-Touch units run the
   Tolglow mixer layout (tolglow.surface.x-touch): encoder modes, selection,
   Solo/Mute and the other layout state are committed per logical surface,
-  see surface-layout!. :color-match (:hue, :rgb or :off) picks how strip
-  colours map to the eight scribble colours.
+  see surface-layout!. Cue faders hold a running cue's captured numeric
+  parameter against agents while touched. :color-match (:hue, :rgb or :off)
+  picks how strip colours map to the eight scribble colours.
+  Vector encoders (#813): with :vector-encoders, touching the encoder of a
+  ring, XY or XY+Z vector parameter spreads its components over
+  neighbouring encoders, one each, even over a full bank, until no taken
+  encoder has been touched for :linger-ms (1000). Each detent sends
+  {:op :param/nudge :component i :detents n}, which the owner resolves
+  against the committed vector and commits as param/set. On Push 2 pass
+  true (or {:linger-ms :buttons :leds}); the upper-row buttons under the
+  taken encoders light in component colours from the device's palette. On Push 3 pass {:encoders
+  [captured encoder IDs, left to right] :buttons [captured IDs]} and bind
+  the vector to an encoder with :encoder-bindings {id {:param k}}.
   Linked knobs: on Push 3 bind a captured encoder with :encoder-bindings
   {id {:target :knob :knob-id k}}; on Push 2 set :knob-page {:button cc
-  :knob-ids [k ...]} to toggle the track encoders onto up to eight knobs."
+  :knob-ids [k ...]} to toggle the track encoders onto up to eight knobs;
+  its button is lit while the page is shown."
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
   (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])]
@@ -4290,6 +5641,14 @@
       (locking (:lock runtime)
         (when-not @(:running runtime) (throw (ex-info "Show is stopped" {})))
         (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id})))
+        ;; A retired session with this ID may still own its port or display (#226).
+        (when (contains? (some-> (:device-retirement-state runtime) deref :closing) id)
+          (let [message "Previous device session is still closing"
+                data {:session-id id :code :device/closing}]
+            ;; Studio shows the latest refusal from any surface the way the REPL reads it (#907).
+            (swap! (:device-retirement-state runtime)
+                   #(-> % (update :refused (fnil inc 0)) (assoc :last-refusal (assoc data :message message))))
+            (throw (ex-info message data))))
         (if reconnect-lease
           (when-not (identical? reconnect-lease (get @(:device-reconnects runtime) id))
             (throw (ex-info "Device reconnect was retired" {:session-id id})))
@@ -4304,16 +5663,29 @@
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
             push-3-grid? (and (= :push-3 kind) (some? (:cue-grid options)))
             _ (when push-3-grid? (push-3-surface/validate-options! options))
+            ;; Push 2 surface parts (#706): cue grid, knob page LED, Capture button.
+            push-2-surface? (and (= :push-2 kind) (push-2-surface/surface? options))
+            push-2-grid? (and push-2-surface? (some? (push-2-surface/grid-options options)))
+            _ (when push-2-surface? (push-2-surface/validate-options! options))
+            _ (when (and (= :push-3 kind) (some? (:capture-button options)))
+                (push-3-surface/validate-capture! options))
+            push-3-surface? (and (= :push-3 kind)
+                                 (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
+                                     (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
+                                     (push-3-surface/timeline-encoder! options)))
+            push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
+            surface-grid? (or push-2-grid? push-3-grid?)
+            x-touch? (= :x-touch kind)
             push-source (when (#{:push-2 :push-3} kind)
                           {:adapter kind :session-id id})
-            operator-id (when push-source (str (name kind) "/" id "/" (UUID/randomUUID)))
-            open! (case kind :push-2 devices/open-push-2!
-                         :push-3 (if push-3-grid? push-3-surface/connect! devices/open-push-3!)
+            gesture-source (or push-source (when x-touch? {:adapter kind :session-id id}))
+            operator-id (when gesture-source (str (name kind) "/" id "/" (UUID/randomUUID)))
+            open! (case kind :push-2 (if push-2-surface? push-2-surface/connect! devices/open-push-2!)
+                         :push-3 (if (or push-3-surface? push-3-history?) push-3-surface/connect! devices/open-push-3!)
                          :push-3-midi devices/open-push-3-midi! :seaboard devices/open-seaboard! :x-touch x-touch/connect!
                          :midi devices/open-midi! :osc devices/open-osc! :sensor devices/open-sensor!
                          (throw (ex-info "Unknown device kind" {:kind kind})))
             push-3-variation-pads? (and (= kind :push-3) (true? (:cue-variation-pads? options)))
-            x-touch? (= :x-touch kind)
             ;; Validates the cue channel bindings before any port opens.
             _ (when x-touch?
                 (x-touch/validate-channels! (vec (:channels options [])))
@@ -4324,18 +5696,30 @@
             surface-content (when x-touch?
                               {:type :mixer-strips :effect-group-view effect-group-view
                                :cue-strips (vec (:channels options []))})
-            options (cond-> (dissoc options ::restore-lease ::reconnect-lease :knob-page)
+            options (cond-> (dissoc options ::restore-lease ::reconnect-lease)
+                      (and push-3-history? (not push-3-surface?) (:display options) (not (contains? options :refresh-ms)))
+                      (assoc :refresh-ms 40)
+                      ;; Push 2 keeps :knob-page for its button LED (tolglow.surface.push-2).
+                      (not= :push-2 kind) (dissoc :knob-page)
                       knob-page (assoc :encoder-overlay knob-page)
                       ;; A selection the Push picks itself is published without waiting on the owner.
-                      push-3-grid? (assoc :surface-id id :publish! #(surface-command! runtime epoch id %))
+                      surface-grid? (assoc :surface-id id :publish! #(surface-command! runtime epoch id %))
+                      ;; Capture runs outside the session lock, after the press (#671).
+                      ;; Once #817 lands this becomes (capture-action! runtime :send {:handoff? true}).
+                      (and (#{:push-2 :push-3} kind) (some? (:capture-button options)))
+                      (assoc :capture! #(try (capture-action! runtime :capture {})
+                                             (catch Exception error
+                                               (timbre/warn "Push Capture refused" id (.getMessage error)))))
                       x-touch?
                       ;; The Tolglow mixer layout (#706 slice 2) reads strips, window and
                       ;; layout state from the committed surface link.
                       (assoc :surface-id id
+                             :operator-gestures? true
                              :rows #(surface/strip-channels % id surface-content)
                              :placement #(surface/strip-placement % id)
                              :external-transport? (external-transport-fn runtime))
                       push-source (assoc :operator-gestures? true :target-search targets/search
+                                         :requires-held-launch? operator-owned/momentary-blackout-cue?
                                          :launch-receipt cue-timing/receipt)
                       (or push-3-variation-pads? (and push-source (true? (:cue-variations? options))))
                       (assoc :parameter-editor variations/edit-parameter)
@@ -4354,23 +5738,49 @@
                                           :dispatch! (fn [command]
                                                        (heartbeat! runtime id)
                                                        (let [payload (assoc command :expected-epoch epoch)
-                                                             gesture? (and push-source (= push-source (:source command))
-                                                                           (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
-                                                                            (:op command)))
+                                                             gesture? (and gesture-source (= gesture-source (:source command))
+                                                                           (or (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
+                                                                                (:op command))
+                                                                               (and push-source (= :history/set-vector (:op command)))))
                                                              quantized? (or (= :cue/cancel-launch (:op command))
                                                                             (and (= :cue/launch (:op command))
                                                                                  (contains? command :grid)))
-                                                             reply (if gesture?
+                                                             history? (and push-source (= push-source (:source command))
+                                                                           (#{:history/undo :history/redo} (:op command)))
+                                                             staged-action? (and push-source (= push-source (:source command))
+                                                                                 (push-staging/stage-operations (:op command)))
+                                                             reply (cond
+                                                                     (or gesture? history?)
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
-                                                                              {:operator-id operator-id ::push-source push-source})
-                                                                     (submit! runtime payload))]
-                                                         (deref reply (if quantized? 0 device-command-wait-ms)
-                                                                (cond-> {:status :pending :command-id (:command-id command)}
-                                                                  gesture? (assoc :completion reply)))))}))
+                                                                              {:operator-id operator-id
+                                                                               (if x-touch? ::x-touch-source ::push-source) gesture-source})
+
+                                                                     (and staged-action? (= :cue-stage/cancel (:op command)))
+                                                                     (submit! runtime :command payload {::push-source push-source})
+
+                                                                     :else (submit! runtime payload))
+                                                             receipt (deref reply (if quantized? 0 device-command-wait-ms)
+                                                                            (cond-> {:status :pending :command-id (:command-id command)}
+                                                                              gesture? (assoc :completion reply)))]
+                                                         (cond
+                                                           (and staged-action? (#{:pending :fired} (:status receipt))
+                                                                (some? (:due-beat receipt)))
+                                                           (assoc receipt :status :accepted :launch-status (:status receipt))
+
+                                                           (and staged-action? (= :pending (:status receipt)))
+                                                           (push-staging/pending-ack receipt reply)
+
+                                                           (and history? (= :pending (:status receipt)))
+                                                           (assoc receipt :status :accepted :admission-status :pending)
+
+                                                           (and staged-action? (#{:cancelled :missed} (:status receipt)))
+                                                           (assoc receipt :status :rejected :launch-status (:status receipt))
+
+                                                           :else receipt)))}))
             device (cond-> device
-                     (or x-touch? push-3-grid?) (assoc ::surface-id id)
-                     push-3-variation-pads? (assoc ::ratio-pad-operator operator-id)
+                     (or x-touch? surface-grid?) (assoc ::surface-id id)
+                     push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
                      restore-lease (assoc ::restore-lease restore-lease))]
         (if (locking (:lock runtime)
               (when (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
@@ -4378,6 +5788,9 @@
                              (identical? reconnect-lease (get @(:device-reconnects runtime) id))))
                 (swap! (:devices runtime) assoc id device)
                 (swap! (:device-reconnects runtime) dissoc id)
+                ;; A refusal of this ID is answered once it connects again.
+                (some-> (:device-retirement-state runtime)
+                        (swap! (fn [s] (cond-> s (= id (get-in s [:last-refusal :session-id])) (dissoc :last-refusal)))))
                 true))
           (do (when x-touch?
                 (surface-command! runtime epoch id
@@ -4389,6 +5802,10 @@
                 (surface-command! runtime epoch id
                                   {:op :control-surface/attach :surface-id id :descriptor :ableton/push-3
                                    :role :main :viewports {:grid (push-3-surface/content options)}}))
+              (when push-2-grid?
+                (surface-command! runtime epoch id
+                                  {:op :control-surface/attach :surface-id id :descriptor push-2-surface/descriptor-id
+                                   :role :main :viewports {:grid (push-2-surface/content options)}}))
               device)
           (do (devices/close! device)
               (throw (ex-info "Show stopped or changed while connecting device" {}))))))))
@@ -4399,6 +5816,10 @@
                         (swap! (:device-reconnects runtime) dissoc id)
                         (get (first (swap-vals! (:devices runtime) dissoc id)) id))]
       (devices/close! device)
+      ;; Gestures this session left open no longer hold their controls (#854).
+      (when @(:running runtime)
+        (submit! runtime {:op :holds/release-session :session-id id
+                          :source {:adapter :studio :session-id "device-disconnect"}}))
       (when (and (::surface-id device) @(:running runtime))
         (surface-command! runtime (get-in @(:state runtime) [:model :epoch]) id
                           {:op :control-surface/detach :surface-id id})))))
@@ -4464,18 +5885,164 @@
                    :defaults (select-keys options [:mapping-policy :param-mappings :cue-mappings])})]
     (expressive/preview model request profile)))
 
-(defn- capture-show [runtime format-show]
+(defn- save-model [model output atmosphere integration-state]
+  (let [model (merge (surface/detach-all (fog-scan/disarm model)) integration-state)]
+    (cond-> (fog-deadline/save-ids model output)
+      atmosphere (assoc-in venue-fog/saved-path atmosphere))))
+
+(defn- show-save-model [runtime model output atmosphere]
+  (save-model model output atmosphere (connections/export-state (:connections runtime) model)))
+
+(defn- format-show [model output windows format]
+  (format (effect-keyframes/for-save model windows) (render/portable-frame output)))
+
+(defn- capture-show [runtime format]
   ;; Model/output come from one commit. Serialize after releasing the frame
   ;; owner so that large pixel runs can keep rendering during a download.
   (let [[model output windows] (locking (:lock runtime)
-                                 (let [{:keys [model output keyframes]} @(:state runtime)
-                                       atmosphere (venue-fog/for-save runtime output)
-                                       model (merge (surface/detach-all (fog-scan/disarm model))
-                                                    (connections/export-state (:connections runtime) model))]
-                                   [(cond-> (fog-deadline/save-ids model output)
-                                      atmosphere (assoc-in venue-fog/saved-path atmosphere))
+                                 (let [{:keys [model output keyframes]} @(:state runtime)]
+                                   [(show-save-model runtime model output (venue-fog/for-save runtime output))
                                     output keyframes]))]
-    (format-show (effect-keyframes/for-save model windows) (render/portable-frame output))))
+    (format-show model output windows format)))
+
+(defn- require-signal-session! [runtime epoch]
+  (when-not (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch])))
+    (throw (ex-info "Signal write belongs to a stopped or previous show session" {}))))
+
+(defn- bound-fog-numbers [sample fields]
+  (reduce (fn [sample field]
+            (let [value (get sample field)]
+              (cond-> sample
+                (and (or (float? value) (int? value)) (Double/isFinite (double value)))
+                ;; A plain Transit value string is uncached and takes more
+                ;; bytes than any finite primitive float or integer here.
+                (assoc field "------------------------------------------------"))))
+          sample fields))
+
+(defn- bound-save-atmosphere [sample]
+  (if (= :sent-dmx (:basis sample))
+    ;; Physical delivery advances these numbers even between rendered
+    ;; frames. Size them at their bound without freezing the fog clock.
+    (-> sample
+        (bound-fog-numbers [:sample-time-ms :mixed-m3 :mixed-density :fog-level :fog-level-change-per-s])
+        (update :sources (fn [sources]
+                           (mapv #(bound-fog-numbers % [:local-m3 :emitted-m3 :flow-m3-s]) sources))))
+    sample))
+
+(defn- signal-save-atmosphere [runtime output]
+  (bound-save-atmosphere (venue-fog/for-save runtime output)))
+
+(defn- check-restored-signal-save! [runtime prepared model saved-output]
+  (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
+        output (restored-frame patch model saved-output)
+        physical? (some? (get-in runtime [:sink :send!]))
+        now (if physical? ((get-in runtime [:publisher :now-ms])) (:time-ms model))
+        atmosphere (some-> (venue-fog/restored-sample model patch now)
+                           (assoc :basis (if physical? :sent-dmx :rendered-dmx))
+                           bound-save-atmosphere)
+        windows (effect-keyframes/restored model)
+        model (restored-frame-model model)
+        integrations (connections/prepared-export-state prepared model)]
+    (format-show (save-model model output atmosphere integrations) output windows persistence/write-string)))
+
+(defn- signal-save-basis [runtime]
+  (let [{:keys [model output keyframes]} @(:state runtime)]
+    {:model model :output output :keyframes keyframes
+     :connections (connections/save-basis (:connections runtime))
+     :atmosphere (signal-save-atmosphere runtime output)}))
+
+(defn- current-signal-save-basis? [runtime basis]
+  (let [{:keys [model output keyframes]} @(:state runtime)]
+    (and (identical? model (:model basis))
+         (identical? output (:output basis))
+         (identical? keyframes (:keyframes basis))
+         (= (:atmosphere basis) (signal-save-atmosphere runtime output))
+         (let [expected (:connections basis)
+               current (connections/save-basis (:connections runtime))]
+           (and (= (count expected) (count current)) (every? true? (map identical? expected current)))))))
+
+(defn- finish-signal-write! [runtime {:keys [reply payload expected-epoch]} ack]
+  (let [{:keys [pending outcomes]} (:signal-writes runtime)]
+    (swap! pending disj reply)
+    (when @(:running runtime)
+      (swap! outcomes conj {:operation :signal-tracks :command (:op payload)
+                            :ack (assoc ack :epoch expected-epoch)}))
+    (deliver reply ack)))
+
+(defn- signal-write-result [model payload]
+  (try (signal-tracks/apply-prepared-operation model payload)
+       (catch Exception error {:ack (merge {:status :rejected} (error-data error))})))
+
+(defn- propose-signal-write [model payload cache]
+  (let [path [:extensions signal-tracks/state-key]
+        before (get-in model path)
+        prior (::signal-proposal @cache)]
+    (if (and prior (identical? before (:before prior)))
+      {:model (assoc-in model path (:store prior)) :ack (:ack prior)}
+      (let [{:keys [ack] :as result} (signal-write-result model payload)]
+        (when-let [updated (:model result)]
+          (vswap! cache assoc ::signal-proposal {:before before :store (get-in updated path) :ack ack}))
+        result))))
+
+(defn- check-signal-write [runtime {:keys [model output keyframes atmosphere]} payload cache]
+  (try
+    (let [result (propose-signal-write model payload cache)]
+      (when-let [proposed (:model result)]
+        (format-show (show-save-model runtime proposed output atmosphere) output keyframes
+                     #(persistence/check-prepared-signal-save! %1 %2 cache)))
+      result)
+    (catch Exception error {:ack (merge {:status :rejected} (error-data error))})))
+
+(defn- commit-signal-write! [runtime message {:keys [model ack]} basis]
+  (let [state (:state runtime)
+        before (:model @state)
+        committed? (volatile! false)]
+    (try
+      (when model (swap! state assoc :model model))
+      ;; Save inputs such as REPL scratch can change under their own locks.
+      ;; Fence the model update on both sides. Saves and signal readers take
+      ;; the host lock, so an invalidated proposal is never visible to them.
+      (when (or (nil? model) (nil? basis) (current-signal-save-basis? runtime (assoc basis :model model)))
+        (vreset! committed? true)
+        (finish-signal-write! runtime message ack))
+      @committed?
+      (finally
+        (when (and model (not @committed?))
+          (swap! state assoc :model before))))))
+
+(defn- run-signal-write! [runtime {:keys [payload expected-epoch] :as message}]
+  (try
+    (if (= :remove (:op payload))
+      (locking (:lock runtime)
+        (require-signal-session! runtime expected-epoch)
+        (commit-signal-write! runtime message (signal-write-result (:model @(:state runtime)) payload) nil))
+      (let [cache (volatile! {})]
+        (loop [remaining 8]
+          (let [basis (locking (:lock runtime)
+                        (require-signal-session! runtime expected-epoch)
+                        (signal-save-basis runtime))
+                result (check-signal-write runtime basis payload cache)
+                committed? (locking (:lock runtime)
+                             (require-signal-session! runtime expected-epoch)
+                             (when (current-signal-save-basis? runtime basis)
+                               (commit-signal-write! runtime message result basis)))]
+            (when-not committed?
+              (if (> remaining 1)
+                (recur (dec remaining))
+                (throw (ex-info "Show changed while checking the 16 MiB UTF-8 save limit. Retry the signal import."
+                                {:signal-tracks/error :stale-save-basis}))))))))
+    (catch Exception error
+      (locking (:lock runtime)
+        (finish-signal-write! runtime message (merge {:status :rejected} (error-data error)))))))
+
+(defn- enqueue-signal-write! [runtime {:keys [reply] :as message}]
+  ;; Called after a frame commits, under the owner lock. The single worker
+  ;; preserves write order and validates against the frame actually published.
+  (let [{:keys [pending executor]} (:signal-writes runtime)]
+    (if (< (count @pending) 256)
+      (do (swap! pending conj reply)
+          (.execute ^ExecutorService @executor ^Runnable #(run-signal-write! runtime message)))
+      (finish-signal-write! runtime message {:status :rejected :message "Signal write queue is full"}))))
 
 (defn export-show
   "Freeze the full domain state and last output from one committed snapshot."
@@ -4525,10 +6092,27 @@
 
 (defn- read-checkpoint-source [path] (recovery/read-source path))
 
+(defn submit-local-restore!
+  "Enqueue captured show bytes from a trusted local file selected by the host.
+  The file and optional archived store are host-resolved paths."
+  [runtime payload authority file store-directory]
+  (enqueue! runtime :import payload authority
+            {:sidecar-directory (or store-directory (legacy-tracks/sibling-directory file))}))
+
 (defn load-show!
-  "Read a bounded full show file and enqueue its atomic restore; returns a receipt."
-  [runtime path]
-  (submit! runtime :import {:source (read-checkpoint-source path)}))
+  "Read a local show file and enqueue its atomic restore. By default an
+  archived show looks for signal bundles beside this file. A local caller
+  can select the old persistent store with :legacy-signal-track-directory."
+  ([runtime path] (load-show! runtime path {}))
+  ([runtime path {:keys [legacy-signal-track-directory]}]
+   (require-off-owner-import! runtime)
+   (let [epoch (get-in @(:state runtime) [:model :epoch])]
+     (enqueue! runtime :import {:expected-epoch epoch :source (read-checkpoint-source path)} nil
+               {:sidecar-directory (or legacy-signal-track-directory (legacy-tracks/sibling-directory path))}))))
+
+(defn- read-local-checkpoint [store-directory file]
+  {:source (read-checkpoint-source file)
+   :sidecar-directory (or store-directory (legacy-tracks/sibling-directory file))})
 
 (defn- capture-checkpoint-identity [runtime expected]
   (let [identity (show-identity (:model @(:state runtime)))]
@@ -4542,11 +6126,13 @@
 
 (def ^:private legacy-kinds (set (keys recovery/legacy-kinds)))
 
-(defn- import-checkpoint! [runtime show-id epoch source receipt-id]
+(defn- import-checkpoint! [runtime show-id epoch {:keys [source sidecar-directory]} receipt-id]
   (enqueue! runtime :import {:runtime-id (:id runtime) :expected-epoch epoch
                              :expected-source-show-id show-id :source source}
             nil
-            (when receipt-id {:id receipt-id :identity {:runtime-id (:id runtime) :show-id show-id :epoch epoch}})))
+            (cond-> {:sidecar-directory sidecar-directory}
+              receipt-id (assoc :checkpoint-request {:id receipt-id
+                                                     :identity {:runtime-id (:id runtime) :show-id show-id :epoch epoch}}))))
 
 (defn- load-legacy!
   "Restore a checkpoint from before the update while holding it, so no other
@@ -4557,13 +6143,13 @@
   [runtime owner show-id epoch kind receipt-id]
   (let [reservation (recovery/reserve-legacy! owner show-id)]
     (try
-      (let [^java.io.File file (recovery/latest-file owner show-id kind)
-            source (some-> file read-checkpoint-source)]
-        (when-not source
+      (let [^java.io.File file (recovery/latest-file owner show-id kind)]
+        (when-not file
           (throw (ex-info "Show checkpoint is unavailable" {:kind kind :show-id show-id})))
-        (let [reply (import-checkpoint! runtime show-id epoch source receipt-id)
+        (let [checkpoint (read-local-checkpoint (:legacy-signal-track-directory owner) file)
+              reply (import-checkpoint! runtime show-id epoch checkpoint receipt-id)
               details (assoc (legacy-details runtime) :kind kind :file (.getName file)
-                             :sha256 (recovery/source-hash source))
+                             :sha256 (recovery/source-hash (:source checkpoint)))
               result (promise)]
           (future
             (let [ack @reply]
@@ -4590,16 +6176,19 @@
   ([runtime kind] (load-latest-show! runtime kind nil))
   ([runtime kind expected] (load-latest-show! runtime kind expected nil))
   ([runtime kind expected receipt-id]
+   (require-off-owner-import! runtime)
    (let [{:keys [show-id epoch]} (capture-checkpoint-identity runtime expected)
          owner (some-> (:recovery runtime) deref)]
      (if (and owner (contains? legacy-kinds kind))
        (load-legacy! runtime owner show-id epoch kind receipt-id)
-       (let [source (when owner
-                      (if (= :prior kind)
-                        (recovery/read-prior owner show-id read-checkpoint-source)
-                        (some-> (recovery/latest-file owner show-id kind) read-checkpoint-source)))]
-         (when-not source (throw (ex-info "Show checkpoint is unavailable" {:kind kind :show-id show-id})))
-         (import-checkpoint! runtime show-id epoch source receipt-id))))))
+       (let [read! (partial read-local-checkpoint
+                            (when-not (= :named kind) (:legacy-signal-track-directory owner)))
+             checkpoint (when owner
+                          (if (= :prior kind)
+                            (recovery/read-prior owner show-id read!)
+                            (some-> (recovery/latest-file owner show-id kind) read!)))]
+         (when-not checkpoint (throw (ex-info "Show checkpoint is unavailable" {:kind kind :show-id show-id})))
+         (import-checkpoint! runtime show-id epoch checkpoint receipt-id))))))
 
 (defn dismiss-legacy-recovery!
   "Stop offering the checkpoints from before per-folder recovery to this and
@@ -4674,7 +6263,8 @@
                                          {:kind :fixtures :definition definition}))
                         5000 {:status :pending :message "Publication remains queued"}))
       :patch (deref (submit! runtime :fixture-patch payload)
-                    5000 {:status :pending :message "Patch remains queued"})
+                    5000 (cond-> {:status :pending :message "Patch remains queued"}
+                           (string? (:receipt-id payload)) (assoc :receipt-id (:receipt-id payload))))
       ;; Read-only aim calibration against the committed rig plus draft
       ;; overrides (#226). Live test aims use :surface-aim.
       :aim-check (let [rig (get-in @(:state runtime) [:model :rig])]
@@ -4740,6 +6330,7 @@
   The layout is kept for the runtime's lifetime, so later captures address
   the same pitches and controllers; it is not yet saved with the show."
   [runtime operation payload]
+  (settle-observers! runtime)
   (let [state (:phrase-capture runtime)]
     (when-not (and state (:enabled? @state))
       (throw (ex-info "Phrase capture is disabled for this show" {:operation operation})))
@@ -4784,10 +6375,33 @@
   ([runtime options] (capture-action! runtime :capture options)))
 
 (defn- live-runs-state [runtime operation]
+  (settle-observers! runtime)
   (let [state (:live-runs runtime)]
     (when-not (and state (:enabled? @state))
       (throw (ex-info "The run record is disabled for this show" {:operation operation})))
     state))
+
+(defn watch-run-take!
+  "Watch the completion of a fresh run launch without pinning its full take
+  in the bounded run record. Returns its epoch, completion promise and a
+  release function. Register outside the owner lock before submitting the launch."
+  [runtime launch-command-id]
+  (let [state (live-runs-state runtime :watch-take)
+        fresh (atom {})
+        watches (or (:take-watches @state) (:take-watches (swap! state update :take-watches #(or % fresh))))
+        epoch (get-in @(:state runtime) [:model :epoch])
+        watch-key [epoch launch-command-id]
+        watch {:completion (promise) :instance (volatile! nil)}
+        [before after] (swap-vals! watches (fn [entries]
+                                            (if (or (contains? entries watch-key)
+                                                    (>= (count entries) signal-tracks/max-stored-recordings))
+                                              entries
+                                              (assoc entries watch-key watch))))]
+    (when (identical? before after)
+      (throw (ex-info "A run take watch is already armed or the watch limit is full"
+                      {:signal-tracks/error :run-watch-unavailable :launch-command-id launch-command-id})))
+    {:epoch epoch :completion (:completion watch)
+     :release! (fn [] (swap! watches #(if (identical? watch (get % watch-key)) (dissoc % watch-key) %)))}))
 
 (declare sync-live-runs! live-parameter-devices)
 
@@ -5205,6 +6819,22 @@
                 {:status :none}))))
         (finally (.decrementAndGet waiters))))))
 
+(def ^:private shader-edit-keys
+  "The :shader keys Studio and the REPL edit (#673); a nil value removes one."
+  [:glsl :size :fps :viewport :uniforms :kind])
+
+(defn- submit-shader-version!
+  "Publish effect with this :shader block and :params as its next version
+  through the ordinary definition command, carrying the undo history step
+  `edit` (see `tolglow.video.edit-history/record-shader`). Guarded by the
+  caller's session and expected version like every definition edit."
+  [runtime effect shader params edit payload expected-version]
+  (submit! runtime :definition (cond-> (merge {:kind :effects
+                                               :definition (-> effect (assoc :shader shader :params params) (update :version inc))
+                                               :video/shader-edit edit}
+                                              (select-keys payload [:runtime-id :expected-epoch]))
+                                 expected-version (assoc :expected-version expected-version))))
+
 (defn video-action!
   "Video sources, strip mappings (#672) and 3D surfaces (#674) for Ring and the REPL.
   :status       source status, sampled strip colours from the latched frame and
@@ -5228,7 +6858,17 @@
   :save-glsl    publish {:effect-id :glsl :expected-version} as the effect's
                 next version through the definition command; returns its
                 receipt. Running instances reload it, and a version that
-                does not compile keeps rendering the last working one"
+                does not compile keeps rendering the last working one
+  :save-shader  publish {:effect-id :shader {…} :params {…} :expected-version}:
+                the :shader keys :glsl :size :fps :viewport :uniforms :kind
+                and :params entries replace the effect's (nil removes one),
+                as its next version, recorded for :undo-shader (#673)
+  :undo-shader / :redo-shader
+                publish {:effect-id :expected-version}'s previous (or undone)
+                :shader block and parameters as the next version
+  :edit {:op :undo} / {:op :redo}
+                undo or redo the newest video settings edit (strips, sources,
+                mappings, surfaces); see `tolglow.video.edit-history`"
   [runtime operation payload]
   (case operation
     :status (let [state @(:state runtime)]
@@ -5252,17 +6892,37 @@
                   {:compiled? false :message (:message (first errors)) :errors errors}
                   (shader-producer/audition! (:shader-video runtime)
                                              (video-shader/afterglow-shader (cond-> shader (:glsl payload) (assoc :glsl (:glsl payload)))))))
-    :save-glsl (let [{:keys [effect-id glsl expected-version]} payload
-                     effect-id (cond-> effect-id (string? effect-id) keyword)
-                     effect (get-in @(:state runtime) [:model :registry :effects effect-id])]
-                 (if-not (video-shader/shader? effect)
-                   (doto (promise) (deliver {:status :rejected :message "No shader effect with that id"}))
-                   ;; The next version through the ordinary definition command,
-                   ;; guarded by the caller's session like every definition edit.
-                   (submit! runtime :definition (cond-> (merge {:kind :effects
-                                                                :definition (-> effect (assoc-in [:shader :glsl] glsl) (update :version inc))}
-                                                               (select-keys payload [:runtime-id :expected-epoch]))
-                                                  expected-version (assoc :expected-version expected-version)))))
+    :save-glsl (video-action! runtime :save-shader (-> payload (dissoc :glsl) (assoc :shader {:glsl (:glsl payload)})))
+    :save-shader (let [{:keys [effect-id shader params expected-version]} payload
+                       effect-id (cond-> effect-id (string? effect-id) keyword)
+                       effect (get-in @(:state runtime) [:model :registry :effects effect-id])
+                       patch (select-keys shader shader-edit-keys)]
+                   (if-not (video-shader/shader? effect)
+                     (doto (promise) (deliver {:status :rejected :message "No shader effect with that id"}))
+                     (submit-shader-version! runtime effect
+                                             (reduce-kv (fn [s k v] (if (nil? v) (dissoc s k) (assoc s k v))) (:shader effect) patch)
+                                             (reduce-kv (fn [ps k v] (if (nil? v) (dissoc ps k) (assoc ps k v))) (:params effect {}) (or params {}))
+                                             {:effect-id effect-id :op :edit :from (:version effect)}
+                                             payload expected-version)))
+    (:undo-shader :redo-shader)
+    (let [{:keys [effect-id expected-version]} payload
+          effect-id (cond-> effect-id (string? effect-id) keyword)
+          direction (if (= :undo-shader operation) :undo :redo)
+          model (:model @(:state runtime))
+          effect (get-in model [:registry :effects effect-id])
+          restore (video-history/shader-restore model effect-id direction)
+          older (when restore (get-in model [:registry :versions [:effects effect-id restore]]))]
+      (cond
+        (not (video-shader/shader? effect))
+        (doto (promise) (deliver {:status :rejected :message "No shader effect with that id"}))
+        (not (video-shader/shader? older))
+        (doto (promise) (deliver {:status :rejected :code (keyword "video" (str "nothing-to-" (name direction)))
+                                  :message (str "Nothing to " (name direction) " for this shader")}))
+        :else
+        ;; The older block and the parameters it reads, as the next version.
+        (submit-shader-version! runtime effect (:shader older) (:params older)
+                                {:effect-id effect-id :op direction :from (:version effect) :restore restore}
+                                payload expected-version)))
     :edit (let [receipt (submit! runtime :video-mapping (dissoc payload :runtime-id :expected-epoch))]
             receipt)
     :syphon (video-hub/list-syphon (:video runtime))
@@ -5335,7 +6995,7 @@
    (when-not (and (number? frame-rate) (<= 1 frame-rate 120)) (throw (ex-info "Frame rate must be 1..120" {})))
    (let [recovery-options (recovery/options (:recovery options))
          sink (open-sink! options)
-         runtime (try (create-runtime (merge {:adaptive-keyframes {:enabled? true} :background-compile true} options
+         runtime (try (create-runtime (merge {:adaptive-keyframes {:enabled? true} :background-compile true :background-observers true} options
                                              {:sink sink :independent-output? true}))
                       (catch Throwable error
                         (when sink

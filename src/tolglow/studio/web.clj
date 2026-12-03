@@ -4,6 +4,7 @@
   (:require [tolglow.studio.access :as access]
             [tolglow.studio.origin :as origin]
             [clojure.data.json :as json]
+            [tolglow.cue-staging :as cue-staging]
             [tolglow.data :as data]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.operator-history :as operator-history]
@@ -241,7 +242,7 @@
    "/api/import" :import "/api/auto" :auto
    "/api/response" :response "/api/response/release" :response-release
    "/api/response/delete" :response-delete "/api/page/generate" :page-generate "/api/settings" :settings
-   "/api/variable-block" :variable-block
+   "/api/variable-block" :variable-block "/api/agent-goal" :agent-goal
    "/api/modulation/bind" :modulation-bind "/api/modulation/unbind" :modulation-unbind
    "/api/modulation/start" :modulation-start "/api/modulation/stop" :modulation-stop
    "/api/modulation/hold" :modulation-hold "/api/modulation/resume" :modulation-resume
@@ -265,23 +266,46 @@
         unavailable-message (constantly (data-response 503 {:message unavailable-message}))
         :else not-found))
 
-(defn- await-acknowledgement [reply]
-  (acknowledgement (deref reply 5000 {:status :pending :message "Command remains queued"})))
+(defn- await-acknowledgement
+  ([reply] (await-acknowledgement reply nil))
+  ([reply receipt-id]
+   ;; A pending reply names the client's receipt, which the projection
+   ;; settles later (#811).
+   (acknowledgement (deref reply 5000 (cond-> {:status :pending :message "Command remains queued"}
+                                        (string? receipt-id) (assoc :receipt-id receipt-id))))))
+
+(def issuer-operations
+  "Operations whose :source names who issued them, which decides human
+  override precedence, agent limits and who owns a scheduled event, a held
+  launch or a connected surface. Elsewhere :source is request data, such as
+  definition text or a video source. Goals (#857) join them, so a client
+  cannot claim the REPL, an agent or automation as a goal's author."
+  #{:command :auto :settings :lighting-scene :agent-goal})
+
+(defn listener-source
+  "The source this listener assigns to a request: every HTTP client speaks as
+  the web operator surface. A client's own :adapter and any other field are
+  ignored, so it cannot claim to be the REPL, an agent, auto, a controller or
+  a device's connection. Its :session-id is kept as the tab's label (heartbeat
+  lease, held launches, its own cancels); it confers no adapter rights."
+  [json-params]
+  (let [session (get-in json-params [:source :session-id])]
+    (cond-> {:adapter :web}
+      (and (string? session) (<= 1 (count session) 128)) (assoc :session-id session))))
 
 (defn- submit-handler [submit! heartbeat! operation]
   (fn [{:keys [json-params]}]
     (heartbeat! (get-in json-params [:source :session-id]))
     (let [payload (cond-> json-params
-                    ;; Only a device's own connection may speak as that surface (#705).
-                    (and (= operation :command) (= "control-surface" (some-> (:op json-params) namespace))
-                         (#{:surface "surface"} (get-in json-params [:source :adapter])))
-                    (assoc-in [:source :adapter] :web)
+                    (issuer-operations operation) (assoc :source (listener-source json-params))
                     (and (= operation :command) (= :page/put (:op json-params))
                          (vector? (get-in json-params [:page :cells])))
                     (update-in [:page :cells] #(into {} (map (fn [{:keys [x y cue-id]}] [[x y] cue-id])) %))
                     (and (= operation :definition) (contains? json-params :source))
-                    (assoc :definition (data/read-edn (:source json-params))))]
-      (await-acknowledgement (submit! operation payload)))))
+                    (assoc :definition (data/read-edn (:source json-params)))
+                    (#{:definition :composition-run :template-group-launch :template-group-relaunch} operation)
+                    (assoc :origin (listener-source json-params)))]
+      (await-acknowledgement (submit! operation payload) (:receipt-id payload)))))
 
 (def ^:private history-operations #{:history/undo :history/redo :history/select})
 
@@ -315,11 +339,39 @@
                             (deref reply history-ack-timeout-ms {:status :pending :message "Command remains queued"}))]
           (if (= :pending (:status result)) (data-response 202 result) (acknowledgement result)))))))
 
-(defn- command-handler [submit! heartbeat! submit-history!]
+(defn- staged-edit?
+  "A staged cue edit (#477) records operator history, so it carries the
+  listener's operator authority like history travel does."
+  [{:keys [op] :as payload}]
+  (or (= :cue-stage/edit op)
+      (and (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel} op) (contains? payload :stage-id))))
+
+(def ^:private staged-edit-keys
+  [:op :stage-id :stage-sequence :param :value :command-id :control-id :gesture-id :sequence :last-sequence
+   :temporary? :epoch :show-id :runtime-id])
+
+(defn- staged-edit-handler [submit-history! heartbeat!]
+  (fn [{:keys [json-params] :as request}]
+    (heartbeat! (get-in json-params [:source :session-id]))
+    (if-let [authority (access/operator-authority request)]
+      ;; Only the edit's own fields pass; the listener assigns the source (#895).
+      (let [payload (assoc (select-keys json-params staged-edit-keys) :source (listener-source json-params))]
+        (await-acknowledgement (submit-history! payload (assoc authority ::operator-history/stream-outcome? true))))
+      (acknowledgement {:status :rejected :code :operator-required :command-id (:command-id json-params)
+                        :message "Edit history requires a trusted operator"}))))
+
+(defn- command-handler [submit! heartbeat! submit-history! submit-staged-action!]
   (let [submit (submit-handler submit! heartbeat! :command)
-        history (available submit-history! "Operator history unavailable" (history-handler submit-history!))]
+        stage-action (submit-handler submit-staged-action! heartbeat! :command)
+        history (available submit-history! "Operator history unavailable" (history-handler submit-history!))
+        staged (available submit-history! "Operator history unavailable" (staged-edit-handler submit-history! heartbeat!))]
     (fn [request]
-      (if (history-operations (get-in request [:json-params :op])) (history request) (submit request)))))
+      (cond
+        (history-operations (get-in request [:json-params :op])) (history request)
+        (staged-edit? (:json-params request)) (staged request)
+        (and submit-staged-action! (access/operator-authority request)
+             (cue-staging/stage-actions (get-in request [:json-params :op]))) (stage-action request)
+        :else (submit request)))))
 
 (defn- query-fields [request defaults]
   (reduce-kv (fn [result k v] (assoc result k (get (:query-params request) (name k) v)))
@@ -336,7 +388,7 @@
 (defn- get-routes
   [{:keys [snapshot! materials! definition! export! heartbeat! provider-get! chat-history! patch! checkpoint!
            app-agent! fixture! rdm! audio! video! sync! section-reference! waveform! workspace! terminal! sensor! repl! calibration! photometry! fog-calibration! event-subscribers! show-identity!
-           capture! live-runs! live-launcher! parameter-frames!]}]
+           capture! live-runs! live-launcher! parameter-frames! agent-observation!]}]
   (merge
    {;; The runtime, show and epoch a window binds to before it loads Studio (#669).
     "/api/identity" (available show-identity! "Show identity unavailable" (fn [_] (ok (show-identity!))))
@@ -344,6 +396,18 @@
     "/api/fog-calibration" (available fog-calibration! "Venue calibration unavailable" (fn [_] (ok (fog-calibration!))))
     "/api/photometry" (available photometry! "Fixture photometry unavailable" (fn [_] (ok (photometry!))))
     "/api/calibration" (available calibration! "Rig calibration unavailable" (fn [_] (ok (calibration!))))
+    ;; tolglow-agent-obs/1 (#849): the projection show/agent-observation returns,
+    ;; as its canonical wire JSON. Read-only; base, profile and have are optional.
+    "/api/agent/observation"
+    (available agent-observation! "Agent observation unavailable"
+               (fn [{:keys [query-params]}]
+                 {:status 200 :headers {"Content-Type" "application/json; charset=utf-8" "Cache-Control" "no-store"}
+                  :body (agent-observation! :observe query-params)}))
+    "/api/agent/observation/page"
+    (available agent-observation! "Agent observation unavailable"
+               (fn [{:keys [query-params]}]
+                 {:status 200 :headers {"Content-Type" "application/json; charset=utf-8" "Cache-Control" "no-store"}
+                  :body (agent-observation! :page query-params)}))
     "/api/state" (fn [{:keys [query-params]}]
                    (heartbeat! (get query-params "session"))
                    (ok (snapshot! query-params)))
@@ -482,14 +546,14 @@
              [(str prefix suffix)
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
-(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! heartbeat! provider-put! chat! chat-select!
+(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
                              app-agent! checkpoint! cue-variation-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! parameter-frames!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
-              [path (if (= :command op) (command-handler submit! heartbeat! submit-history!)
+              [path (if (= :command op) (command-handler submit! heartbeat! submit-history! submit-staged-action!)
                                       (submit-handler submit! heartbeat! op))]))
    (post-actions "/api/application-agents/" app-agent! ok
                  {"configure" :configure "start" :start "cancel" :cancel} "Application agents unavailable")
@@ -506,7 +570,17 @@
    (post-actions "/api/video/shader/" video! ok {"audition" :audition} "Video mapping unavailable")
    {"/api/video/shader/save"
     (available video! "Video mapping unavailable"
-               #(await-acknowledgement (video! :save-glsl (:json-params %))))}
+               #(await-acknowledgement (video! :save-glsl (:json-params %))))
+    ;; Uniforms, size and rate as the next version, and its undo/redo (#673).
+    "/api/video/shader/edit"
+    (available video! "Video mapping unavailable"
+               #(await-acknowledgement (video! :save-shader (:json-params %))))
+    "/api/video/shader/undo"
+    (available video! "Video mapping unavailable"
+               #(await-acknowledgement (video! :undo-shader (:json-params %))))
+    "/api/video/shader/redo"
+    (available video! "Video mapping unavailable"
+               #(await-acknowledgement (video! :redo-shader (:json-params %))))}
    (post-actions "/api/fixtures/" fixture! acknowledgement
                  {"search" :search "refresh" :refresh "fetch" :fetch "import" :import "publish" :publish "patch" :patch
                   "aim-check" :aim-check "aim-fit" :aim-fit})

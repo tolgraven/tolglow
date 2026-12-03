@@ -162,6 +162,7 @@ matching keys:
 | Auto planner | Beat interval timer anchor and `:next-at-beat`. |
 | Parameter modulation | Anchor/next beat, interpolation boundaries, finite human-hold deadlines and last beat, through `modulation/rebase-clock`. |
 | Signal routing | The `:routing :state` clock/observation/envelope musical anchors, through `integrations.patch/rebase-clock`; queued `:pending` observations and learned `:ports` clock beats shift by the same offset. |
+| Beat scheduler | Through `event-subscribers/rebase-clock`: relative subscriber and scheduled waits (`:due-beat`, the triggering event's `:time :beat`); beat ramps' `:start`, `:end` and `:due-start`; recent outcomes' `:at-beat`, `:due-beat` and beat-ramp `:start`/`:end`, each adding the offset to `:rebased-beats`. Absolute `:at` events behind the new beat are reported missed, and `:grid` steps re-quantize. Millisecond ramps, `:started-ms` and outcome `:time-ms` keep their instants. See [scheduling](scheduler.md#projection). |
 
 Paused effect clock offsets are elapsed quantities, so `:clock-offset-ms` and
 `:clock-offset-beats` are preserved. Private system clocks share the global
@@ -191,11 +192,18 @@ before merging a discontinuous captured clock, once per source/epoch/backwards
 transition. A selected external source that has not supplied a clock pauses local
 musical progress until its first capture arrives.
 
-A backward beat with the same source is also a discontinuity. A forward seek
-needs the source to change its epoch or explicitly signal that event; a large
-number alone cannot tell whether time genuinely elapsed. The host should invoke
-rebasing before composition, modulation, routing and engine advancement so none
-sees a mixture of old anchors and new global beat.
+A backward beat rebases local anchors and fences output presentation. On the
+same source and epoch, a correction of at most `subscribers/phase-tolerance`
+(1/4 beat) keeps the musical targets of scheduled `:grid` and `:at` events,
+pending grid cue launches and a scheduled Room apply. They fire once when the
+transport reaches their targets (#936). A larger backward jump or an explicit
+source or epoch change re-quantizes `:grid` events and marks pending launches
+and applies as missed. A forward seek needs an epoch change or an explicit
+signal from the source. When tempo-only Link falls back to the local clock, a
+short forward step still fires the scheduler events it crosses. Pending grid
+launches, the Room apply and output presentation still see the clock change.
+The host applies the rebase before composition, modulation, routing and engine
+advancement.
 
 An ordinary delayed frame still follows each subsystem's bounded catch-up policy.
 For example, modulation preserves every missed random sample within its explicit

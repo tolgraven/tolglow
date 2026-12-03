@@ -4,6 +4,8 @@
   positions through the shared tolglow.knob-presets commands."
   (:require [tolglow.authoring.cue-variations :as ratios]
             [tolglow.authoring.variation-control :as variations]
+            [tolglow.controllers.push-color :as color]
+            [tolglow.controllers.push-xyz :as xyz]
             [tolglow.knob-presets :as knob-presets]))
 
 (def ^:private ratio-grid
@@ -134,11 +136,17 @@
   drawn in a paler tint than one that still matches."
   {:empty [14 14 18] :stored [30 190 110] :selected [235 235 235] :selected-moved [120 150 255]})
 
-(defn- knob-preset-color [{:keys [state matches?]}]
-  (knob-preset-colors (cond (= :empty state) :empty
-                            (and (= :selected state) matches?) :selected
-                            (= :selected state) :selected-moved
-                            :else :stored)))
+(defn knob-preset-state
+  "A knob-look cell's pad state: :empty, :stored, :selected, or
+  :selected-moved for a selected look whose knobs have since moved."
+  [{:keys [state matches?]}]
+  (cond (= :empty state) :empty
+        (and (= :selected state) matches?) :selected
+        (= :selected state) :selected-moved
+        :else :stored))
+
+(defn- knob-preset-color [cell]
+  (knob-preset-colors (knob-preset-state cell)))
 
 (defn- knob-preset-projection
   "Top-row cells from the shared knob-look projection. The view keeps each
@@ -239,12 +247,24 @@
 (def pad-overlay {:input push-2-input :project overlay-projection})
 
 (def push-3-pad-overlay
-  {:open-encoder open-ratio-encoder
+  {:open-encoder (fn [model instance-id param positions]
+                   (or (open-ratio-encoder model instance-id param positions)
+                       (xyz/open-encoder model instance-id param positions)
+                       (color/open-encoder model instance-id param positions)))
+   :edit-encoder (fn [selection event]
+                   (case (:layout selection)
+                     :xyz-pads (xyz/edit-encoder selection event)
+                     :color-pads (color/edit-encoder selection event)
+                     nil))
    :input (fn [selection event model context]
-            (if (= :beat-ratios (:layout selection))
-              (ratio-input selection (:position event) (:presented context) model)
+            (case (:layout selection)
+              :beat-ratios (ratio-input selection (:position event) (:presented context) model)
+              :xyz-pads (xyz/input selection (:position event) (:presented context))
+              :color-pads (color/input selection (:position event) (:presented context))
               (input selection event model context)))
    :project (fn [selection model prior]
-              (if (= :beat-ratios (:layout selection))
-                (ratio-projection selection model prior)
+              (case (:layout selection)
+                :beat-ratios (ratio-projection selection model prior)
+                :xyz-pads (xyz/project selection model prior)
+                :color-pads (color/project selection model prior)
                 (overlay-projection selection model prior)))})

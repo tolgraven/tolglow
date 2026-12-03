@@ -249,23 +249,24 @@
   captures the template's :version, the explicitly given :bindings (which
   `relaunch` reuses), the :resolved selector of every used role, and the
   roles bound to a volume that was empty (:empty-roles)."
-  [model {:keys [id placement bindings]} time-ms]
-  (let [group (or (lookup model id) (fail! [:id] "Choose a saved template group"))
-        placement (if (some? placement) placement default-placement)
-        _ (when-not (run-name? placement) (fail! [:placement] "A placement is a keyword or name without /"))
-        {:keys [bound empty-roles]} (bindings! model group bindings)
-        id (run-id (:id group) placement)
-        held (get-in model [:composition-runs id])
-        _ (when (and held (not (template-run? (:id group) [id held])))
-            (fail! [:placement] "Another run holds this placement's ID"))
-        definition (get-in (composition/save model (derived-macro group id bound) save-opts) [:compositions id])
-        role-id (into {} (map (juxt (comp key-name :id) :id)) (:roles group))
-        by-role (fn [selectors] (into {} (map (fn [[role selector]] [(role-id (key-name role)) selector])) selectors))]
-    (-> (composition/start-definition model definition time-ms)
-        (update-in [:composition-runs id] assoc
-                   :template (cond-> {:id (:id group) :version (:version group) :placement placement
-                                      :bindings (by-role bindings) :resolved (by-role bound)}
-                               (seq empty-roles) (assoc :empty-roles empty-roles))))))
+  ([model request time-ms] (launch model request time-ms nil))
+  ([model {:keys [id placement bindings]} time-ms requester]
+   (let [group (or (lookup model id) (fail! [:id] "Choose a saved template group"))
+         placement (if (some? placement) placement default-placement)
+         _ (when-not (run-name? placement) (fail! [:placement] "A placement is a keyword or name without /"))
+         {:keys [bound empty-roles]} (bindings! model group bindings)
+         id (run-id (:id group) placement)
+         held (get-in model [:composition-runs id])
+         _ (when (and held (not (template-run? (:id group) [id held])))
+             (fail! [:placement] "Another run holds this placement's ID"))
+         definition (get-in (composition/save model (derived-macro group id bound) save-opts) [:compositions id])
+         role-id (into {} (map (juxt (comp key-name :id) :id)) (:roles group))
+         by-role (fn [selectors] (into {} (map (fn [[role selector]] [(role-id (key-name role)) selector])) selectors))]
+     (-> (composition/start-definition model definition time-ms requester)
+         (update-in [:composition-runs id] assoc
+                    :template (cond-> {:id (:id group) :version (:version group) :placement placement
+                                       :bindings (by-role bindings) :resolved (by-role bound)}
+                                (seq empty-roles) (assoc :empty-roles empty-roles)))))))
 
 (defn relaunch
   "Launch a running placement again with the current template: the bindings
@@ -273,15 +274,16 @@
   the template's current defaults for every other role. So a role the
   template dropped never refuses the relaunch, and a changed default applies.
   Studio's Relaunch on a Changed placement sends this."
-  [model {:keys [id placement]} time-ms]
-  (let [group (or (lookup model id) (fail! [:id] "Choose a saved template group"))
-        placement (if (some? placement) placement default-placement)
-        [_ run] (or (first (filter (fn [[_ run]] (= (key-name placement) (key-name (get-in run [:template :placement]))))
-                                   (placements model (:id group))))
-                    (fail! [:placement] "This placement is not running"))
-        roles (set (map (comp key-name :id) (:roles group)))
-        given (into {} (filter (fn [[role _]] (contains? roles (key-name role)))) (get-in run [:template :bindings]))]
-    (launch model {:id (:id group) :placement (get-in run [:template :placement]) :bindings given} time-ms)))
+  ([model request time-ms] (relaunch model request time-ms nil))
+  ([model {:keys [id placement]} time-ms requester]
+   (let [group (or (lookup model id) (fail! [:id] "Choose a saved template group"))
+         placement (if (some? placement) placement default-placement)
+         [_ run] (or (first (filter (fn [[_ run]] (= (key-name placement) (key-name (get-in run [:template :placement]))))
+                                    (placements model (:id group))))
+                     (fail! [:placement] "This placement is not running"))
+         roles (set (map (comp key-name :id) (:roles group)))
+         given (into {} (filter (fn [[role _]] (contains? roles (key-name role)))) (get-in run [:template :bindings]))]
+     (launch model {:id (:id group) :placement (get-in run [:template :placement]) :bindings given} time-ms requester))))
 
 (defn stop
   "Stop one placement of a template group, or all of them when `:placement`
