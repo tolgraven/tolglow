@@ -3,6 +3,8 @@
   (:require [afterglow.render.frame :as render]
             [afterglow.render.optics :as optics]
             [afterglow.render.photometry :as photometry]
+            [clojure.set :as set]
+            [clojure.walk :as walk]
             [tolglow.automation.prediction :as prediction]
             [tolglow.compiler :as compiler]
             [tolglow.compiler.capability :as capability]
@@ -12,7 +14,8 @@
             [tolglow.rig.capability-rules :as rules]
             [tolglow.rig.pixel-layout :as pixel-layout]
             [tolglow.rig.reflections :as reflections]
-            [tolglow.rig.surfaces :as surfaces]))
+            [tolglow.rig.surfaces :as surfaces]
+            [tolglow.spatial.targets :as selection]))
 
 (def table
   "Ordered candidate IDs by attribute. New transforms are added as data here
@@ -171,14 +174,17 @@
   (some #(and (map? %) (contains? attributes (:attribute %)))
         (tree-seq coll? seq (get-in effect [:layer :transforms]))))
 
-(defn- scope-problem [target-id effect cue]
+(defn- cue-definition-problem [effect cue]
   (let [errors (compiler/definition-errors :cues cue {:publication? true})]
     (cond
       (seq errors) {:reason :invalid-cue :errors errors}
       (or (not= (:id effect) (:effect-id cue))
           (and (:effect-version cue) (not= (:version effect) (:effect-version cue))))
-      {:reason :cue-effect-mismatch}
-      (not (addressed? target-id effect)) {:reason :target-outside-effect})))
+      {:reason :cue-effect-mismatch})))
+
+(defn- scope-problem [target-id effect cue]
+  (or (cue-definition-problem effect cue)
+      (when-not (addressed? target-id effect) {:reason :target-outside-effect})))
 
 (defn zoom-candidates
   "Audition static normalized zoom writes on one already matched target head.
@@ -688,6 +694,152 @@
         (catch clojure.lang.ExceptionInfo error
           (candidate-error base error))))))
 
+(defn- pixel-layout-entry [rig id]
+  (when-let [heads (get (layout-pixels rig [id]) id)]
+    (let [spec (some #(when (= id (:id %)) %) (:pixel-layouts rig))]
+      (pixel-layout/positions spec [0])
+      {:spec spec :heads heads})))
+
+(defn- layout-kind [{:keys [shape closed?]}]
+  (case shape
+    (:path "path" nil) (when-not closed? :strip)
+    (:grid "grid") :matrix
+    nil))
+
+(defn- layout-geometry [source target]
+  (let [direction (mapv (comp layout-kind :spec) [source target])
+        strip (if (= [:strip :matrix] direction) source target)
+        matrix (if (= [:strip :matrix] direction) target source)
+        {:keys [rows columns]} (:spec matrix)]
+    (when (and (#{[:strip :matrix] [:matrix :strip]} direction)
+               (< 1 rows) (< 1 columns) (= columns (count (:heads strip))))
+      {:id (if (= [:strip :matrix] direction) :extrude :sample-row)
+       :strip strip :matrix matrix})))
+
+(defn- matrix-row [{:keys [spec heads]} row]
+  (mapv #(nth heads (pixel-layout/grid-wire-index spec row %)) (range (:columns spec))))
+
+(defn- layout-mapping [{:keys [id strip matrix]} row]
+  (let [strip-ids (mapv :id (:heads strip))
+        rows (get-in matrix [:spec :rows])]
+    (if (= :extrude id)
+      (let [{:keys [spec heads]} matrix]
+        (mapv (fn [column source-id]
+                {:column column :source-id source-id
+                 :target-ids (mapv (fn [r] (:id (nth heads (pixel-layout/grid-wire-index spec r column))))
+                                   (range rows))})
+              (range) strip-ids))
+      (mapv (fn [column source target-id]
+              {:row row :column column :source-id (:id source) :target-ids [target-id]})
+            (range) (matrix-row matrix row) strip-ids))))
+
+(defn- source-cue-scope [rig selector]
+  (cond
+    (or (nil? selector) (= :all selector)) (into #{} (map :id) (:fixtures rig))
+    (or (:fixture-ids selector) (:group-id selector))
+    (try (set (selection/resolve-ids {:rig rig} selector))
+         (catch clojure.lang.ExceptionInfo _ nil))))
+
+(defn- layout-entries [rig source-ids effect selector]
+  (let [source-scope (set source-ids)
+        all-ids (into #{} (map :id) (:fixtures rig))
+        cue-scope (source-cue-scope rig selector)
+        effect-scope (set (or (:targets effect) all-ids))
+        scoped (set/intersection cue-scope effect-scope)
+        entries (registry/output-entries (:outputs effect))]
+    (when (and cue-scope (set/subset? source-scope scoped)
+               (set/subset? effect-scope all-ids)
+               (every? (fn [{:keys [targets]}]
+                         (if targets (every? source-scope targets) (= source-scope scoped)))
+                       entries))
+      (mapv (fn [entry] (if (:targets entry) entry (assoc entry :targets source-ids))) entries))))
+
+(defn- optional-coordinates? [n coordinates]
+  (or (nil? coordinates)
+      (and (vector? coordinates) (= n (count coordinates))
+           (every? registry/finite-number? coordinates))))
+
+(defn- source-coordinates? [{:keys [position surface-uv]}]
+  (and (optional-coordinates? 3 position) (optional-coordinates? 2 surface-uv)))
+
+(defn- source-expression [fixture value]
+  (let [position (or (:position fixture) [0 0 0])]
+    (walk/postwalk
+     (fn [form]
+       (case (:op form)
+         :position (nth position ({:x 0 :y 1 :z 2} (:axis form)))
+         :surface-uv (nth (or (:surface-uv fixture) position) ({:u 0 :v 1} (:axis form)))
+         form))
+     value)))
+
+(defn- spatial-layout-entries [heads mapped entries outputs]
+  (into [] cat
+        (map (fn [entry output]
+               (if (some #{[:position] [:surface-uv]} (:inputs output))
+                 (let [targets (set (:targets entry))]
+                   (into [] (comp (filter (fn [{:keys [id]}] (and (mapped id) (targets id))))
+                                  (map (fn [fixture]
+                                         (-> entry
+                                             (assoc :targets [(:id fixture)])
+                                             (update :value #(source-expression fixture %))))))
+                         heads))
+                 [entry]))
+             entries outputs)))
+
+(defn- layout-density-candidates
+  [model {:keys [source-rig source-layout target-layout sample-row effect cue] :as request}]
+  (let [base (dissoc (result-base :density nil) :target-id)
+        fail #(assoc base :reason %)]
+    (cond
+      (or (not-every? rules/fixture-type-id? [source-layout target-layout])
+          (not (vector? (:fixtures source-rig)))
+          (some #(contains? request %) [:source-head :source-heads :source-samples :target-layouts :target-id :target-ids]))
+      (fail :invalid-layout-mapping)
+      (some #(contains? effect %) [:reactive :layer :modulation :scene-owner])
+      (fail :unsupported-layout-effect)
+      :else
+      (try
+        (let [source (pixel-layout-entry source-rig source-layout)
+              target (pixel-layout-entry (:rig model) target-layout)
+              {:keys [id matrix] :as geometry} (when (and source target) (layout-geometry source target))
+              n-rows (get-in matrix [:spec :rows])
+              explicit-row? (contains? request :sample-row)
+              row (if explicit-row? sample-row (when (and n-rows (odd? n-rows)) (quot n-rows 2)))
+              errors (registry/validate-definition :effects effect)
+              cue-error (cue-definition-problem effect cue)
+              source-ids (mapv :id (:heads source))
+              invalid-head (first (remove source-coordinates? (:heads source)))]
+          (cond
+            (nil? geometry) (fail :incompatible-pixel-layout)
+            invalid-head (assoc (fail :invalid-source-coordinates) :fixture-id (:id invalid-head))
+            (and (= :extrude id) explicit-row?) (fail :unexpected-sample-row)
+            (and (= :sample-row id) (nil? row) (not explicit-row?)) (fail :ambiguous-sample-row)
+            (and (= :sample-row id) (not (and (integer? row) (<= 0 row (dec n-rows)))))
+            (fail :invalid-sample-row)
+            (seq errors) (assoc base :reason :invalid-effect :errors errors)
+            cue-error (merge base cue-error)
+            :else
+            (if-let [entries (layout-entries source-rig source-ids effect (:selector cue))]
+              (let [{:keys [outputs block-plan shader]} (compiler/compile-plan effect)
+                    report (layout-mapping geometry row)
+                    by-source (into {} (map (juxt :source-id :target-ids)) report)
+                    selected (into #{} (mapcat :targets) entries)
+                    target-ids (into [] (comp (filter #(selected (:source-id %))) (mapcat :target-ids)) report)]
+                (cond
+                  (not (density-outputs? (set source-ids) entries)) (fail :layouts-need-scoped-rgb-outputs)
+                  (or block-plan shader (some :video outputs)) (fail :unsupported-layout-effect)
+                  (empty? target-ids) (fail :no-layout-sample-output)
+                  :else
+                  (audition-density model base id effect cue
+                                    (spatial-layout-entries (:heads source) by-source entries outputs)
+                                    target-ids by-source report)))
+              (fail :unsupported-layout-scope))))
+        (catch clojure.lang.ExceptionInfo error
+          (let [{layout-error :rig/error :keys [path]} (ex-data error)]
+            (if (= :invalid-pixel-layout layout-error)
+              (assoc (fail :incompatible-pixel-layout) :path path)
+              (candidate-error base error))))))))
+
 (defn candidates
   "Build and audition effect/cue candidates for already matched targets.
   Takes the same request as zoom-candidates plus :attribute. XR6 :white
@@ -700,13 +852,18 @@
   dimmer writes from :source-heads into whole pixel layouts via :target-layouts
   (source fixture ID to destination layout ID). The reverse uses :source-rig
   and :source-samples (destination fixture ID to {:layout-id :pixel-index}),
-  where each zero-based pixel index names one explicit point in its layout."
+  where each zero-based pixel index names one explicit point in its layout.
+  Supply :source-rig, :source-layout, and :target-layout for strip/matrix
+  substitution at matching column counts. An optional zero-based :sample-row
+  chooses a matrix row. The unique middle row is used when omitted."
   [model {:keys [attribute target-id] :as request}]
   (case attribute
     :zoom (zoom-candidates model request)
     (:white :color) (emitter-candidates model request)
     :aim (motion-candidates model request)
-    :density (if (contains? request :source-samples)
-               (point-sample-candidates model request)
-               (density-block-candidates model request))
+    :density (cond
+               (some #(contains? request %) [:source-layout :target-layout :sample-row])
+               (layout-density-candidates model request)
+               (contains? request :source-samples) (point-sample-candidates model request)
+               :else (density-block-candidates model request))
     (assoc (result-base attribute target-id) :reason :unsupported-attribute)))

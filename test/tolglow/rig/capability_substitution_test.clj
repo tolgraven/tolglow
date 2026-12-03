@@ -11,6 +11,7 @@
             [tolglow.persistence :as persistence]
             [tolglow.rig.capability-rules :as rules]
             [tolglow.rig.capability-substitution :as substitution]
+            [tolglow.rig.pixel-layout :as layouts]
             [tolglow.show :as show]
             [tolglow.showcase :as showcase-show]
             [tolglow.showcase.rig :as showcase]
@@ -92,6 +93,24 @@
   {:source-head source :target-ids wash-ids :receiver-id :stage
    :attribute :aim :effect definition :cue motion-cue})
 
+(defn- accepted-from-studio! [runtime tick type payload]
+  (let [app (web/app {:snapshot! (fn [_] (show/snapshot runtime))
+                      :heartbeat! (constantly nil)
+                      :submit! (fn [operation data]
+                                 (let [reply (show/submit! runtime operation data)]
+                                   (show/tick! runtime tick)
+                                   reply))})
+        uri (if (= :definition type) "/api/definition" "/api/command")
+        data (if (= :definition type)
+               {:kind (:kind payload) :source (pr-str (:definition payload))}
+               payload)
+        encoding "application/transit+json"
+        body (ByteArrayInputStream. (.getBytes ^String (transit/encode data) "UTF-8"))
+        result (app {:request-method :post :uri uri :body body
+                     :headers {"host" "localhost" "accept" encoding "content-type" encoding}})]
+    (is (= 200 (:status result)) (pr-str (transit/decode (:body result))))
+    (is (= :accepted (:status (transit/decode (:body result)))))))
+
 (defn- varied-tempo-capture
   ([model bpm launches] (varied-tempo-capture model bpm launches [0 1 2]))
   ([model bpm launches elapsed-beats]
@@ -101,11 +120,13 @@
          launch-times (mapv (fn [i launch] (:launch-ms launch (+ 3 (* 10 i)))) (range) launches)]
      (try
        (accepted! runtime 0 :command {:op :transport/set :transport {:bpm bpm :playing? true}})
-       (doseq [[launch-ms {:keys [effect cue]}] (map vector launch-times launches)
+       (doseq [[launch-ms {:keys [effect cue studio?]}] (map vector launch-times launches)
                [delta type payload] [[-2 :definition {:kind :effects :definition effect}]
-                                     [-1 :command {:op :cue/put :cue cue}]
+                                     (if studio?
+                                       [-1 :definition {:kind :cues :definition cue}]
+                                       [-1 :command {:op :cue/put :cue cue}])
                                      [0 :command {:op :cue/launch :cue-id (:id cue)}]]]
-         (accepted! runtime (+ launch-ms delta) type payload))
+         ((if studio? accepted-from-studio! accepted!) runtime (+ launch-ms delta) type payload))
        (mapv (fn [beat]
                (show/tick! runtime (+ (peek launch-times) (* beat (/ 60000.0 bpm))))
                (let [snapshot (show/snapshot runtime)
@@ -472,9 +493,141 @@
     (is (= :point-samples-need-fixture-independent-outputs
            (reason (assoc-in request [:effect :outputs 2 :value] (fx/position :x)))))))
 
-(deftest saved-block-order-predates-the-point-sample-candidate
-  (let [value {:schema "xrig-rules/1" :overrides {[:wash :tube] {:density [:blocks]}}}]
-    (is (= [:blocks :sample-point] (get-in (rules/settings value) [:overrides [:wash :tube] :density])))))
+(def ^:private strip-spec
+  {:id :strip :group :strip-pixels :shape :path :color-layout :rgb
+   :points [[0 0 0] [3 0 0]] :pixels 4 :universe 9 :address 1})
+
+(def ^:private matrix-spec
+  {:id :matrix :group :matrix-pixels :shape :grid :color-layout :grb
+   :origin [10 1 4] :row-step [0 0 1] :column-step [1 0 0]
+   :columns 4 :rows 3 :serpentine? true :universe 10 :address 31})
+
+(defn- pixel-layout-model [spec]
+  (update (gig/model) :rig #(layouts/materialize (assoc % :pixel-layouts [spec]))))
+
+(defn- layout-request [source from to effect selector]
+  {:attribute :density :source-rig (:rig source) :source-layout from :target-layout to
+   :effect effect :cue {:id :layout-chase-cue :version 1 :effect-id (:id effect)
+                        :effect-version (:version effect) :selector selector}})
+
+(deftest strip-steps-fill-matrix-columns-and-return-from-the-middle-row
+  (let [strip (pixel-layout-model strip-spec)
+        matrix (pixel-layout-model matrix-spec)
+        strip-ids (layout-heads strip :strip)
+        matrix-ids (layout-heads matrix :matrix)
+        ;; Columns in physical wire order, including the reversed middle row.
+        wire-columns [0 1 2 3 3 2 1 0 0 1 2 3]
+        chases (apply fx/effect :strip-steps {}
+                      (fx/color [1 0 0])
+                      (map-indexed (fn [col id]
+                                     (fx/intensity (fx/pulse {:period {:beats 4} :duty 0.25
+                                                              :phase (* -0.25 col) :high 0.6})
+                                                   {:targets [id]})) strip-ids))
+        authored (assoc (layout-request strip :strip :matrix chases {:group-id :strip-pixels}) :launch-ms 3003)
+        extrusion (substitution/candidates matrix authored)
+        extruded (first (:candidates extrusion))
+        sampling (substitution/candidates strip
+                   (merge (select-keys extruded [:effect :cue])
+                          {:attribute :density :source-rig (:rig matrix)
+                           :source-layout :matrix :target-layout :strip}))
+        sampled (first (:candidates sampling))
+        ambient {:effect (fx/effect :layout-bystander {:targets [:wash-4]}
+                                    (fx/color [0 0 1]) (fx/intensity 0.4))
+                 :cue {:id :bystander-cue :version 1 :effect-id :layout-bystander :effect-version 1}}
+        beats [0.25 1.25 2.25 3.25 4.25]]
+    (is (= :extrude (:default extrusion)) (pr-str (dissoc extrusion :candidates)))
+    (is (= :sample-row (:default sampling)) (pr-str (dissoc sampling :candidates)))
+    (is (= [7 6 5 4] (mapv (fn [{:keys [source-id]}] (.indexOf matrix-ids source-id)) (:report sampled))))
+    (is (= (set matrix-ids) (set (keys (:predicted-look extruded)))))
+    (is (= (set strip-ids) (set (keys (:predicted-look sampled)))))
+    (when (and extruded sampled)
+      (doseq [bpm [60 120]]
+        (testing (str bpm " BPM")
+          (let [capture (fn [model instance]
+                          (varied-tempo-capture model bpm [ambient (assoc instance :launch-ms 3003)] beats))
+                source (capture strip authored)
+                expanded (capture matrix (assoc extruded :studio? true))
+                round-trip (capture strip (assoc sampled :studio? true))
+                source-colors (captured-rgb strip strip-ids source)]
+            (is (= (mapv (fn [active]
+                           (mapv #(if (= active %) [153 0 0] [0 0 0]) (range 4))) [0 1 2 3 0])
+                   source-colors))
+            (is (= (mapv #(mapv % wire-columns) source-colors)
+                   (captured-rgb matrix matrix-ids expanded)))
+            (is (true? (= (mapv :packets source) (mapv :packets round-trip)))
+                "Round-trip universes carry identical DMX bytes")
+            (is (every? #{#{:bystander-cue :layout-chase-cue}} (map :instance-cues expanded)))
+            (is (= (vec (repeat 5 [[0 0 255]])) (captured-rgb matrix [:wash-4] expanded)))))))))
+
+(deftest layout-exchange-retains-authored-source-coordinates
+  (let [strip (pixel-layout-model strip-spec)
+        matrix (pixel-layout-model matrix-spec)
+        strip-ids (layout-heads strip :strip)
+        matrix-ids (layout-heads matrix :matrix)
+        authored (layout-request strip :strip :matrix
+                   (fx/effect :stripe {}
+                     (fx/color (fx/rgb (fx/divide (fx/position :x) 3)
+                                       (fx/saw {:period {:beats 4}}) 0.25)))
+                   {:fixture-ids strip-ids})
+        decision (substitution/candidates matrix authored)
+        proposal (first (:candidates decision))
+        changed-pixel (fn [f]
+                        (update-in authored [:source-rig :fixtures]
+                                   (fn [heads] (mapv #(if (= (strip-ids 2) (:id %)) (f %) %) heads))))
+        nil-position (substitution/candidates matrix (changed-pixel #(assoc % :position nil)))
+        no-position (substitution/candidates matrix (changed-pixel #(dissoc % :position)))
+        invalid-chart (substitution/candidates matrix (changed-pixel #(assoc % :surface-uv [])))
+        beats [0.25 1.25 2.25 3.25]]
+    (is (= :extrude (:default decision)) (pr-str (dissoc decision :candidates)))
+    (is (= :extrude (:default nil-position)))
+    (is (= nil-position no-position))
+    (is (= {:reason :invalid-source-coordinates :fixture-id (strip-ids 2)}
+           (select-keys invalid-chart [:reason :fixture-id])))
+    (when proposal
+      (let [before (captured-rgb strip strip-ids (varied-tempo-capture strip 120 [authored] beats))
+            after (captured-rgb matrix matrix-ids (varied-tempo-capture matrix 120 [proposal] beats))]
+        (is (= [0 85 170 255] (mapv first (first before))))
+        (is (= (mapv #(mapv % [0 1 2 3 3 2 1 0 0 1 2 3]) before) after))))))
+
+(deftest layout-exchange-refuses-ambiguous-geometry-and-output-scope
+  (let [strip (pixel-layout-model strip-spec)
+        matrix (pixel-layout-model matrix-spec)
+        even (pixel-layout-model (assoc matrix-spec :rows 2))
+        width-mismatch (pixel-layout-model (assoc matrix-spec :columns 3))
+        red (fx/effect :red {} (fx/color [1 0 0]))
+        forward (layout-request strip :strip :matrix red {:group-id :strip-pixels})
+        reverse-request (layout-request even :matrix :strip red {:group-id :matrix-pixels})
+        decide (fn [model request] (substitution/candidates model request))]
+    (is (= :ambiguous-sample-row (:reason (decide strip reverse-request))))
+    (is (= :sample-row (:default (decide strip (assoc reverse-request :sample-row 1)))))
+    (doseq [row [-1 2 1.5 nil]]
+      (is (= :invalid-sample-row (:reason (decide strip (assoc reverse-request :sample-row row))))))
+    (is (= :incompatible-pixel-layout (:reason (decide width-mismatch forward))))
+    (is (= :incompatible-pixel-layout
+           (:reason (decide (update-in matrix [:rig :fixtures] pop) forward))))
+    (is (= :incompatible-pixel-layout
+           (:reason (decide (assoc-in matrix [:rig :pixel-layouts 0 :serpentine?] "false") forward))))
+    (is (= :unsupported-layout-scope
+           (:reason (decide matrix (assoc-in forward [:cue :selector] {:group-id :missing})))))
+    (is (= :unsupported-layout-scope
+           (:reason (decide matrix (update forward :cue dissoc :selector)))))
+    (is (= :unsupported-layout-scope
+           (:reason (decide matrix (assoc-in forward [:effect :outputs 0 :targets] [:wash-4])))))
+    (is (= :invalid-layout-mapping
+           (:reason (decide matrix (assoc forward :source-samples {})))))
+    (is (= :unexpected-sample-row (:reason (decide matrix (assoc forward :sample-row 0)))))
+    (is (= (decide matrix forward)
+           (decide matrix (update-in forward [:source-rig :fixtures] #(vec (rseq %))))))))
+
+(deftest saved-density-orders-expand-to-include-layout-exchange
+  (doseq [[saved expanded] [[[:blocks] [:blocks :sample-point :extrude :sample-row]]
+                            [[:blocks :sample-point] [:blocks :sample-point :extrude :sample-row]]
+                            [[:sample-point :blocks] [:sample-point :blocks :extrude :sample-row]]]]
+    (let [pair [:wash :tube]
+          value {:schema "xrig-rules/1" :overrides {pair {:density saved}}}]
+      (is (= expanded (get-in (rules/settings value) [:overrides pair :density])))
+      (is (empty? (:overrides (rules/edit-settings value {:fixture-pair pair :attribute :density
+                                                          :expected-order saved :order nil})))))))
 
 (deftest calibrated-zoom-translates-degrees-in-dmx-order
   (let [definition (effect 0.75)
@@ -779,7 +932,7 @@
         density-row [:settings rules/settings-scope :overrides pair :density]
         legacy [:blocks]
         expanded [:blocks :sample-point]
-        reordered [:sample-point :blocks]
+        reordered [:sample-point :blocks :extrude :sample-row]
         model (assoc-in (target-model typed-target) [:settings rules/settings-scope]
                         {:schema "xrig-rules/1" :overrides {pair {:density legacy}
                                                           other-pair {:zoom footprint-order}}})]
