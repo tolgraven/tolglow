@@ -1095,7 +1095,10 @@
                                (assoc p field s) p))) payload
                          [[:cue-id (get-in model [:registry :cues])]
                           [:page-id (:pages model)]])
-         envelope (merge {:command-id (str (UUID/randomUUID))
+         command-id (if (contains? payload :command-id)
+                      (:command-id payload)
+                      (str (random-uuid)))
+         envelope (merge {:command-id command-id
                           :show-id (:show-id model) :epoch (:epoch model)
                           :source {:adapter :studio :session-id "studio"}}
                          payload {:time-ms time-ms})
