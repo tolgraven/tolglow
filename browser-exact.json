@@ -1,0 +1,60 @@
+{
+  "desktop": {
+    "contentFits": true,
+    "fitsViewport": true,
+    "smallestControl": 44,
+    "order": [
+      "travel-to-colour",
+      "drop",
+      "travel-to-level",
+      "static"
+    ],
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "timeline": [
+      {
+        "bars": 8,
+        "centerOffsetPx": 1
+      },
+      {
+        "bars": 4,
+        "centerOffsetPx": 1
+      },
+      {
+        "bars": 8,
+        "centerOffsetPx": 1
+      }
+    ]
+  },
+  "phone": {
+    "contentFits": true,
+    "fitsViewport": true,
+    "smallestControl": 44,
+    "order": [
+      "travel-to-colour",
+      "travel-to-level",
+      "static",
+      "drop"
+    ],
+    "viewport": {
+      "width": 320,
+      "height": 850
+    },
+    "timeline": [
+      {
+        "bars": 8,
+        "centerOffsetPx": 1
+      },
+      {
+        "bars": 4,
+        "centerOffsetPx": 1
+      },
+      {
+        "bars": 8,
+        "centerOffsetPx": 1
+      }
+    ]
+  }
+}
