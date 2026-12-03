@@ -29,7 +29,7 @@
         (assoc-in [:registry :cues :left-out] (post/blackout-cue :left-out :blackout {:fixture-ids left}
                                                                  :name "Left blackout"))
         (assoc-in [:registry :cues :effect-only-out] {:id :effect-only-out :version 1 :name "Effect-only blackout"
-                                                   :effect-id :blackout :launch-mode :held :selector {:fixture-ids left}})
+                                                   :effect-id :blackout :selector {:fixture-ids left}})
         (update-in [:rig :fixtures] (fn [fixtures]
                                     (mapv #(cond-> % (left-ids (:id %)) (update :groups (fnil conj []) :blackout-side))
                                           fixtures)))
