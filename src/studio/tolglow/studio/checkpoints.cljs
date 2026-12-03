@@ -48,15 +48,38 @@
     (and (original-rig-draft? before) (get-in updated [:ui :rig-dirty?]))
     (assoc-in [:show-checkpoints :operation :draft-before-restore] (rig-draft updated))))
 
+(defn- signal-recovery-feedback [{:keys [status recordings problems]}]
+  (case status
+    (:recovered "recovered")
+    (let [n (count recordings)]
+      {:message (str " Recovered " n " archived signal " (if (= n 1) "recording." "recordings."))})
+
+    (:not-recovered "not-recovered")
+    (let [reasons (into #{} (map (comp keyword :reason)) problems)
+          ids (keep :id problems)]
+      {:message (cond
+                  (some reasons [:file-limit :signal-budget :backup-limit :recording-limit :track-limit])
+                  " Archived signal recordings exceed the recovery limits. Their references were kept."
+
+                  (seq ids)
+                  (str " Archived signal recordings still need recovery (" (str/join ", " (take 4 ids))
+                       (when (> (count ids) 4) (str " and " (- (count ids) 4) " more")) ").")
+
+                  :else " Archived signal recordings still need recovery. Their references were kept.")
+       :error? true})
+
+    nil))
+
 (defn- restored [db kind]
-  (let [error (get-in db [:show-checkpoints :operation :resolution-error])
+  (let [{:keys [resolution-error signal-track-recovery]} (get-in db [:show-checkpoints :operation])
+        feedback (signal-recovery-feedback signal-track-recovery)
         db (cond-> db
              (original-rig-draft? db)
              (update :ui assoc :rig-dirty? false :rig-draft (get-in db [:show :rig])))]
-    (if error
+    (if resolution-error
       (finish db (str "Restored " (checkpoint-name kind) ", but Tolglow could not record it, so other show "
-                      "folders may still offer it: " error) true)
-      (finish db (str "Restored " (checkpoint-name kind) ".") false))))
+                      "folders may still offer it: " resolution-error (:message feedback)) true)
+      (finish db (str "Restored " (checkpoint-name kind) "." (:message feedback)) (boolean (:error? feedback))))))
 
 (defn- same-show? [a b]
   (= (dissoc a :epoch) (dissoc b :epoch)))
@@ -154,10 +177,11 @@
     (assoc effect :dispatch [:checkpoints/refresh])
     effect))
 
-(defn- restore-result [db {:keys [status epoch message reason legacy-resolution-error]}]
+(defn- restore-result [db {:keys [status epoch message reason legacy-resolution-error signal-track-recovery]}]
   (let [db (cond-> db
              (and legacy-resolution-error (get-in db [:show-checkpoints :operation]))
-             (assoc-in [:show-checkpoints :operation :resolution-error] legacy-resolution-error))
+             (assoc-in [:show-checkpoints :operation :resolution-error] legacy-resolution-error)
+             signal-track-recovery (assoc-in [:show-checkpoints :operation :signal-track-recovery] signal-track-recovery))
         {:keys [kind identity]} (get-in db [:show-checkpoints :operation])
         current (identity-of db)]
     (if (and (#{:accepted "accepted"} status) (integer? epoch) (< (:epoch identity) epoch))

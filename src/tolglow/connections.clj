@@ -262,21 +262,22 @@
                           (vals (:runs agent-state)))
                   (map (comp deref :state) (vals (:sessions repl-state)))))))
 
+(defn- export-bundle [model {:keys [bundle audio-state sync-wanted?]}]
+  (let [integrations (assoc (or (:integrations model) {})
+                            :agents (agent-manager/export-state (:agents bundle))
+                            :fixtures (fixture-manager/export-state (:fixtures bundle))
+                            :sync (assoc (sync/export-state (:sync bundle)) :wanted? sync-wanted?)
+                            :repl (repl-manager/export-state (:repls bundle))
+                            :audio-capture audio-state)]
+    (portable! (cond-> {:integrations integrations :reactive (effect-inputs/export-registry (:reactive bundle))}
+                 (contains? model :sensors) (assoc :sensors (sensor-manager/export-state model))))))
+
 (defn export-state
   "Export portable settings/history/cache/reactive state. Unowned integration
   settings (Ableton/Beat Link/sensors) are retained. Host serializes this with
   model publication; managers each capture their own consistent snapshot."
   ([connections] (export-state connections (:model (live-state connections))))
-  ([connections model]
-   (let [{:keys [bundle audio-state sync-wanted?]} (live-state connections)
-         integrations (assoc (or (:integrations model) {})
-                             :agents (agent-manager/export-state (:agents bundle))
-                             :fixtures (fixture-manager/export-state (:fixtures bundle))
-                             :sync (assoc (sync/export-state (:sync bundle)) :wanted? sync-wanted?)
-                             :repl (repl-manager/export-state (:repls bundle))
-                             :audio-capture audio-state)]
-     (portable! (cond-> {:integrations integrations :reactive (effect-inputs/export-registry (:reactive bundle))}
-                  (contains? model :sensors) (assoc :sensors (sensor-manager/export-state model)))))))
+  ([connections model] (export-bundle model (live-state connections))))
 
 (defn publish!
   "Publish one committed model to the reactive graph. Watcher actions remain
@@ -448,6 +449,17 @@
      :model-epoch (:epoch model) :model model :data data :bundle bundle
      :lifecycle (atom :prepared)}))
 
+(defn- restored-state [{:keys [model bundle data]}]
+  {:model model :bundle bundle :integrations (:integrations data)
+   :sync-wanted? (boolean (get-in data [:integrations :sync :wanted?]))
+   :audio-state (or (get-in data [:integrations :audio-capture])
+                    {:version 1 :config nil :capture-wanted? false})})
+
+(defn prepared-export-state
+  "Export the pending replacement's resources for an off-owner backup check."
+  [candidate model]
+  (export-bundle model (restored-state candidate)))
+
 (defn commit-restore!
   "Atomically replace resource ownership. No IO, callbacks, cancellation or
   waits occur here. The host calls this in the same transaction/lock as model
@@ -465,13 +477,9 @@
       (let [retired {:owner connections :bundle (:bundle before)
                      :lifecycle (atom :retired) :generation (:generation before)}]
         (reset! (:state connections)
-                {:closed? false :restoring? false :generation (inc (:generation before))
-                 :model (:model candidate) :integrations (get-in candidate [:data :integrations])
-                 :bundle (:bundle candidate)
-                 :sync-wanted? (boolean (get-in candidate [:data :integrations :sync :wanted?]))
-                 :audio-state (or (get-in candidate [:data :integrations :audio-capture])
-                                  {:version 1 :config nil :capture-wanted? false})
-                 :cleanup-errors (:cleanup-errors before)})
+                (assoc (restored-state candidate)
+                       :closed? false :restoring? false :generation (inc (:generation before))
+                       :cleanup-errors (:cleanup-errors before)))
         (reset! (:lifecycle candidate) :committed)
         retired))))
 

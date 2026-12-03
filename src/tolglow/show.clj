@@ -80,6 +80,7 @@
             [tolglow.expressive :as expressive]
             [tolglow.signals :as signals]
             [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.signal-tracks.legacy :as legacy-tracks]
             [afterglow.reactive :as graph]
             [tolglow.observations :as observations]
             [afterglow.reactive.registry :as reactive-registry]
@@ -196,7 +197,7 @@
 (defn- checkpoint-results [before message-receipts]
   (let [finished (keep (fn [[{::keys [checkpoint-request]} [_ ack]]]
                          (when checkpoint-request
-                           (cond-> (merge checkpoint-request (select-keys ack [:status :epoch]))
+                           (cond-> (merge checkpoint-request (select-keys ack [:status :epoch :signal-track-recovery]))
                              (contains? (:details ack) :received-epoch) (assoc :reason :stale-show-session))))
                        message-receipts)]
     (if (seq finished)
@@ -2285,7 +2286,9 @@
       {:model (staging/collect (staging/begin (:model payload)) :show {:kind :studio :id :import}
                                [{:type :show/restored}])
        :restore? true :restored-output (:frame-output payload)
-       :candidate (:candidate payload) :ack {:status :accepted :epoch (get-in payload [:model :epoch])}})
+       :candidate (:candidate payload)
+       :ack (cond-> {:status :accepted :epoch (get-in payload [:model :epoch])}
+              (:signal-track-recovery payload) (assoc :signal-track-recovery (:signal-track-recovery payload)))})
     (throw (ex-info "Unknown studio operation" {:type type}))))
 
 (defn- adopt-equal-rig!
@@ -4802,6 +4805,17 @@
     (update result :model #(budget-policy/admit-bound model % (requester payload)))
     result))
 
+(defn- restored-frame-model [model]
+  (cond-> (effect-keyframes/without-checkpoints model)
+    (get-in model fog-deadline/saved-ids-path) (update :extensions dissoc ::fog-deadline/saved-automatic-pumps)))
+
+(defn- restored-frame [patch model saved-output]
+  (if saved-output
+    (update saved-output :universes
+            #(fog-deadline/restore-packet patch (get-in model fog-deadline/saved-ids-path)
+                                          (into {} (map (fn [[u values]] [u (byte-array (map unchecked-byte values))])) %)))
+    (render/resolve-frame patch [] {:blackout? true})))
+
 (defn- owner-cycle!
   "The body of one owner cycle (see tick!)."
   [runtime time-ms output-slot]
@@ -4957,15 +4971,8 @@
                      {:parameter-samples params :modulation-view {:overrides random}
                       :resolved-param-overrides (merge-with merge random (:overrides params))
                       :keyframes (effect-keyframes/restored model)
-                      :model (cond-> (effect-keyframes/without-checkpoints model) (get-in model fog-deadline/saved-ids-path)
-                               (update :extensions dissoc ::fog-deadline/saved-automatic-pumps))
-                      :output (if restored-output
-                                (update restored-output :universes
-                                        #(fog-deadline/restore-packet
-                                           (patch! runtime (get-in model [:rig :fixtures]))
-                                           (get-in model fog-deadline/saved-ids-path)
-                                           (into {} (map (fn [[u values]] [u (byte-array (map unchecked-byte values))])) %)))
-                                (render/resolve-frame (patch! runtime (get-in model [:rig :fixtures])) [] {:blackout? true}))
+                      :model (restored-frame-model model)
+                      :output (restored-frame (patch! runtime (get-in model [:rig :fixtures])) model restored-output)
                       :status {:restored? true :frame-ms 0}})
                    (try
                      (let [model (-> (advance-sensors! runtime model time-ms)
@@ -5159,7 +5166,9 @@
 
       :else (deliver reply {:status :rejected :code :unknown-gesture :command-id (:command-id payload)}))))
 
-(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome?]}]
+(declare ^:private check-restored-signal-save!)
+
+(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory]}]
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
@@ -5193,9 +5202,14 @@
                                _ (venue-fog/validate-saved! (:model document))
                                restored-before (persistence/thaw before document)
                                restored (calibration/disarm-restored restored-before)
-                               prepared (connections/prepare-restore (:connections runtime) restored)]
-                           (vreset! candidate prepared)
-                           {:model restored :frame-output (when-not calibration-armed? (:frame-output document)) :candidate prepared})
+                               frame-output (when-not calibration-armed? (:frame-output document))
+                               prepared (connections/prepare-restore (:connections runtime) restored)
+                               _ (vreset! candidate prepared)
+                               {model :model result :result}
+                               (legacy-tracks/prepare restored sidecar-directory
+                                                     #(check-restored-signal-save! runtime prepared % frame-output))]
+                           {:model model :frame-output frame-output :candidate (assoc prepared :model model)
+                            :signal-track-recovery result})
                          (if (= :calibration type)
                            (do
                              (when (= :solved (:op payload)) (throw (ex-info "Solve results must be computed by the host" {})))
@@ -6052,13 +6066,17 @@
                    :defaults (select-keys options [:mapping-policy :param-mappings :cue-mappings])})]
     (expressive/preview model request profile)))
 
-(defn- show-save-model [runtime model output atmosphere capture]
-  (let [model (merge (surface/detach-all (fog-scan/disarm model))
-                     (connections/export-state (:connections runtime) model))
-        capture (live-capture/saved-state capture)]
+(defn- save-model [model output atmosphere integration-state]
+  (let [model (merge (surface/detach-all (fog-scan/disarm model)) integration-state)]
     (cond-> (fog-deadline/save-ids model output)
-      capture (assoc-in live-capture/saved-path capture)
       atmosphere (assoc-in venue-fog/saved-path atmosphere))))
+
+(defn- show-save-model [runtime model output atmosphere capture]
+  (let [capture (live-capture/saved-state capture)
+        integrations (connections/export-state (:connections runtime) model)]
+    (save-model model output atmosphere
+                (cond-> integrations
+                  capture (assoc-in live-capture/saved-path capture)))))
 
 (defn- format-show [model output windows format]
   (format (effect-keyframes/for-save model windows) (render/portable-frame output)))
@@ -6087,16 +6105,31 @@
                 (assoc field "------------------------------------------------"))))
           sample fields))
 
+(defn- bound-save-atmosphere [sample]
+  (if (= :sent-dmx (:basis sample))
+    ;; Physical delivery advances these numbers even between rendered
+    ;; frames. Size them at their bound without freezing the fog clock.
+    (-> sample
+        (bound-fog-numbers [:sample-time-ms :mixed-m3 :mixed-density :fog-level :fog-level-change-per-s])
+        (update :sources (fn [sources]
+                           (mapv #(bound-fog-numbers % [:local-m3 :emitted-m3 :flow-m3-s]) sources))))
+    sample))
+
 (defn- signal-save-atmosphere [runtime output]
-  (let [sample (venue-fog/for-save runtime output)]
-    (if (= :sent-dmx (:basis sample))
-      ;; Physical delivery advances these numbers even between rendered
-      ;; frames. Size them at their bound without freezing the fog clock.
-      (-> sample
-          (bound-fog-numbers [:sample-time-ms :mixed-m3 :mixed-density :fog-level :fog-level-change-per-s])
-          (update :sources (fn [sources]
-                             (mapv #(bound-fog-numbers % [:local-m3 :emitted-m3 :flow-m3-s]) sources))))
-      sample)))
+  (bound-save-atmosphere (venue-fog/for-save runtime output)))
+
+(defn- check-restored-signal-save! [runtime prepared model saved-output]
+  (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
+        output (restored-frame patch model saved-output)
+        physical? (some? (get-in runtime [:sink :send!]))
+        now (if physical? ((get-in runtime [:publisher :now-ms])) (:time-ms model))
+        atmosphere (some-> (venue-fog/restored-sample model patch now)
+                           (assoc :basis (if physical? :sent-dmx :rendered-dmx))
+                           bound-save-atmosphere)
+        windows (effect-keyframes/restored model)
+        model (restored-frame-model model)
+        integrations (connections/prepared-export-state prepared model)]
+    (format-show (save-model model output atmosphere integrations) output windows persistence/write-string)))
 
 (defn- signal-save-basis [runtime]
   (let [{:keys [model output keyframes]} @(:state runtime)]
@@ -6247,12 +6280,27 @@
 
 (defn- read-checkpoint-source [path] (recovery/read-source path))
 
+(defn submit-local-restore!
+  "Enqueue captured show bytes from a trusted local file selected by the host.
+  The file and optional archived store are host-resolved paths."
+  [runtime payload authority file store-directory]
+  (enqueue! runtime :import payload authority
+            {:sidecar-directory (or store-directory (legacy-tracks/sibling-directory file))}))
+
 (defn load-show!
-  "Read a bounded full show file and enqueue its atomic restore; returns a receipt."
-  [runtime path]
-  (require-off-owner-import! runtime)
-  (let [epoch (get-in @(:state runtime) [:model :epoch])]
-    (submit! runtime :import {:expected-epoch epoch :source (read-checkpoint-source path)})))
+  "Read a local show file and enqueue its atomic restore. By default an
+  archived show looks for signal bundles beside this file. A local caller
+  can select the old persistent store with :legacy-signal-track-directory."
+  ([runtime path] (load-show! runtime path {}))
+  ([runtime path {:keys [legacy-signal-track-directory]}]
+   (require-off-owner-import! runtime)
+   (let [epoch (get-in @(:state runtime) [:model :epoch])]
+     (enqueue! runtime :import {:expected-epoch epoch :source (read-checkpoint-source path)} nil
+               {:sidecar-directory (or legacy-signal-track-directory (legacy-tracks/sibling-directory path))}))))
+
+(defn- read-local-checkpoint [store-directory file]
+  {:source (read-checkpoint-source file)
+   :sidecar-directory (or store-directory (legacy-tracks/sibling-directory file))})
 
 (defn- capture-checkpoint-identity [runtime expected]
   (let [identity (show-identity (:model @(:state runtime)))]
@@ -6266,12 +6314,13 @@
 
 (def ^:private legacy-kinds (set (keys recovery/legacy-kinds)))
 
-(defn- import-checkpoint! [runtime show-id epoch source receipt-id]
+(defn- import-checkpoint! [runtime show-id epoch {:keys [source sidecar-directory]} receipt-id]
   (enqueue! runtime :import {:runtime-id (:id runtime) :expected-epoch epoch
                              :expected-source-show-id show-id :source source}
             nil
-            (when receipt-id {:checkpoint-request {:id receipt-id
-                                                   :identity {:runtime-id (:id runtime) :show-id show-id :epoch epoch}}})))
+            (cond-> {:sidecar-directory sidecar-directory}
+              receipt-id (assoc :checkpoint-request {:id receipt-id
+                                                     :identity {:runtime-id (:id runtime) :show-id show-id :epoch epoch}}))))
 
 (defn- load-legacy!
   "Restore a checkpoint from before the update while holding it, so no other
@@ -6282,13 +6331,13 @@
   [runtime owner show-id epoch kind receipt-id]
   (let [reservation (recovery/reserve-legacy! owner show-id)]
     (try
-      (let [^java.io.File file (recovery/latest-file owner show-id kind)
-            source (some-> file read-checkpoint-source)]
-        (when-not source
+      (let [^java.io.File file (recovery/latest-file owner show-id kind)]
+        (when-not file
           (throw (ex-info "Show checkpoint is unavailable" {:kind kind :show-id show-id})))
-        (let [reply (import-checkpoint! runtime show-id epoch source receipt-id)
+        (let [checkpoint (read-local-checkpoint (:legacy-signal-track-directory owner) file)
+              reply (import-checkpoint! runtime show-id epoch checkpoint receipt-id)
               details (assoc (legacy-details runtime) :kind kind :file (.getName file)
-                             :sha256 (recovery/source-hash source))
+                             :sha256 (recovery/source-hash (:source checkpoint)))
               result (promise)]
           (future
             (let [ack @reply]
@@ -6320,12 +6369,14 @@
          owner (some-> (:recovery runtime) deref)]
      (if (and owner (contains? legacy-kinds kind))
        (load-legacy! runtime owner show-id epoch kind receipt-id)
-       (let [source (when owner
-                      (if (= :prior kind)
-                        (recovery/read-prior owner show-id read-checkpoint-source)
-                        (some-> (recovery/latest-file owner show-id kind) read-checkpoint-source)))]
-         (when-not source (throw (ex-info "Show checkpoint is unavailable" {:kind kind :show-id show-id})))
-         (import-checkpoint! runtime show-id epoch source receipt-id))))))
+       (let [read! (partial read-local-checkpoint
+                            (when-not (= :named kind) (:legacy-signal-track-directory owner)))
+             checkpoint (when owner
+                          (if (= :prior kind)
+                            (recovery/read-prior owner show-id read!)
+                            (some-> (recovery/latest-file owner show-id kind) read!)))]
+         (when-not checkpoint (throw (ex-info "Show checkpoint is unavailable" {:kind kind :show-id show-id})))
+         (import-checkpoint! runtime show-id epoch checkpoint receipt-id))))))
 
 (defn dismiss-legacy-recovery!
   "Stop offering the checkpoints from before per-folder recovery to this and
