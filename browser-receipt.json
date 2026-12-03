@@ -1,0 +1,236 @@
+{
+  "browser": "156.0.8078.79",
+  "input": "Semantic display frames captured from real Push MIDI sessions",
+  "push-2": {
+    "bank": {
+      "panel": null,
+      "slots": 8,
+      "dialCentres": [],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [],
+      "touched": []
+    },
+    "touch": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 472,
+        "height": 89
+      },
+      "slots": 8,
+      "dialCentres": [
+        302.25,
+        420.75,
+        539.25,
+        657.75
+      ],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "touched": [
+        2
+      ]
+    },
+    "linger": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 472,
+        "height": 89
+      },
+      "slots": 8,
+      "dialCentres": [
+        302.25,
+        420.75,
+        539.25,
+        657.75
+      ],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        0.05,
+        0.1,
+        0.15,
+        0.2
+      ],
+      "touched": []
+    },
+    "retouch": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 472,
+        "height": 89
+      },
+      "slots": 8,
+      "dialCentres": [
+        302.25,
+        420.75,
+        539.25,
+        657.75
+      ],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        0.05,
+        0.1,
+        0.15,
+        0.2
+      ],
+      "touched": [
+        4
+      ]
+    },
+    "expired": {
+      "panel": null,
+      "slots": 8,
+      "dialCentres": [],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [],
+      "touched": []
+    }
+  },
+  "push-3": {
+    "bank": {
+      "panel": null,
+      "slots": 8,
+      "dialCentres": [],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [],
+      "touched": []
+    },
+    "touch": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 472,
+        "height": 89
+      },
+      "slots": 8,
+      "dialCentres": [
+        302.25,
+        420.75,
+        539.25,
+        657.75
+      ],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "touched": [
+        2
+      ]
+    },
+    "linger": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 472,
+        "height": 89
+      },
+      "slots": 8,
+      "dialCentres": [
+        302.25,
+        420.75,
+        539.25,
+        657.75
+      ],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        0.05,
+        0.1,
+        0.15,
+        0.2
+      ],
+      "touched": []
+    },
+    "retouch": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 472,
+        "height": 89
+      },
+      "slots": 8,
+      "dialCentres": [
+        302.25,
+        420.75,
+        539.25,
+        657.75
+      ],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        0.05,
+        0.1,
+        0.15,
+        0.2
+      ],
+      "touched": [
+        4
+      ]
+    },
+    "expired": {
+      "panel": null,
+      "slots": 8,
+      "dialCentres": [],
+      "encoderCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [],
+      "touched": []
+    }
+  }
+}

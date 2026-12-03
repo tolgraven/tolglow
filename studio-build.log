@@ -1,0 +1,15 @@
+Tolglow befbb4d27bb9e2ed9c621837020ebe1804e7d6d0, Afterglow 0258712873bd04bc8aeced2a44b0ad29095fee27
+
+> tolglow-studio@0.1.0 studio:build
+> npm run preview:build && node js/compute/build.mjs && shadow-cljs release studio compute-worker
+
+
+> tolglow-studio@0.1.0 preview:build
+> node js/preview/build.mjs
+
+[:studio] Compiling ...
+[:studio] Build completed. (291 files, 209 compiled, 0 warnings, 215.93s)
+[:compute-worker] Compiling ...
+[:compute-worker] Build completed. (66 files, 12 compiled, 0 warnings, 18.40s)
+b90ae30a3fdab4fcf56a092d159a6062b571bb4ce3a1520d1a6a9b03c5f027de  /tmp/tolglow-813-studio/push-display.css
+f1f38a093417e9a92ee753185bcaadd1e9d5eb5cb58dc06e68a931445bc4d54a  /tmp/tolglow-813-studio/js/main.js
