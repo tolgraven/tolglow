@@ -1,0 +1,23 @@
+{"label":"missing","caption":"Clock drift","readout":"—"}
+{"label":"host clock","caption":"Clock drift","readout":"host clock"}
+{"label":"measuring","caption":"Clock drift","readout":"measuring"}
+{"label":"locked zero","caption":"Clock drift","readout":"0 ppm · 0.00 ms"}
+{"label":"tiny positive","caption":"Clock drift","readout":"0 ppm · 0.00 ms"}
+{"label":"tiny negative","caption":"Clock drift","readout":"0 ppm · 0.00 ms"}
+{"label":"unavailable locked estimate","caption":"Clock drift","readout":"—"}
+{"label":"catching up","caption":"Clock drift","readout":"-12 ppm · 3.10 ms · catching up · timing invalid"}
+{"label":"out of bound","caption":"Clock drift","readout":"+1004 ppm · -72.34 ms · out of bound · timing invalid"}
+{"label":"out of bound with missing numbers","caption":"Clock drift","readout":"out of bound · timing invalid"}
+{"label":"locked after overflow","caption":"Clock drift","readout":"+3 ppm · -0.01 ms · timing invalid"}
+{"label":"host after overflow","caption":"Clock drift","readout":"host clock · timing invalid"}
+{"label":"warning without estimate","caption":"Clock drift","readout":"timing invalid"}
+{"label":"active lock","caption":"Clock drift","readout":"+12 ppm · 0.50 ms"}
+{"label":"stopped with retained lock","caption":"Last clock drift","readout":"+12 ppm · 0.50 ms"}
+{"label":"error with retained lock","caption":"Last clock drift","readout":"+12 ppm · 0.50 ms"}
+{"label":"completed with retained lock","caption":"Last clock drift","readout":"+12 ppm · 0.50 ms"}
+{"label":"active again","caption":"Clock drift","readout":"+12 ppm · 0.50 ms"}
+{"label":"WebSocket disconnected with retained lock","readout":"—"}
+{"label":"real WebSocket reconnected","readout":"+12 ppm · 0.50 ms"}
+{"label":"historical typography fits","width":1440}
+{"label":"historical typography fits","width":834}
+{"label":"historical typography fits","width":390}
