@@ -43,6 +43,8 @@
 
 (def ^:private timing-keys #{:delay :at :in :grid})
 
+(def selector-limit 1024)
+
 (def host-operations
   "Actions the show owner applies with a handler it passes to advance: an auto
   configure needs the planner, which this namespace cannot depend on."
@@ -125,7 +127,9 @@
     :variable/set :variable
     nil))
 
-(defn- instance-target? [action]
+(defn instance-target?
+  "Whether a canonical action addresses running instances."
+  [action]
   (boolean (or (instance-ops (:op action)) (#{:param :opacity} (destination-target action)))))
 
 (defn- curve! [curve]
@@ -182,7 +186,7 @@
                 (#{:all :first :random} (:pick select :random))
                 (or (not (contains? select :page-id)) (identifier? (:page-id select)))
                 (every? (fn [[k pred]] (or (not (contains? select k))
-                                            (and (vector? (get select k)) (<= (count (get select k)) 1024)
+                                            (and (vector? (get select k)) (<= (count (get select k)) selector-limit)
                                                  (every? pred (get select k)))))
                         [[:ids identifier?] [:categories keyword?]]))
            "Invalid event candidate selector" {:select select}))
@@ -1603,7 +1607,9 @@
       (some #(when (= (if (keyword? id) (subs (str id) 1) (str id)) (if (keyword? %) (subs (str %) 1) (str %))) %)
             (keys entries))))
 
-(defn- resolve-references [model action]
+(defn resolve-references
+  "Resolve authored cue and effect selector IDs as schedule admission does."
+  [model action]
   (let [entries (case (:op action) :cue/launch (get-in model [:registry :cues])
                       :effect/launch (get-in model [:registry :effects]) nil)]
     (if (and entries (get-in action [:select :ids]))

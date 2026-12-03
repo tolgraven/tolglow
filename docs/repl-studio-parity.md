@@ -1684,6 +1684,41 @@ Agents cannot stage cues. No agent tool sends `:cue-stage/*`, an agent source is
 
 **Tracked gap.** Push has no staging binding yet. Holding a pad to stage, editing with the encoders and launching on release are tracked in [issue #871](https://github.com/tolgraven/tolglow/issues/871). The commands above are the ones it will send, and a Push encoder's `:gesture/end` on a stage keeps the Push terminal handling. Saved presets per cue remain in [issue #472](https://github.com/tolgraven/tolglow/issues/472).
 
+## Declare fixture roles
+
+Roles live in the rig and use the rig command Studio's editor already sends:
+`(show/submit! runtime :rig (roles/assign rig assignment))` from the REPL,
+**Rig → Save** in Studio (`/api/rig`). A declared role is a group to the
+target narrowing, so Studio's cue target picker lists it beside patch groups,
+and a cue on `{:group-id :front.wash}` launches the same from a pad or the
+REPL. A Studio rig save sends role members back as text; the owner resolves
+them to the rig's own IDs before it validates, so a layout edit keeps the
+roles. An assignment outside the vocabulary is refused with the path of the
+bad role, the same receipt on either side. Checked by
+`tolglow.rig.roles-test` through the show owner, with Studio's text IDs
+simulated; Studio itself was not opened. [Fixture roles](fixture-roles.md)
+
+A lighting scene (**Perform → Lighting scenes**, `:lighting-scene` from the
+REPL) on a role-named group uses the rig's declared fixtures. An explicit
+fixture list must match the declaration. A rig edit leaves the running scene on
+its captured fixtures. Ordinary cue launches and the target picker use the current
+declaration. Choose **Apply target** or **Something different** to move the scene
+to the current role. If the role is removed, the running scene can still be
+released. Fixture ownership is checked when applying the change, so another
+controlled scene retains its fixtures. An existing patch or explicit scene group
+can use a role-shaped name on a rig that has no declaration for that name.
+
+A Studio rig save sends the editor's draft. A draft that was already dirty
+before roles were declared from the REPL does not hold `:roles`, and saving it
+drops them; reload the rig in Studio before editing after declaring roles.
+
+**Tracked gap.** Studio cannot show a proposal, edit or confirm roles, read
+the role report, or run and review a retargeting; those are REPL operations
+in `tolglow.rig.roles` and `tolglow.rig.retarget`. Close this when an operator
+can confirm a proposal and see each fixture's role in the rig editor
+([issue #858](https://github.com/tolgraven/tolglow/issues/858); review in
+#889 for translation).
+
 ## Tell the agent what the night should feel like
 
 Operator goals are show data the agent reads as content
