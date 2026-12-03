@@ -5720,6 +5720,9 @@
                                                              quantized? (or (= :cue/cancel-launch (:op command))
                                                                             (and (= :cue/launch (:op command))
                                                                                  (contains? command :grid)))
+                                                             deferred? (or quantized?
+                                                                           (and x-touch? gesture?
+                                                                                (= :gesture/sample (:op command))))
                                                              history? (and push-source (= push-source (:source command))
                                                                            (#{:history/undo :history/redo} (:op command)))
                                                              staged-action? (and push-source (= push-source (:source command))
@@ -5735,7 +5738,7 @@
                                                                      (submit! runtime :command payload {::push-source push-source})
 
                                                                      :else (submit! runtime payload))
-                                                             receipt (deref reply (if quantized? 0 device-command-wait-ms)
+                                                             receipt (deref reply (if deferred? 0 device-command-wait-ms)
                                                                             (cond-> {:status :pending :command-id (:command-id command)}
                                                                               gesture? (assoc :completion reply)))]
                                                          (cond
