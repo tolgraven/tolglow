@@ -52,3 +52,7 @@ java -XX:ActiveProcessorCount=2 -Xms320m -Xmx640m -XX:TieredStopAtLevel=1 -XX:+U
   -Djava.awt.headless=true -cp "$cp" clojure.main "$archive/replay.clj" ARM.edn 2048 112 160
 java -Xmx128m -cp "$cp" clojure.main "$archive/compare.clj" A0.edn B1.edn B2.edn A2.edn
 ```
+
+The focused renderer lane passed 116 tests and 2,179 assertions. The Afterglow pure lane passed 898 tests and 15889 assertions from the Afterglow project root. Both used `6f75a8d8ed2d38d299613b3ba377e7fc41e0aa85`.
+
+[Exact Naut revisions, fixed-clock digest and scheduled comparison commands](naut.md)

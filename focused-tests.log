@@ -1,0 +1,14 @@
+
+Testing afterglow.render.frame-test
+
+Testing afterglow.render.ir-test
+
+Testing afterglow.render.batch-targets-test
+
+Testing afterglow.render.compute-test
+
+Testing afterglow.render.hdr-test
+
+Ran 116 tests containing 2179 assertions.
+0 failures, 0 errors.
+{:test 116, :pass 2179, :fail 0, :error 0, :type :summary}
