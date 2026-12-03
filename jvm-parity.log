@@ -1,0 +1,14 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2
+
+Testing tolglow.agent-observation-test
+
+Testing tolglow.studio.web-test
+2026-12-03T19:48:08.313Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-03T19:48:08.432Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@7ccf42d{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@29f0a10c{STARTED}}
+2026-12-03T19:48:08.442Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@2fda74f7{HTTP/1.1, (http/1.1)}{127.0.0.1:43269}
+2026-12-03T19:48:08.443Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@5baf17b9{STARTING}[12.1.14,sto=0] @133ms
+2026-12-03T19:48:08.644Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@5baf17b9{STOPPING}[12.1.14,sto=0]
+2026-12-03T19:48:08.650Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@2fda74f7{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+
+Ran 55 tests containing 1257 assertions.
+0 failures, 0 errors.
