@@ -261,21 +261,29 @@
         runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})]
     (try
       (let [haze (show/submit! runtime {:op :cue/launch :cue-id :haze :launch {:params {:level 0.2}} :source source})
+            wash (show/submit! runtime {:op :cue/launch :cue-id :wash-tide :launch {:params {:level 0.2}} :source source})
+            wash-ramp (show/post-events! runtime [{:id "operator-wash" :op :param/ramp :at {:bar 0}
+                                                   :cue-id :wash-tide :param :level :to 0.8 :over {:beats 4}}]
+                                         {:source source})
             player (showcase/play! runtime {:timeline timeline :origin 0.0})]
         (doseq [t (range 0 500 25)] (show/tick! runtime t))
         (let [id (:instance-id @haze)
+              wash-id (:instance-id @wash)
               {:keys [upcoming ramps]} (show/schedule runtime)
-              ramp-id (:event-id (first ramps))]
+              ramp-id (:event-id (first (remove #(= "operator-wash" (:event-id %)) ramps)))]
+          (is (= :accepted (:status @wash-ramp)))
           (is (empty? upcoming))
-          (is (= 1 (count ramps)))
+          (is (= 2 (count ramps)))
           (showcase/stop! runtime player)
           (show/tick! runtime 500)
-          (let [held (get-in @(:state runtime) [:model :instances id :params :level])]
+          (let [held (get-in @(:state runtime) [:model :instances id :params :level])
+                wash-level (get-in @(:state runtime) [:model :instances wash-id :params :level])]
             (is (and (number? held) (< 0.2 held 0.9)))
-            (is (empty? (:ramps (show/schedule runtime))))
+            (is (= ["operator-wash"] (mapv :event-id (:ramps (show/schedule runtime)))))
             (is (some #(and (= ramp-id (:event-id %)) (= :cancelled (:status %))) (:recent (show/schedule runtime))))
             (show/tick! runtime 750)
             (is (= held (get-in @(:state runtime) [:model :instances id :params :level])))
+            (is (< wash-level (get-in @(:state runtime) [:model :instances wash-id :params :level])))
             (is (= source (get-in @(:state runtime) [:model :instances id :source])))
             (is (empty? (:rejected (showcase/status player)))))))
       (finally (show/stop! runtime)))))
@@ -291,6 +299,7 @@
                            {:at {:bar 0} :op :cue/launch :cue-id :rolling-volume :launch {:targets rig/tubes}}
                            {:at {:bar 0} :op :subscriber/save :subscriber accent}
                            {:at {:bar 0} :op :macro/run :macro-id :heavy-colour}
+                           {:at {:bar 0} :op :macro/run :macro-id :strobe-chase}
                            {:at {:bar 3} :op :master/set :value 0.9}]}
         runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})
         committed-model #(get @(:state runtime) :model)]
@@ -307,16 +316,19 @@
         (let [before (committed-model)
               operator-haze (:instance-id @haze)
               before-cues (set (map :cue-id (vals (:instances before))))]
-          (is (= #{:mixed-movement :heavy-colour} (set (keys (:composition-runs before)))))
+          (is (= #{:mixed-movement :heavy-colour :strobe-chase} (set (keys (:composition-runs before)))))
           (is (every? before-cues [:haze :rolling-volume :wash-ember :dimmer-sweep]))
           (is (= 2 (count (get-in before [:event-subscribers :subscribers]))))
-          (showcase/stop! runtime player)
-          (doseq [t (range 700 950 25)] (show/tick! runtime t))
+          (let [restart (show/submit! runtime :composition-run {:id :strobe-chase :source operator})]
+            (showcase/stop! runtime player)
+            (doseq [t (range 700 950 25)] (show/tick! runtime t))
+            (is (= :accepted (:status @restart))))
           (let [after (committed-model)
                 active (remove #(= :releasing (:phase %)) (vals (:instances after)))
                 active-cues (set (map :cue-id active))]
-            (is (= #{:mixed-movement} (set (keys (:composition-runs after)))))
-            (is (= #{:haze :pinstripes :can-can :dimmer-sweep} active-cues))
+            (is (= #{:mixed-movement :strobe-chase} (set (keys (:composition-runs after)))))
+            (is (= operator (get-in after [:composition-runs :strobe-chase :requested-by])))
+            (is (= #{:haze :pinstripes :can-can :dimmer-sweep} (disj active-cues :strobe)))
             (is (= [operator-haze] (into [] (keep #(when (= :haze (:cue-id %)) (:id %))) active)))
             (is (= [other-accent] (get-in after [:event-subscribers :subscribers])))
             (is (= ["operator-level"] (mapv :event-id (:upcoming (show/schedule runtime)))))
