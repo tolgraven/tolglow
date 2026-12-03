@@ -78,6 +78,25 @@
         (dotimes [i 4800] (aset noise i (- (.nextDouble random) 0.5)))
         (is (= :low-confidence (:status (analyze noise))))))))
 
+(deftest yin-keeps-the-first-qualifying-dip-and-the-full-search-fallback
+  (doseq [[description samples lag aperiodicity]
+          [["the first qualifying dip wins over a later deeper dip"
+            [2 -2 -1 -2 2 -2 1 -2 2 -2 2 -1 1 -2] 1.8802779963283505 0.0963855421686747]
+           ["the last eligible dip uses the maximum lag as its right neighbour"
+            [-2 -1 1 -2 2 -2 0 0 2 -2 2 -2 1 1] 5.942791793084775 0.11009174311926606]
+           ["a dip at the threshold is skipped when a later dip qualifies"
+            [1 0 1 2 -2 2 2 0 2 2 -2 2 2 -2] 5.964917744592454 0.1282051282051282]
+           ["the fallback picks the deepest dip when none qualify"
+            [2 0 -1 2 1 -1 2 0 -2 -2 -2 -1 2 2] 6.2180186245607105 0.6691449814126395]]]
+    (testing description
+      (let [result (shape/yin (double-array samples) 2 7)]
+        (is (and result (close? 1.0e-12 [lag aperiodicity] ((juxt :lag :aperiodicity) result)))))))
+  (testing "a flat fallback still picks the last tied dip"
+    (is (= {:lag 6.0 :aperiodicity 1.0} (shape/yin (double-array 14) 2 7))))
+  (testing "no dip and insufficient input each return nil"
+    (is (nil? (shape/yin (double-array (range 14)) 2 7)))
+    (is (nil? (shape/yin (double-array 13) 2 7)))))
+
 (deftest an-envelope-follows-the-beats-of-its-window
   (let [bpm 120.0
         n (long (* 4.1 sample-rate)) ; two bars and the edge after them
