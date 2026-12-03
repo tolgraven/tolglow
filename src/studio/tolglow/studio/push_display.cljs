@@ -63,6 +63,11 @@
                                 (assoc (select-keys overlay [:layout :ratio-mode :param :title :current-ratio])
                                        :cells (mapv #(select-keys % [:position :label :selected?])
                                                     (take 16 (:cells overlay))))
+                                (#{:xyz-pads "xyz-pads"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title])
+                                       :coordinates (vec (take 3 (:coordinates overlay)))
+                                       :cells (mapv #(select-keys % [:position :selected?])
+                                                    (take 64 (:cells overlay))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
                                 (#{:knob-presets "knob-presets"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
@@ -434,6 +439,21 @@
                :aria-label (when selected? (str label ", current"))}
          (or label "—")])]]))
 
+(defn- xyz-overlay [{:keys [title coordinates cells]}]
+  (let [by-position (into {} (map (juxt :position identity)) cells)]
+    [:section.push-targets.push-xyz {:aria-label "XYZ pad chooser"}
+     [:div.push-xyz-pads {:aria-label "X columns and Y rows"}
+      (for [y (range 7 -1 -1), x (range 8)
+            :let [{:keys [selected?] :as cell} (get by-position [x y])]]
+        ^{:key (str x "-" y)}
+        [:div {:class (cond selected? "selected" (nil? cell) "unavailable")}])]
+     [:div.push-xyz-readout
+      [:strong title]
+      [:div.push-xyz-values
+       (for [[axis value] (map vector ["X" "Y" "Z"] coordinates)]
+         ^{:key axis} [:span [:small axis] (widgets/number-label value)])]
+      [:small "Pads X/Y · Turn for Z · Lift to apply"]]]))
+
 (defn- knob-preset-overlay
   "Knob looks (#547): one column per top-row pad. Push 3 lists only the pads
   its captured layout has; the others read as not captured."
@@ -487,6 +507,7 @@
        (cond (:blackout? view) "BLACKOUT" (:releasing? cue) "RELEASE" active? "PLAYING" :else (widgets/label (:status view)))]]
      (cond
        (#{:beat-ratios "beat-ratios"} (get-in view [:pad-overlay :layout])) [ratio-overlay (:pad-overlay view)]
+       (#{:xyz-pads "xyz-pads"} (get-in view [:pad-overlay :layout])) [xyz-overlay (:pad-overlay view)]
        ;; A touched knob encoder shows its value even while knob looks are open.
        (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
        (#{:knob-presets "knob-presets"} (get-in view [:pad-overlay :layout])) [knob-preset-overlay (:pad-overlay view)]

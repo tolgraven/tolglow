@@ -29,6 +29,7 @@
             [tolglow.studio.knob-candidates :as knob-candidates]
             [tolglow.studio.knobs :as knobs]
             [tolglow.studio.knob-presets :as knob-presets]
+            [tolglow.studio.agent-goals :as agent-goals]
             [tolglow.studio.reactive-editor :as reactive-editor]
             [tolglow.studio.expressive-mapping :as expressive]
             [tolglow.studio.effect-group-mixer :as effect-group-mixer]
@@ -282,11 +283,29 @@
 (defn- ramp-target-label [to]
   (if (number? to) (numeric/number-label to) (str to)))
 
+(defn- held-destination-label [{:keys [target instance-id param variable]}]
+  (case (events/wire-id target)
+    "param" (str instance-id " " (events/wire-id param))
+    "opacity" (str instance-id " opacity")
+    "variable" (str "variable " (events/wire-id variable))
+    (str (events/wire-id target))))
+
+(defn- agent-present?
+  "Holds matter only while an agent works the show: this tab's chat has a
+  conversation, or an agent posted something the schedule lists."
+  [db {:keys [upcoming ramps recent]}]
+  (boolean (or (get-in db [:chat :conversation-id]) (get-in db [:chat :running?])
+               (some #(= "agent" (events/wire-id (get-in % [:source :adapter]))) (concat upcoming ramps recent)))))
+
 (defn scheduled-events
   "Beat-clock schedule from the shared :schedule projection (docs/scheduler.md):
-  pending scheduled events and running ramps, each cancellable by event ID."
+  pending scheduled events and running ramps, each cancellable by event ID,
+  and, while an agent works the show, the controls a performer holds against
+  agents (#854) in a collapsed list, each clearable."
   [db]
-  (let [{:keys [upcoming ramps]} (get-in db [:show :schedule])
+  (let [schedule (get-in db [:show :schedule])
+        {:keys [upcoming ramps]} schedule
+        holds (when (agent-present? db schedule) (:holds schedule))
         ;; Ramp progress follows the per-frame clock; only this list re-renders.
         show (clock/with-clock (:show db) (when (seq ramps) @(rf/subscribe [:studio/clock])))
         ms? (fn [ramp] (= "ms" (events/wire-id (:unit ramp))))
@@ -305,7 +324,7 @@
         scheduled (filterv #(= "scheduled" (events/wire-id (:origin %))) upcoming)
         connected? (get-in db [:connection :connected?])
         cancel! (fn [event-id] #(send! [:studio/command "schedule/cancel" {:event-ids [event-id]}]))]
-    (when (or (seq scheduled) (seq ramps))
+    (when (or (seq scheduled) (seq ramps) (seq holds))
       [:section.queued-launches.scheduled-events {:aria-label "Scheduled events"}
        [:strong "Scheduled"]
        [:ul
@@ -323,7 +342,27 @@
            [:span (str title " → " (ramp-target-label to) " " (ending ramp))]
            [:progress {:max 1 :value (progress ramp) :aria-label (str title " progress")}]
            [:button.text-button {:type "button" :aria-label (str "Stop ramp " title)
-                                 :disabled (not connected?) :on-click (cancel! event-id)} "Stop"]])]])))
+                                 :disabled (not connected?) :on-click (cancel! event-id)} "Stop"]])
+        ;; Agents stay off these until the performer lets go and the grace ends.
+        (when (seq holds)
+          [:li.agent-holds
+           [:details
+            [:summary (str "Held from agents (" (count holds) ")")]
+            [:ul
+             (for [{:keys [destination until-beat touched?]} holds
+                   :let [title (held-destination-label destination)]]
+               ^{:key (str "hold-" (pr-str destination))}
+               [:li.agent-hold {:data-held (events/wire-id (:target destination))}
+                [:span (str "Held from agents: " title
+                            (if (or touched? (not (number? until-beat)))
+                              " · while touched"
+                              (str " · until beat " (numeric/number-label until-beat))))]
+                [:button.text-button {:type "button" :aria-label (str "Clear hold on " title) :disabled (not connected?)
+                                      :on-click #(send! [:studio/command "holds/clear" {:destination destination}])}
+                 "Clear"]])]
+            [:button.text-button {:type "button" :aria-label "Clear every hold" :disabled (not connected?)
+                                  :on-click #(send! [:studio/command "holds/clear" {}])}
+             "Clear all"]]])]])))
 
 (defn- live-clock-driver
   "Feed the pad clock the committed transport with its per-frame beat. Only
@@ -337,6 +376,7 @@
   grid's slice equal."
   [[:ui :page-id] [:ui :typed-page-id] [:ui :edit?] [:ui :full-grid?] [:ui :launch-mode] [:ui :launch-grid]
    [:ui :view] [:ui :recent-page?]
+   [:chat :conversation-id] [:chat :running?]
    [:server-projection :view :pages] [:server-projection :view :recent-page] [:server-projection :view :cues]
    {:path [:server-projection :view :instances] :select [:id :cue-id :phase :launch-mode]}
    [:server-projection :view :pending-cue-launches] [:server-projection :view :runtime-id]
@@ -794,6 +834,7 @@
               [db-slice/view board-paths performance/board parameter-control]
               [effect-group-mixer/panel] [knobs/panel] [db-slice/view knob-presets-paths knob-presets/panel] ; knob looks (#547)
               [db-slice/view knob-candidates-paths knob-candidates/panel]
+              [db-slice/view agent-goals/paths agent-goals/view]
               [autopilot/panel] [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]
        :room [:div.performance-room [room-panel as]]
        :tools [:div.performance-tools [db-slice/view auto-paths auto-panel] [db-slice/view response-paths response-panel]

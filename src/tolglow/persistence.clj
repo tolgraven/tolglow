@@ -48,6 +48,7 @@
             [afterglow.runtime.keyframes.storage :as keyframe-storage]
             [tolglow.rig.pixel-storage :as pixel-storage]
             [tolglow.event-subscribers :as event-subscribers]
+            [tolglow.human-holds :as human-holds]
             [tolglow.integrations.live-devices :as live-devices]
             [tolglow.integrations.live-sync :as live-sync]
             [tolglow.repl.sessions :as repl-manager]
@@ -58,6 +59,7 @@
             [tolglow.knobs :as knobs]
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.knob-presets :as knob-presets]
+            [tolglow.agent-goals :as agent-goals]
             [tolglow.integrations.audio-return :as audio-return]
             [tolglow.integrations.section-patterns :as section-patterns]
             [tolglow.integrations.ableton :as ableton])
@@ -361,8 +363,13 @@
           (check! (and (contains? generations target) (edit-counter? generation)
                        (<= generation (get generations target)))
                   node-path "Saved edit must reference a tracked target generation")
-          (check! (and (edit-label? actor) (edit-label? control-id)
-                       (registry/finite-number? before) (registry/finite-number? after) (not= before after))
+          (check! (and (edit-label? actor) (edit-label? control-id) (not= before after)
+                       (or (and (registry/finite-number? before) (registry/finite-number? after))
+                           (and (#{:instance-param :unavailable-instance-param} (first target))
+                                (vector? before) (vector? after) (pos? (count before))
+                                (= (count before) (count after))
+                                (every? registry/finite-number? before)
+                                (every? registry/finite-number? after))))
                   node-path "Invalid saved edit labels or values")
           (when (contains? node :target-display)
             (validate-edit-display! (:target-display node) (conj node-path :target-display))))))
@@ -396,11 +403,19 @@
   (when (contains? (:extensions model) video-history/state-key)
     (check! (video-history/valid-saved-state? (get-in model [:extensions video-history/state-key]))
             [:extensions video-history/state-key] "Invalid video edit history"))
+  ;; Operator goals for the agent (#857). Structure only: a meter change must
+  ;; never make a show unsavable, so meter-dependent order is the command's check.
+  (when (contains? (:extensions model) agent-goals/state-key)
+    (check! (agent-goals/valid-saved-state? (get-in model agent-goals/state-path))
+            agent-goals/state-path "Invalid agent goals"))
   (check! (map? (:settings model {})) [:settings] "Settings must be an explicit portable map")
   (try (group-channels/validate-state! model)
        (catch clojure.lang.ExceptionInfo error
          (fail! (:path (ex-data error) [:settings :effect-group-channels]) (ex-message error))))
   (when-let [s (get-in model [:settings :fog-control])] (fog-control/settings s))
+  (when-let [s (get-in model [:settings human-holds/settings-scope])]
+    (try (human-holds/validate-settings! s)
+         (catch clojure.lang.ExceptionInfo error (fail! [:settings human-holds/settings-scope] (ex-message error)))))
   ;; Control surfaces and links (#705, #706): a malformed link would break every snapshot.
   (try (surface/validate-state! model)
        (when-let [s (get-in model [:settings :controllers])] (surface/validate-settings! s))
@@ -541,7 +556,9 @@
                (contains? document :model)
                (every? #{:schema-version :model :frame-output} (keys document)))
           [] "Expected a schema-2 show document")
-  (let [document (update document :model (comp validate-model restore-auto))]
+  ;; Loading repairs before validating: an older auto config is restored, and a
+  ;; saved goal that breaks a since-tightened rule is dropped and reported (#857).
+  (let [document (update document :model (comp validate-model agent-goals/restore restore-auto))]
     (when (contains? document :frame-output)
       (validate-frame-output (:model document) (:frame-output document)))
     document))

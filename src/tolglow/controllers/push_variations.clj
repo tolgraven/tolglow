@@ -4,6 +4,7 @@
   positions through the shared tolglow.knob-presets commands."
   (:require [tolglow.authoring.cue-variations :as ratios]
             [tolglow.authoring.variation-control :as variations]
+            [tolglow.controllers.push-xyz :as xyz]
             [tolglow.knob-presets :as knob-presets]))
 
 (def ^:private ratio-grid
@@ -245,12 +246,19 @@
 (def pad-overlay {:input push-2-input :project overlay-projection})
 
 (def push-3-pad-overlay
-  {:open-encoder open-ratio-encoder
+  {:open-encoder (fn [model instance-id param positions]
+                   (or (open-ratio-encoder model instance-id param positions)
+                       (xyz/open-encoder model instance-id param positions)))
+   :edit-encoder (fn [selection event]
+                   (when (= :xyz-pads (:layout selection))
+                     (xyz/edit-encoder selection event)))
    :input (fn [selection event model context]
-            (if (= :beat-ratios (:layout selection))
-              (ratio-input selection (:position event) (:presented context) model)
+            (case (:layout selection)
+              :beat-ratios (ratio-input selection (:position event) (:presented context) model)
+              :xyz-pads (xyz/input selection (:position event) (:presented context))
               (input selection event model context)))
    :project (fn [selection model prior]
-              (if (= :beat-ratios (:layout selection))
-                (ratio-projection selection model prior)
+              (case (:layout selection)
+                :beat-ratios (ratio-projection selection model prior)
+                :xyz-pads (xyz/project selection model prior)
                 (overlay-projection selection model prior)))})
