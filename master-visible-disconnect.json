@@ -1,0 +1,295 @@
+{
+  "320": {
+    "steps": [
+      {
+        "width": 320,
+        "panelOverflow": 0,
+        "pageOverflow": 0,
+        "label": "±8 bars",
+        "labelOverflow": 0,
+        "end": 311,
+        "centered": 0,
+        "controls": [
+          {
+            "width": 44,
+            "height": 44,
+            "within": true,
+            "hittable": true,
+            "disabled": false
+          },
+          {
+            "width": 44,
+            "height": 44,
+            "within": true,
+            "hittable": true,
+            "disabled": false
+          }
+        ],
+        "ruler": 20
+      }
+    ],
+    "errors": [],
+    "websocket": [
+      {
+        "id": 1,
+        "event": "connected"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2],[\"^4\",\"^5\",[0,0],1]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],1]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"^2\",[\"^ \",\"^3\",16]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:bars\",16]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:bars\",16]],[\"^4\",[\"^ \",\"^5\",32]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:bars\",32]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:bars\",32]],[\"^4\",[\"^ \",\"~:phrases\",16]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:phrases\",16]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:phrases\",16]],[\"^4\",[\"^ \",\"^5\",32]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:phrases\",32]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:phrases\",32]],[\"^4\",[\"^ \",\"^5\",64]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:phrases\",64]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:phrases\",64]],[\"^4\",[\"^ \",\"^5\",128]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:phrases\",128]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:visualization/cue-pads\",\"~:main\",[0,0],1],[\"~:timeline/view\",[\"^ \",\"~:phrases\",128]],[\"^2\",\"^3\",[0,0],2]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:phrases\",128]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:phrases\",128]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2],[\"^4\",\"^5\",[0,0],7]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:phrases\",128]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],7]]]"
+      }
+    ],
+    "names": [
+      "Zoom in: show fewer bars",
+      "Zoom out: show more bars"
+    ],
+    "error": "page.waitForFunction: Timeout 10000ms exceeded.\n    at narrow (/workspace/artifacts/tolglow-646-touch-qualification/touch.mjs:151:18)\n    at async file:///workspace/artifacts/tolglow-646-touch-qualification/touch.mjs:224:11"
+  },
+  "390": {
+    "steps": [
+      {
+        "width": 390,
+        "panelOverflow": 0,
+        "pageOverflow": 0,
+        "label": "±8 bars",
+        "labelOverflow": 0,
+        "end": 381,
+        "centered": 0,
+        "controls": [
+          {
+            "width": 44,
+            "height": 44,
+            "within": true,
+            "hittable": true,
+            "disabled": false
+          },
+          {
+            "width": 44,
+            "height": 44,
+            "within": true,
+            "hittable": true,
+            "disabled": false
+          }
+        ],
+        "ruler": 20
+      }
+    ],
+    "errors": [],
+    "websocket": [
+      {
+        "id": 1,
+        "event": "connected"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2],[\"^4\",\"^5\",[0,0],1]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],1]]]"
+      },
+      {
+        "id": 2,
+        "event": "reconnect withheld"
+      },
+      {
+        "id": 3,
+        "event": "reconnect withheld"
+      },
+      {
+        "id": 4,
+        "event": "reconnect withheld"
+      },
+      {
+        "id": 5,
+        "event": "reconnect withheld"
+      },
+      {
+        "id": 6,
+        "event": "connected"
+      },
+      {
+        "id": 6,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]]]]"
+      },
+      {
+        "id": 6,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],1]]]"
+      }
+    ],
+    "names": [
+      "Zoom in: show fewer bars",
+      "Zoom out: show more bars"
+    ],
+    "visibleReconnect": {
+      "before": {
+        "readout": "bar 47 · beat 1 · 120.0 BPM",
+        "label": "±8 bars",
+        "playing": true,
+        "rulerX": -146,
+        "span": 32
+      },
+      "offline": {
+        "readout": "bar 47 · beat 1 · 120.0 BPM",
+        "label": "±8 bars",
+        "playing": true,
+        "rulerX": -148.32000732421875,
+        "span": 32
+      },
+      "held": {
+        "readout": "bar 47 · beat 1 · 120.0 BPM",
+        "label": "±8 bars",
+        "playing": true,
+        "rulerX": -148.32000732421875,
+        "span": 32
+      },
+      "returned": {
+        "readout": "bar 52 · beat 0 · 120.0 BPM",
+        "label": "±8 bars",
+        "playing": true,
+        "rulerX": -255.85000610351562,
+        "span": 32
+      }
+    }
+  },
+  "assets": {
+    "js/main.js": "3496b0dc02c49f90eeda77c0ecbd6decba39eeb3b139cfaffd6db8a01893eb0d",
+    "timeline.css": "627a7e1bfea0e7c6477ae6a347b52fd722af94ac818bca174525b800233ac1c3"
+  }
+}

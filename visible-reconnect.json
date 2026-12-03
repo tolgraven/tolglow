@@ -1,0 +1,131 @@
+{
+  "390": {
+    "steps": [
+      {
+        "width": 390,
+        "panelOverflow": 0,
+        "pageOverflow": 0,
+        "label": "±8 bars",
+        "labelOverflow": 0,
+        "end": 381,
+        "centered": 0,
+        "controls": [
+          {
+            "width": 44,
+            "height": 44,
+            "within": true,
+            "hittable": true,
+            "disabled": false
+          },
+          {
+            "width": 44,
+            "height": 44,
+            "within": true,
+            "hittable": true,
+            "disabled": false
+          }
+        ],
+        "ruler": 20
+      }
+    ],
+    "errors": [],
+    "websocket": [
+      {
+        "id": 1,
+        "event": "connected"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2],[\"^4\",\"^5\",[0,0],1]]]"
+      },
+      {
+        "id": 1,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],1]]]"
+      },
+      {
+        "id": 2,
+        "event": "reconnect withheld"
+      },
+      {
+        "id": 3,
+        "event": "reconnect withheld"
+      },
+      {
+        "id": 4,
+        "event": "reconnect withheld"
+      },
+      {
+        "id": 5,
+        "event": "connected"
+      },
+      {
+        "id": 5,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]]]]"
+      },
+      {
+        "id": 5,
+        "event": "query",
+        "timeline": true,
+        "request": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:timeline/view\",[\"^ \",\"~:bars\",8]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],1]]]"
+      }
+    ],
+    "names": [
+      "Zoom in: show fewer bars",
+      "Zoom out: show more bars"
+    ],
+    "visibleReconnect": {
+      "before": {
+        "readout": "bar 26 · beat 1 · 120.0 BPM",
+        "label": "±8 bars",
+        "playing": true,
+        "rulerX": -194.91000366210938,
+        "span": 32
+      },
+      "offline": {
+        "readout": "bar 26 · beat 1 · 120.0 BPM",
+        "label": "±8 bars",
+        "status": "Waiting for the current timeline. Showing the previous sample.",
+        "playing": true,
+        "rulerX": -196.11000061035156,
+        "span": 32
+      },
+      "held": {
+        "readout": "bar 26 · beat 1 · 120.0 BPM",
+        "label": "±8 bars",
+        "status": "Waiting for the current timeline. Showing the previous sample.",
+        "playing": true,
+        "rulerX": -196.11000061035156,
+        "span": 32
+      },
+      "returned": {
+        "readout": "bar 28 · beat 1 · 120.0 BPM",
+        "label": "±8 bars",
+        "playing": true,
+        "rulerX": -242.61000061035156,
+        "span": 32
+      }
+    }
+  },
+  "assets": {
+    "js/main.js": "1dc45d323ebcbf3ee25d3c9e240cde28f12e06b02e253528e10e29dd9596d867",
+    "timeline.css": "627a7e1bfea0e7c6477ae6a347b52fd722af94ac818bca174525b800233ac1c3"
+  }
+}
