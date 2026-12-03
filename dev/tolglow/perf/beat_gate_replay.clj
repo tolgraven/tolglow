@@ -50,8 +50,9 @@
                            (let [beat (:beat env)]
                              (if (and (or (double? beat) (float? beat)) (Double/isFinite (double beat)))
                                (let [high? (= 1.0 (choose env))]
-                                 (swap! trace conj {:beat beat :time-ms (:time-ms env) :high? high?
-                                                    :level (get-in env [:params :level])})
+                                 (when trace
+                                   (swap! trace conj {:beat beat :time-ms (:time-ms env) :high? high?
+                                                      :level (get-in env [:params :level])}))
                                  ((:evaluate (if high? b a)) env))
                                ((:evaluate plain) env))))))
                 reference low high))))))
@@ -70,10 +71,13 @@
                                   (constant 0.1) (constant 0.25))}}
     forecast? (assoc :keyframes {:interval {:beats 0.75}})))
 
+(defn- show-model [rig forecast?]
+  (-> (control/new-show {:show-id "two-beat-capture" :rig {:fixtures rig}})
+      (bench/command :publish {:op :registry/publish :kind :effects :definition (effect forecast?)})
+      (bench/command :cue {:op :cue/put :cue {:id :beat-gated :effect-id :beat-gated}})))
+
 (defn- host [rig forecast? batch?]
-  (let [model (-> (control/new-show {:show-id "two-beat-capture" :rig {:fixtures rig}})
-                  (bench/command :publish {:op :registry/publish :kind :effects :definition (effect forecast?)})
-                  (bench/command :cue {:op :cue/put :cue {:id :beat-gated :effect-id :beat-gated}}))
+  (let [model (show-model rig forecast?)
         clock (volatile! 0.0)
         sink (bench/capture-sink)]
     {:clock clock :sink sink
