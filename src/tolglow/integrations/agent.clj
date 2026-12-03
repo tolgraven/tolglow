@@ -332,6 +332,12 @@
      :record {:id id :name name :arguments input :command-id command-id :problems problems
               :result result :replayed? (boolean same-call?)}}))
 
+(defn- reply-contains-credential? [^String credential response]
+  (let [decoded (filter #(or (string? %) (keyword? %)) (tree-seq coll? seq (:tools response)))
+        channels (vals (reply-channels (:raw response)))]
+    (some #(str/includes? (str %) credential)
+          (concat [(:text response) (:raw response)] (:argument-texts response) decoded channels))))
+
 (defn- log-decision!
   "Hand one round's decision to the caller's :on-decision (#856). The
   credential is replaced in every string and keyword, map keys included.
@@ -347,9 +353,7 @@
        (if (str/blank? credential)
          decision
          (let [^String credential credential
-               in-reply? (some #(str/includes? (str %) credential)
-                               (concat [(:text response) (:raw response)] (:argument-texts response)
-                                       (vals (reply-channels (:raw response)))))
+               in-reply? (reply-contains-credential? credential response)
                replace (fn [x] (cond (string? x) (str/replace x credential "[REDACTED]")
                                      (and (keyword? x) (str/includes? (str x) credential))
                                      (keyword (str/replace (subs (str x) 1) credential "[REDACTED]"))

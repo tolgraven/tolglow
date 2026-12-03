@@ -457,6 +457,17 @@
 (defn- log-dir-text [path]
   (apply str (map slurp (filter #(.isFile %) (file-seq (.getParentFile (io/file path)))))))
 
+(deftest decoded-tool-input-credentials-omit-the-original-stream
+  (let [credential "fixture-éclairage"]
+    (doseq [arguments [{:cue-id credential} {:cue-id "wash" :launch {credential "fixture"}}]]
+      (let [raw (sse-round "Recorded fixture." [{:id "c1" :name "launch_cue" :arguments arguments}])
+            _ (is (not (str/includes? raw credential)) "The wire representation escapes the Unicode character")
+            {:keys [record decisions blob]} (logged-record {:credential credential :rounds [raw (sse-round "Done." [])]})]
+        (is (true? (:reply-redacted? (first decisions))))
+        (is (nil? (:raw (first decisions))))
+        (is (some #{"raw-redacted"} (:omitted record)))
+        (is (= :redacted-reply (:code (log/replay-decision record {:basis basis :blob blob}))))))))
+
 (deftest secrets-in-ignored-deltas-and-in-keys-are-not-kept
   (let [credential "sk-ant-api03-live-credential-0123456789"]
     (testing "a credential split across Anthropic thinking deltas"

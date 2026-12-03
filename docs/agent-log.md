@@ -54,7 +54,8 @@ the exact UTF-8 bytes.
   events. `agent/reply-channels` keeps choices, tool calls and content blocks
   separate as it joins fragments by JSON field and stream index. This includes
   thinking and reasoning deltas the decoder ignores. `run!` drops the raw
-  reply when a channel contains the credential. Provider request headers stay
+  reply when a channel contains the credential or a decoded tool argument
+  contains it in a value or map key. This also covers JSON-escaped text. Provider request headers stay
   at the transport boundary. Raw capture requires `:on-decision` and keeps
   only complete replies within the capture limit.
 - `scrub` replaces map entries whose key names a secret (any key ending in
