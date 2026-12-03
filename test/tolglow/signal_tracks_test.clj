@@ -106,11 +106,29 @@
       (let [take (rehearsal/run-take passage {:record-signals? true})
             bundle (:signal-tracks take)
             replay (rehearsal/run-take passage {:signal-tracks bundle})
-            rows (:rows (signal-tracks/track bundle track-id))
-            receipts (filter #(= (str "Signal track " track-id) (:label %)) (:gestures replay))]
+            track (signal-tracks/track bundle track-id)
+            rows (:rows track)
+            receipts (fn [take] (filter #(= (str "Signal track " track-id) (:label %)) (:gestures take)))
+            with-track (fn [hash track]
+                         {:recording (assoc-in (:recording bundle) [:tracks track-id] hash)
+                          :tracks {hash track}})
+            ;; The archived producer used the Double row below for this same
+            ;; accepted command. Keep the digest emitted by that producer.
+            archived-track (assoc-in track [:rows 0 2] 0.0)
+            archived (with-track "sha256:7dc3ab582a005e29b50c899070f11ede4ad87ccc3bff4a00578519821805b926"
+                                 archived-track)
+            archived-replay (rehearsal/run-take passage {:signal-tracks archived})
+            rejected-track (assoc track :rows [(assoc (first rows) 2 0.25)
+                                               (assoc (first rows) 2 9007199254740992.0)])
+            rejected-replay (rehearsal/run-take passage
+                                               {:signal-tracks (with-track (signal-tracks/content-hash rejected-track)
+                                                                            rejected-track)})]
         (is (= [0] (mapv #(nth % 2) rows)))
-        (is (= [:accepted] (mapv :status receipts)))
-        (is (= (digests take) (digests replay)))))))
+        (is (= [[:accepted 0]] (mapv (juxt :status :value) (receipts replay))))
+        (is (= [[:accepted 0]] (mapv (juxt :status :value) (receipts archived-replay))))
+        (is (= (digests take) (digests replay) (digests archived-replay)))
+        (is (= [[:rejected 0.25] [:rejected 9007199254740992.0]]
+               (mapv (juxt :status :value) (receipts rejected-replay))))))))
 
 (deftest across-a-transport-stop-tracks-gain-no-beats-and-the-replay-holds-and-resumes
   (let [stopped (assoc (passage/concert 670 :b) :stops [{:beat 66.0 :hold-ms 2000.0}])
