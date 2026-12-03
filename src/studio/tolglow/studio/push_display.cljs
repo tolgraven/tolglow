@@ -272,13 +272,16 @@
 
 (defn compound-areas [slots]
   (keep (fn [group]
-          (when-let [selected (first (filter :touched? group))]
-            (let [start (:index (first group))
-                  end (inc (:index (last group)))
-                  free (take-while #(nil? (:parameter %)) (subvec slots end))
-                  width (+ (count group) (count free))]
-              (when (and (> width 1) (compound-key (:parameter selected)))
-                {:start start :width width :parameter (:parameter selected)}))))
+          (let [first-slot (first group)
+                ;; The takeover keeps its slots through the pause between encoder touches.
+                takeover? (true? (get-in first-slot [:parameter :vector-component?]))
+                selected (if takeover? first-slot (first (filter :touched? group)))]
+            (when selected
+              (let [end (inc (:index (last group)))
+                    free (when-not takeover? (take-while #(nil? (:parameter %)) (subvec slots end)))
+                    width (+ (count group) (count free))]
+                (when (and (> width 1) (compound-key (:parameter selected)))
+                  {:start (:index first-slot) :width width :parameter (:parameter selected)})))))
         (partition-by (fn [{:keys [index parameter]}]
                         (if-let [id (compound-key parameter)] [:compound id] [:encoder index]))
                       slots)))
