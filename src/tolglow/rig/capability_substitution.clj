@@ -754,8 +754,16 @@
                        entries))
       (mapv (fn [entry] (if (:targets entry) entry (assoc entry :targets source-ids))) entries))))
 
+(defn- optional-coordinates? [n coordinates]
+  (or (nil? coordinates)
+      (and (vector? coordinates) (= n (count coordinates))
+           (every? registry/finite-number? coordinates))))
+
+(defn- source-coordinates? [{:keys [position surface-uv]}]
+  (and (optional-coordinates? 3 position) (optional-coordinates? 2 surface-uv)))
+
 (defn- source-expression [fixture value]
-  (let [position (:position fixture [0 0 0])]
+  (let [position (or (:position fixture) [0 0 0])]
     (walk/postwalk
      (fn [form]
        (case (:op form)
@@ -799,9 +807,11 @@
               row (if explicit-row? sample-row (when (and n-rows (odd? n-rows)) (quot n-rows 2)))
               errors (registry/validate-definition :effects effect)
               cue-error (cue-definition-problem effect cue)
-              source-ids (mapv :id (:heads source))]
+              source-ids (mapv :id (:heads source))
+              invalid-head (first (remove source-coordinates? (:heads source)))]
           (cond
             (nil? geometry) (fail :incompatible-pixel-layout)
+            invalid-head (assoc (fail :invalid-source-coordinates) :fixture-id (:id invalid-head))
             (and (= :extrude id) explicit-row?) (fail :unexpected-sample-row)
             (and (= :sample-row id) (nil? row) (not explicit-row?)) (fail :ambiguous-sample-row)
             (and (= :sample-row id) (not (and (integer? row) (<= 0 row (dec n-rows)))))

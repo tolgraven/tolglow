@@ -571,8 +571,18 @@
                    {:fixture-ids strip-ids})
         decision (substitution/candidates matrix authored)
         proposal (first (:candidates decision))
+        changed-pixel (fn [f]
+                        (update-in authored [:source-rig :fixtures]
+                                   (fn [heads] (mapv #(if (= (strip-ids 2) (:id %)) (f %) %) heads))))
+        nil-position (substitution/candidates matrix (changed-pixel #(assoc % :position nil)))
+        no-position (substitution/candidates matrix (changed-pixel #(dissoc % :position)))
+        invalid-chart (substitution/candidates matrix (changed-pixel #(assoc % :surface-uv [])))
         beats [0.25 1.25 2.25 3.25]]
     (is (= :extrude (:default decision)) (pr-str (dissoc decision :candidates)))
+    (is (= :extrude (:default nil-position)))
+    (is (= nil-position no-position))
+    (is (= {:reason :invalid-source-coordinates :fixture-id (strip-ids 2)}
+           (select-keys invalid-chart [:reason :fixture-id])))
     (when proposal
       (let [before (captured-rgb strip strip-ids (varied-tempo-capture strip 120 [authored] beats))
             after (captured-rgb matrix matrix-ids (varied-tempo-capture matrix 120 [proposal] beats))]
