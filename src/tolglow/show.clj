@@ -716,6 +716,7 @@
   [compute-owner {:keys [model sink workers agent-options batch?] :or {workers 2 batch? true} :as options}]
    (let [model (-> (or model (demo/model))
                    signal-tracks/prepare-stored-model
+                   (assoc-in timeline/window-path (timeline/options (:timeline-window options)))
                    prefabs/startup
                    (update :rig pixel-layout/prepare-startup)
                    calibration/disarm-restored photometry/disarm fog-scan/disarm)
@@ -916,6 +917,7 @@
   "Create an unscheduled show. The CPU backend is the default. Explicit
   :compute-backend :native-gpu acquires one session owned by this show.
   :worker-timeout-ms sets the per-frame effect worker deadline (default 500).
+  :timeline-window sets this runtime's initial timeline zoom in bars or phrases.
   :background-compile true compiles the programs of published revisions and
   first launches on an owned worker, off the frame: a revision is adopted,
   by all its instances together, once its programs are ready, and a first
@@ -1193,6 +1195,8 @@
                    (control/apply-domain-command model envelope surface/apply-operation)
                    (subscribers/operations operation)
                    (control/apply-domain-command model envelope subscribers/apply-operation)
+                   (= :timeline/zoom operation)
+                   (control/apply-domain-command model envelope timeline/apply-zoom)
                    ;; Linked knobs (#666).
                    (knobs/operations operation)
                    (control/apply-domain-command model envelope knobs/apply-operation)
@@ -2265,8 +2269,9 @@
     :import
     (do
       (when authority (require-import-device! runtime authority))
-      {:model (staging/collect (staging/begin (:model payload)) :show {:kind :studio :id :import}
-                               [{:type :show/restored}])
+      {:model (staging/collect (staging/begin
+                                (assoc-in (:model payload) timeline/window-path (timeline/selected-window model)))
+                               :show {:kind :studio :id :import} [{:type :show/restored}])
        :restore? true :restored-output (:frame-output payload)
        :candidate (:candidate payload)
        :ack (cond-> {:status :accepted :epoch (get-in payload [:model :epoch])}
@@ -5079,21 +5084,22 @@
          :lock (timeline-lock captured reference-state reference-now-ms)}))))
 
 (defn timeline
-  "Read the musical timeline Studio draws around now: scheduled and fired
-  events, ramps, sections, the beat grid, the captured-audio lane and the
-  level meters. Pass {:bars n} or {:phrases n} for a window on either side
-  of now. Phrases follow the live meter. The default is eight bars. The
-  three-argument form projects a given committed state. See docs/timeline.md."
-  ([runtime] (timeline runtime {}))
+  "Read the musical timeline Studio draws around now. By default it follows
+  the runtime's committed zoom. Pass {:bars n} or {:phrases n} for an explicit
+  window on either side of now. Phrases follow the live meter. The three-
+  argument form projects a given committed state. See docs/timeline.md."
+  ([runtime] (timeline runtime timeline/follow-options))
   ([runtime options] (timeline runtime @(:state runtime) options))
   ([runtime {:keys [model output] :as committed} options]
-   (timeline/view {:model model :output output
-                   :waveform (audio/history-waveform (connections/audio (:connections runtime)))
-                   :reference (timeline-reference runtime committed)
-                   ;; The active track-feel personality (#647), from the same
-                   ;; cached projection the snapshot carries as :personalities.
-                   :feel (get-in (personality-views runtime model) [:projection :active])}
-                  options)))
+   (let [follow? (= timeline/follow-options options)
+         request (if follow? (timeline/selected-window model) options)
+         view (timeline/view {:model model :output output
+                              :waveform (audio/history-waveform (connections/audio (:connections runtime)))
+                              :reference (timeline-reference runtime committed)
+                              ;; The same cached track-feel projection as the snapshot.
+                              :feel (get-in (personality-views runtime model) [:projection :active])}
+                             request)]
+     (cond-> view follow? (assoc :request request)))))
 
 (defn post-events!
   "Validate and enqueue a batch of beat-clock events atomically. Returns the
@@ -5856,6 +5862,8 @@
 (defn- save-model [model output atmosphere integration-state]
   (let [model (merge (surface/detach-all (fog-scan/disarm model)) integration-state)]
     (cond-> (fog-deadline/save-ids model output)
+      (contains? (:extensions model) (peek timeline/window-path))
+      (update :extensions dissoc (peek timeline/window-path))
       atmosphere (assoc-in venue-fog/saved-path atmosphere))))
 
 (defn- show-save-model [runtime model output atmosphere]

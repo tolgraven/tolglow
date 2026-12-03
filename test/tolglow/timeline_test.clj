@@ -74,6 +74,42 @@
   (doseq [bad [{:bars 4 :phrases 1} {:beats 4} {:bars 8 :extra true} [:bars 8]]]
     (is (thrown? clojure.lang.ExceptionInfo (timeline/options bad)) (pr-str bad))))
 
+(deftest a-runtime-owns-its-timeline-zoom-across-show-restores
+  (let [rt (show/create-runtime {:model (live-model) :timeline-window {:bars 4} :workspace-options nil})
+        zoom (fn [steps] {:op :timeline/zoom :source studio-source :steps steps})]
+    (try
+      (let [backup (show/export-show-source rt)]
+        (is (= {:bars 4} (:request (show/timeline rt))))
+        (is (= 8 (get-in (show/timeline rt {}) [:window :bars])))
+        (is (= 400 (get-in (show/timeline rt {:bars 400}) [:window :bars])))
+        (is (nil? (get-in (show/export-show rt) (into [:model] timeline/window-path))))
+        (doseq [steps [nil 0 0.5 "1"]]
+          (is (= :invalid-steps (:code (at! rt 0 (zoom steps)))))
+          (is (= {:bars 4} (:request (show/timeline rt)))))
+        (let [command (assoc (zoom -3) :command-id "three-stops")
+              receipt (at! rt 0 command)]
+          (is (= :accepted (:status receipt)))
+          (is (= {:bars 32} (:request receipt)))
+          (is (= receipt (at! rt 0 command)))
+          (is (= {:bars 32} (:request (show/timeline rt)))))
+        (let [restore (show/submit! rt :import {:source backup})]
+          (show/tick! rt 0)
+          (is (= :accepted (:status (deref restore 5000 nil))))
+          (is (= {:bars 32} (:request (show/timeline rt)))))
+        (is (= :accepted (:status (at! rt 0 {:op :show/restart :source studio-source}))))
+        (is (= {:bars 32} (:request (show/timeline rt))))
+        (is (= :stale-epoch (:code (at! rt 0 (assoc (zoom 1) :epoch 0)))))
+        (is (= {:bars 32} (:request (show/timeline rt))))
+        (is (= :accepted (:status (at! rt 0 {:op :transport/set
+                                            :transport {:meter {:beats-per-bar 7/2 :bars-per-phrase 8}}
+                                            :source studio-source})))))
+      (is (= {:phrases 8} (:request (at! rt 0 (zoom -1)))))
+      (is (= 64 (get-in (show/timeline rt) [:window :bars])))
+      (is (= {:phrases 256} (:request (at! rt 0 (zoom Long/MIN_VALUE)))))
+      (is (= {:bars 1} (:request (at! rt 0 (zoom Long/MAX_VALUE)))))
+      (is (= {:bars 1} (:request (at! rt 0 (zoom 1)))))
+      (finally (show/stop! rt)))))
+
 (deftest phrase-windows-follow-the-committed-meter
   (let [rt (runtime)
         request {:phrases 256}]
@@ -786,4 +822,31 @@
                       (is (= (show/timeline rt {:phrases 256}) (:value (result view phrases))))
                       (is (= {:error :unavailable} (result view invalid)))))))))
           (finally (.abort ^WebSocket (:socket client)))))
+      (finally (show/stop! rt) (.stop server)))))
+
+(deftest a-single-follow-lease-pushes-each-source-zoom-to-two-clients
+  (let [rt (runtime)
+        server (jetty/run-jetty (studio/handler rt) {:host "127.0.0.1" :port 0 :join? false})
+        follow [timeline/query-id timeline/follow-options]
+        explicit [timeline/query-id {:bars 4}]
+        read-window (fn [view] (get-in view [:subscriptions follow :value :request]))]
+    (try
+      (let [clients [(connect server "follow-a&view=queries") (connect server "follow-b&view=queries")]]
+        (try
+          (let [initial (mapv (fn [client]
+                                (let [base (await-view client nil :baseline (constantly true))]
+                                  (send-control client {:op :queries :queries [follow explicit]})
+                                  (await-view client base :initial #(= {:bars 8} (read-window %)))))
+                              clients)
+                final (reduce (fn [views [steps expected adapter]]
+                                (is (= expected (:request (at! rt 0 {:op :timeline/zoom :steps steps
+                                                                      :source {:adapter adapter :session-id "zoom"}}))))
+                                (mapv (fn [client before]
+                                        (await-view client before :zoom #(= expected (read-window %))))
+                                      clients views))
+                              initial [[1 {:bars 4} :web] [-2 {:bars 16} :push] [1 {:bars 8} :repl]])]
+            (doseq [view final]
+              (is (= (show/timeline rt) (get-in view [:subscriptions follow :value])))
+              (is (= (show/timeline rt {:bars 4}) (get-in view [:subscriptions explicit :value])))))
+          (finally (doseq [client clients] (.abort ^WebSocket (:socket client))))))
       (finally (show/stop! rt) (.stop server)))))
