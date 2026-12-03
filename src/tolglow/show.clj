@@ -618,6 +618,9 @@
        ;; values reported by the companion and Tolglow writes waiting to be
        ;; sent. :device-send! replaces the bridge sender (tests capture it).
        :devices (assoc (live-devices/new-state) :layouts (get-in model live-devices/saved-layouts-path {}))
+       ;; The bridge's device requests run in order across restores. The frame
+       ;; owner never takes this lock.
+       :device-io-lock (Object.)
        :device-layout-session (Object.) :device-inbox [] :device-inbox-dropped 0
        :device-outbox {} :device-flush? false :device-send! (:device-send! options) :device-writer (delay (device-writer))
        :device-sends {:requests 0 :executed 0 :failed 0 :not-connected 0}
@@ -2859,7 +2862,8 @@
     (loop []
       (let [[old _] (swap-vals! state assoc :device-outbox {})]
         (when (seq (:device-outbox old))
-          (send-device-writes! runtime state (:device-layout-session old) (:device-outbox old))))
+          (locking (:device-io-lock old)
+            (send-device-writes! runtime state (:device-layout-session old) (:device-outbox old)))))
       (let [[old _] (swap-vals! state (fn [s] (if (empty? (:device-outbox s)) (assoc s :device-flush? false) s)))]
         (when (seq (:device-outbox old)) (recur))))
     (finally
@@ -5797,28 +5801,21 @@
   (when-not (identical? session (:device-layout-session @state))
     (throw (ex-info "Show was restored during Live run sync" {:code :stale-show :http/status 409}))))
 
-(defn sync-live-runs!
-  "Mirror the run record into a Live Set over a companion connection, keep
-  the result for the projection and return it. With no connection it uses the
-  running Live bridge (live-bridge-connection); a connection with its own
-  session would take the companion's callbacks from a running bridge.
-  options as live-runs/sync! (:groups?, :arrangement-offset-beats)."
-  ([runtime] (sync-live-runs! runtime (live-bridge-connection runtime) {}))
-  ([runtime conn] (sync-live-runs! runtime conn {}))
-  ([runtime conn options]
-   (let [state (live-runs-state runtime :sync)
-         [initial initial-model] (locking (:player-lock @state) [@state (:model @(:state runtime))])
-         session (:device-layout-session initial)
-         layouts (get-in (device-layouts initial initial-model) [:devices :layouts])
-         unseeded? (some #(when-let [layout (get layouts %)] (not (:seeded? layout)))
-                         (get-in initial [:record :channel-order]))
-         ;; A channel without an established layout can still recover slots
-         ;; from an existing Set, including when restoring an older show file.
-         before (when unseeded?
-                  (let [r (live-connection/request! conn :inspect-set {})]
-                    (when (= :executed (:status r)) (:result r))))
-         [model catalog record devices] (locking (:player-lock @state)
-                                         (require-live-device-layout-session! state session)
+(defn- sync-live-runs-in-session! [runtime state session conn options]
+  (let [check-current! #(require-live-device-layout-session! state session)
+        [initial initial-model] (locking (:player-lock @state)
+                                  (check-current!)
+                                  [@state (:model @(:state runtime))])
+        layouts (get-in (device-layouts initial initial-model) [:devices :layouts])
+        unseeded? (some #(when-let [layout (get layouts %)] (not (:seeded? layout)))
+                        (get-in initial [:record :channel-order]))
+        ;; A channel without an established layout can still recover slots
+        ;; from an existing Set, including when restoring an older show file.
+        before (when unseeded?
+                 (let [r (live-connection/request! conn :inspect-set {})]
+                   (when (= :executed (:status r)) (:result r))))
+        [model catalog record devices] (locking (:player-lock @state)
+                                         (check-current!)
                                          (let [model (:model @(:state runtime))
                                                catalog (device-catalog model)
                                                s (device-layouts @state model)
@@ -5829,25 +5826,40 @@
                                                                   catalog))]
                                            (swap! state assoc :devices (:devices s) :device-layout-key (:device-layout-key s))
                                            [model catalog record (:devices s)]))
-         specs (live-devices/specs devices model catalog)
-         envelopes (fn [take spec]
-                     (live-devices/take-envelopes model spec (get-in devices [:layouts (:cue-id take)]) take
-                                                  (live-runs/held-beats take) catalog))
-         result (live-runs/sync! conn record
-                                 (merge {:parameter-devices {:specs specs :envelopes envelopes}} (dissoc options :watch?)))
-         ;; Watch the bound run tracks: clip starts and stops, and every
-         ;; parameter-device slot on them. Off with {:watch? false}.
-         track-ids (vec (sort (distinct (vals (:tracks result)))))
-         watch (when (and (not (false? (:watch? options))) (seq track-ids))
-                 (require-live-device-layout-session! state session)
-                 (let [r (live-connection/request! conn :watch-run-tracks {:track-ids track-ids})]
-                   (cond-> (select-keys r [:status :result]) (:code r) (assoc :code (:code r)))))
-         mirror (cond-> (dissoc result :set) watch (assoc :watch watch))]
-     (locking (:player-lock @state)
-       (require-live-device-layout-session! state session)
-       (swap! state (fn [s] (assoc s :mirror mirror :device-specs specs
-                                   :player (if-let [p (:player s)] (live-runs/with-mirror p mirror) (live-runs/player mirror))))))
-     (cond-> result watch (assoc :watch watch)))))
+        specs (live-devices/specs devices model catalog)
+        envelopes (fn [take spec]
+                    (live-devices/take-envelopes model spec (get-in devices [:layouts (:cue-id take)]) take
+                                                 (live-runs/held-beats take) catalog))
+        result (live-runs/sync! conn record
+                                (-> (merge {:parameter-devices {:specs specs :envelopes envelopes}} (dissoc options :watch?))
+                                    (assoc :check-current! check-current!)))
+        ;; Watch the bound run tracks: clip starts and stops, and every
+        ;; parameter-device slot on them. Off with {:watch? false}.
+        track-ids (vec (sort (distinct (vals (:tracks result)))))
+        watch (when (and (not (false? (:watch? options))) (seq track-ids))
+                (check-current!)
+                (let [r (live-connection/request! conn :watch-run-tracks {:track-ids track-ids})]
+                  (cond-> (select-keys r [:status :result]) (:code r) (assoc :code (:code r)))))
+        mirror (cond-> (dissoc result :set) watch (assoc :watch watch))]
+    (locking (:player-lock @state)
+      (check-current!)
+      (swap! state (fn [s] (assoc s :mirror mirror :device-specs specs
+                                  :player (if-let [p (:player s)] (live-runs/with-mirror p mirror) (live-runs/player mirror))))))
+    (cond-> result watch (assoc :watch watch))))
+
+(defn sync-live-runs!
+  "Mirror the run record into a Live Set over a companion connection, keep
+  the result for the projection and return it. With no connection it uses the
+  running Live bridge (live-bridge-connection); a connection with its own
+  session would take the companion's callbacks from a running bridge.
+  options as live-runs/sync! (:groups?, :arrangement-offset-beats)."
+  ([runtime] (sync-live-runs! runtime (live-bridge-connection runtime) {}))
+  ([runtime conn] (sync-live-runs! runtime conn {}))
+  ([runtime conn options]
+   (let [state (live-runs-state runtime :sync)
+         {:keys [device-layout-session device-io-lock]} @state]
+     (locking device-io-lock
+       (sync-live-runs-in-session! runtime state device-layout-session conn options)))))
 
 (defn parameter-frames-action!
   "Shared parameter-visualization frames (#625) for Studio, the Push display,

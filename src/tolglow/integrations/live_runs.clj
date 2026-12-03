@@ -669,8 +669,8 @@
                               :banks (mapv (partial mapv #(mod % live-devices/slots-per-device)) (get-in spec [:banks o]))}
                              {:cue-id cue-id :lane lane :device o :parameter-device? true}])))))
 
-(defn- inspect! [conn]
-  (let [r (live/request! conn :inspect-set {})]
+(defn- inspect! [request!]
+  (let [r (request! :inspect-set {})]
     (when-not (= :executed (:status r)) (fail! "Live Set could not be inspected" {:receipt r}))
     (:result r)))
 
@@ -696,18 +696,23 @@
   be bound is created ungrouped and reported). An indeterminate receipt stops
   the run and nothing is retried: the next sync inspects the Set and finds a
   clip or track that was written after all by its name.
+  An optional :check-current! runs before every companion request and can
+  abort the rest of the plan when its show has been replaced.
   Returns {:complete? :applied [{:op :status ..}] :tracks :groups :clips
            :problems :set}."
   ([conn record] (sync! conn record {}))
-  ([conn record options]
-   (let [before (inspect! conn)
+  ([conn record {:keys [check-current!] :as options}]
+   (let [request! (fn [op payload]
+                    (when check-current! (check-current!))
+                    (live/request! conn op payload))
+         before (inspect! request!)
          plan (mirror-plan before record options)
          run (reduce (fn [{:keys [bindings] :as acc} [op payload {:keys [binds] :as meta}]]
                        (let [resolved (resolve-refs payload bindings)
                              ungrouped? (and (contains? payload :group-track-id) (not (contains? resolved :group-track-id)))]
                          (if (nil? resolved)
                            (update acc :applied conj (merge meta {:op op :status :skipped}))
-                           (let [receipt (live/request! conn op resolved)
+                           (let [receipt (request! op resolved)
                                  status (:status receipt)
                                  entry (cond-> (merge meta {:op op :status status})
                                          (not= :executed status)
@@ -721,7 +726,7 @@
                                :indeterminate (reduced (assoc acc :stopped? true)))))))
                      {:bindings (:bindings plan) :applied [] :stopped? false}
                      (:steps plan))
-         after (inspect! conn)
+         after (inspect! request!)
          verdict (mirror-plan after record options)
          failures (vec (for [{:keys [status error] :as a} (:applied run) :when (#{:rejected :indeterminate} status)]
                          (merge (select-keys a [:op :take-id :cue-id :lane :binds :placement? :device]) {:code (or (:code error) status) :status status})))]

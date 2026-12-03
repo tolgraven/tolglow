@@ -603,6 +603,83 @@
         (show/stop! target)
         (io/delete-file backup true)))))
 
+(deftest restored-layout-wins-over-a-sync-that-was-in-progress
+  (doseq [parked-operation [:inspect-set :configure-parameter-device]]
+    (testing (name parked-operation)
+      (let [model (model-with registry)
+            keys (:keys (devices/slot-keys effect {} nil))
+            initial-layout (assoc (devices/allocate nil keys) :seeded? true)
+            initial-slot (get-in initial-layout [:slots [:level nil]])
+            restored-slot (if (zero? initial-slot) 4 0)
+            restored-layout (assoc (devices/seed-layout {"Level" [:level nil]} {restored-slot "Level"} #{} keys) :seeded? true)
+            source (persistence/write-string (assoc-in model devices/saved-layouts-path {:a restored-layout}))
+            rt (show/create-runtime {:model (assoc-in model devices/saved-layouts-path {:a initial-layout})
+                                     :sink {:send! (fn [_ _])} :workspace-options nil
+                                     :phrase-capture false :live-runs {:record-id "restore-order"}})
+            track (runs/lane-track-name :a 0)
+            live-set (fake/create {:companion? false :tracks [{:name track}]})
+            _ (fake/add-parameter-device! live-set track)
+            base (fake/transport live-set)
+            parked (promise)
+            release (promise)
+            requests (atom [])
+            wait-for-release! (fn []
+                                (deliver parked true)
+                                (when-not (true? (deref release 10000 false))
+                                  (throw (ex-info "Companion request was never released" {}))))
+            connection (fn [id]
+                         (live/open (assoc base :request!
+                                           (fn [handle request-id op payload]
+                                             (swap! requests conj [id op])
+                                             (let [request! #((:request! base) handle request-id op payload)]
+                                               (if (and (= :old id) (= parked-operation op))
+                                                 (let [receipt (case op
+                                                                 :inspect-set (let [snapshot (request!)] (wait-for-release!) snapshot)
+                                                                 :configure-parameter-device (do (wait-for-release!) (request!)))]
+                                                   (swap! requests conj [:old :settled])
+                                                   receipt)
+                                                 (request!)))))
+                                    {:session-id (name id)}))
+            submit! (fn [time type payload]
+                      (let [receipt (show/submit! rt type payload)]
+                        (show/tick! rt time)
+                        (deref receipt 5000 ::missing)))
+            sync! (fn [id]
+                    (try (show/sync-live-runs! rt (connection id))
+                         (catch clojure.lang.ExceptionInfo error (ex-data error))))
+            remote-level-slot (fn []
+                                (some #(when (= "Level" (:name %)) (:index %))
+                                      (:parameters (fake/parameter-device live-set track 0))))]
+        (try
+          (show/tick! rt 0)
+          (let [launch (submit! 500 :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})]
+            (is (= :accepted (:status launch)))
+            (is (= :accepted (:status (submit! 1000 :command {:op :instance/end :instance-id (:instance-id launch)
+                                                            :force? true})))))
+          (let [old (future (sync! :old))
+                fresh-started (promise)]
+            (is (true? (deref parked 5000 false)))
+            (let [restore (future
+                            (let [receipt (submit! 1250 :import {:source source})]
+                              (show/tick! rt 1300)
+                              (:status receipt)))
+                  _ (is (= :accepted (deref restore 5000 ::missing)) "restore and the next tick proceed with Live parked")
+                  fresh (future (deliver fresh-started true) (sync! :fresh))]
+              (try
+                (is (true? (deref fresh-started 5000 false)))
+                (finally (deliver release true)))
+              (is (= :stale-show (:code (deref old 5000 ::missing))))
+              (is (:complete? (deref fresh 5000 ::missing)))
+              (is (= restored-slot (remote-level-slot)))
+              (is (= restored-slot (:slot (slot-of (first (:channels (show/live-parameter-devices rt))) :level nil))))
+              (is (= [:old :settled] (last (take-while #(not= :fresh (first %)) @requests)))
+                  "the fresh sync starts talking to Live after the old request settles")
+              (is (= (cond-> [:inspect-set]
+                       (= :configure-parameter-device parked-operation) (conj :configure-parameter-device))
+                     (vec (for [[owner op] @requests :when (and (= :old owner) (not= :settled op))] op)))
+                  "the old plan sends nothing after its parked request")))
+          (finally (deliver release true) (show/stop! rt)))))))
+
 (deftest a-performer-picking-an-earlier-value-is-a-move-not-an-echo
   ;; Delta review of #769, finding A: without the companion's receipt the
   ;; queue still holds earlier writes; on a choice slot or at a range end only
