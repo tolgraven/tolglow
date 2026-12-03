@@ -926,6 +926,69 @@ display the schedule yet. Close these gaps when an operator can post and move an
 event from Studio and see it in the REPL projection, and when Push shows the
 same upcoming list.
 
+## Keep agents off a control you touched
+
+A control a performer touches is held against agents while it is touched and
+for a grace after release, ending on a bar line
+([#854](https://github.com/tolgraven/tolglow/issues/854)). The common data is
+`:holds` in the `:schedule` projection; the common commands are the human
+writes that already override a ramp (a Studio, Push, X-Touch, MIDI or REPL
+`:param/set`, an opacity write, a `:variable/set`, a gesture) and the
+`:agent-holds` settings scope. [Performer holds](scheduler.md#performer-holds-and-the-order-of-writes-on-one-line)
+
+From the REPL, write Ember's level as a performer and read the hold Studio
+shows:
+
+```clojure
+@(show/submit! runtime {:op :param/set :instance-id ember-id :param :level :value 0.4})
+(:holds (show/schedule runtime))
+;; => [{:destination {:target :param :instance-id ember-id :param :level}
+;;      :source {:adapter :studio ...} :touched? false :touched-beat 130.0 :until-beat 136.0}]
+(:holds (show/schedule runtime :compact))   ; what inspect_schedule gives an agent
+;; => [["<ember-id>/level" 136.0]]
+```
+
+While an agent works the show (this tab's chat, or an agent's event in the
+schedule), the cue panel's **Scheduled** list in **Perform** has a collapsed
+**Held from agents (N)** entry. Open it to see **Held from agents: <instance>
+level · until beat 136**, or **· while touched** while a gesture is still open,
+such as a Push 3 encoder being turned. **Clear** removes one hold and **Clear
+all** removes every hold; both send `{:op :holds/clear}`, as the REPL does:
+
+```clojure
+@(show/clear-holds! runtime)                          ; every hold
+@(show/clear-holds! runtime {:target :param :instance-id ember-id :param :level})
+```
+ An agent's
+`schedule_events` or `set_parameter` on that parameter before beat 136 is
+refused with `:code :human-held`, and an event it posted earlier that falls due
+inside the hold records `{:status :cancelled :reason :human-held}` in
+`(:recent (show/schedule runtime))`; the Scheduled list shows the same outcome
+on the timeline. Change the grace for the whole show (whole bars, 0 to 16):
+
+```clojure
+@(show/submit! runtime :settings {:scope :agent-holds :values {:grace-bars 2}})
+```
+
+Feedback runs both ways: a hold started from Studio's **Level** control appears
+in the REPL projection, and one started from the REPL or a Push appears in
+Studio's list, because both read the owner's projection. Two agent sessions
+posting to the same parameter on the same beat resolve by admission order; the
+later one's outcome names the winner in `:by`.
+
+A human's ramp holds its parameter until it ends and then for the grace, and an
+agent cannot end a held instance through a macro stop or a lighting scene
+change either. Studio's group opacity control and REPL `:group/apply` hold each
+member's opacity. An agent's group opacity write is refused if the selection
+includes a held member, leaving every member as it was.
+
+**Tracked gaps.** Studio has no control for the grace yet; use the REPL or a
+settings request ([#835](https://github.com/tolgraven/tolglow/issues/835) adds
+it with lanes). Studio lists holds but does not mark the held control itself on
+its card. Whether Push 3 and X-Touch encoders send gestures, so that a hold
+lasts while touched rather than for a grace after each value, has not been
+checked on hardware.
+
 ## Play the showcase timeline
 
 The [showcase show](showcase-show.md) plays its recorded timeline through the
@@ -1655,6 +1718,106 @@ in `tolglow.rig.roles` and `tolglow.rig.retarget`. Close this when an operator
 can confirm a proposal and see each fixture's role in the rig editor
 ([issue #858](https://github.com/tolgraven/tolglow/issues/858); review in
 #889 for translation).
+
+## Tell the agent what the night should feel like
+
+Operator goals are show data the agent reads as content
+([issue #857](https://github.com/tolgraven/tolglow/issues/857)). The REPL and
+Studio send one validated message, `:agent-goal`, with `:op` `:put`, `:edit`,
+`:reorder` or `:remove`, and read the `:agent-goals` projection in the show
+snapshot. A goal has an `:id`, a `:scope` (`:night`, `:set`, `:section` or
+`:scene`), up to 600 characters of `:text`, an optional `:from`/`:until`
+range, optional `:palette` keyframes and an optional `:energy` curve inside
+that range, an `:order` (1 first) and its author `:by`. Positions are
+zero-based transport positions in `:beat`, `:bar` and/or `:phrase`, added
+together as the scheduler's `:at`; milliseconds are refused. Every saved goal
+is active, at most eight. Goal IDs are never reused within a show, even after
+the list empties. [Source](../src/tolglow/agent_goals.clj)
+
+```clojure
+@(show/submit! runtime :agent-goal
+   {:op :put :goal {:scope :set :text "Ember reds drifting to violet by the end of this set."
+                    :palette [{:at {:phrase 0} :colors [[0.9 0.1 0.02]]}
+                              {:at {:phrase 12} :colors [[0.35 0.02 0.3]]}]
+                    :energy [{:at {:bar 0} :level 0.3} {:at {:bar 48} :level 0.8}]}})
+;; => {:status :accepted :op :put :goal-id "g-1" :goal-revision 1 :goals ["g-1"] :revision …}
+@(show/submit! runtime :agent-goal {:op :put :goal {:scope :night :text "Warm and patient until the room fills."}})
+@(show/submit! runtime :agent-goal {:op :reorder :id "g-2" :order 1})
+@(show/submit! runtime :agent-goal {:op :edit :id "g-1" :expected-revision 1
+                                    :changes {:text "Reds to deep violet" :palette nil}})
+@(show/submit! runtime :agent-goal {:op :remove :id "g-2"})
+(map (juxt :order :id :text) (:active (:agent-goals (show/snapshot runtime))))
+```
+
+In Studio, **Perform → Live → Goals** lists the same goals in order, each as
+a wide card on the standard slot grid (Detail slot size on every screen) with
+its scope, range, author, palette strip and energy curve. **Read** opens a
+long goal's full text below the grid. **Add goal**, **Edit**, **Move up**,
+**Move down** and **Remove** post the same message to `/api/agent-goal` with
+the shown `:revision` as `:expected-revision` for existing goals. Move buttons
+also send the displayed position as `:expected-order`. If another operator
+moves the goal first, the owner refuses the stale click. REPL callers can
+supply the same guard or request an absolute position. The draft stays open until the
+snapshot shows the acknowledged revision. Loading a show or switching
+runtimes clears the open draft and any pending feedback. A REPL edit
+reaches the panel on the next snapshot, and a Studio edit is the goal the
+REPL reads.
+
+**Who may write a goal, and who it names.** Only human sources write goals:
+the REPL (no source, or `:repl`) and Studio. The Studio listener assigns the
+source `{:adapter :web}` whatever the client sends, so an HTTP client cannot
+claim the REPL, an agent or automation. Agent, autopilot and auto sources are
+refused with `:agent-goal/operator-only`. The owner derives `:by` from the
+source (`"studio"`, `"repl"`, or `"operator"` for a REPL put without a
+source); only the REPL may name another author, and an edit never changes it.
+
+A refusal leaves the goals unchanged and its acknowledgement names a
+`:reason` and a `:message`, which Studio shows as an alert:
+`:agent-goal/text-too-long`, `:agent-goal/too-many` (a ninth goal),
+`:agent-goal/empty-range` (`:from` not before `:until`),
+`:agent-goal/keyframe-outside-range`, `:agent-goal/position-not-musical`,
+`:agent-goal/invalid-character`, `:agent-goal/stale` (changed since it was
+shown), `:agent-goal/exists` (a put naming an existing goal without
+`:expected-revision`), `:agent-goal/unknown-field`,
+`:agent-goal/unknown-command-key`, `:agent-goal/author-from-source`,
+`:agent-goal/invalid-order` and the others in the source. Text is stored
+with LF line endings in NFC. It may not hold control characters other than
+newline and tab, format characters (bidirectional controls, zero-width,
+tag and annotation characters), supplementary variation selectors or the
+combining grapheme joiner; ZWJ and ZWNJ are allowed between visible
+characters, so emoji sequences and Indic or Persian joining work, and one
+variation selector may follow a visible character. Text that shows nothing
+(zero-width or Hangul fillers, blank braille) counts as missing
+([rules](../src/shared/tolglow/agent_goal_text.cljc) and
+[cases](../src/shared/tolglow/agent_goal_text_cases.cljc), shared with Studio,
+which checks before it sends). These rules and the ordering that depends on
+the meter apply when a goal is written. A saved show always loads: a goal
+that breaks a rule tightened since it was saved is left out and listed in
+`:dropped` of the projection, which the panel shows until the next goal
+command, and a later meter change never makes the show unsavable.
+
+Goal text is data. A goal holds no capability, quota or command: putting one
+changes only the goal extension and the show revision.
+[`agent_goals_test.clj`](../test/tolglow/agent_goals_test.clj) runs the same
+agent tool calls with and without goals that ask for master, blackout or a
+wider scope and compares the outcomes call by call. The chat agent's system
+prompt lists the goals in order inside its JSON snapshot and says they are the
+operator's stated intent for style that never authorise master, blackout, a
+wider scope, a higher quota or any tool. Goals are saved with the show and in
+full backups. Personality sharing packages carry only their named selection,
+so goals never travel in one.
+
+The `tolglow-agent-obs/1` integration is tracked in
+[issue #849](https://github.com/tolgraven/tolglow/issues/849). The goal module
+provides `agent-goals/observation` for its ordered wire data and
+`agent-goals/stored` as an identity-stable cache key.
+
+**Tracked gaps.** Studio shows a goal's palette and energy curve and keeps
+them on edit, but they are authored from the REPL. Studio edits a range in one
+unit per end; a position that combines units is kept as it is unless retyped.
+The text embedding for a policy without language is a follow-up of
+[issue #857](https://github.com/tolgraven/tolglow/issues/857). Push and X-Touch
+have no goal view.
 
 ## Filter, shade or black out what runs beneath
 

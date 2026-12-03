@@ -43,6 +43,8 @@
             [tolglow.automation.prediction :as prediction]
             [tolglow.automation.sections :as sections]
             [tolglow.compiler :as compiler]
+            [tolglow.data :as data]
+            [tolglow.event-subscribers :as events]
             [tolglow.lighting-budget :as budget]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.registry :as registry]
@@ -394,7 +396,9 @@
   (cond
     (or (nil? scope) (#{:all "all"} scope)) (vec (sort-by label (vals (:source-cues ctx))))
     (some? (or (:page-id scope) (get scope "page-id")))
-    (let [page (get-in ctx [:source-pages (or (:page-id scope) (get scope "page-id"))])]
+    (let [id (or (:page-id scope) (get scope "page-id"))
+          pages (:source-pages ctx)
+          page (or (get pages id) (some (fn [[key page]] (when (= (label key) (label id)) page)) pages))]
       (vec (if (map? page) (or (:cue-ids page) (vals (:cells page))) page)))
     :else (or (:cue-ids scope) (get scope "cue-ids"))))
 
@@ -564,6 +568,68 @@
              mapped (assoc-in [:select :ids] (mapv wire-target select-ids mapped)))
            reports])))))
 
+(defn- scoped-launch
+  "Freeze a page/category query to its source candidates before mapping IDs.
+  First keeps its source winner. Candidate order must stay stable."
+  [ctx where source event]
+  (let [action (try (->> (events/normalize-action (dissoc (data/normalize-json event) :id :label :late-beats))
+                         events/validate-action
+                         (events/resolve-references source))
+                    (catch clojure.lang.ExceptionInfo _ nil))
+        op (:op action)
+        pick (get-in action [:select :pick] :random)
+        effect? (= :effect/launch op)
+        mapping (if effect? (:effect-launch-targets ctx) (:cue-targets ctx))
+        candidates (when action (events/candidates source action))
+        selected (if (= :first pick) (take 1 candidates) candidates)
+        carried (filterv #(contains? mapping (label %)) selected)
+        omitted (filterv #(not (contains? mapping (label %))) selected)
+        mapped (mapv (comp mapping label) carried)
+        dark (when-not effect? (filterv #(contains? (:dark ctx) (label %)) carried))
+        selector? (some? (get-in event [:launch :selector]))
+        reports (cond-> []
+                  (seq omitted) (conj (assoc where :reason (if effect? :effect-not-carried :cue-not-carried)
+                                              (if effect? :effects :cues) omitted)))]
+    (cond
+      (nil? candidates) [nil [(assoc where :reason :invalid-source-selector)]]
+      (empty? candidates) [nil [(assoc where :reason :empty-source-selector)]]
+      (and (= :random pick) (seq omitted))
+      [nil (conj reports (assoc where :reason :selector-choice-not-portable))]
+      (empty? carried) [nil reports]
+      (> (count carried) events/selector-limit)
+      [nil (conj reports (assoc where :reason :selector-candidate-limit :count (count carried)))]
+      (not= mapped (vec (sort-by pr-str mapped)))
+      [nil (conj reports (assoc where :reason :selector-order-not-portable))]
+      (and selector? (seq dark) (not= (count dark) (count carried)))
+      [nil (conj reports (assoc where :reason :mixed-dark-launch-selector :cues dark))]
+      :else [(cond-> (assoc event :select (assoc (select-keys (:select action) [:pick]) :ids carried))
+               (and selector? (seq dark)) (update :launch dissoc :selector))
+             (cond-> reports (seq dark) (conj (assoc where :reason :slot-held-dark :cues dark)))])))
+
+(defn- scheduled-event [ctx where source event]
+  (let [where (cond-> where (:id event) (assoc :event (:id event)))
+        op (keyword (:op event))
+        scoped? (some #(contains? (:select event) %) [:categories :page-id])]
+    (cond
+      (= :auto/configure op)
+      (if (map? (:request event))
+        (let [[args reports] (configure-auto ctx where {:configuration (:request event)})]
+          [(assoc event :request (:configuration args)) reports])
+        [nil [(assoc where :reason :invalid-auto-request)]])
+
+      (and scoped? (instance-addressed-ops op))
+      ;; The source's active instances at the future schedule line are unknown.
+      [nil [(assoc where :reason :instance-scope-not-portable)]]
+
+      (and scoped? (#{:cue/launch :effect/launch} op))
+      (let [[narrowed reports] (scoped-launch ctx where source event)]
+        (if narrowed
+          (let [[event placement-reports] (target-event ctx where source narrowed)]
+            [event (into reports placement-reports)])
+          [nil reports]))
+
+      :else (target-event ctx where source event))))
+
 (def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting"})
 
 (defn- retarget-call [ctx source decision-id {:keys [id name arguments] :as call}]
@@ -571,7 +637,7 @@
         [arguments reports]
         (case name
           "configure_auto" (configure-auto ctx where arguments)
-          "schedule_events" (let [results (mapv #(target-event ctx where source %) (:events arguments))
+          "schedule_events" (let [results (mapv #(scheduled-event ctx where source %) (:events arguments))
                                   kept (into [] (keep first) results)
                                   reports (vec (mapcat second results))]
                               (if (seq kept)

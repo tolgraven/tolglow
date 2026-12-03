@@ -703,3 +703,104 @@
     (is (= [{:id "launch" :op "cue/launch" :cue-id :shared-retarget}]
            (get-in decision [:calls 0 :arguments :events])))
     (is (= [["end" :ambiguous-destination-selector]] (mapv (juxt :event :reason) report)))))
+
+(defn- scheduled-selector-models []
+  (let [base (reference/model :movers-pars)
+        targeted {:id :a-wash :version 1 :categories [:intensity]
+                  :targets (vec (get (roles/groups (:rig base)) :front.wash))
+                  :outputs {:dimmer 0.6}}
+        wide {:id :global :version 1 :categories [:intensity] :outputs {:dimmer 0.2}}
+        source (-> base
+                   (update :registry registry/publish :effects targeted)
+                   (update :registry registry/publish :effects wide)
+                   (update :registry registry/publish :cues {:id :wash :effect-id :a-wash})
+                   (update :registry registry/publish :cues {:id :off-page :effect-id :global})
+                   (assoc-in [:pages :main :cells] {[1 1] :wash}))
+        target (-> base
+                   (update :registry registry/publish :effects (assoc wide :outputs {:dimmer 0.8}))
+                   (update :registry registry/publish :effects (assoc wide :id :resident))
+                   (update :registry registry/publish :cues {:id :wash :effect-id :resident})
+                   (assoc-in [:pages :main :cells] {[1 1] :wash}))]
+    [source target]))
+
+(defn- run-retargeted-schedule [source target entries end-time]
+  (let [ctx (retarget/prepare source target)
+        {:keys [decision report]} (retarget/retarget-decision
+                                   ctx source {:id "selectors"
+                                               :calls [{:id "post" :name "schedule_events"
+                                                        :arguments {:events entries}}]})
+        posted (get-in decision [:calls 0 :arguments :events])
+        rt (show/create-runtime {:model (assoc (retarget/target-model ctx)
+                                               :transport {:playing? true :bpm 120.0 :beat 0.0})
+                                 :workspace-options nil :sink {:send! (fn [_ _])}})]
+    (try
+      (show/tick! rt 0.0)
+      (let [reply (show/submit! rt :command {:op :schedule/post :events posted})]
+        (show/tick! rt 25.0)
+        (let [ack (deref reply 5000 nil)]
+          (doseq [time (range 50.0 (+ end-time 25.0) 25.0)] (show/tick! rt time))
+          {:ack ack :posted posted :report report :model (:model @(:state rt))
+           :recent (:recent (show/schedule rt))}))
+      (finally (show/stop! rt)))))
+
+(deftest embedded-auto-uses-the-transferred-cue-and-source-footprint
+  (let [[source target] (scheduled-selector-models)
+        request {:enabled? true :seed 7 :interval {:beats 1} :count 1 :scope {:cue-ids [:wash]}}
+        ordinary {:id "auto-start" :op :auto/configure :label "Transferred wash" :at {:beat 1} :request request}
+        capped {:id "auto-cap" :op "auto/configure" :at {:beat 2}
+                :request (assoc request :max-lit 1 :scope {:page-id "main"})}
+        revealed (run-retargeted-schedule source target [ordinary] 700.0)
+        capped-result (run-retargeted-schedule source target [ordinary capped] 1200.0)]
+    (is (= {:status :accepted :event-ids ["auto-start"] :due-beats [1.0]}
+           (select-keys (:ack revealed) [:status :event-ids :due-beats])))
+    (is (= (dissoc ordinary :request) (dissoc (first (:posted revealed)) :request)))
+    (is (= {:cue-ids [:wash-retarget]} (get-in revealed [:model :auto :config :scope])))
+    (is (= [:wash-retarget] (mapv :cue-id (vals (get-in revealed [:model :instances])))))
+    (is (= {:cue-ids [:wash-held-dark]} (get-in capped-result [:model :auto :config :scope])))
+    (is (= #{"auto-start" "auto-cap"} (into #{} (keep #(when (= :fired (:status %)) (:event-id %))) (:recent capped-result))))
+    (is (some #(= ["auto-cap" :exceeds-max-lit-on-source] ((juxt :event :reason) %)) (:report capped-result)))))
+
+(deftest category-effect-launches-keep-only-portable-source-candidates
+  (let [[source target] (scheduled-selector-models)
+        event {:id "intensity" :op :effect/launch :at {:beat 1}
+               :select {:categories [:intensity] :pick :all}}
+        first-only (-> event (assoc :id "first") (assoc-in [:select :pick] :first))
+        random (-> event (assoc :id "random") (assoc-in [:select :pick] :random))
+        result (run-retargeted-schedule source target [event first-only random] 700.0)]
+    (is (= :accepted (get-in result [:ack :status])))
+    (is (= ["intensity"] (get-in result [:ack :event-ids])))
+    (is (= {:ids [:global-retarget] :pick :all} (get-in result [:posted 0 :select])))
+    (is (= [:global-retarget] (mapv :effect-id (vals (get-in result [:model :instances])))))
+    (is (= [["intensity" :effect-not-carried] ["first" :effect-not-carried]
+            ["random" :effect-not-carried] ["random" :selector-choice-not-portable]]
+           (mapv (juxt :event :reason) (:report result))))))
+
+(deftest scheduled-page-filters-use-the-source-page-and-intersect-ids
+  (let [[source target] (scheduled-selector-models)
+        event {:id "page" :op "cue/launch" :at {:beat 1} :select {:page-id :main :pick :all}}
+        explicit (assoc event :select {:page-id "main" :ids ["wash" :off-page] :pick :all})
+        end {:id "page-end" :op :instance/end :at {:beat 1} :select {:page-id :main :pick :all}}]
+    (doseq [destination [target (update target :pages dissoc :main)]
+            selection [event explicit]
+            :let [{:keys [ack posted model report]} (run-retargeted-schedule source destination [selection end] 700.0)]]
+      (is (= :accepted (:status ack)))
+      (is (= ["page"] (:event-ids ack)))
+      (is (= {:ids [:wash-retarget] :pick :all} (:select (first posted))))
+      (is (= [:wash-retarget] (mapv :cue-id (vals (:instances model)))))
+      (is (= [["page-end" :instance-scope-not-portable]] (mapv (juxt :event :reason) report))))))
+
+(deftest scoped-launches-refuse-aliases-that-change-source-launch-order
+  (let [[source target] (scheduled-selector-models)
+        source (-> source
+                   (update :registry registry/publish :effects {:id :global-a :version 1
+                                                                 :categories [:intensity] :outputs {:dimmer 0.1}})
+                   (update :registry registry/publish :cues {:id :other :effect-id :global-a}))
+        effect {:id "reordered" :op :effect/launch :at {:beat 1} :select {:categories [:intensity] :pick :all}}
+        page {:id "page" :op :cue/launch :at {:beat 1} :select {:page-id :main :pick :first}}
+        invalid (assoc page :id "invalid-page" :select {:page-id nil})
+        {:keys [ack model report]} (run-retargeted-schedule source target [effect invalid page] 700.0)]
+    (is (= ["page"] (:event-ids ack)))
+    (is (= [:wash-retarget] (mapv :cue-id (vals (:instances model)))))
+    (is (= [["reordered" :effect-not-carried] ["reordered" :selector-order-not-portable]
+            ["invalid-page" :invalid-source-selector]]
+           (mapv (juxt :event :reason) report)))))
