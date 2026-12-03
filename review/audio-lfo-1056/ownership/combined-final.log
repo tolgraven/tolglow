@@ -1,0 +1,20 @@
+825178fd4d3c9785b63a9708bf3ef898bd360d07
+7cb560a92686aab8e034f15b3aa77c69efe76ddf
+Leiningen 2.13.1 on Java 21.0.13 OpenJDK 64-Bit Server VM
+Applied merged #1060 source d7fec60310787d11d5ba6bb2a79342f02fc83a2d from master d2899766
+
+lein test tolglow.audio.capture-overflow-independent-test
+TOL1060 truncated {:read-offsets [0 8 2], :rms [], :possible-overflows 0, :frames 0, :dropped-input-frames 0, :outcome :error, :blocks 0, :error :truncated-pcm, :start-time-ms nil, :discarded-input-frames 0}
+TOL1060 mixed {:read-offsets [0 8 8 12 4 0], :rms [0.25], :possible-overflows 1, :frames 8, :dropped-input-frames 12, :outcome :completed, :blocks 1, :error nil, :start-time-ms 2.375, :discarded-input-frames 7, :sample-counter 27, :timing-valid? false}
+TOL1060 warning-then-eof {:read-offsets [0 8 0], :rms [], :possible-overflows 1, :frames 0, :dropped-input-frames 0, :outcome :completed, :blocks 0, :error nil, :start-time-ms nil, :discarded-input-frames 2, :sample-counter 2, :timing-valid? false}
+TOL1060 unaligned {:read-offsets [0 2], :rms [], :possible-overflows 0, :frames 0, :dropped-input-frames 0, :outcome :error, :blocks 0, :error :unaligned-gap, :start-time-ms nil, :discarded-input-frames 0}
+TOL1060 repeated {:read-offsets [0 8 0 12 4 0], :rms [0.25], :possible-overflows 1, :frames 8, :dropped-input-frames 0, :outcome :completed, :blocks 1, :error nil, :start-time-ms 0.625, :discarded-input-frames 5, :sample-counter 13, :timing-valid? false}
+
+lein test tolglow.audio.capture-test
+
+lein test tolglow.audio-lfo-test
+
+lein test tolglow.audio.shape-test
+
+Ran 56 tests containing 614 assertions.
+0 failures, 0 errors.
