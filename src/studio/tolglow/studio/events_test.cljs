@@ -1859,14 +1859,14 @@
 (deftest migrated-audio-id-survives-either-start-acknowledgement-order
   (let [old {:mixer-index 7 :mixer-name "Loopback" :channels 1}
         original {:device-id "coreaudio:original" :name "Loopback"}
-        state {:visible? true :devices-requested? true :audio {:config old}
+        state {:visible? true :devices-requested? true :audio {:state "stopped" :run-id "earlier" :config old}
                :audio-form-loaded? true :audio-dirty? true
                :audio-form (assoc connections/audio-defaults :input "7" :expected-name "Loopback" :channels "2")
                :inputs [original]}
         db {:connections state}
         start (transition db [:connections/audio-start])
         requested (get-in start [:fx 0 1 :body])
-        started {:state :starting :config requested}
+        started {:state "starting" :run-id "original-start" :config requested}
         token (connections/token db)
         push (fn [value status] (:db (transition (assoc-in value [:show :connection-status :audio] status) [:connections/pushed])))
         reply (fn [value] (:db (transition value [:connections/action-complete token :audio-start started])))]
@@ -1875,11 +1875,39 @@
       (let [result (case ordering
                      :push-first (reply (push (:db start) started))
                      :reply-first (push (reply (:db start)) started))
-            stopped (push result (assoc started :state :stopped))
+            stopped (push result (assoc started :state "stopped"))
             replaced (assoc-in stopped [:connections :inputs]
                                [(assoc original :name "Renamed") {:device-id "coreaudio:replacement" :name "Loopback"}])]
         (is (= "device:coreaudio:original" (get-in result [:connections :audio-form :input])) (name ordering))
         (is (= "coreaudio:original" (:device-id (connections/audio-payload replaced))) (name ordering))))))
+
+(deftest delayed-audio-start-reply-yields-to-a-replacement-run
+  (let [device-a {:device-id "coreaudio:a" :name "Input A"}
+        device-b {:device-id "coreaudio:b" :name "Input B"}
+        config-a {:device-id "coreaudio:a" :mixer-name "Input A" :channels 1}
+        config-b {:device-id "coreaudio:b" :mixer-name "Input B" :channels 2}
+        started-a {:state "running" :run-id "run-a" :config config-a}
+        started-b {:state "running" :run-id "run-b" :config config-b}
+        stopped-b (assoc started-b :state "stopped")
+        db {:connections {:visible? true :devices-requested? true :audio-form-loaded? true
+                          :audio {:state "stopped" :run-id "previous" :config config-a}
+                          :audio-form (assoc connections/audio-defaults :input "device:coreaudio:a" :expected-name "Input A")
+                          :inputs [device-a device-b]}}
+        push (fn [value status] (:db (transition (assoc-in value [:show :connection-status :audio] status) [:connections/pushed])))
+        reply (fn [value] (:db (transition value [:connections/action-complete (connections/token db) :audio-start started-a])))]
+    (doseq [dirty? [false true] newest [started-b stopped-b]]
+      (let [first-window (-> db
+                             (assoc-in [:connections :audio-dirty?] dirty?)
+                             (transition [:connections/audio-start]) :db
+                             (push started-a)
+                             (push (assoc started-a :state "stopped"))
+                             (push newest))
+            acknowledged (reply first-window)
+            next-start (transition (push acknowledged stopped-b) [:connections/audio-start])]
+        (is (= "device:coreaudio:b" (get-in acknowledged [:connections :audio-form :input])))
+        (is (= 2 (get-in acknowledged [:connections :audio-form :channels])))
+        (is (not (contains? (get-in acknowledged [:connections :pending]) :audio-start)))
+        (is (= "coreaudio:b" (get-in next-start [:fx 0 1 :body :device-id])))))))
 
 (deftest legacy-audio-migration-rejects-a-duplicate-stable-id
   (let [db {:connections {:visible? true
