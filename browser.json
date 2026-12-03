@@ -1,0 +1,59 @@
+{
+  "version": "156.0.8078.79",
+  "profiles": {
+    "desktop": {
+      "width": 1250,
+      "viewport": 1440,
+      "fits": true,
+      "minControlHeight": 44,
+      "realTargets": [
+        ":qa/house-wash"
+      ],
+      "matrixSources": [
+        "[:pixel-layout :path]"
+      ],
+      "stripTargets": [
+        "[:pixel-layout :grid]"
+      ],
+      "incoming": 71,
+      "navigations": 1,
+      "settingsWrites": 2
+    },
+    "tablet": {
+      "width": 706,
+      "viewport": 820,
+      "fits": true,
+      "minControlHeight": 44,
+      "realTargets": [
+        ":qa/house-wash"
+      ],
+      "matrixSources": [
+        "[:pixel-layout :path]"
+      ],
+      "stripTargets": [
+        "[:pixel-layout :grid]"
+      ],
+      "incoming": 44,
+      "navigations": 1,
+      "settingsWrites": 0
+    },
+    "phone": {
+      "width": 372,
+      "viewport": 390,
+      "fits": true,
+      "minControlHeight": 44,
+      "realTargets": [
+        ":qa/house-wash"
+      ],
+      "matrixSources": [
+        "[:pixel-layout :path]"
+      ],
+      "stripTargets": [
+        "[:pixel-layout :grid]"
+      ],
+      "incoming": 34,
+      "navigations": 1,
+      "settingsWrites": 0
+    }
+  }
+}
