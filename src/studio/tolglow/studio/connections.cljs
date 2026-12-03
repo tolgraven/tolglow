@@ -189,7 +189,9 @@
       exact
       (let [[named duplicate] (when (and (seq expected-name) (re-matches #"[0-9]+" (or input "")))
                                 (filter #(and (:device-id %) (= expected-name (:name %))) inputs))]
-        (if (and named (not duplicate)) named exact)))))
+        (if (and named (not duplicate))
+          (exact-audio-input inputs (audio-input-value named))
+          exact)))))
 
 (defn audio-payload [db]
   (let [s (state db) form (:audio-form s) selection (:input form)
@@ -530,9 +532,13 @@
 (rf/reg-event-fx :connections/action-complete
   (fn [{:keys [db]} [_ request-token operation result]]
     (when (current? db request-token)
-      {:db (-> db (update-in [:connections :pending] disj operation)
-                 (cond-> (= operation :audio-start) (update :connections merge {:audio-dirty? false :audio-form-loaded? true})
-                   (false? (:accepted? result)) (assoc-in [:connections :errors operation] "The connection could not accept that action. Check its current status.")))})))
+      (let [rejected? (false? (:accepted? result))
+            accepted-start? (and (= operation :audio-start) (not rejected?))
+            config (when accepted-start? (:config result))]
+        {:db (cond-> (update-in db [:connections :pending] disj operation)
+               accepted-start? (update :connections assoc :audio-dirty? false :audio-form-loaded? (boolean config))
+               config (assoc-in [:connections :audio-form] (audio-form config))
+               rejected? (assoc-in [:connections :errors operation] "The connection could not accept that action. Check its current status."))}))))
 (rf/reg-event-fx :connections/audio-start
   (fn [{:keys [db]} _]
     (try {:db (-> db (update-in [:connections :pending] (fnil conj #{}) :audio-start)

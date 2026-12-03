@@ -1,11 +1,16 @@
 (ns tolglow.audio.core-audio-test
-  (:require [clojure.data.json :as json]
+  (:require [afterglow.control.model :as model]
+            [clojure.data.json :as json]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [tolglow.audio.capture :as capture]
-            [tolglow.audio.core-audio :as core-audio])
+            [tolglow.audio.core-audio :as core-audio]
+            [tolglow.connections :as connections]
+            [tolglow.show :as show])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute FileAttribute]
+           [java.util.concurrent CountDownLatch TimeUnit]))
 
 (defn- with-helper [run!]
   (let [dir (.toFile (Files/createTempDirectory "tolglow-core-audio-" (make-array FileAttribute 0)))
@@ -17,10 +22,11 @@
                         "case \"$1\" in\n"
                         "  list) cat \"${0%/*}/inventory.json\" ;;\n"
                         "  capture)\n"
-                        "    [ \"$2\" = uid-2 ] || exit 3\n"
+                        "    case \"$2\" in uid-2|uid-namesake) ;; *) exit 3 ;; esac\n"
                         "    printf 'TGA1\\n'\n"
                         "    go=$(dd bs=1 count=1 2>/dev/null)\n"
                         "    [ \"$go\" = g ] || exit 0\n"
+                        "    printf '%s\\n' \"$2\" >> \"${0%/*}/capture-starts\"\n"
                         "    [ \"$6\" != be ] || exit 6\n"
                         "    printf '\\001\\002\\003\\004'\n"
                         "    IFS= read -r stop || :\n"
@@ -52,10 +58,10 @@
         (let [original (list-inputs!)
               id (:device-id (some #(when (:current-system-default? %) %) original))
               inspect! (fn [selection]
-                         (let [{:keys [started-at-ms read! close!]} (open-source! (merge pcm selection))
+                         (let [{:keys [start! read! close!]} (open-source! (merge pcm selection))
                                buffer (byte-array 4)]
                            (try
-                             (is (= 123.0 started-at-ms))
+                             (start!)
                              (is (= 4 (read! buffer 0 4)))
                              (is (= [1 2 3 4] (vec buffer)))
                              (finally (close!) (close!)))))]
@@ -71,8 +77,9 @@
           (testing "file replay stays on the existing file boundary"
             (is (= ["recording.wav" 123.0] (open-source! {:file "recording.wav"}))))
           (testing "discontinuity reports an error instead of a normal EOF"
-            (let [{:keys [read! close!]} (open-source! (merge pcm {:device-id id :big-endian? true}))]
-              (try (is (= :capture-discontinuity (core-error #(read! (byte-array 4) 0 4))))
+            (let [{:keys [start! read! close!]} (open-source! (merge pcm {:device-id id :big-endian? true}))]
+              (try (start!)
+                   (is (= :capture-discontinuity (core-error #(read! (byte-array 4) 0 4))))
                    (finally (close!)))))
           (testing "unsupported, ordinal-only, ambiguous and missing choices fail before capture"
             (is (= :unsupported-format (core-error #(open-source! (merge pcm {:sample-rate 44100.0 :device-id id})))))
@@ -96,3 +103,87 @@
           (is (= [] (capture/list-inputs manager)))
           (is (= :native-helper-unavailable (core-error #(capture/list-inputs missing))))
           (finally (capture/close! manager) (capture/close! missing)))))))
+
+(deftest legacy-repl-start-saves-the-resolved-input-on-restore
+  (with-helper
+    (fn [binary inventory _]
+      (let [journal (io/file (.getParentFile inventory) "capture-starts")
+            persist! #(spit inventory (json/write-str {:protocol 1 :inputs %}))
+            original (input "uid-2" "Loopback" true)
+            runtime (show/create-runtime {:audio-options {:core-audio-bridge binary}
+                                          :workspace-options nil :recovery false})
+            status! #(show/audio-action! runtime :status {})
+            started! (fn [n]
+                       (let [deadline (+ (System/nanoTime) 3000000000)]
+                         (loop []
+                           (let [state (status!)
+                                 capture-starts (when (.isFile journal) (str/split-lines (slurp journal)))]
+                             (cond
+                               (and (= :running (:state state)) (>= (count capture-starts) n)) capture-starts
+                               (or (= :error (:state state)) (> (System/nanoTime) deadline))
+                               (throw (ex-info "Expected the Core Audio source to start" (select-keys state [:state :error])))
+                               :else (do (Thread/sleep 15) (recur)))))))]
+        (try
+          (persist! [original])
+          (let [id (:device-id (first (show/audio-action! runtime :inputs {})))]
+            (show/audio-action! runtime :start (merge pcm {:mixer-index 7 :mixer-name "Loopback"}))
+            (is (= ["uid-2"] (started! 1)))
+            (let [saved (show/export-show runtime)
+                  saved-config (get-in saved [:model :integrations :audio-capture :config])
+                  epoch (:epoch (show/snapshot runtime))]
+              (is (= id (:device-id saved-config)))
+              (is (not (contains? saved-config :mixer-index)))
+              (persist! [(assoc original :name "Renamed input") (input "uid-namesake" "Loopback" false)])
+              (let [reply (show/submit! runtime :import {:source (pr-str saved)})]
+                (show/tick! runtime 0)
+                (is (= :accepted (:status (deref reply 3000 nil))))
+                (is (> (:epoch (show/snapshot runtime)) epoch))
+                (is (= ["uid-2" "uid-2"] (started! 2)))
+                (is (= id (get-in (status!) [:config :device-id])))
+                (is (:stopped? (show/audio-action! runtime :stop {})))
+                (let [stopped (get-in (show/export-show runtime) [:model :integrations :audio-capture])]
+                  (is (false? (:capture-wanted? stopped)))
+                  (is (= id (get-in stopped [:config :device-id])))))))
+          (finally (show/stop! runtime)))))))
+
+(defn- held-clock [^CountDownLatch ready ^CountDownLatch released]
+  (fn []
+    (.countDown ready)
+    ;; Let the worker return from the clock even after Stop interrupts it.
+    (loop []
+      (when-not (try (.await released) true (catch InterruptedException _ false)) (recur)))
+    1000.0))
+
+(deftest stop-before-the-native-start-byte-closes-the-prepared-source
+  (with-helper
+    (fn [binary inventory _]
+      (spit inventory (json/write-str {:protocol 1 :inputs [(input "uid-2" "Loopback" true)]}))
+      (let [ready (CountDownLatch. 1) released (CountDownLatch. 1)
+            manager (capture/create-manager {:core-audio-bridge binary :now-ms (held-clock ready released)})
+            run (capture/start! manager (merge pcm {:default? true}) {:events! identity})]
+        (try
+          (is (.await ready 3 TimeUnit/SECONDS))
+          (capture/stop! manager 0)
+          (.countDown released)
+          (is (= :stopped (:status (deref (:result run) 3000 ::timeout))))
+          (is (not (.exists (io/file (.getParentFile inventory) "capture-starts"))))
+          (is (= {:default? true} (select-keys (:config (capture/status manager)) [:default? :device-id])))
+          (finally (.countDown released) (capture/close! manager)))))))
+
+(deftest host-stop-disarms-the-source-at-admission-before-cleanup
+  (with-helper
+    (fn [binary inventory _]
+      (spit inventory (json/write-str {:protocol 1 :inputs [(input "uid-2" "Loopback" true)]}))
+      (let [ready (CountDownLatch. 1) released (CountDownLatch. 1)
+            owner (connections/create (model/new-show {:show-id :prepared-stop})
+                                      {:audio-options {:core-audio-bridge binary :now-ms (held-clock ready released)}})
+            run (connections/start-audio! owner (merge pcm {:default? true}) {:events! identity})]
+        (try
+          (is (.await ready 3 TimeUnit/SECONDS))
+          (let [stop! (connections/admit-audio-stop! owner)]
+            (is (false? (connections/restart-requested? owner :audio)))
+            (.countDown released)
+            (is (= :stopped (:status (deref (:result run) 3000 ::timeout))))
+            (is (not (.exists (io/file (.getParentFile inventory) "capture-starts"))))
+            (is (:stopped? (stop!))))
+          (finally (.countDown released) (connections/close! owner)))))))
