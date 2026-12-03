@@ -1,0 +1,9 @@
+Tolglow 59bcd1a227581aebf9a401d6589f19149edbd175
+Tree 4b4adc38a7067c8a485f57afd815cc959c7ad2d3
+Parents 74dad1b9a3fb99fa7a7d590caba95cb85c979c52
+Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, emulated-client, sharing)

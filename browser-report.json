@@ -1,0 +1,96 @@
+{
+  "Idle Perform windows make zero signal requests": {
+    "getCount": 0,
+    "websocketLeases": 2
+  },
+  "Armed for Ember": "Armed for the next launch of Ember from this window.",
+  "A second window receives the armed status": "Another window armed capture for Ember.",
+  "The host rejects a stale epoch without altering the arm": {
+    "status": 409
+  },
+  "Sage leaves Ember armed": "Armed for the next launch of Ember from this window.",
+  "Ordinary Ember pad starts capture": "Recording Ember through the end of its run.",
+  "Waited for the release tail": "Ready to save · studio-signal-proof.2",
+  "Saved on the second Run Take": "Saved to studio-signal-proof.2",
+  "A second window receives the save": "Saved to studio-signal-proof.2",
+  "The open inspector refreshes once and the collapsed inspector makes no list request": {
+    "openReadsOnSave": 1,
+    "hiddenReadsOnSave": 0
+  },
+  "Reopening the recording panel refreshes its already-open inspector once": {
+    "readsOnReopen": 1,
+    "savedTake": "studio-signal-proof.2"
+  },
+  "Studio preview and REPL inspect the same recording": {
+    "recordings": [
+      {
+        "id": "2e2c095c-9103-4640-ab2f-a55dd229860d",
+        "attached-to": {
+          "take-id": "studio-signal-proof.2",
+          "cue-id": "ember",
+          "instance-id": "0:2",
+          "start-beat": 25.7,
+          "end-beat": 29.9,
+          "kind": "run-take"
+        },
+        "frames": 66,
+        "frames-dropped": 0,
+        "truncated?": false,
+        "tracks": [
+          {
+            "kind": "audio",
+            "unit": "normalized",
+            "range": [
+              0,
+              1
+            ],
+            "dropped": 0,
+            "truncated?": false,
+            "id": "audio/rms",
+            "rows": 3,
+            "hash": "sha256:112a750605308ef04da4a898a31085033cc6de35d7588469ef2b407c2177e678"
+          },
+          {
+            "kind": "control",
+            "unit": "parameter",
+            "range": [
+              0,
+              1
+            ],
+            "dropped": 0,
+            "truncated?": false,
+            "id": "control/repl/ember/level@capture-proof",
+            "rows": 3,
+            "hash": "sha256:bf816e224a64d2bbe7a62e623fa58626645ff11c254b830e7ba261703af52f30"
+          }
+        ]
+      }
+    ],
+    "captured-dmx-packets": 695,
+    "distinct-dmx-packets": 36,
+    "table": "Per-beat summary\nBeat\tLevel\tPeak\tOnset\n26\t0.535\t0.83\tYes\n27\t0.48\t0.48\t—"
+  },
+  "phone inspection fits without horizontal scrolling": {
+    "pageOverflow": 0,
+    "panelOverflow": 0
+  },
+  "tablet inspection fits without horizontal scrolling": {
+    "pageOverflow": 0,
+    "panelOverflow": 0
+  },
+  "A restored show clears the prior epoch’s saved status in both windows": {
+    "old-epoch": 0,
+    "epoch": 1
+  },
+  "Quantized capture waits for its ordinary launch": "Ember is queued. Recording starts when it fires.",
+  "Cancel a queued cue and show the capture failure": "Capture failed. The queued cue launch was cancelled.",
+  "Leaving Perform releases the second window’s query": {
+    "disposed": true,
+    "remainingLease": true
+  },
+  "Status never uses a GET on either window": {
+    "getCount": 0
+  },
+  "result": "pass",
+  "Browser shutdown": "complete"
+}

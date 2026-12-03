@@ -1,0 +1,48 @@
+{
+  "recordings": [
+    {
+      "id": "2e2c095c-9103-4640-ab2f-a55dd229860d",
+      "attached-to": {
+        "take-id": "studio-signal-proof.2",
+        "cue-id": "ember",
+        "instance-id": "0:2",
+        "start-beat": 25.7,
+        "end-beat": 29.9,
+        "kind": "run-take"
+      },
+      "frames": 66,
+      "frames-dropped": 0,
+      "truncated?": false,
+      "tracks": [
+        {
+          "kind": "audio",
+          "unit": "normalized",
+          "range": [
+            0,
+            1
+          ],
+          "dropped": 0,
+          "truncated?": false,
+          "id": "audio/rms",
+          "rows": 3,
+          "hash": "sha256:112a750605308ef04da4a898a31085033cc6de35d7588469ef2b407c2177e678"
+        },
+        {
+          "kind": "control",
+          "unit": "parameter",
+          "range": [
+            0,
+            1
+          ],
+          "dropped": 0,
+          "truncated?": false,
+          "id": "control/repl/ember/level@capture-proof",
+          "rows": 3,
+          "hash": "sha256:bf816e224a64d2bbe7a62e623fa58626645ff11c254b830e7ba261703af52f30"
+        }
+      ]
+    }
+  ],
+  "captured-dmx-packets": 695,
+  "distinct-dmx-packets": 36
+}
