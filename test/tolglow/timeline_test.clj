@@ -10,6 +10,7 @@
             [tolglow.audio.capture-test :as pcm-test]
             [tolglow.connections :as connections]
             [tolglow.integrations.reference-position :as position]
+            [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.timeline :as timeline]
@@ -109,6 +110,40 @@
       (is (= {:bars 1} (:request (at! rt 0 (zoom Long/MAX_VALUE)))))
       (is (= {:bars 1} (:request (at! rt 0 (zoom 1)))))
       (finally (show/stop! rt)))))
+
+(deftest portable-show-exports-omit-zoom-receipts-without-changing-live-history
+  (let [sender (runtime)
+        receiver (show/create-runtime {:model (live-model) :timeline-window {:bars 2} :workspace-options nil})
+        apply! (fn [id payload] (at! sender 0 (assoc payload :command-id id :source studio-source)))
+        closer {:op :timeline/zoom :steps 1}
+        wider {:op :timeline/zoom :steps -2}]
+    (try
+      (is (= :accepted (:status (apply! "master" {:op :master/set :value 0.8}))))
+      (let [edit-history (control/edit-history-snapshot (:model @(:state sender)))
+            closer-receipt (apply! "zoom-closer" closer)]
+        (is (= {:bars 4} (:request closer-receipt)))
+        (is (= :accepted (:status (apply! "variable" {:op :variable/set :variable :timeline-test :value 0.25}))))
+        (is (= {:bars 16} (:request (apply! "zoom-wider" wider))))
+        (is (= :accepted (:status (apply! "blackout" {:op :blackout/set :value false}))))
+        (let [source (show/export-show-source sender)
+              saved (:model (persistence/read-string source))
+              live (:model @(:state sender))
+              other-ids ["master" "variable" "blackout"]]
+          (is (nil? (get-in saved timeline/window-path)))
+          (is (= other-ids (get-in saved [:control :history-order])))
+          (is (= (select-keys (get-in live [:control :history]) other-ids)
+                 (get-in saved [:control :history])))
+          (is (= ["master" "zoom-closer" "variable" "zoom-wider" "blackout"]
+                 (get-in live [:control :history-order])))
+          (is (= edit-history (control/edit-history-snapshot live)))
+          (is (= closer-receipt (apply! "zoom-closer" closer)))
+          (is (= {:bars 16} (:request (show/timeline sender))))
+          (let [restore (show/submit! receiver :import {:source source})]
+            (show/tick! receiver 0)
+            (is (= :accepted (:status (deref restore 5000 nil))))
+            (is (= {:bars 2} (:request (show/timeline receiver))))
+            (is (= 0.8 (:master (show/snapshot receiver)))))))
+      (finally (show/stop! receiver) (show/stop! sender)))))
 
 (deftest phrase-windows-follow-the-committed-meter
   (let [rt (runtime)
