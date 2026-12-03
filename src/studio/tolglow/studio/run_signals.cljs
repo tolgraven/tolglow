@@ -3,7 +3,8 @@
   (:require [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.events :as events]
-            [tolglow.studio.numeric-display :as numeric]))
+            [tolglow.studio.numeric-display :as numeric]
+            [tolglow.studio.visibility :as visibility]))
 
 (def query [:run-signals/status])
 
@@ -24,6 +25,11 @@
   (fn [db _]
     (assoc (state db) :session (:session db) :cues (get-in db [:show :cues])
            :connected? (get-in db [:connection :connected?]))))
+
+(rf/reg-sub ::recordings-revision
+  (fn [db _]
+    (when (get-in db [:connection :connected?])
+      (select-keys (state db) [:identity :last-saved-id]))))
 
 (defn- summary-path [{:keys [recording-id track-id from]}]
   (str "/api/run-signals/summary?recording-id=" (js/encodeURIComponent recording-id)
@@ -72,16 +78,15 @@
   (when (= :saved phase) id))
 
 (rf/reg-event-fx ::capture
-  (fn [{:keys [db]} [_ result inspect?]]
+  (fn [{:keys [db]} [_ result]]
     (let [model (state db)
           {:keys [identity capture]} (:value result)]
       (cond
         (= (:identity model) identity)
-        (let [id (saved-id capture)
-              next-db (assoc db :run-signals (-> model (assoc :capture capture) (dissoc :stream-error)))]
-          (or (when (and inspect? id (not= id (saved-id (:capture model))))
-                (request-effects next-db :recordings nil))
-              {:db next-db}))
+        (let [id (saved-id capture)]
+          {:db (assoc db :run-signals
+                      (cond-> (-> model (assoc :capture capture) (dissoc :stream-error))
+                        id (assoc :last-saved-id id)))})
 
         (:error result) {:db (assoc db :run-signals (assoc model :stream-error "Signal capture status is unavailable."))}
         :else {}))))
@@ -163,16 +168,25 @@
                        :on-click #(request :summary (assoc selection :from (inc last-shown)))} "Later beats"]]]
            [:p.small.muted "This track has no rows."]))])))
 
-(defn- capture-feed [open? inspect?]
+(defn- capture-feed
+  "The ordinary cue launch uses this arm token even while the panel is offscreen."
+  []
   (r/with-let [feed (r/track! (fn []
                                (let [identity @(rf/subscribe [::identity])
                                      result @(rf/subscribe [:studio/remote-result query :fresh])]
                                  (when (or (= identity (get-in result [:value :identity])) (:error result))
-                                   (rf/dispatch [::capture result (and @open? @inspect?)])))))]
+                                   (rf/dispatch [::capture result])))))]
     nil
     (finally (r/dispose! feed))))
 
-(defn panel [visible?]
+(defn- recordings-feed []
+  (r/with-let [feed (r/track! (fn []
+                               (when @(rf/subscribe [::recordings-revision])
+                                 (request :recordings))))]
+    nil
+    (finally (r/dispose! feed))))
+
+(defn panel [performing?]
   (r/with-let [open? (r/atom false) inspect? (r/atom false) cue-choice (r/atom nil)
                source-choice (r/atom (into #{} (map first) sources))]
     (let [{:keys [capture cues session connected? requests errors stream-error] :as model} @(rf/subscribe [::panel])
@@ -182,10 +196,10 @@
           action? (and connected? (not blocking?))
           cue (or (some #(when (= @cue-choice (events/wire-id (:id %))) %) cues) (first cues))]
       [:section.run-signal-panel {:aria-label "Signal recording"}
-       (when visible? [capture-feed open? inspect?])
+       (when performing? [capture-feed])
        [:div.run-signal-header
         [:button {:type "button" :aria-expanded @open?
-                  :on-click #(when (and (swap! open? not) @inspect?) (request :recordings))} "Signal recording"]
+                  :on-click #(swap! open? not)} "Signal recording"]
         (when-let [label (capture-label capture (= session (:session-id capture)))]
           [:p.small {:role "status"} label])]
        (when @open?
@@ -213,7 +227,12 @@
            (when (and active? (not= :saving phase))
              [:button {:type "button" :disabled (not action?) :on-click #(request :cancel {:id id})} "Cancel capture"])
            [:button {:type "button" :aria-expanded @inspect? :disabled (and (not connected?) (not @inspect?))
-                     :on-click #(when (swap! inspect? not) (request :recordings))} "Saved recordings"]
+                     :on-click #(swap! inspect? not)} "Saved recordings"]
            (when @inspect? [:button {:type "button" :disabled (or (not connected?) (:recordings requests))
                                     :on-click #(request :recordings)} "Refresh recordings"])]
-          (when @inspect? [inspector model connected?])])])))
+          (when @inspect?
+            [visibility/watch-visibility
+             (fn [in-view?]
+               [:<>
+                (when (and performing? in-view?) [recordings-feed])
+                [inspector model connected?]])])])])))

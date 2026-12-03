@@ -17,34 +17,42 @@
                                                    (registrar/get-handler :event (first event)))))
       (finally (reset! db/app-db previous)))))
 
-(defn- update-capture [db capture inspect?]
-  (transition db [::signals/capture {:value {:identity show-identity :capture capture}} inspect?]))
+(defn- update-capture [db capture]
+  (transition db [::signals/capture {:value {:identity show-identity :capture capture}}]))
 
-(deftest an-open-recordings-inspector-refreshes-once-when-a-capture-is-saved
+(defn- recordings-revision [state]
+  (let [previous @db/app-db
+        handler (registrar/get-handler :sub ::signals/recordings-revision)]
+    (try
+      (reset! db/app-db state)
+      @(handler db/app-db [::signals/recordings-revision])
+      (finally (reset! db/app-db previous)))))
+
+(deftest a-save-changes-the-recordings-revision-without-requesting-the-list
   (let [saving {:id "first-recording" :phase :saving}
         saved (assoc saving :phase :saved)
-        saving-state (update-capture base saving true)
-        open (update-capture (:db saving-state) saved true)
-        repeated (update-capture (:db open) (assoc saved :frames-dropped 1) true)
-        next-save (update-capture (:db repeated) (assoc saved :id "next-recording") true)
-        closed (update-capture (:db saving-state) saved false)
-        opened-later (update-capture (:db closed) saved true)
-        different-epoch (assoc-in base [:show :epoch] 5)
-        stale (update-capture different-epoch saved true)]
-    (is (nil? (:studio/http saving-state)))
-    (is (= saved (get-in open [:db :run-signals :capture])))
-    (is (= "/api/run-signals/recordings" (get-in open [:studio/http :path])))
-    (is (nil? (get-in open [:studio/http :body])))
-    (is (nil? (:studio/http repeated)))
-    (is (= "/api/run-signals/recordings" (get-in next-save [:studio/http :path])))
-    (is (nil? (:studio/http closed)))
-    (is (nil? (:studio/http opened-later)))
-    (is (nil? (:studio/http stale)))
+        saving-state (update-capture base saving)
+        first-save (update-capture (:db saving-state) saved)
+        repeated (update-capture (:db first-save) (assoc saved :frames-dropped 1))
+        rearmed (update-capture (:db repeated) {:id "next-recording" :phase :armed})
+        next-save (update-capture (:db rearmed) (assoc saved :id "next-recording"))
+        different-epoch (assoc-in (:db next-save) [:show :epoch] 5)
+        stale (update-capture different-epoch saved)]
+    (is (= {:identity show-identity} (recordings-revision (:db saving-state))))
+    (is (= saved (get-in first-save [:db :run-signals :capture])))
+    (is (nil? (:studio/http first-save)))
+    (is (= {:identity show-identity :last-saved-id "first-recording"} (recordings-revision (:db first-save))))
+    (is (= (recordings-revision (:db first-save))
+           (recordings-revision (:db repeated))
+           (recordings-revision (:db rearmed))))
+    (is (= "next-recording" (:last-saved-id (recordings-revision (:db next-save)))))
+    (is (= {:identity (assoc show-identity :epoch 5)} (recordings-revision different-epoch)))
+    (is (nil? (recordings-revision (assoc-in (:db next-save) [:connection :connected?] false))))
     (is (nil? (:db stale)))))
 
-(deftest the-save-refresh-supersedes-a-pending-pre-save-list
+(deftest a-new-recordings-request-supersedes-a-pending-list
   (let [before (transition base [::signals/request :recordings nil])
-        saved (update-capture (:db before) {:id "recording" :phase :saved} true)
+        saved (transition (:db before) [::signals/request :recordings nil])
         record {:id "recording" :attached-to {:take-id "show.3"}}
         receive (fn [model request reply]
                   (transition model (conj (get-in request [:studio/http :on-success]) reply)))
