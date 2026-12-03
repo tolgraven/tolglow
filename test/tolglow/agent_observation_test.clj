@@ -900,16 +900,16 @@
       (finally (show/stop! rt)))))
 
 (deftest resolved-tool-ids-do-not-cross-a-show-restore
-  (let [rt (runtime {:model (wide-id-model)})
+  (let [rt (runtime)
         resolve-tool ao/resolve-tool
         resolved (CountDownLatch. 1)
         resume (CountDownLatch. 1)]
     (try
       (show/tick! rt 0.0)
       (let [checkpoint (pr-str (show/export-show rt))
-            cue (ao/wire-id red-cue)]
+            cue (ao/wire-id :spot)]
         (with-redefs [ao/resolve-tool (fn [model tool arguments]
-                                      (let [result (resolve-tool model tool arguments)]
+                                      (let [result (resolve-tool model tool arguments {})]
                                         (.countDown resolved)
                                         (when-not (.await resume 5 TimeUnit/SECONDS)
                                           (throw (ex-info "Timed out waiting for show restore" {})))
@@ -918,7 +918,8 @@
                                                  {:run-id "repl" :command-id "repl/launch"}))]
             (try
               (is (.await resolved 5 TimeUnit/SECONDS))
-              (is (= :accepted (:status (submit! rt frame-ms :import {:source checkpoint}))))
+              (let [receipt (submit! rt frame-ms :import {:source checkpoint})]
+                (is (= :accepted (:status receipt)) (pr-str receipt)))
               (.countDown resume)
               (loop [attempt 0]
                 (when (and (not (realized? call)) (< attempt 400))
