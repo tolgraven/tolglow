@@ -1,6 +1,7 @@
 (ns tolglow.template-groups-test
   (:require [clojure.test :refer :all]
             [tolglow.application :as app]
+            [tolglow.demo :as demo]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.template-groups :as template-groups]
@@ -167,7 +168,8 @@
         (is (= [:rejected [:id]] ((juxt :status rejection) (apply-at! r :template-group-relaunch {:id :nope} 10100))))))))
 
 (deftest studio-and-repl-placements-use-the-current-requester
-  (let [runtime (show/start! {:recovery false :workspace-options nil} (constantly {:send! (fn [_ _])}))
+  (let [model (assoc-in (demo/model) [:registry :cues :ember :operator-only?] true)
+        runtime (show/start! {:model model :recovery false :workspace-options nil} (constantly {:send! (fn [_ _])}))
         handler (studio/handler runtime)
         panel-source {:adapter :web :session-id "operator-tab"}
         device-source {:adapter :push-3 :session-id "device"}
@@ -189,8 +191,6 @@
         main "template-group/owned-look/main"
         left "template-group/owned-look/left"]
     (try
-      (let [cue (get-in @(:state runtime) [:model :registry :cues :ember])]
-        (is (= :accepted (:status (submit! :command {:op :cue/put :cue (assoc cue :operator-only? true) :source repl-source})))))
       (is (= :accepted (:status (submit! :composition {:id :owned-macro :mode :macro
                                                        :slots [{:id :fill :cue-id :ember}]}))))
       (is (= :accepted (:status (post! "/api/composition/run" {:id :owned-macro}))))
@@ -208,6 +208,33 @@
       (is (= :accepted (:status (post! "/api/template-group/relaunch" {:id :owned-look :placement :left}))))
       (is (= [panel-source [:head-2]] [(get-in (member-of left) [:source :requested-by]) (:targets (member-of left))]))
       (finally (show/stop! runtime)))))
+
+(deftest a-refused-placement-replacement-keeps-the-previous-output
+  (doseq [[earlier later] [[:ember :ice] [:ice :ember]]]
+    (let [model (assoc-in (demo/model) [:registry :cues :ember :operator-only?] true)
+          runtime (show/create-runtime {:model model :workspace-options nil})
+          definition (fn [cue] {:id :look :members [{:id :fill :cue-id cue :role :wash}]
+                                :roles [{:id :wash :selector {:fixture-ids [:head-1]}}]})
+          payload {:id :look :source {:adapter :repl :session-id "operator"}}
+          frame #(vec (get-in @(:state runtime) [:output :universes 1]))]
+      (try
+        (is (= :accepted (:status (apply-at! runtime :template-group (definition earlier) 0))))
+        (is (= :accepted (:status (apply-at! runtime :template-group-launch payload 10))))
+        (let [placement (first (:placements (saved runtime :look)))
+              member (:id (get (members-of runtime (:layer-id placement)) 0))
+              edited (apply-at! runtime :template-group (definition later) 2000)
+              before (frame)
+              request (assoc payload :source {:adapter :agent :session-id "automation"})]
+          (is (= 2 (:version edited)))
+          (is (some #(not (zero? %)) before))
+          (doseq [operation [:template-group-launch :template-group-relaunch]]
+            (let [refused (apply-at! runtime operation request 2000)]
+              (is (= :rejected (:status refused)) (pr-str refused)))
+            (let [after (first (:placements (saved runtime :look)))]
+              (is (= (:layer-id placement) (:layer-id after)))
+              (is (= member (:id (get (members-of runtime (:layer-id after)) 0))))
+              (is (= before (frame))))))
+        (finally (show/stop! runtime))))))
 
 (deftest the-placement-run-prefix-is-reserved
   (testing "a saved macro cannot take a running placement's run"

@@ -245,8 +245,8 @@
   "Start or replace one placement of a saved template group: its members
   launch together as one macro run, each used role bound to the launch's
   `:bindings` selector or the role's default. `:placement` defaults to
-  :main; launching the same placement again replaces only that one. The run
-  captures the template's :version, the explicitly given :bindings (which
+  :main; launching the same placement again replaces only that one. When a
+  replacement is refused, the previous placement keeps running. The run captures the template's :version, the explicitly given :bindings (which
   `relaunch` reuses), the :resolved selector of every used role, and the
   roles bound to a volume that was empty (:empty-roles)."
   ([model request time-ms] (launch model request time-ms nil))
@@ -261,12 +261,19 @@
              (fail! [:placement] "Another run holds this placement's ID"))
          definition (get-in (composition/save model (derived-macro group id bound) save-opts) [:compositions id])
          role-id (into {} (map (juxt (comp key-name :id) :id)) (:roles group))
-         by-role (fn [selectors] (into {} (map (fn [[role selector]] [(role-id (key-name role)) selector])) selectors))]
-     (-> (composition/start-definition model definition time-ms requester)
-         (update-in [:composition-runs id] assoc
-                    :template (cond-> {:id (:id group) :version (:version group) :placement placement
-                                       :bindings (by-role bindings) :resolved (by-role bound)}
-                                (seq empty-roles) (assoc :empty-roles empty-roles)))))))
+         by-role (fn [selectors] (into {} (map (fn [[role selector]] [(role-id (key-name role)) selector])) selectors))
+         ;; Check retirement under the current requester. Both the retirement and
+         ;; replacement are provisional until all replacement members are admitted.
+         starting (if held (composition/stop model id time-ms requester) model)
+         launched (composition/start-definition starting definition time-ms requester)
+         owner (get-in launched [:composition-runs id :owner-id])
+         refusal (when held (some #(when (= owner (:owner-id %)) %) (:composition-faults launched)))]
+     (when refusal
+       (throw (ex-info (str "Could not replace the running placement. " (:message refusal)) {:fault refusal})))
+     (update-in launched [:composition-runs id] assoc
+                :template (cond-> {:id (:id group) :version (:version group) :placement placement
+                                   :bindings (by-role bindings) :resolved (by-role bound)}
+                            (seq empty-roles) (assoc :empty-roles empty-roles))))))
 
 (defn relaunch
   "Launch a running placement again with the current template: the bindings

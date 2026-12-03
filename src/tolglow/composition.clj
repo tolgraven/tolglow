@@ -332,17 +332,19 @@
 
 (defn stop
   "Release only this execution's captured instance IDs, then discard its tokens.
-  Stale executions from an earlier show epoch are discarded without commands."
-  [model id time-ms]
-  (time! time-ms)
-  (if-let [execution (get-in model [:composition-runs id])]
-    (let [stale? (not= (:epoch execution (:epoch model)) (:epoch model))
-          intents (when-not stale?
-                    (mapv #(hash-map :op :composition/release :token % :owner-id (:owner-id execution))
-                          (owned-tokens model execution)))
-          stopped (reduce #(perform %1 time-ms (:definition execution) (:requested-by execution) %2) model intents)]
-      (-> (discard-execution stopped id execution) (update :revision inc)))
-    model))
+  Stale executions from an earlier show epoch are discarded without commands.
+  A replacement may supply its requester to check permission to release."
+  ([model id time-ms] (stop model id time-ms (get-in model [:composition-runs id :requested-by])))
+  ([model id time-ms requester]
+   (time! time-ms)
+   (if-let [execution (get-in model [:composition-runs id])]
+     (let [stale? (not= (:epoch execution (:epoch model)) (:epoch model))
+           intents (when-not stale?
+                     (mapv #(hash-map :op :composition/release :token % :owner-id (:owner-id execution))
+                           (owned-tokens model execution)))
+           stopped (reduce #(perform %1 time-ms (:definition execution) requester %2) model intents)]
+       (-> (discard-execution stopped id execution) (update :revision inc)))
+     model)))
 
 (defn- transport-clock [model time-ms]
   {:time-ms time-ms :beat (get-in model [:transport :beat])
