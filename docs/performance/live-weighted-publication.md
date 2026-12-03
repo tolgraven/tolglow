@@ -79,6 +79,33 @@ is frozen. Deadline misses remain in the report. The dedicated Linux run,
 slot-by-slot diagram and downloadable raw output are linked from
 [the live publication qualification](https://github.com/tolgraven/tolglow/pull/192).
 
+### Inspect individual producer renders offline
+
+Read an existing capture to rank its slowest completed renders. The optional
+number sets how many rows to show and defaults to five.
+
+```sh
+lein with-profile +benchmark run -m tolglow.perf.weighted-live.report \
+  target/live-weighted-venue.edn 5
+```
+
+This command only reads the EDN. Start, ready and target are timestamps on the
+capture's monotonic clock in milliseconds. The ranking uses elapsed time from
+start to ready, and includes only renders targeting the measured slot range.
+The report lists any recorded missed producer wakes in that range and flags
+when a missed target or its observed wake falls inside a listed render interval.
+A recorded wake lag measures scheduling delay at the start of an attempt.
+
+Current and held counts describe publisher slots in the measured window. The
+publisher may deliver an earlier frame at a listed render's target. The separate
+source line follows deliveries with the render's own target time, including
+repeats and any deliveries in the recorded tail after the measured window.
+
+The report shows same-slot stage wall and thread CPU times when the capture
+contains them. Stage spans can overlap. The JVM's process CPU and collector
+counters cover the whole measurement window. Per-render GC overlap requires
+aligned pause events from the same run and stays unknown in this report.
+
 ## Native material timing
 
 Run the opt-in capture in a dedicated JVM with the `native-gpu` and `benchmark`
