@@ -138,14 +138,16 @@
 
 (defn timeline-encoder!
   "Use an unbound captured :tempo encoder, or a captured logical override."
-  [{:keys [layout encoder-bindings vector-encoders timeline-zoom-encoder]}]
+  [{:keys [layout encoder-bindings vector-encoders timeline-zoom-encoder expression-mode zone]}]
   (when-not (false? timeline-zoom-encoder)
     (let [id (or timeline-zoom-encoder :tempo)
-          free? (and (contains? (:encoders layout) id)
+          address (get-in layout [:encoders id])
+          member? (and (= :mpe expression-mode) (some #{(:channel address)} (:member-channels zone)))
+          free? (and address (not member?)
                      (not (contains? encoder-bindings id))
                      (not (some #{id} (:encoders vector-encoders))))]
       (when (and (some? timeline-zoom-encoder) (not free?))
-        (throw (ex-info "Push 3 timeline zoom needs a free captured User Mode encoder"
+        (throw (ex-info "Push 3 timeline zoom needs a free captured User Mode encoder outside MPE member channels"
                         {:push-3/error :invalid-timeline-encoder :timeline-zoom-encoder timeline-zoom-encoder})))
       (when free? id))))
 
