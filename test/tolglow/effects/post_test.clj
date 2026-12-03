@@ -542,6 +542,75 @@
                   (is (= [:persistent] (launch-modes :current-look)))
                   (is (empty? (:errors (device-session/snapshot device)))))))))))))
 
+(deftest push-launch-rechecks-momentary-blackout-when-a-grid-request-fires
+  (doseq [release-at [375 525]]
+    (testing (str "pad released at " release-at " ms")
+      (let [ordinary (wash :look mud)
+            retuned (cue :look 1000 :selector {:fixture-ids [:a]})
+            pinned (cue :ordinary 1000 :effect-id :look :effect-version 1 :selector {:fixture-ids [:b]})
+            m (-> (model [ordinary (wash :under mud)] [(cue :under 0) retuned pinned])
+                  (assoc-in [:registry :versions [:effects :look 1]] ordinary)
+                  (assoc-in [:pages :main :cells] {[0 0] :look [1 0] :ordinary}))]
+        (with-runtime m true
+          (fn [rt]
+            (launch rt 0 :under)
+            (let [lit (universe rt)
+                  receive (atom nil)
+                  submit! show/submit!
+                  note! (fn [time bytes]
+                          (with-redefs [show/now-ms (fn [_] time)
+                                        show/submit! (fn submit-and-tick
+                                                       ([owner command] (submit-and-tick owner :command command nil))
+                                                       ([owner type command] (submit-and-tick owner type command nil))
+                                                       ([owner type command authority]
+                                                        (let [reply (submit! owner type command authority)]
+                                                          (show/tick! owner time)
+                                                          reply)))]
+                            (@receive bytes)))
+                  device (show/connect-device! rt :push-3
+                             {:session-id "retuned-push" :schedule! nil :page-id :main :user-mode? true
+                              :expression-mode :poly-aftertouch :launch-grid {:beats 1}
+                              :layout {:pads {[0 0] {:channel 0 :note 36} [1 0] {:channel 0 :note 37}}}
+                              :transport {:open! #(reset! receive %) :send! (fn [_ _])
+                                          :close! (fn [_] (reset! receive nil))}})]
+              (note! 125 [0x90 36 127])
+              (note! 150 [0x90 37 127])
+              (note! 175 [0x80 37 0])
+              (let [pending (into {} (map (juxt :cue-id identity)) (:pending-cue-launches (show/snapshot rt)))
+                    id (get-in pending [:look :command-id])]
+                (is (= #{:look :ordinary} (set (keys pending))))
+                (is (every? #(= [1.0 :persistent] ((juxt :due-beat :mode) %)) (vals pending)))
+                (accept! rt 250 :definition {:kind :effects :origin operator
+                                             :definition (post/group-blackout :look {:version 2})})
+                (is (= [:look] (:held-blackout-cue-ids (show/snapshot rt))))
+                (when (< release-at 500) (note! release-at [0x80 36 0]))
+                (show/tick! rt 500)
+                (is (= [:missed :held-cue]
+                       ((juxt :status :code) (show/quantized-cue-status rt id))))
+                (is (= 1 (count (running-ids rt :ordinary))))
+                (is (= lit (universe rt)))
+                (when (> release-at 500) (note! release-at [0x80 36 0]))
+                (show/tick! rt 750)
+                (is (empty? (running-ids rt :look)))
+                (is (= lit (universe rt)))
+                (doseq [mode [:persistent :held]]
+                  (is (= [:rejected :held-cue]
+                         ((juxt :status :code)
+                          (accept-or-refuse rt {:op :cue/launch :cue-id :look :launch {:mode mode}
+                                                :source {:adapter :push-3 :session-id "retuned-push"}})))))
+                (note! 810 [0x90 36 127])
+                (show/tick! rt 1000)
+                (is (= (assoc lit 0 0 1 0 2 0) (universe rt)))
+                (note! 1100 [0x80 36 0])
+                (is (= lit (universe rt)))
+                (is (empty? (running-ids rt :look)))
+                (note! 1250 [0x90 36 127])
+                (note! 1375 [0x80 36 0])
+                (show/tick! rt 1500)
+                (is (= lit (universe rt)))
+                (is (empty? (running-ids rt :look)))
+                (is (empty? (:errors (device-session/snapshot device))))))))))))
+
 (deftest a-macro-launches-an-owned-slot-only-for-a-human-requester
   (doseq [[origin expected] [[{:adapter :agent :session-id "run"} 0] [{:adapter :web :session-id "studio"} 1]]]
     (with-runtime (model [(wash :under mud) (post/group-blackout :blackout)]
