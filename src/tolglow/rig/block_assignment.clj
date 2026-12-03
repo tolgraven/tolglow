@@ -10,7 +10,7 @@
             [tolglow.rig.pixel-layout :as layouts])
   (:import [java.nio.charset StandardCharsets]
            [java.security MessageDigest]
-           [java.util HexFormat]))
+           [java.util BitSet HashMap HexFormat]))
 
 (def ^:private offset-keys [:offset :layout-offset :head-offset :span-offset])
 
@@ -74,17 +74,25 @@
       :else {:heads heads})))
 
 (defn- occupied-spans [targets compiled]
-  (let [slots (into (sorted-set)
-                    (comp (mapcat #(vals (:compiled-channels (get compiled %))))
-                          (mapcat (juxt :coarse :fine)) (remove nil?))
-                    targets)]
-    (reduce (fn [ranges [universe index]]
-              (let [address (inc index)
-                    previous (peek ranges)]
-                (if (and (= universe (:universe previous)) (= index (:end previous)))
-                  (conj (pop ranges) (assoc previous :end address))
-                  (conj ranges {:universe universe :start address :end address}))))
-            [] slots)))
+  (let [by-universe (HashMap.)]
+    (doseq [id targets
+            {:keys [coarse fine]} (vals (:compiled-channels (get compiled id)))
+            [universe index] [coarse fine]
+            :when (some? index)]
+      (let [^BitSet slots (or (.get by-universe universe)
+                             (let [empty-slots (BitSet. 512)]
+                               (.put by-universe universe empty-slots)
+                               empty-slots))]
+        (.set slots (int index))))
+    (reduce (fn [ranges universe]
+              (let [^BitSet slots (.get by-universe universe)]
+                (loop [ranges ranges start (.nextSetBit slots 0)]
+                  (if (neg? start)
+                    ranges
+                    (let [end (.nextClearBit slots start)]
+                      (recur (conj ranges {:universe universe :start (inc start) :end end})
+                             (.nextSetBit slots end)))))))
+            [] (sort (.keySet by-universe)))))
 
 (defn- patch-basis [summaries owned]
   ;; A layout typically shares one channel schema. Canonicalize each distinct
