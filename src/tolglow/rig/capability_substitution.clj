@@ -390,16 +390,17 @@
 (defn- wash-spots [model targets receiver-id {:keys [start end]}]
   (let [rig (:rig model)
         width (get-in rig [:room :width])
-        receiver (some #(when (= receiver-id (:id %)) %) (surfaces/receivers rig))]
+        receivers (surfaces/receivers rig)
+        receiver (some #(when (= receiver-id (:id %)) %) receivers)]
     (when (and (registry/finite-number? width) (pos? width) receiver
                (every? (fn [{:keys [beam-angle channels]}]
                          (and (registry/finite-number? beam-angle) (< 0 beam-angle 180)
                               (not (contains? channels :zoom))))
                        targets)
                (every? (partial surfaces/on-surface? receiver) [start end]))
-      (let [spots (mapv #(reflections/footprint % {} [receiver]) targets)]
-        (when (every? (fn [{:keys [center major-radius-m minor-radius-m]}]
-                        (and center (pos? major-radius-m)
+      (let [spots (mapv #(reflections/footprint % {} receivers) targets)]
+        (when (every? (fn [{:keys [center major-radius-m minor-radius-m surface-id]}]
+                        (and (= receiver-id surface-id) center (pos? major-radius-m)
                              (every? #(< (abs %) 1.0e-6)
                                      [(- major-radius-m minor-radius-m)
                                       (- (nth center 1) (nth start 1))
@@ -477,6 +478,8 @@
                                   (contains? #{nil [source-id]} (:targets %)))
                             (conj (vec entries) (assoc effect :blend :replace))))
             (fail :unsupported-motion-outputs)
+            (and (nil? (:targets effect)) (nil? (:selector cue)) (some #(nil? (:targets %)) entries))
+            (fail :motion-needs-single-source)
             :else
             (let [plan (compiler/compile-plan effect)
                   lights (remove #(= :aim (:attribute %)) (:outputs plan))

@@ -203,10 +203,10 @@ passes it. Static applies the original color and level across the group.
 Drop returns `:operation :omit-cue` and previews a frame with no new launch.
 Each offered candidate has a standalone near-launch look keyed by fixture ID.
 
-Use an ordinary effect and cue scoped to the one source fixture, with already
-matched static fixtures of one type, real dimmers and RGB emitters. The sweep
-and circular spot centers share one straight line on the
-named receiver. Travel admission checks a source with full pan and a level
+Scope the effect, the cue or every output to one source fixture. Match static
+fixtures of one type with real dimmers and RGB emitters. The sweep and circular
+spot centers share one straight line on the named receiver, which must be the
+first surface each wash strikes. Travel admission checks a source with full pan and a level
 or half-turn yaw mount. Unreachable aim is reported at its authored point
 while static and drop remain available. Travel to colour is a planned row
 option. Publish the chosen effect and cue through ordinary authoring, using

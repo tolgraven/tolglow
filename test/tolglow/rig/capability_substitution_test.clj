@@ -193,6 +193,28 @@
            (:reason (substitution/candidates model (assoc-in request [:effect :outputs 2 :value]
                                                              (:value (fx/aim [0.6 0.42 -2.0])))))))))
 
+(deftest implicit-role-scope-and-occluded-receivers-are-refused
+  (let [model (gig/model)
+        source (some #(when (= moving-id (:id %)) %) (get-in model [:rig :fixtures]))
+        definition (motion-effect 0.6 3.0)
+        broad-effect (dissoc definition :targets)
+        broad-cue (dissoc motion-cue :selector)
+        request (motion-request source definition)
+        broad-request (assoc request :effect broad-effect :cue broad-cue)
+        baffle {:id :first-surface :point [0 1.0 -2.0] :normal [0.0 1.0 0.0]
+                :u-axis [1.0 0.0 0.0] :size [12.0 2.0]}
+        occluded (update-in model [:rig :surfaces] (fnil conj []) baffle)
+        result (substitution/candidates occluded request)]
+    (is (every? #(= 255 (nth (:packet %) (dec 325)))
+                (varied-tempo-capture model 60 [{:effect broad-effect :cue broad-cue}])))
+    (is (= :motion-needs-single-source (:reason (substitution/candidates model broad-request))))
+    (is (= :travel-to-level
+           (:default (substitution/candidates model (assoc broad-request :cue motion-cue)))))
+    (is (= :static (:default result)))
+    (is (= [:static :drop] (mapv :id (:candidates result))))
+    (is (= {:id :travel-to-level :reason :motion-needs-receiver-spots}
+           (first (:rejected result))))))
+
 (deftest calibrated-zoom-translates-degrees-in-dmx-order
   (let [definition (effect 0.75)
         model (target-model target-mover)
