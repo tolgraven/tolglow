@@ -1072,8 +1072,22 @@
   [payload]
   (or (:origin payload) (when (map? (:source payload)) (:source payload))))
 
+(declare ^:private command*)
+
 (defn- command
+  "Admit one owner command through `command*`, then hold its source to the
+  budget limits bound to a cue parameter (#901): an agent command that would
+  raise one is rejected with code :agent-budget-loosening and leaves the model
+  as it was. Grid launches, linked knob writes and every other caller that is
+  handed this function go through the same check."
   ([model payload time-ms] (command model payload time-ms nil))
+  ([model payload time-ms authority]
+   (let [result (command* model payload time-ms authority)]
+     (budget-policy/guard-result
+      model (assoc payload :command-id (or (:command-id payload) (get-in result [:ack :command-id]))) result))))
+
+(defn- command*
+  ([model payload time-ms] (command* model payload time-ms nil))
   ([model payload time-ms authority]
    (let [model (cond-> model
                  (and (= :transport/set (:op payload)) (get-in payload [:transport :meter])) human-holds/expire)
@@ -4085,7 +4099,9 @@
           (do (reset! state {:last-outcome (outcome :applied {:revision (:revision ack) :time-ms at :beat at-beat})})
               (assoc applied :transport transport))
           (do (swap! state #(-> % (dissoc :pending-apply)
-                                (assoc :last-outcome (outcome :missed (select-keys ack [:code :message])))))
+                                ;; A refusal is not a missed boundary (#901).
+                                (assoc :last-outcome (outcome (if (= :agent-budget-loosening (:code ack)) :rejected :missed)
+                                                              (select-keys ack [:code :message])))))
               model))))))
 
 (def ^:private owner-draft-keys
@@ -4362,6 +4378,17 @@
        (owner-cycle! runtime time-ms output-slot))
      (owner-cycle! runtime time-ms output-slot))))
 
+(defn- admit-bound-message
+  "Hold every message to the budget limits bound to a cue parameter (#901).
+  A command checks itself in `command`, which also serves grid launches and
+  linked writes; every other message is checked here for its payload's
+  source, and a refusal throws, so the owner rejects the message with code
+  :agent-budget-loosening and the model stays as it was."
+  [model {:keys [type payload]} result]
+  (if (and (not= :command type) (map? (:model result)) (not (::hold result)) (not (:restore? result)))
+    (update result :model #(budget-policy/admit-bound model % (requester payload)))
+    result))
+
 (defn- owner-cycle!
   "The body of one owner cycle (see tick!)."
   [runtime time-ms output-slot]
@@ -4433,7 +4460,9 @@
                       :else
                     (try
                       (let [cycle-ms (if restored? (:time-ms model) time-ms)
-                            result (hold-rig-edit runtime model message (apply-message model message cycle-ms owner-runtime) cycle-ms)]
+                            applied (apply-message model message cycle-ms owner-runtime)
+                            admitted (admit-bound-message model message applied)
+                            result (hold-rig-edit runtime model message admitted cycle-ms)]
                        (if-let [waiting (::hold result)]
                         (assoc acc 5 (conj (or held []) waiting))
                       (let [command (when (= :command (:type message)) (:payload message))

@@ -950,6 +950,36 @@
         {:from from :origin (ramp-position model previous beat now)}
         (merge {:from from} (carried-velocity model previous action schema from beat now))))))
 
+(declare submit-command)
+
+(defn- ramp-command
+  "The reducer command that writes `value` to a ramp's destination as the ramp's source."
+  [model ramp now value suffix]
+  (let [{:keys [target instance-id param variable]} (:destination ramp)]
+    (merge (case target
+             :param {:op :param/set :instance-id instance-id :param param :value value}
+             :opacity {:op :instance/opacity-set :instance-id instance-id :value value}
+             :master {:op :master/set :value value}
+             :variable {:op :variable/set :variable variable :value value})
+           {:show-id (:show-id model) :epoch (:epoch model) :time-ms now
+            :source (:source ramp)
+            :command-id (str "ramp/" (:epoch model) "/" (:event-id ramp) "/"
+                             (pr-str (destination-key (:destination ramp))) "/" (:start ramp)
+                             suffix)})))
+
+(defn- admit-bound-ramp
+  "Refuse an agent's ramp that would land a budget limit bound to a cue
+  parameter higher (#901), or cut short an operator's ramp of it and finish
+  above that ramp's target: commit its target on a trial copy through the
+  shared reducer and check it against `before`, the model without either ramp
+  change. Values between are frame overlays the allocator does not read."
+  [before started ramp now]
+  (when (and (budget-policy/agent-source? (:source ramp)) (seq (budget-policy/bound-limits before)))
+    (let [cmd (ramp-command started ramp now (:to ramp) "/budget-check")
+          {:keys [ack]} (budget-policy/guard-result before cmd (submit-command started cmd))]
+      (check (not= :agent-budget-loosening (:code ack)) (:message ack) (:details ack))))
+  started)
+
 (defn- start-ramp [model run action destination now]
   (let [schema (schema-of model destination)
         beat (get-in model [:transport :beat] 0)
@@ -995,7 +1025,8 @@
                                 (get-in run [:scheduled :label]) (assoc :label (get-in run [:scheduled :label])))]
                      ;; A linear integer ramp plans its step crossings (#667), from the
                      ;; position the handover gave it (:origin).
-                     (cond-> ramp (stepped-ramp? schema (:curve ramp)) (assoc :crossings (ramp-steps schema ramp))))))))
+                     (cond-> ramp (stepped-ramp? schema (:curve ramp)) (assoc :crossings (ramp-steps schema ramp)))))
+        (as-> started (admit-bound-ramp model started (peek (get-in started [:event-subscribers :ramps])) now)))))
 
 (declare apply-operation)
 
@@ -1021,18 +1052,9 @@
   Returns the reducer's {:model :ack}."
   ([model ramp now] (commit-ramp model ramp now (:to ramp) nil))
   ([model ramp now value suffix]
-   (let [{:keys [target instance-id param variable]} (:destination ramp)
-         cmd (case target
-               :param {:op :param/set :instance-id instance-id :param param :value value}
-               :opacity {:op :instance/opacity-set :instance-id instance-id :value value}
-               :master {:op :master/set :value value}
-               :variable {:op :variable/set :variable variable :value value})]
-     (submit-command
-      model (merge cmd {:show-id (:show-id model) :epoch (:epoch model) :time-ms now
-                        :source (:source ramp)
-                        :command-id (str "ramp/" (:epoch model) "/" (:event-id ramp) "/"
-                                         (pr-str (destination-key (:destination ramp))) "/" (:start ramp)
-                                         suffix)})))))
+   (let [cmd (ramp-command model ramp now value suffix)]
+     ;; An agent's ramp may not land a bound budget limit higher (#901).
+     (budget-policy/guard-result model cmd (submit-command model cmd)))))
 
 (defn- writes-destination? [command {:keys [target instance-id param variable]}]
   (let [op (:op command)]
@@ -1321,9 +1343,16 @@
   ([model run base cmd-id cmd destination host]
    (let [now (:time-ms base)
          model (cond-> model destination (complete-finished destination (:due-beat run) now))
-         result (submit-command model (merge base cmd {:command-id cmd-id}) host)]
+         cmd (merge base cmd {:command-id cmd-id})
+         result (submit-command model cmd host)
+         result (cond-> result
+                  (and destination (= :accepted (get-in result [:ack :status])))
+                  (update :model supersede destination (run-event-id run) now))
+         ;; A scheduled agent step or macro may not raise a bound budget limit,
+         ;; nor cut short an operator's ramp of one above its target (#901).
+         result (budget-policy/guard-result model cmd result)]
      (if (= :accepted (get-in result [:ack :status]))
-       (cond-> (:model result) destination (supersede destination (run-event-id run) now))
+       (:model result)
        (report model run (get-in result [:ack :message] "Action rejected"))))))
 
 (defn- perform-target [model run action id base cmd-id now]
