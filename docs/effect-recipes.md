@@ -208,11 +208,42 @@ fixtures of one type with real dimmers and RGB emitters. The sweep and circular
 spot centers share one straight line on the named receiver, which must be the
 first surface each wash strikes. Travel admission checks a source with full pan and a level
 or half-turn yaw mount. Unreachable aim is reported at its authored point
-while static and drop remain available. Travel to colour is a planned row
-option. Publish the chosen effect and cue through ordinary authoring, using
+while static and drop remain available. Publish the chosen effect and cue
+through ordinary authoring, using
 a fresh definition version or ID if you have already published the source.
 See [fixture fallback preferences](repl-studio-parity.md#prefer-a-fixture-fallback-order)
 and the [2023 venue patch](gig-2023-venue.md#patch).
+
+#### Sweep a gradient across the matched fixtures
+
+Give the authored effect a gradient parameter and name it with
+`:travel-gradient` in the candidate request. For example, extend the same
+sweep with an editable red-to-blue ramp.
+
+```clojure
+(def colour-sweep
+  (assoc-in sweep [:params :palette]
+    (fx/parameter [{:position 0.0 :color [0.8 0.0 0.0]}
+                   {:position 1.0 :color [0.0 0.0 0.8]}])))
+
+(fallback/candidates (gig/model)
+  {:attribute :aim :travel-gradient :palette :receiver-id :stage
+   :source-head (some #(when (= :moving-mini-4 (:id %)) %) (gig/fixtures))
+   :target-ids [:wash-5 :wash-6 :wash-7]
+   :effect colour-sweep
+   :cue {:id :stage-sweep :version 1 :effect-id :stage-sweep
+         :effect-version 1 :selector {:fixture-ids [:moving-mini-4]}}})
+```
+
+Travel to colour samples the gradient at
+`0.5 + (fixture X - aim X) / group X span`. The middle of the ramp follows
+the aim, and the endpoints hold beyond the ramp. The colour rule uses the
+matched fixtures’ positions. The level rule uses their spots on the receiver.
+The source’s authored dimmer level carries over, including on RGB fixtures
+whose virtual dimmer scales their emitters. For two or more distinct fixture
+X positions, choose **Aim** under **Fixture fallback order** to prefer Travel
+to colour for the fixture pair. The built-in order tries Travel to level first
+when the group has physical dimmers and usable receiver spots.
 
 ### Sample a gradient parameter
 

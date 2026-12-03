@@ -107,9 +107,12 @@
         (mapv (fn [ms]
                 (show/tick! runtime ms)
                 (let [snapshot (show/snapshot runtime)
-                      ^bytes universe (get @packets 1)
+                      raw @packets
+                      ^bytes universe (get raw 1)
+                      bytes-by-universe (update-vals raw #(mapv (fn [value] (bit-and 255 value)) %))
                       output (get-in snapshot [:output :values])]
-                  {:packet (mapv #(bit-and 255 %) universe)
+                  {:packet (get bytes-by-universe 1)
+                   :packets bytes-by-universe
                    :beat (get-in snapshot [:transport :beat])
                    :aim (get-in output [moving-id :aim])
                    :movement (mapv #(bit-and 255 (aget universe (dec %))) [142 143 144 145])
@@ -131,7 +134,7 @@
         expected [[153 143 113] [143 153 143] [113 143 153]]]
     (is (= :travel-to-level (:default result)) (pr-str (dissoc result :candidates)))
     (is (= [:travel-to-level :static :drop] (mapv :id (:candidates result))))
-    (is (= [{:reason :candidate-unavailable :id :travel-to-colour}] (:rejected result)))
+    (is (= [{:reason :motion-needs-travel-gradient :id :travel-to-colour}] (:rejected result)))
     (doseq [candidate [travel static drop]]
       (is (= (set wash-ids) (set (keys (:predicted-look candidate))))))
     (is (= [0.0 0.0 0.0] (get-in drop [:predicted-look :wash-5 :emitted-color])))
@@ -214,6 +217,86 @@
     (is (= [:static :drop] (mapv :id (:candidates result))))
     (is (= {:id :travel-to-level :reason :motion-needs-receiver-spots}
            (first (:rejected result))))))
+
+(def ^:private travel-palette
+  [{:position 0.0 :color [0.8 0.0 0.0]} {:position 1.0 :color [0.0 0.0 0.8]}])
+
+(defn- colour-motion-request [model]
+  (let [source (some #(when (= moving-id (:id %)) %) (get-in model [:rig :fixtures]))
+        definition (assoc-in (motion-effect 0.6 3.0) [:params :palette] (fx/parameter travel-palette))]
+    (assoc (motion-request source definition) :travel-gradient :palette)))
+
+(defn- captured-rgb [model ids samples]
+  (let [fixtures (into {} (map (juxt :id identity)) (get-in model [:rig :fixtures]))]
+    (mapv (fn [{:keys [packets]}]
+            (mapv (fn [{:keys [address universe channels]}]
+                    (mapv #(get-in packets [universe (- (+ address (get channels %)) 2)])
+                          [:red :green :blue]))
+                  (mapv fixtures ids)))
+          samples)))
+
+(deftest travel-to-colour-translates-the-authored-ramp-at-the-original-beats
+  (let [model (gig/model)
+        request (colour-motion-request model)
+        result (substitution/candidates model request)
+        [_ colour static] (:candidates result)
+        expected [[[102 0 102] [0 0 204] [0 0 204]]
+                  [[204 0 0] [102 0 102] [0 0 204]]
+                  [[204 0 0] [204 0 0] [102 0 102]]]
+        pair [:rgbw-7-12-moving :cameo-thunder-wash-600-rgbw]
+        reorder [:travel-to-colour :travel-to-level :static :drop]
+        preferred (assoc-in model [:settings rules/settings-scope]
+                            (rules/edit-settings nil {:fixture-pair pair :attribute :aim :order reorder}))]
+    (is (= [:travel-to-level :travel-to-colour :static :drop] (mapv :id (:candidates result))))
+    (is (= :travel-to-level (:default result)))
+    (is (= :travel-to-colour (:default (substitution/candidates preferred request))))
+    (is (= (set wash-ids) (set (keys (:predicted-look colour)))))
+    (is (= 0.6 (get-in colour [:predicted-look :wash-5 :intensity])))
+    (doseq [bpm [60 120]]
+      (testing (str bpm " BPM")
+        (let [samples (varied-tempo-capture model bpm [colour])
+              baseline (varied-tempo-capture model bpm [static])]
+          (is (= expected (captured-rgb model wash-ids samples)))
+          (is (every? #{[153 153 153]} (map :dimmers samples)))
+          (is (every? #{[[255 64 0] [255 64 0] [255 64 0]]}
+                      (captured-rgb model wash-ids baseline))))))
+    (testing "The cue can override the authored palette"
+      (let [palette [{:position 0.0 :color [0.0 0.8 0.0]}
+                     {:position 1.0 :color [0.0 0.0 0.8]}]
+            updated (assoc-in request [:cue :params :palette] palette)
+            colour (second (:candidates (substitution/candidates model updated)))]
+        (is (= palette (get-in colour [:cue :params :palette])))
+        (is (pos? (get-in colour [:predicted-look :wash-5 :color 1] 0.0)))
+        (is (= [[0 204 0] [0 204 0] [0 102 102]]
+               (peek (captured-rgb model wash-ids (varied-tempo-capture model 120 [colour])))))))))
+
+(deftest colour-only-fixtures-use-the-existing-virtual-dimmer
+  (let [model (control/new-show {:show-id :colour-only-room :rig (showcase/rig)})
+        ids [:tube-5-head-1 :tube-6-head-1 :tube-7-head-1]
+        fixtures (into {} (map (juxt :id identity)) (get-in model [:rig :fixtures]))
+        request (-> (colour-motion-request (gig/model))
+                    (assoc :target-ids ids)
+                    (dissoc :receiver-id))
+        result (substitution/candidates model request)
+        [colour static] (:candidates result)
+        close-ids [:tube-5-head-1 :tube-5-head-2]
+        invalid-span (substitution/candidates model (assoc request :target-ids close-ids))
+        expected [[[61 0 61] [0 0 122] [0 0 122]]
+                  [[122 0 0] [61 0 61] [0 0 122]]
+                  [[122 0 0] [122 0 0] [61 0 61]]]]
+    (is (every? #(not (contains? (:channels (fixtures %)) :dimmer)) ids))
+    (is (= :travel-to-colour (:default result)))
+    (is (= [:travel-to-colour :static :drop] (mapv :id (:candidates result))))
+    (is (= [{:reason :motion-needs-physical-dimmers :id :travel-to-level}] (:rejected result)))
+    (is (= :static (:default invalid-span)))
+    (is (= :motion-needs-colour-span (get-in invalid-span [:rejected 1 :reason])))
+    (is (= :incompatible-motion-targets
+           (:reason (substitution/candidates model (assoc request :target-ids [:blinder-1])))))
+    (let [samples (varied-tempo-capture model 120 [colour])
+          baseline (varied-tempo-capture model 120 [static])]
+      (is (= expected (captured-rgb model ids samples)))
+      (is (every? #{[[153 38 0] [153 38 0] [153 38 0]]}
+                  (captured-rgb model ids baseline))))))
 
 (deftest calibrated-zoom-translates-degrees-in-dmx-order
   (let [definition (effect 0.75)

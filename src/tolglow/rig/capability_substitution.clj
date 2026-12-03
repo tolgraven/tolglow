@@ -414,20 +414,35 @@
   (let [offset (fx/divide (fx/subtract (fx/divide path-x width) center-x) radius)]
     (fx/multiply dimmer (fx/clamp (fx/subtract 1 (fx/multiply offset offset))))))
 
-(defn- motion-proposal [id effect cue target-ids authored sweep spots]
+(defn- colour-plan [effect targets path-x gradient-key]
+  (if-not (= :gradient (get-in effect [:params gradient-key :type]))
+    {:reason :motion-needs-travel-gradient}
+    (let [xs (mapv (comp first :position) targets)
+          span (when (every? registry/finite-number? xs) (- (apply max xs) (apply min xs)))]
+      (if-not (and (registry/finite-number? span) (pos? span))
+        {:reason :motion-needs-colour-span}
+        {:outputs (mapv (fn [target x]
+                          (let [u (fx/add 0.5 (fx/divide (fx/subtract x path-x) span))]
+                            (fx/color (fx/gradient gradient-key u) {:targets [(:id target)]})))
+                        targets xs)}))))
+
+(defn- motion-proposal [id effect cue target-ids authored sweep spots colour-outputs]
   (if (= id :drop)
     {:id id :operation :omit-cue}
-    (let [dimmer (:value (:dimmer authored))
-          color (dissoc (:color authored) :targets)
-          levels (if (= id :travel-to-level)
-                   (mapv (fn [target-id spot]
-                           (fx/intensity (travel-dimmer dimmer (:x sweep) spot) {:targets [target-id]}))
-                         target-ids spots)
-                   [(dissoc (:dimmer authored) :targets)])]
+    (let [dimmer (dissoc (:dimmer authored) :targets)
+          colour (dissoc (:color authored) :targets)
+          outputs (case id
+                    :travel-to-level
+                    (into [colour] (map (fn [target-id spot]
+                                          (fx/intensity (travel-dimmer (:value dimmer) (:x sweep) spot)
+                                                        {:targets [target-id]}))
+                                        target-ids spots))
+                    :travel-to-colour (conj colour-outputs dimmer)
+                    :static [colour dimmer])]
       {:id id
        :effect (fx/effect (:id effect)
                           (-> effect (dissoc :capabilities :categories :outputs)
-                              (assoc :targets target-ids :outputs (into [color] levels))))
+                              (assoc :targets target-ids :outputs outputs)))
        :cue (assoc cue :selector {:fixture-ids target-ids})})))
 
 (defn- audition-motion [model patch budget-context targets {:keys [effect cue] :as proposal}]
@@ -446,12 +461,12 @@
 (defn- motion-targets? [targets]
   (and (every? some? targets)
        (apply = (map :fixture-type-id targets))
-       (every? #(and (contains? (:channels %) :dimmer) (capability/capable? % :color)
+       (every? #(and (map? (:channels %)) (capability/capable? % :color)
                      (not-any? (partial contains? (:channels %)) [:pan :tilt]))
                targets)))
 
 (defn- motion-candidates
-  [model {:keys [source-head target-ids receiver-id effect cue]}]
+  [model {:keys [source-head target-ids receiver-id travel-gradient effect cue]}]
   (let [base (assoc (dissoc (result-base :aim nil) :target-id) :target-ids target-ids)
         fail #(assoc base :reason %)]
     (cond
@@ -488,20 +503,26 @@
                 (nil? sweep) (fail :unsupported-aim-path)
                 (not-every? constant-output? lights) (fail :motion-needs-constant-look)
                 :else
-                (let [spots (wash-spots model targets receiver-id sweep)
-                      travel-problem (if spots (reachability-problem source-head sweep)
-                                         {:reason :motion-needs-receiver-spots})
+                (let [physical-dimmers? (every? #(contains? (:channels %) :dimmer) targets)
+                      spots (when physical-dimmers? (wash-spots model targets receiver-id sweep))
+                      colour (colour-plan effect targets (:x sweep) travel-gradient)
+                      reachability (delay (reachability-problem source-head sweep))
                       budget-context (budget/planning-context model patch)]
                   (candidate-results
                    base
                    (mapv (fn [id]
                            (let [problem (case id
-                                           :travel-to-level travel-problem
-                                           :travel-to-colour {:reason :candidate-unavailable}
+                                           :travel-to-level (cond
+                                                              (not physical-dimmers?) {:reason :motion-needs-physical-dimmers}
+                                                              (nil? spots) {:reason :motion-needs-receiver-spots}
+                                                              :else @reachability)
+                                           :travel-to-colour (if-let [reason (:reason colour)] {:reason reason}
+                                                                    @reachability)
                                            nil)]
                              (assoc (or problem
                                         (audition-motion model patch budget-context targets
-                                                         (motion-proposal id effect cue target-ids authored sweep spots)))
+                                                         (motion-proposal id effect cue target-ids authored sweep spots
+                                                                          (:outputs colour))))
                                     :id id)))
                          (rules/candidate-order model :aim source-head (first targets)))))))))
         (catch clojure.lang.ExceptionInfo error
@@ -512,8 +533,10 @@
   Takes the same request as zoom-candidates plus :attribute. XR6 :white
   replaces a static normalized white write with a saturating addition to
   the effective RGB drives, retaining the existing color writes. :color keeps the authored outputs verbatim.
-  :aim uses :target-ids and :receiver-id for a linear-aim-sweep in the shared room
-  coordinates with a constant :color and :dimmer. A drop candidate omits the cue."
+  :aim uses :target-ids for a linear-aim-sweep in shared room coordinates with
+  constant :color and :dimmer. Travel to level uses :receiver-id. Travel to
+  colour uses :travel-gradient, a gradient parameter ID on the authored
+  effect. A drop candidate omits the cue."
   [model {:keys [attribute target-id] :as request}]
   (case attribute
     :zoom (zoom-candidates model request)
