@@ -276,16 +276,16 @@
 
 (defn- reply-needs-redaction?
   "True when any streamed channel of the reply (agent/reply-channels: text,
-  thinking, reasoning, tool argument fragments and the rest), its decoded
-  text or tool arguments needed scrubbing, or the reply does not decode.
+  thinking, reasoning, tool argument fragments and the rest), its decoded field
+  names, text or tool arguments needed scrubbing, or the reply does not decode.
   Secret text split across stream events is only whole once joined, so the
   raw bytes cannot be scrubbed in place."
   [provider raw]
   (or (not= (scrub-text raw) raw)
-      (some (fn [[path channel]]
-              (or (some #(and (string? %) (secret-key? %)) path)
-                  (not= (scrub-text channel) channel)))
-            (agent/reply-channels raw))
+      (let [channels (agent/reply-channels raw)]
+        (or (some #(or (secret-key? %) (not= (scrub-text %) %))
+                  (::agent/field-names (meta channels)))
+            (some #(not= (scrub-text %) %) (vals channels))))
       (try (let [{:keys [errors text tools]} (agent/decode-reply (keyword provider) raw)]
              (or (seq errors) (needs-redaction? text)
                  (needs-redaction? (mapv #(or (:input %) {}) tools))))

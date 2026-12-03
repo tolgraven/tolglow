@@ -657,6 +657,30 @@
             (is (= raw (blob (get-in record [:output :raw]))))
             (is (:ok? replay) (pr-str replay))))))))
 
+(deftest decoded-provider-field-names-use-the-loggers-secret-patterns
+  (let [credential "synthetic-session-only"
+        shaped "sk-proj-syntheticfixtureonly0000000"]
+    (doseq [[field value omit?] [[shaped 687321 true] [shaped {} true] [shaped [] true]
+                                ["api_key" {} true] ["fixture-label" [] false]]]
+      (let [event (sse-event {:choices [{:index 0 :delta {:provider_metadata [{field value}]}}]})
+            encoded (str "\"" (format "\\u%04x" (int (first field))) (subs field 1) "\"")
+            raw (str (str/replace event (json/write-str field) encoded) (sse-round "Done." []))
+            {:keys [path outcome record decisions blob]} (logged-record {:credential credential :rounds [raw]})
+            stored (log-dir-text path)
+            replay (log/replay-decision record {:basis basis :blob blob})]
+        (is (= :completed (:status outcome)))
+        (is (str/includes? raw encoded) "the provider's wire data escapes the first character")
+        (is (= raw (:raw (first decisions))) "the active session credential was absent")
+        (if omit?
+          (do
+            (is (= ["raw-redacted"] (:omitted record)))
+            (is (not (str/includes? stored encoded)))
+            (when (= shaped field) (is (not (str/includes? stored field))))
+            (is (= :redacted-reply (:code replay))))
+          (do
+            (is (= raw (blob (get-in record [:output :raw]))))
+            (is (:ok? replay))))))))
+
 (deftest secrets-in-ignored-deltas-and-in-keys-are-not-kept
   (let [credential "sk-ant-api03-live-credential-0123456789"]
     (testing "a credential split across Anthropic thinking deltas"
