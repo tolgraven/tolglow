@@ -1,0 +1,27 @@
+✔ one owned canvas capture carries the presented scene until the PiP window closes (2.999216ms)
+✔ unmount stops an in-flight capture and ignores the late video.play completion (0.700274ms)
+✔ intersection, document visibility, window focus and page lifecycle all gate the preview (3.66312ms)
+✔ a replacement activity preserves owners and waits for page restoration (2.823953ms)
+✔ slow renderer receives one state at a time and the newest pending projection (3.784496ms)
+✔ presentation rejects previous shows, epochs and frames and closes every bitmap (3.802948ms)
+✔ actual worker keeps 60/120 Hz phase with late callbacks and completed frames (122.855905ms)
+✔ jittered 60/120 Hz timestamps retain every attainable worker refresh (85.9371ms)
+✔ worker timestamp tolerance cannot accumulate into rate creep on 144/240 Hz displays (568.967765ms)
+✔ hardware prepares two frames but transfers only one until the matching canvas ack (15.742418ms)
+✔ changed scene state drains both fences before acknowledging its resize and pause (10.434385ms)
+✔ emitted output advances the next draw while its predecessor is still on the GPU (15.827786ms)
+✔ old visibility generations and disposal retire both untransferred bitmaps (8.477366ms)
+✔ context loss retires both frames and restoration applies the deferred state (12.26028ms)
+✔ short hardware completion can yield tasks without entering timer polling (8.663837ms)
+✔ hardware completion bounds cooperative yields to sixteen attempts and four milliseconds (29.460154ms)
+✔ software and browsers without scheduler.yield use timer polling directly (15.53096ms)
+✔ software worker retains the explicit low-tier cap and post-completion idle interval (10.931864ms)
+✔ Auto measures the completed display cycle through bitmap acknowledgement (8.050663ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1926.221289

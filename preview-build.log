@@ -1,0 +1,23 @@
+
+> tolglow-studio@0.1.0 preview:build
+> node js/preview/build.mjs
+
+
+  resources/studio/preview.js         814.8kb
+  resources/studio/preview-worker.js  800.6kb
+  resources/studio/airplay.js         185.0kb
+
+⚡ Done in 347ms
+
+> tolglow-studio@0.1.0 preview:build
+> node js/preview/build.mjs
+
+
+  resources/studio/preview.js         814.8kb
+  resources/studio/preview-worker.js  800.6kb
+  resources/studio/airplay.js         185.0kb
+
+⚡ Done in 290ms
+resources/studio/preview.js: OK
+resources/studio/preview-worker.js: OK
+resources/studio/airplay.js: OK
