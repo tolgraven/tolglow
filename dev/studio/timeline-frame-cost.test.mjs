@@ -78,15 +78,18 @@ function matchedArms() {
       lighting: {mode: 'hold', fog: 0, fogTime: 0, budget: 4, film: {bloom: 0, grain: 0},
         output: [['head', '{"dimmer":0.45}']], active: 8},
     }},
-    transport: {before: {beat: index * 16, bpm: 120, playing: true, runtime: 'fixture', pending: 8, fired: [{id: 'prior', beat: -1}]},
+    transport: {before: {beat: index * 16, bpm: 120, playing: true, runtime: 'fixture', pending: 8,
+      readMs: {start: 10000 * index, end: 10000 * index + 10}, fired: [{id: 'prior', beat: -1}]},
       after: {beat: (index + 1) * 16, bpm: 120, playing: true, runtime: 'fixture', pending: 5,
-        fired: [{id: `event-${index}`, beat: index * 16 + 4}]}},
-    timeline: name === 'open' ? {before: {beat: 16, events: [{id: 'event-1', state: 'pending'}]},
-      after: {beat: 32, events: [{id: 'event-1', state: 'fired'}]}} : undefined,
+        readMs: {start: 10000 * index + 8000, end: 10000 * index + 8010}, fired: [{id: `event-${index}`, beat: index * 16 + 4}]}},
+    timeline: name === 'open' ? {before: {beat: 16, readMs: 10015, events: [{id: 'event-1', state: 'pending'}]},
+      after: {beat: 32, readMs: 18015, events: [{id: 'event-1', state: 'fired'}]}} : undefined,
   }));
 }
 
 const display = {refreshHz: 60, displayId: 'external', windowId: 14, pid: 32};
+const openProgress = {ownerBeats: 16, renderedBeats: 16, readSkewMs: 0, requestUncertaintyMs: 10,
+  expectedBeats: 16, toleranceBeats: 1.02, matches: true};
 const calibration = () => ({profileDir: '/qa/profile', samples: [0, 10000, 20000].flatMap(start =>
   [1000, 3000, 5000, 7000].map(offset => ({...display, profileDir: '/qa/profile', atEpochMs: start + offset,
     frontmost: true, fitsDisplay: true})))});
@@ -97,7 +100,7 @@ test('match the hidden / open / hidden bracket and average the two hidden statis
   assert.deepEqual(physical(matchedArms()), {
     status: 'attributed', controls: 'matched', baseline: 'mean of bracketing hidden arm statistics',
     addedMedianMs: 1.4375, addedP95Ms: 2.875, hiddenBracketSpreadMs: {median: .125, p95: .25},
-    hiddenBracketLimitMs: {median: .25, p95: .5}, display,
+    hiddenBracketLimitMs: {median: .25, p95: .5}, display, openProgress,
     openCadence: {roomHz: 60, windowHz: 60, roomFrames: 480, completeCallbackTimestamps: 478},
   });
 });
@@ -111,6 +114,7 @@ test('withhold added time when a control or the fixture workload does not match'
     ['newly fired', arms => { arms[1].transport.after.fired = [{id: 'prior', beat: 18}]; }],
     ['newly fired', arms => { arms[1].transport.after.fired[0].beat = 15; }],
     ['Rendered Timeline', arms => { arms[1].timeline.after.beat = 16; }],
+    ['Rendered Timeline', arms => { arms[1].timeline.after.beat = 16.001; }],
     ['Rendered Timeline', arms => { arms[1].timeline.after.events[0].state = 'pending'; }],
     ['focus', arms => { arms[1].controls.focusInterrupted = true; }],
     ['DOM focus', arms => { arms[1].controls.first.focusedElement = 'BUTTON'; }],
@@ -152,10 +156,26 @@ test('use the observed software replay as a layout smoke without attributing add
     arm.controls.first.renderer.software = true;
     arm.callbackMs.p95 = [52.665, 80, 27.670][i];
   });
-  assert.deepEqual(compareTimelineBudget(arms, 'desktop', 'fixture'), {status: 'software-smoke', controls: 'matched'});
+  assert.deepEqual(compareTimelineBudget(arms, 'desktop', 'fixture'), {status: 'software-smoke', controls: 'matched', openProgress});
   const rejected = physical(arms);
   assert.match(rejected.reasons.join('\n'), /hardware renderer/);
   assert.equal(Object.hasOwn(rejected, 'addedP95Ms'), false);
+});
+
+test('compare owner and rendered beat progress using the measured read skew', () => {
+  const arms = matchedArms();
+  arms[1].timeline.after.readMs += 600;
+  arms[1].timeline.after.beat += 1.2;
+  const matched = physical(arms);
+  assert.equal(matched.status, 'attributed');
+  assert.equal(matched.openProgress.readSkewMs, 600);
+  assert.equal(matched.openProgress.expectedBeats, 17.2);
+
+  arms[1].timeline.after.beat = 16.001;
+  const frozen = physical(arms);
+  assert.equal(frozen.status, 'unqualified');
+  assert.equal(frozen.openProgress.matches, false);
+  assert.equal(Object.hasOwn(frozen, 'addedP95Ms'), false);
 });
 
 test('report a slower open arm or an open stall with healthy hidden controls', () => {

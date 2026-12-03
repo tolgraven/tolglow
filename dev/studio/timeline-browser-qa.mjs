@@ -743,10 +743,12 @@ async function matchedFrameBudget() {
   const result = report.measurements.matchedFrameBudget = {fixtureRuntime: runtime, quality, viewport, headed, display, arms: []};
   const profileMarker = join(control, 'matched-budget-profile.json');
   const transport = async () => {
+    const start = Date.now();
     const snapshot = await state();
+    const readMs = {start, end: Date.now()};
     const clock = snapshot.transport;
     return {beat: clock.beat, bpm: clock.bpm, playing: clock['playing?'], runtime: snapshot['runtime-id'],
-      pending: snapshot.schedule.upcoming.length,
+      pending: snapshot.schedule.upcoming.length, readMs,
       fired: snapshot.schedule.recent.filter(event => event.status === 'fired').map(event =>
         ({id: event['event-id'], beat: event['at-beat']}))};
   };
@@ -796,7 +798,7 @@ async function matchedFrameBudget() {
       if (!layer?.style.transform) return null;
       const {origin, centre, shift, ppb} = layer.dataset;
       const x = new DOMMatrix(layer.style.transform).m41;
-      return {beat: Number(origin) + (Number(centre) - Number(shift) - x) / Number(ppb),
+      return {beat: Number(origin) + (Number(centre) - Number(shift) - x) / Number(ppb), readMs: performance.timeOrigin + performance.now(),
         events: Array.from(layer.querySelectorAll('[data-event-id][data-state]'), event =>
           ({id: event.dataset.eventId, state: event.dataset.state}))};
     });

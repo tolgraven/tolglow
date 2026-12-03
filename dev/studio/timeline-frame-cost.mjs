@@ -150,9 +150,29 @@ function calibrateDisplay(arms, {profileDir, samples} = {}) {
   return {refreshHz: first.refreshHz, displayId: first.displayId, windowId: first.windowId, pid: first.pid};
 }
 
+function timelineProgress(transport, timeline) {
+  const {before, after} = transport ?? {};
+  const ownerBeats = after?.beat - before?.beat;
+  const renderedBeats = timeline?.after?.beat - timeline?.before?.beat;
+  const timing = [before?.readMs, after?.readMs];
+  if (!timing.every(read => Number.isFinite(read?.start) && Number.isFinite(read.end) && read.end >= read.start) ||
+      !Number.isFinite(timeline?.before?.readMs) || !Number.isFinite(timeline?.after?.readMs))
+    return {ownerBeats, renderedBeats, matches: false};
+  const [ownerReadBefore, ownerReadAfter] = timing.map(({start, end}) => (start + end) / 2);
+  const readSkewMs = timeline.after.readMs - timeline.before.readMs - (ownerReadAfter - ownerReadBefore);
+  const requestUncertaintyMs = timing.reduce((sum, {start, end}) => sum + (end - start) / 2, 0);
+  const beatsPerMs = before.bpm / 60000;
+  const expectedBeats = ownerBeats + beatsPerMs * readSkewMs;
+  // Allow one committed 250 ms projection interval at each endpoint.
+  const toleranceBeats = beatsPerMs * (500 + requestUncertaintyMs);
+  const matches = ownerBeats > 0 && renderedBeats >= ownerBeats * .8 && Number.isFinite(toleranceBeats) &&
+    Math.abs(renderedBeats - expectedBeats) <= toleranceBeats;
+  return {ownerBeats, renderedBeats, readSkewMs, requestUncertaintyMs, expectedBeats, toleranceBeats, matches};
+}
+
 export function compareTimelineBudget(arms, quality, runtime, {physical = false, headed = false, calibration} = {}) {
   const reasons = [];
-  let openTimelineAdvanced = false;
+  let openEventAdvanced = false, openProgress;
   const finitePoint = point => point?.length === 3 && point.every(Number.isFinite);
   if (arms.map(arm => arm.name).join() !== timelineBudgetOrder.join())
     reasons.push('Expected a hidden / open / hidden bracket');
@@ -207,16 +227,19 @@ export function compareTimelineBudget(arms, quality, runtime, {physical = false,
       if (!Number.isFinite(timeline?.before?.beat) || !timeline.before.events.length)
         reject('rendered Timeline had no events at the start');
       const newIds = new Set(newlyFired.map(event => event.id));
-      openTimelineAdvanced = timeline?.after?.beat > timeline?.before?.beat && timeline.after.events.some(event =>
+      openEventAdvanced = timeline?.after?.events.some(event =>
         newIds.has(event.id) && ['fired', 'running', 'completed'].includes(event.state));
+      openProgress = timelineProgress(transport, timeline);
     }
   }
+  const openTimelineAdvanced = openEventAdvanced && openProgress?.matches;
   if (reasons.length) return {status: 'unqualified', reasons};
   if (!physical) {
-    if (!openTimelineAdvanced) return {status: 'unqualified', reasons: ['Rendered Timeline did not advance with events']};
+    if (!openTimelineAdvanced)
+      return {status: 'unqualified', openProgress, reasons: ['Rendered Timeline did not keep pace with owner events and transport']};
     if (arms.some(arm => !(arm.room.presented.frames > 0)))
       return {status: 'unqualified', reasons: ['Software smoke requires a Room presentation in each arm']};
-    return {status: 'software-smoke', controls: 'matched'};
+    return {status: 'software-smoke', controls: 'matched', openProgress};
   }
 
   for (const {name, room, controls} of arms) {
@@ -258,16 +281,16 @@ export function compareTimelineBudget(arms, quality, runtime, {physical = false,
   const openCadence = {roomHz: open.room.presented.hz, windowHz: open.room.windowRaf.hz,
     roomFrames: open.room.presented.frames, completeCallbackTimestamps: open.frames};
   if (!(open.room.presented.frames >= 2) || !enoughCallbacks(open))
-    return {status: 'stalled', controls: 'matched', display, openCadence, hiddenBracketSpreadMs, hiddenBracketLimitMs,
+    return {status: 'stalled', controls: 'matched', display, openCadence, openProgress, hiddenBracketSpreadMs, hiddenBracketLimitMs,
       reasons: ['Open arm had too few Room presentations or callback timestamps for an estimate']};
   if (!openTimelineAdvanced)
-    return {status: 'unqualified', controls: 'matched', display, openCadence, hiddenBracketSpreadMs, hiddenBracketLimitMs,
-      reasons: ['Rendered Timeline did not advance with events']};
+    return {status: 'unqualified', controls: 'matched', display, openCadence, openProgress, hiddenBracketSpreadMs, hiddenBracketLimitMs,
+      reasons: ['Rendered Timeline did not keep pace with owner events and transport']};
 
   // Compare the open arm with the mean of the two hidden arm statistics.
   // Apply the calculation separately to the median and p95.
   return {status: 'attributed', controls: 'matched', baseline: 'mean of bracketing hidden arm statistics',
     addedMedianMs: open.callbackMs.median - (before.callbackMs.median + after.callbackMs.median) / 2,
     addedP95Ms: open.callbackMs.p95 - (before.callbackMs.p95 + after.callbackMs.p95) / 2,
-    display, openCadence, hiddenBracketSpreadMs, hiddenBracketLimitMs};
+    display, openCadence, openProgress, hiddenBracketSpreadMs, hiddenBracketLimitMs};
 }
