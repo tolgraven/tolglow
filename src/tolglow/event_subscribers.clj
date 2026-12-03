@@ -60,7 +60,9 @@
 
 (def ^:private ramp-limit 256)
 
-(def ^:private recent-limit 64)
+(def recent-limit
+  "How many outcomes the shared recent list keeps, across every source."
+  64)
 
 (def event-types
   {:spatial [:spatial/enter :spatial/exit :spatial/bounce :spatial/invalid-volume]
@@ -777,7 +779,8 @@
                   :destination (:destination ramp) :at-beat (double (get-in model [:transport :beat] 0))
                   :time-ms now}
                  ;; The planned span and curve let the timeline draw a finished ramp (#646).
-                 (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms])
+                 (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms
+                                    :posting-id])
                  extra)
     ;; An outcome's instance or schema may disappear before it is drawn. Keep
     ;; only the inputs here so the owner never samples a timeline curve.
@@ -985,7 +988,7 @@
                    (let [ramp (cond-> (merge
                                        ;; What the handover adds goes in first: it can never replace a core field.
                                        (dissoc inherited :from)
-                                       {:event-id event-id :destination destination :from from :to to :base base
+                                       {:event-id event-id :posting-id (:id run) :destination destination :from from :to to :base base
                                         :curve (:curve action :linear) :unit unit :over (:over action)
                                         :start start :end (+ start over) :source (run-source run) :category :ramp
                                         ;; The frame time it started at never moves with a clock rebase,
@@ -1058,6 +1061,17 @@
                 (map? (:source command)) (assoc :source (select-keys (:source command) [:adapter :session-id :device-id]))))))
         (take 64 (rseq (vec (get-in model [:control :history-order] []))))))
 
+(defn- last-ender
+  "The latest committed command that ended or removed this destination's
+  instance, from the shared receipt history, as last-writer reports a writer."
+  [model {:keys [instance-id]}]
+  (some (fn [id]
+          (let [command (get-in model [:control :history id :command])]
+            (when (and command (#{:instance/end :instance/remove} (:op command)) (= instance-id (:instance-id command)))
+              (cond-> {:op (:op command) :command-id id}
+                (map? (:source command)) (assoc :source (select-keys (:source command) [:adapter :session-id :device-id]))))))
+        (take 64 (rseq (vec (get-in model [:control :history-order] []))))))
+
 (defn same-value?
   "Committed-value equality for override detection: numbers by ==, so an
   integer re-coerced to a double (1 vs 1.0) is not a write; vectors and maps
@@ -1119,7 +1133,13 @@
                 (and (#{:param :opacity} (:target destination))
                      (or (nil? (get-in model [:instances (:instance-id destination)]))
                          (and (= :param (:target destination)) (nil? (schema-of model destination)))))
-                (recur (remember model (ramp-entry model ramp :cancelled {:reason :destination-removed} now)) more kept)
+                (recur (remember model (ramp-entry model ramp :cancelled
+                                                   ;; Who ended the instance, when a command did, so its
+                                                   ;; poster can tell its own stop from someone else's.
+                                                   (cond-> {:reason :destination-removed}
+                                                     (last-ender model destination) (assoc :by (last-ender model destination)))
+                                                   now))
+                       more kept)
 
                 (not (same-value? (current-value model destination) (:base ramp)))
                 (let [by (last-writer model destination)]
@@ -1448,11 +1468,14 @@
   [model run status extra now]
   (let [action (get (:steps run) (:index run))
         scheduled (:scheduled run)]
-    (merge (cond-> {:event-id (run-event-id run) :op (:op action) :category (get categories (:op action))
+    (merge (cond-> {:event-id (run-event-id run) :posting-id (:id run) :op (:op action) :category (get categories (:op action))
                     :status status :due-beat (double (:due-beat run))
                     :at-beat (double (get-in model [:transport :beat] 0)) :time-ms now
                     :source (if scheduled (:source scheduled) (run-source run))}
              (:label scheduled) (assoc :label (:label scheduled))
+             (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
+             ;; This absolute assignment stays fixed when the timeline rebases its history.
+             (= :absolute (:anchor run)) (assoc :scheduled-due-beat (double (:due-beat run)))
              (:late-beats scheduled) (assoc :late? true :late-beats (:late-beats scheduled))
              (:subscriber run) (assoc :subscriber-id (:subscriber run)))
            extra)))
@@ -1838,9 +1861,11 @@
       (check (or (not (contains? action :at)) (>= due beat))
              (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed") {})
       (check-held model (get-in run [:scheduled :source]) action due)
-      [(assoc-in model [:event-subscribers :runs index]
-                  (assoc run :steps [action] :due-beat due :anchor anchor))
-       (double due)])))
+      (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)]
+        [(assoc-in model [:event-subscribers :runs index]
+                   (cond-> moved
+                     (not= run moved) (assoc-in [:scheduled :timing-revision] (inc (:revision model 0)))))
+         (double due)]))))
 
 (defn apply-operation
   "Pure [model command] operation for control/apply-domain-command: schedule
@@ -2021,9 +2046,10 @@
 
 (defn- upcoming-entry [run]
   (let [action (get (:steps run) (:index run))
-        scheduled (:scheduled run)]
+        scheduled (:scheduled run)
+        yielded (get-in run [:yields :entries])]
     (merge (action-summary action)
-           (cond-> {:event-id (run-event-id run) :origin (if scheduled :scheduled :subscriber)
+           (cond-> {:event-id (run-event-id run) :posting-id (:id run) :origin (if scheduled :scheduled :subscriber)
                     :op (:op action) :category (get categories (:op action))
                     :due-beat (double (:due-beat run)) :anchor (or (:anchor run) :relative)
                     :step (:index run) :steps (count (:steps run))
@@ -2031,6 +2057,8 @@
              (:label scheduled) (assoc :label (:label scheduled))
              (:late-beats scheduled) (assoc :late-beats (:late-beats scheduled))
              (:posted-beat scheduled) (assoc :posted-beat (:posted-beat scheduled))
+             (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
+             (seq yielded) (assoc :yielded yielded)
              (:subscriber run) (assoc :subscriber-id (:subscriber run))))))
 
 (defn upcoming
@@ -2041,7 +2069,7 @@
         (sort-by (juxt :due-beat :id) (:runs (state model)))))
 
 (defn- ramp-view [ramp]
-  (-> (select-keys ramp [:event-id :label :source :category :destination :from :to :curve :handover :handover-decay
+  (-> (select-keys ramp [:event-id :posting-id :label :source :category :destination :from :to :curve :handover :handover-decay
                          :unit :over :started-ms])
       (assoc :start (double (:start ramp)) :end (double (:end ramp)))))
 
