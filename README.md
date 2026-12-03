@@ -20,3 +20,5 @@ TOLGLOW_918_MAVEN_CACHE=/path/to/maven-cache ./replay.sh /path/to/tolglow /path/
 ```
 
 The wrapper validates the source tree, scratch delta and original receipt checksums. It builds the scratch function in a temporary directory, then runs the profile and paired capture scripts. `stages.edn.log` and `paired.edn.log` contain the original raw samples and digests. Wall and CPU measurements will vary on other hosts. The 8 ms quiet-Mac target remains open.
+
+See [instance reuse controls](reuse/README.md) for the separate prototype that reuses common state within one due batch.

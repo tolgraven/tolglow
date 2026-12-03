@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && $3 != --verify ) ]]; then
-  printf 'Usage: %s <Tolglow checkout> <Afterglow checkout> [--verify]\n' "$0" >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && $3 != --verify && $3 != --reuse && $3 != --reuse-unrestricted ) ]]; then
+  printf 'Usage: %s <Tolglow checkout> <Afterglow checkout> [--verify|--reuse|--reuse-unrestricted]\n' "$0" >&2
   exit 2
 fi
 
@@ -71,7 +71,12 @@ git -C "$tolglow" archive "$tree" src/tolglow src/shared project.clj dev/tolglow
   resources/gpu resources/tolglow resources/tolglow.edn resources/devices | tar -xf - -C "$checkout"
 classpath="$checkout/test:$checkout/dev:$checkout/src:$checkout/src/shared:$AFTERGLOW_ROOT/src:$checkout/resources:$AFTERGLOW_ROOT/resources:$jar_classpath"
 cd "$checkout"
-for harness in inner.clj model-persistence-ab.clj; do
+case "${3:-}" in
+  --reuse) harnesses=(reuse/prefix-launch.clj) ;;
+  --reuse-unrestricted) harnesses=(reuse/common-launch.clj reuse/mixed-launch.clj reuse/owner-launch.clj) ;;
+  *) harnesses=(inner.clj model-persistence-ab.clj) ;;
+esac
+for harness in "${harnesses[@]}"; do
   "${TOLGLOW_918_JAVA:-java}" -Djava.io.tmpdir="$XDG_CACHE_HOME" -Djava.awt.headless=true \
     -XX:ActiveProcessorCount=1 -Xms512m -Xmx2g -XX:+UseG1GC -cp "$classpath" clojure.main "$evidence/$harness"
 done
