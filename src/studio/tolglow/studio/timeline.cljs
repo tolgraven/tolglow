@@ -11,6 +11,7 @@
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.state-socket :as socket]
             [tolglow.studio.timeline-model :as model]
+            [tolglow.studio.timeline-pinch :as pinch]
             [tolglow.studio.view-tabs :as view-tabs]
             [tolglow.studio.visibility :as visibility]))
 
@@ -493,6 +494,18 @@
        [:span.timeline-status-full text]
        [:span.timeline-status-compact {:aria-hidden true} compact]])))
 
+(defn- zoom! [store steps]
+  (let [current (window-request @(rf/subscribe [::settings]))
+        meter (part store :meter)
+        direction (if (pos? steps) :in :out)
+        target (loop [window current, remaining (abs steps)]
+                 (if (zero? remaining)
+                   window
+                   (if-let [next-window (model/zoom window meter direction)]
+                     (recur next-window (dec remaining))
+                     window)))]
+    (when (not= current target) (set-ui! :zoom-window target))))
+
 (defn- toolbar [store {:keys [open?] :as settings}]
   [:div.panel-top.timeline-top
    [:div.timeline-heading
@@ -506,10 +519,10 @@
             wider (model/zoom request meter :out)]
         [:<>
          [:button.icon-button {:type "button" :aria-label "Zoom in: show fewer bars" :title "Show fewer bars"
-                               :disabled (nil? closer) :on-click #(set-ui! :zoom-window closer)} "+"]
+                               :disabled (nil? closer) :on-click #(zoom! store 1)} "+"]
          [:output.timeline-zoom {:aria-label "Visible window"} (str "±" (model/window-label request))]
          [:button.icon-button {:type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
-                               :disabled (nil? wider) :on-click #(set-ui! :zoom-window wider)} "−"]]))
+                               :disabled (nil? wider) :on-click #(zoom! store -1)} "−"]]))
     [:button.text-button {:type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
      (if open? "Hide" "Show")]]])
 
@@ -559,11 +572,12 @@
 
 (defn- body [store in-view?]
   (r/with-let [viewport (observe-width store)
+               zoom-ref (pinch/listener-ref #(zoom! store %))
                select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))]
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
        [:div.timeline-body
-        [:div.timeline-lanes {:role "group" :aria-label (str "Timeline, " (model/window-label (window-request settings)) " either side of now")}
+        [:div.timeline-lanes {:ref zoom-ref :role "group" :aria-label (str "Timeline, " (model/window-label (window-request settings)) " either side of now")}
          [:div.timeline-viewport {:ref viewport} [guides store]]
          [lane store collapsed :events "Events" [events-lane store selected select!]]
          [lane store collapsed :audio "Audio" [audio-lane store]]
