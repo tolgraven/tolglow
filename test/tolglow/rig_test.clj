@@ -80,6 +80,7 @@
     (doseq [[rates axes] [[nil [nil]] [[90 45] [nil]] [90 [nil]]
                          [{:pan 0 :tilt -5} [:pan :tilt]] [{:pan nil} [:pan]]
                          [{:tilt "fast"} [:tilt]] [{:pan ##NaN :tilt ##Inf} [:pan :tilt]]
+                         [{:pan 1E-1000M} [:pan]]
                          [{:roll 90} [:roll]] [{"pan" 90} ["pan"]]]]
       (let [problems (filter #(= :invalid-motor-rate (:code %))
                              (rig/errors (assoc-in {:fixtures [fixture]} path rates)))]

@@ -46,7 +46,8 @@
                   (not (#{:pan :tilt} axis))
                   (problem (conj path axis) "motor rates support only pan and tilt axes")
 
-                  (not (positive? rate))
+                  ;; Arrival divides double angular travel by the supplied rate.
+                  (not (and (finite? rate) (pos? (double rate))))
                   (problem (conj path axis)
                            (str (name axis) " motor rate must be a positive finite number in degrees per second"))))
               rates)))))
