@@ -4,9 +4,10 @@
   recorded 32-bar timeline at 128 BPM that plays on the beat-clock scheduler,
   and the 16-bar `after-hours` timeline for the cues mined from tolglow-web.
 
-  Run it with `lein run --config tolglow.showcase/config`. Output stays in the
-  preview unless the command line selects a physical sink. Loading this
-  namespace builds data and opens nothing.
+  Run it with `lein run --config tolglow.showcase/config` or select the second
+  timeline with `lein run --config tolglow.showcase/after-hours-config`.
+  Output stays in the preview unless the command line selects a physical sink.
+  Loading this namespace builds data and opens nothing.
 
   From a REPL:
 
@@ -496,3 +497,7 @@
              :showcase-timeline {:enabled true :autoplay true :loop true})
       (assoc-in [:init :search-in-namespaces] ['tolglow.showcase])
       (update-in [:init :post] conj :showcase-timeline)))
+
+(def after-hours-config
+  "Application config for the showcase with the After hours timeline."
+  (assoc-in config [:showcase-timeline :timeline] :after-hours))
