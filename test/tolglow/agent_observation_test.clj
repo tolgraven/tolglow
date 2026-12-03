@@ -899,6 +899,39 @@
                  (show/resolve-observed-ids rt "knob_candidate" {:op "generate" :cue-ids [long-wire "spot"]})))))
       (finally (show/stop! rt)))))
 
+(deftest resolved-tool-ids-do-not-cross-a-show-restore
+  (let [rt (runtime {:model (wide-id-model)})
+        resolve-tool ao/resolve-tool
+        resolved (CountDownLatch. 1)
+        resume (CountDownLatch. 1)]
+    (try
+      (show/tick! rt 0.0)
+      (let [checkpoint (pr-str (show/export-show rt))
+            cue (ao/wire-id red-cue)]
+        (with-redefs [ao/resolve-tool (fn [model tool arguments]
+                                      (let [result (resolve-tool model tool arguments)]
+                                        (.countDown resolved)
+                                        (when-not (.await resume 5 TimeUnit/SECONDS)
+                                          (throw (ex-info "Timed out waiting for show restore" {})))
+                                        result))]
+          (let [call (future (show/dispatch-tool! rt "launch_cue" {:cue-id cue :launch {:mode "persistent"}}
+                                                 {:run-id "repl" :command-id "repl/launch"}))]
+            (try
+              (is (.await resolved 5 TimeUnit/SECONDS))
+              (is (= :accepted (:status (submit! rt frame-ms :import {:source checkpoint}))))
+              (.countDown resume)
+              (loop [attempt 0]
+                (when (and (not (realized? call)) (< attempt 400))
+                  (show/tick! rt (+ frame-ms (* 5.0 attempt)))
+                  (Thread/sleep 2)
+                  (recur (inc attempt))))
+              (is (= :rejected (:status (deref call 5000 {}))))
+              (is (empty? (:instances (show/snapshot rt))))
+              (finally
+                (.countDown resume)
+                (future-cancel call))))))
+      (finally (show/stop! rt)))))
+
 (deftest a-stale-observed-id-is-told-from-one-never-observed
   (let [model (wide-id-model)
         store (ao/create-store)

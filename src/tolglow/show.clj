@@ -4965,12 +4965,8 @@
 
 (defn- dispatch-resolved-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI."
-  [runtime tool arguments metadata]
-  (let [state @(:state runtime)
-        model (:model state)
-        _ (when (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model)))
-            (throw (ex-info "Agent run belongs to a previous show session" {})))
-        ;; The envelope below names the agent; a tool argument cannot.
+  [runtime {:keys [model] :as state} tool arguments metadata]
+  (let [;; The envelope below names the agent; a tool argument cannot.
         ;; dispatch-tool! normalized and resolved the arguments already.
         arguments (apply dissoc (if (= "set_lighting_scene" tool)
                                   (venue-tools/scene-request model arguments)
@@ -5044,7 +5040,7 @@
   or ambiguous one is refused whole, with the path of each, before anything
   is submitted."
   [runtime tool arguments metadata]
-  (let [model (:model @(:state runtime))
+  (let [{:keys [model] :as state} @(:state runtime)
         _ (when (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model)))
             (throw (ex-info "Agent run belongs to a previous show session" {})))
         ;; Resolve after the textual normalization, so a resolved string ID is
@@ -5054,7 +5050,10 @@
         {:keys [value errors]} (agent-observation/resolve-tool model tool arguments)]
     (if (seq errors)
       (unresolved-refusal errors)
-      (dispatch-resolved-tool! runtime tool value metadata))))
+      ;; The owner must use the epoch that supplied the references even if the
+      ;; caller did not pass a chat admission epoch (for example, in the REPL).
+      (dispatch-resolved-tool! runtime state tool value
+                               (assoc metadata :expected-epoch (get metadata :expected-epoch (:epoch model)))))))
 
 (defn resolve-observed-ids
   "Resolve the show IDs in one tool call's arguments as dispatch-tool! does
