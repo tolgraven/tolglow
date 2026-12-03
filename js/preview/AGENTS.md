@@ -19,8 +19,9 @@ owns controls; committed JVM emitted output is authoritative.
   finished frame and the display, so a busy Studio thread cannot pace the room.
   Otherwise the proxy presents one transferred bitmap at a time and acknowledges
   it. Never hand the canvas over before that first frame: startup failure must
-  leave it usable by the shared main-thread capability fallback. Page video
-  capture reads the current compositor canvas after two animation frames.
+  leave it usable by the shared main-thread capability fallback. A page video
+  reader requests one fenced image at a time. An explicit draw requires its
+  own frame, whose video image arrives with the worker's presentation report.
   Frame-numbered observation readers request a sample on demand; the worker
   pairs it with the fenced source image's identity before transferring that
   image. Observation requests never wait for page acknowledgement. On disposal

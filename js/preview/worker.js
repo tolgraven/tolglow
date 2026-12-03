@@ -9,7 +9,7 @@ let pendingLoad = null, lastAck = null, pollTimer = null, yielding = false;
 // A transferred presentation surface lets completed frames reach the page
 // without a main-thread task. Until it arrives, bitmaps travel to the proxy.
 let surface = null, presenter = null, expectedIdentity = null;
-let observation = null;
+let observation = null, video = null;
 let proxyHz = null, workerHz = null;
 const frames = [];
 const send = value => postMessage(value);
@@ -137,9 +137,9 @@ function finishObservation(metadata, bitmap) {
   catch {bitmap.close(); send(report);}
 }
 
-// Copy the fenced image before the presenter consumes it. Never read the
-// compositor canvas, and never wait for the page to acknowledge the sample.
-function copyObservation(bitmap, center) {
+// Copy the fenced image before the presenter consumes it. The page's
+// compositor canvas can still hold an older image after presentation.
+function copyImage(bitmap, center = false) {
   try {
     const copy = new OffscreenCanvas(center ? 1 : bitmap.width, center ? 1 : bitmap.height);
     const context = copy.getContext('2d', {alpha: false});
@@ -155,7 +155,10 @@ function present(frame) {
   const {bitmap} = frame, presented = frameIdentity(frame.metadata) === expectedIdentity;
   const observe = presented && observation && !state?.paused &&
     frame.metadata.generation === observation.generation && expectedIdentity === observation.identity;
-  const sample = observe ? copyObservation(bitmap, observation.center) : null;
+  const capture = presented && video && frame.metadata.generation === video.generation &&
+    expectedIdentity === video.identity && frame.metadata.actionThrough >= video.actionThrough;
+  const sample = observe ? copyImage(bitmap, observation.center) : null;
+  const videoBitmap = capture ? copyImage(bitmap) : null;
   frame.bitmap = null;
   try {
     if (presented) {
@@ -169,12 +172,21 @@ function present(frame) {
     }
   } catch (error) {
     sample?.close();
+    videoBitmap?.close();
     throw error;
   } finally {
     bitmap.close();
   }
   completed(frame, performance.now());
-  send({...frameMessage(frame), presented});
+  const report = {...frameMessage(frame), presented};
+  if (capture) {
+    report.video = {requestId: video.requestId};
+    video = null;
+  }
+  if (videoBitmap) {
+    try {postMessage({...report, video: {...report.video, bitmap: videoBitmap}}, [videoBitmap]);}
+    catch {videoBitmap.close(); send(report);}
+  } else send(report);
   if (observe) finishObservation(frame.metadata, sample);
 }
 
@@ -342,6 +354,7 @@ self.onmessage = event => {
     const message = event.data;
     if (message.type === 'activity') {
       finishObservation();
+      video = null;
       active = message.active; generation = message.generation;
       refresh.setActive(active && !!state && !state.paused);
       renderOnce = false; lastDraw = 0; nextDraw = lastAck = pendingLoad = null;
@@ -383,8 +396,13 @@ self.onmessage = event => {
       advance();
     } else if (message.type === 'identity') {
       finishObservation();
+      video = null;
       expectedIdentity = message.identity;
       presenter?.transferFromImageBitmap(null);
+    } else if (message.type === 'video-request') {
+      if (active && message.generation === generation) video = message;
+    } else if (message.type === 'video-cancel') {
+      if (video?.requestId === message.requestId) video = null;
     } else if (message.type === 'observation-request') {
       if (observation?.requestId === message.requestId) return;
       if (!observation && active && presenter && !engine?.lost && !state?.paused &&

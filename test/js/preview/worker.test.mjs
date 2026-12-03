@@ -140,12 +140,9 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
     assert.equal(atmosphere.fog.atmosphere.referencePathM,5);
     assert.equal(atmosphere.fog.atmosphere.fogLevel,.060587);
     assert.ok(Math.abs(atmosphere.fog.massEstimate - 3.5)<.00001);
-    // Page-side readers of a handed-over canvas are called once its copy on the
-    // page holds the reported frame. Alternate two very different images while
-    // paused, so a reader that ran too early would return the previous one.
-    // Software rendering commits early enough to pass either way; on a hardware
-    // GPU a reader on the first animation frame saw the previous image in 17
-    // of 30 draws. `CommittedFrames` has the deterministic test.
+    // Alternate two very different images while paused. The first video read
+    // gets the fenced worker image, since the page compositor may still hold
+    // the previous image when the report arrives.
     const readers = await page.evaluate(async () => {
       const probe = document.createElement('canvas'); probe.width = probe.height = 8;
       const context = probe.getContext('2d', {willReadFrequently: true});
@@ -155,11 +152,12 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
       };
       const results = [];
       for (let trial = 0; trial < 6; trial++) {
-        const captured = new Promise(resolve => {engine.canvas.tolglowCaptureVideo = pixels => resolve(canvasLevel(pixels));});
+        const captured = new Promise(resolve => {engine.canvas.tolglowCaptureVideo = pixels =>
+          resolve({seen: canvasLevel(pixels), owned: pixels instanceof ImageBitmap});});
         engine.setWorkLight(trial % 2 ? 0 : 1); await engine.draw();
-        const seen = await captured; delete engine.canvas.tolglowCaptureVideo;
+        const sample = await captured; delete engine.canvas.tolglowCaptureVideo;
         await new Promise(resolve => setTimeout(resolve, 250));
-        results.push({seen, settled: canvasLevel(engine.canvas)});
+        results.push({...sample, settled: canvasLevel(engine.canvas)});
       }
       return results;
     });
@@ -167,6 +165,7 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
       `the alternating images must differ: ${JSON.stringify(readers)}`);
     assert.deepEqual(readers.map(sample => sample.seen), readers.map(sample => sample.settled),
       'a capture reader must see the frame it was called for, not the one before it');
+    assert.ok(readers.every(sample => sample.owned), 'video receives each fenced image independently of the compositor canvas');
     const resized = await page.evaluate(async () => {
       engine.canvas.style.width = '480px'; engine.canvas.style.height = '300px'; engine.resize(); await engine.draw();
       const telemetry = engine.getTelemetry(); const canvas = engine.canvas;

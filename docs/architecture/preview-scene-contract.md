@@ -37,8 +37,9 @@ page has left and clears the canvas when told the identity changed. Browsers
 without a transferable canvas keep the acknowledged bitmap path, with one
 transferred bitmap awaiting acknowledgement. Both threads sample the display
 rate. In Blink, where worker animation callbacks follow the display, the worker
-uses the higher value. Elsewhere it uses the page's. Video capture reads the
-latest compositor canvas two page animation frames after a worker report.
+uses the higher value. Elsewhere it uses the page's. Video capture requests
+one fenced image at a time. An explicit draw qualifies that request by its
+action ID, and the worker sends the owned image with its presentation report.
 Frame-numbered observations request one owned sample when due and use the
 identity of the fenced image that supplied it. The worker does not wait for
 an observation acknowledgement or copy an image without a request. When the
