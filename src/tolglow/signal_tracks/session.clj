@@ -22,9 +22,9 @@
   (reset! state (-> capture (dissoc :writer :launch-reply :save-reply :bundle)
                     (assoc :phase phase :message message))))
 
-(defn- settlement [runtime {:keys [phase writer launch-reply save-reply identity launch-id] :as capture}]
+(defn- settlement [runtime expected {:keys [phase writer launch-reply save-reply identity launch-id] :as capture}]
   (cond
-    (and capture (not= identity (identity-of runtime)))
+    (and capture (not= identity expected))
     {:phase :expired}
 
     (= :launched phase)
@@ -46,9 +46,9 @@
         {:phase :saved}
         {:phase :save-failed :message (or (:message reply) "The recording could not be saved.")}))))
 
-(defn- current-capture! [runtime state]
+(defn- current-capture! [runtime state identity]
   (let [capture @state
-        {:keys [phase message] :as settled} (settlement runtime capture)]
+        {:keys [phase message] :as settled} (settlement runtime identity capture)]
     (case phase
       :expired (do (try (when-let [writer (:writer capture)] (recorder/cancel! writer))
                         (finally (reset! state nil)))
@@ -89,9 +89,10 @@
                      (add-watch state key (fn [_ _ old new] (when-not (identical? old new) (wake!))))
                      #(remove-watch state key)))
        :source! (fn []
-                  (let [capture @state
-                        settled (settlement runtime capture)
-                        view {:identity (identity-of runtime)
+                  (let [identity (identity-of runtime)
+                        capture @state
+                        settled (settlement runtime identity capture)
+                        view {:identity identity
                               :capture (when-not (= :expired (:phase settled))
                                          (projection runtime (if settled (merge (dissoc capture :writer) settled) capture)))}]
                     (if (= @source view) @source (vreset! source view))))
@@ -106,7 +107,7 @@
         state (:run-signal-session runtime)]
     (if (and state (string? token) (= :cue/launch (:op command)))
       (locking state
-        (let [{:keys [id phase identity session-id cue-id] :as capture} (current-capture! runtime state)]
+        (let [{:keys [id phase identity session-id cue-id] :as capture} (current-capture! runtime state (identity-of runtime))]
           (if (and (= id token) (= :armed phase) (= session-id (get-in command [:source :session-id]))
                    (= cue-id (:id (cue runtime (:cue-id command)))) (= identity (identity-of runtime)))
             (let [launch-id (:command-id command)
@@ -177,8 +178,8 @@
     (let [state (:run-signal-session runtime)]
       (when-not state (throw (ex-info "Signal capture is unavailable for this show." {:http/status 503})))
       (locking state
-        (let [capture (current-capture! runtime state)
-              id (identity-of runtime)]
+        (let [id (identity-of runtime)
+              capture (current-capture! runtime state id)]
           (when-not (= :status operation)
             (when-not (= id (select-keys payload [:runtime-id :epoch]))
               (throw (ex-info "The show changed. Refresh its signal capture controls." {:http/status 409}))))
