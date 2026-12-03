@@ -140,34 +140,47 @@
     (-> base (assoc :state (:state result)) (update :commands (fnil into []) (:commands result)))
     base))
 
-(defn- touch [state stage {:keys [key param step down?]} envelope]
-  (let [current (get-in state [::touches key])
-        schema (get-in stage [:definition :params param])]
+(defn- begin-touch [state stage {:keys [key param step]} envelope]
+  (let [schema (get-in stage [:definition :params param])]
+    (when (and (= :staged (:status stage)) (#{:number :integer} (:type schema)))
+      (let [gesture (merge (stage-command state :gesture/begin)
+                           {:control-id key :gesture-id (:command-id envelope) :param param})]
+        {:state (assoc-in state [::touches key] {:gesture gesture :step step :sequence 0})
+         :commands [gesture]}))))
+
+(defn- touch [state stage {:keys [key down?] :as event} envelope]
+  (let [current (get-in state [::touches key])]
     (if down?
       (if (contains? (::touches state) key)
         {:state state}
-        (let [selection (when (and (= :staged (:status stage)) (#{:number :integer} (:type schema)))
-                          (merge (stage-command state :gesture/begin)
-                                 {:control-id key :gesture-id (:command-id envelope) :param param}))]
-          {:state (assoc-in state [::touches key] (when selection {:gesture selection :step step :sequence 0}))
-           :commands (when selection [selection])}))
+        (or (begin-touch state stage event envelope)
+            ;; Hold the device control while Open is pending. Resolve the
+            ;; parameter against the admitted stage on the next detent.
+            {:state (assoc-in state [::touches key]
+                              (when (= :cue-stage/open (get-in state [::stage :pending 0 :op]))
+                                {:awaiting-stage? true}))}))
       {:state (-> state
                   (update ::touches dissoc key)
                   (assoc-in [::tails key] (+ 200 (:time-ms envelope))))
        ;; The owner supplies the last committed sample sequence.
        :commands (when-let [gesture (:gesture current)] [(assoc gesture :op :gesture/end)])})))
 
-(defn- turn [state stage {:keys [key delta fine?]}]
-  (let [{:keys [gesture step sequence pending-value]} (get-in state [::touches key])
+(defn- turn [state stage {:keys [key delta fine?] :as event} envelope]
+  (let [begin (when (get-in state [::touches key :awaiting-stage?])
+                (begin-touch state stage event envelope))
+        state (:state begin state)
+        result (or begin {:state state})
+        {:keys [gesture step sequence pending-value]} (get-in state [::touches key])
         param (:param gesture)
         schema (get-in stage [:definition :params param])
         value (or pending-value (get-in stage [:params param]))]
     (if (and gesture (= :staged (:status stage)) (#{:number :integer} (:type schema)))
       (let [next (edit/edit (cond-> schema step (assoc :step step)) value delta {:fine? fine?})]
-        (if (= value next) {:state state}
-            {:state (update-in state [::touches key :sequence] inc)
-             :commands [(assoc gesture :op :gesture/sample :sequence (inc sequence) :value next)]}))
-      {:state state})))
+        (cond-> result
+          (not= value next) (-> (update-in [:state ::touches key :sequence] inc)
+                                (update :commands (fnil conj []) (assoc gesture :op :gesture/sample
+                                                                       :sequence (inc sequence) :value next)))))
+      result)))
 
 (defn- gesture-ack [state {:keys [op control-id gesture-id value]} {:keys [status]}]
   (let [path [::touches control-id]]
@@ -212,7 +225,7 @@
                (touch state stage event envelope))
       :turn (when (or touched? (and held? available?)
                       (and available? (> (get-in state [::tails key] 0) (:time-ms envelope))))
-              (turn state stage event))
+              (turn state stage event envelope))
       :bank (when held?
               {:state (if down?
                         (let [{:keys [index count]} (parameter-bank state stage)]
