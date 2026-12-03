@@ -21,18 +21,18 @@
       (and (not redo?) (some? (:parent-id current)))
       {:command (assoc scope :op :history/undo)})))
 
-(defn- available? [state]
-  (and (staging/cue-surface? state) (not (staging/owns-history? state))))
+(defn- available? [state model]
+  (and (staging/cue-surface? state) (not (staging/owns-history? state model))))
 
 (defn- handle-input [input translate shared-button? state event model envelope]
   (let [{:keys [down? redo? ready?]} (translate state event)]
     (cond
       (nil? down?) (input state event model envelope)
       (::held? state) {:state (cond-> state (not down?) (dissoc ::held?))}
-      (and shared-button? (staging/owns-history? state)) (input state event model envelope)
+      (and shared-button? (staging/owns-history? state model)) (input state event model envelope)
       (or (not down?) (false? ready?)) (input state event model envelope)
       :else
-      (let [{:keys [command notice]} (when (available? state) (travel model redo?))]
+      (let [{:keys [command notice]} (when (available? state model) (travel model redo?))]
         (cond-> {:state (-> state (dissoc ::notice) (assoc ::held? true))}
           command (assoc :commands [command])
           notice (assoc-in [:state ::notice] {:message notice :until (+ (:time-ms envelope) notice-ms)}))))))
@@ -42,7 +42,7 @@
         local (:state base state)
         view (or (:display base) (::base-display local))
         {:keys [until message]} (::notice local)
-        notice (when (and until (< (:time-ms envelope) until) (available? local)) message)
+        notice (when (and until (< (:time-ms envelope) until) (available? local model)) message)
         lit? (some? notice)
         old-lit? (boolean (::lit? state))
         local (cond-> (assoc local ::lit? lit? ::base-display view)

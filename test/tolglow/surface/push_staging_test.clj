@@ -208,6 +208,47 @@
           (is (= 0.375 (live-level runtime)))
           (is (= :history/redo (peek (owner-ops commands)))))))))
 
+(deftest external-stage-cancellation-releases-fresh-undo-but-keeps-a-held-lift
+  (doseq [kind [:push-2 :push-3] held? [false true]]
+    (testing (str (name kind) (if held? " held Undo" " fresh Undo"))
+      (with-capture kind :off
+        (fn [{:keys [runtime time enqueue! commands] :as capture}]
+          (send! capture pad-down pad-up touch-down detent touch-up)
+          (let [{:keys [stage-id sequence]} (open-stage! capture)]
+            (when held? (send! capture undo-down))
+            (let [cancel (enqueue! :command (merge (select-keys (show/snapshot runtime) [:show-id :epoch])
+                                                   {:op :cue-stage/cancel :stage-id stage-id :stage-sequence sequence
+                                                    :command-id "other-operator-cancel"
+                                                    :source {:adapter :repl :session-id "history-fixture"}}))]
+              (show/tick! runtime (swap! time inc))
+              (is (= :accepted (:status (deref cancel 1000 nil))))
+              (is (empty? (show/staged-cues runtime))))
+            (when held?
+              (send! capture undo-down undo-up)
+              (is (not-any? #{:history/undo} (owner-ops commands)))
+              (is (= 0.375 (live-level runtime))))
+            (send! capture undo-down undo-up)
+            (is (= 0.25 (live-level runtime)))
+            (is (= :history/undo (peek (owner-ops commands))))))))))
+
+(deftest a-pending-stage-open-still-owns-a-new-undo-press
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-capture kind :off
+        (fn [{:keys [runtime device time delay-next commands] :as capture}]
+          (send! capture pad-down pad-up touch-down detent touch-up)
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture undo-down undo-up)
+              (is (not-any? #{:history/undo} (owner-ops commands)))
+              (is (= 0.375 (live-level runtime)))
+              (show/tick! runtime (swap! time inc))
+              (session/refresh! device)
+              (is (= :staged (:status (first (show/staged-cues runtime)))))
+              (send! capture delete-down delete-up pad-up))))))))
+
 (deftest custom-history-bindings-preserve-existing-undo-address-owners
   (with-capture :push-2 :off {:staged-cue-launch nil :history-button 120 :temporary-encoder-modifier 119}
     (fn [{:keys [runtime commands] :as capture}]
