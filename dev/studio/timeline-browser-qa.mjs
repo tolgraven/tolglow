@@ -198,11 +198,15 @@ async function snapshotWithRunningRamp(page) {
   throw new Error('no running ramp reached the centre line while a section was predicted: ' + JSON.stringify(seen));
 }
 
-async function ready(page) {
-  await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+async function waitForTimeline(page) {
   await page.locator('#timeline-panel .timeline-event').first().waitFor({timeout: 30000});
   await page.locator('#timeline-panel .timeline-section[data-source=causal]').first().waitFor({timeout: 90000});
   await page.locator('#timeline-panel .timeline-ramp[data-state=running]').first().waitFor({timeout: 90000});
+}
+
+async function ready(page) {
+  await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+  await waitForTimeline(page);
 }
 
 // A failed run can leave the host at another tempo. Every run starts from 120
@@ -755,26 +759,29 @@ async function matchedFrameBudget() {
   try {
     if (physical) writeFileSync(profileMarker, JSON.stringify({profileDir: profile, fixtureRuntime: runtime}));
     await page.addInitScript(installCallbackMeter);
-    await ready(page);
+    await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
     await page.bringToFront();
-    await page.waitForFunction(() => document.querySelector('#preview')?.tolglowPreview?.ready, null, {timeout: 90000});
-    await page.getByLabel('Preview quality', {exact: true}).selectOption(quality);
-    await page.getByLabel('Preview fixture updates', {exact: true}).selectOption('hold');
-    await page.getByLabel('Preview camera', {exact: true}).selectOption('audience');
-    await page.getByLabel('Room full lights', {exact: true}).selectOption('4');
+    // The Room controls are available while its renderer starts. Apply the
+    // fixed look before waiting for a frame from the software renderer.
+    await page.locator('#fog-density').press('Home');
     const imageControls = page.locator('#preview-panel details.preview-film summary');
     await imageControls.click();
     await page.getByLabel('Preview Bloom', {exact: true}).press('Home');
     await page.getByLabel('Preview Grain', {exact: true}).press('Home');
     await imageControls.click();
-    // Reduced motion holds simulation time. Zero fog keeps visible lighting fixed.
-    await page.locator('#fog-density').press('Home');
+    await page.getByLabel('Preview fixture updates', {exact: true}).selectOption('hold');
+    await page.getByLabel('Preview camera', {exact: true}).selectOption('audience');
+    await page.getByLabel('Room full lights', {exact: true}).selectOption('4');
+    await page.getByLabel('Preview quality', {exact: true}).selectOption(quality);
     await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
     await page.waitForFunction(quality => {
-      const t = document.querySelector('#preview').tolglowPreview.getTelemetry();
-      return t.quality === quality && t.lightingMode === 'hold' && t.fogAmount === 0 && t.activeLights > 0 &&
+      const preview = document.querySelector('#preview').tolglowPreview;
+      const t = preview.getTelemetry();
+      if (t.failed) throw new Error(t.failed);
+      return preview.ready && t.quality === quality && t.lightingMode === 'hold' && t.fogAmount === 0 && t.activeLights > 0 &&
         t.lightBudget === 4 && t.film?.bloom === 0 && t.film?.grain === 0;
     }, quality, {timeout: 90000});
+    await waitForTimeline(page);
     await page.evaluate(installTimelineBudgetControls);
     const warmRenderer = () => page.locator('#preview').evaluate(async canvas => {
       let frame, targetHz, stableFrames = 0;
@@ -842,6 +849,13 @@ async function matchedFrameBudget() {
       process.exitCode = 1;
       console.error('Timeline comparison ' + result.comparison.status + ':', result.comparison.reasons.join('; '));
     }
+  } catch (error) {
+    result.failureState = await page.evaluate(() => ({
+      focused: document.hasFocus(), visible: !document.hidden,
+      roomStatus: document.querySelector('#preview-panel .preview-status')?.textContent,
+      renderer: document.querySelector('#preview')?.tolglowPreview?.getTelemetry(),
+    })).catch(() => null);
+    throw error;
   } finally {
     await context.close();
     if (physical) rmSync(profileMarker, {force: true});
