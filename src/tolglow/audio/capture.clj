@@ -2,7 +2,8 @@
   "Explicit JavaSound capture boundary for the functional audio analyzer. One
   bounded worker owns each manager's stream and analyzer state. Requiring this
   namespace, creating a manager and listing inputs never open a device."
-  (:require [tolglow.audio.pcm :as pcm]
+  (:require [tolglow.audio.drift :as drift]
+            [tolglow.audio.pcm :as pcm]
             [tolglow.audio.shape :as shape]
             [tolglow.audio.stems :as stems]
             [tolglow.audio.shape-worker :as shape-worker]
@@ -147,7 +148,11 @@
   contract. A read may return byte count, -1 EOF, or {:bytes n :dropped-frames n
   :possible-overflow? bool}. Loss flags describe the boundary before this read's
   bytes and must occur at a PCM frame boundary. Report exact dropped frames only
-  when known."
+  when known.
+  Optional :started-at-ms stamps the first sample in the manager's clock, and
+  :sample-clock :device says the samples follow a device clock that may drift
+  against it, so capture corrects their timestamps (`tolglow.audio.drift`);
+  the default, :host, trusts the sample counter as it is."
   ([config] (open-java-sound! config monotonic-ms))
   ([config now-ms]
    (if (:file config)
@@ -171,7 +176,9 @@
        (.open line format (int (* frame-size block-frames buffer-blocks)))
        (let [started-at-ms (now-ms)]
          (.start line)
-         {:started-at-ms started-at-ms
+         ;; The line's sample clock is the device crystal, which drifts against
+         ;; the host clock; capture tracks and corrects that (#912).
+         {:started-at-ms started-at-ms :sample-clock :device
           :description {:name (if mixer-info (.getName mixer-info) "System default input")
                         :format :signed-16-pcm :timestamp-method :sample-counter-start-estimate}
           :read! (fn [^bytes bytes offset length]
@@ -361,10 +368,21 @@
                   origin (or (:started-at-ms source) (now-ms))
                   _ (when-not (and (finite? origin) (<= 0 origin))
                       (throw (failure :invalid-clock "Capture start time must be finite and nonnegative")))
-                  frame-size (* 2 (:channels config)) buffer (byte-array (* frame-size (:block-frames config)))]
+                  sample-clock (:sample-clock source)
+                  _ (when-not (contains? #{nil :host :device} sample-clock)
+                      (throw (failure :invalid-source "Audio source :sample-clock must be :host or :device")))
+                  device-clock? (= :device sample-clock)
+                  ;; Keep the requested block size for the input buffer. The
+                  ;; device clock needs smaller observations to keep corrections
+                  ;; below half a sample. At low sample rates, one read every
+                  ;; 50 ms or less gives the delay floor enough observations.
+                  block-frames (cond-> (:block-frames config)
+                                 device-clock? (min drift/max-block-frames (long (* 0.05 (:sample-rate config)))))
+                  tracker (volatile! (when device-clock? (drift/new-tracker (:sample-rate config) block-frames)))
+                  frame-size (* 2 (:channels config)) buffer (byte-array (* frame-size block-frames))]
               (when @(:cancelled? run) (close-source! run))
               (update-public! manager run merge {:state :running :running? true :source (:description source)})
-              (loop [cursor 0 state @last-analyzer timing-valid? true shape-owner nil]
+              (loop [cursor 0 state @last-analyzer stream-valid? true shape-owner nil]
                 (if @(:cancelled? run)
                   {:status :stopped :analyzer-state state}
                   (let [callbacks @(:callbacks run)
@@ -374,21 +392,44 @@
                         lost (get read :dropped-frames 0) discarded (get read :discarded-frames 0)
                         cursor (+ cursor lost discarded) n (quot byte-count frame-size)
                         possible-overflow? (:possible-overflow? read)
-                        timing-valid? (and timing-valid? (not possible-overflow?))
-                        state (if possible-overflow?
-                                (assoc (analysis/new-analyzer (:analyzer-options config)) :sequence (:sequence state)) state)]
+                        stream-valid? (and stream-valid? (not possible-overflow?))]
                     (update-public! manager run
                                     #(-> % (update-in [:metrics :dropped-input-frames] + lost)
                                          (update-in [:metrics :discarded-input-frames] + discarded)
                                          (update-in [:metrics :possible-overflows] + (if possible-overflow? 1 0))
-                                         (assoc :sample-counter cursor :timing-valid? timing-valid?
-                                                :buffered-frames (:buffered-frames read))))
+                                         (assoc :sample-counter cursor :buffered-frames (:buffered-frames read))
+                                         (cond-> possible-overflow? (assoc :timing-valid? false))))
                     (if (zero? n)
-                      {:status (if @(:cancelled? run) :stopped :completed) :analyzer-state state}
-                      (let [started (+ origin (* 1000.0 (/ cursor (:sample-rate config))))
-                            end (+ started (* 1000.0 (/ n (:sample-rate config))))
+                      {:status (if @(:cancelled? run) :stopped :completed)
+                       :analyzer-state (if possible-overflow?
+                                         (assoc (analysis/new-analyzer (:analyzer-options config)) :sequence (:sequence state))
+                                         state)}
+                      (let [nominal-start (+ origin (* 1000.0 (/ cursor (:sample-rate config))))
                             arrived (now-ms)
-                            _ (when-not (and (finite? arrived) (>= arrived (- end 1.0e-7)))
+                            _ (when-not (finite? arrived)
+                                (throw (failure :invalid-clock "Capture clock must be finite")))
+                            ;; The delay to the newest captured frame: what the line
+                            ;; still buffers was captured after this block ended.
+                            buffered-ms (* 1000.0 (/ (or (:buffered-frames read) 0) (:sample-rate config)))
+                            _ (when-let [t @tracker]
+                                ;; Keep fit boundaries in sample-clock time so the
+                                ;; absolute host clock cannot round a block across one.
+                                (let [position-ms (/ (* 1000.0 (+ cursor n)) (:sample-rate config))
+                                      next (drift/observe t position-ms (- arrived origin position-ms buffered-ms))]
+                                  (vreset! tracker (update next :correction-ms max (- nominal-start)))))
+                            correction (if-let [t @tracker] (:correction-ms t) 0.0)
+                            drift-metrics (if-let [t @tracker] (assoc (drift/metrics t) :block-frames block-frames)
+                                              {:tracking? false :sample-clock :host})
+                            started (+ nominal-start correction)
+                            ;; The arrival clamp can bypass the normal slew and
+                            ;; move the new block backward by more than the
+                            ;; analyzer's half-sample continuity tolerance.
+                            clock-discontinuity? (and device-clock? (:last-end-ms state)
+                                                      (< started (- (:last-end-ms state) (/ 500.0 (:sample-rate config)))))
+                            timing-valid? (and stream-valid? (not clock-discontinuity?)
+                                               (or (nil? @tracker) (drift/valid? @tracker)))
+                            end (+ started (* 1000.0 (/ n (:sample-rate config))))
+                            _ (when-not (>= arrived (- end 1.0e-7))
                                 (throw (failure :capture-clock-skew "Capture clock precedes the sample counter; check source timing")))
                             clock (when (and timing-valid? (:clock! callbacks))
                                     (try ((:clock! callbacks))
@@ -399,8 +440,9 @@
                             block {:samples samples :sample-rate (:sample-rate config)
                                    :channels (:channels config) :input-channel (:input-channel config)
                                    :source-id (:run-id run)
-                                   :started-at-ms started :clock clock :timing-valid? timing-valid?
-                                   :discontinuity? (or possible-overflow? (pos? lost) (pos? discarded))}
+                                   :started-at-ms started :received-at-ms arrived :sample-clock sample-clock
+                                   :clock clock :timing-valid? timing-valid?
+                                   :discontinuity? (or clock-discontinuity? possible-overflow? (pos? lost) (pos? discarded))}
                             specs (when-let [specs! (:shape-specs! callbacks)]
                                     (try (specs!) (catch Exception _ nil)))
                             usable-specs? (map? specs)
@@ -415,19 +457,16 @@
                             captured (waveforms/capture-block @capture-state block)
                             history (waveforms/capture-block @history-state block)
                             waveform (waveforms/capture-view captured)
-                            analyzed (analysis/analyze state {:samples samples
-                                                              :sample-rate (:sample-rate config) :started-at-ms started
-                                                              :received-at-ms arrived :clock clock})
+                            analyzed (analysis/analyze state block)
                             state (:state analyzed)
                             ;; Each named stem reads its own channel (#675).
                             stemmed (when-let [stem-analyzer @stem-state]
                                       (stems/analyze stem-analyzer
-                                                     {:blocks (into {} (map (fn [{:keys [id channel]}]
-                                                                              [id (decode-pcm16 buffer 0 byte-count (:channels config)
-                                                                                                (:big-endian? config) channel)]))
-                                                                    (:stems config))
-                                                      :sample-rate (:sample-rate config) :started-at-ms started
-                                                      :received-at-ms arrived :clock clock}))
+                                                     (assoc block :blocks
+                                                            (into {} (map (fn [{:keys [id channel]}]
+                                                                            [id (decode-pcm16 buffer 0 byte-count (:channels config)
+                                                                                              (:big-endian? config) channel)]))
+                                                                  (:stems config)))))
                             features (when-let [features (:features analyzed)]
                                        (cond-> (assoc features :capture {:run-id (:run-id run) :timing-valid? timing-valid?
                                                                          :sample-counter (+ cursor n) :received-at-ms arrived})
@@ -451,7 +490,9 @@
                                        (update :public
                                                #(-> % (update-in [:metrics :frames] + n)
                                                     (update-in [:metrics :blocks] inc)
-                                                    (assoc :features features :sample-counter (+ cursor n) :waveform waveform))))
+                                                    (assoc-in [:metrics :clock-drift] drift-metrics)
+                                                    (assoc :features features :sample-counter (+ cursor n) :waveform waveform
+                                                           :timing-valid? timing-valid? :block-end-ms end))))
                                    state)))
                         (when-not @(:cancelled? run)
                           (when (seq events) (callback! manager run :events! (:events! callbacks) events))
@@ -462,7 +503,7 @@
                             (let [published (analysis/publish! subscriptions events)]
                               (update-public! manager run update-in [:metrics :subscriber-errors] + (count (:errors published))))))
                         (if (:eof? read) {:status :completed :analyzer-state state}
-                            (recur (+ cursor n) state timing-valid? (when usable-specs? callbacks))))))))))
+                            (recur (+ cursor n) state stream-valid? (when usable-specs? callbacks))))))))))
           (catch Throwable error
             {:status (if @(:cancelled? run) :stopped :error)
              :error (when-not @(:cancelled? run) (error-data error)) :analyzer-state @last-analyzer}))]

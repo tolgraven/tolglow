@@ -173,6 +173,32 @@ cue's level bound to one of them; `node dev/studio/audio-lfo-browser-qa.mjs`
 checks the panel against `/api/state`, applies a change, mutes the input to
 show the hold policy and writes desktop and phone stills.
 
+## Device sample clocks
+
+JavaSound capture measures the input device's sample clock against the host.
+One-second minimum delivery delays feed a fit over up to 16 seconds. The
+fit adjusts sample timestamps and accounts for queued input frames. Capture
+status exposes the estimate, correction, timing state and actual observation
+size in `[:metrics :clock-drift]`. Files and injected host-clock sources retain
+their existing timestamps and block size.
+
+Capture accepts settings from 1 through 16,384 frames. JavaSound still requests
+the configured buffer size. For a device-clock source, the worker reads at most
+1,024 frames or 50 ms, whichever is shorter, for each drift observation and
+analysis block. This bounds timestamp corrections between blocks and gives the
+delay-floor fit more observations at low sample rates.
+
+A correction beyond the tracking bound or too far behind its target makes the
+capture timing invalid. If the arrival clamp would overlap the previous block
+by more than half a sample, capture restarts sample analysis at the corrected
+timestamp. That block carries invalid musical timing and discards the
+interrupted cycle window. The next complete window can be shaped.
+
+The deterministic device-clock measurements and before-and-after clamp
+reproduction are recorded in the [#912 evidence](https://github.com/tolgraven/tolglow/issues/912#issuecomment-7357471613).
+A physical input trace is still required to establish driver delivery cadence
+and hardware timestamp accuracy.
+
 ## Measured
 
 `lein run -m tolglow.qa.audio-lfo <dir>` replays three deterministic passages
@@ -252,8 +278,8 @@ worker and shape worker on injected PCM.
   that is in time with or later than the transport. Replaying the delayed synth 50 samples (1 ms)
   ahead of the transport still gives 0.91–0.93 confidence; 100 samples ahead
   gives 0.62–0.66 and 300 gives 0, because the next bar's first note is in the
-  analysed tail. A real line is timestamped from its own sample counter and
-  hears the music after the beat, which is safe. The QA source used to start
+  analysed tail. JavaSound timestamps use the sample counter with the device
+  correction described above. The QA source used to start
   its passage at the beat of its first read, 4–7 ms ahead of the capture's
   timestamps, and failed this way until it began reporting its own start
   time ([#878](https://github.com/tolgraven/tolglow/issues/878)). A clock
