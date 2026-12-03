@@ -307,7 +307,7 @@ In Studio, open **Restore show** and find **Checkpoint timeline**. **Refresh** u
 @(show/load-timeline-checkpoint! runtime (:id (first snapshots)))
 ```
 
-The selected snapshot replaces the show and its edit tree as of that time and starts a new show epoch. With a physical sink attached, lighting follows the next newly rendered frame. In a preview show, the captured frame is available immediately. Audio capture and sync connections stay stopped until explicitly started. Later snapshots remain available until retention expires, so you can return to a more recent state. Save the current show first if you need changes made since the last snapshot. [Issue #510](https://github.com/tolgraven/tolglow/issues/510)
+The selected snapshot replaces the show and its edit tree as of that time and starts a new show epoch. With a physical sink attached, lighting follows the next newly rendered frame. In a preview show, the captured frame is available immediately. Audio capture and sync connections stay stopped until explicitly started. A newly restored external video source stays available in the show’s settings. Use **Connect** in the Studio video source list or `(show/video-action! runtime :edit {:op :activate-source :id source-id})` to open it. Later snapshots remain available until retention expires, so you can return to a more recent state. Save the current show first if you need changes made since the last snapshot. [Issue #510](https://github.com/tolgraven/tolglow/issues/510)
 
 ### The checkpoint from before per-folder recovery
 

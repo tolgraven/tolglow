@@ -9,7 +9,9 @@
             [tolglow.show :as show]
             [tolglow.show.recovery :as recovery]
             [tolglow.studio :as studio]
-            [tolglow.transit :as wire])
+            [tolglow.transit :as wire]
+            [tolglow.video.hub :as video-hub]
+            [tolglow.video.source :as video-source])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent ScheduledThreadPoolExecutor TimeUnit]))
@@ -597,3 +599,68 @@
             (finally
               (recovery/close! owner)
               (io/delete-file slot))))))))
+
+
+(deftest timeline-holds-restored-external-video-until-an-explicit-connection
+  (with-directory
+    (fn [directory]
+      (let [kept {:kind :feed :file "current.tgvf"}
+            deck {:kind :feed :file "recorded.tgvf"}
+            syphon {:kind :syphon :app "Capture only" :name "Preview feed"}
+            still {:kind :image :file "still.png"}
+            configs {:kept kept :deck deck :syphon syphon :still still :grid {:kind :test-pattern}}
+            archived (show/create-runtime {:workspace-options nil :model (assoc-in (demo/model) [:settings :video :sources] configs)})
+            show-id (:show-id (show/snapshot archived))
+            id (str (System/currentTimeMillis) "-" (random-uuid))
+            file (io/file (recovery/show-directory directory show-id) (str "timeline-" id ".transit"))
+            opens (atom [])
+            spawn (fn [_] (swap! opens conj :syphon) (throw (ex-info "Captured helper start" {})))
+            open-source video-source/open]
+        (try (recovery/write-source! file (show/export-show-source archived))
+             (finally (show/stop! archived)))
+        (with-redefs [video-source/open (fn [id config roots]
+                                         (if (:file config)
+                                           (do (swap! opens conj id) (video-source/test-pattern id {:width 8 :height 4}))
+                                           (open-source id config roots)))]
+          (let [runtime (show/start! {:workspace-options nil
+                                     :model (assoc-in (demo/model) [:settings :video :sources] {:kept kept})
+                                     :recovery {:directory directory :enabled? false}
+                                     :video-options {:show-directory directory :bridge "/bin/sh" :spawn spawn}} (constantly nil))
+                handler (studio/handler runtime)
+                headers {"accept" "application/transit+json" "content-type" "application/transit+json"}
+                read! (fn [path] (wire/decode (:body (handler {:request-method :get :uri path :headers headers}))))
+                post! (fn [path payload]
+                        (wire/decode (:body (handler {:request-method :post :uri path :headers headers
+                                                     :body (java.io.StringReader. (wire/encode payload))}))))
+                status #(show/video-action! runtime :status {})
+                owner #(select-keys (read! "/api/show/checkpoints") [:runtime-id :show-id :epoch])]
+            (try
+              (is (await-result #(some? (video-hub/source-of (:video runtime) :kept))))
+              (let [current (video-hub/source-of (:video runtime) :kept)
+                    listed (read! "/api/show/checkpoints")
+                    initial (owner)]
+                (is (= [id] (mapv :id (get-in listed [:timeline :entries]))))
+                (is (= [:kept] @opens))
+                (is (= :accepted (:status (post! "/api/show/checkpoints/restore"
+                                                (assoc initial :kind :timeline :checkpoint-id id)))))
+                (let [frame (get-in @(:state runtime) [:model :frame-number] 0)]
+                  (is (await-result #(>= (get-in @(:state runtime) [:model :frame-number] 0) (+ frame 5)))))
+                (is (= [:kept] @opens))
+                (is (= configs (get-in @(:state runtime) [:model :settings :video :sources])))
+                (is (= #{:deck :syphon :still} (:held-sources (status)) (:held-sources (read! "/api/video"))))
+                (is (identical? current (video-hub/source-of (:video runtime) :kept)))
+                (is (await-result #(some? (video-hub/source-of (:video runtime) :grid))))
+                (is (= :rejected (:status (deref (show/video-action! runtime :edit
+                                                    {:op :activate-source :id :deck :expected-epoch (:epoch initial)}) 5000 {}))))
+                (let [{:keys [runtime-id epoch]} (owner)]
+                  (is (= :accepted (:status (post! "/api/video-mapping" {:op :activate-source :id :deck
+                                                                      :runtime-id runtime-id :expected-epoch epoch})))))
+                (is (await-result #(= [:kept :deck] @opens)))
+                (is (= #{:syphon :still} (:held-sources (status))))
+                (is (= :accepted (:status (deref (show/video-action! runtime :edit {:op :put-source :id :syphon :source syphon}) 5000 {}))))
+                (is (await-result #(= [:kept :deck :syphon] @opens)))
+                (is (= #{:still} (:held-sources (status))))
+                (is (= :accepted (:status (deref (show/load-show! runtime file) 5000 {}))))
+                (is (await-result #(= [:kept :deck :syphon :still] @opens)))
+                (is (empty? (:held-sources (status)))))
+              (finally (show/stop! runtime)))))))))
