@@ -488,14 +488,16 @@
               _ (fake/add-parameter-device! ls "Tolglow run a · 2")
               result (show/sync-live-runs! rt (live/open (fake/transport ls) {}))
               track-id (get-in result [:tracks [:lane :a 0]])
+              first-write (show/submit! rt :command {:op :param/set :instance-id a :param :level :value 0.0})
+              _ (tick! 3.5)
+              writer-started? (wait-for #(pos? @sent))
               running (atom true)
-              owner (future (loop [beat 4.0 i 0]
+              owner (future (loop [beat 4.0 i 1]
                               (when @running
                                 (when (and (even? i) (<= i 1000))
                                   (show/submit! rt :command {:op :param/set :instance-id a :param :level :value (* i 0.001)}))
                                 (show/tick! rt (long (* 500 beat)))
                                 (recur (+ beat 0.05) (inc i)))))
-              writer-started? (wait-for #(pos? @sent))
               callback (future (dotimes [i 500]
                                  (show/live-parameter-device-value! rt {:type :parameter-device-value :track-id track-id :slot (rand-int 13)
                                                                         :value (rand) :automation-state (rand-int 3)
@@ -504,6 +506,7 @@
           (try
             (is (not= ::timeout (deref callback 10000 ::timeout)) "the callback thread finished")
             (is (wait-for #(zero? (get-in (show/live-parameter-devices rt) [:inbox :queued]))) "the owner drained the inbox")
+            (is (= :accepted (:status (deref first-write 1000 nil))))
             (is writer-started? "the writer started before the inbound callbacks")
             (is (wait-for #(> (get-in (show/live-parameter-devices rt) [:counts :mirrored] 0) 1))
                 "the owner queued another value while the first send was held")
