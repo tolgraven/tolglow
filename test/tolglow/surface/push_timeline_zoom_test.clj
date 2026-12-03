@@ -3,6 +3,7 @@
             [afterglow.control.devices.session :as session]
             [afterglow.control.model :as control]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.demo :as demo]
             [tolglow.show :as show]
             [tolglow.surface.push-2 :as push-2]
             [tolglow.surface.push-3 :as push-3]))
@@ -71,13 +72,29 @@
     (is (= [{:target :custom :steps 3}] (commands profile {} [0xb2 16 3])))
     (is (= [{:op :timeline/zoom :steps 3}] (commands profile {} [0xb2 14 3])))))
 
+(deftest push-3-mpe-keeps-member-channels-for-expression
+  (doseq [gestures? [false true]
+          :let [options (assoc push-3-options :expression-mode :mpe :cue-gestures? gestures?
+                               :zone {:manager-channel 0 :member-channels [1 2 3]}
+                               :mpe-note-cells {36 [0 0]})]]
+    (is (nil? (push-3/timeline-encoder! options)))
+    (is (empty? (commands (push-3/profile options) {} [0xb2 14 1])))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"outside MPE member channels"
+                          (push-3/profile (assoc options :timeline-zoom-encoder :tempo))))
+    (let [fixed (-> options
+                    (assoc-in [:layout :encoders :tempo :channel] 0)
+                    (assoc-in [:layout :encoder-touches :tempo :channel] 0))
+          profile (push-3/profile fixed)]
+      (is (empty? (commands profile {} [0xb2 14 1])))
+      (is (= [{:op :timeline/zoom :steps 1}] (commands profile {} [0xb0 14 1]))))))
+
 (defn- capture-transport [receiver]
   {:open! (fn [receive!] (reset! receiver receive!) :capture)
    :send! (fn [_ _])
    :close! (fn [_])})
 
 (deftest paired-controller-input-updates-one-committed-timeline
-  (let [runtime (show/create-runtime {:model (control/new-show {}) :workspace-options nil})
+  (let [runtime (show/create-runtime {:model (demo/model) :workspace-options nil})
         receiver-2 (atom nil)
         receiver-3 (atom nil)
         time (atom 0)
