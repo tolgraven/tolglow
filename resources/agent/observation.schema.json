@@ -221,6 +221,7 @@
       "properties": {
         "v": {"type": "integer", "minimum": 1},
         "frame": {"type": "integer", "minimum": 0},
+        "status": {"const": "unavailable"},
         "window": {"type": "object"},
         "meters": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
         "groups": {"$ref": "#/$defs/table"},

@@ -4,6 +4,7 @@
             [afterglow.runtime.replay :as replay]
             [clojure.test :refer [deftest is]]
             [tolglow.automation.prediction :as prediction]
+            [tolglow.automation.random :as random]
             [tolglow.composition.response :as response]
             [tolglow.effects :as fx]
             [tolglow.effects.parameter-sources :as parameter-sources]
@@ -103,6 +104,156 @@
     (is (< (get-in committed [:rng :ticks]) (get-in next [:rng :ticks])))
     (is (not= (:lfo committed) (:lfo next)))
     (is (not= (:packet committed) (:packet next)))))
+
+(def ^:private modulation-effect
+  (update (definition :current) :outputs conj
+          (fx/output :green {:op :fract :args [(fx/phase-accumulator :audit (fx/add 0.5 (fx/param :draw)))]})))
+
+(def ^:private candidate-launch {:mode :persistent :params {:draw 0.8 :wave 0.6}})
+
+(def ^:private candidate-effect
+  (update (definition :prospective) :outputs conj
+          (fx/output :green {:op :fract :args [(fx/phase-accumulator :audition 12.0)]})))
+
+(def ^:private bar-offsets
+  (conj (mapv (fn [i] {:beats (/ i 4)}) (range 1 16)) {:bars 1}))
+
+(defn- one-bar-run [arm]
+  (let [packets (atom [])
+        runtime (virtual-show packets {:effects {:current modulation-effect
+                                                  :prospective candidate-effect}})
+        waveform (assoc (some #(when (= :saw (:id %)) %) (signals/builtin-waveforms)) :id :audit-saw)
+        proposal [{:id :prospective :prediction-launch candidate-launch}]
+        forecast (fn [offsets] (forecast-packet (show/hypothetical-frame runtime proposal {:offsets offsets})))]
+    (try
+      (submit-at! runtime 0 :waveform {:source (pr-str waveform)})
+      (let [id (:instance-id (submit-at! runtime 0 :command
+                                          {:op :cue/launch :cue-id :current :launch {:mode :persistent}
+                                           :command-id "forecast-one-bar-current"}))
+            sample (fn [] (assoc (captured-state runtime id packets)
+                                 :phase (get-in @(:state runtime)
+                                                [:model :instances id :state :tolglow.compiler.blocks/phases :audit :phase])))]
+        (submit-at! runtime 0 :modulation-start {:id :audit-random :seed 7 :params [:draw] :every {:beats 1/4}
+                                                 :select {:cue-ids [:current]}})
+        (submit-at! runtime 1 :modulation-bind
+                    {:instance-id id :param :wave
+                     :binding {:type :lfo :waveform :audit-saw :period {:beats 1}
+                               :phase-reference :transport :from 0.1 :to 0.9}})
+        (show/tick! runtime 124)
+        (let [next-packet (when (= :inspect arm)
+                            (forecast-packet (show/hypothetical-frame runtime [] {:offsets [{:ms 1}]})))]
+          (show/tick! runtime 125)
+          (when next-packet
+            (is (= (peek @packets) next-packet))))
+        (let [snapshot @(:state runtime)
+              before @packets
+              owner-frame (frame/portable-frame (:output snapshot))
+              projections (when (= :inspect arm)
+                            (let [ordinary (prediction/frame (:model snapshot) (frame/compile-patch fixtures) [] 125)
+                                  expected (mapv forecast [[] (subvec bar-offsets 0 1) bar-offsets])]
+                              (is (= [51 102] (subvec (forecast-packet ordinary) 0 2)))
+                              (is (= (peek before)
+                                     (forecast-packet (show/hypothetical-frame runtime [] {:offsets []}))))
+                              (is (= (peek expected) (forecast bar-offsets)))
+                              (is (identical? snapshot @(:state runtime)))
+                              (is (= owner-frame (frame/portable-frame (:output @(:state runtime)))))
+                              (is (= before @packets))
+                              expected))]
+          (if (= :launch arm)
+            (submit-at! runtime 125 :command {:op :cue/launch :cue-id :prospective :launch candidate-launch
+                                             :command-id "forecast-one-bar-candidate"})
+            (show/tick! runtime 125))
+          {:predictions projections
+           :samples (into [(sample)] (map (fn [time-ms] (show/tick! runtime time-ms) (sample)))
+                          (range 250 2126 125))}))
+      (finally (show/stop! runtime)))))
+
+(deftest timeline-matches-the-same-clock-and-one-bar-owner-packets
+  (let [{:keys [samples predictions]} (one-bar-run :inspect)
+        untouched (:samples (one-bar-run :untouched))
+        launched (:samples (one-bar-run :launch))
+        captured (mapv #(get-in launched [% :packet]) [0 1 16])]
+    (is (= untouched samples))
+    (is (= captured predictions))
+    (is (= [233 77] (subvec (first captured) 0 2)))
+    (is (= [204 153] (subvec (last captured) 4 6)))
+    (is (= [0 5 85] (mapv #(nth % 6) captured)))
+    (is (= (mapv :phase samples) (mapv :phase launched)))
+    (is (apply < (map :phase samples)))
+    (is (not= (:lfo (first samples)) (:lfo (second samples))))
+    (is (= (mapv first (drop 2 (take 19 (iterate #(random/next-random (first %)) [7 nil]))))
+           (mapv #(get-in % [:rng :seed]) samples)))))
+
+(deftest timeline-samples-a-candidate-owned-controller-at-launch
+  (doseq [[target dimmer-index] [[:prospective 4] [:current 0]]]
+    (let [packets (atom [])
+          external-target? (= target :current)
+          effect (assoc (definition :prospective) :modulation
+                        {:seed 31 :every {:beats 1} :params [:draw :wave]
+                         :ranges {:draw [0.7 0.7] :wave [0.7 0.7]}
+                         :select {:cue-ids [target]} :exclude-owner? external-target?})
+          runtime (virtual-show packets {:effects {:current (definition :current) :prospective effect}})
+          proposal [{:id :prospective}]
+          forecast #(forecast-packet (show/hypothetical-frame runtime proposal {:offsets %}))]
+      (try
+        (when external-target?
+          (let [id (:instance-id (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current}))]
+            (submit-at! runtime 1 :modulation-bind
+                        {:instance-id id :param :wave
+                         :binding {:type :lfo :waveform :saw :period {:beats 1}
+                                   :phase-reference :transport :from 0.4 :to 0.4}})))
+        (show/tick! runtime 100)
+        (let [snapshot @(:state runtime)
+              sent @packets
+              same-clock (forecast [])
+              one-bar (forecast [{:bars 1}])]
+          (is (= 179 (nth same-clock dimmer-index)))
+          (when external-target?
+            (is (= [51 102] (subvec (peek sent) 0 2)))
+            (is (= [179 102] (subvec same-clock 0 2)) "The captured waveform still wins over random"))
+          (is (identical? snapshot @(:state runtime)))
+          (is (= sent @packets))
+          (submit-at! runtime 100 :command {:op :cue/launch :cue-id :prospective})
+          (is (= same-clock (peek @packets)))
+          (show/tick! runtime 2100)
+          (is (= one-bar (peek @packets))))
+        (finally (show/stop! runtime))))))
+
+(deftest timeline-reuses-resolved-variables-and-refuses-executable-inputs
+  (let [packets (atom [])
+        effect (update (definition :current) :outputs conj
+                       (fx/output :blue {:op :variable :key :tone}))
+        runtime (virtual-show packets {:effects {:current effect}})
+        called (atom 0)
+        callback #(swap! called inc)
+        refusal (fn [f] (try (f) nil (catch clojure.lang.ExceptionInfo error (ex-data error))))]
+    (try
+      (submit-at! runtime 0 :command {:op :variable/set :variable :tone :value 0.25})
+      (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current :launch {:mode :persistent}})
+      (submit-at! runtime 0 :command
+                  {:op :schedule/post :source {:adapter :repl :session-id "forecasts"}
+                   :events [{:id "tone-ramp" :op :param/ramp :target :variable :variable :tone
+                             :to 0.75 :over {:ms 1000}}]})
+      (show/tick! runtime 500)
+      (let [snapshot @(:state runtime)
+            before @packets
+            forecast #(forecast-packet (show/hypothetical-frame runtime [] {:offsets %}))]
+        (is (= 0.25 (get-in snapshot [:model :variables :tone])))
+        (is (= 128 (get (peek before) 3)))
+        (is (= (peek before) (forecast [])))
+        (is (= (peek before) (forecast [{:bars 1}])))
+        (is (= {:code :forecast-input-unsupported :reason :nonportable-value :path [:frame-inputs]}
+               (refusal #(prediction/committed-frame
+                           (assoc-in snapshot [::prediction/owner-inputs :resolved-variables :tone] callback)
+                           [] nil {:offsets [{:bars 1}]}))))
+        (is (= :forecast-input-unsupported
+               (:code (refusal #(show/hypothetical-frame runtime [{:id :current :params {:draw callback}}]
+                                                         {:offsets []})))))
+        (is (= :invalid-forecast-offsets (:code (refusal #(forecast [{:beats 1} {:beats 1}])))))
+        (is (zero? @called))
+        (is (identical? snapshot @(:state runtime)))
+        (is (= before @packets)))
+      (finally (show/stop! runtime)))))
 
 (deftest hypothetical-frame-keeps-the-revisions-and-inputs-from-a-rejected-reload
   (let [packets (atom [])

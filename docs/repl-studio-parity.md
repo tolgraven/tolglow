@@ -1934,6 +1934,14 @@ Audition uses the target's standalone HDR settings and represents one frame.
 The show owner's optional guard applies at output when the translated cue is
 launched.
 
+## Forecast a registered cue on an explicit clock
+
+`(show/hypothetical-frame runtime [{:id :ember}] {:offsets [{:bars 1}]})`
+launches on a copy at the committed clock and returns its raw packet one bar
+later. Add intermediate ticks to match the cadence of a stateful effect.
+Studio reads the delivered packet from the same owner. The forecast schedule
+is available through the JVM API. [Forecast inputs and full-bar example](headless-modules.md)
+
 ## Tell the agent what the night should feel like
 
 Operator goals are show data the agent reads as content
@@ -2123,6 +2131,19 @@ of its own that takes observation IDs (operators pick real cues), so only
 agent paths exercise it. `resolve-decision` is waiting for #853's
 `show/agent-decide!` ([issue #923](https://github.com/tolgraven/tolglow/issues/923)).
 
+## Read the measured look
+
+```clojure
+(show/look runtime)
+(get-in (show/look runtime) ["groups" "rows"])
+```
+
+In Studio, open **Debug → Agent observation**, select **Read snapshot** and
+choose **look** from **Snapshot section**. The frame number identifies the
+committed packet. Compare it with the REPL result for the same frame. Studio
+pages large group tables using the observation budget. The REPL returns all
+groups. See [measured look fields](agent-observation.md#look).
+
 ## Reviewing a show feature
 
 - **Find it from either side.** Name the view, control label and public REPL entry point. Include the shared command, input units, identifiers and scope so an operator who knows one surface can recognize the other.
@@ -2134,6 +2155,8 @@ agent paths exercise it. `resolve-decision` is waiting for #853's
 ## A tracked gap
 
 The running REPL can discover and restore the current show's working, named, and prior-session checkpoints through `show/recovery-status` and `show/load-latest-show!`. `show/discard-prior-recovery!` dismisses the prior-session checkpoint. Studio's checkpoint controls show the source and modification time and report the owner's restore or discard result. [Operator examples](show-files.md#working-recovery-and-manual-checkpoints) · [Studio checkpoint controls](https://github.com/tolgraven/tolglow/pull/563)
+
+Studio’s **Restore show** also lists the opt-in **Checkpoint timeline** from `(:timeline (show/recovery-status runtime))`. Studio’s confirmed restore and `show/load-timeline-checkpoint!` apply the same snapshot ID to the current show through the show owner. [Configuration and REPL example](show-files.md#checkpoint-timeline) · [Issue #510](https://github.com/tolgraven/tolglow/issues/510)
 
 The tethered Push saved-show browser previews the latest named and working recovery checkpoints. With explicit checkpoint and Confirm buttons, the device confirms the file shown on the display through the shared import owner, shows progress or refusal, and reopens in a fresh session after a committed restore. Verification uses virtual MIDI and captured Push 2 and Push 3 displays. Browsing registered effects, cues, and waveforms and applying their actions remain tracked in the catalog issue. [Push controls](push-display-packaging.md#browse-saved-shows) · [Saved-show browser](https://github.com/tolgraven/tolglow/pull/581) · [Issue #552](https://github.com/tolgraven/tolglow/issues/552)
 

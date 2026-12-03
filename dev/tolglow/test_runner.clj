@@ -38,6 +38,7 @@
     tolglow.agent-log-test
     tolglow.lighting-capacity-test tolglow.lighting-scenes-test tolglow.atmosphere.control-test
     tolglow.lighting-budget-test tolglow.mixed-stage-test tolglow.lighting-activity-test tolglow.output-response-test
+    tolglow.show.look-test
     tolglow.flash-guard-test
     tolglow.autopilot.signal-test tolglow.autopilot.statistics-test tolglow.autopilot.actions-test
     tolglow.autopilot.controller-test tolglow.autopilot.target-response-test tolglow.autopilot-host-test tolglow.performance-controls-test

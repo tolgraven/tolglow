@@ -95,6 +95,7 @@
             [tolglow.waveforms :as waveforms]
             [tolglow.automation.policy :as policy]
             [tolglow.automation.prediction :as prediction]
+            [tolglow.automation.prediction-inputs :as prediction-inputs]
             [tolglow.demo :as demo]
             [tolglow.composition :as composition]
             [tolglow.output :as output]
@@ -267,6 +268,14 @@
 
 (declare ^:private audition-projection response-sample-fault-view)
 
+(defn- project-video [runtime {:keys [model video-latch video-admissions]} shaders]
+  (let [video (video-preview/project (:video runtime) video-latch (get-in model [:rig :fixtures])
+                                     (:video-preview-plans runtime) model (:video-surface-views runtime) shaders)
+        configs (get-in model [:settings :video :sources])
+        admitted (video-hub/admitted-configs configs video-admissions)
+        held (into #{} (remove #(contains? admitted %)) (keys configs))]
+    (cond-> video (seq held) (assoc :held-sources held))))
+
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
         responses? (some #(not= false (:enabled? %)) (:responses model))
@@ -298,8 +307,7 @@
                      (when (or shaders (seq (get-in model [:settings :video :sources])) (seq (get-in model [:settings :video :mappings]))
                                (seq (get-in model [:settings :video :surfaces]))
                                (seq (get-in model [:extensions video-history/state-key])))
-                       (video-preview/project (:video runtime) (:video-latch snapshot) fixtures (:video-preview-plans runtime) model
-                                              (:video-surface-views runtime) shaders)))
+                       (project-video runtime snapshot shaders)))
             :personalities (:projection (personality-views runtime model))
             :receiver-surfaces (:receivers optics)
             :surface-aim (get-in model [:variables :surface-aim] {})
@@ -409,15 +417,26 @@
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
 
+(defn look
+  "Measured look of one committed output frame. Reads the same L0 meters and
+  L1 groups as Studio's Agent observation Debug readout, before paging.
+
+    (show/look runtime)"
+  [runtime]
+  (agent-observation/committed-look (:agent-observations runtime) @(:state runtime)))
+
 (defn hypothetical-frame
   "Forecast registered cue launches over a copy of the last committed show.
   Existing instances keep their committed revisions, resolved parameters and
   layer priorities. The raw forecast uses the sampled master, authored
   responses, effect groups, pause look and held fixture positions. Pass [] to evaluate the copied
   instances at the committed time. Read the snapshot for the actual packet.
+  With :offsets, launch at the committed clock and return the last of the
+  requested ticks, using private modulation and fixed owner signal values.
   A missing or failed owner frame refuses the forecast."
-  [runtime cues]
-  (prediction/committed-frame @(:state runtime) cues @(:patch runtime)))
+  ([runtime cues] (hypothetical-frame runtime cues nil))
+  ([runtime cues options]
+   (prediction/committed-frame @(:state runtime) cues @(:patch runtime) options)))
 
 (defn- agent-observation-input [runtime state]
   {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})
@@ -1968,6 +1987,9 @@
         {:model updated :ack {:status :accepted}}))
     :video-mapping (case (:op payload)
                      :surface-cue (video-surface-cues/spawn model payload time-ms command)
+                     :activate-source (if (get-in model [:settings :video :sources (:id payload)])
+                                        {:model model :ack {:status :accepted}}
+                                        (throw (ex-info "Video source is unavailable" {:code :video/unknown-source})))
                      ;; Undo and redo of video settings edits share this queue (#672, #674).
                      ;; :expected-entry names the step the caller saw.
                      (:undo :redo) (let [next (video-history/step model (:op payload) (:expected-entry payload))]
@@ -4032,7 +4054,8 @@
         ;; Active modulation and waveform bindings take precedence over a ramp overlay.
         ;; A ramp does not follow a pending reload: its candidate reads only
         ;; the ramped parameters its schemas still accept.
-        input-overrides (merge-with merge (modulation/candidate-overrides (reading model) (:params ramp-frame))
+        ramp-params (modulation/candidate-overrides (reading model) (:params ramp-frame))
+        input-overrides (merge-with merge ramp-params
                                     (:overrides modulation-result) (:overrides parameter-samples)
                                     (:overrides spatial-fields))
         modulation-middleware (if last-good
@@ -4054,7 +4077,7 @@
                           :adaptive-intervals (get-in sampling [:inputs :keyframe-intervals])})
         ;; Video frames latch once per lighting frame and hold while stopped (#672).
         video-latch (video-hub/latch (:video runtime) model (:video-latch before)
-                                     (shader-producer/frames (:shader-video runtime)))
+                                     (shader-producer/frames (:shader-video runtime)) (:video-admissions before))
         frame-input (merge {:time-ms time-ms :epoch (:epoch model) :show-id (:show-id model)
                             video-output/input-key video-latch
                             :keyframes (:keyframes before) :keyframe-params input-overrides
@@ -4245,6 +4268,8 @@
               (lighting-levels/publish updated (lighting-scenes/groups updated) (:lighting-capacity frame)))
      :output frame :variable-observation variables :video-latch video-latch
      ::prediction/frame-master frame-master
+     ::prediction/owner-inputs (prediction-inputs/capture-frame-inputs frame-input model)
+     ::prediction/ramp-params (if last-good? (:params ramp-frame) ramp-params)
      ;; Only the authored transform is pure. Lease predicates and capture stay owner-only.
      ::prediction/authored-response (when active-responses? response)
      ;; The light gain the fixtures rendered with; projector outputs follow it (#673).
@@ -4659,6 +4684,7 @@
    (let [frame-start-ns (System/nanoTime)
          retired (volatile! []) candidates (volatile! []) retired-devices (volatile! [])
          restored-generation (volatile! nil) restarted-generation (volatile! nil)
+         timeline-restored? (volatile! false)
          restoring-device (volatile! nil)
          committed-fault-events (volatile! [])
          author-request (volatile! nil)
@@ -4710,6 +4736,7 @@
                  ;; Draft commands edit this cycle's view; it is published only after the frame commits.
                  draft-initial @(:scene-draft runtime)
                  draft-view (atom draft-initial)
+                 video-admissions (volatile! (:video-admissions before))
                  owner-runtime (assoc runtime ::draft-view draft-view)
                  record-gestures? (some :record-gestures? (vals @(:observers runtime)))
                  [model receipts restored? restored-output processed held]
@@ -4748,7 +4775,11 @@
                                             gesture-write)]
                         (when-let [candidate (:candidate result)]
                           (vswap! retired conj (connections/commit-restore! (:connections runtime) candidate))
-                          (vreset! restored-generation (:generation (connections/status (:connections runtime))))
+                          (if (get-in message [:payload :timeline-restore?])
+                            (do (vreset! timeline-restored? true)
+                                (vreset! video-admissions (video-hub/owned-configs (:video runtime))))
+                            (do (vreset! video-admissions nil)
+                                (vreset! restored-generation (:generation (connections/status (:connections runtime))))))
                           (let [{:keys [session-id lease after-restore!]} authority]
                             (vreset! restoring-device (when after-restore! (assoc authority :receipt reply)))
                             (reset! (:device-reconnects runtime) (if after-restore! {session-id lease} {})))
@@ -4758,6 +4789,10 @@
                           (vreset! restarted-generation (connections/commit-restart! (:connections runtime) (:model result)))
                           (reset! (:device-reconnects runtime) {})
                           (vswap! retired-devices into (detach-devices! runtime)))
+                        (when (and @video-admissions (= :video-mapping (:type message))
+                                   (#{:put-source :activate-source} (get-in message [:payload :op])))
+                          (let [id (get-in message [:payload :id])]
+                            (vswap! video-admissions assoc id (get-in (:model result) [:settings :video :sources id]))))
                         (when-let [[key handler] (:inline-registration result)]
                           (when (fn? handler) (vswap! inline-registrations assoc key handler)))
                         [(:model result) (conj receipts [reply (:ack result) command (:replayed? result) gesture-write])
@@ -4855,6 +4890,8 @@
                  ;; Confidence belongs to this live clock sample and its resource generation.
                  next-state (assoc next-state
                                    :checkpoint-results (checkpoint-results before message-receipts)
+                                   :video-admissions (when-let [admissions @video-admissions]
+                                                       (select-keys admissions (keys (get-in model [:settings :video :sources]))))
                                    :rig-edit-results (rig-edit-results before message-receipts)
                                    :transport-generation @(:presentation-clock runtime)
                                    :audio-clock-confidence (when-not (or restored? @restarted-generation) audio-clock-confidence))
@@ -4915,17 +4952,20 @@
                                            (:events committed) fired-outcomes)
                     (catch Exception error
                       (swap! (:state runtime) assoc-in [:status :sync-error] (error-data error)))))
-             (try (if (:independent-output? runtime)
-                    (when-not (get-in next-state [:status :error])
-                      (output-scheduler/complete! (:publisher runtime)
-                                                  (cond-> presentation-token
-                                                    output-slot (assoc :show-time-ms (get-in next-state [:model :time-ms])
-                                                                       :beat (get-in next-state [:model :transport :beat])))
-                                                  (assoc (:output next-state) :safety-state (get-in next-state [:output :fog-demands]))))
-                    (send-output! runtime (get-in next-state [:output :universes]) (get-in next-state [:model :frame-number] 0)
-                                  (get-in next-state [:output :fog-demands])))
-                  (catch Exception error
-                    (swap! (:state runtime) assoc-in [:status :output-error] (error-data error))))
+             ;; The restored snapshot can supply a preview. The next regular
+             ;; frame renders fresh data for the current physical output owner.
+             (when-not @timeline-restored?
+               (try (if (:independent-output? runtime)
+                      (when-not (get-in next-state [:status :error])
+                        (output-scheduler/complete! (:publisher runtime)
+                                                    (cond-> presentation-token
+                                                      output-slot (assoc :show-time-ms (get-in next-state [:model :time-ms])
+                                                                         :beat (get-in next-state [:model :transport :beat])))
+                                                    (assoc (:output next-state) :safety-state (get-in next-state [:output :fog-demands]))))
+                      (send-output! runtime (get-in next-state [:output :universes]) (get-in next-state [:model :frame-number] 0)
+                                    (get-in next-state [:output :fog-demands])))
+                    (catch Exception error
+                      (swap! (:state runtime) assoc-in [:status :output-error] (error-data error)))))
              ;; After the frame is handed to output, so the fold never delays it.
              (when-not restored? (observe-committed! runtime (:model next-state)))
              (let [observers (vals @(:observers runtime))
@@ -4984,9 +5024,10 @@
                             (when (and (realized? receipt) (= :accepted (:status @receipt)))
                               {:session-id session-id :run! #(reopen-restoring-device! runtime device)})))
          (rdm/reconcile! (:rdm runtime))
-         (let [model (:model @(:state runtime))]
+         (let [{:keys [model video-admissions]} @(:state runtime)]
            (when @(:running runtime)
-             (video-hub/request-reconcile! (:video runtime) (get-in model [:settings :video :sources])))
+             (video-hub/request-reconcile! (:video runtime)
+                                           (video-hub/admitted-configs (get-in model [:settings :video :sources]) video-admissions)))
            ;; Hand the committed shader uniforms to their producer; it never
            ;; renders here, and a stopped producer ignores them (#673).
            (shader-producer/sync! (:shader-video runtime) (video-shader/requests model))
@@ -5035,7 +5076,7 @@
 
 (declare ^:private check-restored-signal-save!)
 
-(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory]}]
+(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?]}]
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
@@ -5069,14 +5110,17 @@
                                _ (venue-fog/validate-saved! (:model document))
                                restored-before (persistence/thaw before document)
                                restored (calibration/disarm-restored restored-before)
-                               frame-output (when-not calibration-armed? (:frame-output document))
+                               frame-output (when-not (or calibration-armed?
+                                                          (and timeline-restore? (get-in runtime [:sink :send!])))
+                                              (:frame-output document))
                                prepared (connections/prepare-restore (:connections runtime) restored)
                                _ (vreset! candidate prepared)
                                {model :model result :result}
                                (legacy-tracks/prepare restored sidecar-directory
                                                      #(check-restored-signal-save! runtime prepared % frame-output))]
-                           {:model model :frame-output frame-output :candidate (assoc prepared :model model)
-                            :signal-track-recovery result})
+                           (cond-> {:model model :frame-output frame-output :candidate (assoc prepared :model model)
+                                    :signal-track-recovery result}
+                             timeline-restore? (assoc :timeline-restore? true)))
                          (if (= :calibration type)
                            (do
                              (when (= :solved (:op payload)) (throw (ex-info "Solve results must be computed by the host" {})))
@@ -6228,7 +6272,8 @@
                                          [kind {:modified-at-ms (.lastModified ^java.io.File file)}])))
                             (into [:recovery :named :prior] (keys recovery/legacy-kinds)))]
       (cond-> (assoc (merge status identity) :runtime-id (:id runtime)
-                     :checkpoints checkpoints :available (set (keys checkpoints)))
+                     :checkpoints checkpoints :available (set (keys checkpoints))
+                     :timeline (recovery/timeline-status owner show-id))
         (not= show-id (get-in status [:last-saved :show-id])) (dissoc :last-saved)
         (:show-folder runtime) (assoc :folder (:show-folder runtime))))))
 
@@ -6279,11 +6324,12 @@
 
 (def ^:private legacy-kinds (set (keys recovery/legacy-kinds)))
 
-(defn- import-checkpoint! [runtime show-id epoch {:keys [source sidecar-directory]} receipt-id]
+(defn- import-checkpoint! [runtime show-id epoch {:keys [source sidecar-directory timeline-restore?]} receipt-id]
   (enqueue! runtime :import {:runtime-id (:id runtime) :expected-epoch epoch
                              :expected-source-show-id show-id :source source}
             nil
             (cond-> {:sidecar-directory sidecar-directory}
+              timeline-restore? (assoc :timeline-restore? true)
               receipt-id (assoc :checkpoint-request {:id receipt-id
                                                      :identity {:runtime-id (:id runtime) :show-id show-id :epoch epoch}}))))
 
@@ -6342,6 +6388,23 @@
                             (some-> (recovery/latest-file owner show-id kind) read!)))]
          (when-not checkpoint (throw (ex-info "Show checkpoint is unavailable" {:kind kind :show-id show-id})))
          (import-checkpoint! runtime show-id epoch checkpoint receipt-id))))))
+
+(defn load-timeline-checkpoint!
+  "Restore an exact retained snapshot and its committed edit tree. The normal
+  import validation and epoch fence apply. Saved audio and sync requests stay
+  stopped. A live sink receives newly rendered frames from the restored model.
+  See recovery-status for retained IDs and identity."
+  ([runtime id] (load-timeline-checkpoint! runtime id nil nil))
+  ([runtime id expected receipt-id]
+   (require-off-owner-import! runtime)
+   (let [{:keys [show-id epoch]} (capture-checkpoint-identity runtime expected)
+         owner (some-> (:recovery runtime) deref)
+         selected (when owner
+                    (recovery/read-selected-source #(recovery/timeline-file owner show-id id) [show-id id]))]
+     (when-not selected
+       (throw (ex-info "That timeline checkpoint is unavailable. Refresh to see retained snapshots."
+                       {:code :timeline-unavailable})))
+     (import-checkpoint! runtime show-id epoch (assoc selected :timeline-restore? true) receipt-id))))
 
 (defn dismiss-legacy-recovery!
   "Stop offering the checkpoints from before per-folder recovery to this and
@@ -7018,6 +7081,8 @@
                 the show queue; sources reconcile after it commits.
                 {:op :surface-cue :surface id} spawns and launches a cue
                 projecting that surface (`tolglow.video.surface-cues/spawn`)
+                {:op :activate-source :id id} connects a saved source held
+                after a timeline restore, using its current configuration
   :syphon       list Syphon servers through the native helper
   :frame-jpeg   bytes of a latched frame, {:source id :max-width px}
   :frame        the latched frame record of {:source id}, or nil
@@ -7046,10 +7111,7 @@
                 mappings, surfaces); see `tolglow.video.edit-history`"
   [runtime operation payload]
   (case operation
-    :status (let [state @(:state runtime)]
-              (video-preview/project (:video runtime) (:video-latch state) (get-in state [:model :rig :fixtures])
-                                     (:video-preview-plans runtime) (:model state) (:video-surface-views runtime)
-                                     (shader-producer/status (:shader-video runtime))))
+    :status (project-video runtime @(:state runtime) (shader-producer/status (:shader-video runtime)))
     :frame (get-in @(:state runtime) [:video-latch :frames (:source payload)])
     :next-frame (next-video-frame! runtime payload)
     :shaders (shader-producer/status (:shader-video runtime))
@@ -7098,8 +7160,7 @@
         (submit-shader-version! runtime effect (:shader older) (:params older)
                                 {:effect-id effect-id :op direction :from (:version effect) :restore restore}
                                 payload expected-version)))
-    :edit (let [receipt (submit! runtime :video-mapping (dissoc payload :runtime-id :expected-epoch))]
-            receipt)
+    :edit (submit! runtime :video-mapping payload)
     :syphon (video-hub/list-syphon (:video runtime))
     :frame-jpeg (video-preview/frame-jpeg (:video-latch @(:state runtime)) (:source payload) (:max-width payload 640))
     (throw (ex-info "Unknown video operation" {:operation operation}))))
@@ -7163,7 +7224,8 @@
 (defn start!
   "Start the scheduled show in preview or with :ola or :artnet. An embedded
   host may supply its own sink opener. Set :recovery false to disable the
-  automatic working checkpoint, or supply :interval-ms and :directory."
+  automatic working checkpoint, or supply :interval-ms and :directory. An opt-in
+  :timeline map under :recovery independently defines its :interval-ms and :retain."
   ([] (start! {}))
   ([options] (start! options output/open-sink!))
   ([{:keys [frame-rate defer-recovery?] :or {frame-rate 40} :as options} open-sink!]

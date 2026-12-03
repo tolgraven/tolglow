@@ -3,12 +3,15 @@
             [clojure.data.json :as json]
             [clojure.test :refer [deftest is]]
             [tolglow.application :as app]
+            [tolglow.connections :as connections]
             [tolglow.demo :as demo]
             [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.show.recovery :as recovery]
             [tolglow.studio :as studio]
-            [tolglow.transit :as wire])
+            [tolglow.transit :as wire]
+            [tolglow.video.hub :as video-hub]
+            [tolglow.video.source :as video-source])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent ScheduledThreadPoolExecutor TimeUnit]))
@@ -30,6 +33,10 @@
   (is (= {:enabled? true :interval-ms 10000}
          (select-keys (recovery/options nil) [:enabled? :interval-ms])))
   (is (false? (:enabled? (recovery/options false))))
+  (is (nil? (:timeline (recovery/options nil))))
+  (is (= {:interval-ms 60000 :retain 20} (:timeline (recovery/options {:timeline {}}))))
+  (doseq [timeline [true {:retain 65} {:interval-ms 0}]]
+    (is (thrown? clojure.lang.ExceptionInfo (recovery/options {:timeline timeline}))))
   (with-directory
     (fn [directory]
       (let [file (io/file directory "show.transit")]
@@ -448,3 +455,212 @@
               (is (= [200 {:status :accepted}] (post "discard-prior" (identity) nil)))
               (is (= #{:recovery :named} (set (keys (:checkpoints (status)))))))
             (finally (show/stop! runtime))))))))
+
+
+(deftest timeline-restores-exact-offline-state-and-retains-later-checkpoints
+  (with-directory
+    (fn [directory]
+      (let [input-opens (atom [])
+            model (-> (demo/model)
+                      (assoc-in [:registry :effects :ember :targets] [:head-1])
+                      (assoc-in [:registry :effects :ember :envelope :attack] {:beats 0})
+                      (assoc-in [:registry :effects :ice :targets] [:head-2])
+                      (assoc-in [:registry :effects :ice :envelope :attack] {:beats 0}))
+            options {:workspace-options nil :workers 1 :defer-recovery? true
+                     :model (assoc model :integrations
+                                   {:audio-capture {:version 1 :config {:default? true} :capture-wanted? true}
+                                    :sync {:version 1 :wanted? true :config {:selected-source :midi-clock
+                                                                         :midi {:enabled? true :input-index 0
+                                                                                :expected-input-name "Injected MIDI"}}}})
+                     :audio-options {:open-source! (fn [_] (swap! input-opens conj :audio) nil)}
+                     :sync-options {:midi-factory (fn [& _] (swap! input-opens conj :sync) nil)}
+                     :recovery {:directory directory :enabled? false :timeline {:interval-ms 450 :retain 3}}}
+            runtime (show/start! options (constantly nil))
+            identity #(select-keys (show/recovery-status runtime) [:runtime-id :show-id :epoch])
+            entries #(get-in (show/recovery-status runtime) [:timeline :entries])
+            submit (fn [payload & [authority]]
+                     (deref (show/submit! runtime :command payload authority) 5000 {}))
+            choose (fn [op]
+                     (let [{:keys [current-id position]} (show/operator-history runtime)]
+                       (submit (merge {:runtime-id (:id runtime) :expected-epoch (:epoch (identity))
+                                       :expected-cursor current-id :expected-history-position position} op)
+                               {:operator-id "timeline-test"})))
+            level (fn [cue]
+                    (some (fn [[_ instance]] (when (= cue (:cue-id instance)) (get-in instance [:params :level])))
+                          (get-in @(:state runtime) [:model :instances])))
+            later-ids (atom nil)]
+        (try
+          (let [ember (:instance-id (submit {:op :cue/launch :cue-id :ember :launch {:mode :persistent :params {:level 0.2}}}))
+                ice (:instance-id (submit {:op :cue/launch :cue-id :ice :launch {:mode :persistent :params {:level 0.25}}}))
+                turn (fn [id value]
+                       (let [gesture {:instance-id ember :param :level :control-id "level" :gesture-id id}
+                             phase (fn [payload] (:status (submit (merge gesture payload) {:operator-id "timeline-test"})))]
+                         (is (= :accepted (phase {:op :gesture/begin})))
+                         (is (= :accepted (phase {:op :gesture/sample :sequence 1 :value value})))
+                         (is (= :accepted (phase {:op :gesture/end :last-sequence 1})))))
+                history #(select-keys (show/operator-history runtime) [:current-id :position])]
+            (turn "first" 0.4)
+            (is (= :accepted (:status (choose {:op :history/undo}))))
+            (turn "second" 0.6)
+            (let [before (history) initial (identity)]
+              (is (= [nil 0 0] (mapv :parent-id (:nodes (show/operator-history runtime)))))
+              (is (= [0.6 0.25] [(level :ember) (level :ice)]))
+              (is (empty? (entries)))
+              (show/activate-recovery! runtime)
+              (is (await-result #(seq (entries))))
+              (let [first-id (:id (first (entries)))
+                    file (recovery/timeline-file @(:recovery runtime) (:show-id initial) first-id)]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"reserved" (show/save-show! runtime file)))
+                (is (= :accepted (:status (submit {:op :param/set :instance-id ice :param :level :value 0.8
+                                                  :source {:adapter :sequencer :session-id "sequence"}}))))
+                (is (= before (history)))
+                (is (await-result #(and (> (count (entries)) 1)
+                                        (let [file (recovery/timeline-file @(:recovery runtime) (:show-id initial)
+                                                                           (:id (first (entries))))
+                                              model (some-> file recovery/read-source persistence/read-string :model)]
+                                          (= 0.8 (get-in model [:instances ice :params :level]))))))
+                (reset! (:active? @(:recovery runtime)) false)
+                (let [later-id (:id (first (entries)))
+                      handler (studio/handler runtime)
+                      headers {"accept" "application/transit+json" "content-type" "application/transit+json"}
+                      catalog #(wire/decode (:body (handler {:request-method :get :uri "/api/show/checkpoints" :headers headers})))
+                      restore (fn [owner id]
+                                (let [response (handler {:request-method :post :uri "/api/show/checkpoints/restore" :headers headers
+                                                         :body (java.io.StringReader. (wire/encode (assoc owner :kind :timeline :checkpoint-id id)))})]
+                                  [(:status response) (wire/decode (:body response))]))]
+                  (is (= {:enabled? true :interval-ms 450 :retain 3}
+                         (dissoc (:timeline (catalog)) :entries)))
+                  (is (empty? (:checkpoints (catalog))))
+                  (is (= [0.6 0.8] [(level :ember) (level :ice)]))
+                  (is (= :timeline-unavailable (:code (second (restore initial "../recovery")))))
+                  (is (= :accepted (:status (second (restore initial first-id)))))
+                  (is (= [0.6 0.25] [(level :ember) (level :ice)]))
+                  (is (= before (history)))
+                  (is (= [nil 0 0] (mapv :parent-id (:nodes (show/operator-history runtime)))))
+                  (is (= :stale-checkpoint-session (get-in (second (restore initial later-id)) [:details :code])))
+                  (is (= :accepted (:status (deref (show/load-timeline-checkpoint! runtime later-id) 5000 {}))))
+                  (is (= [0.6 0.8] [(level :ember) (level :ice)]))
+                  (is (connections/restart-requested? (:connections runtime) :audio))
+                  (is (connections/restart-requested? (:connections runtime) :sync))
+                  (is (empty? @input-opens))
+                  (show/activate-recovery! runtime)
+                  (is (await-result #(and (= 3 (count (entries))) (not (.exists ^java.io.File file)))))
+                  (is (apply >= (map :captured-at-ms (entries))))
+                  (reset! later-ids (set (map :id (entries))))))))
+          (finally (show/stop! runtime)))
+        (let [options (-> options (assoc-in [:recovery :timeline] nil) (dissoc :model))
+              packets (atom [])
+              runtime (show/start! options
+                                   (constantly {:send! (fn [universes _]
+                                                         (when-let [^bytes packet (get universes 1)]
+                                                           (swap! packets conj (bit-and 255 (aget packet 0)))))
+                                                :close! (fn [])}))]
+          (try
+            (let [{:keys [timeline show-id]} (show/recovery-status runtime)
+                  {:keys [enabled? entries]} timeline
+                  id (:id (first entries))
+                  file (recovery/timeline-file @(:recovery runtime) show-id id)
+                  {:keys [model frame-output]} (persistence/read-string (recovery/read-source file))
+                  saved-dimmer (get-in frame-output [:universes 1 0])]
+              (is (false? enabled?))
+              (is (= 3 (count entries)))
+              (is (some @later-ids (map :id entries)))
+              ;; Mark the archived packet to distinguish it from a fresh render.
+              (recovery/write-source! file (persistence/write-string model (assoc-in frame-output [:universes 1 0] 253)))
+              (is (= :accepted (:status (deref (show/load-timeline-checkpoint! runtime id) 5000 {}))))
+              (is (await-result #(some #{saved-dimmer} @packets)))
+              (is (pos? saved-dimmer))
+              (is (not-any? #{253} @packets))
+              (is (empty? @input-opens)))
+            (finally (show/stop! runtime))))))))
+
+(deftest timeline-never-scans-or-prunes-a-symlinked-show-directory
+  (with-directory
+    (fn [root]
+      (let [directory (io/file root "recovery")
+            show-id :timeline-test
+            slot (recovery/show-directory directory show-id)
+            outside (io/file root "outside")
+            id "1700000000000-c8e35707-2d38-4f2c-a01f-e1c03df9ca54"
+            archived (io/file outside (str "timeline-" id ".transit"))
+            options (recovery/options {:enabled? false :directory directory :timeline {:interval-ms 25 :retain 1}})]
+        (io/make-parents archived)
+        (io/make-parents slot)
+        (spit archived "keep these bytes")
+        (Files/createSymbolicLink (.toPath slot) (.toPath outside) (make-array FileAttribute 0))
+        (let [owner (recovery/start! options true (constantly {:show-id show-id :source "new snapshot"})
+                                     (fn [_ publish!] (publish!)))]
+          (try
+            (is (await-result #(:last-error (recovery/timeline-status owner show-id))))
+            (is (empty? (:entries (recovery/timeline-status owner show-id))))
+            (is (nil? (recovery/timeline-file owner show-id id)))
+            (is (= [(.getName archived)] (vec (.list outside))))
+            (is (= "keep these bytes" (slurp archived)))
+            (finally
+              (recovery/close! owner)
+              (io/delete-file slot))))))))
+
+
+(deftest timeline-holds-restored-external-video-until-an-explicit-connection
+  (with-directory
+    (fn [directory]
+      (let [kept {:kind :feed :file "current.tgvf"}
+            deck {:kind :feed :file "recorded.tgvf"}
+            syphon {:kind :syphon :app "Capture only" :name "Preview feed"}
+            still {:kind :image :file "still.png"}
+            configs {:kept kept :deck deck :syphon syphon :still still :grid {:kind :test-pattern}}
+            archived (show/create-runtime {:workspace-options nil :model (assoc-in (demo/model) [:settings :video :sources] configs)})
+            show-id (:show-id (show/snapshot archived))
+            id (str (System/currentTimeMillis) "-" (random-uuid))
+            file (io/file (recovery/show-directory directory show-id) (str "timeline-" id ".transit"))
+            opens (atom [])
+            spawn (fn [_] (swap! opens conj :syphon) (throw (ex-info "Captured helper start" {})))
+            open-source video-source/open]
+        (try (recovery/write-source! file (show/export-show-source archived))
+             (finally (show/stop! archived)))
+        (with-redefs [video-source/open (fn [id config roots]
+                                         (if (:file config)
+                                           (do (swap! opens conj id) (video-source/test-pattern id {:width 8 :height 4}))
+                                           (open-source id config roots)))]
+          (let [runtime (show/start! {:workspace-options nil
+                                     :model (assoc-in (demo/model) [:settings :video :sources] {:kept kept})
+                                     :recovery {:directory directory :enabled? false}
+                                     :video-options {:show-directory directory :bridge "/bin/sh" :spawn spawn}} (constantly nil))
+                handler (studio/handler runtime)
+                headers {"accept" "application/transit+json" "content-type" "application/transit+json"}
+                read! (fn [path] (wire/decode (:body (handler {:request-method :get :uri path :headers headers}))))
+                post! (fn [path payload]
+                        (wire/decode (:body (handler {:request-method :post :uri path :headers headers
+                                                     :body (java.io.StringReader. (wire/encode payload))}))))
+                status #(show/video-action! runtime :status {})
+                owner #(select-keys (read! "/api/show/checkpoints") [:runtime-id :show-id :epoch])]
+            (try
+              (is (await-result #(some? (video-hub/source-of (:video runtime) :kept))))
+              (let [current (video-hub/source-of (:video runtime) :kept)
+                    listed (read! "/api/show/checkpoints")
+                    initial (owner)]
+                (is (= [id] (mapv :id (get-in listed [:timeline :entries]))))
+                (is (= [:kept] @opens))
+                (is (= :accepted (:status (post! "/api/show/checkpoints/restore"
+                                                (assoc initial :kind :timeline :checkpoint-id id)))))
+                (let [frame (get-in @(:state runtime) [:model :frame-number] 0)]
+                  (is (await-result #(>= (get-in @(:state runtime) [:model :frame-number] 0) (+ frame 5)))))
+                (is (= [:kept] @opens))
+                (is (= configs (get-in @(:state runtime) [:model :settings :video :sources])))
+                (is (= #{:deck :syphon :still} (:held-sources (status)) (:held-sources (read! "/api/video"))))
+                (is (identical? current (video-hub/source-of (:video runtime) :kept)))
+                (is (await-result #(some? (video-hub/source-of (:video runtime) :grid))))
+                (is (= :rejected (:status (deref (show/video-action! runtime :edit
+                                                    {:op :activate-source :id :deck :expected-epoch (:epoch initial)}) 5000 {}))))
+                (let [{:keys [runtime-id epoch]} (owner)]
+                  (is (= :accepted (:status (post! "/api/video-mapping" {:op :activate-source :id :deck
+                                                                      :runtime-id runtime-id :expected-epoch epoch})))))
+                (is (await-result #(= [:kept :deck] @opens)))
+                (is (= #{:syphon :still} (:held-sources (status))))
+                (is (= :accepted (:status (deref (show/video-action! runtime :edit {:op :put-source :id :syphon :source syphon}) 5000 {}))))
+                (is (await-result #(= [:kept :deck :syphon] @opens)))
+                (is (= #{:still} (:held-sources (status))))
+                (is (= :accepted (:status (deref (show/load-show! runtime file) 5000 {}))))
+                (is (await-result #(= [:kept :deck :syphon :still] @opens)))
+                (is (empty? (:held-sources (status)))))
+              (finally (show/stop! runtime)))))))))
