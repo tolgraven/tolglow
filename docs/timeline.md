@@ -199,7 +199,9 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
 - **Zoom** by spreading two fingers over the lanes to move closer, or pinching them
   together for a wider view. The header **+** and **−** use the same levels from ±1 bar to ±256
   phrases around the playhead. The default is ±8 bars. A phrase window
-  follows the show meter when the number of bars per phrase changes.
+  follows the show meter when the number of bars per phrase changes. Turn the
+  mapped Push encoder clockwise to zoom in or counterclockwise to zoom out.
+  [Push 2 and Push 3 encoder mappings](repl-studio-parity.md#zoom-the-timeline-from-push)
 - **Events** are icons coloured by action category. Overlapping events take
   separate lines, up to six. When those are full (a dense stretch, a narrow
   screen), an event drops its caption and may cover a neighbour's caption,
