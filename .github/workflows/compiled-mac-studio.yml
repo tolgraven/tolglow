@@ -48,7 +48,7 @@ jobs:
         run: |
           app="build/deliverables/Tolglow Studio.app"
           python3 native/Tests/check_compiled_studio.py "$app"
-          python3 native/Tests/check_packaged_studio.py "$app"
+          python3 native/Tests/check_packaged_studio.py --window "$app"
       - name: Capture three cue launches in the packaged compiled show
         run: native/Tests/capture-compiled-mac "build/deliverables/Tolglow Studio.app" build/media
       - uses: actions/upload-artifact@v7.0.2

@@ -31,6 +31,7 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Host an audience stage while its invitation is active.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to lighting equipment configured by the show operator.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Analyze the audio input you select for your show.
   TolglowPhone:
     type: application
     platform: iOS
