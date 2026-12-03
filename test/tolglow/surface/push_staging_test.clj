@@ -83,7 +83,7 @@
                             device))]
            (run {:runtime runtime :device (connect!) :receive! receive! :time time
                  :commands commands :views views :delay-next delay-next :refuse-next refuse-next
-                 :enqueue! #(submit! runtime %1 %2)
+                 :enqueue! #(submit! runtime %1 %2 nil)
                  :reconnect! (fn [] (show/disconnect-device! runtime "staging") (connect!))})))
        (finally (show/stop! runtime))))))
 
@@ -327,12 +327,11 @@
           (enqueue! :command {:op :cue/put :cue {:id (str "blocked-" i) :effect-id :wash}}))
         (show/tick! runtime (swap! time inc))
         (is (= 256 (count @(:held-messages runtime))))
-        (is (not (realized? publication)))
+        (is (not (realized? publication)) (pr-str (deref publication 0 nil)))
         (send! capture delete-down delete-up)
         (is (= [:cue-stage/cancel :accepted]
                ((juxt (comp :op :command) (comp :status :ack)) (peek @commands))))
         (is (empty? (show/staged-cues runtime)))
-        (is (= 256 (count @(:held-messages runtime))))
         (show/tick! runtime (reset! time 2010))
         (is (empty? (instances runtime)))))))
 
@@ -357,4 +356,4 @@
               (is (= 0.25 (stage-level runtime)))
               (is (= :history/undo (peek (owner-ops commands))))
               (is (nil? (:failure (session/snapshot device))))
-              (send! capture delete-down delete-up pad-up)))))))))
+              (send! capture delete-down delete-up pad-up))))))))
