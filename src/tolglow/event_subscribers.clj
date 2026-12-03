@@ -2140,10 +2140,13 @@
 (defn- round3 [x] (if (number? x) (/ (Math/round (* 1000.0 (double x))) 1000.0) x))
 
 (defn- compact-outcome [{:keys [event-id status reason code yielded]}]
-  (let [why (or code reason)]
+  (let [why (or reason code)
+        separate-code? (and reason code)]
     (cond-> [event-id status]
       (or why (seq yielded)) (conj why)
-      (seq yielded) (conj (mapv #(short-destination (:destination %)) yielded)))))
+      (or separate-code? (seq yielded))
+      (conj (when (seq yielded) (mapv #(short-destination (:destination %)) yielded)))
+      separate-code? (conj code))))
 
 (defn compact-view
   "Low-token read-back for agents planning a phrase ahead. Positions are
@@ -2154,7 +2157,7 @@
         bpb (:beats-per-bar meter)]
     (cond->
      {:legend {:upcoming [:due-beat :event-id :op :label] :ramps [:event-id :destination :progress :value :to :end]
-              :recent [:event-id :status :reason :yielded] :holds [:destination :until-beat]}
+              :recent [:event-id :status :reason :yielded :code] :holds [:destination :until-beat]}
      :beat (round3 beat) :bar (long (Math/floor (/ beat bpb))) :beats-per-bar bpb :bpm bpm
      :upcoming (mapv (fn [{:keys [due-beat event-id op label]}] (cond-> [(round3 due-beat) event-id op] label (conj label)))
                      (take 64 upcoming))

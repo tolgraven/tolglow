@@ -301,6 +301,10 @@ estimate of UTF-8 bytes divided by three.
 A ramp has either an `end_beat` on the musical clock or an `end_ms` on the
 show's millisecond clock. The other value is null.
 
+Recent schedule outcomes include the lifecycle reason when present. A refusal
+code fills `reason` when it is the only detail. When an outcome has both, a
+fourth `code` cell follows `reason`.
+
 An `inspect` response is a schema-valid page. With no base token it identifies
 the fitted snapshot of the latest committed frame. Obtain a retained token
 with `show/agent-observation` or its HTTP equivalent. To append to a particular

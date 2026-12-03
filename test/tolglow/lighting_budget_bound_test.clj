@@ -150,6 +150,9 @@
           (let [outcomes (set (:recent (tool! h "inspect_schedule" {})))]
             (is (contains? outcomes ["raise" :rejected :agent-budget-loosening]))
             (is (contains? outcomes ["swell" :rejected :agent-budget-loosening])))
+          (let [outcomes (set (get-in (show/agent-observation (:rt h)) ["sched" "recent"]))]
+            (is (contains? outcomes ["raise" "rejected" "agent-budget-loosening"]))
+            (is (contains? outcomes ["swell" "rejected" "agent-budget-loosening"])))
           (is (empty? (get-in (model h) [:event-subscribers :ramps])))
           (dotimes [_ 60] ((:tick! h)))
           (is (= 0.2 (effective h))))
@@ -169,6 +172,17 @@
           (dotimes [_ 60] ((:tick! h)))
           (is (= 0.1 (level h id)))
           (is (= 0.1 (effective h))))
+        (testing "an ordinary cancellation still reports its lifecycle reason"
+          (is (= :accepted (:status (send! h studio {:op :schedule/post
+                                                     :events [{:id "cancelled-by-operator" :at {:bar 8}
+                                                               :op :param/set :instance-id id :param :level :value 0.2}]}))))
+          (is (= :accepted (:status (send! h studio {:op :schedule/cancel :event-ids ["cancelled-by-operator"]}))))
+          (is (= {:status :cancelled :reason :operator-cancel}
+                 (select-keys (recent-status h "cancelled-by-operator") [:status :reason :code])))
+          (is (contains? (set (:recent (tool! h "inspect_schedule" {})))
+                         ["cancelled-by-operator" :cancelled :operator-cancel]))
+          (is (contains? (set (get-in (show/agent-observation (:rt h)) ["sched" "recent"]))
+                         ["cancelled-by-operator" "cancelled" "operator-cancel"])))
         (testing "Studio and the REPL stay unrestricted"
           (is (= :accepted (:status (send! h studio {:op :param/set :instance-id id :param :level :value 0.8}))))
           (is (= 0.8 (effective h)))
@@ -205,7 +219,9 @@
             (is (= [:cancelled :commit-refused :agent-budget-loosening]
                    ((juxt :status :reason :code) cancelled)))
             (is (contains? (set (:recent (tool! h "inspect_schedule" {})))
-                           ["recover-level" :cancelled :agent-budget-loosening])))
+                           ["recover-level" :cancelled :commit-refused nil :agent-budget-loosening]))
+            (is (contains? (set (get-in (show/agent-observation (:rt h)) ["sched" "recent"]))
+                           ["recover-level" "cancelled" "commit-refused" "agent-budget-loosening"])))
           (is (refused? (set-agent-level! 0.5)))
           (is (= 0.2 (effective h)))
           (is (= :accepted (:status (set-agent-level! 0.1))))
@@ -510,7 +526,9 @@
 
 (deftest every-path-to-a-bound-limit-is-classified
   (testing "every agent tool has a regression or a reason"
-    (let [tools (into #{} (filter string?) (case-keys (defn-body "tolglow/show.clj" 'dispatch-tool!) 'tool))]
+    (is (= '#{dispatch-tool!} (callers "tolglow/show.clj" 'tolglow.show 'dispatch-resolved-tool!))
+        "The public tool boundary is the sole caller of the classified dispatch")
+    (let [tools (into #{} (filter string?) (case-keys (defn-body "tolglow/show.clj" 'dispatch-resolved-tool!) 'tool))]
       (is (= (set (keys tool-coverage)) tools)
           "Classify a new agent tool in tool-coverage, with a regression showing it cannot raise a bound limit")
       (doseq [[tool covered] tool-coverage :when (symbol? covered)]
