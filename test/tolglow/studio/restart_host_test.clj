@@ -125,14 +125,17 @@
 
 (defn- exercise-interrupted-handoff! [interruption newer-request?]
   (let [bad-mode? (= :invalid-mode interruption)
+        racing-readback? (= :racing-readback interruption)
         held-lighting? (= :lost-lighting-receipt interruption)
-        before-send? (or bad-mode? (= :before-send interruption))
+        before-send? (or bad-mode? racing-readback? (= :before-send interruption))
         target-mode (if held-lighting? :lighting :live)
         initial-mode (if held-lighting? :live :lighting)
         old-blocked (promise)
         release-old (promise)
         fresh-inspect (promise)
         release-inspect (promise)
+        retried-inspect (promise)
+        release-retry (promise)
         newer-sent (promise)
         release-newer (promise)
         remote-mode (atom initial-mode)
@@ -157,6 +160,9 @@
                                       (when (= 2 sample)
                                         (deliver fresh-inspect true)
                                         (deref release-inspect 5000 nil))
+                                      (when (and racing-readback? (= 3 sample))
+                                        (deliver retried-inspect true)
+                                        (deref release-retry 5000 nil))
                                       {:id id :status :executed
                                        :result (cond
                                                  (and bad-mode? (= 2 sample)) {:sample sample}
@@ -224,12 +230,33 @@
                        (let [ids (keys (get-in @(:state runtime) [:model :instances]))]
                          (is (= 1 (count ids)))
                          ids))]
-            (deliver release-inspect true)
-            (is (= 2 (await-live-value #(get-in (sync/status manager) [:recording :sample]) 2)))
-            (when held-lighting?
-              (show/tick! runtime 40)
-              (is (= held (keys (get-in @(:state runtime) [:model :instances]))))
-              (is (= [:lighting] @surface-modes))))
+            (if racing-readback?
+              (let [^Thread owner @(:thread (:active @(:state manager)))]
+                (locking (:lock manager)
+                  (deliver release-inspect true)
+                  (is (= Thread$State/BLOCKED
+                         (await-live-value #(.getState owner) Thread$State/BLOCKED)))
+                  (is (= :accepted (:status (fixture/apply-at! runtime :command {:op :show/restart} 30))))
+                  (reset! remote-mode :live))
+                (is (true? (deref retried-inspect 3000 false)))
+                (is (= :live (live-mode manager)))
+                (is (:accepted? (show/sync-action! runtime :live
+                                  {:protocol-version 1 :bridge-id "tolglow-m4l" :sync-session-id run-id
+                                   :event-id "note-during-retry" :kind "midi"
+                                   :event {:type "note-on" :origin "live-input" :note 60 :velocity 100 :channel 1}})))
+                (is (session/flush! manager))
+                (show/tick! runtime 40)
+                (is (empty? (:instances (show/snapshot runtime))))
+                (deliver release-retry true)
+                (is (= 3 (await-live-value #(get-in (sync/status manager) [:recording :sample]) 3)))
+                (is (= [:live] @surface-modes)))
+              (do
+                (deliver release-inspect true)
+                (is (= 2 (await-live-value #(get-in (sync/status manager) [:recording :sample]) 2)))
+                (when held-lighting?
+                  (show/tick! runtime 40)
+                  (is (= held (keys (get-in @(:state runtime) [:model :instances]))))
+                  (is (= [:lighting] @surface-modes))))))
           (when bad-mode?
             (doseq [sample [2 3]]
               (is (= [:live :lighting] [(live-mode manager) @remote-mode]))
@@ -246,10 +273,11 @@
             (is (session/enqueue-io! manager (:active @(:state manager)) #(deliver drained true)))
             (is (true? (deref drained 3000 false)))
             (is (session/flush! manager)))
-          (let [reconciled-to-initial? (and before-send? (not newer-request?))
+          (let [never-sent? (and before-send? (not newer-request?))
+                reconciled-to-initial? (and never-sent? (not racing-readback?))
                 expected (if reconciled-to-initial? initial-mode target-mode)]
             (is (= [expected expected] [(live-mode manager) @remote-mode]))
-            (is (= (if reconciled-to-initial? [] [target-mode]) @handoffs))
+            (is (= (if never-sent? [] [target-mode]) @handoffs))
             (is (not-any? #{:show-clip} @requests))
             (is (nil? @late-receipt))
             {:interruption interruption
@@ -265,6 +293,7 @@
         (deliver release-old true)
         (deliver release-inspect true)
         (deliver release-newer true)
+        (deliver release-retry true)
         (show/stop! runtime)))))
 
 (deftest restart-adopts-the-companion-mode-after-an-interrupted-live-handoff
@@ -279,6 +308,9 @@
 
 (deftest a-fresh-explicit-handoff-takes-precedence-over-restart-readback
   (exercise-interrupted-handoff! :before-send true))
+
+(deftest a-second-restart-can-retire-inspect-before-ownership-changes
+  (exercise-interrupted-handoff! :racing-readback false))
 
 (deftest restart-retains-a-confirmed-live-mode-without-a-takeover
   (let [handoffs (atom [])
