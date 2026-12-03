@@ -3,7 +3,8 @@
   transport boundary. The addresses below are synthetic stand-ins for a device
   capture; they are not a claim about real Push 3 numbering."
   (:require [clojure.test :refer [deftest is testing]]
-            [tolglow.qa.naut-hardware :as kit]))
+            [tolglow.qa.naut-hardware :as kit])
+  (:import [java.util.concurrent Executors TimeUnit]))
 
 (def synthetic-push-3
   "Bytes a virtual Push 3 sends for each plan item."
@@ -99,6 +100,47 @@
           result (kit/capture-layout! {:transport transport :plan (take 1 (kit/push-3-capture-plan))
                                        :operator {:prompt! (fn [& _])} :timeout-ms 100 :settle-ms 10})]
       (is (= [{:kind :pad :id [0 0]}] (:skipped result))))))
+
+(deftest capture-learns-the-channel-from-a-two-byte-pressure-message
+  (let [{:keys [transport emit!]} (kit/virtual-peer)
+        prompt! (fn [& _]
+                  (doseq [bytes [[0xfe] [0xc1 12] [0xd3 0x80] [0xd4 17 0] [0xd2 63]]]
+                    (emit! bytes)))
+        result (kit/capture-layout! {:transport transport
+                                     :plan [{:kind :mono-pressure :id :mono-pressure}]
+                                     :operator {:prompt! prompt!}
+                                     :timeout-ms 500 :settle-ms 0})]
+    (is (= {:mono-pressure {:channel 2}} (:layout result)))
+    (is (= [] (:skipped result)))))
+
+(deftest layout-capture-advances-while-active-sensing-continues
+  (let [{:keys [transport emit!]} (kit/virtual-peer)
+        closed? (promise)
+        transport (update transport :close! (fn [close!]
+                                             (fn [handle]
+                                               (close! handle)
+                                               (deliver closed? true))))
+        scheduler (Executors/newSingleThreadScheduledExecutor)
+        operator {:prompt! (fn [_ index _]
+                             (if (zero? index)
+                               (do (emit! [0x90 36 100])
+                                   (.scheduleAtFixedRate scheduler
+                                                         (reify Runnable (run [_] (emit! [0xfe])))
+                                                         0 5 TimeUnit/MILLISECONDS))
+                               (do (emit! [0x90 36 90])
+                                   (emit! [0x90 37 100]))))}
+        capture (future (kit/capture-layout! {:transport transport :operator operator
+                                              :plan (take 2 (kit/push-3-capture-plan))
+                                              :timeout-ms 500 :settle-ms 180}))]
+    (try
+      (let [result (deref capture 3000 ::timeout)]
+        (is (= {[0 0] {:channel 0 :note 36} [1 0] {:channel 0 :note 37}}
+               (get-in result [:layout :pads])))
+        (is (= [] (:skipped result)))
+        (is (realized? closed?) "capture closes its input while the sender is still active"))
+      (finally
+        (.shutdownNow scheduler)
+        (when (= ::timeout (deref capture 1000 ::timeout)) (future-cancel capture))))))
 
 (deftest input-only-transport-refuses-to-send
   (let [transport (with-redefs [kit/port (fn [& _] {:index 0 :name "x" :description "y"})]
