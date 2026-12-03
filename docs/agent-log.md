@@ -87,14 +87,16 @@ the exact UTF-8 bytes.
 256 records). `writer/log!` uses `offer` to hand off a record without waiting
 on storage. The default UTF-8 budget is 64 MiB across queued and in-flight
 records and blobs. The writer drops and counts records that exceed either
-limit or arrive after closure. The check and the offer share a lock with
-`close!` so accepted records precede the stop marker. Blobs are
+limit or arrive after closure. Admission and closure share a lock. The worker
+drains every admitted record before it exits. Blobs are
 written once to a temporary file, then moved atomically to
 `blobs/sha256/<hex>` beside the log. Then the line is appended. Nothing runs
 inside `swap!`. An append after a torn line starts on a fresh line, and
 `read-records` skips a line that does not parse, listing it under `:torn` in
 the result's metadata. `stats` reports accepted, written, dropped, refused
-and failed counts. `close!` writes what is queued and waits for it.
+and failed counts. `close!` waits up to its timeout. If it returns
+`:drained? false` while storage is stalled, the worker finishes draining
+and exits when storage resumes.
 
 ```clojure
 (require '[tolglow.agent-log :as log] '[tolglow.agent-log.writer :as writer])

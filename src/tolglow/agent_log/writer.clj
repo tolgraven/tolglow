@@ -14,7 +14,7 @@
            [java.nio ByteBuffer]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files StandardCopyOption StandardOpenOption OpenOption CopyOption]
-           [java.util.concurrent ArrayBlockingQueue TimeUnit]
+           [java.util.concurrent ArrayBlockingQueue]
            [java.util.concurrent.atomic AtomicLong]))
 
 (defn blob-file
@@ -58,7 +58,15 @@
                       ^"[Ljava.nio.file.CopyOption;" (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE]))
           (finally (.delete tmp)))))))
 
-(def ^:private stop (Object.))
+(defn- next-entry! [^ArrayBlockingQueue queue ^Object lock closed?]
+  (locking lock
+    (loop []
+      (when-not (Thread/interrupted)
+        (if-let [entry (.poll queue)]
+          entry
+          (when-not @closed?
+            (.wait lock)
+            (recur)))))))
 
 (defn open!
   "Open the log at path (a .jsonl file) and start its writer thread.
@@ -73,6 +81,8 @@
    (when-not (and (pos-int? capacity) (<= capacity 65536)) (throw (ex-info "Queue capacity is 1 to 65536 records" {:capacity capacity})))
    (when-not (pos-int? max-queued-bytes) (throw (ex-info "The queued byte bound must be positive" {:max-queued-bytes max-queued-bytes})))
    (let [queue (ArrayBlockingQueue. (int capacity))
+         lock (Object.)
+         closed? (atom false)
          queued-bytes (AtomicLong.)
          counters (into {} (map (fn [k] [k (AtomicLong.)])) [:accepted :written :dropped :refused :failed])
          last-error (atom nil)
@@ -81,32 +91,30 @@
                  (fn []
                    (loop []
                      ;; An interrupt stops the thread; log! then refuses.
-                     (let [entry (try (.take queue) (catch InterruptedException _ stop))]
-                       (when-not (identical? entry stop)
-                         (try
-                           (doseq [[ref text] (:blobs entry)] (put-blob! path ref text))
-                           (append! path (:line entry))
-                           (.incrementAndGet ^AtomicLong (:written counters))
-                           (catch Throwable t
-                             (.incrementAndGet ^AtomicLong (:failed counters))
-                             (reset! last-error (.getMessage t)))
-                           (finally (.addAndGet queued-bytes (- (long (:bytes entry))))))
-                         (recur)))))
+                     (when-let [entry (try (next-entry! queue lock closed?) (catch InterruptedException _ nil))]
+                       (try
+                         (doseq [[ref text] (:blobs entry)] (put-blob! path ref text))
+                         (append! path (:line entry))
+                         (.incrementAndGet ^AtomicLong (:written counters))
+                         (catch Throwable t
+                           (.incrementAndGet ^AtomicLong (:failed counters))
+                           (reset! last-error (.getMessage t)))
+                         (finally (.addAndGet queued-bytes (- (long (:bytes entry))))))
+                       (recur))))
                  (str "tolglow-agent-log " (.getName (io/file path))))]
      (.setDaemon thread true)
      (.start thread)
-     {:path (str path) :queue queue :counters counters :last-error last-error :thread thread :closed? (atom false)
-      :queued-bytes queued-bytes :max-queued-bytes max-queued-bytes :lock (Object.)})))
+     {:path (str path) :queue queue :counters counters :last-error last-error :thread thread :closed? closed?
+      :queued-bytes queued-bytes :max-queued-bytes max-queued-bytes :lock lock})))
 
 (defn log!
   "Queue entry ({:record :blobs}, from agent-log/decision-record) for the
   writer thread. Returns true when queued, false when the writer is closed,
   its thread has stopped, or its queue is full by count or bytes;
   never waits on the disk. The check and the offer hold the writer's lock,
-  which close! takes only to mark it closed, so nothing is queued behind the
-  stop marker."
+  which close! takes to end admission and wake the worker."
   [writer {:keys [record blobs]}]
-  (let [{:keys [queue counters closed? ^Thread thread last-error ^AtomicLong queued-bytes max-queued-bytes lock]} writer
+  (let [{:keys [queue counters closed? ^Thread thread last-error ^AtomicLong queued-bytes max-queued-bytes ^Object lock]} writer
         line (str (json/write-str record) "\n")
         bytes (+ (agent-log/utf8-size line) (reduce + 0 (map agent-log/utf8-size (vals blobs))))
         queued? (locking lock
@@ -116,7 +124,7 @@
                          (<= (+ (.get queued-bytes) bytes) max-queued-bytes)
                          (do (.addAndGet queued-bytes bytes)
                              (if (.offer ^ArrayBlockingQueue queue {:line line :blobs blobs :bytes bytes})
-                               (do (.incrementAndGet ^AtomicLong (:accepted counters)) true)
+                               (do (.incrementAndGet ^AtomicLong (:accepted counters)) (.notify lock) true)
                                (do (.addAndGet queued-bytes (- bytes)) false))))))]
     (when-not queued? (.incrementAndGet ^AtomicLong (:dropped counters)))
     queued?))
@@ -139,20 +147,20 @@
 
 (defn close!
   "Stop accepting records, let the thread write what is queued and wait up
-  to timeout-ms (default 5000) for it. Returns stats and :drained?."
+  to timeout-ms (default 5000) for it. The thread still drains and stops
+  after a timeout. Returns stats and :drained?."
   ([writer] (close! writer 5000))
   ([writer timeout-ms]
-   (locking (:lock writer) (reset! (:closed? writer) true))
    (let [^Thread thread (:thread writer)
-         deadline (+ (System/nanoTime) (* 1000000 (long timeout-ms)))]
-     ;; The stop marker waits for room behind queued records, up to the deadline.
-     (loop []
-       (when-not (or (.offer ^ArrayBlockingQueue (:queue writer) stop 10 TimeUnit/MILLISECONDS)
-                     (> (System/nanoTime) deadline)
-                     (not (.isAlive thread)))
-         (recur)))
-     (.join thread (max 1 (quot (- deadline (System/nanoTime)) 1000000)))
-     (assoc (stats writer) :drained? (not (.isAlive thread))))))
+         ^Object lock (:lock writer)
+         timeout-ms (long timeout-ms)]
+     (locking lock
+       (reset! (:closed? writer) true)
+       (.notify lock))
+     (when (pos? timeout-ms) (.join thread timeout-ms))
+     (let [stopped? (not (.isAlive thread))
+           counts (stats writer)]
+       (assoc counts :drained? (and stopped? (zero? (:queued counts))))))))
 
 (defn read-records
   "Every record in the log at path, in order, as keyword-keyed data. A line

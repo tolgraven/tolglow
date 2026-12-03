@@ -397,6 +397,76 @@
       (finally (deliver release nil) (writer/close! w)))
     (is (false? (writer/log! w entry)) "a closed writer accepts nothing")))
 
+(deftest a-timed-out-close-still-drains-and-stops-the-writer
+  (let [path (temp-log)
+        first-entered (promise) release-first (promise)
+        second-entered (promise) release-second (promise)
+        w (writer/open! path {:capacity 1
+                              :append! (fn [path line]
+                                         (if (= "first" (:id (json/read-str line :key-fn keyword)))
+                                           (do (deliver first-entered true) @release-first)
+                                           (do (deliver second-entered true) @release-second))
+                                         (spit path line :append true))})
+        ^Thread thread (:thread w)
+        entries [{:record {:id "first"}} {:record {:id "second"}}]]
+    (try
+      (is (writer/log! w (first entries)))
+      (is (true? (deref first-entered 10000 false)))
+      (is (writer/log! w (second entries)))
+      (let [closed (deref (future (writer/close! w 10)) 10000 nil)]
+        (is (= {:drained? false :accepted 2 :written 0 :queued 1}
+               (select-keys closed [:drained? :accepted :written :queued]))
+            "close returns while the append is blocked and the queue is full"))
+      (deliver release-first nil)
+      (is (true? (deref second-entered 10000 false)))
+      (is (false? (writer/log! w {:record {:id "late"}})) "closing rejects admission even after a slot opens")
+      (deliver release-second nil)
+      (.join thread 5000)
+      (is (not (.isAlive thread)) "the worker exits without another close")
+      (is (= (mapv :record entries) (writer/read-records path)))
+      (is (= {:accepted 2 :written 2 :dropped 1 :queued 0 :queued-bytes 0}
+             (select-keys (writer/stats w) [:accepted :written :dropped :queued :queued-bytes])))
+      (finally
+        (deliver release-first nil)
+        (deliver release-second nil)
+        (.interrupt thread)
+        (.join thread 5000)))))
+
+(deftest concurrent-closes-drain-exactly-the-records-admitted-before-closure
+  (let [path (temp-log)
+        entered (promise) release (promise) start (promise)
+        w (writer/open! path {:capacity 1 :append! (fn [path line]
+                                                     (deliver entered true)
+                                                     @release
+                                                     (spit path line :append true))})
+        ^Thread thread (:thread w)
+        first-entry {:record {:id "first"}}
+        racing-entry {:record {:id "racing"}}]
+    (try
+      (is (writer/log! w first-entry))
+      (is (true? (deref entered 10000 false)))
+      (let [producer (future @start (writer/log! w racing-entry))
+            closers [(future @start (writer/close! w 0))
+                     (future @start (writer/close! w 0))]]
+        (deliver start nil)
+        (let [admitted? (deref producer 10000 nil)
+              records (cond-> [(:record first-entry)] (true? admitted?) (conj (:record racing-entry)))
+              closed (mapv #(deref % 10000 nil) closers)]
+          (is (boolean? admitted?))
+          (is (every? #(false? (:drained? %)) closed))
+          (is (false? (writer/log! w {:record {:id "late"}})))
+          (deliver release nil)
+          (.join thread 5000)
+          (is (not (.isAlive thread)))
+          (is (= records (writer/read-records path)))
+          (is (= {:accepted (count records) :written (count records) :queued 0 :queued-bytes 0 :drained? true}
+                 (select-keys (writer/close! w 0) [:accepted :written :queued :queued-bytes :drained?])))))
+      (finally
+        (deliver start nil)
+        (deliver release nil)
+        (.interrupt thread)
+        (.join thread 5000)))))
+
 (deftest a-stopped-writer-refuses-and-a-torn-line-does-not-lose-the-log
   (let [{:keys [decisions]} (run-recorded!)
         entry (log/decision-record context (first decisions))]
