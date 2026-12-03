@@ -19,6 +19,7 @@
             [afterglow.runtime.events :as staging]
             [tolglow.events :as show-events]
             [tolglow.event-subscribers :as subscribers]
+            [tolglow.human-holds :as human-holds]
             [tolglow.events.callbacks :as event-callbacks]
             [afterglow.runtime.executor :as executor]
             [afterglow.runtime.reuse :as reuse]
@@ -1000,34 +1001,94 @@
 
 (def ^:private gesture-ops #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel})
 
+(defn- written-destinations
+  "The destinations a committed command wrote, from its events: parameters,
+  master, show variables and, for an opacity command, instance opacity. A
+  :gesture/begin writes nothing but takes its parameter."
+  [result {:keys [op instance-id param action]}]
+  (let [;; A group action reports every system change; only its opacity actions write opacity.
+        system-op (if (= :group/apply op) (:op action) op)]
+    (cond-> (vec (keep (fn [{:keys [type] :as event}]
+                         (case type
+                           :param/changed {:target :param :instance-id (:instance-id event) :param (:param event)}
+                           :master/changed {:target :master}
+                           :variable/changed {:target :variable :variable (:variable event)}
+                           :instance/system-changed
+                           (when (#{:instance/opacity-set :instance/opacity-toggle} system-op)
+                             {:target :opacity :instance-id (:instance-id event)})
+                           nil))
+                       (:events result)))
+      (= :gesture/begin op) (conj {:target :param :instance-id instance-id :param param}))))
+
+(defn- human-write?
+  "The human-override rule: a gesture, trusted operator authority or a human
+  operator surface (subscribers/human-source?)."
+  [{:keys [op source]} authority]
+  (boolean (or (some? authority) (gesture-ops op) (subscribers/human-source? source))))
+
 (defn- override-ramps
   "A committed write outside the scheduler cancels running ramps on the same
   destination. Gestures and human surfaces record :human-override; other
   sources (agents, reactive actions) record :superseded. Writers that bypass
   this path are caught by subscribers/advance-ramps from the committed value."
-  [result {:keys [op source instance-id param command-id action time-ms]} authority]
+  [result {:keys [op source command-id time-ms] :as envelope} authority]
   (if-not (seq (get-in result [:model :event-subscribers :ramps]))
     result
-    (let [;; A group action reports every system change; only its opacity actions write opacity.
-          system-op (if (= :group/apply op) (:op action) op)
-          destinations (cond-> (vec (keep (fn [{:keys [type] :as event}]
-                                            (case type
-                                              :param/changed {:target :param :instance-id (:instance-id event) :param (:param event)}
-                                              :master/changed {:target :master}
-                                              :variable/changed {:target :variable :variable (:variable event)}
-                                              :instance/system-changed
-                                              (when (#{:instance/opacity-set :instance/opacity-toggle} system-op)
-                                                {:target :opacity :instance-id (:instance-id event)})
-                                              nil))
-                                          (:events result)))
-                         (= :gesture/begin op) (conj {:target :param :instance-id instance-id :param param}))
-          human? (or (some? authority) (gesture-ops op) (subscribers/human-source? source))]
+    (let [destinations (written-destinations result envelope)]
       (if (seq destinations)
-        (update result :model subscribers/override destinations (if human? :human-override :superseded)
+        (update result :model subscribers/override destinations
+                (if (human-write? envelope authority) :human-override :superseded)
                 (cond-> {:op op :command-id command-id}
                   (map? source) (assoc :source (select-keys source [:adapter :session-id :device-id :requested-by])))
                 time-ms)
         result))))
+
+(defn- hold-human-writes
+  "The same human writes that override a ramp hold their destinations against
+  agents (#854): a gesture's begin and samples while it lasts, its end or
+  cancel releasing it into the grace, and any other human write for the grace
+  alone. The gesture's owner is the one modulation holds use."
+  [result {:keys [op source instance-id param control-id gesture-id] :as envelope} authority]
+  (if-not (human-holds/starts-hold? source (human-write? envelope authority))
+    result
+    (let [owner (when (and (gesture-ops op) instance-id) [(:operator-id authority) control-id gesture-id])]
+      (case op
+        (:gesture/end :gesture/cancel) (cond-> result owner (update :model human-holds/release owner))
+        (:gesture/begin :gesture/sample)
+        (cond-> result instance-id (update :model #(-> (subscribers/ensure-state %)
+                                                       (human-holds/touch [{:target :param :instance-id instance-id :param param}]
+                                                                          source owner))))
+        (let [destinations (remove #(= :master (:target %)) (written-destinations result envelope))]
+          (cond-> result (seq destinations) (update :model #(-> (subscribers/ensure-state %)
+                                                                (human-holds/touch destinations source nil)))))))))
+
+(defn- agent-write-destinations
+  "The destinations a direct agent command would write: a parameter, an
+  instance's opacity or ending, or a show variable. Scheduled writes are
+  checked by the scheduler when posted and when due."
+  [{:keys [op instance-id param variable]}]
+  (case op
+    (:param/set :param/nudge) (when instance-id [{:target :param :instance-id instance-id :param param}])
+    (:instance/opacity-set :instance/opacity-toggle) (when instance-id [{:target :opacity :instance-id instance-id}])
+    (:instance/end :instance/kill :instance/release) (when instance-id [{:target :instance :instance-id instance-id}])
+    :variable/set [{:target :variable :variable variable}]
+    nil))
+
+(defn- held-refusal
+  "The rejected receipt for an agent command a performer's hold refuses."
+  [model envelope hold]
+  (control/apply-domain-command
+   model envelope
+   (fn [_ _]
+     (throw (ex-info (str "A performer holds " (pr-str (:destination hold))
+                          "; agents stay off it until the control is released and its grace ends")
+                     {:control/error :human-held :details (human-holds/refusal model hold)})))))
+
+(defn- destination-hold
+  "The performer's hold, if any, that refuses these destinations now."
+  [model destinations]
+  (let [beat (double (get-in model [:transport :beat] 0))]
+    (some #(human-holds/holding model % beat) destinations)))
 
 (defn- committed-values
   "ID -> row lookup into the last committed frame, rich or compact. Rows are
@@ -1050,7 +1111,9 @@
 (defn- command
   ([model payload time-ms] (command model payload time-ms nil))
   ([model payload time-ms authority]
-   (let [;; A staged cue's own launch reads the stage's values as it fires (#477).
+   (let [model (cond-> model
+                 (and (= :transport/set (:op payload)) (get-in payload [:transport :meter])) human-holds/expire)
+         ;; A staged cue's own launch reads the stage's values as it fires (#477).
          payload (cue-staging/prepare-launch model payload)
          previous (get-in model [:control :history (:command-id payload) :command])
          time-ms (or (:time-ms previous) time-ms)
@@ -1117,6 +1180,10 @@
                 (subscribers/hold model [{:target :param :instance-id (:instance-id envelope) :param (:param envelope)}]
                                   time-ms)
                 model)
+         agent? (human-holds/agent-source? (:source envelope))
+         hold (when (and agent? (nil? previous))
+                (destination-hold model (agent-write-destinations envelope)))
+         admit (if hold (fn [model] (held-refusal model envelope hold)) admit)
          result (if unchanged-nudge?
                   ;; A nudge at a bound changes nothing and commits nothing.
                   {:model model :events [] :ack (param-nudge/unchanged-receipt model envelope)}
@@ -1125,12 +1192,20 @@
                   (if (or (identical? held model) (= :accepted (get-in result [:ack :status])))
                     result
                     (admit model))))
-         accepted? (= :accepted (get-in result [:ack :status]))]
+         accepted? (= :accepted (get-in result [:ack :status]))
+         changed? (not= (:revision model) (get-in result [:model :revision]))
+         held-change (when (and accepted? changed? agent?)
+                       ;; The validated group's events name its actual opacity destinations.
+                       ;; Ending a held instance through any command is refused as well.
+                       (or (when (= :group/apply operation)
+                             (destination-hold model (written-destinations result envelope)))
+                           (human-holds/ended-held-instance model (:model result)
+                                                           (double (get-in model [:transport :beat] 0)))))]
      (cue-staging/complete-launch
       (cond
        unchanged-nudge? result
 
-       (and accepted? (= (:revision model) (get-in result [:model :revision])))
+       (and accepted? (not changed?))
        (assoc result :replayed? true)
 
        (and accepted? (= :show/restart (:op payload)) (not= (:epoch model) (get-in result [:model :epoch])))
@@ -1142,9 +1217,12 @@
                                             {:kind :command :id (or (get-in payload [:source :adapter]) :studio)}
                                             (:events result))))))
 
+       held-change (held-refusal model envelope held-change)
+
        (and accepted? (not variation?))
        (-> (hold-manual-params model result payload authority)
-           (override-ramps envelope authority))
+           (override-ramps envelope authority)
+           (hold-human-writes envelope authority))
        :else result)
       envelope))))
 
@@ -1219,15 +1297,18 @@
   [show-id epoch (:source transport) (:source-epoch transport)
    (:source-selection-epoch transport) @(:presentation-clock runtime)])
 
-(defn- push-gesture-terminal? [payload {::keys [push-source]}]
+(defn- device-gesture-terminal? [payload {::keys [push-source x-touch-source]}]
   (and (#{:gesture/end :gesture/cancel} (:op payload))
-       (#{:push-2 :push-3} (:adapter push-source)) (:session-id push-source)
-       (= push-source (:source payload))))
+       (let [source (case (get-in payload [:source :adapter])
+                      (:push-2 :push-3) push-source
+                      :x-touch x-touch-source
+                      nil)]
+         (and (:session-id source) (= source (:source payload))))))
 
-(defn- push-gesture-key [{:keys [control-id gesture-id] :as payload} {:keys [operator-id]}]
+(defn- device-gesture-key [{:keys [control-id gesture-id] :as payload} {:keys [operator-id]}]
   [(cue-staging/gesture-target payload) operator-id control-id gesture-id])
 
-(defn- open-push-gesture [model [target actor control-id gesture-id]]
+(defn- open-device-gesture [model [target actor control-id gesture-id]]
   (let [gesture (get-in model [:control :edit-history :open target])]
     (when (and gesture (= [actor control-id gesture-id] ((juxt :actor :control-id :gesture-id) gesture)))
       gesture)))
@@ -1676,8 +1757,8 @@
     (and (= :gesture/sample (:op payload)) (contains? payload :sample-context))
     (dispatch-ratio-pad-sample runtime model payload time-ms authority)
 
-    (and (= :gesture/end (:op payload)) (push-gesture-terminal? payload authority))
-    (let [gesture (open-push-gesture model (push-gesture-key payload authority))]
+    (and (= :gesture/end (:op payload)) (device-gesture-terminal? payload authority))
+    (let [gesture (open-device-gesture model (device-gesture-key payload authority))]
       (admit-gesture model (cond-> payload gesture (assoc :last-sequence (:last-sequence gesture))) time-ms authority))
 
     ;; After the Push terminal and ratio-pad branches, so a Push gesture on a stage (#871) keeps them.
@@ -1778,8 +1859,16 @@
     :cue-cancel (cue-timing/cancel model (cue-clock-identity runtime model) payload)
     :spatial-cue (spatial-cues/spawn model payload time-ms command)
     :autopilot-authored (autopilot/accept-authored model payload time-ms command)
-    :lighting-scene {:model (budget-policy/admit-scene model (lighting-scenes/apply-request model payload time-ms) (:source payload))
-                     :ack {:status :accepted}}
+    :lighting-scene
+    (let [updated (budget-policy/admit-scene model (lighting-scenes/apply-request model payload time-ms) (:source payload))
+          ;; A scene change that relaunches or ends a held instance is refused to an agent (#854).
+          hold (when (human-holds/agent-source? (:source payload))
+                 (human-holds/ended-held-instance model updated (double (get-in model [:transport :beat] 0))))]
+      (if hold
+        {:model model
+         :ack {:status :rejected :code :human-held :details (human-holds/refusal model hold)
+               :message (str "A performer holds " (pr-str (:destination hold)) "; this scene change would replace it")}}
+        {:model updated :ack {:status :accepted}}))
     :video-mapping (case (:op payload)
                      :surface-cue (video-surface-cues/spawn model payload time-ms command)
                      ;; Undo and redo of video settings edits share this queue (#672, #674).
@@ -2075,11 +2164,18 @@
               _ (when (= scope :studio) (registry/validate-public-query-ids! (:public-queries settings)))
               _ (when (= scope :lighting-capacity) (capacity/settings settings))
               _ (when (= scope :controllers) (surface/validate-settings! settings))
+              ;; The grace that keeps agents off a touched control is the operator's (#854).
+              _ (when (= scope human-holds/settings-scope)
+                  (when (human-holds/agent-source? (:source payload))
+                    (throw (ex-info "Agents cannot change how long a performer's hold keeps them off a control" {})))
+                  (human-holds/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
+              model (cond-> model (= scope human-holds/settings-scope) human-holds/expire)
               updated (-> (if (= scope :fog-control)
                             (fog-control/configure model values)
                             (assoc-in model [:settings scope] settings))
+                           (cond-> (= scope human-holds/settings-scope) human-holds/expire)
                           ;; An agent may only tighten the budget (agent-policy/policy).
                           (cond-> (= scope :lighting-budget) (as-> m (budget-policy/admit model m (:source payload))))
                           (update :revision inc))]
@@ -4180,12 +4276,13 @@
 (def ^:private independent-commands
   "Commands that neither read nor write the registry or pages, so they never
   wait behind a held publication (#784): blackout, master, transport,
-  parameters and ramps, gestures and edit history, instance controls, group
-  and selection controls, knobs, audio LFOs and control-surface links. Any
+  parameters and ramps, gestures and holds, edit history, instance controls,
+  group and selection controls, knobs, audio LFOs and control-surface links. Any
   command not listed here waits, so a new command is safe until classified."
   #{:blackout/set :master/set :transport/set
     :param/set :param/nudge :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel
+    :holds/clear :holds/release-session
     :history/undo :history/redo :history/select
     :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
@@ -4619,20 +4716,20 @@
     (:cue-release-queue runtime)
     (:queue runtime)))
 
-(defn- enqueue-push-gesture-end! [runtime {:keys [payload authority reply expected-epoch] :as message}]
+(defn- enqueue-device-gesture-end! [runtime {:keys [payload authority reply expected-epoch] :as message}]
   ;; Under the owner lock, each open gesture or queued begin can reserve only
   ;; one end or cancel. Both sources are bounded and drained in the same owner cycle.
   (let [ends (:push-gesture-ends runtime)
-        key (push-gesture-key payload authority)
+        key (device-gesture-key payload authority)
         queued-begin? (fn [queued]
                         (and (= :command (:type queued)) (= :gesture/begin (get-in queued [:payload :op]))
                              (= expected-epoch (:expected-epoch queued)) (= authority (:authority queued))
-                             (= key (push-gesture-key (:payload queued) (:authority queued)))))]
+                             (= key (device-gesture-key (:payload queued) (:authority queued)))))]
     (cond
       (contains? @ends key)
       (deliver reply {:status :rejected :code :gesture-end-queued :command-id (:command-id payload)})
 
-      (or (open-push-gesture (:model @(:state runtime)) key)
+      (or (open-device-gesture (:model @(:state runtime)) key)
           (some queued-begin? (iterator-seq (.iterator ^LinkedBlockingQueue (:queue runtime))))
           (some queued-begin? @(:held-messages runtime)))
       (vswap! ends assoc key message)
@@ -4696,8 +4793,8 @@
                                                 (assoc ::rig-receipt {:id receipt-id
                                                                       :identity {:runtime-id (:id runtime) :show-id (:show-id before)
                                                                                  :epoch epoch}}))]
-                                  (if (and (= :command type) (push-gesture-terminal? payload authority))
-                                    (do (enqueue-push-gesture-end! runtime message) true)
+                                  (if (and (= :command type) (device-gesture-terminal? payload authority))
+                                    (do (enqueue-device-gesture-end! runtime message) true)
                                     ;; Messages a cycle held back still count against the
                                     ;; queue's 256 slots (#784).
                                     ;; Blackout, master, transport and the other commands
@@ -4737,6 +4834,18 @@
   "Return a queued, fired, cancelled or missed launch receipt by command ID."
   [runtime command-id]
   (cue-timing/receipt (:model @(:state runtime)) command-id))
+
+(defn clear-holds!
+  "Clear performer holds at once so agents may write again (#854): every hold,
+  or the one on destination. Studio's Clear in the Scheduled list sends the
+  same command. Returns the receipt promise.
+
+    @(clear-holds! runtime)
+    @(clear-holds! runtime {:target :param :instance-id \"1:3\" :param :level})"
+  ([runtime] (clear-holds! runtime nil))
+  ([runtime destination]
+   (submit! runtime (cond-> {:op :holds/clear :source {:adapter :repl :session-id "repl"}}
+                      destination (assoc :destination destination)))))
 
 (defn schedule
   "Read the beat-clock schedule Studio shows: upcoming events (scheduled and
@@ -4963,6 +5072,9 @@
   [runtime state]
   (update (project-snapshot runtime state) :personalities personalities/without-icons))
 
+(defn- agent-actor? [actor]
+  (and (string? actor) (not (str/blank? actor)) (<= (count actor) 128)))
+
 (defn- dispatch-resolved-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI."
   [runtime {:keys [model] :as state} tool arguments metadata]
@@ -4978,9 +5090,12 @@
         ;; the owner refuses the command as :stale-revision once the show moved on.
         envelope (merge (select-keys metadata [:epoch :show-id :expected-epoch :expected-revision])
                         {:command-id (:command-id metadata)
-                         :source (if-let [conversation (:conversation-id metadata)]
-                                   {:adapter :agent :session-id conversation :run-id (:run-id metadata)}
-                                   {:adapter :agent :session-id (:run-id metadata)})})
+                         :source (cond-> (if-let [conversation (:conversation-id metadata)]
+                                           {:adapter :agent :session-id conversation :run-id (:run-id metadata)}
+                                           {:adapter :agent :session-id (:run-id metadata)})
+                                   ;; The session stays the poster; :actor attributes the subagent or
+                                   ;; profile whose proposal it posted (#854).
+                                   (agent-actor? (:actor metadata)) (assoc :actor (:actor metadata)))})
         [type payload]
         (case tool
           "configure_energy_scene" [:event-subscriber (merge (select-keys envelope [:expected-epoch])
@@ -5259,8 +5374,9 @@
   separately connected surfaces with link-surfaces!. X-Touch units run the
   Tolglow mixer layout (tolglow.surface.x-touch): encoder modes, selection,
   Solo/Mute and the other layout state are committed per logical surface,
-  see surface-layout!. :color-match (:hue, :rgb or :off) picks how strip
-  colours map to the eight scribble colours.
+  see surface-layout!. Cue faders hold a running cue's captured numeric
+  parameter against agents while touched. :color-match (:hue, :rgb or :off)
+  picks how strip colours map to the eight scribble colours.
   Vector encoders (#813): with :vector-encoders, touching the encoder of a
   ring, XY or XY+Z vector parameter spreads its components over
   neighbouring encoders, one each, even over a full bank, until no taken
@@ -5315,16 +5431,17 @@
                                  (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options))))
             surface-grid? (or push-2-grid? push-3-grid?)
+            x-touch? (= :x-touch kind)
             push-source (when (#{:push-2 :push-3} kind)
                           {:adapter kind :session-id id})
-            operator-id (when push-source (str (name kind) "/" id "/" (UUID/randomUUID)))
+            gesture-source (or push-source (when x-touch? {:adapter kind :session-id id}))
+            operator-id (when gesture-source (str (name kind) "/" id "/" (UUID/randomUUID)))
             open! (case kind :push-2 (if push-2-surface? push-2-surface/connect! devices/open-push-2!)
                          :push-3 (if push-3-surface? push-3-surface/connect! devices/open-push-3!)
                          :push-3-midi devices/open-push-3-midi! :seaboard devices/open-seaboard! :x-touch x-touch/connect!
                          :midi devices/open-midi! :osc devices/open-osc! :sensor devices/open-sensor!
                          (throw (ex-info "Unknown device kind" {:kind kind})))
             push-3-variation-pads? (and (= kind :push-3) (true? (:cue-variation-pads? options)))
-            x-touch? (= :x-touch kind)
             ;; Validates the cue channel bindings before any port opens.
             _ (when x-touch?
                 (x-touch/validate-channels! (vec (:channels options [])))
@@ -5351,6 +5468,7 @@
                       ;; The Tolglow mixer layout (#706 slice 2) reads strips, window and
                       ;; layout state from the committed surface link.
                       (assoc :surface-id id
+                             :operator-gestures? true
                              :rows #(surface/strip-channels % id surface-content)
                              :placement #(surface/strip-placement % id)
                              :external-transport? (external-transport-fn runtime))
@@ -5373,7 +5491,7 @@
                                           :dispatch! (fn [command]
                                                        (heartbeat! runtime id)
                                                        (let [payload (assoc command :expected-epoch epoch)
-                                                             gesture? (and push-source (= push-source (:source command))
+                                                             gesture? (and gesture-source (= gesture-source (:source command))
                                                                            (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
                                                                             (:op command)))
                                                              quantized? (or (= :cue/cancel-launch (:op command))
@@ -5382,7 +5500,8 @@
                                                              reply (if gesture?
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
-                                                                              {:operator-id operator-id ::push-source push-source})
+                                                                              {:operator-id operator-id
+                                                                               (if x-touch? ::x-touch-source ::push-source) gesture-source})
                                                                      (submit! runtime payload))]
                                                          (deref reply (if quantized? 0 device-command-wait-ms)
                                                                 (cond-> {:status :pending :command-id (:command-id command)}
@@ -5425,6 +5544,10 @@
                         (swap! (:device-reconnects runtime) dissoc id)
                         (get (first (swap-vals! (:devices runtime) dissoc id)) id))]
       (devices/close! device)
+      ;; Gestures this session left open no longer hold their controls (#854).
+      (when @(:running runtime)
+        (submit! runtime {:op :holds/release-session :session-id id
+                          :source {:adapter :studio :session-id "device-disconnect"}}))
       (when (and (::surface-id device) @(:running runtime))
         (surface-command! runtime (get-in @(:state runtime) [:model :epoch]) id
                           {:op :control-surface/detach :surface-id id})))))
