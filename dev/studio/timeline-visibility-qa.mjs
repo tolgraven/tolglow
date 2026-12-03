@@ -11,6 +11,8 @@ const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH
 try {
   const page = await browser.newPage({viewport: {width: 1080, height: 640}});
   const queries = [];
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   let holdReplies = false;
   const delayed = [];
   await page.routeWebSocket('**/*', socket => {
@@ -65,7 +67,12 @@ try {
   const offscreenEnd = await read();
   await page.screenshot({path: join(output, 'offscreen.png')});
   await panel.scrollIntoViewIfNeeded();
-  await page.waitForFunction(({paints}) => window.timelineActivity.paints > paints + 2, offscreenEnd);
+  try {
+    await page.waitForFunction(({paints}) => window.timelineActivity.paints > paints + 2, offscreenEnd);
+  } catch (error) {
+    console.error({active, offscreenStart, offscreenEnd, returned: await read(), queries, errors});
+    throw error;
+  }
   const returned = await read();
   await page.screenshot({path: join(output, 'returned.png')});
   const report = {active, offscreenStart, offscreenEnd, offscreenLease, returned, queries};
