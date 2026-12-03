@@ -1,0 +1,6 @@
+Tolglow 31f68688df942ed186c638f889d3ce821ad8e92f / Afterglow 8c4cb0646dbf185c70d39b3b1cd267f87eb602e9
+:plain-owner-loads {:full-sidecars :accepted, :no-sidecars :accepted, :corrupt-sidecar :accepted, :reference-ids ("cross-track" "ordered-second"), :inline-recordings 0}
+:automatic-owner-load {:status :accepted, :reference-count 2, :inline-recording-count 0}
+:ordinary-resave {:references-kept true, :copied-sidecars 0}
+:inline-round-trip {:recordings 2, :unique-tracks 2, :all-recording-metadata-rows-and-hashes-equal true}
+:explicit-order-aware-bundle-put "ordered" [["cross-track" {:status :accepted}] ["ordered-second" {:status :accepted}]]

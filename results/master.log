@@ -1,0 +1,5 @@
+Tolglow d07b39fe71d9dad30178512762aa1c88eb8ae594 / Afterglow 8c4cb0646dbf185c70d39b3b1cd267f87eb602e9
+:plain-owner-loads {:full-sidecars :accepted, :no-sidecars :accepted, :corrupt-sidecar :accepted, :reference-ids ("cross-track" "ordered-second"), :inline-recordings 0}
+:automatic-owner-load {:status :accepted, :reference-count 2, :inline-recording-count 0}
+:ordinary-resave {:references-kept true, :copied-sidecars 0}
+:explicit-order-aware-bundle-put "legacy-inline" [["cross-track" {:status :rejected, :message "Invalid signal track"}] ["ordered-second" {:status :rejected, :message "Invalid signal track"}]]

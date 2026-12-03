@@ -1,0 +1,5 @@
+Tolglow 03eb78d2ad195bbc60aa7a418183c85a00aa298b / Afterglow b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+{:archived-writer :ok, :manual-file 17444, :auto-file 17444, :reference-ids ("cross-track" "ordered-second"), :reference-sizes {"cross-track" 1206, "ordered-second" 1209}, :manual-sidecars ("00872417b64013e7bf4fc3c997486a09000e18d623a5f569c9d671ebb6131f0c.edn" "ca243d4da8d578b04406194a795c14852b969b3e9ca3cc23904cf9038c778901.edn"), :auto-sidecars []}
+:archived-reader "manual.show" :configured-store false :stored? [true true]
+:archived-reader "recovery.transit" :configured-store false :stored? [false false]
+:archived-reader "recovery.transit" :configured-store true :stored? [true true]
