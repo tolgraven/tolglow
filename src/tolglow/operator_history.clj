@@ -41,7 +41,7 @@
   (let [schema (get-in instance [:definition :params parameter])]
     (cond
       (not= :running (:phase instance)) "The edited instance is no longer running."
-      (not (and (#{:number :integer} (:type schema))
+      (not (and (#{:number :integer :vector} (:type schema))
                 (params/valid-value? schema (get-in instance [:params parameter]))))
       "The edited parameter is no longer available.")))
 
