@@ -1,0 +1,326 @@
+{
+  "default": {
+    "slots": 240,
+    "bracketed-producer-gaps": 107,
+    "outcomes": {
+      "current": {
+        "ready": 72
+      },
+      "held": {
+        "reserved-lead": 131,
+        "late-completion": 35,
+        "previous-attempt-over-target": 2
+      }
+    },
+    "reserved-lead-next-target-already-started": 116,
+    "prior-render-not-ready-on-skipped-target": 2,
+    "late-largest-stage-wall": {},
+    "spatial-effect-outcomes": {
+      "ready": {
+        "endpoint": 17,
+        "interpolated": 55
+      },
+      "late-completion": {
+        "interpolated": 22,
+        "endpoint": 13
+      }
+    },
+    "publisher-stage-ms": {
+      "target-to-publish-start": {
+        "p50-ms": 0.11713899999995192,
+        "p95-ms": 0.6541390000002139,
+        "p99-ms": 6.361093999999866,
+        "max-ms": 10.979910000000018,
+        "max-slot": 285
+      },
+      "publish-start-to-sent": {
+        "p50-ms": 1.2474730000003547,
+        "p95-ms": 2.765197000000626,
+        "p99-ms": 4.9332979999999225,
+        "max-ms": 12.882129999999961,
+        "max-slot": 259
+      },
+      "sent-to-driver": {
+        "p50-ms": 0.010088000000905595,
+        "p95-ms": 0.01802999999927124,
+        "p99-ms": 0.09431599999970786,
+        "max-ms": 1.1908590000002732,
+        "max-slot": 261
+      },
+      "driver-to-sink": {
+        "p50-ms": 0.05309599999964121,
+        "p95-ms": 0.12313700000049721,
+        "p99-ms": 1.1689299999998184,
+        "max-ms": 1.1990279999999984,
+        "max-slot": 259
+      },
+      "sink-to-send-return": {
+        "p50-ms": 0.2372060000006968,
+        "p95-ms": 0.4268609999999171,
+        "p99-ms": 0.9093550000006871,
+        "max-ms": 4.488639000000148,
+        "max-slot": 290
+      },
+      "send-return-to-publish-finish": {
+        "p50-ms": 0.021600000000034925,
+        "p95-ms": 0.05819999999948777,
+        "p99-ms": 0.3348630000000412,
+        "max-ms": 0.8892189999996845,
+        "max-slot": 259
+      }
+    },
+    "cold-expiries": [
+      {
+        "slot": 1,
+        "deadline-ms": 462.292646,
+        "started-at-ms": 482.875851,
+        "sent-at-ms": null,
+        "sent-by-ms": null,
+        "finished-at-ms": 492.415826,
+        "source-time-ms": null,
+        "frame-id": null,
+        "expired-before-send?": true
+      }
+    ]
+  },
+  "producer-stages": {
+    "slots": 240,
+    "bracketed-producer-gaps": 110,
+    "outcomes": {
+      "current": {
+        "ready": 76
+      },
+      "held": {
+        "reserved-lead": 128,
+        "late-completion": 33,
+        "previous-attempt-over-target": 2
+      },
+      "no-publisher-attempt": {
+        "late-completion": 1
+      }
+    },
+    "reserved-lead-next-target-already-started": 116,
+    "prior-render-not-ready-on-skipped-target": 2,
+    "late-largest-stage-wall": {
+      "spatial": 27,
+      "resolve-frame": 7
+    },
+    "spatial-effect-outcomes": {
+      "ready": {
+        "interpolated": 56,
+        "endpoint": 20
+      },
+      "late-completion": {
+        "interpolated": 24,
+        "endpoint": 10
+      }
+    },
+    "publisher-stage-ms": {
+      "target-to-publish-start": {
+        "p50-ms": 0.1486960000002,
+        "p95-ms": 0.45998900000085996,
+        "p99-ms": 2.1834799999996903,
+        "max-ms": 7.766138000000865,
+        "max-slot": 344
+      },
+      "publish-start-to-sent": {
+        "p50-ms": 1.3798710000000938,
+        "p95-ms": 2.6099670000003243,
+        "p99-ms": 7.614934000000176,
+        "max-ms": 21.150112000001172,
+        "max-slot": 320
+      },
+      "sent-to-driver": {
+        "p50-ms": 0.010271000000102504,
+        "p95-ms": 0.03184700000019802,
+        "p99-ms": 0.23120400000061636,
+        "max-ms": 4.509670999999798,
+        "max-slot": 389
+      },
+      "driver-to-sink": {
+        "p50-ms": 0.0529339999993681,
+        "p95-ms": 0.12792500000068685,
+        "p99-ms": 0.231644999999844,
+        "max-ms": 1.0163470000006782,
+        "max-slot": 320
+      },
+      "sink-to-send-return": {
+        "p50-ms": 0.2299220000004425,
+        "p95-ms": 0.4637460000003557,
+        "p99-ms": 1.2242050000004383,
+        "max-ms": 3.5962319999998726,
+        "max-slot": 320
+      },
+      "send-return-to-publish-finish": {
+        "p50-ms": 0.019969000000855885,
+        "p95-ms": 0.06202599999960512,
+        "p99-ms": 0.7224949999999808,
+        "max-ms": 4.173418000000311,
+        "max-slot": 260
+      }
+    },
+    "cold-expiries": []
+  },
+  "producer-stages-repeat": {
+    "slots": 240,
+    "bracketed-producer-gaps": 87,
+    "outcomes": {
+      "current": {
+        "ready": 50
+      },
+      "held": {
+        "reserved-lead": 135,
+        "late-completion": 42,
+        "previous-attempt-over-target": 13
+      }
+    },
+    "reserved-lead-next-target-already-started": 115,
+    "prior-render-not-ready-on-skipped-target": 11,
+    "late-largest-stage-wall": {
+      "spatial": 34,
+      "resolve-frame": 8
+    },
+    "spatial-effect-outcomes": {
+      "ready": {
+        "endpoint": 13,
+        "interpolated": 37
+      },
+      "late-completion": {
+        "interpolated": 25,
+        "endpoint": 17
+      }
+    },
+    "publisher-stage-ms": {
+      "target-to-publish-start": {
+        "p50-ms": 0.12309999999979482,
+        "p95-ms": 0.8355359999995926,
+        "p99-ms": 4.225819999999658,
+        "max-ms": 11.344006999999692,
+        "max-slot": 314
+      },
+      "publish-start-to-sent": {
+        "p50-ms": 1.1430959999997867,
+        "p95-ms": 3.7714469999991707,
+        "p99-ms": 6.244794999999613,
+        "max-ms": 16.76959700000043,
+        "max-slot": 346
+      },
+      "sent-to-driver": {
+        "p50-ms": 0.009625000000596629,
+        "p95-ms": 0.024413999999524094,
+        "p99-ms": 0.18345399999998335,
+        "max-ms": 0.31123899999874993,
+        "max-slot": 386
+      },
+      "driver-to-sink": {
+        "p50-ms": 0.0531860000000961,
+        "p95-ms": 0.14028099999995902,
+        "p99-ms": 0.4314359999998487,
+        "max-ms": 0.6762429999998858,
+        "max-slot": 359
+      },
+      "sink-to-send-return": {
+        "p50-ms": 0.2111109999996188,
+        "p95-ms": 0.7653250000003027,
+        "p99-ms": 3.5113860000001296,
+        "max-ms": 12.514173999999912,
+        "max-slot": 238
+      },
+      "send-return-to-publish-finish": {
+        "p50-ms": 0.02100200000040786,
+        "p95-ms": 0.06696799999917857,
+        "p99-ms": 0.23732100000052014,
+        "max-ms": 0.7013869999991584,
+        "max-slot": 387
+      }
+    },
+    "cold-expiries": []
+  },
+  "stages-and-gc": {
+    "slots": 240,
+    "bracketed-producer-gaps": 103,
+    "outcomes": {
+      "current": {
+        "ready": 58
+      },
+      "held": {
+        "reserved-lead": 132,
+        "late-completion": 45,
+        "previous-attempt-over-target": 5
+      }
+    },
+    "reserved-lead-next-target-already-started": 115,
+    "prior-render-not-ready-on-skipped-target": 5,
+    "late-largest-stage-wall": {
+      "spatial": 39,
+      "resolve-frame": 6
+    },
+    "spatial-effect-outcomes": {
+      "ready": {
+        "interpolated": 48,
+        "endpoint": 10
+      },
+      "late-completion": {
+        "endpoint": 20,
+        "interpolated": 25
+      }
+    },
+    "publisher-stage-ms": {
+      "target-to-publish-start": {
+        "p50-ms": 0.12378799999987677,
+        "p95-ms": 0.6831739999997808,
+        "p99-ms": 4.648067000000083,
+        "max-ms": 9.09255100000064,
+        "max-slot": 195
+      },
+      "publish-start-to-sent": {
+        "p50-ms": 1.2998470000002271,
+        "p95-ms": 3.082125000000815,
+        "p99-ms": 8.146644999999808,
+        "max-ms": 12.634398000000147,
+        "max-slot": 297
+      },
+      "sent-to-driver": {
+        "p50-ms": 0.00981099999989965,
+        "p95-ms": 0.035165999999662745,
+        "p99-ms": 0.13475599999947008,
+        "max-ms": 0.1724340000000666,
+        "max-slot": 180
+      },
+      "driver-to-sink": {
+        "p50-ms": 0.05411000000003696,
+        "p95-ms": 0.11995700000079523,
+        "p99-ms": 0.3060510000013892,
+        "max-ms": 4.164484000000812,
+        "max-slot": 317
+      },
+      "sink-to-send-return": {
+        "p50-ms": 0.23423000000002503,
+        "p95-ms": 0.4664940000002389,
+        "p99-ms": 2.53465099999994,
+        "max-ms": 4.712198000000171,
+        "max-slot": 190
+      },
+      "send-return-to-publish-finish": {
+        "p50-ms": 0.021090000000185682,
+        "p95-ms": 0.06791400000020076,
+        "p99-ms": 1.3600970000006782,
+        "max-ms": 2.221926000000167,
+        "max-slot": 286
+      }
+    },
+    "cold-expiries": [
+      {
+        "slot": 1,
+        "deadline-ms": 946.49256,
+        "started-at-ms": 965.550813,
+        "sent-at-ms": null,
+        "sent-by-ms": null,
+        "finished-at-ms": 980.982193,
+        "source-time-ms": null,
+        "frame-id": null,
+        "expired-before-send?": true
+      }
+    ]
+  }
+}
