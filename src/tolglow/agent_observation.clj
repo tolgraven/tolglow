@@ -27,8 +27,8 @@
   Schema: resources/agent/observation.schema.json (the one copy; the
   research links to it).
   Guide: docs/agent-observation.md."
-  (:require [afterglow.render.frame :as render]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
+            [tolglow.show.look :as look]
             [tolglow.agent-goals :as goals]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.registry :as registry])
@@ -40,7 +40,7 @@
 
 (def schema "tolglow-agent-obs/1")
 
-(def look-version 1)
+(def look-version look/version)
 
 (def rig-signature-version 1)
 
@@ -829,112 +829,27 @@
 
 ;; Look ------------------------------------------------------------------------------------
 
-(defn- frame-access
-  "Readers over the committed output frame: compact columns when the frame is
-  packed, otherwise the rich value rows. Reads; never projects again."
-  [output]
-  (let [compact (:compact output)
-        rich (:values output)
-        field (fn [k] (get-in compact [:fields k]))
-        color (field :emitted-color)
-        ^doubles rgb (:values color) ^booleans rgb-valid (:valid color)
-        scalar (fn [k]
-                 (let [{:keys [^doubles values ^booleans valid components]} (field k)]
-                   (if (and values (= 1 components))
-                     (fn [i _] (when (aget valid (int i)) (aget values (int i))))
-                     (fn [_ id] (let [v (get-in rich [id k])] (when (number? v) v))))))]
-    {:order (or (:target-order compact) (:target-order output) [])
-     :rgb (if rgb
-            (fn [i _] (when (aget rgb-valid (int i))
-                        (let [b (* 3 (int i))] [(aget rgb b) (aget rgb (inc b)) (aget rgb (+ b 2))])))
-            (fn [_ id] (let [c (get-in rich [id :emitted-color])] (when (and (sequential? c) (= 3 (count c))) c))))
-     :strobe (scalar :strobe)
-     :zoom (scalar :zoom)
-     :row (fn [i id] (if compact (first (render/project-compact compact [i])) (get rich id)))}))
-
-(def ^:private lit-threshold (/ 1.0 255.0))
-
-(defn- level [rgb] (if rgb (double (reduce max 0.0 rgb)) 0.0))
-
-(defn- mean [xs] (when (seq xs) (/ (reduce + xs) (double (count xs)))))
-
 (defn rig-index
-  "Per-fixture facts the look reads every frame (group IDs, whether it is a
-  mover), computed once per rig revision."
+  "The read-side meter and fixture membership, shared by committed-look readers."
   [rig]
-  (let [fixtures (vec (:fixtures rig))
-        names (rig-names rig)
-        declared? (some #(seq (:groups %)) fixtures)
-        info (into {} (map (fn [f]
-                             [(:id f) {:fixture f :wire (wid names :fixture (:id f))
-                                       :groups (cond (seq (:groups f)) (group-ids names f)
-                                                     declared? ["ungrouped"]
-                                                     :else [(fixture-kind f)])
-                                       :mover? (= "mover" (fixture-kind f))}]))
-                   fixtures)]
-    {:fixtures fixtures :info info}))
-
-(defn- head-samples
-  "One sample per target in patch order: level, emitted colour, strobe, zoom
-  and, for heads with pan and tilt, the committed beam direction."
-  [index output]
-  (let [{:keys [fixtures info]} index
-        {:keys [order rgb strobe zoom row]} (frame-access output)]
-    (into []
-          (map-indexed
-           (fn [i id]
-             (let [same (nth fixtures i nil)
-                   {:keys [fixture mover? groups]} (if (= id (:id same)) (get info (:id same)) (get info id))
-                   c (rgb i id)
-                   pose (when mover? (render/fixture-pose fixture (row i id)))]
-               {:id id :wire (or (:wire (get info id)) (wire-id id)) :groups (or groups ["unpatched"]) :rgb c :level (level c)
-                :strobe (strobe i id) :zoom (zoom i id) :direction (:direction pose)})))
-          order)))
-
-(defn- group-row [samples]
-  (let [n (count samples)
-        lit (filter #(> (:level %) lit-threshold) samples)
-        dirs (keep :direction lit)
-        mean-dir (when (seq dirs) (apply mapv (fn [& xs] (/ (reduce + xs) (count xs))) dirs))
-        resultant (when mean-dir (Math/sqrt (reduce + (map * mean-dir mean-dir))))
-        colours (keep :rgb lit)]
-    [n
-     (qn (/ (count lit) (double (max 1 n))))
-     (qn (or (mean (map :level samples)) 0.0))
-     (if (seq colours) (mapv qm (apply mapv (fn [& xs] (/ (reduce + xs) (count xs))) colours)) [0.0 0.0 0.0])
-     (when mean-dir (mapv qm mean-dir))
-     (when resultant (qn (- 1.0 resultant)))
-     (some-> (seq (keep :zoom samples)) mean qn)
-     (or (some-> (seq (keep :strobe samples)) mean qn) 0.0)]))
+  (delay
+    (let [fixtures (:fixtures rig)
+          names (rig-names rig)
+          declared? (some #(seq (:groups %)) fixtures)
+          memberships (into {}
+                            (map (fn [{:keys [id groups] :as fixture}]
+                                   [id (cond
+                                         (seq groups) (mapv #(vector (wid names :group %) %) (distinct groups))
+                                         declared? [["ungrouped" nil]]
+                                         :else [[(fixture-kind fixture) nil]])]))
+                            fixtures)]
+      (look/prepare fixtures memberships #(wid names :fixture %)))))
 
 (defn look-section
-  "Look layers L0 and L1 from the committed frame. L0 meters: lit share and
-  mean level of the emitted colour, plus the activity meter's components when
-  that meter runs. L1: one row per group. `full` adds L5 rows per lit head."
+  "The versioned measured look. A full observation includes fixture rows."
   ([model output profile] (look-section model output profile (rig-index (:rig model))))
   ([model output profile index]
-   (let [samples (head-samples index output)
-         n (count samples)
-         activity (or (:lighting-activity output) (get-in model [:variables :lighting/activity]))
-         scene (:scene activity)
-         meters (cond-> {"lit" (qn (/ (count (filter #(> (:level %) lit-threshold) samples)) (double (max 1 n))))
-                         "level" (qn (or (mean (map :level samples)) 0.0))}
-                  scene (into (keep (fn [[k wire]] (when (finite? (get scene k)) [wire (qn (get scene k))])))
-                              [[:brightness "brightness"] [:coverage "coverage"] [:flashing "flashing"]
-                               [:movement "movement"] [:strobe "strobe"] [:score "activity"]]))
-         by-group (reduce (fn [m s] (reduce #(update %1 %2 (fnil conj []) s) m (:groups s)))
-                          (sorted-map) samples)]
-     (cond-> {"v" look-version
-              "frame" (get model :frame-number 0)
-              "meters" meters
-              "groups" {"legend" ["n" "lit" "level" "rgb" "aim" "spread" "zoom" "strobe"]
-                        "rows" (into (sorted-map) (map (fn [[id ss]] [id (group-row ss)])) by-group)}}
-       (= :full profile)
-       (assoc "fixtures" {"legend" ["level" "rgb" "strobe"]
-                          "rows" (keyed (keep (fn [{:keys [wire level rgb strobe]}]
-                                                (when (> level lit-threshold)
-                                                  [wire [(qn level) (mapv qm rgb) (some-> strobe qn)]]))
-                                              samples))})))))
+   (look/project (get model :frame-number 0) output index (= :full profile))))
 
 ;; Budgets and humans -------------------------------------------------------------------------
 
@@ -1124,6 +1039,14 @@
              {:value value :digest (if (or (nil? value) (identical? value unpaged)) source-digest (digest value))
               :source-digest source-digest}))))
 
+(defn- look-plan [cache rig]
+  (memo cache [:look-rig-plan look-version] [rig] #(rig-index rig)))
+
+(defn committed-look
+  "Project unpaged L0 and L1 from the same read path as a Studio observation."
+  [store {:keys [model output]}]
+  (look-section model output :compact (look-plan (:cache store) (:rig model))))
+
 (defn document
   "Project one committed state into the logical observation: identity, block
   digests and every section for `profile`. `input` is {:runtime-id
@@ -1142,7 +1065,7 @@
          model (:model state)
          output (:output state)
          slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
-         index (memo cache [:rig-index] [(:rig model)] #(rig-index (:rig model)))
+         index (look-plan cache (:rig model))
          fit (fn [section value] (fit-section profile section scale value))
          dynamic {"clock" (clock-section model)
                   "run" (fit "run" (run-section model {:session session :salt salt}))
@@ -1447,7 +1370,7 @@
                 ("rig" "catalog" "goals") (unpaged-slow cache section model)
                 "run" (run-section model {:session session :salt (:salt store)})
                 "sched" (sched-section model {:session session :salt (:salt store)})
-                "look" (look-section model output :full (memo cache [:rig-index] [(:rig model)] #(rig-index (:rig model))))
+                "look" (look-section model output :full (look-plan cache (:rig model)))
                 (throw (ex-info "Section has no pageable table" {:section section})))
         values (case path
                  ["rig"] (into (sorted-map) (dissoc value "fixtures" "groups" "types"))

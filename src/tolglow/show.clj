@@ -409,6 +409,14 @@
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
 
+(defn look
+  "Measured look of one committed output frame. Reads the same L0 meters and
+  L1 groups as Studio's Agent observation Debug readout, before paging.
+
+    (show/look runtime)"
+  [runtime]
+  (agent-observation/committed-look (:agent-observations runtime) @(:state runtime)))
+
 (defn hypothetical-frame
   "Forecast registered cue launches over a copy of the last committed show.
   Existing instances keep their committed revisions, resolved parameters and

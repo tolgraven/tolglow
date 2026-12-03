@@ -1,0 +1,141 @@
+(ns tolglow.show.look-test
+  (:require [afterglow.control.model :as control]
+            [afterglow.render.frame :as frame]
+            [afterglow.runtime.engine :as engine]
+            [clojure.data.json :as json]
+            [clojure.test :refer [deftest is testing]]
+            [tolglow.agent-observation :as observation]
+            [tolglow.effects.parameter-sources :as parameter-sources]
+            [tolglow.show :as show]
+            [tolglow.studio :as studio]))
+
+(def ^:private rgb {:red 1 :green 2 :blue 3})
+
+(def ^:private fixtures
+  (vec (concat
+        [{:id :left :position [-1 2 0] :universe 1 :address 1 :groups [:moving]
+          :measured-relative-brightness 1.0
+          :channels (assoc rgb :dimmer 4 :pan [5 6] :tilt [7 8] :zoom 9)}
+         {:id :right :position [1 2 0] :universe 1 :address 10 :groups [:moving]
+          :measured-relative-brightness 1.0 :rotation-deg [0 90 0]
+          :channels (assoc rgb :dimmer 4 :pan [5 6] :tilt [7 8] :zoom 9)}
+         {:id :par :position [0 1 2] :universe 1 :address 19 :groups [:wash]
+          :measured-relative-brightness 0.5
+          :channels (assoc rgb :dimmer 4 :shutter {:offset 5 :functions [{:type :shutter-closed :start 0 :end 31}]})}
+         {:id :strip :position [0 0 0] :universe 1 :address 24 :groups [:strip] :channels {:dimmer 1}}
+         {:id :fog :position [0 1 0] :universe 1 :address 25 :groups [:utility] :channels {:fog 1}}]
+        (map (fn [i] {:id (keyword (str "pixel-" i)) :fixture-id :strip
+                      :position [i 0 0] :universe 1 :address (+ 26 (* i 3)) :groups [:strip]
+                      :channels rgb :emission-share 0.25})
+             (range 140)))))
+
+(defn- row [look id]
+  (zipmap (get-in look ["groups" "legend"]) (get-in look ["groups" "rows" id])))
+
+(defn- assignments [ids attributes]
+  (for [id ids [field value] attributes]
+    {:target-id id :attribute field :value value}))
+
+(deftest measured-layers-read-the-whole-delivered-packet
+  (let [model {:rig {:fixtures fixtures} :frame-number 42}
+        output (frame/resolve-frame fixtures
+                                    (vec (concat (assignments [:left :right] {:color [1 1 1] :pan 0.5 :tilt 0.5 :zoom 0.25})
+                                                 (assignments [:par] {:color [1 0 0] :shutter 0.0})
+                                                 (assignments [:strip] {:dimmer 0.5})
+                                                 (assignments (map :id (drop 5 fixtures)) {:color [0 1 0]}))))
+        look (observation/look-section model output :full)
+        mover (row look "moving")
+        strip (row look "strip")]
+    (is (= [2 42] ((juxt #(get % "v") #(get % "frame")) look)))
+    (is (= 140 (get strip "n")))
+    (is (= 1.0 (get strip "lit")))
+    (is (= [0.0 1.0 0.0] (get strip "rgb")))
+    (is (< 0.08 (get strip "global_level") (get strip "level") 0.5)
+        "The shared dimmer applies, and a pixel is weaker than the rig's brightest source")
+    (is (= 0.0 (get (row look "wash") "level")) "The shutter closes even with full red drive")
+    (is (nil? (get-in look ["groups" "rows" "utility"])))
+    (is (= [1.0 1.0 1.0] (get mover "rgb")))
+    (is (= [0.5 0.0 0.5] (get mover "aim")))
+    (is (= 0.293 (get mover "spread")))
+    (is (= 0.251 (get mover "zoom")))
+    (is (contains? (get-in look ["fixtures" "rows"]) "pixel-139"))
+    (is (= look (observation/look-section model (dissoc output :values) :full))
+        "The packet and patch suffice even with no preview values")
+    (is (nil? (get mover "motion")) "A single packet has no movement history")
+    (is (< 0.0 (get-in look ["meters" "brightness"]) 1.0))
+    (is (nil? (get-in look ["meters" "activity"])) "The temporal activity meter is optional")))
+
+(def ^:private level {:type :number :default 0.7 :bounds [0.25 1.0]})
+
+(defn- capture-model []
+  (let [definitions [{:id :movers :version 1 :targets [:left :right] :params {:look-level level}
+                      :outputs {:color [1 1 1] :dimmer {:op :param :key :look-level}
+                                :pan {:op :param :key :look-level} :tilt 0.5 :zoom 0.25}}
+                     {:id :wash :version 1 :targets [:par] :params {:look-level level}
+                      :outputs {:color [0 0.25 1] :dimmer {:op :param :key :look-level} :shutter 1.0}}
+                     {:id :strip :version 1 :targets [:strip] :outputs {:dimmer 1.0}}
+                     {:id :pixels :version 1 :targets (mapv :id (drop 5 fixtures)) :outputs {:color [0 1 0]}}]]
+    (control/new-show {:show-id :measured-look :rig {:fixtures fixtures}
+                       :registry {:effects (into {} (map (juxt :id identity)) definitions)
+                                  :cues (into {} (map (fn [{:keys [id]}] [id {:id id :effect-id id :version 1}])) definitions)}
+                       :settings {:lighting-activity {:enabled? true}
+                                  :lighting-budget {:enabled? true :unrated-watts 100.0 :global {:limit 0.25}}}})))
+
+(defn- packet [universes]
+  (into (sorted-map) (map (fn [[u bytes]] [u (mapv #(bit-and 255 %) bytes)])) universes))
+
+(defn- capture-take [workers check-parity?]
+  (let [sent (atom nil)
+        rt (show/create-runtime {:model (capture-model) :workers workers :recovery false :workspace-options nil
+                                 :sink {:send! (fn [universes _] (reset! sent (packet universes)))}})]
+    (try
+      (let [launches (mapv #(show/submit! rt :command {:op :cue/launch :cue-id % :command-id (name %)})
+                           [:movers :wash :strip :pixels])]
+        (show/tick! rt 0)
+        (is (= (repeat 4 :accepted) (map #(:status (deref % 2000 nil)) launches))))
+      (let [start (show/submit! rt :modulation-start {:id :measured-take :seed 850 :every {:beats 1/4} :params [:look-level]})]
+        (show/tick! rt 1)
+        (is (= :accepted (:status (deref start 2000 nil)))))
+      (let [frames (mapv (fn [t]
+                           (show/tick! rt t)
+                           (let [state @(:state rt)
+                                 sample (show/look rt)]
+                             (is (= @sent (packet (get-in state [:output :universes]))))
+                             {:dmx (observation/digest @sent) :look (observation/digest sample)
+                              :value sample}))
+                         (range 125 1126 125))]
+        (when check-parity?
+          (let [state @(:state rt)
+                before @sent
+                expect (:value (peek frames))
+                fail (fn [& _] (throw (ex-info "A look read re-entered frame evaluation" {})))]
+            (testing "the REPL and Studio use the same committed output and stage meters"
+              (with-redefs [engine/advance fail
+                            parameter-sources/sample fail
+                            frame/resolve-contributions fail]
+                (let [response ((studio/handler rt) {:request-method :get :uri "/api/agent/observation"
+                                                     :query-string "profile=compact"
+                                                     :headers {"host" "localhost" "accept" "application/json"}})]
+                  (is (= 200 (:status response)))
+                  (is (= (json/read-str (observation/canonical-json expect))
+                         (get (json/read-str (:body response)) "look")))
+                  (is (= expect (show/look rt)))))
+              (is (identical? state @(:state rt)))
+              (is (= before @sent))
+              (is (= before (packet (get-in @(:state rt) [:output :universes]))))
+              (is (some #(pos? (get (row (:value %) "moving") "motion" 0.0)) frames))
+              (let [{:keys [scene]} (get-in state [:output :lighting-activity])
+                    budget (get-in state [:output :lighting-budget :global])
+                    meters (get expect "meters")]
+                (is (< (abs (- (:brightness scene) (get meters "brightness"))) 0.001))
+                (is (< (abs (- (:used-watts budget) (get meters "budget_use_w"))) 0.001))
+                (is (< 0.0 (get meters "budget_use_w") (inc (get meters "budget_limit_w"))))))))
+        frames)
+      (finally (show/stop! rt)))))
+
+(deftest seeded-capture-is-identical-across-replays-and-worker-counts
+  (let [serial (capture-take 1 true)]
+    (is (< 1 (count (distinct (map :dmx serial)))))
+    (is (< 1 (count (distinct (map #(get-in % [:value "meters" "level"]) serial)))))
+    (is (= serial (capture-take 1 false)) "Repeat with the same seed")
+    (is (= serial (capture-take 2 false)) "Parallel evaluation commits the same layers and bytes")))
