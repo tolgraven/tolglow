@@ -235,6 +235,19 @@
     (let [db (edit-selected db #(rp/set-range % axis bound value))]
       (put-editor db (assoc (editor db) :message (some-> (selected-fixture db (editor db)) rp/range-error))))))
 
+(rf/reg-event-db :rig-editor/motor-rate
+  (fn [db [_ axis rate]]
+    (let [state (editor db)]
+      (cond
+        (not (rp/motor-axis? (selected-fixture db state) axis)) db
+
+        (or (nil? rate) (and (number? rate) (js/Number.isFinite rate) (pos? rate)))
+        (let [edited (edit-selected db #(rp/set-motor-rate % axis rate))]
+          (put-editor edited (update (editor edited) :calibration dissoc :motor-rate-error)))
+
+        :else (put-editor db (assoc-in state [:calibration :motor-rate-error]
+                                       (str (str/capitalize (name axis)) " motor rate needs a positive finite number in degrees per second.")))))))
+
 (rf/reg-event-db :rig-editor/reverse-axis
   (fn [db [_ axis on?]] (edit-selected db #(rp/reverse-axis % axis on?))))
 
@@ -555,6 +568,7 @@
   (r/with-let [cached (volatile! nil)]
     (let [state (editor db)
           rig (get-in db [:ui :rig-draft])
+          motor-rate-error (get-in state [:calibration :motor-rate-error])
           spec (when (= "pixels" (:tool state)) (pixels/selected rig state))
           index (:pixel-index state)
           geometry (if (and (identical? spec (:spec @cached)) (= index (:index @cached)))
@@ -598,11 +612,11 @@
        [:p.small.muted "Move keeps an object's depth in the chosen plane. Rotate turns around the plane normal. Choose Explore to move the camera; Escape cancels a drag."]
        (when (not= "pixels" (:tool state)) [pose-fields db state])]
       (case (:tool state) "aim" [aim-fields db state]
-        "place" [:div [rp/place-panel db state] (when-let [fixture (selected-fixture db state)] [rp/mount-panel fixture])]
-        "mount" (if-let [fixture (selected-fixture db state)] [rp/mount-panel fixture]
+        "place" [:div [rp/place-panel db state] (when-let [fixture (selected-fixture db state)] [rp/mount-panel fixture motor-rate-error])]
+        "mount" (if-let [fixture (selected-fixture db state)] [rp/mount-panel fixture motor-rate-error]
                   [:p.small "Select a fixture, then drag in the scene to point its home beam. Its mount stays the same."])
         "calibrate" [:div [rp/calibrate-panel db state (selected-fixture db state)]
-                     (when-let [fixture (selected-fixture db state)] [rp/mount-panel fixture])]
+                     (when-let [fixture (selected-fixture db state)] [rp/mount-panel fixture motor-rate-error])]
         "pixels" [pixels/panel rig state spec geometry]
         "throw" [:p.small "Drag from the launch point in the selected plane. Release to throw; Escape cancels."]
         "sculpt-volume" [sculpt/panel]

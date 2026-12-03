@@ -4,6 +4,7 @@
   (:require [tolglow.studio.access :as access]
             [tolglow.studio.origin :as origin]
             [clojure.data.json :as json]
+            [tolglow.cue-staging :as cue-staging]
             [tolglow.data :as data]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.operator-history :as operator-history]
@@ -237,7 +238,7 @@
    "/api/composition/stop" :composition-stop "/api/import" :import "/api/auto" :auto
    "/api/response" :response "/api/response/release" :response-release
    "/api/response/delete" :response-delete "/api/page/generate" :page-generate "/api/settings" :settings
-   "/api/variable-block" :variable-block
+   "/api/variable-block" :variable-block "/api/agent-goal" :agent-goal
    "/api/modulation/bind" :modulation-bind "/api/modulation/unbind" :modulation-unbind
    "/api/modulation/start" :modulation-start "/api/modulation/stop" :modulation-stop
    "/api/modulation/hold" :modulation-hold "/api/modulation/resume" :modulation-resume
@@ -273,8 +274,9 @@
   "Operations whose :source names who issued them, which decides human
   override precedence, agent limits and who owns a scheduled event, a held
   launch or a connected surface. Elsewhere :source is request data, such as
-  definition text or a video source."
-  #{:command :auto :settings :lighting-scene})
+  definition text or a video source. Goals (#857) join them, so a client
+  cannot claim the REPL, an agent or automation as a goal's author."
+  #{:command :auto :settings :lighting-scene :agent-goal})
 
 (defn listener-source
   "The source this listener assigns to a request: every HTTP client speaks as
@@ -296,7 +298,9 @@
                          (vector? (get-in json-params [:page :cells])))
                     (update-in [:page :cells] #(into {} (map (fn [{:keys [x y cue-id]}] [[x y] cue-id])) %))
                     (and (= operation :definition) (contains? json-params :source))
-                    (assoc :definition (data/read-edn (:source json-params))))]
+                    (assoc :definition (data/read-edn (:source json-params)))
+                    (#{:definition :composition-run} operation)
+                    (assoc :origin (listener-source json-params)))]
       (await-acknowledgement (submit! operation payload) (:receipt-id payload)))))
 
 (def ^:private history-operations #{:history/undo :history/redo :history/select})
@@ -331,11 +335,39 @@
                             (deref reply history-ack-timeout-ms {:status :pending :message "Command remains queued"}))]
           (if (= :pending (:status result)) (data-response 202 result) (acknowledgement result)))))))
 
-(defn- command-handler [submit! heartbeat! submit-history!]
+(defn- staged-edit?
+  "A staged cue edit (#477) records operator history, so it carries the
+  listener's operator authority like history travel does."
+  [{:keys [op] :as payload}]
+  (or (= :cue-stage/edit op)
+      (and (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel} op) (contains? payload :stage-id))))
+
+(def ^:private staged-edit-keys
+  [:op :stage-id :stage-sequence :param :value :command-id :control-id :gesture-id :sequence :last-sequence
+   :temporary? :epoch :show-id :runtime-id])
+
+(defn- staged-edit-handler [submit-history! heartbeat!]
+  (fn [{:keys [json-params] :as request}]
+    (heartbeat! (get-in json-params [:source :session-id]))
+    (if-let [authority (access/operator-authority request)]
+      ;; Only the edit's own fields pass; the listener assigns the source (#895).
+      (let [payload (assoc (select-keys json-params staged-edit-keys) :source (listener-source json-params))]
+        (await-acknowledgement (submit-history! payload (assoc authority ::operator-history/stream-outcome? true))))
+      (acknowledgement {:status :rejected :code :operator-required :command-id (:command-id json-params)
+                        :message "Edit history requires a trusted operator"}))))
+
+(defn- command-handler [submit! heartbeat! submit-history! submit-staged-action!]
   (let [submit (submit-handler submit! heartbeat! :command)
-        history (available submit-history! "Operator history unavailable" (history-handler submit-history!))]
+        stage-action (submit-handler submit-staged-action! heartbeat! :command)
+        history (available submit-history! "Operator history unavailable" (history-handler submit-history!))
+        staged (available submit-history! "Operator history unavailable" (staged-edit-handler submit-history! heartbeat!))]
     (fn [request]
-      (if (history-operations (get-in request [:json-params :op])) (history request) (submit request)))))
+      (cond
+        (history-operations (get-in request [:json-params :op])) (history request)
+        (staged-edit? (:json-params request)) (staged request)
+        (and submit-staged-action! (access/operator-authority request)
+             (cue-staging/stage-actions (get-in request [:json-params :op]))) (stage-action request)
+        :else (submit request)))))
 
 (defn- query-fields [request defaults]
   (reduce-kv (fn [result k v] (assoc result k (get (:query-params request) (name k) v)))
@@ -498,14 +530,14 @@
              [(str prefix suffix)
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
-(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! heartbeat! provider-put! chat! chat-select!
+(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
                              app-agent! checkpoint! cue-variation-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! parameter-frames!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
-              [path (if (= :command op) (command-handler submit! heartbeat! submit-history!)
+              [path (if (= :command op) (command-handler submit! heartbeat! submit-history! submit-staged-action!)
                                       (submit-handler submit! heartbeat! op))]))
    (post-actions "/api/application-agents/" app-agent! ok
                  {"configure" :configure "start" :start "cancel" :cancel} "Application agents unavailable")

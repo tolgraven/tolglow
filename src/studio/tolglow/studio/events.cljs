@@ -150,7 +150,8 @@
     "/api/repl/eval" "/api/repl/interrupt" "/api/repl/scratch" "/api/repl/session"
     "/api/patch/save" "/api/patch/enabled" "/api/video/shader/save"
     "/api/video/shader/edit" "/api/video/shader/undo" "/api/video/shader/redo"
-    "/api/modulation/start" "/api/modulation/stop" "/api/modulation/hold" "/api/modulation/resume" "/api/modulation/cue"})
+    "/api/modulation/start" "/api/modulation/stop" "/api/modulation/hold" "/api/modulation/resume" "/api/modulation/cue"
+    "/api/agent-goal"})
 
 (defn guard-request [db request]
   (if (and (:body request) (guarded-paths (:path request)))
@@ -463,6 +464,23 @@
 
 (declare settle-rig-pending)
 
+(defn settle-agent-goal-draft
+  "Retire a saved draft when the show projection reaches its acknowledged revision."
+  [db]
+  (let [saved-at (get-in db [:ui :agent-goals :awaiting])
+        shown-at (get-in db [:show :revision])]
+    (if (and (some? saved-at) (some? shown-at) (<= saved-at shown-at))
+      (update-in db [:ui :agent-goals] dissoc :draft :awaiting)
+      db)))
+
+(defn- staged-requests-changed? [db show]
+  (and (or (seq (get-in db [:ui :cue-staging :requests])) (get-in db [:ui :cue-staging :error-ref]))
+       (let [before (:show db)]
+         (or (not= (projection/identity-of before) (projection/identity-of show))
+             (not (identical? (:history-command-outcomes before) (:history-command-outcomes show)))
+             (not (identical? (:staged-command-outcomes before) (:staged-command-outcomes show)))
+             (not (identical? (:staged-cues before) (:staged-cues show)))))))
+
 (defn- install-show [db server]
   (let [presentation (projection/presentation (:view server)
                                               (get-in db [:server-projection :view]) (:server-presentation db))
@@ -475,6 +493,7 @@
         page-id (get-in db [:ui :page-id])
         selected (get-in db [:ui :selected-instance])
         epoch-changed? (or runtime-changed? (and (:show db) (not= (get-in db [:show :epoch]) (:epoch show))))
+        reconnecting? (or (:awaiting-full? db) (not (get-in db [:connection :connected?])))
         checkpoint-view-changed? (and (:show-checkpoints db)
                                       (or (not (get-in db [:connection :connected?]))
                                           (not= (projection/identity-of (:view server))
@@ -483,6 +502,7 @@
                              :server-projection server :server-presentation presentation)
                     settle-history
                     spatial-drafts/settle
+                    settle-agent-goal-draft
                     (assoc-in [:ui :page-id] (if (some #(= page-id (:id %)) (:pages show)) page-id (:id (first (:pages show))))))
         updated (settle-connection-drafts updated (:server-presentation db) (get-in db [:server-projection :view]))
         updated (cond-> updated
@@ -490,7 +510,7 @@
                   (checkpoints/replaces-rig-draft? db (:view server)) (assoc-in [:ui :rig-dirty?] false)
                   epoch-changed? (dissoc :ending-holds :section-pattern-request)
                   epoch-changed? (update-in [:ui :definition] dissoc :publishing? :publication)
-                  epoch-changed? (update :ui dissoc :macro-append-intents :typed-page-id)
+                  epoch-changed? (update :ui dissoc :macro-append-intents :typed-page-id :agent-goals)
                   (and epoch-changed? (get-in db [:ui :macro-picker])) (update :ui dissoc :macro-picker :action-cell)
                   epoch-changed? (update-in [:ui :auto-form] dissoc :target-activity? :activity-target))
         updated (if (some #(= selected (:id %)) (:instances show)) updated
@@ -518,6 +538,8 @@
            checkpoint-view-changed? (conj [:dispatch [:checkpoints/show-changed]])
            (and (not checkpoint-view-changed?) (checkpoints/queued-result updated))
            (conj [:dispatch [:checkpoints/receipt-pushed]])
+           (and (get-in db [:ui :cue-staging]) (or reconnecting? (staged-requests-changed? db show)))
+           (conj [:dispatch [:tolglow.studio.cue-staging/receipts-pushed reconnecting?]])
            (and (get-in db [:connections :visible?])
                 (or epoch-changed?
                     (not (identical? (:connection-status presentation)
@@ -589,6 +611,8 @@
                        (update :fx (fnil conj []) [:dispatch [:studio/reconcile-held]])
                        (and (:awaiting-full? db) (:show-checkpoints db))
                        (update :fx (fnil conj []) [:dispatch [:checkpoints/show-changed]])
+                       (and (:awaiting-full? db) (get-in db [:ui :cue-staging]))
+                       (update :fx (fnil conj []) [:dispatch [:tolglow.studio.cue-staging/receipts-pushed true]])
                        (and (:awaiting-full? db) (get-in db [:connections :visible?]))
                        (assoc :dispatch [:connections/pushed]))
           {:db (assoc db :awaiting-full? true)
@@ -842,11 +866,22 @@
                         {:grid grid :command-id press-id :gesture-id press-id})
               [1 :on-failure] (if grid [:studio/failure] [:studio/held-failed]))))
 
+(defn authored-held? [cue]
+  (or (= "held" (some-> (:launch-mode cue) wire-id)) (true? (:held cue))))
+
+(defn press-mode
+  "The launch mode a pad press uses. A cue authored as momentary, with
+  `:launch-mode :held` (or the older `:held true`) as Push reads it, holds
+  whatever Studio's launch mode is: a group blackout pad blacks out only while
+  it is pressed. Every other cue follows the selected launch mode."
+  [db cue-id]
+  (if (authored-held? (cue db cue-id)) "held" (get-in db [:ui :launch-mode])))
+
 (rf/reg-event-fx :studio/gesture-down [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ {:keys [pointer-id cue-id page-id] :as input}]]
     (let [recent? (recent-page? db page-id)]
       (when-not (or (get-in db [:pointers pointer-id]) (and recent? (nil? cue-id)))
-        (let [mode (get-in db [:ui :launch-mode])
+        (let [mode (press-mode db cue-id)
               held? (and cue-id (= mode "held") (or recent? (not (get-in db [:ui :edit?]))))
               pointer (merge input (select-keys (:show db) [:epoch :runtime-id])
                              {:press-id unique :mode mode :held? held? :recent-page? recent?
