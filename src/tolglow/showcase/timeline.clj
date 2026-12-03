@@ -19,7 +19,6 @@
   Neither function reads a clock or keeps state of its own."
   (:require [afterglow.render.easing :as easing]
             [afterglow.time :as time]
-            [tolglow.composition :as composition]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.registry :as registry]))
 
@@ -271,8 +270,16 @@
        :operations (vec (identified (or player-source (source id)) pass sent operations))})))
 
 (defn- after-command [{:keys [model] :as result} command time-ms payload]
-  (let [{:keys [model events]} (command model payload time-ms)]
-    (-> result (assoc :model model) (update :events into events))))
+  (let [{:keys [model events ack]} (command model payload time-ms)
+        result (-> result (assoc :model model) (update :events into events))]
+    (if (= :rejected (:status ack))
+      (let [refusal (merge (select-keys payload [:op :instance-id :macro-id :posted-by])
+                           (select-keys ack [:code :message :reason]))]
+        (-> result
+            (assoc-in [:ack :status] :rejected)
+            (assoc-in [:ack :code] :showcase-cleanup-incomplete)
+            (update-in [:ack :refusals] (fnil conj []) refusal)))
+      result)))
 
 (defn- owner [source]
   (when (map? source) (select-keys source [:adapter :session-id])))
@@ -287,13 +294,15 @@
         cancel (fn [result source]
                  (after-command result command time-ms {:op :schedule/cancel :source source :posted-by source}))
         cancelled (reduce cancel {:model model :events [] :ack {:status :accepted}} (sort-by :session-id (conj ramp-sources source)))
-        model (:model cancelled)
-        model (reduce (fn [model [id run]]
-                        (if (own? (:requested-by run)) (composition/stop model id time-ms) model))
-                      model (sort-by (comp pr-str key) (:composition-runs model)))
+        stopped (reduce (fn [result [id run]]
+                          (if (own? (:requested-by run))
+                            (after-command result command time-ms {:op :macro/stop :source source :macro-id id})
+                            result))
+                        cancelled (sort-by (comp pr-str key) (get-in cancelled [:model :composition-runs])))
+        model (:model stopped)
         saved-ids (keep (comp subscriber-ids :id) (get-in model [:event-subscribers :subscribers]))
         model (reduce #(subscribers/configure %1 {:op :remove :id %2}) model saved-ids)
         owned-instances (filter (comp own? :source) (vals (:instances model)))]
     (reduce (fn [result {:keys [id]}]
               (after-command result command time-ms {:op :instance/end :instance-id id :source source}))
-            (assoc cancelled :model model) (sort-by :order owned-instances))))
+            (assoc stopped :model model) (sort-by :order owned-instances))))

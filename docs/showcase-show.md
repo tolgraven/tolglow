@@ -58,7 +58,9 @@ any scheduled event that was rejected, missed or cancelled. `stop!` withdraws
 that player's upcoming events and active ramps, stops its macros, removes its
 event subscribers and ends its cue instances. A ramp holds the value reached
 at cancellation. Other operator work stays active. Use the returned player
-when stopping a timeline. An earlier player cannot stop a replacement.
+when stopping a timeline. An earlier player cannot stop a replacement. If the
+owner refuses any of the cleanup, `showcase/status` lists those operations
+under `:rejected`.
 
 With the application running, the runtime is the `:show` module and the
 player is under `:player` in the `:showcase-timeline` module value.

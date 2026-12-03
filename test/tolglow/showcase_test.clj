@@ -366,6 +366,31 @@
             (is (empty? (:upcoming (show/schedule runtime)))))))
       (finally (show/stop! runtime)))))
 
+(deftest stopping-reports-a-cue-protected-after-the-player-launched-it
+  (let [timeline {:id :protect-running-cue :bpm 128 :meter showcase/meter :length {:bar 4}
+                  :events [{:at {:bar 0} :op :cue/launch :cue-id :haze}
+                           {:at {:bar 0} :op :cue/launch :cue-id :beam-shafts}
+                           {:at {:bar 3} :op :master/set :value 0.6}]}
+        runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})]
+    (try
+      (let [player (showcase/play! runtime {:timeline timeline :origin 0.0})]
+        (show/tick! runtime 0)
+        (let [haze (get-in @(:state runtime) [:model :registry :cues :haze])
+              protect (show/submit! runtime {:op :cue/put :cue (-> haze (dissoc :version) (assoc :operator-only? true))
+                                              :source {:adapter :repl :session-id "operator"}})]
+          (show/tick! runtime 25)
+          (is (= :accepted (:status @protect)))
+          (let [haze-id (:id (some #(when (= :haze (:cue-id %)) %) (:instances (show/snapshot runtime))))]
+            (showcase/stop! runtime player)
+            (doseq [t (range 50 300 25)] (show/tick! runtime t))
+            (is (empty? (:upcoming (show/schedule runtime))))
+            (is (= [:haze] (mapv :cue-id (remove #(= :releasing (:phase %)) (:instances (show/snapshot runtime))))))
+            (let [receipt (first (:rejected (showcase/status player)))]
+              (is (= :showcase-cleanup-incomplete (:code receipt)))
+              (is (= [{:op :instance/end :instance-id haze-id :code :operator-owned}]
+                     (mapv #(select-keys % [:op :instance-id :code]) (:refusals receipt))))))))
+      (finally (show/stop! runtime)))))
+
 (deftest the-documented-configs-play-their-timelines-in-preview
   (doseq [[config timeline accepted opening-cues]
           [[showcase/config :first-light 7 #{:haze :aurora :wash-tide}]
