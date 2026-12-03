@@ -1793,9 +1793,41 @@ and includes the target's lighting budget where enabled. If the cue aims at
 an unreachable point, the look includes the authored `:aim` and the renderer's
 `:aim-reachable?` result.
 
-Studio can use the ordinary publish and launch operations on the candidate
-definitions. Its candidate controls and the remaining substitution rules are
-tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
+### Prefer a zoom candidate for a fixture-type pair
+
+Pass `:normalized-throws [source target]` to `zoom-candidates` when both aim
+points are known. Supply the distances from the respective heads to their aim
+points in the same normalization convention for the two rooms. For a cue with
+a constant, reachable target aim, `:preserve-footprint` tries to keep the cone
+width across a plane perpendicular to the beam at those distances. This uses a
+point-emitter model. The report shows the source angle, the requested target
+angle and any saturation at the fixture's limits.
+
+With throws `[0.6 0.8]` and a source angle of `40°`, the footprint candidate
+requests `30.54°`. The default still requests `40°`. Use the type IDs on the
+source and target heads (`:fixture-type-id`) to select a preferred order.
+
+```clojure
+@(show/submit! runtime :settings
+   {:scope :capability-substitution
+    :values {:fixture-pair [:source-profile :target-profile]
+             :attribute :zoom
+             :order [:preserve-footprint :preserve-degrees :fixed-beam]}})
+```
+
+The next `zoom-candidates` call on the committed model puts the first admitted
+candidate in `:default` and keeps the other admitted candidates available.
+Each edit supplies all three candidate IDs once. Use `:order nil` to clear the
+preference for that pair. The show saves up to 128 fixture-type pairs under
+`[:settings :capability-substitution]` in the `xrig-rules/1` format. Untyped
+fixtures and shows without a preference use the built-in order. An absent throw,
+unreachable aim, or native layer that rewrites the aim point falls through
+to the next valid candidate.
+
+The REPL and Studio's existing Transit `POST /api/settings` use the same
+settings owner. Studio’s `GET /api/settings` reads the saved order and its
+ordinary authoring commands publish and launch the resulting definitions.
+The Studio table editor and remaining rules are tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
 
 ## Tell the agent what the night should feel like
 

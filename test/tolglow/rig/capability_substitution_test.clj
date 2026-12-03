@@ -6,9 +6,14 @@
             [tolglow.demo :as demo]
             [tolglow.effects :as fx]
             [tolglow.lighting-budget :as budget]
+            [tolglow.persistence :as persistence]
+            [tolglow.rig.capability-rules :as rules]
             [tolglow.rig.capability-substitution :as substitution]
             [tolglow.show :as show]
-            [tolglow.showcase.rig :as showcase]))
+            [tolglow.showcase.rig :as showcase]
+            [tolglow.studio.web :as web]
+            [tolglow.transit :as transit])
+  (:import [java.io ByteArrayInputStream]))
 
 (def source-head (assoc (first (demo/fixtures)) :zoom-range-deg [10 50]))
 
@@ -190,3 +195,146 @@
     (is (= 96 (:zoom captured)))
     (is (= [0.0 0.0 0.0] (:emitted-color predicted-look)))
     (is (= captured (predicted-bytes predicted-look (keys captured))))))
+
+(def footprint-order [:preserve-footprint :preserve-degrees :fixed-beam])
+
+(def typed-source (assoc source-head :fixture-type-id :profile-a))
+
+(def typed-target (assoc target-mover :fixture-type-id :profile-b))
+
+(def pair-edit {:fixture-pair [:profile-a :profile-b] :attribute :zoom :order footprint-order})
+
+(defn- footprint-input [definition]
+  {:source-head typed-source :target-id (:id typed-target) :effect definition :cue cue
+   :normalized-throws [0.6 0.8]})
+
+(defn- footprint-effect []
+  (effect 0.75 (fx/aim (update (:position typed-target) 2 + 5.0))))
+
+(defn- settings-message [edit]
+  {:scope rules/settings-scope :values edit})
+
+(deftest a-repl-fixture-pair-edit-changes-the-default-and-survives-a-show-save
+  (let [model (target-model typed-target)
+        rt (show/create-runtime {:model model :recovery false})
+        request (footprint-input (footprint-effect))
+        propose! #(substitution/zoom-candidates (:model (show/export-show rt)) request)
+        other-pair (assoc pair-edit :fixture-pair [:profile-c :profile-b])]
+    (try
+      (let [before (propose!)]
+        (is (= :preserve-degrees (:default before)))
+        (is (= [:preserve-degrees :preserve-footprint] (mapv :id (:candidates before))))
+        (let [{:keys [effect cue]} (first (:candidates before))]
+          (is (= 96 (:zoom (capture model effect cue))))))
+      (accepted! rt 1 :settings (settings-message other-pair))
+      (accepted! rt 2 :settings (settings-message pair-edit))
+      (let [saved (persistence/read-string (show/export-show-source rt))
+            restored (persistence/thaw model saved)
+            result (propose!)
+            {:keys [effect cue report predicted-look]} (first (:candidates result))
+            actual (capture restored effect cue)]
+        (is (= "xrig-rules/1" (get-in restored [:settings rules/settings-scope :schema])))
+        (is (= (:fixtures (:rig model)) (get-in restored [:rig :fixtures])))
+        (is (= result (substitution/zoom-candidates restored request)))
+        (is (= :preserve-footprint (:default result)))
+        (is (= [:preserve-footprint :preserve-degrees] (mapv :id (:candidates result))))
+        (is (= 40.0 (:source-deg (first report))))
+        (is (< (abs (- 30.536943262765096 (:beam-angle-deg predicted-look))) 1.0e-9))
+        (is (= 171 (:zoom actual)))
+        (is (= (last (get-in request [:effect :outputs])) (last (:outputs effect))))
+        (is (= actual (predicted-bytes predicted-look (keys actual))))
+        (is (= :preserve-degrees
+               (:default (substitution/zoom-candidates restored (assoc-in request [:source-head :fixture-type-id] :else)))))
+        (is (= :preserve-degrees
+               (:default (substitution/zoom-candidates restored (update request :source-head dissoc :fixture-type-id))))))
+      (accepted! rt 3 :settings (settings-message (assoc pair-edit :order nil)))
+      (is (= :preserve-degrees (:default (propose!))))
+      (is (= :preserve-footprint
+             (:default (substitution/zoom-candidates (:model (show/export-show rt))
+                                                     (assoc-in request [:source-head :fixture-type-id] :profile-c)))))
+      (finally (show/stop! rt)))))
+
+(deftest an-ineligible-footprint-preference-falls-through-to-degrees
+  (let [model (assoc-in (target-model typed-target) [:settings rules/settings-scope]
+                        (rules/edit-settings nil pair-edit))
+        request (footprint-input (footprint-effect))
+        aim (update (:position typed-target) 2 + 5.0)
+        layered (assoc (effect 0.75 (fx/aim aim) (fx/intensity (fx/sine {:period {:beats 1}})))
+                       :layer {:transforms [{:attribute :aim
+                                             :value {:op :add
+                                                     :args [{:op :incoming :attribute :aim}
+                                                            {:op :multiply
+                                                             :args [{:op :incoming :attribute :dimmer} [1.0 0.0 1.0]]}]}}]})]
+    (is (empty? (compiler/definition-errors :effects layered)))
+    (doseq [[variant reason]
+            [[(dissoc request :normalized-throws) nil]
+             [(assoc request :normalized-throws [0.6 0.0]) :invalid-footprint-geometry]
+             [(assoc request :effect (effect 0.75)) :footprint-needs-constant-aim]
+             [(assoc request :effect layered) :footprint-layered-aim]
+             [(assoc request :effect (effect 0.75 (fx/aim [100 3.5 -1.5]))) :footprint-aim-unreachable]]]
+      (let [result (substitution/zoom-candidates model variant)]
+        (is (= :preserve-degrees (:default result)))
+        (is (= reason (get-in result [:rejected 0 :reason])))))
+    ;; An explicit aim takes precedence over a direct pan write in the renderer.
+    (let [with-pan-layer (assoc-in request [:effect :layer :transforms] [{:attribute :pan :value 0.25}])]
+      (is (= :preserve-footprint (:default (substitution/zoom-candidates model with-pan-layer)))))))
+
+(deftest a-footprint-request-saturates-to-the-target-optics
+  (let [request (assoc (footprint-input (footprint-effect)) :normalized-throws [1.0 0.5])
+        proposal (substitution/zoom-candidates (target-model typed-target) request)
+        footprint (some #(when (= :preserve-footprint (:id %)) %) (:candidates proposal))
+        {:keys [requested-deg target-deg saturated?]} (first (:report footprint))]
+    (is (> requested-deg 52.0))
+    (is (= 52.0 target-deg (get-in footprint [:predicted-look :beam-angle-deg])))
+    (is (true? saturated?))))
+
+(deftest table-edits-reject-invalid-and-agent-writes-before-changing-the-model
+  (let [model (target-model typed-target)
+        rt (show/create-runtime {:model model :recovery false})
+        invalid (settings-message (assoc pair-edit :order [:preserve-footprint :preserve-degrees]))]
+    (try
+      (accepted! rt 1 :settings (settings-message pair-edit))
+      (let [before (get-in (show/export-show rt) [:model :settings rules/settings-scope])
+            invalid-order (show/submit! rt :settings invalid)
+            agent (show/submit! rt :settings (assoc (settings-message (assoc pair-edit :order nil))
+                                                   :source {:adapter :agent :id :actor}))]
+        (show/tick! rt 2)
+        (is (= :rejected (:status (deref invalid-order 1000 {}))))
+        (is (= :rejected (:status (deref agent 1000 {}))))
+        (is (= before (get-in (show/export-show rt) [:model :settings rules/settings-scope]))))
+      (finally (show/stop! rt))))
+  (let [saved (rules/edit-settings nil pair-edit)
+        complete (reduce (fn [settings i]
+                           (rules/edit-settings settings (assoc pair-edit :fixture-pair [(str i) :profile-b])))
+                         nil (range rules/max-overrides))]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"version 1"
+                          (persistence/freeze (assoc-in (target-model typed-target)
+                                                       [:settings rules/settings-scope] (assoc saved :schema "xrig-rules/2")))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"up to"
+                          (rules/edit-settings complete pair-edit)))
+    (is (= rules/max-overrides (count (:overrides complete))))))
+
+(deftest studio-settings-uses-the-same-fixture-pair-edit
+  (let [rt (show/create-runtime {:model (target-model typed-target) :recovery false})
+        app (web/app {:snapshot! (fn [_] (show/snapshot rt))
+                      :heartbeat! (constantly nil)
+                      :submit! (fn [type payload]
+                                 (let [reply (show/submit! rt type payload)]
+                                   (show/tick! rt 1)
+                                   reply))})
+        uri "/api/settings"
+        headers {"host" "localhost" "accept" "application/transit+json"}
+        payload (transit/encode (settings-message pair-edit))]
+    (try
+      (let [response (app {:request-method :post :uri uri
+                           :headers (assoc headers "content-type" "application/transit+json")
+                           :body (ByteArrayInputStream. (.getBytes ^String payload "UTF-8"))})
+            snapshot (:model (show/export-show rt))]
+        (is (= 200 (:status response)))
+        (is (= :preserve-footprint
+               (:default (substitution/zoom-candidates snapshot (footprint-input (footprint-effect))))))
+        (accepted! rt 2 :settings (settings-message (assoc pair-edit :order nil)))
+        (let [state (app {:request-method :get :uri uri :headers headers})]
+          (is (= 200 (:status state)))
+          (is (= {} (get-in (transit/decode (:body state)) [rules/settings-scope :overrides])))))
+      (finally (show/stop! rt)))))
