@@ -1,0 +1,52 @@
+{
+  "result": "pass",
+  "recording": {
+    "recordings": [
+      {
+        "id": "d8f39e83-3293-405a-8115-ae3e6d02ea3f",
+        "attached-to": {
+          "take-id": "studio-signal-proof.2",
+          "cue-id": "ember",
+          "instance-id": "0:2",
+          "start-beat": 26.41145833333333,
+          "end-beat": 30.56145833333333,
+          "kind": "run-take"
+        },
+        "frames": 55,
+        "frames-dropped": 0,
+        "truncated?": false,
+        "tracks": [
+          {
+            "kind": "audio",
+            "unit": "normalized",
+            "range": [
+              0,
+              1
+            ],
+            "dropped": 0,
+            "truncated?": false,
+            "id": "audio/rms",
+            "rows": 3,
+            "hash": "sha256:f728bf93496136755e71c8e897c5adb35d4aa0e9925fa98a7462b1c92394ec06"
+          },
+          {
+            "kind": "control",
+            "unit": "parameter",
+            "range": [
+              0,
+              1
+            ],
+            "dropped": 0,
+            "truncated?": false,
+            "id": "control/repl/ember/level@capture-proof",
+            "rows": 3,
+            "hash": "sha256:621df43a3b5bd4ad1baf07d264e28d31eed8103e66f33a6a00205f19d231ffae"
+          }
+        ]
+      }
+    ],
+    "captured-dmx-packets": 634,
+    "distinct-dmx-packets": 23,
+    "table": "Per-beat summary\nBeat\tLevel\tPeak\tOnset\n27\t0.535\t0.83\tYes\n28\t0.48\t0.48\t—"
+  }
+}
