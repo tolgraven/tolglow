@@ -153,10 +153,13 @@
         submit! show/submit!
         input! (fn [bytes]
                  (with-redefs [show/now-ms (constantly @time)
-                               show/submit! (fn [owner command]
-                                              (let [receipt (submit! owner :command command nil)]
-                                                (show/tick! owner (swap! time inc))
-                                                receipt))]
+                               show/submit! (fn submit-and-tick!
+                                              ([owner command] (submit-and-tick! owner :command command nil))
+                                              ([owner type command] (submit-and-tick! owner type command nil))
+                                              ([owner type command authority]
+                                               (let [receipt (submit! owner type command authority)]
+                                                 (show/tick! owner (swap! time inc))
+                                                 receipt)))]
                    (@receiver bytes)))
         mixer #(show/effect-group-channels runtime)
         motors #(filterv (fn [bytes] (= % (first bytes))) @sent)
