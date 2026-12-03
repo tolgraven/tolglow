@@ -1,0 +1,25 @@
+{
+  "upcoming": [
+    "due_beat",
+    "id",
+    "op",
+    "owner",
+    "group",
+    "intent",
+    "guarded"
+  ],
+  "ramps": [
+    "id",
+    "dest",
+    "progress",
+    "value",
+    "to",
+    "end_beat",
+    "owner"
+  ],
+  "recent": [
+    "id",
+    "status",
+    "reason"
+  ]
+}
