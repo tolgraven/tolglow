@@ -1,0 +1,12 @@
+
+Testing user
+{:case :forecast-and-look-combined, :same-look true, :look-version 2, :committed-frame 4}
+
+Testing tolglow.show.look-test
+
+Testing tolglow.automation.prediction-test
+
+Testing tolglow.agent-observation-test
+
+Ran 67 tests containing 1669 assertions.
+0 failures, 0 errors.
