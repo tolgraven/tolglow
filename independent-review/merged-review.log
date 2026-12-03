@@ -1,0 +1,17 @@
+Tolglow candidate 117e437f86596adc5b96d17428b07b754c551abe
+#1134 e63badfc85564ef0844a5bb671de7806576c2e2a
+Merged tree 49766085d0efb9e5c77ff8af520cef158182c4f1
+Afterglow 36bc3acb5bd0ef9dcd9fc0b81e04e13639f98924
+
+Testing user
+{:case :large-rig-known-group-count, :groups 4200, :ops 0, :response-bytes 176}
+{:case :current-contract, :milliseconds "ok", :duration-conversion-overflow-status 200, :replay-tool-class :read-only, :look-version 3}
+
+Testing tolglow.automation.prediction-test
+
+Testing tolglow.show.look-test
+
+Testing tolglow.agent-observation-test
+
+Ran 73 tests containing 1814 assertions.
+0 failures, 0 errors.
