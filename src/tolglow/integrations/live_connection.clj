@@ -10,8 +10,10 @@
   operations over its loopback HTTP endpoint; tests use a simulated Set.
 
   Operations (payload -> result):
-    :inspect-set     {} -> {:tracks [track] :tempo bpm :signature {:beats-per-bar n}
-                            :can-capture-midi? bool :live-version text}
+    :inspect-set     {:parameter-layout-binding text}
+                     -> {:tracks [track] :tempo bpm :signature {:beats-per-bar n}
+                         :can-capture-midi? bool :live-version text :parameter-layout-id text}
+                     Sync binds the layout ID to the show session on read-back.
                      track = {:track-id :index :name :kind :arm? :monitor :input
                               :group-track-id (nil when ungrouped)
                               :clips [{:clip-id :slot-index :name :length-beats :envelopes?}]
@@ -64,8 +66,10 @@
                      -> {:device-id :relayed n}: hands a slot layout to one
                      Tolglow parameters device (#625); the next inspect
                      reads back what it applied.
-    :set-parameter-values {:track-id :expected-name
+    :set-parameter-values {:track-id :expected-name :parameter-layout-id
                            :values [{:device :index :value}]} -> {:written n}
+                     A missing or obsolete layout ID refuses the entire batch
+                     before writing any slot.
     :ensure-launcher {:name :scroll-row} -> {:track-id :device-index :rack-created? :renamed?}
                      The cue launcher (#228): adopts the companion's own track
                      (empty, a Tolglow launcher track, or holding only a Drum

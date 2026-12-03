@@ -101,6 +101,8 @@
     this.relay = options.relay || null;
     this.watchSerial = 0;
     this.watchSession = options.watchSession || (String(new Date().getTime()) + "-" + Math.floor(Math.random() * 1e9));
+    this.parameterLayoutRevision = 0;
+    this.parameterLayoutBinding = null;
     // What the companion's own track is playing, for origin marking:
     // {host, slot, fired, changedAt, closers}. hostArrangement and hostRouted
     // are refreshed with the host track.
@@ -316,6 +318,9 @@
       ["float", "int", "enum"].indexOf(slot.type) >= 0 && finite(slot.min) && finite(slot.max) && slot.min < slot.max &&
       (slot.type !== "enum" || (Array.isArray(slot.choices) && slot.choices.length >= 2 && slot.choices.length <= 128));
   }
+  Session.prototype.parameterLayoutId = function () {
+    return this.watchSession + ":" + this.parameterLayoutRevision;
+  };
   // Hand a slot layout to the device: names, ranges, units, choices and banks
   // are parameter attributes only the device's own patcher can change.
   Session.prototype.configureParameterDevice = function (payload, mark) {
@@ -323,6 +328,8 @@
     var device = this.parameterDevice(track, payload["device-id"], payload.ordinal), slots = payload.slots;
     if (!Array.isArray(slots) || slots.length > SLOTS || !slots.every(validSlot)) fault("slots", "Name up to " + SLOTS + " valid parameter slots");
     if (!this.relay) fault("relay-unavailable", "This companion cannot reach parameter devices");
+    // Drop the previous binding before Max can apply the new slot attributes.
+    this.parameterLayoutRevision++;
     mark();
     this.relay(Number(device.id), {slots: slots, banks: Array.isArray(payload.banks) ? payload.banks : []});
     return {"device-id": "device:" + Number(device.id), relayed: slots.length};
@@ -333,6 +340,8 @@
   // the companion's own, so the slot's observer does not report it back
   // (Tolglow also drops the echo; this saves the round trip).
   Session.prototype.setParameterValues = function (payload, mark) {
+    if (payload["parameter-layout-id"] !== this.parameterLayoutId())
+      fault("stale-parameter-layout", "Sync the parameter device layout before writing its slots");
     var track = this.track(payload["track-id"], payload["expected-name"]), self = this, values = payload.values;
     if (!Array.isArray(values) || values.length > SLOTS * 8) fault("values", "Name up to " + (SLOTS * 8) + " slot values");
     var trackId = Number(track.id), watched = {}, devices = null;
@@ -389,13 +398,21 @@
   };
   Session.prototype.slotPathByIndex = function (index, slot) { return "live_set tracks " + index + " clip_slots " + slot; };
 
-  Session.prototype.inspectSet = function () {
+  Session.prototype.inspectSet = function (payload) {
     var song = this.object("live_set"), self = this;
     this.hostTrackId(true);
     var numerator = Number(this.read(song, "signature_numerator")), denominator = Number(this.read(song, "signature_denominator"));
     var app = this.api("live_app"), version = null;
     if (app && Number(app.id)) version = [app.call("get_major_version"), app.call("get_minor_version"), app.call("get_bugfix_version")].map(scalar).join(".");
-    return {tracks: this.trackIds().map(function (id, index) { return self.describeTrack(id, index); }),
+    var tracks = this.trackIds().map(function (id, index) { return self.describeTrack(id, index); });
+    // A restore can move a logical parameter without changing its visible
+    // attributes. Final sync binds this read-back to the restored show session.
+    var binding = payload && payload["parameter-layout-binding"];
+    if (typeof binding === "string" && binding.length && binding !== this.parameterLayoutBinding) {
+      this.parameterLayoutBinding = binding;
+      this.parameterLayoutRevision++;
+    }
+    return {tracks: tracks, "parameter-layout-id": this.parameterLayoutId(),
       tempo: Number(this.read(song, "tempo")),
       signature: {"beats-per-bar": numerator * 4 / denominator, "bars-per-phrase": 4},
       "can-capture-midi?": !!this.read(song, "can_capture_midi"), "live-version": version};
@@ -993,7 +1010,7 @@
 
   Session.prototype.run = function (op, payload, mark) {
     switch (op) {
-      case "inspect-set": return this.inspectSet();
+      case "inspect-set": return this.inspectSet(payload);
       case "ensure-launcher": return this.ensureLauncher(payload, mark);
       case "write-pads": return this.writePads(payload, mark);
       case "inspect-launcher": return this.inspectLauncher();

@@ -813,7 +813,10 @@ first callback is not taken for a performer's move.
 the REPL or an agent on an instance shown on a run track is sent to its slot
 (`set-parameter-values`) by the runtime's one writer thread: sends leave in
 the order the owner accepted them, coalesced per track, and a slow Live never
-adds threads. Only tracks whose device the last sync found are written. Each
+adds threads. Sync binds the read-back layout before writes resume. The
+companion rejects a delayed write from an earlier layout, even if a different
+parameter now uses the same slot. A companion without layout IDs can still sync
+and watch, but mirrored writes require the updated companion. Each
 write joins its slot's outstanding writes (up to 16, forgotten after 3 s); a
 value Live reports that matches any of them (within 1e-5 of a continuous
 range, half a step otherwise) is that write's echo and retires it and every

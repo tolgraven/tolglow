@@ -621,7 +621,7 @@
        ;; The bridge's device requests run in order across restores. The frame
        ;; owner never takes this lock.
        :device-io-lock (Object.)
-       :device-layout-session (Object.) :device-inbox [] :device-inbox-dropped 0
+       :device-layout-session (random-uuid) :device-inbox [] :device-inbox-dropped 0
        :device-outbox {} :device-flush? false :device-send! (:device-send! options) :device-writer (delay (device-writer))
        :device-sends {:requests 0 :executed 0 :failed 0 :not-connected 0}
        :device-cost {:samples 0 :total-ns 0 :max-ns 0 :max-values 0 :values 0}})))
@@ -2611,7 +2611,11 @@
   "Bounded external transport callbacks. Commands enter the same owner queue;
   the callback never waits for rendering or writes the show model."
   [runtime]
-  (let [epoch (get-in @(:state runtime) [:model :epoch])
+  (let [runs (:live-runs runtime)
+        ownership #(vector (get-in @(:state runtime) [:model :epoch]) (some-> runs deref :device-layout-session))
+        [epoch device-session] (if-let [lock (some-> runs deref :player-lock)]
+                                 (locking lock (ownership))
+                                 (ownership))
         manager (connections/sync (:connections runtime))
         current? #(and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch])))]
     {:envelope! #(sync-envelope runtime epoch)
@@ -2621,8 +2625,8 @@
                             (->> (vals (get-in @(:state runtime) [:model :instances]))
                                  (filter #(and (= cue-id (:cue-id %)) (= :running (:phase %))))
                                  (sort-by :order) last :id)))
-     :run-clip! (fn [event] (when (current?) (live-run-clip! runtime event)))
-     :parameter-device! (fn [event] (when (current?) (live-parameter-device-value! runtime event)))
+     :run-clip! (fn [event] (when (current?) (live-run-clip! runtime event device-session)))
+     :parameter-device! (fn [event] (when (current?) (live-parameter-device-value! runtime event device-session)))
      :events! (fn [event]
                 (when (current?)
                   (locking (:sync-input runtime)
@@ -2808,7 +2812,7 @@
 (defn- restore-live-device-layouts! [state model]
   (swap! state assoc
          :devices (assoc (live-devices/new-state) :layouts (get-in model live-devices/saved-layouts-path {}))
-         :device-layout-session (Object.) :device-layout-key nil :device-specs nil
+         :device-layout-session (random-uuid) :device-layout-key nil :device-specs nil
          :device-inbox [] :device-inbox-dropped 0 :device-outbox {}
          :mirror nil :player nil :inbox [] :inbox-dropped 0 :replies {} :end-replies {}))
 
@@ -2822,6 +2826,9 @@
    (reify java.util.concurrent.ThreadFactory
      (newThread [_ r] (doto (Thread. ^Runnable r "tolglow-live-parameter-devices") (.setDaemon true))))))
 
+(defn- device-write-sequences [values]
+  (into {} (keep (fn [{:keys [slot seq]}] (when seq [slot [seq]]))) values))
+
 (defn- send-device-writes!
   "Send one batch, one request per run track in track order. A write that did
   not execute forgets only its own expected echo (by sequence number)."
@@ -2831,14 +2838,15 @@
                     (if (live-sync/bridge-connected? (connections/sync (:connections runtime)))
                       (live-connection/request! (live-bridge-connection runtime) :set-parameter-values payload)
                       {:status :rejected :code :not-connected})))]
-    (doseq [[track-id {:keys [cue-id lane values]}] (sort-by key outbox)
+    (doseq [[track-id {:keys [cue-id lane values parameter-layout-id]}] (sort-by key outbox)
             :while (identical? session (:device-layout-session @state))]
       (let [ordered (map val (sort-by key values))
             payload {:track-id track-id :expected-name (live-runs/lane-track-name cue-id lane)
+                     :parameter-layout-id parameter-layout-id
                      :values (mapv #(dissoc % :slot :seq) ordered)}
             receipt (try (send! payload) (catch Exception error {:status :indeterminate :message (.getMessage error)}))
             status (:status receipt)
-            sequences (into {} (keep (fn [{:keys [slot seq]}] (when seq [slot [seq]]))) ordered)]
+            sequences (device-write-sequences ordered)]
         (locking (:player-lock @state)
           (when (identical? session (:device-layout-session @state))
             (swap! state (fn [s]
@@ -2872,10 +2880,26 @@
       (swap! state assoc :device-flush? false))))
 
 (defn- device-present?
-  "From the last sync: does this run track hold parameter device d?"
+  "From the last sync: is device d bound to the inspected slot layout?"
   [mirror]
-  (let [status (:parameter-devices mirror)]
-    (fn [cue-id lane device] (boolean (some #{device} (get-in status [[cue-id lane] :present]))))))
+  (let [status (:parameter-devices mirror)
+        layout-id (:parameter-layout-id mirror)]
+    (fn [cue-id lane device]
+      (let [{:keys [present stale]} (get status [cue-id lane])]
+        (and (string? layout-id) (not (str/blank? layout-id)) (some #{device} present) (not (some #{device} stale)))))))
+
+(defn- queue-device-writes [state layout-id writes]
+  (reduce (fn [s {:keys [track-id cue-id lane values]}]
+            (let [pending (get-in s [:device-outbox track-id])
+                  same-layout? (= layout-id (:parameter-layout-id pending))
+                  previous (:values pending)
+                  replaced (if same-layout? (select-keys previous (map :slot values)) previous)]
+              (-> s
+                  (update :devices live-devices/forget-writes track-id (device-write-sequences (vals replaced)))
+                  (assoc-in [:device-outbox track-id]
+                            {:cue-id cue-id :lane lane :parameter-layout-id layout-id
+                             :values (into (if same-layout? (or previous {}) {}) (map (juxt :slot identity)) values)}))))
+          (assoc state :device-flush? true) writes))
 
 (defn- advance-live-devices!
   "Step for parameter devices (#625) after each committed frame, on the owner
@@ -2888,47 +2912,45 @@
   (let [start (System/nanoTime)
         catalog (device-catalog model)
         lock (:player-lock @state)
-        [commands writes decoded]
+        [commands start-writer decoded]
         (locking lock
-          (let [;; At most device-events-per-cycle values are decoded per owner
-                ;; step; the rest stay queued, in order, for the next one.
-                [old _] (swap-vals! state update :device-inbox #(vec (drop device-events-per-cycle %)))
-                events (vec (take device-events-per-cycle (:device-inbox old)))
-                s (device-layouts @state model)
-                ctx {:model model :record (:record s) :mirror (:mirror s) :player (:player s) :catalog catalog
-                     :now-ms (now-ms runtime) :present? (device-present? (:mirror s))
-                     :envelope-fn #(run-clip-envelope runtime model)}
-                in (if (or (seq events) (live-devices/waiting? (:devices s)))
-                     ;; Live's data never costs the cycle its Tolglow writes.
-                     (try (live-devices/ingest (:devices s) ctx events)
-                          (catch Exception error
-                            {:state (-> (:devices s) (update-in [:counts :ingest-errors] (fnil inc 0))
-                                        (assoc :last-error (.getMessage error)))
-                             :commands []}))
-                     {:state (:devices s) :commands []})
-                out (live-devices/mirror-writes (:state in) ctx)]
-            (swap! state assoc :devices (:state out) :device-layout-key (:device-layout-key s))
-            [(:commands in) (:writes out) (count events)]))]
+          (if (not= (:epoch model) (get-in @(:state runtime) [:model :epoch]))
+            [[] nil 0]
+            (let [;; At most device-events-per-cycle values are decoded per owner
+                  ;; step; the rest stay queued, in order, for the next one.
+                  [old _] (swap-vals! state update :device-inbox #(vec (drop device-events-per-cycle %)))
+                  events (vec (take device-events-per-cycle (:device-inbox old)))
+                  s (device-layouts @state model)
+                  ctx {:model model :record (:record s) :mirror (:mirror s) :player (:player s) :catalog catalog
+                       :now-ms (now-ms runtime) :present? (device-present? (:mirror s))
+                       :envelope-fn #(run-clip-envelope runtime model)}
+                  in (if (or (seq events) (live-devices/waiting? (:devices s)))
+                       ;; Live's data never costs the cycle its Tolglow writes.
+                       (try (live-devices/ingest (:devices s) ctx events)
+                            (catch Exception error
+                              {:state (-> (:devices s) (update-in [:counts :ingest-errors] (fnil inc 0))
+                                          (assoc :last-error (.getMessage error)))
+                               :commands []}))
+                       {:state (:devices s) :commands []})
+                  {:keys [writes] :as out} (live-devices/mirror-writes (:state in) ctx)
+                  layout-id (get-in s [:mirror :parameter-layout-id])
+                  [previous _] (swap-vals! state (fn [s']
+                                                  (cond-> (assoc s' :devices (:state out) :device-layout-key (:device-layout-key s))
+                                                    (seq writes) (queue-device-writes layout-id writes))))]
+              [(:commands in) (when (and (seq writes) (not (:device-flush? previous))) (:device-writer previous))
+               (count events)])))]
     (doseq [c commands]
       (submit! runtime (assoc c :expected-epoch (:epoch model))))
-    (when (seq writes)
-      (let [[old _] (swap-vals! state (fn [s]
-                                        (-> (reduce (fn [s {:keys [track-id cue-id lane values]}]
-                                                      (let [replaced (keep (fn [{:keys [slot]}] (when-let [q (get-in s [:device-outbox track-id :values slot :seq])] [slot [q]]))
-                                                                           values)]
-                                                        (-> s
-                                                            ;; A queued value replaced before it was sent is never echoed.
-                                                            (update :devices live-devices/forget-writes track-id (into {} replaced))
-                                                            (update-in [:device-outbox track-id] merge {:cue-id cue-id :lane lane})
-                                                            (update-in [:device-outbox track-id :values]
-                                                                       (fnil into {}) (map (juxt :slot identity)) values))))
-                                                    s writes)
-                                            (assoc :device-flush? true))))]
-        (when-not (:device-flush? old)
-          (.execute ^java.util.concurrent.ExecutorService @(:device-writer old) #(drain-device-writes! runtime state)))))
+    (when start-writer
+      (.execute ^java.util.concurrent.ExecutorService @start-writer #(drain-device-writes! runtime state)))
     (let [ns (- (System/nanoTime) start)]
       (swap! state update :device-cost #(-> % (update :samples inc) (update :total-ns + ns) (update :max-ns max ns)
                                             (update :max-values (fnil max 0) decoded) (update :values (fnil + 0) decoded))))))
+
+(defn- queue-device-event [state event]
+  (if (< (count (:device-inbox state)) device-inbox-limit)
+    (update state :device-inbox conj event)
+    (update state :device-inbox-dropped inc)))
 
 (defn live-parameter-device-value!
   "Queue one slot value a Tolglow parameters device reported through the
@@ -2940,17 +2962,19 @@
     {:type :parameter-device-value :track-id t :slot n :value v
      :automation-state 0|1|2 :watch-session w :serial k}
   At most 1024 events wait; more are counted and dropped."
-  [runtime event]
-  (let [state (:live-runs runtime)]
-    (if-not (and state (:enabled? @state))
-      {:status :ignored :reason :disabled}
-      (let [event (update event :type #(if (string? %) (keyword %) %))
-            [old _] (swap-vals! state (fn [s] (if (< (count (:device-inbox s)) device-inbox-limit)
-                                                (update s :device-inbox conj event)
-                                                (update s :device-inbox-dropped inc))))]
-        (if (< (count (:device-inbox old)) device-inbox-limit)
-          {:status :queued}
-          {:status :dropped :reason :inbox-full})))))
+  ([runtime event]
+   (live-parameter-device-value! runtime event (some-> runtime :live-runs deref :device-layout-session)))
+  ([runtime event session]
+   (let [state (:live-runs runtime)]
+     (if-not (and state (:enabled? @state))
+       {:status :ignored :reason :disabled}
+       (let [event (update event :type #(if (string? %) (keyword %) %))
+             [old _] (swap-vals! state (fn [s] (cond-> s
+                                                (identical? session (:device-layout-session s)) (queue-device-event event))))]
+         (cond
+           (not (identical? session (:device-layout-session old))) {:status :ignored :reason :stale-show}
+           (< (count (:device-inbox old)) device-inbox-limit) {:status :queued}
+           :else {:status :dropped :reason :inbox-full}))))))
 
 (defn- observe-live-runs!
   "Fold the committed model into the run record. Pure fold; a failure is
@@ -3027,27 +3051,32 @@
   rendering. Needs a previous sync-live-runs!, which binds clips to takes.
   The Live bridge calls this for `run-clip` callbacks; the REPL can call it
   too. At most 256 events wait; more are counted and dropped."
-  [runtime event]
-  (let [state (:live-runs runtime)]
-    (if-not (and state (:enabled? @state) (:player @state))
-      {:status :ignored :reason (if (and state (:enabled? @state)) :not-synced :disabled)}
-      (let [model (:model @(:state runtime))
-            {:keys [beat bpm playing? time-ms]} (:transport model)
-            elapsed (if (and playing? time-ms) (/ (* (- (now-ms runtime) time-ms) (or bpm 120.0)) 60000.0) 0)
-            event (-> event
-                      (update :type #(if (string? %) (keyword %) %))
-                      (assoc :beat (live-runs/snap (+ (or beat 0) (max 0 elapsed)))))
-            [old _] (swap-vals! state (fn [s] (if (< (count (:inbox s [])) run-clip-inbox-limit)
-                                                (update s :inbox (fnil conj []) event)
-                                                (update s :inbox-dropped (fnil inc 0)))))]
-        ;; A clip start hands its track's slots back to Live playback (#625).
-        (when (= :clip-started (:type event))
-          (swap! state (fn [s] (if (< (count (:device-inbox s)) device-inbox-limit)
-                                 (update s :device-inbox conj {:type :clip-started :track-id (:track-id event)})
-                                 (update s :device-inbox-dropped inc)))))
-        (if (< (count (:inbox old [])) run-clip-inbox-limit)
-          {:status :queued}
-          {:status :dropped :reason :inbox-full})))))
+  ([runtime event]
+   (live-run-clip! runtime event (some-> runtime :live-runs deref :device-layout-session)))
+  ([runtime event session]
+   (let [state (:live-runs runtime)]
+     (if-not (and state (:enabled? @state))
+       {:status :ignored :reason :disabled}
+       (let [model (:model @(:state runtime))
+             {:keys [beat bpm playing? time-ms]} (:transport model)
+             elapsed (if (and playing? time-ms) (/ (* (- (now-ms runtime) time-ms) (or bpm 120.0)) 60000.0) 0)
+             event (-> event
+                       (update :type #(if (string? %) (keyword %) %))
+                       (assoc :beat (live-runs/snap (+ (or beat 0) (max 0 elapsed)))))
+             [old _] (swap-vals! state (fn [s]
+                                         (if (and (identical? session (:device-layout-session s)) (:player s))
+                                           (cond-> (if (< (count (:inbox s)) run-clip-inbox-limit)
+                                                     (update s :inbox conj event)
+                                                     (update s :inbox-dropped inc))
+                                             ;; A clip start hands its track's slots back to Live playback (#625).
+                                             (= :clip-started (:type event))
+                                             (queue-device-event {:type :clip-started :track-id (:track-id event)}))
+                                           s)))]
+         (cond
+           (not (identical? session (:device-layout-session old))) {:status :ignored :reason :stale-show}
+           (nil? (:player old)) {:status :ignored :reason :not-synced}
+           (< (count (:inbox old)) run-clip-inbox-limit) {:status :queued}
+           :else {:status :dropped :reason :inbox-full}))))))
 
 (defn- accepted-since
   "IDs of the commands `after` accepted that `before` had not, in acceptance
@@ -5832,7 +5861,7 @@
                                                  (live-runs/held-beats take) catalog))
         result (live-runs/sync! conn record
                                 (-> (merge {:parameter-devices {:specs specs :envelopes envelopes}} (dissoc options :watch?))
-                                    (assoc :check-current! check-current!)))
+                                    (assoc :check-current! check-current! :parameter-layout-binding (str session))))
         ;; Watch the bound run tracks: clip starts and stops, and every
         ;; parameter-device slot on them. Off with {:watch? false}.
         track-ids (vec (sort (distinct (vals (:tracks result)))))
@@ -5840,7 +5869,8 @@
                 (check-current!)
                 (let [r (live-connection/request! conn :watch-run-tracks {:track-ids track-ids})]
                   (cond-> (select-keys r [:status :result]) (:code r) (assoc :code (:code r)))))
-        mirror (cond-> (dissoc result :set) watch (assoc :watch watch))]
+        mirror (cond-> (assoc (dissoc result :set) :parameter-layout-id (get-in result [:set :parameter-layout-id]))
+                 watch (assoc :watch watch))]
     (locking (:player-lock @state)
       (check-current!)
       (swap! state (fn [s] (assoc s :mirror mirror :device-specs specs

@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const { createBridge, loopbackUrl } = require("../../../resources/devices/ableton-live/node_bridge.js");
+const { liveSet } = require("./live_set_fixture.js");
 
 function post(port, body, headers = {}) {
   const bytes = Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
@@ -54,6 +55,49 @@ test("timeout is indeterminate, duplicate is not retried, and late receipt can r
     assert.equal((await post(port, request)).body.status, "indeterminate"); assert.equal(sent.length, 1);
     bridge.receive({ id: "slow", "protocol-version": 1, status: "executed", result: { "recorded?": true } });
     assert.equal((await post(port, request)).body.status, "executed"); assert.equal(sent.length, 1);
+  } finally { await bridge.stop(); }
+});
+
+test("a delayed parameter write cannot reach a slot in the restored layout", async () => {
+  const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }] });
+  const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
+  const target = { "track-id": "track:" + track.id, "expected-name": "Tolglow run a" };
+  const setup = { ...target, "device-id": "device:" + device.id, ordinal: 0 };
+  const level = { index: 5, name: "Level", "short-name": "Level", type: "float", min: 0, max: 1 };
+  const aim = { index: 5, name: "Aim X", "short-name": "Aim X", type: "float", min: -1, max: 1 };
+  let delayed, deliveryCount = 0;
+  const bridge = testBridge({ timeoutMs: 40, sendToMax: (_, text) => {
+    const request = JSON.parse(text);
+    if (request.id === "old-value") { delayed = request; deliveryCount++; }
+    else bridge.receive(live.adapter.handle(request));
+  } });
+  const { port } = await startTestBridge(bridge);
+  const send = (id, op, payload) => post(port, scoped({ id, op, payload }));
+  try {
+    await send("original-configuration", "configure-parameter-device", { ...setup, slots: [level] });
+    const original = (await send("original-layout", "inspect-set", { "parameter-layout-binding": "original-show" })).body.result;
+    const oldPayload = { ...target, "parameter-layout-id": original["parameter-layout-id"], values: [{ device: 0, index: 5, value: 0.83 }] };
+    const unknown = await send("old-value", "set-parameter-values", oldPayload);
+    assert.deepEqual([unknown.status, unknown.body.status], [504, "indeterminate"]);
+
+    await send("restored-configuration", "configure-parameter-device", { ...setup, slots: [{ ...level, index: 0 }, aim] });
+    const restored = (await send("restored-layout", "inspect-set", { "parameter-layout-binding": "restored-show" })).body.result;
+    assert.equal(device.params[6].props.name, "Aim X");
+    const priorValue = device.params[6].props.value;
+    await send("watch-restored", "watch-run-tracks", { "track-ids": [target["track-id"]] });
+    bridge.receive(live.adapter.handle(delayed));
+    const late = await send("old-value", "set-parameter-values", oldPayload);
+    assert.deepEqual([late.body.status, late.body.error?.code, device.params[6].props.value], ["rejected", "stale-parameter-layout", priorValue]);
+    assert.equal(deliveryCount, 1, "checking the receipt does not retry the operation");
+
+    const freshPayload = { ...target, "parameter-layout-id": restored["parameter-layout-id"], values: [{ device: 0, index: 0, value: 0.61 }] };
+    assert.equal((await send("restored-value", "set-parameter-values", freshPayload)).body.status, "executed");
+    assert.equal(device.params[1].props.value, Math.fround(0.61));
+    const stable = (await send("reinspect-restored-show", "inspect-set", { "parameter-layout-binding": "restored-show" })).body.result;
+    assert.equal(stable["parameter-layout-id"], restored["parameter-layout-id"]);
+    await send("bind-equivalent-display", "inspect-set", { "parameter-layout-binding": "second-restored-show" });
+    const unchangedDisplay = await send("earlier-binding", "set-parameter-values", freshPayload);
+    assert.equal(unchangedDisplay.body.error?.code, "stale-parameter-layout", "binding again needs no changed slot attributes");
   } finally { await bridge.stop(); }
 });
 

@@ -72,6 +72,7 @@
           :exclusive-arm? exclusive-arm? :can-capture-midi? can-capture-midi? :capture-bars capture-bars
           :envelope-lanes? envelope-lanes? :scenes scenes :insert-joins-group? insert-joins-group?
           :device-insert? device-insert? :relay? relay? :device-applies? device-applies? :parameter-writes []
+          :parameter-layout-session (str (random-uuid)) :parameter-layout-revision 0
           :watched [] :song-beat 0 :playing {} :selected nil :faults {} :requests []})))
 
 (defn- next-id! [live prefix]
@@ -183,13 +184,20 @@
   [live name]
   (swap! live update :tracks (fn [ts] (mapv #(assoc % :companion? (= name (:name %))) ts))))
 
+(defn- parameter-layout-id [state]
+  (str (:parameter-layout-session state) ":" (:parameter-layout-revision state)))
+
 (defn- execute [live op payload]
   (let [state @live]
     (case op
-      :inspect-set {:status :executed
-                    :result {:tracks (mapv public-track (:tracks state)) :tempo (:tempo state)
-                             :signature (:signature state) :can-capture-midi? (:can-capture-midi? state)
-                             :live-version "simulated"}}
+      :inspect-set (let [binding (:parameter-layout-binding payload)
+                         state (if (and (string? binding) (seq binding) (not= binding (:parameter-layout-binding state)))
+                                 (swap! live #(-> % (assoc :parameter-layout-binding binding) (update :parameter-layout-revision inc)))
+                                 state)]
+                     {:status :executed
+                      :result {:tracks (mapv public-track (:tracks state)) :tempo (:tempo state)
+                               :signature (:signature state) :can-capture-midi? (:can-capture-midi? state)
+                               :parameter-layout-id (parameter-layout-id state) :live-version "simulated"}})
       :ensure-track (if (:host? payload)
                       ;; Like the companion: the host is wherever the device is now, and
                       ;; only an empty or Tolglow-named track may be adopted.
@@ -290,7 +298,8 @@
           (nil? d) (rejected :stale-device)
           (not= (:ordinal payload) (get-in state [:tracks i :parameter-devices d :ordinal])) (rejected :device-renamed)
           (not (:relay? state)) (rejected :relay-unavailable)
-          :else (do (when (:device-applies? state)
+          :else (do (swap! live update :parameter-layout-revision inc)
+                    (when (:device-applies? state)
                       (swap! live update-in [:tracks i :parameter-devices d :parameters]
                              (fn [ps] (reduce (fn [ps {:keys [index name type min max]}]
                                                 (update ps index #(assoc % :name name :min (double min) :max (double max)
@@ -302,6 +311,7 @@
       (let [[i code] (check-track state payload)
             devices (when i (into {} (map-indexed (fn [n d] [(:ordinal d) n])) (get-in state [:tracks i :parameter-devices])))]
         (cond
+          (not= (:parameter-layout-id payload) (parameter-layout-id state)) (rejected :stale-parameter-layout)
           code (rejected code)
           (some #(not (contains? devices (:device %))) (:values payload)) (rejected :parameter-device-missing)
           :else (do (swap! live (fn [s]

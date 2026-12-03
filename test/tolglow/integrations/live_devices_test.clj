@@ -371,8 +371,10 @@
               (submit! 12.25 {:op :param/set :instance-id (:id instance) :param :level :value 0.2 :source {:adapter :studio :session-id "b"}})
               (tick! 12.5)
               (is (wait-for #(seq @sent)))
-              (is (= [{:track-id track-id :expected-name "Tolglow run a" :values [{:device 0 :index (:index level) :value 0.2}]}] @sent)
-                  "the payload names the device slot; sequence numbers stay on the host")
+              (is (= [{:track-id track-id :expected-name "Tolglow run a"
+                       :parameter-layout-id (get-in result [:set :parameter-layout-id])
+                       :values [{:device 0 :index (:index level) :value 0.2}]}] @sent)
+                  "the payload names the inspected slot; sequence numbers stay on the host")
               (show/live-parameter-device-value! rt {:type :parameter-device-value :track-id track-id :slot (:slot level)
                                                      :value 0.2 :automation-state 2 :watch-session "w" :serial 3})
               (tick! 12.6) (tick! 12.7)
@@ -679,6 +681,95 @@
                      (vec (for [[owner op] @requests :when (and (= :old owner) (not= :settled op))] op)))
                   "the old plan sends nothing after its parked request")))
           (finally (deliver release true) (show/stop! rt)))))))
+
+(deftest a-restored-slot-refuses-delayed-values-and-callbacks
+  (let [model (model-with registry)
+        keys (:keys (devices/slot-keys effect {} nil))
+        layout (assoc (devices/allocate nil keys) :seeded? true)
+        level-key [:level nil]
+        aim-key [:aim 0]
+        old-slot (get-in layout [:slots level-key])
+        new-slot (get-in layout [:slots aim-key])
+        restored (-> layout (assoc-in [:slots level-key] new-slot) (assoc-in [:slots aim-key] old-slot))
+        source (persistence/write-string (assoc-in model devices/saved-layouts-path {:a restored}))
+        track (runs/lane-track-name :a 0)
+        remote (fake/create {:companion? false :tracks [{:name track}]})
+        _ (fake/add-parameter-device! remote track)
+        conn (live/open (fake/transport remote) {})
+        old-write (promise)
+        fresh-write (promise)
+        sent? (atom false)
+        release (promise)
+        rt (show/create-runtime {:model (assoc-in model devices/saved-layouts-path {:a layout})
+                                 :sink {:send! (fn [_ _])} :workspace-options nil :phrase-capture false
+                                 :live-runs {:record-id "callback-order"
+                                             :device-send! (fn [payload]
+                                                             (if (compare-and-set! sent? false true)
+                                                               (do (deliver old-write payload) {:status :indeterminate})
+                                                               (let [receipt (live/request! conn :set-parameter-values payload)]
+                                                                 (deliver fresh-write [payload receipt])
+                                                                 receipt)))}})
+        submit! (fn [time type payload]
+                  (let [receipt (show/submit! rt type payload)]
+                    (show/tick! rt time)
+                    (deref receipt 5000 ::missing)))
+        launch! (fn [time] (:instance-id (submit! time :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})))
+        level! (fn [time instance-id value]
+                 (submit! time :command {:op :param/set :instance-id instance-id :param :level :value value}))
+        slot (fn [index] (select-keys (get-in (fake/parameter-device remote track 0) [:parameters index]) [:name :value]))]
+    (try
+      (show/tick! rt 0)
+      (let [recorded (launch! 500)]
+        (is (= :accepted (:status (submit! 1000 :command {:op :instance/end :instance-id recorded :force? true})))))
+      (let [original-sync (show/sync-live-runs! rt conn)
+            track-id (get-in original-sync [:tracks [:lane :a 0]])
+            clip-id (get-in original-sync [:clips "callback-order.1" :clip-id])
+            original-instance (launch! 1500)
+            {:keys [parameter-device! run-clip!]} (show/sync-callbacks rt)
+            admitted-value (promise)
+            admitted-clip (promise)
+            old-event {:type :parameter-device-value :track-id track-id :slot old-slot :value 0.61
+                       :automation-state 0 :watch-session "old-watch" :serial 17}
+            clip-event {:type :clip-started :track-id track-id :clip-id clip-id :watch-session "old-watch" :serial 18}
+            real-parameter! show/live-parameter-device-value!
+            real-clip! show/live-run-clip!
+            pause (fn [admitted queue!]
+                    (fn [& args]
+                      (deliver admitted true)
+                      (when (true? (deref release 10000 false)) (apply queue! args))))]
+        (is (:complete? original-sync))
+        (is (= :accepted (:status (level! 2000 original-instance 0.83))))
+        (let [pending-write (deref old-write 5000 ::missing)]
+          (is (= (get-in original-sync [:set :parameter-layout-id]) (:parameter-layout-id pending-write)))
+          (let [fresh-sync (with-redefs [show/live-parameter-device-value! (pause admitted-value real-parameter!)
+                                         show/live-run-clip! (pause admitted-clip real-clip!)]
+                             (let [pending-value (future (parameter-device! old-event))
+                                   pending-clip (future (run-clip! clip-event))
+                                   sync (try
+                                          (is (true? (deref admitted-value 5000 false)))
+                                          (is (true? (deref admitted-clip 5000 false)))
+                                          (is (= :accepted (:status (submit! 2500 :import {:source source}))))
+                                          (show/sync-live-runs! rt conn)
+                                          (finally (deliver release true)))]
+                               (is (= {:status :ignored :reason :stale-show} (deref pending-value 5000 ::missing)))
+                               (is (= {:status :ignored :reason :stale-show} (deref pending-clip 5000 ::missing)))
+                               (is (empty? (:inbox @(:live-runs rt))))
+                               (is (empty? (:device-inbox @(:live-runs rt))))
+                               sync))
+                instance (launch! 3000)
+                before (slot old-slot)
+                late (live/request! conn :set-parameter-values pending-write)]
+            (is (:complete? fresh-sync))
+            (is (= "aim X" (:name before)))
+            (is (= [:rejected :stale-parameter-layout] [(:status late) (:code late)]))
+            (is (= before (slot old-slot)))
+            (is (= :accepted (:status (level! 3500 instance 0.62))))
+            (let [[payload receipt] (deref fresh-write 5000 [nil nil])]
+              (is (= (get-in fresh-sync [:set :parameter-layout-id]) (:parameter-layout-id payload)))
+              (is (= :executed (:status receipt)))
+              (is (= {:name "Level" :value 0.62} (slot new-slot)))
+              (is (= 0.0 (get-in @(:state rt) [:model :instances instance :params :aim 0])))))))
+      (finally (deliver release true) (show/stop! rt)))))
 
 (deftest a-performer-picking-an-earlier-value-is-a-move-not-an-echo
   ;; Delta review of #769, finding A: without the companion's receipt the
