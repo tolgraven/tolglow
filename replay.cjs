@@ -103,20 +103,31 @@ async function capture(browser, mode) {
     const waveform = crypto.createHash("sha256").update(trace).digest("hex");
     await page.locator("#push-display").screenshot({ path: path.join(destination, `${mode}.png`), animations: "disabled" });
 
+    let motion;
     if (mode === "after") {
       assert.deepEqual(values.map(({ text }) => text), ["0.8", "Smooth", "0.12346", "-0.5", "0", "0.75", "7/6", "Off"]);
       assert.equal(values[6].unit, "beats");
       assert.ok(values.every(({ width, contentWidth }) => contentWidth <= width));
-      const next = structuredClone(fixture);
-      next.parameters.slice(2, 6).forEach((entry) => { entry["effective-value"][1] = -0.25; });
-      await page.evaluate((view) => window.tolglowPushDisplay.update(view), next);
-      await page.waitForFunction(() =>
-        document.querySelector('.push-parameter[data-encoder="3"] .push-compact-value')?.firstChild?.textContent === "-0.25");
-      assert.deepEqual(await page.locator(".push-compact-value").evaluateAll((nodes) =>
-        nodes.map((node) => node.firstChild.textContent)), ["0.8", "Smooth", "0.12346", "-0.25", "0", "0.75", "7/6", "Off"]);
+      motion = [];
+      for (const [label, tilt] of [["updated", -0.25], ["returned", -0.5]]) {
+        const next = structuredClone(fixture);
+        next.parameters.slice(2, 6).forEach((entry) => { entry["effective-value"][1] = tilt; });
+        await page.evaluate((view) => window.tolglowPushDisplay.update(view), next);
+        await page.waitForFunction((value) =>
+          document.querySelector('.push-parameter[data-encoder="3"] .push-compact-value')?.firstChild?.textContent === value, String(tilt));
+        const frameValues = await page.locator(".push-compact-value").evaluateAll((nodes) =>
+          nodes.map((node) => node.firstChild.textContent));
+        const expected = values.map(({ text }, i) => i === 3 ? String(tilt) : text);
+        assert.deepEqual(frameValues, expected);
+        const frameTrace = await page.locator(".push-audio svg").evaluate((node) => node.outerHTML);
+        assert.equal(frameTrace, trace);
+        const filename = `tilt-${label}.png`;
+        await page.locator("#push-display").screenshot({ path: path.join(destination, filename), animations: "disabled" });
+        motion.push({ filename, tilt, values: frameValues });
+      }
     }
     assert.deepEqual(errors, []);
-    return { values, waveform };
+    return { values, waveform, motion };
   } finally {
     await page.close();
     await new Promise((resolve) => server.close(resolve));

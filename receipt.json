@@ -121,7 +121,37 @@
         "encoder": 7
       }
     ],
-    "waveform": "0861249bed650fca6b0d0098f127d17df1f59cff8541dedc2ed970bb89fd5381"
+    "waveform": "0861249bed650fca6b0d0098f127d17df1f59cff8541dedc2ed970bb89fd5381",
+    "motion": [
+      {
+        "filename": "tilt-updated.png",
+        "tilt": -0.25,
+        "values": [
+          "0.8",
+          "Smooth",
+          "0.12346",
+          "-0.25",
+          "0",
+          "0.75",
+          "7/6",
+          "Off"
+        ]
+      },
+      {
+        "filename": "tilt-returned.png",
+        "tilt": -0.5,
+        "values": [
+          "0.8",
+          "Smooth",
+          "0.12346",
+          "-0.5",
+          "0",
+          "0.75",
+          "7/6",
+          "Off"
+        ]
+      }
+    ]
   },
   "singleAxisRefresh": true
 }

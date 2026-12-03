@@ -1,0 +1,19 @@
+{
+  "pixelChangeBounds": [
+    383,
+    144,
+    396,
+    153
+  ],
+  "tiltReadouts": [
+    -0.5,
+    -0.25,
+    -0.5
+  ],
+  "holdMilliseconds": [
+    1500,
+    2200,
+    1200
+  ],
+  "returnedToInitialPixels": true
+}

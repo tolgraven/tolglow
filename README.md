@@ -9,3 +9,11 @@ The before image uses the production bundle at `407879273c21721b6db00a8c8104f606
 ![Updated display with the individual Pan, Tilt, Roll and Spread values](after.png)
 
 [Render measurements](receipt.json) · [Replay script](replay.cjs)
+
+## Tilt-only motion
+
+The production display receives two additional snapshots. Tilt changes from `-0.5` to `-0.25` and returns to `-0.5`. The seven other values and waveform match on every frame. Comparing the original Chromium screenshots confines the changed pixels to the Tilt readout. The last screenshot matches the first pixel for pixel. The 4.9-second animation presents those three screenshots with holds long enough to read each value. It uses software rendering and injected display data.
+
+![Tilt changes to minus 0.25 and returns to minus 0.5 while the other encoder values remain steady](tilt-update.gif)
+
+[Pixel comparison and timings](motion-receipt.json) · [Animation script](make-motion.py)
