@@ -1793,7 +1793,7 @@ and includes the target's lighting budget where enabled. If the cue aims at
 an unreachable point, the look includes the authored `:aim` and the renderer's
 `:aim-reachable?` result.
 
-### Prefer a zoom candidate for a fixture-type pair
+### Prefer a fixture fallback order
 
 Pass `:normalized-throws [source target]` to `zoom-candidates` when both aim
 points are known. Supply the distances from the respective heads to their aim
@@ -1824,16 +1824,20 @@ fixtures and shows without a preference use the built-in order. An absent throw,
 unreachable aim, or native layer that rewrites the aim point falls through
 to the next valid candidate.
 
-In **Rig & space → Zoom fallback order**, select the source and target fixture
-types. The selectors list published types, patched types and types in saved
-preferences. Use **Up** and **Down** to reorder the candidates and **Save order**
+In **Rig & space → Fixture fallback order**, choose **Zoom** or **Aim**, then
+select the source and target fixture types. The selectors list published types,
+patched types and types in saved preferences. Use **Up** and **Down** to
+reorder the candidates and **Save order**
 to apply the edit. **Restore default** clears the saved row. The open panel shows
 committed changes from the REPL after the show projection updates. Both paths use
 the same settings owner through `:settings` and Transit `POST /api/settings`.
 Studio includes the prior saved order with the edit. The owner rejects an edit
 if that pair’s order changed before the write, and the panel shows the current
-order. The editor shows the footprint rule’s prerequisites. To check a particular cue’s
-eligibility, run `zoom-candidates` with its authored aim and measured throws.
+order. In the REPL, use `:attribute :aim` and an order containing
+`:travel-to-level`, `:travel-to-colour`, `:static` and `:drop` once each.
+Inspect a particular cue with `zoom-candidates` for zoom or with the
+[aim sweep recipe](effect-recipes.md#carry-an-aim-sweep-across-static-washes)
+for aim.
 The remaining rules are tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
 
 ## Tell the agent what the night should feel like

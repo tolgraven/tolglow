@@ -75,3 +75,19 @@
     (is (:stale? (zoom/model repl-edit)))
     (is (not (:dirty? (zoom/model repl-edit))))
     (is (nil? (zoom/save repl-edit :save "obsolete")))))
+
+(deftest aim-and-zoom-orders-use-the-same-owner-with-independent-rows
+  (let [with-zoom (saved selected footprint-order 5)
+        aim (zoom/select-attribute with-zoom :aim)
+        draft (-> aim (zoom/move :static -1) (zoom/move :static -1))
+        order [:static :travel-to-level :travel-to-colour :drop]
+        {{:keys [body]} :studio/http pending :db} (zoom/save draft :save "aim")
+        committed (-> (zoom/receipt pending show-owner "aim" 6 nil)
+                      (assoc-in (into scope [:overrides pair :aim]) order)
+                      (assoc-in [:server-projection :view :revision] 6))]
+    (is (= [:travel-to-level :travel-to-colour :static :drop] (:order (zoom/model aim))))
+    (is (= {:fixture-pair pair :attribute :aim :order order :expected-order nil} (:values body)))
+    (is (= pending (zoom/select-attribute pending :zoom)))
+    (is (= order (:saved (zoom/model committed))))
+    (is (= footprint-order (:saved (zoom/model (zoom/select-attribute committed :zoom)))))
+    (is (= order (:saved (zoom/model (-> committed (zoom/select-attribute :zoom) (zoom/select-attribute :aim))))))))
