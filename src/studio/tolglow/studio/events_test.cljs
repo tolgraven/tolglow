@@ -1856,6 +1856,40 @@
     (is (= "Replacement" (get-in payload [:midi :expected-input-name])))
     (is (nil? (get-in payload [:midi :output-index])))))
 
+(deftest migrated-audio-id-survives-either-start-acknowledgement-order
+  (let [old {:mixer-index 7 :mixer-name "Loopback" :channels 1}
+        original {:device-id "coreaudio:original" :name "Loopback"}
+        state {:visible? true :devices-requested? true :audio {:config old}
+               :audio-form-loaded? true :audio-dirty? true
+               :audio-form (assoc connections/audio-defaults :input "7" :expected-name "Loopback" :channels "2")
+               :inputs [original]}
+        db {:connections state}
+        start (transition db [:connections/audio-start])
+        requested (get-in start [:fx 0 1 :body])
+        started {:state :starting :config requested}
+        token (connections/token db)
+        push (fn [value status] (:db (transition (assoc-in value [:show :connection-status :audio] status) [:connections/pushed])))
+        reply (fn [value] (:db (transition value [:connections/action-complete token :audio-start started])))]
+    (is (= "coreaudio:original" (:device-id requested)))
+    (doseq [ordering [:push-first :reply-first]]
+      (let [result (case ordering
+                     :push-first (reply (push (:db start) started))
+                     :reply-first (push (reply (:db start)) started))
+            stopped (push result (assoc started :state :stopped))
+            replaced (assoc-in stopped [:connections :inputs]
+                               [(assoc original :name "Renamed") {:device-id "coreaudio:replacement" :name "Loopback"}])]
+        (is (= "device:coreaudio:original" (get-in result [:connections :audio-form :input])) (name ordering))
+        (is (= "coreaudio:original" (:device-id (connections/audio-payload replaced))) (name ordering))))))
+
+(deftest legacy-audio-migration-rejects-a-duplicate-stable-id
+  (let [db {:connections {:visible? true
+                          :audio-form (assoc connections/audio-defaults :input "7" :expected-name "Loopback")
+                          :inputs [{:device-id "coreaudio:duplicate" :name "Loopback"}
+                                   {:device-id "coreaudio:duplicate" :name "Other"}]}}
+        result (transition db [:connections/audio-start])]
+    (is (nil? (:fx result)))
+    (is (seq (get-in result [:db :connections :errors :audio-start])))))
+
 (deftest connection-mappings-preserve-musical-values-and-namespaced-identities
   (let [db (assoc base :connections
                   {:sync-form (assoc-in connections/sync-defaults [:live :pairing]
