@@ -1,0 +1,18 @@
+Tolglow 70feb59ac020e6f874600a84dfdeeff0e1cd924f · Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-836-owner.fJJ4FU/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-836-owner.fJJ4FU/tmp
+
+lein test tolglow.flash-guard-test
+
+lein test tolglow.effects.selection-test
+
+lein test tolglow.lighting-scenes-test
+
+lein test tolglow.output-response-test
+
+lein test tolglow.lighting-capacity-test
+
+lein test tolglow.effects.post-test
+
+Ran 72 tests containing 1426 assertions.
+0 failures, 0 errors.

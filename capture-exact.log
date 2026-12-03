@@ -1,0 +1,8 @@
+Tolglow 70feb59ac020e6f874600a84dfdeeff0e1cd924f · Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-836-capture.NGLBOI/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-836-capture.NGLBOI/tmp
+{:frames 160, :selected-count 1, :capacity-share 0.125, :peak-bright-rises-per-second 5, :limiting-frames 0, :arm :small-off, :owner-guard-events {}}
+{:frames 160, :selected-count 1, :capacity-share 0.125, :peak-bright-rises-per-second 5, :limiting-frames 0, :arm :small-on, :owner-guard-events {}}
+{:frames 160, :selected-count 32, :capacity-share 0.8205128205128205, :peak-bright-rises-per-second 5, :limiting-frames 0, :arm :large-off, :owner-guard-events {}}
+{:frames 160, :selected-count 32, :capacity-share 0.8205128205128205, :peak-bright-rises-per-second 3, :limiting-frames 132, :arm :large-on, :owner-guard-events {:limiting 1}}
+{:frames 160, :selected-count 32, :capacity-share 0.8205128205128205, :peak-bright-rises-per-second 5, :limiting-frames 0, :arm :human-on, :owner-guard-events {}}
