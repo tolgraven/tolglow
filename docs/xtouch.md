@@ -184,6 +184,12 @@ the main unit with nothing device-specific.
 | BANK / CHANNEL | Move the committed window; SHIFT: first/last page | Same |
 | PLAY / STOP | Local transport. Ignored while an external clock owns play and stop (see below). LEDs follow the transport either way. | Same |
 
+A touched cue fader holds a running cue's scalar numeric parameter against
+agents. Lifting a finger starts the show's grace period for
+[performer holds](scheduler.md#performer-holds-and-the-order-of-writes-on-one-line).
+A parameter write from an MCU encoder starts grace immediately, as does a
+fader write to a boolean, enum or component binding.
+
 **Scribble strips.** Row 1 names the strip (or the encoder item in PLUG-IN
 and USER), row 2 shows the value the encoder controls, else the fader's.
 Colours follow the script's rules with hue matching as the default

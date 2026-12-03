@@ -238,11 +238,12 @@
    :composition-stop :dependent :response :dependent :response-release :dependent :response-delete :dependent
    :page-generate :dependent :modulation-start :dependent :waveform :dependent :modulation-stop :dependent
    :aim-path :dependent :modulation-cue :dependent :variable-block :dependent :audio-return-configure :dependent
-   :settings :dependent :auto :dependent :import :dependent})
+   :settings :dependent :auto :dependent :import :dependent :agent-goal :dependent})
 
 (def ^:private independent-ops
   #{:blackout/set :master/set :transport/set :param/set :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select
+    :holds/clear :holds/release-session
     :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set :group/apply :effect-selection/configure :effect-selection/toggle
