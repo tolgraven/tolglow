@@ -46,6 +46,7 @@
                     {:open! (fn [receive!] (swap! receivers assoc unit receive!) unit)
                      :send! (fn [_ batch] (swap! sent update unit (fnil into []) batch))
                      :close! (fn [_] (swap! sent update unit (fnil conj []) :closed))})
+        receive! (fn [unit & messages] (doseq [bytes messages] ((get @receivers unit) bytes)))
         submit! show/submit!
         owner! (fn [f]
                  (with-redefs [show/now-ms (constantly @time)
@@ -58,7 +59,8 @@
                                                  receipt)))]
                    (f)))]
     {:runtime runtime :time time :sent sent :transport transport :owner! owner!
-     :input! (fn [unit & messages] (owner! #(doseq [bytes messages] ((get @receivers unit) bytes))))
+     :receive! receive!
+     :input! (fn [unit & messages] (owner! #(apply receive! unit messages)))
      :tick! #(show/tick! runtime (swap! time inc))}))
 
 (defn- submit! [{:keys [runtime tick!]} payload]
@@ -236,6 +238,57 @@
           (is (= (/ 8192.0 16383.0) (:master (model-of h))))
           (input! :ext [0x90 112 127] [0xe8 0 0])
           (is (= (/ 8192.0 16383.0) (:master (model-of h))) "The extender has no master fader")))
+      (finally (show/stop! runtime)))))
+
+(deftest absolute-cue-fader-samples-do-not-wait-for-the-show-owner
+  (let [{:keys [runtime input! receive!] :as h} (harness)]
+    (try
+      (let [{:keys [refresh!]} (desk! h)
+            level #(get-in (latest h :c0) [:params :level])
+            edits #(dec (count (:nodes (show/operator-history runtime))))]
+        (launch! h :c0)
+        (refresh!)
+        (input! :main [0x90 105 127])
+        (take-sent! h :main)
+        (let [ingress (future
+                        (receive! :main [0xe1 0 32] [0xe1 0 48] [0xe1 0 80])
+                        :queued)]
+          (try
+            (is (= :queued (deref ingress 1000 ::waiting))
+                "The receiver queues all positions while the show owner is between cycles")
+            (is (= 0.5 (level)) "Enqueueing leaves the committed level alone")
+            (is (zero? (edits)) "The touch is still open")
+            (is (not-any? #(= 0xe1 (first %)) (take-sent! h :main)))
+            (finally
+              (when-not (realized? ingress) (future-cancel ingress)))))
+        (input! :main [0x90 105 0])
+        (is (= (/ 10240.0 16383.0) (level)) "Release follows the last accepted position")
+        (is (= 1 (edits)))
+        (is (some #{[0xe1 0 80]} (take-sent! h :main)) "The motor reasserts the new value after lift")
+
+        (input! :main [0x90 105 127] [0xe1 0 20] [0x90 105 0])
+        (is (= (/ 2560.0 16383.0) (level)) "A new gesture has its own sample sequence")
+        (is (= 2 (edits))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-rejected-cue-fader-sample-keeps-the-issued-sequence
+  (let [{:keys [runtime input! receive! tick!] :as h} (harness)]
+    (try
+      (let [{:keys [main refresh!]} (desk! h)
+            level #(get-in (latest h :c0) [:params :level])]
+        (launch! h :c0)
+        (refresh!)
+        (input! :main [0x90 105 127])
+        (receive! :main [0xe1 0 32] [0xe1 0 48])
+        (dotimes [_ 254]
+          (show/submit! runtime {:op :master/set :value 1.0 :source {:adapter :repl :session-id "xt-test"}}))
+        (receive! :main [0xe1 0 56])
+        (is (= :rejected (get-in (device-session/snapshot main) [:last-ack :status])))
+        (tick!)
+        (is (= (/ 6144.0 16383.0) (level)) "The owner committed both earlier queued positions")
+        (input! :main [0xe1 0 80] [0x90 105 0])
+        (is (= (/ 10240.0 16383.0) (level)) "A new position advances past already committed sequences")
+        (is (= 2 (count (:nodes (show/operator-history runtime))))))
       (finally (show/stop! runtime)))))
 
 (deftest held-cues-select-launch-and-typed-encoders

@@ -125,13 +125,26 @@
   (gesture/release (-> state (update :touches dissoc strip) (update :sent dissoc [:fader strip]))
                    (fader-control-id strip) (:time-ms envelope) (contains? (:touches state) strip)))
 
+(defn- sample-fader-position [state {:keys [control-id] :as active} write]
+  ;; Absolute positions do not depend on the result of the preceding sample.
+  ;; Keep the issued sequence even if the latest receipt is rejected.
+  (let [position-edit (if (= :accepted (:status active))
+                        (-> active
+                            (dissoc :pending)
+                            (update :last-sequence max (::issued-sequence active 0)))
+                        active)
+        {:keys [commands] :as result} (gesture/edit state position-edit write)]
+    (if-let [sequence (:sequence (first commands))]
+      (assoc-in result [:state :encoder-gestures control-id ::issued-sequence] sequence)
+      result)))
+
 (defn- move-fader [state model envelope strip value]
   (let [target (some->> (get-in state [:touches strip]) (mixer/hydrate model))
         position (when target (mixer/value-at target value))]
     (if (some? position)
       (let [write #(with-envelope envelope (changed state (mixer/write target position)))]
         (if-let [active (when (live-scalar-param? model target) (gesture/active state (fader-control-id strip)))]
-          (gesture/edit state active write)
+          (sample-fader-position state active write)
           (write)))
       (changed state))))
 

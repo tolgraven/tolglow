@@ -5655,13 +5655,16 @@
                                                              quantized? (or (= :cue/cancel-launch (:op command))
                                                                             (and (= :cue/launch (:op command))
                                                                                  (contains? command :grid)))
+                                                             deferred? (or quantized?
+                                                                           (and x-touch? gesture?
+                                                                                (= :gesture/sample (:op command))))
                                                              reply (if gesture?
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
                                                                               {:operator-id operator-id
                                                                                (if x-touch? ::x-touch-source ::push-source) gesture-source})
                                                                      (submit! runtime payload))]
-                                                         (deref reply (if quantized? 0 device-command-wait-ms)
+                                                         (deref reply (if deferred? 0 device-command-wait-ms)
                                                                 (cond-> {:status :pending :command-id (:command-id command)}
                                                                   gesture? (assoc :completion reply)))))}))
             device (cond-> device
