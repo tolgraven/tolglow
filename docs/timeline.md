@@ -180,7 +180,8 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
 
 - **Lanes**, top to bottom: **Events**, **Audio**, **Sections** and **Grid**.
   Select a lane's name to collapse it.
-- **Zoom** with **+** and **−** in the panel header, to move between ±1 bar and ±256
+- **Zoom** by spreading two fingers over the lanes to move closer, or pinching them
+  together for a wider view. The header **+** and **−** use the same levels from ±1 bar to ±256
   phrases around the playhead. The default is ±8 bars. A phrase window
   follows the show meter when the number of bars per phrase changes.
 - **Events** are icons coloured by action category. Overlapping events take
