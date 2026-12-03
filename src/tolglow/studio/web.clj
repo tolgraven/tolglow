@@ -235,7 +235,7 @@
    "/api/lighting-scene" :lighting-scene "/api/personality" :personality
    "/api/audio/returns/configure" :audio-return-configure
    "/api/composition" :composition "/api/composition/append" :composition-append "/api/composition/cards" :composition-cards "/api/composition/run" :composition-run
-   "/api/composition/stop" :composition-stop "/api/import" :import "/api/auto" :auto
+   "/api/composition/stop" :composition-stop "/api/import" :import "/api/auto" :auto "/api/auto/plan" :auto-plan
    "/api/response" :response "/api/response/release" :response-release
    "/api/response/delete" :response-delete "/api/page/generate" :page-generate "/api/settings" :settings
    "/api/variable-block" :variable-block "/api/agent-goal" :agent-goal
@@ -276,7 +276,7 @@
   launch or a connected surface. Elsewhere :source is request data, such as
   definition text or a video source. Goals (#857) join them, so a client
   cannot claim the REPL, an agent or automation as a goal's author."
-  #{:command :auto :settings :lighting-scene :agent-goal})
+  #{:command :auto :auto-plan :settings :lighting-scene :agent-goal})
 
 (defn listener-source
   "The source this listener assigns to a request: every HTTP client speaks as
@@ -384,7 +384,7 @@
 (defn- get-routes
   [{:keys [snapshot! materials! definition! export! heartbeat! provider-get! chat-history! patch! checkpoint!
            app-agent! fixture! rdm! audio! video! sync! section-reference! waveform! workspace! terminal! sensor! repl! calibration! photometry! fog-calibration! event-subscribers! show-identity!
-           capture! live-runs! live-launcher! parameter-frames! agent-observation!]}]
+           capture! live-runs! live-launcher! parameter-frames! agent-observation! rehearsal!]}]
   (merge
    {;; The runtime, show and epoch a window binds to before it loads Studio (#669).
     "/api/identity" (available show-identity! "Show identity unavailable" (fn [_] (ok (show-identity!))))
@@ -467,6 +467,7 @@
                                             :headers {"Content-Type" "audio/midi" "Cache-Control" "no-store"
                                                       "Content-Disposition" (str "attachment; filename=\"" filename "\"")}})))
     "/api/section-reference" (read-action section-reference! :status "Section reference unavailable")
+    "/api/rehearsal" (read-action rehearsal! :status "Rehearsal unavailable")
     "/api/sync/ports" (read-action sync! :ports "Synchronization unavailable")
     "/api/waveforms" (read-action waveform! :registry "Waveform registry unavailable")
     "/api/sensors/stage/qr" (available sensor! "Stage invitation unavailable"
@@ -545,7 +546,7 @@
 (defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
                              app-agent! checkpoint! cue-variation-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
-                             capture! video! live-launcher! live-runs! parameter-frames!]
+                             capture! video! live-launcher! live-runs! parameter-frames! rehearsal!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
@@ -588,6 +589,11 @@
    (post-actions "/api/sync/" sync! ok {"configure" :configure "start" :start "stop" :stop "source" :source "handoff" :handoff "arrange" :arrange
                                       "learn-parameter" :learn-parameter "forget-parameter" :forget-parameter})
    (post-actions "/api/section-reference/" section-reference! acknowledgement {"reconnect" :reconnect})
+   ;; Studio uses the host's checkpoint store and returns without waiting for arming.
+   (post-actions "/api/rehearsal/"
+                 (when rehearsal! (fn [op request] (rehearsal! op (dissoc request :checkpoint-path :wait-ms))))
+                 acknowledgement
+                 {"arm" :arm "start" :start "stop" :stop "review" :review "restore" :restore} "Rehearsal unavailable")
    ;; The browser receives the capture summary; the phrase itself stays on the host.
    (post-actions "/api/capture/" (when capture! (fn [op payload] (dissoc (capture! op payload) :phrase))) ok
                  {"capture" :capture} "Phrase capture unavailable")
