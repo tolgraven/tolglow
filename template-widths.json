@@ -1,0 +1,134 @@
+{
+  "phone": {
+    "width": 390,
+    "height": 844,
+    "touch": true,
+    "memberLabels": [
+      {
+        "label": "Ember",
+        "w": 243,
+        "scrollWidth": 243,
+        "clientWidth": 243
+      },
+      {
+        "label": "Orbit set",
+        "w": 243,
+        "scrollWidth": 243,
+        "clientWidth": 243
+      },
+      {
+        "label": "Study set",
+        "w": 243,
+        "scrollWidth": 243,
+        "clientWidth": 243
+      }
+    ],
+    "geometry": {
+      "width": 167,
+      "height": 157,
+      "hit": true,
+      "overflow": 0,
+      "label": "level rotary"
+    },
+    "changedSize": "small → large → small"
+  },
+  "ipad": {
+    "width": 1024,
+    "height": 768,
+    "touch": true,
+    "memberLabels": [
+      {
+        "label": "Ember",
+        "w": 283,
+        "scrollWidth": 283,
+        "clientWidth": 283
+      },
+      {
+        "label": "Orbit set",
+        "w": 705,
+        "scrollWidth": 705,
+        "clientWidth": 705
+      },
+      {
+        "label": "Study set",
+        "w": 283,
+        "scrollWidth": 283,
+        "clientWidth": 283
+      }
+    ],
+    "geometry": {
+      "width": 170,
+      "height": 160,
+      "hit": true,
+      "overflow": 0,
+      "label": "level rotary"
+    },
+    "changedSize": "small → large → small"
+  },
+  "desktop": {
+    "width": 1440,
+    "height": 900,
+    "touch": false,
+    "memberLabels": [
+      {
+        "label": "Ember",
+        "w": 274,
+        "scrollWidth": 274,
+        "clientWidth": 274
+      },
+      {
+        "label": "Orbit set",
+        "w": 688,
+        "scrollWidth": 688,
+        "clientWidth": 688
+      },
+      {
+        "label": "Study set",
+        "w": 274,
+        "scrollWidth": 274,
+        "clientWidth": 274
+      }
+    ],
+    "geometry": {
+      "width": 170,
+      "height": 160,
+      "hit": true,
+      "overflow": 0,
+      "label": "level rotary"
+    },
+    "changedSize": "small → large → small"
+  },
+  "wide": {
+    "width": 2560,
+    "height": 1440,
+    "touch": false,
+    "memberLabels": [
+      {
+        "label": "Ember",
+        "w": 204,
+        "scrollWidth": 204,
+        "clientWidth": 204
+      },
+      {
+        "label": "Orbit set",
+        "w": 892,
+        "scrollWidth": 892,
+        "clientWidth": 892
+      },
+      {
+        "label": "Study set",
+        "w": 376,
+        "scrollWidth": 376,
+        "clientWidth": 376
+      }
+    ],
+    "geometry": {
+      "width": 148,
+      "height": 139,
+      "hit": true,
+      "overflow": 0,
+      "label": "level rotary"
+    },
+    "changedSize": "small → large → small"
+  }
+}
