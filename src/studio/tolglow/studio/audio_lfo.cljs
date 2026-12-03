@@ -9,6 +9,7 @@
             [tolglow.studio.events :as events]
             [tolglow.studio.numeric-display :as display]
             [tolglow.studio.parameter-widgets :as widgets]
+            [tolglow.transit :as wire]
             [tolglow.visualization.musical-grid :as musical-grid]))
 
 (def ^:private ui-path [:ui :audio-lfo])
@@ -33,7 +34,7 @@
 (defn duration-key
   "The select key of a musical duration, matched against `choices`."
   [choices duration]
-  (let [period (update-keys duration keyword)]
+  (let [period (-> duration (update-keys keyword) (update-vals wire/fraction-value))]
     (some (fn [[key _ value]] (when (= value period) key)) choices)))
 
 (defn window-label
@@ -42,7 +43,8 @@
   (if-let [[unit amount] (first duration)]
     (let [unit (events/wire-id unit)
           singular (subs unit 0 (dec (count unit)))]
-      (str (display/number-label amount) " " (if (== 1 amount) singular unit)))
+      (str (if (wire/fraction? amount) (pr-str amount) (display/number-label amount))
+           " " (if (= 1 (wire/fraction-value amount)) singular unit)))
     "—"))
 
 (def ^:private current-duration "current")
@@ -189,9 +191,10 @@
    [:select {:value value :on-change change!}
     (for [[key text] choices] ^{:key key} [:option {:value key} text])]])
 
-(defn- lfo-card [ui lfo meter connected?]
+(defn- lfo-card [ui lfo meter connected? durations]
   (let [key (events/wire-id (:id lfo))
-        {:keys [config last]} lfo
+        last (:last lfo)
+        config (merge (:config lfo) durations)
         form (merge (form-of config) (get-in ui [:forms key]))
         edit! (fn [field] #(rf/dispatch [::edit [:forms key field] (input-value %)]))
         status (events/wire-id (:status lfo))]
@@ -209,7 +212,7 @@
       [metric "Pitch" (if (finite? (:frequency-hz last)) (str (.toFixed (:frequency-hz last) 1) " Hz") "—")]
       [metric "Late by" (if (finite? (:latency-beats last)) (str (.toFixed (:latency-beats last) 3) " beats") "—")]
       [metric "Shapes" (str (:commits lfo 0))]]
-     [:div.audio-lfo-charts [source-chart lfo meter] [lfo-chart lfo]]
+     [:div.audio-lfo-charts [source-chart (assoc lfo :config config) meter] [lfo-chart lfo]]
      [:div.audio-lfo-form
       [select "Band" (:band form) bands (edit! :band)]
       [select "Shape from" (:extract form) extract-modes (edit! :extract)]
@@ -222,21 +225,26 @@
 
 (rf/reg-sub ::view
   (fn [db _]
-    {:lfos (get-in db [:show :audio-lfos]) :meter (get-in db [:show :transport :meter])
+    {:lfos (get-in db [:show :audio-lfos])
+     :durations (into {} (map (fn [{:keys [id config]}]
+                                [(events/wire-id id) (select-keys config [:window :morph])]))
+                      (get-in db [:server-projection :view :audio-lfos]))
+     :meter (get-in db [:show :transport :meter])
      :connected? (get-in db [:connection :connected?]) :ui (get-in db ui-path)}))
 
 (defn panel
   "Connections panel listing every audio-shaped LFO. It subscribes to its own
   slice of the projection, since the Connections view passes only a few keys."
   []
-  (let [{:keys [lfos meter connected? ui]} @(rf/subscribe [::view])
+  (let [{:keys [lfos meter connected? ui durations]} @(rf/subscribe [::view])
         error (:error ui)]
     [:section.audio-lfo-panel.panel {:aria-label "Audio-shaped LFOs"}
      [:div.panel-top [:strong "Audio LFOs"]
       [:span.small.muted "A band of the captured input, one shape per window, morphing into a waveform for any LFO"]]
      [:div.audio-lfo-body
       (if (seq lfos)
-        (for [lfo lfos] ^{:key (events/wire-id (:id lfo))} [lfo-card ui lfo meter connected?])
+        (for [lfo lfos :let [id (events/wire-id (:id lfo))]]
+          ^{:key id} [lfo-card ui lfo meter connected? (get durations id)])
         [:p.small.muted "No audio LFOs yet. Each one appears as a waveform in the LFO picker."])
       [:div.audio-lfo-create
        [:input {:type "text" :placeholder "New audio LFO name" :aria-label "New audio LFO name"

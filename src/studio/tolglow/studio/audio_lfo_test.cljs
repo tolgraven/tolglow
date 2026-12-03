@@ -1,6 +1,7 @@
 (ns tolglow.studio.audio-lfo-test
   (:require [cljs.test :refer-macros [deftest is testing]]
             [clojure.string :as str]
+            [tolglow.transit :as wire]
             [tolglow.studio.audio-lfo :as audio-lfo]))
 
 (deftest the-form-reads-the-projected-configuration
@@ -32,6 +33,7 @@
 
 (deftest window-labels-read-as-music
   (is (= "1 bar" (audio-lfo/window-label {:bars 1})))
+  (is (= "4/3 beats" (audio-lfo/window-label {:beats (wire/->BeatFraction "4" "3")})))
   (is (= "2 beats" (audio-lfo/window-label {"beats" 2})))
   (is (= "—" (audio-lfo/window-label nil))))
 
