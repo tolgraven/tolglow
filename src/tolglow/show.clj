@@ -63,6 +63,7 @@
             [tolglow.integrations.phrase-capture :as phrase-capture]
             [tolglow.integrations.phrase-clip :as phrase-clip]
             [tolglow.aim-paths :as aim-paths]
+            [tolglow.rig.block-assignment :as block-assignment]
             [tolglow.rig.pixel-layout :as pixel-layout]
             [tolglow.rig.reflections :as reflections]
             [tolglow.rig.surface-aim :as surface-aim]
@@ -5451,6 +5452,14 @@
                                         (agent-inspection runtime state #(agent-snapshot runtime state))))
                          :dispatch! #(dispatch-tool! runtime %1 %2 (merge %3 admission))
                          :emit! emit! :done! done!})))
+
+(defn block-assignment-query
+  "Inspect saved cue assignments against one installed destination snapshot.
+  For example, (block-assignment-query runtime {:source saved-show :cue-id :steps
+  :target-layouts {:wash-5 :tube-5}}). Supply saved-show as export text. Studio
+  Rig & space uses the same query. The result is a routing preflight."
+  [runtime request]
+  (block-assignment/query (assoc (:model @(:state runtime)) :runtime-id (:id runtime)) request))
 
 (defn cue-variation-preview
   "Read the running cue's two variation layouts and saved row from one commit.
