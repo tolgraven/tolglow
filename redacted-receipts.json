@@ -1,0 +1,41 @@
+{
+  "metadata": {
+    "baseline": "15da43070eb",
+    "draft": "c246b3d20aa",
+    "afterglow": "a493e957b0fd",
+    "java": "21.0.13"
+  },
+  "runs": [
+    {
+      "name": "Baseline",
+      "context": "Unwritable synthetic home · mode 0500",
+      "result": "REFUSED",
+      "output": [
+        "Credential store could not save the key",
+        "Selected tests 1 assertions passed 0 failures 0 errors 1",
+        "Default credential file absent from the synthetic home."
+      ]
+    },
+    {
+      "name": "Isolated store",
+      "context": "Unwritable synthetic home · mode 0500",
+      "result": "PASSED",
+      "output": [
+        "Ran 94 tests containing 1751 assertions.",
+        "0 failures, 0 errors.",
+        "Default credential file absent from the synthetic home.",
+        "Temporary observation credential directory absent after the test."
+      ]
+    },
+    {
+      "name": "Isolated store",
+      "context": "Writable synthetic home · mode 0700",
+      "result": "PASSED",
+      "output": [
+        "Selected tests 1 assertions passed 31 failures 0 errors 0",
+        "Default credential file absent from the synthetic home.",
+        "Temporary observation credential directory absent after the test."
+      ]
+    }
+  ]
+}
