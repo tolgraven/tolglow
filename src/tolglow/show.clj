@@ -40,6 +40,7 @@
             [tolglow.surface.link :as surface]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
+            [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
             [tolglow.effects.variable-blocks :as variable-blocks]
             [tolglow.effects.prefabs :as prefabs]
@@ -4357,7 +4358,7 @@
   parameters and ramps, gestures and holds, edit history, instance controls,
   group and selection controls, knobs, audio LFOs and control-surface links. Any
   command not listed here waits, so a new command is safe until classified."
-  #{:blackout/set :master/set :transport/set
+  #{:blackout/set :master/set :transport/set :cue-stage/cancel
     :param/set :param/nudge :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel
     :holds/clear :holds/release-session
@@ -4441,11 +4442,45 @@
                        (or (= :cue-schedule held-type)
                            (and (= :command held-type) (contains? launch-commands (:op held-payload)))))
         rig-edit? (some ::rig-edit held)]
-    (case (message-class type (:op payload))
-      :independent (boolean (and rig-edit? (not= :command type) (not (contains? rig-independent-message-types type))))
-      :launch (launch-waits? (if (= :cue-schedule type) (:command payload) payload))
-      :cancel (boolean (some held-launch? held))
-      :dependent true)))
+    (if (and (= :command type) (= :cue-stage/cancel (:op payload)))
+      ;; A committed stage can cancel its waiting launch while a publication
+      ;; is held. An open that still waits keeps its place ahead of Cancel.
+      (nil? (cue-staging/stage model (:stage-id payload)))
+      (case (message-class type (:op payload))
+        :independent (boolean (and rig-edit? (not= :command type) (not (contains? rig-independent-message-types type))))
+        :launch (launch-waits? (if (= :cue-schedule type) (:command payload) payload))
+        :cancel (boolean (some held-launch? held))
+        :dependent true))))
+
+(defn- push-stage-cancel? [{:keys [op source]} {::keys [push-source]}]
+  (and (= :cue-stage/cancel op) (:session-id push-source) (= source push-source)))
+
+(defn- stage-opening-key [{:keys [type payload expected-epoch]}]
+  (when (and (= :command type) (some? (:stage-id payload)) (some? (:stage-sequence payload)))
+    [expected-epoch (select-keys payload [:show-id :epoch :source :stage-id :stage-sequence])]))
+
+(defn- cancel-before-stage-launch
+  "Keep an unadmitted launch behind an authenticated Push cancellation of
+  that exact opening, including launches held in an earlier owner cycle.
+  All other messages retain their intake order."
+  [messages]
+  (let [cancels (into #{} (keep (fn [{:keys [payload authority] :as message}]
+                                 (when (push-stage-cancel? payload authority)
+                                   (stage-opening-key message)))) messages)]
+    (if (empty? cancels)
+      messages
+      (first
+        (reduce (fn [[ready held remaining] {:keys [payload authority] :as message}]
+                  (let [key (stage-opening-key message)]
+                    (cond
+                      (and (remaining key) (= :cue-stage/launch (:op payload)))
+                      [ready (update held key (fnil conj []) message) remaining]
+
+                      (and (remaining key) (push-stage-cancel? payload authority))
+                      [(into (conj ready message) (get held key)) (dissoc held key) (disj remaining key)]
+
+                      :else [(conj ready message) held remaining])))
+                [[] {} cancels] messages)))))
 
 (def ^:private ingress-order
   (reify java.util.Comparator
@@ -4538,6 +4573,7 @@
                  _ (when-let [held (seq @(:held-messages runtime))]
                      (reset! (:held-messages runtime) [])
                      (.addAll messages 0 ^java.util.Collection (vec held)))
+                 messages (if (pos? release-count) (cancel-before-stage-launch messages) messages)
                  _ (vreset! candidates (vec (keep #(get-in % [:payload :candidate]) messages)))
                  reactive-error (volatile! nil)
                  actions (try (connections/drain-actions! (:connections runtime))
@@ -4827,9 +4863,11 @@
                    (update :fixtures (partial fixture-service/admit-placements types)))]
     {:basis basis :rig (rig/prepare-edit basis proposed)}))
 
-(defn- ingress-queue [runtime type payload]
+(defn- ingress-queue [runtime type payload authority]
   (if (or (= type :cue-cancel)
-          (and (= type :command) (= :cue/cancel-launch (:op payload))))
+          (and (= type :command)
+               (or (= :cue/cancel-launch (:op payload))
+                   (push-stage-cancel? payload authority))))
     (:cue-release-queue runtime)
     (:queue runtime)))
 
@@ -4907,7 +4945,7 @@
                                         :result (calibration-session/solve scan (calibration/resolve-fixture-ids before (:verified-axis-fixture-ids payload)))))
                                (dissoc payload :runtime-id :expected-epoch)))
                            (dissoc payload :runtime-id :expected-epoch)))
-               queue (ingress-queue runtime type payload)
+               queue (ingress-queue runtime type payload authority)
                accepted? (locking (:lock runtime)
                            (when (and (= :import type) authority) (require-import-device! runtime authority))
                            (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
@@ -5483,6 +5521,13 @@
   the step size. Override Accent with :temporary-encoder-modifier in the
   connection options, using a button CC on Push 2 or a button ID on Push 3.
   Temporary edits cover typed cue params on Push 2 and numeric params on Push 3.
+  To stage a cue, enable :staged-cue-launch true on Push 2 or set
+  :staged-cue-launch {:cancel-button :delete :undo-button :undo} on Push 3
+  using IDs from that device's captured layout. Hold Shift and a cue pad,
+  then touch and turn its numeric parameter encoders. Release the pad to
+  launch immediately or at :launch-grid. Delete cancels, Undo travels this
+  stage's last step, and Shift + Undo redoes it. Push 3 uses its configured
+  :encoder-bindings to find parameters.
   Push 2 accepts :native-display? true for the Wayang parameter display.
   An explicit :display transport takes precedence. Set :cue-variations? true
   for exact beat-ratio edits on both models and the Push 2 Note-button overlay.
@@ -5568,7 +5613,7 @@
                 (push-3-surface/validate-capture! options))
             push-3-surface? (and (= :push-3 kind)
                                  (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
-                                     (some? (:vector-encoders options))))
+                                     (some? (:vector-encoders options)) (some? (:staged-cue-launch options))))
             surface-grid? (or push-2-grid? push-3-grid?)
             x-touch? (= :x-touch kind)
             push-source (when (#{:push-2 :push-3} kind)
@@ -5638,15 +5683,39 @@
                                                              quantized? (or (= :cue/cancel-launch (:op command))
                                                                             (and (= :cue/launch (:op command))
                                                                                  (contains? command :grid)))
-                                                             reply (if gesture?
+                                                             history? (and push-source (= push-source (:source command))
+                                                                           (#{:history/undo :history/redo} (:op command)))
+                                                             staged-action? (and push-source (= push-source (:source command))
+                                                                                 (push-staging/stage-operations (:op command)))
+                                                             reply (cond
+                                                                     (or gesture? history?)
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
                                                                               {:operator-id operator-id
                                                                                (if x-touch? ::x-touch-source ::push-source) gesture-source})
-                                                                     (submit! runtime payload))]
-                                                         (deref reply (if quantized? 0 device-command-wait-ms)
-                                                                (cond-> {:status :pending :command-id (:command-id command)}
-                                                                  gesture? (assoc :completion reply)))))}))
+
+                                                                     (and staged-action? (= :cue-stage/cancel (:op command)))
+                                                                     (submit! runtime :command payload {::push-source push-source})
+
+                                                                     :else (submit! runtime payload))
+                                                             receipt (deref reply (if quantized? 0 device-command-wait-ms)
+                                                                            (cond-> {:status :pending :command-id (:command-id command)}
+                                                                              gesture? (assoc :completion reply)))]
+                                                         (cond
+                                                           (and staged-action? (#{:pending :fired} (:status receipt))
+                                                                (some? (:due-beat receipt)))
+                                                           (assoc receipt :status :accepted :launch-status (:status receipt))
+
+                                                           (and staged-action? (= :pending (:status receipt)))
+                                                           (push-staging/pending-ack receipt reply)
+
+                                                           (and history? (= :pending (:status receipt)))
+                                                           (assoc receipt :status :accepted :admission-status :pending)
+
+                                                           (and staged-action? (#{:cancelled :missed} (:status receipt)))
+                                                           (assoc receipt :status :rejected :launch-status (:status receipt))
+
+                                                           :else receipt)))}))
             device (cond-> device
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
