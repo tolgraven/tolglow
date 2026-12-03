@@ -152,7 +152,7 @@ try {
     return config.band === 'full' && config.morph.beats === 4;
   });
   await until('Morph over to show the knob-set time', async () =>
-    (await card.getByLabel('Morph over').locator('option:checked').textContent()) === '4 beats');
+    (await card.getByLabel('Morph over').evaluate(select => select.selectedOptions[0]?.textContent)) === '4 beats');
   await card.scrollIntoViewIfNeeded();
   await sleep(300);
   await card.screenshot({path: join(output, 'audio-lfo-knobs.png')});
