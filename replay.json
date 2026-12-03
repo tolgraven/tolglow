@@ -1,0 +1,50 @@
+{
+  "retained": {
+    "smoothing": 0.4,
+    "policy": "release",
+    "morph": "{:beats 4/3}",
+    "window": "{:bars 3}",
+    "exactRatio": true,
+    "sameMorph": true,
+    "sameShape": true
+  },
+  "changed": {
+    "morph": "{:bars 2}",
+    "window": "{:bars 3}",
+    "policy": "release"
+  },
+  "nearUnit": "9007199254740993/9007199254740992 beats",
+  "followed": {
+    "morph": "{:bars 4}",
+    "window": "{:bars 3}",
+    "smoothing": 0.45
+  },
+  "requests": [
+    {
+      "op": "audio-lfo/configure",
+      "lfo-id": "wash",
+      "config": {
+        "smoothing": 0.4
+      }
+    },
+    {
+      "op": "audio-lfo/configure",
+      "lfo-id": "wash",
+      "config": {
+        "morph": {
+          "bars": 2
+        }
+      }
+    },
+    {
+      "op": "audio-lfo/configure",
+      "lfo-id": "wash",
+      "config": {
+        "smoothing": 0.45
+      }
+    }
+  ],
+  "browser": "156.0.8078.79",
+  "errors": [],
+  "requestFields": "Operation and authored settings decoded from the three captured POST bodies. The replay omits ephemeral command, session, and runtime identifiers."
+}

@@ -1,0 +1,7 @@
+Tolglow ebf9204e8b60953adf034731d29422ac85c51aea
+Tree 84e2e8e035c0d423c0bfe3f589403359366afc7e
+Afterglow 36bc3acb5bd0ef9dcd9fc0b81e04e13639f98924
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
