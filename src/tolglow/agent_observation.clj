@@ -31,18 +31,23 @@
             [clojure.string :as str]
             [tolglow.agent-goals :as goals]
             [tolglow.event-subscribers :as subscribers]
-            [tolglow.registry :as registry])
+            [tolglow.registry :as registry]
+            [tolglow.rig.geometry :as geometry]
+            [tolglow.rig.reference :as reference]
+            [tolglow.rig.roles :as roles])
   (:import [java.math BigDecimal RoundingMode]
            [java.nio.charset StandardCharsets]
            [java.security MessageDigest]
            [java.text Normalizer Normalizer$Form]
-           [java.util HashMap UUID]))
+           [java.util UUID]))
 
 (def schema "tolglow-agent-obs/1")
 
 (def look-version 1)
 
 (def rig-signature-version 1)
+
+(def ^:private canonical-rig-signature-version 2)
 
 (def profiles #{:tick :compact :full})
 
@@ -352,158 +357,27 @@
 
 (defn- type-id [fixture] (wire-id (or (:fixture-type-id fixture) (fixture-kind fixture))))
 
-(defn- position [fixture]
-  (let [p (:position fixture)]
-    (if (and (sequential? p) (= 3 (count p)) (every? finite? p)) (mapv double p) [0.0 0.0 0.0])))
+(defn- rig-group-ids [rig role-groups]
+  (concat (mapcat :groups (:fixtures rig)) (keys role-groups)))
 
 (defn rig-names
-  "Disambiguated wire IDs of the rig's fixtures and groups (`wire-names`),
-  from the rig alone."
-  [rig]
-  (let [fixtures (:fixtures rig)]
-    {:fixture (wire-names (map :id fixtures))
-     :group (wire-names (mapcat :groups fixtures))}))
+  "Disambiguated wire IDs of the rig's fixtures, patch groups and declared roles."
+  ([rig] (rig-names rig (roles/groups rig)))
+  ([rig role-groups]
+   {:fixture (wire-names (map :id (:fixtures rig)))
+    :group (wire-names (rig-group-ids rig role-groups))}))
 
 (defn- group-ids [names fixture]
   (mapv #(wid names :group %) (:groups fixture)))
 
-(defn- bounds [positions]
-  (if (seq positions)
-    [(apply mapv min positions) (apply mapv max positions)]
-    [[0.0 0.0 0.0] [0.0 0.0 0.0]]))
-
-(defn- normaliser [[lo hi]]
-  (fn [p] (mapv (fn [x a b] (if (> (- b a) 1e-9) (qm (- (* 2.0 (/ (- x a) (- b a))) 1.0)) 0.0)) p lo hi)))
-
-(defn- median [xs]
-  (when (seq xs)
-    (let [v (vec (sort xs)) n (count v)]
-      (if (odd? n) (v (quot n 2)) (/ (+ (v (dec (quot n 2))) (v (quot n 2))) 2.0)))))
-
-(defn- cell-key ^long [^long cx ^long cy ^long cz]
-  (+ (* (+ cx 1048576) 4398046511104) (* (+ cy 1048576) 2097152) (+ cz 1048576)))
-
-(defn- grid
-  "Uniform grid hash of points (flat x y z doubles) with cells of `size`
-  metres: cell key -> int array of point indices."
-  [^doubles xyz ^double size]
-  (let [cells (HashMap.)
-        n (quot (alength xyz) 3)]
-    (dotimes [i n]
-      (let [k (cell-key (long (Math/floor (/ (aget xyz (* 3 i)) size)))
-                        (long (Math/floor (/ (aget xyz (+ 1 (* 3 i))) size)))
-                        (long (Math/floor (/ (aget xyz (+ 2 (* 3 i))) size))))]
-        (.put cells k (conj (or (.get cells k) []) i))))
-    (doseq [k (vec (.keySet cells))] (.put cells k (int-array (.get cells k))))
-    cells))
-
-(def ^:private max-neighbour-ring 4)
-
-(def ^:private ring-offsets
-  "Cell offsets at Chebyshev distance r, as flat [dx dy dz ...] longs."
-  (memoize (fn [r]
-             (long-array (for [dx (range (- r) (inc r)) dy (range (- r) (inc r)) dz (range (- r) (inc r))
-                               :when (= r (max (abs dx) (abs dy) (abs dz)))
-                               v [dx dy dz]]
-                           v)))))
-
-(defn- dist2 [^doubles xyz i x y z]
-  (let [i (int i) x (double x) y (double y) z (double z)
-        dx (- (aget xyz (* 3 i)) x) dy (- (aget xyz (+ 1 (* 3 i))) y) dz (- (aget xyz (+ 2 (* 3 i))) z)]
-    (+ (* dx dx) (* dy dy) (* dz dz))))
-
-(defn- flat-positions ^doubles [positions]
-  (let [xyz (double-array (* 3 (count positions)))]
-    (dorun (map-indexed (fn [i [x y z]] (aset xyz (* 3 i) (double x)) (aset xyz (+ 1 (* 3 i)) (double y))
-                          (aset xyz (+ 2 (* 3 i)) (double z)))
-                        positions))
-    xyz))
-
-(defn- ring-min
-  "The smallest squared distance from point i to another point in the cells
-  of ring r around cell (cx cy cz), or `best` if none is closer."
-  [^HashMap cells ^doubles xyz i r best cx cy cz]
-  (let [i (long i) best (double best)
-        ^longs offsets (ring-offsets r)
-        x (aget xyz (* 3 i)) y (aget xyz (+ 1 (* 3 i))) z (aget xyz (+ 2 (* 3 i)))
-        cx (long cx) cy (long cy) cz (long cz)]
-    (loop [o 0 best (double best)]
-      (if (>= o (alength offsets)) best
-        (let [^ints members (.get cells (cell-key (+ cx (aget offsets o)) (+ cy (aget offsets (+ o 1)))
-                                                  (+ cz (aget offsets (+ o 2)))))]
-          (recur (+ o 3)
-                 (if (nil? members) best
-                   (loop [m 0 best (double best)]
-                     (if (>= m (alength members)) best
-                       (let [j (aget members m)
-                             dx (- (aget xyz (* 3 j)) x) dy (- (aget xyz (+ 1 (* 3 j))) y) dz (- (aget xyz (+ 2 (* 3 j))) z)]
-                         (recur (inc m) (if (== j i) best (Math/min best (+ (* dx dx) (* dy dy) (* dz dz)))))))))))))))
-
-(defn- scan-neighbours
-  "Exact nearest distance in a sparse rig, without visiting empty cells."
-  [^doubles xyz i best]
-  (let [n (quot (alength xyz) 3)
-        x (aget xyz (* 3 i)) y (aget xyz (+ 1 (* 3 i))) z (aget xyz (+ 2 (* 3 i)))]
-    (loop [j 0 best (double best)]
-      (if (= j n)
-        best
-        (recur (inc j) (if (= j i) best (Math/min best (double (dist2 xyz j x y z)))))))))
-
-(defn- nearest-neighbour-median
-  "Median distance to the nearest other fixture, searched ring by ring in a
-  uniform grid hash, then by fixture position when the grid is sparse."
-  [positions]
-  (let [n (count positions)]
-    (when (> n 1)
-      (let [xyz (flat-positions positions)
-            [lo hi] (bounds positions)
-            volume (reduce * (map #(max 0.5 (- %2 %1)) lo hi))
-            ;; About three points per cell: few lookups, few candidates.
-            size (double (max 0.05 (* 1.5 (Math/cbrt (/ volume n)))))
-            cells (grid xyz size)]
-        (median
-         (for [i (range n)]
-           (let [cx (long (Math/floor (/ (aget xyz (* 3 i)) size)))
-                 cy (long (Math/floor (/ (aget xyz (+ 1 (* 3 i))) size)))
-                 cz (long (Math/floor (/ (aget xyz (+ 2 (* 3 i))) size)))]
-             (loop [r 0 best Double/MAX_VALUE]
-               ;; After rings 0..r-1, every unseen point is at least (r-1) cells away.
-               (cond
-                 (and (> r 1) (<= best (let [d (* (dec r) size)] (* d d)))) (Math/sqrt best)
-                 (> r max-neighbour-ring) (Math/sqrt (scan-neighbours xyz i best))
-                 :else (recur (inc r) (ring-min cells xyz i r best cx cy cz)))))))))))
-
 (defn- height-layers [positions]
   (count (distinct (map #(Math/round (/ (double (second %)) 0.5)) positions))))
-
-(defn- symmetry
-  "Share of fixtures with a partner of the same type mirrored across the
-  rig's centre plane in X, within 0.25 m, looked up in a 0.25 m grid."
-  [fixtures positions]
-  (if (empty? fixtures) 0.0
-    (let [xyz (flat-positions positions)
-          types (mapv type-id fixtures)
-          [[lo] [hi]] (bounds positions)
-          centre (/ (+ lo hi) 2.0)
-          size 0.25
-          ^HashMap cells (grid xyz size)]
-      (/ (count (filter (fn [i]
-                          (let [mx (- (* 2.0 centre) (aget xyz (* 3 i))) y (aget xyz (+ 1 (* 3 i))) z (aget xyz (+ 2 (* 3 i)))
-                                cx (long (Math/floor (/ mx size))) cy (long (Math/floor (/ y size))) cz (long (Math/floor (/ z size)))]
-                            (some (fn [[dx dy dz]]
-                                    (some #(and (= (types %) (types i)) (< (dist2 xyz % mx y z) (* size size)))
-                                          (.get cells (cell-key (+ cx dx) (+ cy dy) (+ cz dz)))))
-                                  (for [dx [-1 0 1] dy [-1 0 1] dz [-1 0 1]] [dx dy dz]))))
-                        (range (count fixtures))))
-         (double (count fixtures))))))
 
 (defn- clamp01 [x] (max 0.0 (min 1.0 (double x))))
 
 (defn rig-signature
-  "A fixed-length rig descriptor for clustering similar rigs, version 1:
-  kind shares (mover wash pixel dimmer fog), log fixture count, X/Y/Z extent
-  over 20/10/20 m, fixtures per m² over 2, height layers over 8, mirror
-  symmetry, capability shares (rgb dim strobe zoom). Every entry is 0..1."
+  "Build the original observation v1 descriptor from projected metrics.
+  Retained for callers that compare or produce historical observations."
   [{:keys [counts extent density symmetry caps]}]
   (let [n (max 1 (get counts "fixtures" 0))
         share #(/ (get counts % 0) (double n))
@@ -516,28 +390,34 @@
                 (/ (get caps "rgb" 0) (double n)) (/ (get caps "dim" 0) (double n))
                 (/ (get caps "strobe" 0) (double n)) (/ (get caps "zoom" 0) (double n))])}))
 
+(defn- canonical-rig-signature [rig]
+  (let [sig (reference/signature rig)]
+    {"v" canonical-rig-signature-version
+     "x" (mapv qn (:x sig))
+     "class" (name (:class (reference/classify-signature sig)))}))
+
 (defn- fixture-groups
-  "Patched groups. A rig without any groups is grouped by fixture kind, so
-  every rig has groups to summarise."
-  [names fixtures]
-  (let [declared? (some #(seq (:groups %)) fixtures)]
+  "Patched groups, with a fixture kind or ungrouped fallback."
+  [patch-ids fixtures]
+  (let [patched? (some seq (vals patch-ids))]
     (reduce (fn [m f]
-              (let [ids (cond (seq (:groups f)) (group-ids names f)
-                              declared? ["ungrouped"]
-                              :else [(fixture-kind f)])]
+              (let [ids (or (seq (patch-ids (:id f)))
+                            [(if patched? "ungrouped" (fixture-kind f))])]
                 (reduce #(update %1 %2 (fnil conj []) f) m ids)))
             (sorted-map) fixtures)))
 
 (defn rig-section
   "Geometry in raw metres (the scene contract's right-handed, Y-up rig space)
   and normalised to the rig's bounding box (-1..1 per axis), fixture types,
-  groups, counts, density and the rig descriptor. Unpaged."
+  patch groups and declared roles, counts, density and the canonical descriptor. Unpaged."
   [rig fixture-types]
   (let [fixtures (vec (:fixtures rig))
-        names (rig-names rig)
-        positions (mapv position fixtures)
-        [lo hi :as box] (bounds positions)
-        npos (normaliser box)
+        role-groups (roles/groups rig)
+        names (rig-names rig role-groups)
+        positions (keep geometry/fixture-position fixtures)
+        [lo hi] (geometry/bounds positions)
+        box {:min lo :max hi}
+        origin [0.0 0.0 0.0]
         extent (mapv - hi lo)
         room (:room rig)
         floor (if (and (finite? (:width room)) (finite? (:depth room)))
@@ -546,12 +426,22 @@
         kinds (frequencies (map fixture-kind fixtures))
         universes (count (distinct (keep :universe fixtures)))
         counts (into (sorted-map "fixtures" (count fixtures) "universes" universes) kinds)
-        nn (nearest-neighbour-median positions)
+        nn (geometry/nearest-neighbour-median positions)
         density (cond-> {"per_m2" (qm (/ (count fixtures) (max 1.0 floor)))
                          "height_layers" (height-layers positions)}
                   nn (assoc "nn_median_m" (qm nn)))
-        caps (frequencies (mapcat capabilities fixtures))
-        groups (fixture-groups names fixtures)
+        by-id (into {} (map (juxt :id identity)) fixtures)
+        patch-ids (into {} (map (fn [{:keys [id groups]}]
+                                 ;; The selector gives an exact role key priority
+                                 ;; when reading an older patch with a collision.
+                                 [id (into [] (comp (remove role-groups) (map #(wid names :group %)) (distinct)) groups)]))
+                        fixtures)
+        members-by-role (into (sorted-map) (map (fn [[role heads]] [(wid names :group role) (mapv by-id heads)])) role-groups)
+        roles-by-fixture (reduce-kv (fn [m wire members]
+                                     (reduce #(update %1 (:id %2) (fnil conj []) wire) m members))
+                                   {} members-by-role)
+        groups (into (fixture-groups patch-ids fixtures) members-by-role)
+        npos (fn [p] (if p (roles/npos box p) origin))
         type-row (fn [f]
                    (let [t (get fixture-types (:fixture-type-id f))
                          beam (or (:beam-angle f) (:beam-angle t))
@@ -564,20 +454,23 @@
      "bounds" {"min" (mapv qm lo) "max" (mapv qm hi)}
      "counts" counts
      "density" density
-     "sig" (rig-signature {:counts counts :extent extent :density density
-                           :symmetry (symmetry fixtures positions) :caps caps})
+     "sig" (canonical-rig-signature rig)
      "types" (into (sorted-map) (map (fn [f] [(type-id f) (type-row f)])) fixtures)
      "fixtures" {"legend" ["type" "groups" "pos" "npos"]
-                 "rows" (keyed (map (fn [f p] [(wid names :fixture (:id f)) [(type-id f) (group-ids names f) (mapv qm p) (npos p)]])
-                                    fixtures positions))}
-     "groups" {"legend" ["n" "ncentroid" "nextent"]
+                 "rows" (keyed (for [{:keys [id] :as f} fixtures
+                                     :let [p (geometry/fixture-position f)]]
+                                 [(wid names :fixture id)
+                                  [(type-id f) (into (patch-ids id) (get roles-by-fixture id))
+                                   (mapv qm (or p origin)) (mapv qm (npos p))]]))}
+     "groups" {"legend" (cond-> ["n" "ncentroid" "nextent"] (seq role-groups) (conj "role"))
                "rows" (into (sorted-map)
                             (map (fn [[id members]]
-                                   (let [ps (mapv (comp npos position) members)
-                                         [glo ghi] (bounds ps)]
-                                     [id [(count members)
-                                          (mapv qm (apply mapv (fn [& xs] (/ (reduce + xs) (count xs))) ps))
-                                          (mapv qm (mapv - ghi glo))]])))
+                                   (let [ps (mapv (comp npos geometry/fixture-position) members)
+                                         [glo ghi] (geometry/bounds ps)]
+                                     [id (cond-> [(count members)
+                                                   (mapv qm (apply mapv (fn [& xs] (/ (reduce + xs) (count xs))) ps))
+                                                   (mapv qm (mapv - ghi glo))]
+                                           (seq role-groups) (conj (contains? members-by-role id)))])))
                             groups)}}
       (map? room) (assoc "room" {"size" [(qm (:width room)) (qm (:height room)) (qm (:depth room))]}))))
 
@@ -1553,7 +1446,7 @@
                 :effect (keys (get-in model [:registry :effects]))
                 :instance (keys (:instances model))
                 :fixture (map :id fixtures)
-                :group (mapcat :groups fixtures)
+                :group (rig-group-ids (:rig model) (roles/groups (:rig model)))
                 :event (schedule-event-ids model (subscribers/schedule-view model)))
           names {kind (wire-names ids)}]
       (map (fn [k] [k (wid names kind k)]) (sort-by type-rank (distinct (remove nil? ids)))))))

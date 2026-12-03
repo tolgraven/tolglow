@@ -154,7 +154,7 @@ prefix. Tables are `{legend, rows}` with rows keyed by the show's own IDs.
 
 | Section | Content |
 | --- | --- |
-| `rig` | Raw metres (`pos`, scene contract axes) and normalised `npos` (-1…1 over the rig's bounding box), fixture types with kind, capabilities, beam angle and watts, groups with normalised centroid and extent, counts by kind, density, room size and the version 1 rig descriptor `sig` |
+| `rig` | Raw metres (`pos`, scene contract axes) and normalised `npos` (-1…1 over the rig's bounding box), fixture types with kind, capabilities, beam angle and watts, patch groups and declared roles with normalised centroid and extent, counts by kind, density, room size and the rig descriptor `sig` |
 | `catalog` | Effects as `[ver, cats, params]` with each parameter `[type, default, bounds, unit, recommended]`, and cues as `[effect, prio, params]`. Scene-owner, show-control and code-cue entries are left out |
 | `goals` | Operator goals from #857, in `order` with `by`. This is an ordered array when it fits, or a marked first page when it exceeds the section budget |
 | `clock` | Beat, zero-based position, bpm, meter, playing, source, the next bar and phrase lines, the tempo map (one open segment) |
@@ -184,6 +184,24 @@ validates `:unit`.
 
 Quantisation: normalised values and beats to three decimals, metres and
 colours to two.
+
+### Rig roles and descriptor
+
+The rig and its group geometry use the same normalised coordinates as
+[fixture roles and retargeting](fixture-roles.md). The fixture rows list
+patch groups and declared role groups together. On a rig with declared
+roles, the groups legend appends a boolean `role` column. A true row is
+usable as an ordinary group selector. An ordinal declaration such as
+`front.wash.1` also supplies its base role when the rig has no explicit
+base declaration. Proposed roles appear in the role authoring workflow.
+
+Observation `rig.sig.v` 2 carries the 16 fields of canonical
+[`reference/signature` v1](fixture-roles.md#reference-rigs-and-rigsig) in `x`,
+rounded to three decimals. `class` gives the nearest canonical rig class,
+calculated before rounding. An observation with `sig.v` 1 uses the earlier
+15-field vector. Compare descriptors using their version's field order.
+For a paged rig, read the descriptor at page path `rig` and role membership
+at `rig.fixtures` and `rig.groups`.
 
 ### Look
 
