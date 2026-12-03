@@ -77,6 +77,38 @@
 (defn- capture [model definition cue]
   (capture-cues model [[definition cue]]))
 
+(deftest regular-strobe-endpoints-translate-through-the-capability-table
+  (let [source (some #(when (= :wash-5 (:id %)) %) (get-in (gig/model) [:rig :fixtures]))
+        target {:id :rgb-par :fixture-type-id :rgb-par-type :universe 1 :address 1
+                :channels {:dimmer 1 :red 2 :green 3 :blue 4}}
+        model (target-model target)
+        cue {:id :translated-strobe :effect-id :translated-strobe :version 1
+             :selector {:fixture-ids [:wash-5]}}
+        build (fn [strobe]
+                (fx/effect :translated-strobe {:targets [:wash-5]}
+                           (fx/color [1.0 0.25 0.0]) (fx/intensity 0.6)
+                           (fx/output :strobe strobe)))
+        request {:attribute :strobe :source-head source :target-id :rgb-par :cue cue}
+        propose (fn [strobe] (substitution/candidates model (assoc request :effect (build strobe))))]
+    (doseq [[byte rate] [[11 1.0] [250 30.0]]]
+      (let [{:keys [default candidates] :as result} (propose (/ byte 255.0))
+            {:keys [effect cue report predicted-look]} (first candidates)]
+        (is (= :dimmer-pulse default) (pr-str (dissoc result :candidates)))
+        (is (= [{:source-byte byte :rate-hz rate :target-ids [:rgb-par] :duty 0.5 :duty-approximated? true}]
+               report))
+        (is (= #{:dimmer :color} (set (map :attribute (:outputs effect)))))
+        (is (= {:fixture-ids [:rgb-par]} (:selector cue)))
+        (is (= [1.0 0.25 0.0] (get-in predicted-look [:rgb-par :color])))
+        (is (= {:dimmer 153 :red 255 :green 64 :blue 0} (capture model effect cue)))))
+    (doseq [byte [0 6 153 255]]
+      (is (= :source-strobe-rate-unavailable (:reason (propose (/ byte 255.0))))))
+    (is (= :unsupported-strobe-write
+           (:reason (propose (fx/pulse {:period {:beats 1}})))))
+    (let [hypothetical-cameo (assoc-in target [:channels :strobe] 5)]
+      (is (= :incompatible-strobe-targets
+             (:reason (substitution/candidates (target-model hypothetical-cameo)
+                                               (assoc request :effect (build (/ 250.0 255.0))))))))))
+
 (defn- predicted-bytes [look attributes]
   (into {} (map (fn [attribute]
                   [attribute (Math/round (* 255.0 (double (get-in look [:channels attribute]))))]))

@@ -1904,6 +1904,28 @@ Inspect a particular cue with `zoom-candidates` for zoom or with the
 for aim.
 The remaining rules are tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
 
+## Audition a strobe substitution
+
+For an authored cue with a static `:replace` strobe write, pass its patched
+source head and the destination RGB heads to the capability table.
+
+```clojure
+(let [result (substitute/candidates target-model
+               {:attribute :strobe :source-head source-head
+                :target-ids [:target-wash-1 :target-wash-2]
+                :effect authored-effect :cue authored-cue})]
+  (select-keys (first (:candidates result)) [:id :report :predicted-look]))
+```
+
+`:dimmer-pulse` preserves the documented endpoint frequency and gates the
+authored dimmer at 50% duty. The report names the source DMX byte, the rate
+in Hz and the duty approximation. This first slice accepts an ordinary
+periodic strobe band endpoint on one source and matched RGB heads of one
+type without shutter channels. Other shutter functions, interior bytes
+without an established rate, and effects with explicit flash-duration writes
+are refused. The hypothetical look represents one frame. The show owner's
+optional delivered-output guard applies when the translated cue is launched.
+
 ## Tell the agent what the night should feel like
 
 Operator goals are show data the agent reads as content

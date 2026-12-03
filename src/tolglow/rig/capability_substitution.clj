@@ -1016,6 +1016,100 @@
               (assoc (fail :incompatible-pixel-layout) :path path)
               (candidate-error base error))))))))
 
+(defn- strobe-rate [{:keys [functions] [universe index] :coarse [fine-universe] :fine :as channel} level]
+  (let [^bytes packet (byte-array 512)
+        universes (cond-> {universe packet}
+                    (and fine-universe (not= universe fine-universe))
+                    (assoc fine-universe (byte-array 512)))]
+    (render/pack-value! universes channel level)
+    (let [code (bit-and 255 (aget packet (int index)))
+          {:keys [start end hz]} (some #(when (and (= :strobe (:type %)) (<= (:start %) code (:end %))) %)
+                                       functions)
+          [low high] hz
+          ;; Portable fixture data gives band endpoints, with no curve for the interior.
+          rate (when hz
+                 (cond
+                   (= low high) low
+                   (= start end) nil
+                   (= code start) low
+                   (= code end) high))]
+      (when (and (some? rate) (pos? rate) (Double/isFinite (/ 1000.0 rate)))
+        {:source-byte code :rate-hz (double rate)}))))
+
+(defn- strobe-proposal [effect cue entries target-ids {:keys [rate-hz] :as rate}]
+  (let [dimmer (some #(when (= :dimmer (:attribute %)) %) entries)
+        duty 0.5
+        gate (fx/pulse {:period {:ms (/ 1000.0 rate-hz)} :duty duty})
+        pulse (fx/intensity (fx/multiply (:value dimmer 1.0) gate) {:targets target-ids})
+        outputs (into []
+                      (keep (fn [{:keys [attribute] :as entry}]
+                              (case attribute
+                                :strobe (when-not dimmer pulse)
+                                :dimmer pulse
+                                (assoc entry :targets target-ids))))
+                      entries)]
+    {:id :dimmer-pulse
+     :effect (fx/effect (:id effect)
+                        (-> effect (dissoc :capabilities) (assoc :outputs outputs :targets target-ids)))
+     :cue (assoc cue :selector {:fixture-ids target-ids})
+     :report [(assoc rate :target-ids target-ids :duty duty :duty-approximated? true)]}))
+
+(defn- strobe-candidates
+  [model {:keys [source-head target-id target-ids effect cue]}]
+  (let [ids (or target-ids (when target-id [target-id]))
+        base (assoc (result-base :strobe target-id) :target-ids ids)
+        fail #(assoc base :reason %)
+        source-id (:id source-head)
+        source-channel (get-in source-head [:channels :strobe])]
+    (cond
+      (not (and (vector? ids) (seq ids) (= (count ids) (count (distinct ids)))))
+      (fail :invalid-strobe-targets)
+      (not (and source-id (seq (:functions source-channel)))) (fail :source-strobe-profile-unavailable)
+      (some #(get effect %) [:reactive :layer :modulation :scene-owner]) (fail :unsupported-strobe-effect)
+      :else
+      (try
+        (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
+              targets (mapv (:by-id patch) ids)
+              entries (registry/output-entries (:outputs effect))
+              attributes (set (map :attribute entries))
+              scope-error (scope-problem source-id effect cue)]
+          (cond
+            scope-error (merge base scope-error)
+            (not (contains? #{nil {:fixture-ids [source-id]}} (:selector cue)))
+            (fail :unsupported-strobe-selector)
+            (not (and (contains? #{nil [source-id]} (:targets effect))
+                      (or (:selector cue) (:targets effect) (every? :targets entries))
+                      (every? #(contains? #{nil [source-id]} (:targets %)) entries)))
+            (fail :strobe-needs-single-source)
+            (not (and (every? rgb-head? targets)
+                      (apply = (map :fixture-type-id targets))
+                      (not-any? #(some (:channels %) [:strobe :shutter]) targets)))
+            (fail :incompatible-strobe-targets)
+            (not (and (attributes :strobe) (attributes :color)
+                      (= (count entries) (count attributes))
+                      (every? #{:strobe :dimmer :color} attributes)
+                      (every? #(= :replace (:blend % :replace)) entries)))
+            (fail :unsupported-strobe-outputs)
+            (not (fixture-independent? effect)) (fail :strobe-needs-fixture-independent-outputs)
+            :else
+            (let [strobe (some #(when (= :strobe (:attribute %)) %) (:outputs (compiler/compile-plan effect)))
+                  level (when (constant-output? strobe) ((:evaluate strobe) {}))
+                  channel (get-in (render/compile-patch [source-head]) [:by-id source-id :compiled-channels :strobe])
+                  rate (when (and (registry/finite-number? level) (<= 0 level 1))
+                         (strobe-rate channel level))]
+              (if rate
+                (let [budget-context (budget/planning-context model patch)]
+                  (candidate-results
+                   base
+                   (mapv (fn [id]
+                           (assoc (audition-group model patch budget-context targets
+                                                  (strobe-proposal effect cue entries ids rate))
+                                  :id id))
+                         (rules/candidate-order model :strobe source-head (first targets)))))
+                (fail (if (some? level) :source-strobe-rate-unavailable :unsupported-strobe-write))))))
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error))))))
+
 (defn candidates
   "Build and audition effect/cue candidates for already matched targets.
   Takes the same request as zoom-candidates plus :attribute. XR6 :white
@@ -1034,12 +1128,16 @@
   forward unroll maps an open strip along the matrix's logical serpentine
   path for equal counts and upsampling. A matrix beat chase can project a
   single varying axis onto an equal-count strip. An optional zero-based
-  :sample-row chooses a matrix row. The unique middle row is used when omitted."
+  :sample-row chooses a matrix row. The unique middle row is used when omitted.
+  :strobe converts a static regular strobe band endpoint with a documented Hz
+  rate into a dimmer pulse at that rate. Supply :source-head and one :target-id
+  or a vector of matched :target-ids of one RGB fixture type without shutters."
   [model {:keys [attribute target-id] :as request}]
   (case attribute
     :zoom (zoom-candidates model request)
     (:white :color) (emitter-candidates model request)
     :aim (motion-candidates model request)
+    :strobe (strobe-candidates model request)
     :density (cond
                (some #(contains? request %) [:source-layout :target-layout :sample-row])
                (layout-density-candidates model request)
