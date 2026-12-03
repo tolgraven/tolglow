@@ -11,10 +11,10 @@
 (def ^:private fallback-labels {:zoom "Zoom" :aim "Aim" :density "Pixel density"})
 
 (def ^:private layout-options
-  [{:id (:path rules/layout-type-ids) :key "layout/path" :label "Pixel strip (path)" :layout? true}
-   {:id (:grid rules/layout-type-ids) :key "layout/grid" :label "Pixel matrix (grid)" :layout? true}])
-
-(def ^:private layout-ids (set (map :id layout-options)))
+  (mapv (fn [[shape label]]
+          (let [id (get rules/layout-type-ids shape)]
+            {:id id :key (pr-str id) :label label :layout? true}))
+        [[:path "Pixel strip (path)"] [:grid "Pixel matrix (grid)"]]))
 
 (def ^:private candidate-text
   {:preserve-degrees ["Preserve beam angle" "Match the source angle within the target’s zoom range."]
@@ -50,16 +50,10 @@
   (get-in (view db) [:settings rules/settings-scope :overrides]))
 
 (defn type-options [db]
-  (let [attribute (:attribute (editor db))
-        density? (= :density attribute)
+  (let [density? (= :density (:attribute (editor db)))
         names (into {} (map (juxt :id :name)) (:fixture-types (view db)))
-        archived (into #{}
-                       (mapcat (fn [[pair rows]]
-                                 (if (and (not density?) (contains? rows attribute))
-                                   pair
-                                   (remove layout-ids pair))))
-                       (saved-overrides db))
-        ids (into (into archived (keys names)) (map :fixture-type-id) (get-in (view db) [:rig :fixtures]))
+        ids (into (set (keys names)) (concat (map :fixture-type-id (get-in (view db) [:rig :fixtures]))
+                                             (mapcat identity (keys (saved-overrides db)))))
         fixtures (into [] (comp (filter rules/fixture-type-id?)
                                 (map (fn [id] {:id id :key (pr-str id)
                                                :label (if-let [label (get names id)]
