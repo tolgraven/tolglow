@@ -65,9 +65,9 @@
   (some #(when (= key (:key %)) %) options))
 
 (defn- compatible? [source target]
-  (or (nil? source) (nil? target)
-      (and (= (:layout? source) (:layout? target))
-           (or (not (:layout? source)) (not= (:id source) (:id target))))))
+  (if (and source target (or (:layout? source) (:layout? target)))
+    (rules/layout-pair? [(:id source) (:id target)])
+    true))
 
 (defn- awaiting-revision? [db]
   (when-let [request (:request (editor db))]
