@@ -8,7 +8,7 @@ scratch=$(mktemp -d /tmp/tolglow-850-spatial-browser.XXXXXX)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch"/{home,tmp,cache}
 export XDG_CACHE_HOME="$scratch/cache"
-git -C "$repo" archive HEAD src test resources dev | tar -x -C "$scratch"
+git -C "$repo" archive HEAD src test resources dev docs | tar -x -C "$scratch"
 cd "$scratch"
 ln -s /workspace/worktrees/tolglow-airplay-delivery/node_modules .
 for asset in js compute/runtime preview.js preview-worker.js airplay.js; do
@@ -17,6 +17,7 @@ for asset in js compute/runtime preview.js preview-worker.js airplay.js; do
 done
 cp "$out"/studio-capture.{clj,mjs} .
 jars=$(tr ':' '\n' < /tmp/tolglow-387-producer-stage-receipts/classpath.txt | awk '/[.]jar$/ { printf "%s:", $0 }')
+export TOL850_OUTPUT_DIR="$out"
 export TOL850_CLASSPATH="src:src/shared:resources:test:dev:$afterglow/src:$afterglow/resources:$jars"
 export JAVA_TOOL_OPTIONS="-XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Xmx1000m -Djava.io.tmpdir=$scratch/tmp -Duser.home=$scratch/home"
 {
@@ -25,4 +26,4 @@ export JAVA_TOOL_OPTIONS="-XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:Tiered
   /usr/bin/chromium --version
   java -version
 } > "$out/browser-source.txt" 2>&1
-flock -w 180 -o /tmp/tolglow-dec03-owner-tests.lock node studio-capture.mjs "$out"
+flock -w 600 -o /tmp/tolglow-dec03-owner-tests.lock node studio-capture.mjs "$out"

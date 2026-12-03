@@ -1,8 +1,8 @@
 # Spatial groups for an ungrouped look
 
-Tolglow `6bf94d7ebd4525d9cd00f70eb5049d907bbff197`, paired Afterglow
+Chromium capture head `85bedd82db2fb4f02d3c087a50b64a8b6c1ba8b2`, paired Afterglow
 `b191f62a1a4f48bf97af9c85d461fa2254aa32e6`, OpenJDK 21.0.13. Four
-focused JVM suites passed 79 tests and 1,775 assertions. Nine look and DMX
+focused JVM suites passed 79 tests and 1,775 assertions on `6bf94d7ebd45`. Nine look and DMX
 digests matched across two serial captures and a capture with two effect
 workers. The test rig uses two moving heads, one PAR and 140 strip pixels.
 A capture sink keeps the complete DMX packet in memory.
@@ -31,6 +31,23 @@ and 0 in the first committed frame after the patch edit.
 [First Studio read](studio-spatial-look.png) · [After the edit](studio-spatial-look-after-edit.png) ·
 [Captured values and asset digests](browser-look.json) · [Exact browser environment](browser-source.txt)
 
+## Activity disabled
+
+An ungrouped runtime launched its mover cue with the activity meter
+disabled. The next look counted all 143 visible fixtures. The committed
+state had no mover index, buffer or activity report, and each group
+reported null motion. The scene-only activity mode also gates index
+construction before the layout scans for authored groups, with a
+regression covering scene-only, full, and scene-only in sequence.
+[Runtime probe](activity-disabled.edn)
+
+## Two-frame replay
+
+The 4.2-second GIF uses only the two Chromium frames above. The decoder
+recovered two distinct frames matching the independently palette-quantized
+screenshots in sequence. [Replay](studio-spatial-look-replay.gif) ·
+[Byte and frame verification](replay-verification.txt)
+
 ## Show owner cost
 
 The local comparison used the show owner’s ordinary `show/tick!` path
@@ -38,6 +55,7 @@ with 512 pixels, 64 movers, two effect workers, activity enabled and
 an in-memory sink. Linux OpenJDK 21.0.13 ran at C1. Each take warmed
 72 ticks before measuring 144 unpaced ticks on an advancing virtual clock.
 Baseline `d7d549bf1617` already had grouping and lacked the mover buffer.
+The instrumented arm was `6bf94d7ebd45` with full activity scoring enabled.
 The reader stayed idle during the timed interval.
 
 | Take | Owner CPU p50 | Wall p95 | Allocated bytes p50 | Ticks over 25 ms |

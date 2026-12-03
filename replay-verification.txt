@@ -1,11 +1,11 @@
 SHA-256 of the two Chromium captures and encoded replay
-dc9261561c82b64ef401bc59ad9df36f1a6039c8017866a81dc438c24b8c2e32  studio-spatial-look.png
-6822b2479fbb76a9558396950a6f46a1b5a0882641945842614f4a0daf254575  studio-spatial-look-after-edit.png
-5fac0310eea97a764f5757359f563bd1341dcf4d015487fa78b3fceaa2098776  studio-spatial-look-replay.gif
+7e91b8043cacfb336cce534b024342959ac2803af2b361306aedffc4b42cbc3f  studio-spatial-look.png
+760ec879c6e942e14ad43d1a53c654dafa0aedf8dca634ca10c7a4ec9069a7e3  studio-spatial-look-after-edit.png
+08b1ae5df527cf749be8c4e81cf50d96eaea5c2ff441452a4f64520748769a72  studio-spatial-look-replay.gif
 
 Decoded RGB24 frame hashes, in order. They match the independently palette-quantized captures.
-d63a0f9d0ee612db0fe35bfa4a65a362
-2192e9cad83880ce2eea3c175826ae0a
+d4f58b2732c0da4fd298887ddd4ad992
+a3b465bb5fbb1dec45f7f75b415a9c56
 
 FFprobe
 {

@@ -1,2 +1,2 @@
-Picked up JAVA_TOOL_OPTIONS: -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Xmx1000m -Djava.io.tmpdir=/tmp/tolglow-850-spatial-browser.GPdEIg/tmp -Duser.home=/tmp/tolglow-850-spatial-browser.GPdEIg/home
+Picked up JAVA_TOOL_OPTIONS: -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Xmx1000m -Djava.io.tmpdir=/tmp/tolglow-850-spatial-browser.QzYKwy/tmp -Duser.home=/tmp/tolglow-850-spatial-browser.QzYKwy/home
 {"before":{"spatial-left-1":69,"spatial-left-3":1,"spatial-left-5":2,"spatial-right-1":70,"spatial-unpositioned":1},"after":{"spatial-left-1":69,"spatial-left-5":2,"spatial-right-1":70,"spatial-right-3":1,"spatial-unpositioned":1}}

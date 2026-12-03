@@ -1,7 +1,34 @@
 (require '[clojure.data.json :as json]
+         '[clojure.java.io :as io]
          '[tolglow.show :as show]
          '[tolglow.show.look-test]
          '[tolglow.studio :as studio])
+
+(def evidence-dir (System/getenv "TOL850_OUTPUT_DIR"))
+
+(let [make-model (ns-resolve 'tolglow.show.look-test 'capture-model)
+      model (-> (make-model)
+                (assoc-in [:settings :lighting-activity :enabled?] false)
+                (update-in [:rig :fixtures] #(mapv (fn [fixture] (dissoc fixture :groups)) %)))
+      runtime (show/create-runtime {:model model :workspace-options nil :recovery false
+                                    :sink {:send! (fn [_ _])}})]
+  (try
+    (let [launch (show/submit! runtime :command {:op :cue/launch :cue-id :movers :command-id "disabled-motion"})]
+      (show/tick! runtime 0)
+      (assert (= :accepted (:status (deref launch 2000 nil)))))
+    (show/tick! runtime 250)
+    (let [state @(:state runtime)
+          look (show/look runtime)
+          result {:fixture-count (reduce + (map first (vals (get-in look ["groups" "rows"]))))
+                  :movement-samples (get-in state [:lighting-history :activity :samples :movement])
+                  :movement-index (get-in state [:lighting-history :activity :layout :movement-indices])
+                  :activity-report (get-in state [:output :lighting-activity])
+                  :group-motion (mapv #(nth % 8) (vals (get-in look ["groups" "rows"])))}]
+      (assert (= 143 (:fixture-count result)))
+      (assert (every? nil? ((juxt :movement-samples :movement-index :activity-report) result)))
+      (assert (every? nil? (:group-motion result)))
+      (spit (io/file evidence-dir "activity-disabled.edn") (str (pr-str result) "\n")))
+    (finally (show/stop! runtime))))
 
 (defn emit [data]
   (println (str "LOOK-QA " (json/write-str data)))
