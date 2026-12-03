@@ -178,8 +178,8 @@ values the cues beneath set. The blackout keeps no state and never pauses or
 advances the cues beneath. They run on their own clocks and hold when the
 transport stops. The mask cuts through output response on the first frame and
 keeps the selected heads at zero while held. Releasing the mask reveals the
-current look beneath. If output response has an attack time configured, the
-selected heads rise from zero over that attack. The global blackout and the
+current look beneath. When output response is enabled, any applicable
+attack shapes the return from zero. The global blackout and the
 group mask are independent. Ending either leaves the other in force.
 
 ### Who may act on it
