@@ -640,16 +640,32 @@
       [:button#pause-save.button {:type "button" :disabled pending? :on-click #(rf/dispatch [:connections/save-pause])}
        "Apply pause lighting"]]]))
 
+(rf/reg-sub ::output-clock-display
+  :<- [:studio/clock-part :output-scheduler]
+  (fn [{:keys [scheduled? last]} _]
+    {:scheduled? scheduled?
+     :message (when last
+                (cond (:blackout? last) "Blackout is active."
+                      (:waiting? last) "Waiting for a completed frame."
+                      (:fallback? last) "Fallback active while rendering catches up."
+                      :else "Completed frames are arriving."))}))
+
+(defn- output-clock-chip []
+  (let [{:keys [scheduled?]} @(rf/subscribe [::output-clock-display])]
+    [status-chip scheduled? (if scheduled? "Independent output clock" "Manual output")]))
+
+(defn- output-clock-message []
+  (when-let [message (:message @(rf/subscribe [::output-clock-display]))]
+    [:p.small.muted message]))
+
 (defn- output-panel [db s]
   (let [form (merge {:mode "direct" :fade-ms 100 :latency-ms 25}
                     (get-in db [:show :settings :output :presentation]) (:output-form s))
-        ;; Scheduler counters change every frame: only this panel follows them.
-        state @(rf/subscribe [:studio/clock-part :output-scheduler])
         pending? (contains? (:pending s) :output)
         mode (:mode form)]
     [:section.panel.output-connection
      [:div.panel-top [:span.section-label "FRAME DELIVERY"]
-      [status-chip (:scheduled? state) (if (:scheduled? state) "Independent output clock" "Manual output")]]
+      [output-clock-chip]]
      [:div.form-body
       [:label "When rendering falls behind"
        [:select#output-mode {:value mode :disabled pending? :on-change #(edit! [:output-form :mode] (text %))}
@@ -670,11 +686,7 @@
                                                                 :on-change #(edit! [:output-form :latency-ms] (text %))}]])])
       [:button#output-save.button {:type "button" :disabled pending? :on-click #(rf/dispatch [:connections/save-output])} "Apply output mode"]
       [:p.small.muted "These are physical output deadlines. Cue, envelope and sequence timing remains musical."]
-      (when-let [last (:last state)]
-        [:p.small.muted (cond (:blackout? last) "Blackout is active."
-                              (:waiting? last) "Waiting for a completed frame."
-                              (:fallback? last) "Fallback active while rendering catches up."
-                              :else "Completed frames are arriving.")])
+      [output-clock-message]
       [:label "Push display view"
        [:select#push-display-mode {:value (get-in db [:show :settings :controllers :push-display :mode] "parameters")
                                    :disabled (contains? (:pending s) :push-display)
