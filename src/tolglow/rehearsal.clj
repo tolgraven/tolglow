@@ -250,11 +250,14 @@
                 [(:address track-data) row position])
         stems (into {} (for [[{:keys [signal stem]} [_ _ value]] ports :when (= :stem/level signal)]
                          [stem {:level value :onset-count (get onset-counts stem 0)}]))
-        audio (reduce (fn [features [{:keys [signal]} [_ _ value confidence] position]]
+        audio (reduce (fn [features [{:keys [signal]} [_ _ value confidence gate?] position]]
                         (if (some #{signal} routing/audio-keys)
-                          (cond-> (assoc features signal value)
-                            (and position (not= :bass-pitch-hz signal)) (assoc :confidence confidence)
-                            (and position (= :bass-pitch-hz signal)) (update :bass-pitch-confidence #(or % confidence)))
+                          (let [pitch? (= :bass-pitch-hz signal)
+                                ;; An archived closed gate keeps the last Hz for the release envelope.
+                                measured (when-not (and pitch? (false? gate?)) value)]
+                            (cond-> (assoc features signal measured)
+                              (and position (not pitch?)) (assoc :confidence confidence)
+                              (and position pitch?) (update :bass-pitch-confidence #(or % confidence))))
                           features))
                       {} ports)]
     (when (or (seq stems) (seq audio))

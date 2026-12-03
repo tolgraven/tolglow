@@ -519,7 +519,10 @@
                                             :source :port :kind :audio :unit :normalized :range range
                                             :address {:signal signal :transport :audio}
                                             :dropped 0 :truncated? false
-                                            :rows [[sequence 0 0.25 0.25 125.0 value confidence true]]}]
+                                            :rows (cond-> [[sequence 0 0.25 0.25 125.0 value confidence true]]
+                                                    (= :bass-pitch-hz signal)
+                                                    (conj [3 0 0.5 0.5 250.0 value 0.21 false]
+                                                          [4 0 0.75 0.75 375.0 72.0 0.82 true]))}]
                                  [(signal-tracks/content-hash track) track])))
                      [[0 :rms 0.64 0.13 [0.0 1.0]]
                       [1 :bass-pitch-hz 60.0 0.76 [20.0 180.0]]
@@ -531,15 +534,23 @@
     (try
       (show/tick! rt 0.0)
       (let [cursor (signal-tracks/replay-start (signal-tracks/replay-cursor bundle) (:model @(:state rt)))
-            [rows _] (signal-tracks/due cursor 125.0)
-            features (#'rehearsal/replay-features rows 0.0 "archived-audio" {})]
-        ((:features! (show/audio-callbacks rt)) features)
-        (show/tick! rt 125.0)
-        (let [ports (get-in @(:state rt) [:model :routing :ports])
-              observation #(select-keys (get ports %) [:value :confidence :gate?])]
-          (is (= {:value 0.64 :confidence 0.13 :gate? true} (observation "audio/rms")))
-          (is (= {:value 60.0 :confidence 0.76 :gate? true} (observation "audio/bass-pitch-hz")))
-          (is (= {:value 0.76 :confidence 0.13 :gate? true} (observation "audio/bass-pitch-confidence")))))
+            features! (:features! (show/audio-callbacks rt))
+            replay-frame! (fn [cursor time-ms]
+                            (let [[rows next-cursor] (signal-tracks/due cursor time-ms)]
+                              (features! (#'rehearsal/replay-features rows (- time-ms 125.0) "archived-audio" {}))
+                              (show/tick! rt time-ms)
+                              next-cursor))
+            observation #(select-keys (get-in @(:state rt) [:model :routing :ports %]) [:value :confidence :gate?])
+            cursor (replay-frame! cursor 125.0)]
+        (is (= {:value 0.64 :confidence 0.13 :gate? true} (observation "audio/rms")))
+        (is (= {:value 60.0 :confidence 0.76 :gate? true} (observation "audio/bass-pitch-hz")))
+        (is (= {:value 0.76 :confidence 0.13 :gate? true} (observation "audio/bass-pitch-confidence")))
+        (let [cursor (replay-frame! cursor 250.0)]
+          (is (= {:value 60.0 :confidence 0.21 :gate? false} (observation "audio/bass-pitch-hz"))
+              "silence closes the gate while retaining the last pitch for release")
+          (is (empty? (:pending (replay-frame! cursor 375.0))))
+          (is (= {:value 72.0 :confidence 0.82 :gate? true} (observation "audio/bass-pitch-hz"))
+              "a later measurement reopens the gate")))
       (finally (show/stop! rt)))))
 
 (deftest ordered-replay-fences-a-tempo-mismatch
