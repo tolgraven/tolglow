@@ -1824,8 +1824,11 @@ saturates at `35°`. For a fixture without zoom, such as a showcase wash par,
 pass that fixture's ID to see the fixed-angle report with the other writes
 retained. A predicted look comes from a hypothetical standalone cue launch
 and includes the target's lighting budget where enabled. If the cue aims at
-an unreachable point, the look includes the authored `:aim` and the renderer's
-`:aim-reachable?` result.
+an unreachable point, the last zoom report row identifies the matched fixture
+and its requested point at the sampled instant. Read it with
+`(-> candidate :report peek :aim-report)`. The predicted look also retains
+the authored `:aim`. The physical pan and tilt channels stop at the fixture’s
+calibrated limits.
 
 ### Prefer a fixture fallback order
 

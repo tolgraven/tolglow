@@ -152,14 +152,20 @@
     (if (seq errors)
       {:reason :invalid-candidate :errors errors}
       (try
-        (let [{:keys [reason predicted-look] :as result} (predict model patch budget-context target cue effect)]
-          (cond
-            reason result
-            (and (= :preserve-footprint id) (not (true? (:aim-reachable? predicted-look))))
-            {:reason :footprint-aim-unreachable}
-            :else (or (when (#{:preserve-degrees :preserve-footprint} id)
-                        (zoom-mismatch proposal predicted-look))
-                      (merge proposal result {:cue cue}))))
+        (let [{:keys [reason predicted-look] :as result} (predict model patch budget-context target cue effect)
+              {:keys [aim aim-reachable?]} predicted-look
+              report (:report proposal)
+              outcome (cond
+                        reason result
+                        (and (= :preserve-footprint id) (not (true? aim-reachable?)))
+                        {:reason :footprint-aim-unreachable}
+                        :else (or (when (#{:preserve-degrees :preserve-footprint} id)
+                                    (zoom-mismatch proposal predicted-look))
+                                  (merge proposal result {:cue cue})))]
+          (cond-> outcome
+            (and (#{:preserve-degrees :preserve-footprint :fixed-beam} id) aim (false? aim-reachable?))
+            (assoc :report (update report (dec (count report)) assoc :aim-report
+                                   {:fixture-id (:id target) :aim-point aim :aim-reachable? false}))))
         (catch clojure.lang.ExceptionInfo error
           (if-let [ack (:ack (ex-data error))]
             {:reason :launch-rejected :ack ack}
@@ -198,6 +204,9 @@
   returned effect and cue is scoped to the matched head for standalone
   audition, retaining the supplied IDs and
   revisions. Only admitted candidates with a hypothetical look are offered.
+  An unreachable aim in the sampled frame adds :aim-report to the last zoom
+  report row, with the matched fixture ID, requested point and reachability.
+  Read it with (-> candidate :report peek :aim-report).
   Lookup, publication and physical output remain the caller's responsibility."
   [model {:keys [source-head target-id effect cue normalized-throws]}]
   (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
