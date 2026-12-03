@@ -11,6 +11,10 @@
 // Room. Create the matched-budget flag in the control directory before starting
 // the host. The fixed tier defaults to desktop (TIMELINE_QA_MATCHED_QUALITY).
 // Set TIMELINE_QA_HEADED=1 for a visible budget run on an available physical display.
+// Set TIMELINE_QA_MATCHED_DISPLAY=physical to request numerical attribution on
+// an independently calibrated foreground display. The observer reads
+// matched-budget-profile.json in the control directory and appends JSON lines
+// to TIMELINE_QA_MATCHED_DISPLAY_RECEIPT while the browser is running.
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
 // TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
 // section geometry and raw display-frame motion without changing stock gates.
@@ -728,16 +732,26 @@ async function matchedFrameBudget() {
   const runtime = readFileSync(join(control, 'matched-budget-runtime'), 'utf8').trim();
   assert.ok(runtime && (await state())['runtime-id'] === runtime, 'start the matched-budget QA host first');
   const headed = process.env.TIMELINE_QA_HEADED === '1';
+  const display = process.env.TIMELINE_QA_MATCHED_DISPLAY ?? 'software';
+  assert.ok(['software', 'physical'].includes(display), 'select a software smoke or physical display run');
+  const physical = display === 'physical';
+  assert.ok(!physical || headed, 'physical numerical attribution requires headed mode');
+  const displayReceipt = process.env.TIMELINE_QA_MATCHED_DISPLAY_RECEIPT;
+  assert.ok(!physical || displayReceipt, 'physical numerical attribution requires an independent display receipt path');
   const viewport = {width: 1440, height: 1920};
   const {context, page, problems, profile} = await launch('matched-budget', {...viewport, headed, reducedMotion: 'reduce'});
-  const result = report.measurements.matchedFrameBudget = {fixtureRuntime: runtime, quality, viewport, headed, arms: []};
+  const result = report.measurements.matchedFrameBudget = {fixtureRuntime: runtime, quality, viewport, headed, display, arms: []};
+  const profileMarker = join(control, 'matched-budget-profile.json');
   const transport = async () => {
     const snapshot = await state();
     const clock = snapshot.transport;
     return {beat: clock.beat, bpm: clock.bpm, playing: clock['playing?'], runtime: snapshot['runtime-id'],
-      pending: snapshot.schedule.upcoming.length};
+      pending: snapshot.schedule.upcoming.length,
+      fired: snapshot.schedule.recent.filter(event => event.status === 'fired').map(event =>
+        ({id: event['event-id'], beat: event['at-beat']}))};
   };
   try {
+    if (physical) writeFileSync(profileMarker, JSON.stringify({profileDir: profile, fixtureRuntime: runtime}));
     await page.addInitScript(installCallbackMeter);
     await ready(page);
     await page.bringToFront();
@@ -783,7 +797,8 @@ async function matchedFrameBudget() {
       const {origin, centre, shift, ppb} = layer.dataset;
       const x = new DOMMatrix(layer.style.transform).m41;
       return {beat: Number(origin) + (Number(centre) - Number(shift) - x) / Number(ppb),
-        events: layer.querySelectorAll('.timeline-event, .timeline-ramp').length};
+        events: Array.from(layer.querySelectorAll('[data-event-id][data-state]'), event =>
+          ({id: event.dataset.eventId, state: event.dataset.state}))};
     });
     for (const name of timelineBudgetOrder) {
       // Invoke the product's panel control while preserving DOM focus.
@@ -803,20 +818,31 @@ async function matchedFrameBudget() {
       const measurement = bounds.visible
         ? await measureTimelineRoom(page, 8000).catch(error => ({probeError: error.message}))
         : {probeError: 'Room canvas was not fully in the viewport'};
+      const after = await transport();
+      if (show) await sleep(300); // allow the Timeline's 250 ms sample interval
       const timeline = show ? {before: timelineBefore, after: await timelineReadout()} : undefined;
-      result.arms.push({name, ...measurement, bounds, timeline, transport: {before, after: await transport()}});
+      result.arms.push({name, ...measurement, bounds, timeline, transport: {before, after}});
     }
     assert.deepEqual(problems, [], 'no page errors');
-    result.comparison = compareTimelineBudget(result.arms, quality, runtime);
-    if (result.comparison.status === 'matched') {
+    const calibration = physical ? {profileDir: profile, samples: []} : undefined;
+    if (calibration && existsSync(displayReceipt)) {
+      // The independent observer may be writing its final line while the run ends.
+      calibration.samples = readFileSync(displayReceipt, 'utf8').split('\n').slice(0, -1).filter(Boolean).map(line => JSON.parse(line));
+    }
+    if (calibration) result.calibration = calibration;
+    result.comparison = compareTimelineBudget(result.arms, quality, runtime, {physical, headed, calibration});
+    if (result.comparison.status === 'attributed') {
       pass('Timeline frame cost measured with matching Room controls', result.comparison);
+    } else if (result.comparison.status === 'software-smoke') {
+      pass('Matched Timeline and Room controls on the software smoke', result.comparison);
     } else {
-      report.result = 'unqualified';
+      report.result = result.comparison.status;
       process.exitCode = 1;
-      console.error('Timeline comparison unqualified:', result.comparison.reasons.join('; '));
+      console.error('Timeline comparison ' + result.comparison.status + ':', result.comparison.reasons.join('; '));
     }
   } finally {
     await context.close();
+    if (physical) rmSync(profileMarker, {force: true});
     rmSync(profile, {recursive: true, force: true});
   }
 }
