@@ -111,12 +111,10 @@ final class LocalShow: ObservableObject {
             var environment = ProcessInfo.processInfo.environment
             let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
             environment["TOLGLOW_AUDIENCE_BRIDGE"] = helpers.appendingPathComponent("TolglowAudienceBridge").path
-            if compiledHost == nil {
-                for (key, name) in [("TOLGLOW_AUDIO_BRIDGE", "TolglowAudioBridge"),
-                                    ("TOLGLOW_MIDI_BRIDGE", "AfterglowCoreMIDIBridge")] where environment[key] == nil {
-                    let executable = helpers.appendingPathComponent(name)
-                    if files.isExecutableFile(atPath: executable.path) { environment[key] = executable.path }
-                }
+            for (key, name) in [("TOLGLOW_AUDIO_BRIDGE", "TolglowAudioBridge"),
+                                ("TOLGLOW_MIDI_BRIDGE", "AfterglowCoreMIDIBridge")] where environment[key] == nil {
+                let executable = helpers.appendingPathComponent(name)
+                if files.isExecutableFile(atPath: executable.path) { environment[key] = executable.path }
             }
             if let sources = ApplicationSources(), sources.installed {
                 environment["TOLGLOW_APPLICATION_SOURCES"] = sources.directory.path
