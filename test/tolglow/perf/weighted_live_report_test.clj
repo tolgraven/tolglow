@@ -1,6 +1,7 @@
 (ns tolglow.perf.weighted-live-report-test
   (:require [clojure.test :refer [deftest is]]
-            [tolglow.perf.weighted-live.report :as report]))
+            [tolglow.perf.weighted-live.report :as report])
+  (:import [java.util Locale Locale$Category]))
 
 (deftest saved-capture-joins-by-target-and-by-delivered-source
   (let [delivery (fn [slot frame-id source-time-ms source]
@@ -13,21 +14,34 @@
                            {:slot 7 :deadline-ms 175 :started-at-ms 155 :ready-at-ms nil :cost-ms 100}]
                  :outputs [(delivery 2 3 50 :current) (delivery 3 3 50 :held) (delivery 4 3 50 :held)
                            (delivery 5 3 50 :held) (delivery 6 3 50 :held) (delivery 7 3 50 :held)]
-                 :missed-wakes [{:slot 3 :deadline-ms 75 :start-at-ms 45 :started-at-ms 80}]
+                 :missed-wakes [{:slot 3 :deadline-ms 75 :start-at-ms 45 :started-at-ms 80}
+                                {:slot 4 :deadline-ms 100 :start-at-ms 70 :started-at-ms 156}]
                  :window-resources {:process-cpu-ms 73 :collector-time-ms 9}
                  :native-material-timing {:frames [{:slot 2 :spans [{:stage :native-await :start-ns 5000
                                                                    :end-ns 5005000 :outcome :returned}]}]}}
         {:keys [source-counts slowest] :as analysis} (report/analyze capture 3)
         [slow fast] slowest
-        printed (with-out-str (report/print-analysis analysis))]
+        previous-locale (Locale/getDefault Locale$Category/FORMAT)
+        printed (try
+                  (Locale/setDefault Locale$Category/FORMAT (Locale/forLanguageTag "sv-SE"))
+                  (with-out-str (report/print-analysis analysis))
+                  (finally (Locale/setDefault Locale$Category/FORMAT previous-locale)))
+        unmatched (report/analyze (assoc capture :receipt-error {:message "Sink receipt did not match"}) 2)
+        unmatched-printed (with-out-str (report/print-analysis unmatched))]
     (is (= {:current 1 :held 5} source-counts))
     (is (= [[5 71] [2 32]] (mapv (juxt :slot :wall-ms) slowest)))
     (is (= [3] (mapv :frame-id (:target-outputs slow))))
     (is (empty? (:source-deliveries slow)))
     (is (= [2 3 4 5 6 7] (mapv :slot (:source-deliveries fast))))
-    (is (= [{:slot 3 :deadline-ms 75 :started-at-ms 80 :wake-lag-ms 35}] (:missed-wakes analysis)))
-    (is (every? #(empty? (:missed-wakes %)) slowest))
+    (is (= [3 4] (mapv :slot (:missed-wakes analysis))))
+    (is (= [{:slot 4 :deadline-ms 100 :started-at-ms 156 :wake-lag-ms 86}] (:missed-wakes slow)))
+    (is (empty? (:missed-wakes fast)))
     (is (= [{:stage :native-await :wall-ms 5.0 :thread-cpu-ms nil :outcome :returned}] (:stages fast)))
+    (is (nil? (:source-counts unmatched)))
+    (is (every? (comp nil? :source-deliveries) (:slowest unmatched)))
+    (is (re-find #"Publisher current/held counts unknown" unmatched-printed))
+    (is (re-find #"Deliveries of this producer source — unknown" unmatched-printed))
+    (is (re-find #"6 nominal slots \(0\.150 s\)" printed))
     (is (re-find #"82\.000 ms to 153\.000 ms.*71\.000 ms wall elapsed" printed))
     (is (re-find #"Per-render GC pause overlap unknown" printed))
     (is (re-find #"Per-render stage wall times and thread CPU unknown" printed))

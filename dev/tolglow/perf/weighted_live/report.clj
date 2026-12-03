@@ -2,7 +2,8 @@
   "Inspect a saved weighted venue capture without starting a show."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import [java.util Locale]))
 
 (defn- elapsed [start end]
   (when (and (number? start) (number? end) (<= start end))
@@ -83,8 +84,11 @@
                     :stages (stages-at slot)))
            (take limit (sort-by (juxt (comp - :wall-ms) :slot) timed-rows)))}))
 
+(defn- format-report [pattern & args]
+  (String/format Locale/ROOT pattern (to-array args)))
+
 (defn- ms [value]
-  (if (number? value) (str (format "%.3f" (double value)) " ms") "unknown"))
+  (if (number? value) (str (format-report "%.3f" (double value)) " ms") "unknown"))
 
 (defn- slots-text [outputs]
   (if (seq outputs)
@@ -111,10 +115,10 @@
                              missed-wakes window-resources slowest]}]
   (when (seq source-revisions)
     (println "Tolglow" (:tolglow source-revisions) "Afterglow" (:afterglow source-revisions)))
-  (println (format "%d completed producer renders (%d timed) over %d nominal slots (%.3f s)."
+  (println (format-report "%d completed producer renders (%d timed) over %d nominal slots (%.3f s)."
                    completed-renders timed-renders nominal-slots (/ duration-ms 1000.0)))
   (println (if source-counts
-             (format "Publisher slots with sink receipts  %d current, %d held, %d other."
+             (format-report "Publisher slots with sink receipts  %d current, %d held, %d other."
                      (get source-counts :current 0) (get source-counts :held 0)
                      (reduce + (vals (dissoc source-counts :current :held))))
              "Publisher current/held counts unknown because sink receipts did not match."))
