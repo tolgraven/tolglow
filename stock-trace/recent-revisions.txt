@@ -1,0 +1,12 @@
+resources/studio/js/main.js: OK
+resources/studio/compute/runtime/transport.js: OK
+Tolglow owner 6c49aeb47c4e3903d09fdb797319ff9078263277
+Studio frontend 6c49aeb47c4e3903d09fdb797319ff9078263277
+Paired Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+55dcf6d7acdc0a5807d49b892455dd46c7e5f6184834226bd36c825f6ebdcc0d  resources/studio/js/main.js
+17333ee7ec5269ff9d949d002aeddf24c7a66f6b55f9045e0e2424b653374e8a  resources/studio/timeline.css
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+v24.22.3

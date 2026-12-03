@@ -1,0 +1,5338 @@
+{
+  "origin": "http://127.0.0.1:32907",
+  "startedAt": "2026-12-03T23:23:42.375Z",
+  "checks": {
+    "past and future split at the centre line": {
+      "nowX": 728.5,
+      "lanesCentreX": 728.5
+    },
+    "events are icons coloured by category in stacked lines": {
+      "categories": [
+        "cue",
+        "param",
+        "variable",
+        "instance",
+        "master"
+      ],
+      "states": [
+        "fired",
+        "rejected",
+        "cancelled",
+        "pending"
+      ],
+      "lines": 5
+    },
+    "a ramp is a bar from start to end with its easing curve and a progress fill": {
+      "eventId": "b18-swell",
+      "drawnProgress": 0.05005004765138901,
+      "ownerSpanBeats": [
+        76.08657634560006,
+        88.08657634560006
+      ],
+      "curve": "ease-in-out"
+    },
+    "confirmed and predicted sections are positioned at their acknowledged owner beats": {
+      "confirmed": [
+        {
+          "label": "Bass change",
+          "beat": 48,
+          "x": 300.3968811035156,
+          "expectedX": 300.4125061035156,
+          "errorPx": 0.015625,
+          "phraseErrorPx": 0
+        },
+        {
+          "label": "Bass change",
+          "beat": 64,
+          "x": 538.1468505859375,
+          "expectedX": 538.1625061035156,
+          "errorPx": 0.015655517578125,
+          "phraseErrorPx": 0
+        }
+      ],
+      "predicted": [
+        {
+          "label": "B",
+          "beat": 80.03612758399998,
+          "x": 776.4437255859375,
+          "expectedX": 776.4493394220154,
+          "errorPx": 0.005613836077941414
+        },
+        {
+          "label": "A",
+          "beat": 96.03612758399998,
+          "x": 1014.1937255859375,
+          "expectedX": 1014.1993394220154,
+          "errorPx": 0.005613836077941414
+        }
+      ],
+      "match": "Matched recording"
+    },
+    "the playhead is interpolated at display rate": {
+      "frames": 177,
+      "seconds": 3.0165450000000003,
+      "movedFraction": 0.9204545454545454,
+      "forward": true,
+      "pixelsPerSecond": 29.527157725145816,
+      "medianStep": 0.4900000000000091,
+      "maxStep": 1.8600000000000136,
+      "speed": {
+        "median": 29.40294029402831,
+        "p95": 52.78944211157718,
+        "max": 111.61116111610659
+      },
+      "frameMs": {
+        "median": 16.664999999999964,
+        "p95": 16.670000000000073
+      },
+      "measuredTempo": 119.22637819617239,
+      "transportTempo": 120,
+      "pixelsPerBeat": 14.859375
+    },
+    "cancel from the timeline sends schedule/cancel and the projection updates": {
+      "eventId": "b18-spot",
+      "command": {
+        "op": "schedule/cancel",
+        "event-ids": [
+          "b18-spot"
+        ],
+        "source": {
+          "adapter": "web",
+          "session-id": "b054d30b-f6ee-4135-8099-f88f6aeb5c81"
+        }
+      },
+      "outcome": {
+        "status": "cancelled",
+        "reason": "operator-cancel",
+        "at-beat": 86.13657696960001
+      },
+      "detailBefore": "SolitaryScheduledActioncue/launchDuebar 24 · beat 0Targetspot (first)Posted byagent · qa-plannerCancel eventClose"
+    },
+    "grid, sections and events stay aligned to the transport across a tempo change": {
+      "bpm": [
+        120,
+        96
+      ],
+      "measuredTempo": [
+        119.22637819617239,
+        96.18943904988498
+      ],
+      "barSpacingPx": [
+        59.453125,
+        59.4375
+      ],
+      "pixelsPerSecond": [
+        29.527157725145816,
+        23.82191576469808
+      ],
+      "confirmed": [
+        {
+          "label": "Bass change",
+          "beat": 64,
+          "x": 266.10687255859375,
+          "expectedX": 266.12249755859375,
+          "errorPx": 0.015625,
+          "phraseErrorPx": 0
+        },
+        {
+          "label": "Bass change",
+          "beat": 80,
+          "x": 503.85687255859375,
+          "expectedX": 503.87249755859375,
+          "errorPx": 0.015625,
+          "phraseErrorPx": 0
+        }
+      ],
+      "predicted": [
+        {
+          "label": "A",
+          "beat": 95.99706338719999,
+          "x": 741.5756225585938,
+          "expectedX": 741.5788613277685,
+          "errorPx": 0.003238769174799927
+        },
+        {
+          "label": "B",
+          "beat": 111.9970633872,
+          "x": 979.3256225585938,
+          "expectedX": 979.3288613277687,
+          "errorPx": 0.003238769174913614
+        }
+      ],
+      "eventErrorPx": 0
+    },
+    "zoom and collapsible lanes": {
+      "windows": [
+        "±8 bars",
+        "±16 bars",
+        "±4 bars"
+      ],
+      "barSpacingPx": [
+        59.4375,
+        29.71875
+      ]
+    },
+    "predicted sections disappear when the simulated match breaks and return with it": {
+      "lost": "No match · expired"
+    },
+    "the feel slot is empty until a personality is selected, then draws the active one": {
+      "label": "Track feel: Squares and rectangles",
+      "icon": true,
+      "swatches": [
+        "rgb(255, 51, 38)",
+        "rgb(255, 209, 26)",
+        "rgb(245, 245, 235)"
+      ]
+    },
+    "meters update": {
+      "samples": 12,
+      "meters": [
+        {
+          "id": "rms",
+          "now": 0.13782244509845404,
+          "text": "14%, -17.2 dBFS",
+          "unavailable": false,
+          "targets": 0
+        },
+        {
+          "id": "energy-now",
+          "now": 0.444405194809889,
+          "text": "0.889 × recent level",
+          "unavailable": false,
+          "targets": 0
+        },
+        {
+          "id": "audio/energy",
+          "now": 0.16947058837038778,
+          "text": "17%",
+          "unavailable": false,
+          "targets": 0
+        },
+        {
+          "id": "brightness",
+          "now": 0.23096965133416436,
+          "text": "23%",
+          "unavailable": false,
+          "targets": 0
+        },
+        {
+          "id": "activity",
+          "now": 0.05494061606648404,
+          "text": "5%",
+          "unavailable": false,
+          "targets": 0
+        }
+      ]
+    }
+  },
+  "measurements": {
+    "gpu": {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "desktop": {
+      "viewport": {
+        "x": 253,
+        "y": 221,
+        "w": 951,
+        "h": 468,
+        "cx": 728.5
+      },
+      "now": 728.5,
+      "events": 19,
+      "ramps": 10,
+      "smallestTarget": 43.99993896484375
+    },
+    "sectionPositions": {
+      "96": {
+        "attempt": 1,
+        "probe": {
+          "at": 14210.074999988079,
+          "viewport": {
+            "left": 253,
+            "right": 1204,
+            "centre": 728.5
+          },
+          "grid": {
+            "x": -149.94000244140625,
+            "ppb": 14.859375,
+            "origin": 36
+          },
+          "ticks": [
+            {
+              "kind": "bar",
+              "x": 147.24749755859375
+            },
+            {
+              "kind": "beat",
+              "x": 162.10687255859375
+            },
+            {
+              "kind": "beat",
+              "x": 176.96624755859375
+            },
+            {
+              "kind": "beat",
+              "x": 191.82562255859375
+            },
+            {
+              "kind": "bar",
+              "x": 206.68499755859375
+            },
+            {
+              "kind": "beat",
+              "x": 221.52874755859375
+            },
+            {
+              "kind": "beat",
+              "x": 236.38812255859375
+            },
+            {
+              "kind": "beat",
+              "x": 251.24749755859375
+            },
+            {
+              "kind": "phrase",
+              "x": 266.10687255859375
+            },
+            {
+              "kind": "beat",
+              "x": 280.96624755859375
+            },
+            {
+              "kind": "beat",
+              "x": 295.82562255859375
+            },
+            {
+              "kind": "beat",
+              "x": 310.68499755859375
+            },
+            {
+              "kind": "bar",
+              "x": 325.55999755859375
+            },
+            {
+              "kind": "beat",
+              "x": 340.41937255859375
+            },
+            {
+              "kind": "beat",
+              "x": 355.27874755859375
+            },
+            {
+              "kind": "beat",
+              "x": 370.13812255859375
+            },
+            {
+              "kind": "bar",
+              "x": 384.99749755859375
+            },
+            {
+              "kind": "beat",
+              "x": 399.85687255859375
+            },
+            {
+              "kind": "beat",
+              "x": 414.71624755859375
+            },
+            {
+              "kind": "beat",
+              "x": 429.57562255859375
+            },
+            {
+              "kind": "bar",
+              "x": 444.43499755859375
+            },
+            {
+              "kind": "beat",
+              "x": 459.27874755859375
+            },
+            {
+              "kind": "beat",
+              "x": 474.13812255859375
+            },
+            {
+              "kind": "beat",
+              "x": 488.99749755859375
+            },
+            {
+              "kind": "phrase",
+              "x": 503.85687255859375
+            },
+            {
+              "kind": "beat",
+              "x": 518.7162475585938
+            },
+            {
+              "kind": "beat",
+              "x": 533.5756225585938
+            },
+            {
+              "kind": "beat",
+              "x": 548.4349975585938
+            },
+            {
+              "kind": "bar",
+              "x": 563.3099975585938
+            },
+            {
+              "kind": "beat",
+              "x": 578.1693725585938
+            },
+            {
+              "kind": "beat",
+              "x": 593.0287475585938
+            },
+            {
+              "kind": "beat",
+              "x": 607.8881225585938
+            },
+            {
+              "kind": "bar",
+              "x": 622.7474975585938
+            },
+            {
+              "kind": "beat",
+              "x": 637.6068725585938
+            },
+            {
+              "kind": "beat",
+              "x": 652.4662475585938
+            },
+            {
+              "kind": "beat",
+              "x": 667.3256225585938
+            },
+            {
+              "kind": "bar",
+              "x": 682.1849975585938
+            },
+            {
+              "kind": "beat",
+              "x": 697.0287475585938
+            },
+            {
+              "kind": "beat",
+              "x": 711.8881225585938
+            },
+            {
+              "kind": "beat",
+              "x": 726.7474975585938
+            },
+            {
+              "kind": "phrase",
+              "x": 741.6068725585938
+            },
+            {
+              "kind": "beat",
+              "x": 756.4662475585938
+            },
+            {
+              "kind": "beat",
+              "x": 771.3256225585938
+            },
+            {
+              "kind": "beat",
+              "x": 786.1849975585938
+            },
+            {
+              "kind": "bar",
+              "x": 801.0599975585938
+            },
+            {
+              "kind": "beat",
+              "x": 815.9193725585938
+            },
+            {
+              "kind": "beat",
+              "x": 830.7787475585938
+            },
+            {
+              "kind": "beat",
+              "x": 845.6381225585938
+            },
+            {
+              "kind": "bar",
+              "x": 860.4974975585938
+            },
+            {
+              "kind": "beat",
+              "x": 875.3568725585938
+            },
+            {
+              "kind": "beat",
+              "x": 890.2162475585938
+            },
+            {
+              "kind": "beat",
+              "x": 905.0756225585938
+            },
+            {
+              "kind": "bar",
+              "x": 919.9349975585938
+            },
+            {
+              "kind": "beat",
+              "x": 934.7787475585938
+            },
+            {
+              "kind": "beat",
+              "x": 949.6381225585938
+            },
+            {
+              "kind": "beat",
+              "x": 964.4974975585938
+            },
+            {
+              "kind": "phrase",
+              "x": 979.3568725585938
+            },
+            {
+              "kind": "beat",
+              "x": 994.2162475585938
+            },
+            {
+              "kind": "beat",
+              "x": 1009.0756225585938
+            },
+            {
+              "kind": "beat",
+              "x": 1023.9349975585938
+            },
+            {
+              "kind": "bar",
+              "x": 1038.81005859375
+            },
+            {
+              "kind": "beat",
+              "x": 1053.66943359375
+            },
+            {
+              "kind": "beat",
+              "x": 1068.52880859375
+            },
+            {
+              "kind": "beat",
+              "x": 1083.38818359375
+            },
+            {
+              "kind": "bar",
+              "x": 1098.24755859375
+            },
+            {
+              "kind": "beat",
+              "x": 1113.10693359375
+            },
+            {
+              "kind": "beat",
+              "x": 1127.96630859375
+            },
+            {
+              "kind": "beat",
+              "x": 1142.82568359375
+            },
+            {
+              "kind": "bar",
+              "x": 1157.68505859375
+            },
+            {
+              "kind": "beat",
+              "x": 1172.52880859375
+            },
+            {
+              "kind": "beat",
+              "x": 1187.38818359375
+            },
+            {
+              "kind": "beat",
+              "x": 1202.24755859375
+            },
+            {
+              "kind": "phrase",
+              "x": 1217.10693359375
+            },
+            {
+              "kind": "beat",
+              "x": 1231.96630859375
+            },
+            {
+              "kind": "beat",
+              "x": 1246.82568359375
+            },
+            {
+              "kind": "beat",
+              "x": 1261.68505859375
+            },
+            {
+              "kind": "bar",
+              "x": 1276.56005859375
+            }
+          ],
+          "causal": [
+            {
+              "label": "Bass change",
+              "x": 28.35687255859375
+            },
+            {
+              "label": "Bass change",
+              "x": 266.10687255859375
+            },
+            {
+              "label": "Bass change",
+              "x": 503.85687255859375
+            }
+          ],
+          "predicted": [
+            {
+              "label": "A",
+              "x": 741.5756225585938
+            },
+            {
+              "label": "B",
+              "x": 979.3256225585938
+            },
+            {
+              "label": "A",
+              "x": 1217.07568359375
+            }
+          ]
+        },
+        "bracket": [
+          {
+            "token": "cbb03bed-718d-4fbb-98de-e5c94feb85a9",
+            "runtimeId": "835974e8-e836-4920-b2ef-6d65aefca0c9",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1931,
+            "stale": null,
+            "beat": 95.07657724759994,
+            "timeMs": 51463.288718,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              },
+              {
+                "label": "Bass change",
+                "beat": 80
+              }
+            ],
+            "predicted": [
+              {
+                "label": "A",
+                "beat": 95.99706338719999
+              },
+              {
+                "label": "B",
+                "beat": 111.9970633872
+              },
+              {
+                "label": "A",
+                "beat": 127.9970633872
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              },
+              {
+                "kind": "beat",
+                "beat": 117
+              },
+              {
+                "kind": "beat",
+                "beat": 118
+              },
+              {
+                "kind": "beat",
+                "beat": 119
+              },
+              {
+                "kind": "bar",
+                "beat": 120
+              },
+              {
+                "kind": "beat",
+                "beat": 121
+              },
+              {
+                "kind": "beat",
+                "beat": 122
+              },
+              {
+                "kind": "beat",
+                "beat": 123
+              },
+              {
+                "kind": "bar",
+                "beat": 124
+              },
+              {
+                "kind": "beat",
+                "beat": 125
+              },
+              {
+                "kind": "beat",
+                "beat": 126
+              },
+              {
+                "kind": "beat",
+                "beat": 127
+              },
+              {
+                "kind": "phrase",
+                "beat": 128
+              },
+              {
+                "kind": "beat",
+                "beat": 129
+              },
+              {
+                "kind": "beat",
+                "beat": 130
+              },
+              {
+                "kind": "beat",
+                "beat": 131
+              },
+              {
+                "kind": "bar",
+                "beat": 132
+              }
+            ],
+            "at": 14106.859999984503
+          },
+          {
+            "token": "6a9a03a7-2d26-470b-93dc-510bebb42588",
+            "runtimeId": "835974e8-e836-4920-b2ef-6d65aefca0c9",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1932,
+            "stale": null,
+            "beat": 95.11657642839994,
+            "timeMs": 51488.288206000005,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              },
+              {
+                "label": "Bass change",
+                "beat": 80
+              }
+            ],
+            "predicted": [
+              {
+                "label": "A",
+                "beat": 95.99706256799999
+              },
+              {
+                "label": "B",
+                "beat": 111.99706256799999
+              },
+              {
+                "label": "A",
+                "beat": 127.99706256799999
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              },
+              {
+                "kind": "beat",
+                "beat": 117
+              },
+              {
+                "kind": "beat",
+                "beat": 118
+              },
+              {
+                "kind": "beat",
+                "beat": 119
+              },
+              {
+                "kind": "bar",
+                "beat": 120
+              },
+              {
+                "kind": "beat",
+                "beat": 121
+              },
+              {
+                "kind": "beat",
+                "beat": 122
+              },
+              {
+                "kind": "beat",
+                "beat": 123
+              },
+              {
+                "kind": "bar",
+                "beat": 124
+              },
+              {
+                "kind": "beat",
+                "beat": 125
+              },
+              {
+                "kind": "beat",
+                "beat": 126
+              },
+              {
+                "kind": "beat",
+                "beat": 127
+              },
+              {
+                "kind": "phrase",
+                "beat": 128
+              },
+              {
+                "kind": "beat",
+                "beat": 129
+              },
+              {
+                "kind": "beat",
+                "beat": 130
+              },
+              {
+                "kind": "beat",
+                "beat": 131
+              },
+              {
+                "kind": "bar",
+                "beat": 132
+              }
+            ],
+            "at": 14140.969999998808
+          },
+          {
+            "token": "d9f28627-fe9d-46f4-a8e3-de9815fab680",
+            "runtimeId": "835974e8-e836-4920-b2ef-6d65aefca0c9",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1934,
+            "stale": null,
+            "beat": 95.19657650999994,
+            "timeMs": 51538.28825700001,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              },
+              {
+                "label": "Bass change",
+                "beat": 80
+              }
+            ],
+            "predicted": [
+              {
+                "label": "A",
+                "beat": 95.99738755999999
+              },
+              {
+                "label": "B",
+                "beat": 111.99738755999999
+              },
+              {
+                "label": "A",
+                "beat": 127.99738755999999
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              },
+              {
+                "kind": "beat",
+                "beat": 117
+              },
+              {
+                "kind": "beat",
+                "beat": 118
+              },
+              {
+                "kind": "beat",
+                "beat": 119
+              },
+              {
+                "kind": "bar",
+                "beat": 120
+              },
+              {
+                "kind": "beat",
+                "beat": 121
+              },
+              {
+                "kind": "beat",
+                "beat": 122
+              },
+              {
+                "kind": "beat",
+                "beat": 123
+              },
+              {
+                "kind": "bar",
+                "beat": 124
+              },
+              {
+                "kind": "beat",
+                "beat": 125
+              },
+              {
+                "kind": "beat",
+                "beat": 126
+              },
+              {
+                "kind": "beat",
+                "beat": 127
+              },
+              {
+                "kind": "phrase",
+                "beat": 128
+              },
+              {
+                "kind": "beat",
+                "beat": 129
+              },
+              {
+                "kind": "beat",
+                "beat": 130
+              },
+              {
+                "kind": "beat",
+                "beat": 131
+              },
+              {
+                "kind": "bar",
+                "beat": 132
+              }
+            ],
+            "at": 14204.094999998808
+          },
+          {
+            "token": "ce152b7f-598d-45cf-9774-fb3fbe4468f4",
+            "runtimeId": "835974e8-e836-4920-b2ef-6d65aefca0c9",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1935,
+            "stale": null,
+            "beat": 95.23657689079994,
+            "timeMs": 51563.288495,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              },
+              {
+                "label": "Bass change",
+                "beat": 80
+              }
+            ],
+            "predicted": [
+              {
+                "label": "A",
+                "beat": 95.99738794079998
+              },
+              {
+                "label": "B",
+                "beat": 111.99738794079998
+              },
+              {
+                "label": "A",
+                "beat": 127.9973879408
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              },
+              {
+                "kind": "beat",
+                "beat": 117
+              },
+              {
+                "kind": "beat",
+                "beat": 118
+              },
+              {
+                "kind": "beat",
+                "beat": 119
+              },
+              {
+                "kind": "bar",
+                "beat": 120
+              },
+              {
+                "kind": "beat",
+                "beat": 121
+              },
+              {
+                "kind": "beat",
+                "beat": 122
+              },
+              {
+                "kind": "beat",
+                "beat": 123
+              },
+              {
+                "kind": "bar",
+                "beat": 124
+              },
+              {
+                "kind": "beat",
+                "beat": 125
+              },
+              {
+                "kind": "beat",
+                "beat": 126
+              },
+              {
+                "kind": "beat",
+                "beat": 127
+              },
+              {
+                "kind": "phrase",
+                "beat": 128
+              },
+              {
+                "kind": "beat",
+                "beat": 129
+              },
+              {
+                "kind": "beat",
+                "beat": 130
+              },
+              {
+                "kind": "beat",
+                "beat": 131
+              },
+              {
+                "kind": "bar",
+                "beat": 132
+              }
+            ],
+            "at": 14227.064999997616
+          }
+        ],
+        "geometry": {
+          "status": "aligned-with-owner-on-phrase",
+          "ownerTokens": [
+            "cbb03bed-718d-4fbb-98de-e5c94feb85a9",
+            "6a9a03a7-2d26-470b-93dc-510bebb42588",
+            "d9f28627-fe9d-46f4-a8e3-de9815fab680",
+            "ce152b7f-598d-45cf-9774-fb3fbe4468f4"
+          ],
+          "visible": [
+            {
+              "label": "Bass change",
+              "beat": 64,
+              "x": 266.10687255859375,
+              "expectedX": 266.12249755859375,
+              "errorPx": 0.015625,
+              "phraseErrorPx": 0
+            },
+            {
+              "label": "Bass change",
+              "beat": 80,
+              "x": 503.85687255859375,
+              "expectedX": 503.87249755859375,
+              "errorPx": 0.015625,
+              "phraseErrorPx": 0
+            }
+          ],
+          "predictedVisible": [
+            {
+              "label": "A",
+              "beat": 95.99706338719999,
+              "x": 741.5756225585938,
+              "expectedX": 741.5788613277685,
+              "errorPx": 0.003238769174799927
+            },
+            {
+              "label": "B",
+              "beat": 111.9970633872,
+              "x": 979.3256225585938,
+              "expectedX": 979.3288613277687,
+              "errorPx": 0.003238769174913614
+            }
+          ]
+        },
+        "faults": []
+      },
+      "120": {
+        "attempt": 1,
+        "probe": {
+          "at": 4193.2249999940395,
+          "viewport": {
+            "left": 253,
+            "right": 1204,
+            "centre": 728.5
+          },
+          "grid": {
+            "x": 122.10000610351562,
+            "ppb": 14.859375,
+            "origin": 36
+          },
+          "ticks": [
+            {
+              "kind": "bar",
+              "x": 181.53750610351562
+            },
+            {
+              "kind": "beat",
+              "x": 196.39688110351562
+            },
+            {
+              "kind": "beat",
+              "x": 211.25625610351562
+            },
+            {
+              "kind": "beat",
+              "x": 226.11563110351562
+            },
+            {
+              "kind": "bar",
+              "x": 240.97500610351562
+            },
+            {
+              "kind": "beat",
+              "x": 255.81875610351562
+            },
+            {
+              "kind": "beat",
+              "x": 270.6781311035156
+            },
+            {
+              "kind": "beat",
+              "x": 285.5375061035156
+            },
+            {
+              "kind": "phrase",
+              "x": 300.3968811035156
+            },
+            {
+              "kind": "beat",
+              "x": 315.2562561035156
+            },
+            {
+              "kind": "beat",
+              "x": 330.1156311035156
+            },
+            {
+              "kind": "beat",
+              "x": 344.9750061035156
+            },
+            {
+              "kind": "bar",
+              "x": 359.8500061035156
+            },
+            {
+              "kind": "beat",
+              "x": 374.7093811035156
+            },
+            {
+              "kind": "beat",
+              "x": 389.5687561035156
+            },
+            {
+              "kind": "beat",
+              "x": 404.4281311035156
+            },
+            {
+              "kind": "bar",
+              "x": 419.2875061035156
+            },
+            {
+              "kind": "beat",
+              "x": 434.1468811035156
+            },
+            {
+              "kind": "beat",
+              "x": 449.0062561035156
+            },
+            {
+              "kind": "beat",
+              "x": 463.8656311035156
+            },
+            {
+              "kind": "bar",
+              "x": 478.7250061035156
+            },
+            {
+              "kind": "beat",
+              "x": 493.5687561035156
+            },
+            {
+              "kind": "beat",
+              "x": 508.4281311035156
+            },
+            {
+              "kind": "beat",
+              "x": 523.2874755859375
+            },
+            {
+              "kind": "phrase",
+              "x": 538.1468505859375
+            },
+            {
+              "kind": "beat",
+              "x": 553.0062255859375
+            },
+            {
+              "kind": "beat",
+              "x": 567.8656005859375
+            },
+            {
+              "kind": "beat",
+              "x": 582.7249755859375
+            },
+            {
+              "kind": "bar",
+              "x": 597.5999755859375
+            },
+            {
+              "kind": "beat",
+              "x": 612.4593505859375
+            },
+            {
+              "kind": "beat",
+              "x": 627.3187255859375
+            },
+            {
+              "kind": "beat",
+              "x": 642.1781005859375
+            },
+            {
+              "kind": "bar",
+              "x": 657.0374755859375
+            },
+            {
+              "kind": "beat",
+              "x": 671.8968505859375
+            },
+            {
+              "kind": "beat",
+              "x": 686.7562255859375
+            },
+            {
+              "kind": "beat",
+              "x": 701.6156005859375
+            },
+            {
+              "kind": "bar",
+              "x": 716.4749755859375
+            },
+            {
+              "kind": "beat",
+              "x": 731.3187255859375
+            },
+            {
+              "kind": "beat",
+              "x": 746.1781005859375
+            },
+            {
+              "kind": "beat",
+              "x": 761.0374755859375
+            },
+            {
+              "kind": "phrase",
+              "x": 775.8968505859375
+            },
+            {
+              "kind": "beat",
+              "x": 790.7562255859375
+            },
+            {
+              "kind": "beat",
+              "x": 805.6156005859375
+            },
+            {
+              "kind": "beat",
+              "x": 820.4749755859375
+            },
+            {
+              "kind": "bar",
+              "x": 835.3499755859375
+            },
+            {
+              "kind": "beat",
+              "x": 850.2093505859375
+            },
+            {
+              "kind": "beat",
+              "x": 865.0687255859375
+            },
+            {
+              "kind": "beat",
+              "x": 879.9281005859375
+            },
+            {
+              "kind": "bar",
+              "x": 894.7874755859375
+            },
+            {
+              "kind": "beat",
+              "x": 909.6468505859375
+            },
+            {
+              "kind": "beat",
+              "x": 924.5062255859375
+            },
+            {
+              "kind": "beat",
+              "x": 939.3656005859375
+            },
+            {
+              "kind": "bar",
+              "x": 954.2249755859375
+            },
+            {
+              "kind": "beat",
+              "x": 969.0687255859375
+            },
+            {
+              "kind": "beat",
+              "x": 983.9281005859375
+            },
+            {
+              "kind": "beat",
+              "x": 998.7874755859375
+            },
+            {
+              "kind": "phrase",
+              "x": 1013.6468505859375
+            },
+            {
+              "kind": "beat",
+              "x": 1028.5062255859375
+            },
+            {
+              "kind": "beat",
+              "x": 1043.3656005859375
+            },
+            {
+              "kind": "beat",
+              "x": 1058.2249755859375
+            },
+            {
+              "kind": "bar",
+              "x": 1073.0999755859375
+            },
+            {
+              "kind": "beat",
+              "x": 1087.9593505859375
+            },
+            {
+              "kind": "beat",
+              "x": 1102.8187255859375
+            },
+            {
+              "kind": "beat",
+              "x": 1117.6781005859375
+            },
+            {
+              "kind": "bar",
+              "x": 1132.5374755859375
+            },
+            {
+              "kind": "beat",
+              "x": 1147.3968505859375
+            },
+            {
+              "kind": "beat",
+              "x": 1162.2562255859375
+            },
+            {
+              "kind": "beat",
+              "x": 1177.1156005859375
+            },
+            {
+              "kind": "bar",
+              "x": 1191.9749755859375
+            },
+            {
+              "kind": "beat",
+              "x": 1206.8187255859375
+            },
+            {
+              "kind": "beat",
+              "x": 1221.6781005859375
+            },
+            {
+              "kind": "beat",
+              "x": 1236.5374755859375
+            },
+            {
+              "kind": "phrase",
+              "x": 1251.3968505859375
+            },
+            {
+              "kind": "beat",
+              "x": 1266.2562255859375
+            },
+            {
+              "kind": "beat",
+              "x": 1281.1156005859375
+            },
+            {
+              "kind": "beat",
+              "x": 1295.9749755859375
+            },
+            {
+              "kind": "bar",
+              "x": 1310.8499755859375
+            }
+          ],
+          "causal": [
+            {
+              "label": "Bass change",
+              "x": 62.662506103515625
+            },
+            {
+              "label": "Bass change",
+              "x": 300.3968811035156
+            },
+            {
+              "label": "Bass change",
+              "x": 538.1468505859375
+            }
+          ],
+          "predicted": [
+            {
+              "label": "B",
+              "x": 776.4437255859375
+            },
+            {
+              "label": "A",
+              "x": 1014.1937255859375
+            },
+            {
+              "label": "B",
+              "x": 1251.9437255859375
+            }
+          ]
+        },
+        "bracket": [
+          {
+            "token": "212d6088-810a-4cb9-9796-d810fc04ba63",
+            "runtimeId": "835974e8-e836-4920-b2ef-6d65aefca0c9",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1553,
+            "stale": null,
+            "beat": 76.78657604760006,
+            "timeMs": 41438.288006,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 32
+              },
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              }
+            ],
+            "predicted": [
+              {
+                "label": "B",
+                "beat": 80.03612758399998
+              },
+              {
+                "label": "A",
+                "beat": 96.03612758399998
+              },
+              {
+                "label": "B",
+                "beat": 112.03612758399998
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 40
+              },
+              {
+                "kind": "beat",
+                "beat": 41
+              },
+              {
+                "kind": "beat",
+                "beat": 42
+              },
+              {
+                "kind": "beat",
+                "beat": 43
+              },
+              {
+                "kind": "bar",
+                "beat": 44
+              },
+              {
+                "kind": "beat",
+                "beat": 45
+              },
+              {
+                "kind": "beat",
+                "beat": 46
+              },
+              {
+                "kind": "beat",
+                "beat": 47
+              },
+              {
+                "kind": "phrase",
+                "beat": 48
+              },
+              {
+                "kind": "beat",
+                "beat": 49
+              },
+              {
+                "kind": "beat",
+                "beat": 50
+              },
+              {
+                "kind": "beat",
+                "beat": 51
+              },
+              {
+                "kind": "bar",
+                "beat": 52
+              },
+              {
+                "kind": "beat",
+                "beat": 53
+              },
+              {
+                "kind": "beat",
+                "beat": 54
+              },
+              {
+                "kind": "beat",
+                "beat": 55
+              },
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              }
+            ],
+            "at": 4110.25
+          },
+          {
+            "token": "3a38d33f-6df0-47b4-9411-6c8c221c0b8b",
+            "runtimeId": "835974e8-e836-4920-b2ef-6d65aefca0c9",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1555,
+            "stale": null,
+            "beat": 76.88657665160008,
+            "timeMs": 41488.28830800001,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 32
+              },
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              }
+            ],
+            "predicted": [
+              {
+                "label": "B",
+                "beat": 80.03612818799999
+              },
+              {
+                "label": "A",
+                "beat": 96.03612818799999
+              },
+              {
+                "label": "B",
+                "beat": 112.03612818799999
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 40
+              },
+              {
+                "kind": "beat",
+                "beat": 41
+              },
+              {
+                "kind": "beat",
+                "beat": 42
+              },
+              {
+                "kind": "beat",
+                "beat": 43
+              },
+              {
+                "kind": "bar",
+                "beat": 44
+              },
+              {
+                "kind": "beat",
+                "beat": 45
+              },
+              {
+                "kind": "beat",
+                "beat": 46
+              },
+              {
+                "kind": "beat",
+                "beat": 47
+              },
+              {
+                "kind": "phrase",
+                "beat": 48
+              },
+              {
+                "kind": "beat",
+                "beat": 49
+              },
+              {
+                "kind": "beat",
+                "beat": 50
+              },
+              {
+                "kind": "beat",
+                "beat": 51
+              },
+              {
+                "kind": "bar",
+                "beat": 52
+              },
+              {
+                "kind": "beat",
+                "beat": 53
+              },
+              {
+                "kind": "beat",
+                "beat": 54
+              },
+              {
+                "kind": "beat",
+                "beat": 55
+              },
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              }
+            ],
+            "at": 4156.710000008345
+          },
+          {
+            "token": "99504275-c236-4e5d-9e83-42862a9e49dd",
+            "runtimeId": "835974e8-e836-4920-b2ef-6d65aefca0c9",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1557,
+            "stale": null,
+            "beat": 76.98657643360006,
+            "timeMs": 41538.288199,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 32
+              },
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              }
+            ],
+            "predicted": [
+              {
+                "label": "B",
+                "beat": 80.04380299799999
+              },
+              {
+                "label": "A",
+                "beat": 96.04380299799999
+              },
+              {
+                "label": "B",
+                "beat": 112.04380299799999
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 40
+              },
+              {
+                "kind": "beat",
+                "beat": 41
+              },
+              {
+                "kind": "beat",
+                "beat": 42
+              },
+              {
+                "kind": "beat",
+                "beat": 43
+              },
+              {
+                "kind": "bar",
+                "beat": 44
+              },
+              {
+                "kind": "beat",
+                "beat": 45
+              },
+              {
+                "kind": "beat",
+                "beat": 46
+              },
+              {
+                "kind": "beat",
+                "beat": 47
+              },
+              {
+                "kind": "phrase",
+                "beat": 48
+              },
+              {
+                "kind": "beat",
+                "beat": 49
+              },
+              {
+                "kind": "beat",
+                "beat": 50
+              },
+              {
+                "kind": "beat",
+                "beat": 51
+              },
+              {
+                "kind": "bar",
+                "beat": 52
+              },
+              {
+                "kind": "beat",
+                "beat": 53
+              },
+              {
+                "kind": "beat",
+                "beat": 54
+              },
+              {
+                "kind": "beat",
+                "beat": 55
+              },
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              }
+            ],
+            "at": 4198.814999997616
+          }
+        ],
+        "geometry": {
+          "status": "aligned-with-owner-on-phrase",
+          "ownerTokens": [
+            "212d6088-810a-4cb9-9796-d810fc04ba63",
+            "3a38d33f-6df0-47b4-9411-6c8c221c0b8b",
+            "99504275-c236-4e5d-9e83-42862a9e49dd"
+          ],
+          "visible": [
+            {
+              "label": "Bass change",
+              "beat": 48,
+              "x": 300.3968811035156,
+              "expectedX": 300.4125061035156,
+              "errorPx": 0.015625,
+              "phraseErrorPx": 0
+            },
+            {
+              "label": "Bass change",
+              "beat": 64,
+              "x": 538.1468505859375,
+              "expectedX": 538.1625061035156,
+              "errorPx": 0.015655517578125,
+              "phraseErrorPx": 0
+            }
+          ],
+          "predictedVisible": [
+            {
+              "label": "B",
+              "beat": 80.03612758399998,
+              "x": 776.4437255859375,
+              "expectedX": 776.4493394220154,
+              "errorPx": 0.005613836077941414
+            },
+            {
+              "label": "A",
+              "beat": 96.03612758399998,
+              "x": 1014.1937255859375,
+              "expectedX": 1014.1993394220154,
+              "errorPx": 0.005613836077941414
+            }
+          ]
+        },
+        "faults": []
+      }
+    },
+    "desktopMotion": {
+      "96": {
+        "bpm": 96,
+        "pixelsPerBeat": 14.859375,
+        "frames": [
+          {
+            "rafAt": 11129.72,
+            "x": -330.02,
+            "at": 11134.574999988079
+          },
+          {
+            "rafAt": 11146.39,
+            "x": -330.66,
+            "at": 11148.669999986887
+          },
+          {
+            "rafAt": 11163.055,
+            "x": -331.02,
+            "at": 11167.019999980927
+          },
+          {
+            "rafAt": 11179.725,
+            "x": -331.34,
+            "at": 11182.134999990463
+          },
+          {
+            "rafAt": 11196.39,
+            "x": -331.74,
+            "at": 11199.84999999404
+          },
+          {
+            "rafAt": 11213.055,
+            "x": -332.12,
+            "at": 11214.344999998808
+          },
+          {
+            "rafAt": 11229.715,
+            "x": -332.59,
+            "at": 11232.639999985695
+          },
+          {
+            "rafAt": 11246.385,
+            "x": -332.8,
+            "at": 11248.514999985695
+          },
+          {
+            "rafAt": 11263.05,
+            "x": -333.2,
+            "at": 11267.194999992847
+          },
+          {
+            "rafAt": 11279.715,
+            "x": -333.55,
+            "at": 11281.47499999404
+          },
+          {
+            "rafAt": 11296.38,
+            "x": -333.99,
+            "at": 11302.305000007153
+          },
+          {
+            "rafAt": 11313.05,
+            "x": -334.32,
+            "at": 11317.969999998808
+          },
+          {
+            "rafAt": 11329.715,
+            "x": -334.58,
+            "at": 11332.794999986887
+          },
+          {
+            "rafAt": 11346.38,
+            "x": -334.58,
+            "at": 11349.194999992847
+          },
+          {
+            "rafAt": 11363.045,
+            "x": -335,
+            "at": 11368.620000004768
+          },
+          {
+            "rafAt": 11379.71,
+            "x": -335.33,
+            "at": 11382.240000009537
+          },
+          {
+            "rafAt": 11396.38,
+            "x": -336.04,
+            "at": 11399.289999991655
+          },
+          {
+            "rafAt": 11413.045,
+            "x": -336.79,
+            "at": 11415.854999989271
+          },
+          {
+            "rafAt": 11429.71,
+            "x": -337.63,
+            "at": 11432.769999980927
+          },
+          {
+            "rafAt": 11446.375,
+            "x": -338.15,
+            "at": 11447.799999982119
+          },
+          {
+            "rafAt": 11463.04,
+            "x": -338.15,
+            "at": 11464.120000004768
+          },
+          {
+            "rafAt": 11479.71,
+            "x": -338.54,
+            "at": 11481.729999989271
+          },
+          {
+            "rafAt": 11496.375,
+            "x": -338.74,
+            "at": 11497.659999996424
+          },
+          {
+            "rafAt": 11513.045,
+            "x": -339.14,
+            "at": 11515.879999995232
+          },
+          {
+            "rafAt": 11529.71,
+            "x": -339.52,
+            "at": 11531.25
+          },
+          {
+            "rafAt": 11546.375,
+            "x": -340.17,
+            "at": 11549.359999984503
+          },
+          {
+            "rafAt": 11563.04,
+            "x": -340.53,
+            "at": 11566.340000003576
+          },
+          {
+            "rafAt": 11579.705,
+            "x": -340.53,
+            "at": 11580.82999998331
+          },
+          {
+            "rafAt": 11596.375,
+            "x": -340.91,
+            "at": 11598.780000001192
+          },
+          {
+            "rafAt": 11613.035,
+            "x": -341.32,
+            "at": 11615.134999990463
+          },
+          {
+            "rafAt": 11629.7,
+            "x": -341.94,
+            "at": 11632.159999996424
+          },
+          {
+            "rafAt": 11646.365,
+            "x": -342.31,
+            "at": 11647.449999988079
+          },
+          {
+            "rafAt": 11663.035,
+            "x": -342.72,
+            "at": 11666.560000002384
+          },
+          {
+            "rafAt": 11696.365,
+            "x": -343.5,
+            "at": 11714.794999986887
+          },
+          {
+            "rafAt": 11729.7,
+            "x": -343.9,
+            "at": 11733.439999997616
+          },
+          {
+            "rafAt": 11746.365,
+            "x": -344.09,
+            "at": 11748.344999998808
+          },
+          {
+            "rafAt": 11763.03,
+            "x": -344.48,
+            "at": 11766.264999985695
+          },
+          {
+            "rafAt": 11779.695,
+            "x": -344.85,
+            "at": 11781.564999997616
+          },
+          {
+            "rafAt": 11796.36,
+            "x": -345.38,
+            "at": 11801.560000002384
+          },
+          {
+            "rafAt": 11829.695,
+            "x": -346.31,
+            "at": 11832.759999990463
+          },
+          {
+            "rafAt": 11846.36,
+            "x": -346.83,
+            "at": 11849.40000000596
+          },
+          {
+            "rafAt": 11863.03,
+            "x": -347.34,
+            "at": 11865.674999982119
+          },
+          {
+            "rafAt": 11879.695,
+            "x": -347.66,
+            "at": 11884.424999982119
+          },
+          {
+            "rafAt": 11896.36,
+            "x": -347.95,
+            "at": 11898.25
+          },
+          {
+            "rafAt": 11913.025,
+            "x": -348.34,
+            "at": 11914.680000007153
+          },
+          {
+            "rafAt": 11929.69,
+            "x": -348.76,
+            "at": 11932.134999990463
+          },
+          {
+            "rafAt": 11946.36,
+            "x": -349.58,
+            "at": 11950.169999986887
+          },
+          {
+            "rafAt": 11963.02,
+            "x": -350.04,
+            "at": 11964.734999984503
+          },
+          {
+            "rafAt": 11979.69,
+            "x": -350.4,
+            "at": 11981.835000008345
+          },
+          {
+            "rafAt": 11996.355,
+            "x": -350.85,
+            "at": 12000.449999988079
+          },
+          {
+            "rafAt": 12013.02,
+            "x": -351.32,
+            "at": 12015.939999997616
+          },
+          {
+            "rafAt": 12029.69,
+            "x": -351.79,
+            "at": 12031.174999982119
+          },
+          {
+            "rafAt": 12046.35,
+            "x": -352.33,
+            "at": 12048.594999998808
+          },
+          {
+            "rafAt": 12063.02,
+            "x": -352.76,
+            "at": 12065.289999991655
+          },
+          {
+            "rafAt": 12079.685,
+            "x": -353.01,
+            "at": 12084.465000003576
+          },
+          {
+            "rafAt": 12096.355,
+            "x": -353.01,
+            "at": 12099.379999995232
+          },
+          {
+            "rafAt": 12113.02,
+            "x": -353.35,
+            "at": 12115.104999989271
+          },
+          {
+            "rafAt": 12129.68,
+            "x": -353.6,
+            "at": 12130.794999986887
+          },
+          {
+            "rafAt": 12146.35,
+            "x": -353.6,
+            "at": 12147.340000003576
+          },
+          {
+            "rafAt": 12163.015,
+            "x": -354,
+            "at": 12165.814999997616
+          },
+          {
+            "rafAt": 12179.68,
+            "x": -354.42,
+            "at": 12182.460000008345
+          },
+          {
+            "rafAt": 12196.35,
+            "x": -354.89,
+            "at": 12198.449999988079
+          },
+          {
+            "rafAt": 12213.015,
+            "x": -355.42,
+            "at": 12215.294999986887
+          },
+          {
+            "rafAt": 12229.68,
+            "x": -355.95,
+            "at": 12232.514999985695
+          },
+          {
+            "rafAt": 12246.345,
+            "x": -356.7,
+            "at": 12265.40000000596
+          },
+          {
+            "rafAt": 12279.675,
+            "x": -357.17,
+            "at": 12287.984999984503
+          },
+          {
+            "rafAt": 12296.345,
+            "x": -357.61,
+            "at": 12308.439999997616
+          },
+          {
+            "rafAt": 12313.005,
+            "x": -357.78,
+            "at": 12315.424999982119
+          },
+          {
+            "rafAt": 12329.675,
+            "x": -358.55,
+            "at": 12334.074999988079
+          },
+          {
+            "rafAt": 12346.34,
+            "x": -358.95,
+            "at": 12348.754999995232
+          },
+          {
+            "rafAt": 12363.005,
+            "x": -359.31,
+            "at": 12365.324999988079
+          },
+          {
+            "rafAt": 12379.67,
+            "x": -359.92,
+            "at": 12390.805000007153
+          },
+          {
+            "rafAt": 12413.005,
+            "x": -360.71,
+            "at": 12420.004999995232
+          },
+          {
+            "rafAt": 12429.67,
+            "x": -361.12,
+            "at": 12435.009999990463
+          },
+          {
+            "rafAt": 12446.335,
+            "x": -361.54,
+            "at": 12449.044999986887
+          },
+          {
+            "rafAt": 12463,
+            "x": -361.92,
+            "at": 12464.479999989271
+          },
+          {
+            "rafAt": 12479.67,
+            "x": -361.92,
+            "at": 12480.620000004768
+          },
+          {
+            "rafAt": 12496.335,
+            "x": -362.31,
+            "at": 12498.585000008345
+          },
+          {
+            "rafAt": 12513,
+            "x": -362.7,
+            "at": 12514.384999990463
+          },
+          {
+            "rafAt": 12529.665,
+            "x": -363.23,
+            "at": 12531.84999999404
+          },
+          {
+            "rafAt": 12546.335,
+            "x": -363.82,
+            "at": 12550.240000009537
+          },
+          {
+            "rafAt": 12562.995,
+            "x": -364.43,
+            "at": 12565.564999997616
+          },
+          {
+            "rafAt": 12579.665,
+            "x": -364.9,
+            "at": 12581.82999998331
+          },
+          {
+            "rafAt": 12596.335,
+            "x": -364.9,
+            "at": 12597.299999982119
+          },
+          {
+            "rafAt": 12612.995,
+            "x": -365.28,
+            "at": 12615.469999998808
+          },
+          {
+            "rafAt": 12629.665,
+            "x": -365.67,
+            "at": 12631.094999998808
+          },
+          {
+            "rafAt": 12646.33,
+            "x": -366.32,
+            "at": 12649.210000008345
+          },
+          {
+            "rafAt": 12662.995,
+            "x": -366.68,
+            "at": 12665.004999995232
+          },
+          {
+            "rafAt": 12679.66,
+            "x": -367.24,
+            "at": 12691.069999992847
+          },
+          {
+            "rafAt": 12696.325,
+            "x": -367.73,
+            "at": 12710.729999989271
+          },
+          {
+            "rafAt": 12712.99,
+            "x": -367.87,
+            "at": 12720.444999992847
+          },
+          {
+            "rafAt": 12746.325,
+            "x": -368.46,
+            "at": 12749.965000003576
+          },
+          {
+            "rafAt": 12762.99,
+            "x": -368.46,
+            "at": 12763.794999986887
+          },
+          {
+            "rafAt": 12796.325,
+            "x": -369.36,
+            "at": 12804.82999998331
+          },
+          {
+            "rafAt": 12812.99,
+            "x": -369.64,
+            "at": 12814.615000009537
+          },
+          {
+            "rafAt": 12829.655,
+            "x": -369.65,
+            "at": 12831.094999998808
+          },
+          {
+            "rafAt": 12846.32,
+            "x": -370.02,
+            "at": 12848.319999992847
+          },
+          {
+            "rafAt": 12862.985,
+            "x": -370.43,
+            "at": 12864.669999986887
+          },
+          {
+            "rafAt": 12879.655,
+            "x": -370.92,
+            "at": 12882.680000007153
+          },
+          {
+            "rafAt": 12896.32,
+            "x": -371.39,
+            "at": 12897.870000004768
+          },
+          {
+            "rafAt": 12912.985,
+            "x": -371.94,
+            "at": 12917.074999988079
+          },
+          {
+            "rafAt": 12929.65,
+            "x": -372.36,
+            "at": 12931.799999982119
+          },
+          {
+            "rafAt": 12946.32,
+            "x": -372.9,
+            "at": 12949.134999990463
+          },
+          {
+            "rafAt": 12962.985,
+            "x": -373.22,
+            "at": 12964.674999982119
+          },
+          {
+            "rafAt": 12979.65,
+            "x": -373.68,
+            "at": 12986.539999991655
+          },
+          {
+            "rafAt": 12996.315,
+            "x": -373.99,
+            "at": 12998.549999982119
+          },
+          {
+            "rafAt": 13012.98,
+            "x": -374.98,
+            "at": 13015.769999980927
+          },
+          {
+            "rafAt": 13029.645,
+            "x": -375.59,
+            "at": 13032.439999997616
+          },
+          {
+            "rafAt": 13046.31,
+            "x": -375.94,
+            "at": 13048.969999998808
+          },
+          {
+            "rafAt": 13062.98,
+            "x": -376.33,
+            "at": 13064.490000009537
+          },
+          {
+            "rafAt": 13079.645,
+            "x": -376.73,
+            "at": 13081.314999997616
+          },
+          {
+            "rafAt": 13096.31,
+            "x": -377.15,
+            "at": 13098.784999996424
+          },
+          {
+            "rafAt": 13112.975,
+            "x": -377.38,
+            "at": 13114.479999989271
+          },
+          {
+            "rafAt": 13129.64,
+            "x": -377.76,
+            "at": 13132.449999988079
+          },
+          {
+            "rafAt": 13146.305,
+            "x": -378.17,
+            "at": 13148.710000008345
+          },
+          {
+            "rafAt": 13162.975,
+            "x": -378.89,
+            "at": 13175.59999999404
+          },
+          {
+            "rafAt": 13179.64,
+            "x": -379.16,
+            "at": 13180.694999992847
+          },
+          {
+            "rafAt": 13196.305,
+            "x": -379.16,
+            "at": 13197.870000004768
+          },
+          {
+            "rafAt": 13212.975,
+            "x": -379.53,
+            "at": 13217.055000007153
+          },
+          {
+            "rafAt": 13229.64,
+            "x": -379.98,
+            "at": 13234.064999997616
+          },
+          {
+            "rafAt": 13246.305,
+            "x": -380.47,
+            "at": 13248.185000002384
+          },
+          {
+            "rafAt": 13262.97,
+            "x": -380.94,
+            "at": 13265.139999985695
+          },
+          {
+            "rafAt": 13279.64,
+            "x": -380.94,
+            "at": 13280.935000002384
+          },
+          {
+            "rafAt": 13296.305,
+            "x": -381.35,
+            "at": 13299.324999988079
+          },
+          {
+            "rafAt": 13312.97,
+            "x": -381.77,
+            "at": 13316.449999988079
+          },
+          {
+            "rafAt": 13329.635,
+            "x": -382.33,
+            "at": 13335.289999991655
+          },
+          {
+            "rafAt": 13346.3,
+            "x": -382.71,
+            "at": 13347.439999997616
+          },
+          {
+            "rafAt": 13362.97,
+            "x": -383.56,
+            "at": 13366.555000007153
+          },
+          {
+            "rafAt": 13379.635,
+            "x": -383.92,
+            "at": 13381.049999982119
+          },
+          {
+            "rafAt": 13396.295,
+            "x": -383.92,
+            "at": 13397.019999980927
+          },
+          {
+            "rafAt": 13412.965,
+            "x": -384.36,
+            "at": 13416.879999995232
+          },
+          {
+            "rafAt": 13429.635,
+            "x": -384.71,
+            "at": 13431.22499999404
+          },
+          {
+            "rafAt": 13446.295,
+            "x": -385.33,
+            "at": 13448.09999999404
+          },
+          {
+            "rafAt": 13462.96,
+            "x": -385.7,
+            "at": 13466.055000007153
+          },
+          {
+            "rafAt": 13479.625,
+            "x": -385.7,
+            "at": 13480.444999992847
+          },
+          {
+            "rafAt": 13496.295,
+            "x": -386.22,
+            "at": 13504.519999980927
+          },
+          {
+            "rafAt": 13512.965,
+            "x": -386.52,
+            "at": 13516.45499998331
+          },
+          {
+            "rafAt": 13529.63,
+            "x": -386.86,
+            "at": 13530.75
+          },
+          {
+            "rafAt": 13546.29,
+            "x": -387.28,
+            "at": 13549.055000007153
+          },
+          {
+            "rafAt": 13562.955,
+            "x": -387.77,
+            "at": 13568.840000003576
+          },
+          {
+            "rafAt": 13596.29,
+            "x": -388.67,
+            "at": 13600.564999997616
+          },
+          {
+            "rafAt": 13612.96,
+            "x": -388.67,
+            "at": 13614.234999984503
+          },
+          {
+            "rafAt": 13629.62,
+            "x": -389.06,
+            "at": 13632.269999980927
+          },
+          {
+            "rafAt": 13646.285,
+            "x": -389.45,
+            "at": 13647.995000004768
+          },
+          {
+            "rafAt": 13662.955,
+            "x": -389.84,
+            "at": 13664.509999990463
+          },
+          {
+            "rafAt": 13679.62,
+            "x": -390.67,
+            "at": 13683.354999989271
+          },
+          {
+            "rafAt": 13696.285,
+            "x": -391.05,
+            "at": 13697.389999985695
+          },
+          {
+            "rafAt": 13712.955,
+            "x": -391.43,
+            "at": 13715.245000004768
+          },
+          {
+            "rafAt": 13729.62,
+            "x": -391.83,
+            "at": 13731.405000001192
+          },
+          {
+            "rafAt": 13746.285,
+            "x": -392.46,
+            "at": 13748.25
+          },
+          {
+            "rafAt": 13762.95,
+            "x": -392.83,
+            "at": 13767.109999984503
+          },
+          {
+            "rafAt": 13779.62,
+            "x": -393.14,
+            "at": 13781.469999998808
+          },
+          {
+            "rafAt": 13796.28,
+            "x": -393.53,
+            "at": 13797.634999990463
+          },
+          {
+            "rafAt": 13812.95,
+            "x": -393.99,
+            "at": 13816.444999992847
+          },
+          {
+            "rafAt": 13829.615,
+            "x": -394.33,
+            "at": 13831.269999980927
+          },
+          {
+            "rafAt": 13846.28,
+            "x": -394.73,
+            "at": 13847.319999992847
+          },
+          {
+            "rafAt": 13862.945,
+            "x": -395.69,
+            "at": 13893.305000007153
+          },
+          {
+            "rafAt": 13896.28,
+            "x": -395.8,
+            "at": 13912.004999995232
+          },
+          {
+            "rafAt": 13912.945,
+            "x": -395.8,
+            "at": 13920.644999980927
+          },
+          {
+            "rafAt": 13929.61,
+            "x": -395.8,
+            "at": 13930.370000004768
+          },
+          {
+            "rafAt": 13946.275,
+            "x": -396.27,
+            "at": 13952.07999998331
+          },
+          {
+            "rafAt": 13962.94,
+            "x": -396.61,
+            "at": 13966.234999984503
+          },
+          {
+            "rafAt": 13979.61,
+            "x": -397,
+            "at": 13981.094999998808
+          },
+          {
+            "rafAt": 13996.275,
+            "x": -397.43,
+            "at": 13998.530000001192
+          },
+          {
+            "rafAt": 14012.94,
+            "x": -398.95,
+            "at": 14020.219999998808
+          },
+          {
+            "rafAt": 14029.605,
+            "x": -399.37,
+            "at": 14032.819999992847
+          },
+          {
+            "rafAt": 14046.275,
+            "x": -399.7,
+            "at": 14048.064999997616
+          },
+          {
+            "rafAt": 14062.94,
+            "x": -399.96,
+            "at": 14068.104999989271
+          },
+          {
+            "rafAt": 14079.605,
+            "x": -400.26,
+            "at": 14082.215000003576
+          },
+          {
+            "rafAt": 14096.27,
+            "x": -400.64,
+            "at": 14097.865000009537
+          },
+          {
+            "rafAt": 14112.935,
+            "x": -401.04,
+            "at": 14114.389999985695
+          },
+          {
+            "rafAt": 14129.605,
+            "x": -401.47,
+            "at": 14131.5
+          },
+          {
+            "rafAt": 14146.27,
+            "x": -401.88,
+            "at": 14147.495000004768
+          }
+        ],
+        "first": {
+          "rafAt": 11129.72,
+          "x": -330.02,
+          "at": 11134.574999988079
+        },
+        "last": {
+          "rafAt": 14146.27,
+          "x": -401.88,
+          "at": 14147.495000004768
+        },
+        "readSeconds": 3.012920000016689,
+        "motion": {
+          "frames": 173,
+          "seconds": 3.016550000000001,
+          "movedFraction": 0.9127906976744186,
+          "forward": true,
+          "pixelsPerSecond": 23.82191576469808,
+          "medianStep": 0.410000000000025,
+          "maxStep": 1.5199999999999818,
+          "speed": {
+            "median": 23.995200959806567,
+            "p95": 45.00450045004756,
+            "max": 91.20912091208534
+          },
+          "frameMs": {
+            "median": 16.665000000000873,
+            "p95": 33.32999999999993
+          }
+        },
+        "endpointBpm": {
+          "raf": 96.18943904988498,
+          "read": 96.30532917048026
+        },
+        "fittedBpm": {
+          "raf": 96.02791533978194,
+          "read": 96.01134116249102
+        }
+      },
+      "120": {
+        "bpm": 120,
+        "pixelsPerBeat": 14.859375,
+        "frames": [
+          {
+            "rafAt": 4296.665,
+            "x": -135.24,
+            "at": 4301.629999995232
+          },
+          {
+            "rafAt": 4313.33,
+            "x": -135.76,
+            "at": 4317.4000000059605
+          },
+          {
+            "rafAt": 4329.995,
+            "x": -136.17,
+            "at": 4332.6500000059605
+          },
+          {
+            "rafAt": 4346.66,
+            "x": -136.65,
+            "at": 4348.2699999809265
+          },
+          {
+            "rafAt": 4363.33,
+            "x": -137.14,
+            "at": 4364.465000003576
+          },
+          {
+            "rafAt": 4379.99,
+            "x": -137.71,
+            "at": 4383.294999986887
+          },
+          {
+            "rafAt": 4396.66,
+            "x": -138.18,
+            "at": 4397.685000002384
+          },
+          {
+            "rafAt": 4413.325,
+            "x": -139.03,
+            "at": 4415.740000009537
+          },
+          {
+            "rafAt": 4429.99,
+            "x": -139.48,
+            "at": 4431.245000004768
+          },
+          {
+            "rafAt": 4446.66,
+            "x": -139.96,
+            "at": 4449.294999986887
+          },
+          {
+            "rafAt": 4463.325,
+            "x": -140.46,
+            "at": 4465.039999991655
+          },
+          {
+            "rafAt": 4479.99,
+            "x": -140.94,
+            "at": 4481.469999998808
+          },
+          {
+            "rafAt": 4496.655,
+            "x": -141.43,
+            "at": 4498.884999990463
+          },
+          {
+            "rafAt": 4513.32,
+            "x": -141.71,
+            "at": 4515.430000007153
+          },
+          {
+            "rafAt": 4529.985,
+            "x": -142.15,
+            "at": 4532.155000001192
+          },
+          {
+            "rafAt": 4546.655,
+            "x": -142.66,
+            "at": 4548.620000004768
+          },
+          {
+            "rafAt": 4563.32,
+            "x": -143.45,
+            "at": 4565.534999996424
+          },
+          {
+            "rafAt": 4579.985,
+            "x": -143.94,
+            "at": 4581.6449999809265
+          },
+          {
+            "rafAt": 4596.65,
+            "x": -144.39,
+            "at": 4598.284999996424
+          },
+          {
+            "rafAt": 4613.315,
+            "x": -145.03,
+            "at": 4619.060000002384
+          },
+          {
+            "rafAt": 4629.985,
+            "x": -145.62,
+            "at": 4633.979999989271
+          },
+          {
+            "rafAt": 4646.65,
+            "x": -146.17,
+            "at": 4647.889999985695
+          },
+          {
+            "rafAt": 4663.315,
+            "x": -146.17,
+            "at": 4664.240000009537
+          },
+          {
+            "rafAt": 4679.985,
+            "x": -146.74,
+            "at": 4684.704999983311
+          },
+          {
+            "rafAt": 4696.645,
+            "x": -146.91,
+            "at": 4697.699999988079
+          },
+          {
+            "rafAt": 4713.31,
+            "x": -147.39,
+            "at": 4715.454999983311
+          },
+          {
+            "rafAt": 4729.98,
+            "x": -147.88,
+            "at": 4731.074999988079
+          },
+          {
+            "rafAt": 4746.645,
+            "x": -148.69,
+            "at": 4748.305000007153
+          },
+          {
+            "rafAt": 4763.31,
+            "x": -149.14,
+            "at": 4766.044999986887
+          },
+          {
+            "rafAt": 4779.975,
+            "x": -149.58,
+            "at": 4782.014999985695
+          },
+          {
+            "rafAt": 4796.645,
+            "x": -150.05,
+            "at": 4797.905000001192
+          },
+          {
+            "rafAt": 4813.305,
+            "x": -150.57,
+            "at": 4814.854999989271
+          },
+          {
+            "rafAt": 4829.975,
+            "x": -151.07,
+            "at": 4831.4749999940395
+          },
+          {
+            "rafAt": 4846.64,
+            "x": -151.37,
+            "at": 4848.0199999809265
+          },
+          {
+            "rafAt": 4863.31,
+            "x": -151.87,
+            "at": 4865.9749999940395
+          },
+          {
+            "rafAt": 4879.97,
+            "x": -152.45,
+            "at": 4885.530000001192
+          },
+          {
+            "rafAt": 4896.635,
+            "x": -153,
+            "at": 4898.449999988079
+          },
+          {
+            "rafAt": 4913.305,
+            "x": -153.6,
+            "at": 4915.2699999809265
+          },
+          {
+            "rafAt": 4929.975,
+            "x": -153.6,
+            "at": 4930.75
+          },
+          {
+            "rafAt": 4946.64,
+            "x": -154.08,
+            "at": 4948.210000008345
+          },
+          {
+            "rafAt": 4963.3,
+            "x": -154.57,
+            "at": 4964.810000002384
+          },
+          {
+            "rafAt": 4979.97,
+            "x": -155.22,
+            "at": 4981.629999995232
+          },
+          {
+            "rafAt": 4996.635,
+            "x": -155.86,
+            "at": 4997.794999986887
+          },
+          {
+            "rafAt": 5013.305,
+            "x": -156.81,
+            "at": 5015.199999988079
+          },
+          {
+            "rafAt": 5029.965,
+            "x": -157.31,
+            "at": 5032.954999983311
+          },
+          {
+            "rafAt": 5046.635,
+            "x": -157.73,
+            "at": 5048.310000002384
+          },
+          {
+            "rafAt": 5063.3,
+            "x": -158.22,
+            "at": 5064.604999989271
+          },
+          {
+            "rafAt": 5079.965,
+            "x": -158.72,
+            "at": 5081.240000009537
+          },
+          {
+            "rafAt": 5096.63,
+            "x": -159.25,
+            "at": 5098.2249999940395
+          },
+          {
+            "rafAt": 5113.3,
+            "x": -159.54,
+            "at": 5114.879999995232
+          },
+          {
+            "rafAt": 5129.965,
+            "x": -160.11,
+            "at": 5135.3499999940395
+          },
+          {
+            "rafAt": 5146.63,
+            "x": -160.28,
+            "at": 5148.579999983311
+          },
+          {
+            "rafAt": 5163.295,
+            "x": -160.8,
+            "at": 5167.180000007153
+          },
+          {
+            "rafAt": 5179.96,
+            "x": -161.22,
+            "at": 5181.389999985695
+          },
+          {
+            "rafAt": 5196.625,
+            "x": -161.72,
+            "at": 5197.625
+          },
+          {
+            "rafAt": 5213.295,
+            "x": -162.23,
+            "at": 5215.245000004768
+          },
+          {
+            "rafAt": 5229.955,
+            "x": -162.73,
+            "at": 5231.254999995232
+          },
+          {
+            "rafAt": 5246.625,
+            "x": -163.59,
+            "at": 5249.240000009537
+          },
+          {
+            "rafAt": 5263.29,
+            "x": -164,
+            "at": 5264.905000001192
+          },
+          {
+            "rafAt": 5279.955,
+            "x": -164.45,
+            "at": 5281.555000007153
+          },
+          {
+            "rafAt": 5296.625,
+            "x": -165.04,
+            "at": 5301.004999995232
+          },
+          {
+            "rafAt": 5313.29,
+            "x": -165.69,
+            "at": 5316.204999983311
+          },
+          {
+            "rafAt": 5329.955,
+            "x": -166.23,
+            "at": 5333.0999999940395
+          },
+          {
+            "rafAt": 5346.62,
+            "x": -166.23,
+            "at": 5347.669999986887
+          },
+          {
+            "rafAt": 5363.285,
+            "x": -166.71,
+            "at": 5366.299999982119
+          },
+          {
+            "rafAt": 5379.955,
+            "x": -167.2,
+            "at": 5381.210000008345
+          },
+          {
+            "rafAt": 5396.615,
+            "x": -168.02,
+            "at": 5398.590000003576
+          },
+          {
+            "rafAt": 5413.285,
+            "x": -168.45,
+            "at": 5415.030000001192
+          },
+          {
+            "rafAt": 5446.62,
+            "x": -169.7,
+            "at": 5458.784999996424
+          },
+          {
+            "rafAt": 5463.28,
+            "x": -169.94,
+            "at": 5467.414999991655
+          },
+          {
+            "rafAt": 5479.95,
+            "x": -169.94,
+            "at": 5480.805000007153
+          },
+          {
+            "rafAt": 5496.615,
+            "x": -170.47,
+            "at": 5499.805000007153
+          },
+          {
+            "rafAt": 5513.28,
+            "x": -170.68,
+            "at": 5514.704999983311
+          },
+          {
+            "rafAt": 5529.945,
+            "x": -171.15,
+            "at": 5531.655000001192
+          },
+          {
+            "rafAt": 5546.61,
+            "x": -171.73,
+            "at": 5550.664999991655
+          },
+          {
+            "rafAt": 5563.28,
+            "x": -172.75,
+            "at": 5565.034999996424
+          },
+          {
+            "rafAt": 5579.945,
+            "x": -173.66,
+            "at": 5582.495000004768
+          },
+          {
+            "rafAt": 5596.61,
+            "x": -173.66,
+            "at": 5597.305000007153
+          },
+          {
+            "rafAt": 5613.275,
+            "x": -174.15,
+            "at": 5615.629999995232
+          },
+          {
+            "rafAt": 5629.945,
+            "x": -174.63,
+            "at": 5631.574999988079
+          },
+          {
+            "rafAt": 5646.61,
+            "x": -175.43,
+            "at": 5649.729999989271
+          },
+          {
+            "rafAt": 5663.275,
+            "x": -175.88,
+            "at": 5664.694999992847
+          },
+          {
+            "rafAt": 5679.945,
+            "x": -175.88,
+            "at": 5685.530000001192
+          },
+          {
+            "rafAt": 5713.275,
+            "x": -175.88,
+            "at": 5721.859999984503
+          },
+          {
+            "rafAt": 5729.935,
+            "x": -176.23,
+            "at": 5736.155000001192
+          },
+          {
+            "rafAt": 5746.605,
+            "x": -176.62,
+            "at": 5748.139999985695
+          },
+          {
+            "rafAt": 5763.27,
+            "x": -176.63,
+            "at": 5764.544999986887
+          },
+          {
+            "rafAt": 5796.605,
+            "x": -177.74,
+            "at": 5805.049999982119
+          },
+          {
+            "rafAt": 5813.27,
+            "x": -178.05,
+            "at": 5814.960000008345
+          },
+          {
+            "rafAt": 5829.935,
+            "x": -178.86,
+            "at": 5832.090000003576
+          },
+          {
+            "rafAt": 5846.605,
+            "x": -179.69,
+            "at": 5848.185000002384
+          },
+          {
+            "rafAt": 5863.27,
+            "x": -181.55,
+            "at": 5865.6449999809265
+          },
+          {
+            "rafAt": 5879.935,
+            "x": -182.57,
+            "at": 5881.3949999809265
+          },
+          {
+            "rafAt": 5896.595,
+            "x": -183.04,
+            "at": 5898.689999997616
+          },
+          {
+            "rafAt": 5913.265,
+            "x": -183.55,
+            "at": 5915.439999997616
+          },
+          {
+            "rafAt": 5929.935,
+            "x": -184.02,
+            "at": 5931.280000001192
+          },
+          {
+            "rafAt": 5946.595,
+            "x": -184.52,
+            "at": 5948.370000004768
+          },
+          {
+            "rafAt": 5963.26,
+            "x": -185.02,
+            "at": 5965.090000003576
+          },
+          {
+            "rafAt": 5979.93,
+            "x": -185.81,
+            "at": 5981.405000001192
+          },
+          {
+            "rafAt": 5996.595,
+            "x": -186.29,
+            "at": 6001.805000007153
+          },
+          {
+            "rafAt": 6013.26,
+            "x": -186.78,
+            "at": 6020.354999989271
+          },
+          {
+            "rafAt": 6029.93,
+            "x": -187.18,
+            "at": 6033.5999999940395
+          },
+          {
+            "rafAt": 6046.595,
+            "x": -187.64,
+            "at": 6048.659999996424
+          },
+          {
+            "rafAt": 6063.26,
+            "x": -188.18,
+            "at": 6065.990000009537
+          },
+          {
+            "rafAt": 6079.925,
+            "x": -188.87,
+            "at": 6087.629999995232
+          },
+          {
+            "rafAt": 6096.595,
+            "x": -189.34,
+            "at": 6098.954999983311
+          },
+          {
+            "rafAt": 6113.255,
+            "x": -190,
+            "at": 6120.569999992847
+          },
+          {
+            "rafAt": 6129.925,
+            "x": -190.29,
+            "at": 6131.449999988079
+          },
+          {
+            "rafAt": 6146.59,
+            "x": -190.78,
+            "at": 6149.240000009537
+          },
+          {
+            "rafAt": 6163.255,
+            "x": -191.28,
+            "at": 6164.574999988079
+          },
+          {
+            "rafAt": 6179.925,
+            "x": -192.01,
+            "at": 6188.539999991655
+          },
+          {
+            "rafAt": 6196.59,
+            "x": -192.23,
+            "at": 6198.569999992847
+          },
+          {
+            "rafAt": 6213.25,
+            "x": -192.68,
+            "at": 6214.954999983311
+          },
+          {
+            "rafAt": 6229.915,
+            "x": -192.97,
+            "at": 6231.4000000059605
+          },
+          {
+            "rafAt": 6246.585,
+            "x": -192.97,
+            "at": 6247.729999989271
+          },
+          {
+            "rafAt": 6263.255,
+            "x": -193.45,
+            "at": 6264.865000009537
+          },
+          {
+            "rafAt": 6279.915,
+            "x": -193.95,
+            "at": 6281.495000004768
+          },
+          {
+            "rafAt": 6296.585,
+            "x": -194.74,
+            "at": 6298.310000002384
+          },
+          {
+            "rafAt": 6313.25,
+            "x": -195.2,
+            "at": 6318.715000003576
+          },
+          {
+            "rafAt": 6329.915,
+            "x": -195.55,
+            "at": 6332.120000004768
+          },
+          {
+            "rafAt": 6346.58,
+            "x": -196.1,
+            "at": 6350.329999983311
+          },
+          {
+            "rafAt": 6363.245,
+            "x": -196.89,
+            "at": 6366.030000001192
+          },
+          {
+            "rafAt": 6379.915,
+            "x": -197.43,
+            "at": 6381.579999983311
+          },
+          {
+            "rafAt": 6396.58,
+            "x": -197.43,
+            "at": 6397.539999991655
+          },
+          {
+            "rafAt": 6413.245,
+            "x": -197.93,
+            "at": 6415.944999992847
+          },
+          {
+            "rafAt": 6429.91,
+            "x": -198.42,
+            "at": 6432.534999996424
+          },
+          {
+            "rafAt": 6446.575,
+            "x": -199.17,
+            "at": 6448.799999982119
+          },
+          {
+            "rafAt": 6479.905,
+            "x": -199.66,
+            "at": 6488.704999983311
+          },
+          {
+            "rafAt": 6496.575,
+            "x": -199.66,
+            "at": 6500.865000009537
+          },
+          {
+            "rafAt": 6513.24,
+            "x": -199.66,
+            "at": 6513.870000004768
+          },
+          {
+            "rafAt": 6529.91,
+            "x": -200.15,
+            "at": 6532.125
+          },
+          {
+            "rafAt": 6546.57,
+            "x": -200.4,
+            "at": 6548.5999999940395
+          },
+          {
+            "rafAt": 6563.24,
+            "x": -200.85,
+            "at": 6565.164999991655
+          },
+          {
+            "rafAt": 6579.905,
+            "x": -201.42,
+            "at": 6583.844999998808
+          },
+          {
+            "rafAt": 6596.57,
+            "x": -203.23,
+            "at": 6598.094999998808
+          },
+          {
+            "rafAt": 6613.235,
+            "x": -204.86,
+            "at": 6614.414999991655
+          },
+          {
+            "rafAt": 6629.905,
+            "x": -204.86,
+            "at": 6630.609999984503
+          },
+          {
+            "rafAt": 6646.57,
+            "x": -205.35,
+            "at": 6648.574999988079
+          },
+          {
+            "rafAt": 6663.235,
+            "x": -205.6,
+            "at": 6664.780000001192
+          },
+          {
+            "rafAt": 6679.9,
+            "x": -206.06,
+            "at": 6681.865000009537
+          },
+          {
+            "rafAt": 6696.57,
+            "x": -206.55,
+            "at": 6697.719999998808
+          },
+          {
+            "rafAt": 6713.23,
+            "x": -207.05,
+            "at": 6714.549999982119
+          },
+          {
+            "rafAt": 6729.9,
+            "x": -207.55,
+            "at": 6731.319999992847
+          },
+          {
+            "rafAt": 6746.565,
+            "x": -207.83,
+            "at": 6749.585000008345
+          },
+          {
+            "rafAt": 6779.9,
+            "x": -208.86,
+            "at": 6786.780000001192
+          },
+          {
+            "rafAt": 6796.56,
+            "x": -209.21,
+            "at": 6798.234999984503
+          },
+          {
+            "rafAt": 6813.23,
+            "x": -209.8,
+            "at": 6817.495000004768
+          },
+          {
+            "rafAt": 6829.895,
+            "x": -210.41,
+            "at": 6836.629999995232
+          },
+          {
+            "rafAt": 6846.56,
+            "x": -210.83,
+            "at": 6848.564999997616
+          },
+          {
+            "rafAt": 6863.225,
+            "x": -211.44,
+            "at": 6864.5199999809265
+          },
+          {
+            "rafAt": 6879.895,
+            "x": -212.06,
+            "at": 6881.405000001192
+          },
+          {
+            "rafAt": 6896.56,
+            "x": -212.69,
+            "at": 6898.879999995232
+          },
+          {
+            "rafAt": 6913.225,
+            "x": -213.03,
+            "at": 6914.835000008345
+          },
+          {
+            "rafAt": 6929.89,
+            "x": -213.5,
+            "at": 6932.2750000059605
+          },
+          {
+            "rafAt": 6946.56,
+            "x": -213.99,
+            "at": 6948.280000001192
+          },
+          {
+            "rafAt": 6963.22,
+            "x": -214.8,
+            "at": 6965.509999990463
+          },
+          {
+            "rafAt": 6979.89,
+            "x": -215.26,
+            "at": 6981.439999997616
+          },
+          {
+            "rafAt": 6996.555,
+            "x": -215.74,
+            "at": 6999.159999996424
+          },
+          {
+            "rafAt": 7013.22,
+            "x": -216,
+            "at": 7016.449999988079
+          },
+          {
+            "rafAt": 7029.885,
+            "x": -216,
+            "at": 7030.759999990463
+          },
+          {
+            "rafAt": 7046.55,
+            "x": -216.5,
+            "at": 7048.995000004768
+          },
+          {
+            "rafAt": 7063.22,
+            "x": -216.98,
+            "at": 7064.884999990463
+          },
+          {
+            "rafAt": 7079.885,
+            "x": -217.62,
+            "at": 7082.079999983311
+          },
+          {
+            "rafAt": 7096.55,
+            "x": -218.27,
+            "at": 7098.125
+          },
+          {
+            "rafAt": 7113.215,
+            "x": -219.31,
+            "at": 7117.609999984503
+          },
+          {
+            "rafAt": 7129.885,
+            "x": -219.72,
+            "at": 7131.564999997616
+          },
+          {
+            "rafAt": 7146.55,
+            "x": -220.18,
+            "at": 7148.314999997616
+          },
+          {
+            "rafAt": 7163.215,
+            "x": -220.46,
+            "at": 7168.504999995232
+          },
+          {
+            "rafAt": 7179.88,
+            "x": -220.82,
+            "at": 7182.109999984503
+          },
+          {
+            "rafAt": 7196.55,
+            "x": -221.31,
+            "at": 7198.174999982119
+          },
+          {
+            "rafAt": 7213.215,
+            "x": -221.8,
+            "at": 7214.729999989271
+          },
+          {
+            "rafAt": 7229.88,
+            "x": -222.37,
+            "at": 7232.034999996424
+          },
+          {
+            "rafAt": 7246.545,
+            "x": -222.69,
+            "at": 7251.829999983311
+          },
+          {
+            "rafAt": 7263.21,
+            "x": -223.26,
+            "at": 7273.594999998808
+          },
+          {
+            "rafAt": 7279.88,
+            "x": -223.43,
+            "at": 7281.465000003576
+          },
+          {
+            "rafAt": 7296.54,
+            "x": -223.43,
+            "at": 7300.794999986887
+          },
+          {
+            "rafAt": 7313.21,
+            "x": -224.31,
+            "at": 7333.199999988079
+          }
+        ],
+        "first": {
+          "rafAt": 4296.665,
+          "x": -135.24,
+          "at": 4301.629999995232
+        },
+        "last": {
+          "rafAt": 7313.21,
+          "x": -224.31,
+          "at": 7333.199999988079
+        },
+        "readSeconds": 3.0315699999928474,
+        "motion": {
+          "frames": 177,
+          "seconds": 3.0165450000000003,
+          "movedFraction": 0.9204545454545454,
+          "forward": true,
+          "pixelsPerSecond": 29.527157725145816,
+          "medianStep": 0.4900000000000091,
+          "maxStep": 1.8600000000000136,
+          "speed": {
+            "median": 29.40294029402831,
+            "p95": 52.78944211157718,
+            "max": 111.61116111610659
+          },
+          "frameMs": {
+            "median": 16.664999999999964,
+            "p95": 16.670000000000073
+          }
+        },
+        "endpointBpm": {
+          "raf": 119.22637819617239,
+          "read": 118.63547106503277
+        },
+        "fittedBpm": {
+          "raf": 119.7069016013152,
+          "read": 119.65586311352698
+        }
+      }
+    }
+  },
+  "result": "passed",
+  "finishedAt": "2026-12-03T23:24:08.840Z"
+}

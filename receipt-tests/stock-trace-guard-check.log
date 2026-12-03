@@ -1,0 +1,2 @@
+Original 120 BPM and 96 BPM thresholds and forward checks found in both revisions.
+Both capture call sites record the sampled rAF and browser-read times before their guards.

@@ -1,0 +1,11 @@
+ok past and future split at the centre line
+ok events are icons coloured by category in stacked lines
+ok a ramp is a bar from start to end with its easing curve and a progress fill
+ok confirmed and predicted sections are positioned at their acknowledged owner beats
+ok the playhead is interpolated at display rate
+ok cancel from the timeline sends schedule/cancel and the projection updates
+ok grid, sections and events stay aligned to the transport across a tempo change
+ok zoom and collapsible lanes
+ok predicted sections disappear when the simulated match breaks and return with it
+ok the feel slot is empty until a personality is selected, then draws the active one
+ok meters update
