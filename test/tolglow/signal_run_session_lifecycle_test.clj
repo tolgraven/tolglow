@@ -5,13 +5,16 @@
             [tolglow.signal-tracks.recorder :as recorder]
             [tolglow.signal-tracks.session :as session]))
 
-(defn- start-show []
-  (let [runtime (show/create-runtime {:model (demo/model)
-                                      :sink {:send! (fn [_ _])}
-                                      :live-runs {:record-id "lifecycle-review"}
-                                      :workers 1 :workspace-options nil})]
-    (show/tick! runtime 0)
-    runtime))
+(defn- start-show
+  ([] (start-show {}))
+  ([options]
+   (let [runtime (show/create-runtime (merge {:model (demo/model)
+                                               :sink {:send! (fn [_ _])}
+                                               :live-runs {:record-id "lifecycle-review"}
+                                               :workers 1 :workspace-options nil}
+                                              options))]
+     (show/tick! runtime 0)
+     runtime)))
 
 (defn- identity-fields [runtime]
   (select-keys (show/snapshot runtime) [:runtime-id :epoch]))
@@ -88,4 +91,47 @@
           (is (not= (:id armed) (:id fresh)))
           (is (true? (recorder-stopped? handle)))
           (is (not (attached? runtime handle)))))
+      (finally (show/stop! runtime)))))
+
+(deftest stopping-the-show-releases-the-recorders-run-watch
+  (let [runtime (start-show)
+        state (:run-signal-session runtime)]
+    (try
+      (let [armed (arm! runtime)
+            reply (launch! runtime (:id armed) {})
+            handle (:writer @state)
+            watches (:take-watches @(:live-runs runtime))]
+        (show/tick! runtime 100)
+        (is (= :accepted (:status (deref reply 5000 nil))))
+        (is (= :running (:phase (recorder/run-status handle))))
+        (is (= 1 (count @watches)))
+        (show/stop! runtime)
+        (is (true? (recorder-stopped? handle)))
+        (is (not (attached? runtime handle)))
+        (is (empty? @watches))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Show stopped" (show/watch-run-take! runtime "after-stop")))
+        (is (empty? @watches)))
+      (finally (show/stop! runtime)))))
+
+(deftest stopping-drains-completed-runs-before-clearing-watches
+  (let [runtime (start-show {:background-observers true})
+        handle (recorder/attach-run! runtime {:id "completed-run" :launch-command-id "complete-before-stop"})]
+    (try
+      (let [launch (show/submit! runtime :command {:op :cue/launch :command-id "complete-before-stop"
+                                                  :cue-id :ember :launch {:mode :persistent}})]
+        (show/tick! runtime 100)
+        (let [{:keys [status instance-id]} (deref launch 5000 nil)
+              end (show/submit! runtime :command {:op :instance/end :instance-id instance-id :force? true})
+              completion (get-in handle [:watch :completion])]
+          (is (= :accepted status))
+          (show/live-runs-record runtime)
+          (locking (get-in runtime [:observer-worker :lock])
+            (show/tick! runtime 200)
+            (is (= :accepted (:status (deref end 5000 nil))))
+            (is (= :ended (:phase (recorder/run-status handle))))
+            (is (not (realized? completion)))
+            (show/stop! runtime))
+          (is (= :ready (:phase (recorder/run-status handle))))
+          (is (= instance-id (get-in (recorder/finish! handle) [:recording :attached-to :instance-id])))
+          (is (empty? @(get @(:live-runs runtime) :take-watches)))))
       (finally (show/stop! runtime)))))

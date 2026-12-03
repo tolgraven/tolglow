@@ -29,23 +29,25 @@
   (str "/api/run-signals/summary?recording-id=" (js/encodeURIComponent recording-id)
        "&track-id=" (js/encodeURIComponent track-id) (when (some? from) (str "&from=" from))))
 
+(defn- request-effects [db op params]
+  (let [{:keys [identity requests] :as model} (state db)
+        key (case op :recordings :recordings :summary :summary :capture)
+        write? (#{:arm :finish :cancel} op)]
+    (when (and (get-in db [:connection :connected?]) (:runtime-id identity) (some? (:epoch identity))
+               (or (not (get requests key)) (#{:summary :recordings} op)))
+      (let [token {:id (str (random-uuid)) :op op :identity identity}
+            path (case op
+                   :summary (summary-path params)
+                   (str "/api/run-signals/" (name op)))]
+        {:db (assoc db :run-signals
+                    (cond-> (-> model (assoc-in [:requests key] token) (update :errors dissoc key))
+                      (= :summary op) (dissoc :summary)))
+         :studio/http (cond-> {:path path :raw-response? true
+                              :on-success [::result key token] :on-failure [::failed key token]}
+                        write? (assoc :body (merge identity params) :typed? true :timeout-ms 30000))}))))
+
 (rf/reg-event-fx ::request
-  (fn [{:keys [db]} [_ op params]]
-    (let [{:keys [identity requests] :as model} (state db)
-          key (case op :recordings :recordings :summary :summary :capture)
-          write? (#{:arm :finish :cancel} op)]
-      (when (and (get-in db [:connection :connected?]) (:runtime-id identity) (some? (:epoch identity))
-                 (or (not (get requests key)) (= :summary op)))
-        (let [token {:id (str (random-uuid)) :op op :identity identity}
-              path (case op
-                     :summary (summary-path params)
-                     (str "/api/run-signals/" (name op)))]
-          {:db (assoc db :run-signals
-                      (cond-> (-> model (assoc-in [:requests key] token) (update :errors dissoc key))
-                        (= :summary op) (dissoc :summary)))
-           :studio/http (cond-> {:path path :raw-response? true
-                               :on-success [::result key token] :on-failure [::failed key token]}
-                          write? (assoc :body (merge identity params) :typed? true :timeout-ms 30000))})))))
+  (fn [{:keys [db]} [_ op params]] (request-effects db op params)))
 
 (rf/reg-event-db ::result
   (fn [db [_ key token reply]]
@@ -66,14 +68,23 @@
         (assoc db :run-signals (-> model (update :requests dissoc key) (assoc-in [:errors key] message)))
         db))))
 
-(rf/reg-event-db ::capture
-  (fn [db [_ result]]
+(defn- saved-id [{:keys [phase id]}]
+  (when (= :saved phase) id))
+
+(rf/reg-event-fx ::capture
+  (fn [{:keys [db]} [_ result inspect?]]
     (let [model (state db)
           {:keys [identity capture]} (:value result)]
       (cond
-        (= (:identity model) identity) (assoc db :run-signals (-> model (assoc :capture capture) (dissoc :stream-error)))
-        (:error result) (assoc db :run-signals (assoc model :stream-error "Signal capture status is unavailable."))
-        :else db))))
+        (= (:identity model) identity)
+        (let [id (saved-id capture)
+              next-db (assoc db :run-signals (-> model (assoc :capture capture) (dissoc :stream-error)))]
+          (or (when (and inspect? id (not= id (saved-id (:capture model))))
+                (request-effects next-db :recordings nil))
+              {:db next-db}))
+
+        (:error result) {:db (assoc db :run-signals (assoc model :stream-error "Signal capture status is unavailable."))}
+        :else {}))))
 
 (defn- capture-label [{:keys [phase cue-name take-id message frames-dropped truncated?]} owned?]
   (case phase
@@ -152,12 +163,12 @@
                        :on-click #(request :summary (assoc selection :from (inc last-shown)))} "Later beats"]]]
            [:p.small.muted "This track has no rows."]))])))
 
-(defn- capture-feed []
+(defn- capture-feed [open? inspect?]
   (r/with-let [feed (r/track! (fn []
                                (let [identity @(rf/subscribe [::identity])
                                      result @(rf/subscribe [:studio/remote-result query :fresh])]
                                  (when (or (= identity (get-in result [:value :identity])) (:error result))
-                                   (rf/dispatch [::capture result])))))]
+                                   (rf/dispatch [::capture result (and @open? @inspect?)])))))]
     nil
     (finally (r/dispose! feed))))
 
@@ -171,10 +182,10 @@
           action? (and connected? (not blocking?))
           cue (or (some #(when (= @cue-choice (events/wire-id (:id %))) %) cues) (first cues))]
       [:section.run-signal-panel {:aria-label "Signal recording"}
-       (when visible? [capture-feed])
+       (when visible? [capture-feed open? inspect?])
        [:div.run-signal-header
         [:button {:type "button" :aria-expanded @open?
-                  :on-click #(swap! open? not)} "Signal recording"]
+                  :on-click #(when (and (swap! open? not) @inspect?) (request :recordings))} "Signal recording"]
         (when-let [label (capture-label capture (= session (:session-id capture)))]
           [:p.small {:role "status"} label])]
        (when @open?

@@ -879,9 +879,22 @@
             finish #(request "/api/run-signals/finish" {:body (assoc (identity) :id id)})]
         (is (= 200 code))
         (is (= :armed (:phase capture)))
+        (let [stale (assoc launch :cue-id :ember :expected-epoch (dec (:epoch (identity))))
+              observers @(:observers runtime)]
+          (doseq [[time command-body] [[20 (assoc stale :command-id "stale-ordinary")]
+                                      [30 (assoc stale :command-id "stale-armed" :signal-capture-id id)]]]
+            (let [[status-code reply] (command time command-body)]
+              (is (= 422 status-code))
+              (is (= :rejected (:status reply)))
+              (is (= {:id id :phase :armed} (select-keys (status) [:id :phase])))
+              (is (nil? (:writer @(:run-signal-session runtime))))
+              (is (= observers @(:observers runtime)))
+              (is (empty? (some-> @(:live-runs runtime) :take-watches deref)))
+              (is (empty? (:instances (show/snapshot runtime)))))))
         (is (= :accepted (get-in (command 100 (assoc launch :cue-id :ice :command-id "other" :signal-capture-id id)) [1 :status])))
         (is (= :armed (:phase (status))))
-        (let [[code {:keys [instance-id]}] (command 200 (assoc launch :cue-id :ember :command-id "chosen" :signal-capture-id id))]
+        (let [[code {:keys [instance-id]}] (command 200 (assoc launch :cue-id :ember :command-id "chosen" :signal-capture-id id
+                                                             :expected-epoch (:epoch (identity))))]
           (is (= 200 code))
           (is (= {:phase :recording :instance-id instance-id} (select-keys (status) [:phase :instance-id])))
           (is (= 409 (first (finish))))

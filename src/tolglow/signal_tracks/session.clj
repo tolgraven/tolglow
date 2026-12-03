@@ -117,15 +117,17 @@
         state (:run-signal-session runtime)]
     (if (and state (string? token) (= :cue/launch (:op command)))
       (locking state
-        (let [{:keys [id phase identity session-id cue-id] :as capture} (current-capture! runtime state (identity-of runtime))]
+        (let [{:keys [id phase identity session-id cue-id] :as capture} (current-capture! runtime state (identity-of runtime))
+              epoch (:epoch identity)]
           (if (and (= id token) (= :armed phase) (= session-id (get-in command [:source :session-id]))
+                   (= epoch (get command :expected-epoch epoch))
                    (= cue-id (:id (cue runtime (:cue-id command)))) (= identity (identity-of runtime)))
             (let [launch-id (:command-id command)
                   writer (try (recorder/attach-run! runtime {:id id :launch-command-id launch-id :sources (:sources capture)
                                                             ::recorder/abandon (abandon-writer runtime state id)})
                               (catch Exception error (end-capture! state capture :failed (ex-message error)) nil))]
               (if writer
-                (let [receipt (show/submit! runtime :command (assoc command :expected-epoch (:epoch identity)))]
+                (let [receipt (show/submit! runtime :command (merge {:expected-epoch epoch} command))]
                   (reset! state (assoc capture :phase :launched :writer writer :launch-id launch-id :launch-reply receipt))
                   receipt)
                 (show/submit! runtime :command command)))
