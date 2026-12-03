@@ -561,6 +561,11 @@
         (is (= "unavailable" (get (json/read-str (:body (preview-post (assoc controls :cue-id "unknown-cue")))) "status")))
         (is (= "invalid-look-preview" (get (json/read-str (:body (preview-post (assoc controls :extra true))) "code")))
         (is (= "ok" (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [{:ms 125}]) {}) "status")))
+        (with-redefs-fn {#'observation/max-look-preview-bytes 128}
+          #(let [result (inspect)]
+             (is (= (get expected "id") (get result "id")))
+             (is (= "look-preview-too-large" (get result "reason")))
+             (is (nil? (get result "changes")))))
         (is (identical? state @(:state runtime)))
         (is (= sent @packets))
         (doseq [offset [{:beats 0} {:bars 1.0e308} {:bars Long/MAX_VALUE}]]

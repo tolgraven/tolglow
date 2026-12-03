@@ -269,6 +269,8 @@ the observation operation cap, a single set replaces `look`. An unavailable
 preview returns the capture identity, look version and refusal `reason`.
 Examples include a missing owner render, a failed effect, unsupported
 captured input and a future offset while transport is stopped.
+If the complete preview exceeds 128 KiB as canonical UTF-8 JSON, the
+response reports `look-preview-too-large`.
 Rendered views are tracked under [#851](https://github.com/tolgraven/tolglow/issues/851).
 
 ## IDs in the observation and in commands
