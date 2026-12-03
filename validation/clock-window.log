@@ -1,0 +1,3 @@
+java.time.Duration
+#'user/wall-interval
+A delayed wall-clock sample retained the exact 407.812 ms monotonic window and reported the clock uncertainty.

@@ -1,0 +1,36 @@
+Preparing master source and pinned Afterglow dependencies
+source=master tolglow=046b3e47b697bb54be887858235069206c6fd6c1 afterglow=b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+{:trial :natural, :cpu-start "usage_usec 195500543588\nuser_usec 176193292241\nsystem_usec 19307251347\nnice_usec 3044854414\nnr_periods 669555\nnr_throttled 371126\nthrottled_usec 31289722490\nnr_bursts 0\nburst_usec 0\n", :gc-start [["G1 Young Generation" 74 5162] ["G1 Concurrent GC" 8 396] ["G1 Old Generation" 0 0]]}
+{:trial :natural, :take :a, :tick 36750.0, :worker-wall-ms 433.501026, :configured-deadline-ms 500}
+{:trial :natural, :take :a, :tick 51000.0, :worker-wall-ms 40.510436, :configured-deadline-ms 500}
+{:trial :natural, :take :a, :tick 51000.0, :before {:time-ms 50875.0, :frame-number 431, :beat 101.75, :transport-time-ms 50875.0}, :after {:time-ms 51000.0, :frame-number 432, :beat 102.0, :transport-time-ms 51000.0}, :error nil, :owner-wall-ms 104.642775}
+{:trial :natural, :take :a, :tick 57750.0, :worker-wall-ms 213.638274, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 28250.0, :worker-wall-ms 343.898448, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 30875.0, :worker-wall-ms 273.524948, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 33000.0, :worker-wall-ms 279.096418, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 33125.0, :worker-wall-ms 320.445676, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 36250.0, :worker-wall-ms 346.314112, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 39125.0, :worker-wall-ms 281.06891, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 42875.0, :worker-wall-ms 215.129373, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 44250.0, :worker-wall-ms 239.404142, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 47250.0, :worker-wall-ms 299.609091, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 51000.0, :worker-wall-ms 32.832644, :configured-deadline-ms 500}
+{:trial :natural, :take :b, :tick 51000.0, :before {:time-ms 50875.0, :frame-number 423, :beat 101.75, :transport-time-ms 50875.0}, :after {:time-ms 51000.0, :frame-number 424, :beat 102.0, :transport-time-ms 51000.0}, :error nil, :owner-wall-ms 412.349722}
+{:trial :natural, :take :b, :tick 62375.0, :worker-wall-ms 235.167036, :configured-deadline-ms 500}
+{:faults [], :injected? false, :cpu-end "usage_usec 195966474368\nuser_usec 176617858478\nsystem_usec 19348615889\nnice_usec 3044854414\nnr_periods 670722\nnr_throttled 372217\nthrottled_usec 31393544510\nnr_bursts 0\nburst_usec 0\n", :checks {:test 1, :pass 31, :fail 0, :error 0}, :result :passed, :frame-window [[{:t 50875.0, :beat 101.75, :dmx-hash -86597050} {:t 51000.0, :beat 102.0, :dmx-hash -1972344311} {:t 51125.0, :beat 102.25, :dmx-hash -845951961}] [{:t 50875.0, :beat 101.75, :dmx-hash -401677042} {:t 51000.0, :beat 102.0, :dmx-hash -806567182} {:t 51125.0, :beat 102.25, :dmx-hash 814912185}]], :trial :natural, :flags [], :gc-end [["G1 Young Generation" 104 9393] ["G1 Concurrent GC" 22 3277] ["G1 Old Generation" 0 0]]}
+{:trial :injected, :cpu-start "usage_usec 195966601325\nuser_usec 176617974429\nsystem_usec 19348626895\nnice_usec 3044854414\nnr_periods 670723\nnr_throttled 372218\nthrottled_usec 31393648292\nnr_bursts 0\nburst_usec 0\n", :gc-start [["G1 Young Generation" 104 9393] ["G1 Concurrent GC" 22 3277] ["G1 Old Generation" 0 0]]}
+{:trial :injected, :take :a, :tick 51000.0, :worker-wall-ms 575.761905, :configured-deadline-ms 500}
+{:trial :injected, :take :a, :tick 51000.0, :before {:time-ms 50875.0, :frame-number 425, :beat 101.75, :transport-time-ms 50875.0}, :after {:time-ms 50875.0, :frame-number 425, :beat 102.0, :transport-time-ms 51000.0}, :error {:message "Frame worker deadline exceeded", :details {:type :afterglow.runtime.executor/timeout, :timeout-ms 500}}, :owner-wall-ms 779.07722}
+{:trial :injected, :take :a, :tick 56750.0, :worker-wall-ms 218.625133, :configured-deadline-ms 500}
+{:trial :injected, :take :b, :tick 45500.0, :worker-wall-ms 577.657581, :configured-deadline-ms 500}
+{:trial :injected, :take :b, :tick 45500.0, :before {:time-ms 45375.0, :frame-number 382, :beat 90.75, :transport-time-ms 45375.0}, :after {:time-ms 45375.0, :frame-number 382, :beat 91.0, :transport-time-ms 45500.0}, :error {:message "Frame worker deadline exceeded", :details {:type :afterglow.runtime.executor/timeout, :timeout-ms 500}}, :owner-wall-ms 651.489059}
+{:trial :injected, :take :b, :tick 47125.0, :worker-wall-ms 232.670158, :configured-deadline-ms 500}
+{:trial :injected, :take :b, :tick 51000.0, :worker-wall-ms 18.900802, :configured-deadline-ms 500}
+{:trial :injected, :take :b, :tick 51000.0, :before {:time-ms 50875.0, :frame-number 427, :beat 101.75, :transport-time-ms 50875.0}, :after {:time-ms 51000.0, :frame-number 428, :beat 102.0, :transport-time-ms 51000.0}, :error nil, :owner-wall-ms 273.566922}
+{:trial :injected, :take :b, :tick 60875.0, :worker-wall-ms 216.299142, :configured-deadline-ms 500}
+{:type :fail, :message nil, :file "rehearsal_test.clj", :line 146}
+{:type :fail, :message "[\"Take a. Render failed on 1 tick at 51000.0 ms. Latest error: Frame worker deadline exceeded\" \"Take b. Render failed on 1 tick at 45500.0 ms. Latest error: Frame worker deadline exceeded\"]", :file "rehearsal_test.clj", :line 148}
+{:faults [{:trial :injected, :take :a, :tick 51000.0, :before {:time-ms 50875.0, :frame-number 425, :beat 101.75, :transport-time-ms 50875.0}, :after {:time-ms 50875.0, :frame-number 425, :beat 102.0, :transport-time-ms 51000.0}, :error {:message "Frame worker deadline exceeded", :details {:type :afterglow.runtime.executor/timeout, :timeout-ms 500}}, :owner-wall-ms 779.07722} {:trial :injected, :take :b, :tick 45500.0, :before {:time-ms 45375.0, :frame-number 382, :beat 90.75, :transport-time-ms 45375.0}, :after {:time-ms 45375.0, :frame-number 382, :beat 91.0, :transport-time-ms 45500.0}, :error {:message "Frame worker deadline exceeded", :details {:type :afterglow.runtime.executor/timeout, :timeout-ms 500}}, :owner-wall-ms 651.489059}], :injected? true, :cpu-end "usage_usec 196274633285\nuser_usec 176903574790\nsystem_usec 19371058495\nnice_usec 3044854414\nnr_periods 671493\nnr_throttled 372983\nthrottled_usec 31466312651\nnr_bursts 0\nburst_usec 0\n", :checks {:test 1, :pass 29, :fail 2, :error 0}, :result :unexpected-failure, :frame-window [[{:t 50875.0, :beat 101.75, :dmx-hash -86597050} {:t 51000.0, :beat 102.0, :dmx-hash -86597050} {:t 51125.0, :beat 102.25, :dmx-hash -845951961}] [{:t 50875.0, :beat 101.75, :dmx-hash -401677042} {:t 51000.0, :beat 102.0, :dmx-hash -806567182} {:t 51125.0, :beat 102.25, :dmx-hash 814912185}]], :trial :injected, :flags ["Take a. Render failed on 1 tick at 51000.0 ms. Latest error: Frame worker deadline exceeded" "Take b. Render failed on 1 tick at 45500.0 ms. Latest error: Frame worker deadline exceeded"], :gc-end [["G1 Young Generation" 128 11782] ["G1 Concurrent GC" 26 4204] ["G1 Old Generation" 0 0]]}
