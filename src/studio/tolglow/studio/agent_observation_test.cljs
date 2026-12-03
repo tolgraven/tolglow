@@ -25,6 +25,22 @@
 
 (defn opened [] (:db (transition initial [::observation/open "debug-window"])))
 
+(deftest a-candidate-preview-belongs-to-the-requesting-show-and-window
+  (let [request (transition (opened) [::observation/preview :r1 "ember" 1])
+        pending (:db request)
+        reply {"schema" "tolglow-look-preview/1" "id" (get snapshot "id") "status" "ok" "changes" []}
+        receive (fn [db result] (:db (transition db (conj (get-in request [:studio/http :on-success]) result))))
+        replaced (assoc-in pending [:show :epoch] 8)
+        navigated (assoc-in pending [:debug :tab] :events)]
+    (is (= {:runtime-id "host" :expected-epoch 7 :cue-id "ember" :offsets [{:bars 1}]}
+           (get-in request [:studio/http :body])))
+    (is (= reply (get-in (receive pending reply) [:debug :observation :preview])))
+    (is (= replaced (receive replaced reply)))
+    (is (= navigated (receive navigated reply)))
+    (is (string? (get-in (receive pending (assoc-in reply ["id" "show"] "other"))
+                         [:debug :observation :preview-error])))
+    (is (= "Unknown cue" (get-in (receive pending "Unknown cue") [:debug :observation :preview-error])))))
+
 (deftest reads-continue-from-the-last-accepted-token-of-the-profile
   (let [db (opened)
         first-read (transition db [::observation/read :snapshot :r1])

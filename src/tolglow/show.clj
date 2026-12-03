@@ -442,6 +442,33 @@
 (defn- agent-observation-input [runtime state]
   {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})
 
+(defn- hypothetical-look-from [runtime state cues options]
+  (let [result (try
+                 {:forecast (prediction/committed-frame state cues @(:patch runtime)
+                                                        (merge {:offsets []} options))}
+                 (catch clojure.lang.ExceptionInfo error
+                   (let [{:keys [code reason ack]} (ex-data error)]
+                     (cond
+                       (#{:forecast-snapshot-unavailable :forecast-input-unsupported
+                          :forecast-transport-stopped :forecast-effect-failed :invalid-forecast-offsets} code)
+                       {:reason (or reason code)}
+                       (= :rejected (:status ack)) {:reason (:code ack :launch-rejected)}
+                       :else (throw error)))))]
+    (agent-observation/look-preview (:agent-observations runtime)
+                                    (agent-observation-input runtime state) result)))
+
+(defn hypothetical-look
+  "Measure a registered cue launch against the captured committed packet. Both
+  readings use the same look version and rig. Changes address the candidate
+  cells by path. Pass :offsets as to hypothetical-frame. By default the copied
+  launch is sampled at the captured clock. No live activity is sampled.
+
+    (show/hypothetical-look runtime [{:id :ember :params {:level 0.6}}]
+      {:offsets [{:bars 1}]})"
+  ([runtime cues] (hypothetical-look runtime cues nil))
+  ([runtime cues options]
+   (hypothetical-look-from runtime @(:state runtime) cues options)))
+
 (defn agent-observation
   "What a show-control agent reads (#849): `tolglow-agent-obs/1` projected on
   the calling thread from the latest committed state. Read-only: it never
@@ -5450,6 +5477,7 @@
                                                             (venue-tools/energy-binding model arguments))]
           "inspect_show" [:inspect nil]
           "inspect_lighting" [:inspect-lighting arguments]
+          "preview_look" [:preview-look arguments]
           "publish_effect" [:definition (merge envelope {:kind :effects :definition (:definition arguments)})]
           "put_cue" [:agent-cue (merge envelope {:cue (:cue arguments)})]
           "launch_cue" [:command (merge envelope arguments {:op :cue/launch})]
@@ -5479,6 +5507,11 @@
       :inspect-schedule (agent-inspection runtime state #(subscribers/compact-view model))
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
+      :preview-look (let [{:keys [cue-id params offsets] :or {offsets []}} payload]
+                      (when-not (and cue-id (or (nil? params) (map? params)) (vector? offsets) (<= (count offsets) 16))
+                        (throw (ex-info "A preview needs a cue ID and at most 16 tick offsets" {:code :invalid-look-preview})))
+                      (agent-inspection runtime state
+                        #(hypothetical-look-from runtime state [{:id cue-id :params params}] {:offsets offsets})))
       (deref (submit! runtime type payload) 5000 {:status :pending :message "Command remains queued"}))))
 
 (defn- unresolved-refusal

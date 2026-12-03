@@ -238,6 +238,37 @@ and empty meters and rows until a successful frame.
 Spatial fallback groups, strobe rates in Hz, palette, luminance and rhythm
 statistics (L2), and coverage maps (L3) remain open under
 [#850](https://github.com/tolgraven/tolglow/issues/850).
+
+### Candidate look
+
+Call `show/hypothetical-look` with the registered cue launches and tick offsets
+for the [owner-backed forecast](headless-modules.md). The copied launch starts
+at the committed clock. With no offsets it measures that instant. With offsets
+it measures the final supplied tick. Include intermediate ticks for stateful
+effects whose output depends on the evaluation cadence.
+
+The Studio HTTP preview and the `preview_look` agent tool accept one cue with
+optional launch parameter overrides and up to 16 offsets. For example, POST
+this JSON to `/api/agent/observation/preview`.
+
+```json
+{"cue-id":"ember","params":{"level":0.6},"offsets":[{"bars":1}]}
+```
+
+The response schema is `tolglow-look-preview/1`. Its `id` identifies the
+captured committed frame and `v` is the look layer version. With status `ok`,
+`baseline` and `candidate` use the same compact look fields, rig plan and
+captured frame number. Both measure the packet through the calibrated fixture
+meter. They omit temporal activity and budget reports. Group motion is null.
+The candidate uses the raw copied forecast. Live output shaping, guard and
+budget policies may change the eventual delivered packet.
+
+`changes` uses the observation's set/remove paths rooted at `look`. Apply it
+to `{"look": baseline}` to get `{"look": candidate}`. If the changes exceed
+the observation operation cap, a single set replaces `look`. An unavailable
+preview returns the capture identity, look version and refusal `reason`.
+Examples include a missing owner render, a failed effect, unsupported
+captured input and a future offset while transport is stopped.
 Rendered views are tracked under [#851](https://github.com/tolgraven/tolglow/issues/851).
 
 ## IDs in the observation and in commands

@@ -553,7 +553,7 @@
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
 (defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
-                             app-agent! checkpoint! cue-variation-preview! block-assignment-query!
+                             app-agent! checkpoint! cue-variation-preview! block-assignment-query! agent-look-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! run-signals! parameter-frames!]
                      :or {material-preview! materials/preview}}]
@@ -614,6 +614,8 @@
                  "Parameter frames unavailable")
    {block-query-path
     (available block-assignment-query! "Block assignments unavailable" #(ok (block-assignment-query! (:json-params %))))
+    "/api/agent/observation/preview"
+    (available agent-look-preview! "Candidate look preview unavailable" #(ok (agent-look-preview! (:json-params %))))
     "/api/cue-variations/preview"
     (available cue-variation-preview! "Cue variations unavailable" #(ok (cue-variation-preview! (:json-params %))))
     "/api/materials/preview" #(ok (material-preview! (:json-params %)))

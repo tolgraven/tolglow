@@ -9,7 +9,7 @@ A show file, a MIDI surface and the web controller work with the same show model
 | Configure capture and process sample blocks | `tolglow.audio.capture` | `validate-config`, `create-manager`, `start!`, `stop!` |
 | Sample authored waveforms or summarize PCM | `tolglow.waveforms` | `preview`, `new-capture`, `capture-block`, `capture-view` |
 | Inspect expressive mappings for a device and cue | `tolglow.show` | `expressive-preview` uses the active show's device profiles and cue registry |
-| Forecast registered cue launches | `tolglow.show` | `hypothetical-frame` uses one committed show snapshot |
+| Forecast registered cue launches | `tolglow.show` | `hypothetical-frame` returns the forecast packet and [`hypothetical-look`](agent-observation.md#candidate-look) measures its changes against the committed packet |
 | Read and write complete show documents | `tolglow.persistence` | `freeze`, `write-string`, `read-string`, `thaw` |
 | Start an agent chat on the active show | `tolglow.show` | `start-chat!` binds agent tools to the current show session |
 | Configure providers, review conversation history and manage credentials | `tolglow.agents`, `tolglow.agents.credentials` | `configure!`, `history`, `cancel-all!` |
