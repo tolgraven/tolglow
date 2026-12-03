@@ -36,7 +36,8 @@
           {:id "flash" :effect-id "ember" :name "Flash"}]
    :effects [{:id "ember" :version 2 :params {:level {:type :number :bounds [0 1]}}}]
    :pages [{:id "main" :cells [{:x 0 :y 0 :cue-id "ember"} {:x 1 :y 0 :cue-id "flash"}]}]
-   :instances [{:id "7:9" :cue-id "ember" :phase "running" :launch-mode "held" :order 1 :params {:level 0.7}}]
+   :instances [{:id "7:9" :cue-id "ember" :phase "running" :launch-mode "held" :order 1 :params {:level 0.7}
+                :source {:native-layer {:id "7:3:verse-look" :member 0}}}]
    :pending-cue-launches [{:command-id "own" :cue-id "flash" :due-beat 4.5 :mode :held :source source}]
    :schedule {:upcoming [{:event-id "e1" :origin "scheduled" :op "cue/launch" :label "Accent" :due-beat 8 :category :cue}]
               :ramps [{:event-id "r1" :label "Fade" :start 0 :end 8 :to 0.5 :unit :beats :destination [:master]}]}
@@ -48,6 +49,10 @@
    :knob-presets {:slots [{:slot 0 :state :stored :knobs [{:id :k1 :value 0.5}]} {:slot 1}]}
    :knob-candidates {:status :idle :characters [{:id :calm :name "Calm"}]}
    :compositions [{:id "m" :name "Macro" :mode "macro" :slots [{:cue-id "ember"}]}]
+   :template-groups [{:id :verse-look :name "Verse look" :version 1
+                      :members [{:id :fill :cue-id :ember}] :cards [{:slot-id :fill :size :medium}]
+                      :placements [{:placement :main :run-id "template-group/verse-look/main"
+                                    :layer-id "7:3:verse-look" :member-slots [:fill] :version 1}]}]
    :settings {:spatial {:fog {:enabled? true}}}
    :scene-draft {:draft {:id "d" :revision 1 :operations [{:op :set}]} :status :auditioning}
    :show-folder {:id "folder" :new? true}
@@ -139,8 +144,9 @@
       (same-render db @#'views/response-paths @#'views/response-panel)
       (same-render db @#'views/knob-presets-paths knob-presets/panel)
       (same-render db @#'views/knob-candidates-paths knob-candidates/panel)
-      (same-render db @#'views/board-paths performance/board @#'views/parameter-control)
       (same-render db @#'knobs/card-paths @#'knobs/knob-card (first (get-in db [:show :knobs :knobs])) true))
+    (testing "the Live board retains the template row and running placement"
+      (same-render db @#'views/board-paths performance/board @#'views/parameter-control))
     (testing "Connections shows the saved output and Push display preferences"
       (let [db (-> db
                    (assoc-in [:show :settings :controllers :push-display]

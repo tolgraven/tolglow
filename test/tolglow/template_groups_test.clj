@@ -166,6 +166,49 @@
         (is (= [:rejected [:placement]] ((juxt :status rejection) (apply-at! r :template-group-relaunch {:id :verse-look :placement :right} 10100))))
         (is (= [:rejected [:id]] ((juxt :status rejection) (apply-at! r :template-group-relaunch {:id :nope} 10100))))))))
 
+(deftest studio-and-repl-placements-use-the-current-requester
+  (let [runtime (show/start! {:recovery false :workspace-options nil} (constantly {:send! (fn [_ _])}))
+        handler (studio/handler runtime)
+        panel-source {:adapter :web :session-id "operator-tab"}
+        device-source {:adapter :push-3 :session-id "device"}
+        repl-source {:adapter :repl :session-id "operator"}
+        post! (fn [uri payload]
+                (let [reply (handler {:request-method :post :uri uri
+                                      :headers {"host" "localhost" "accept" "application/transit+json"
+                                                "content-type" "application/transit+json"}
+                                      :body (java.io.StringReader.
+                                             (wire/encode (assoc payload :origin {:adapter :auto}
+                                                                         :source {:adapter :agent :session-id "operator-tab"})))})]
+                  (is (= 200 (:status reply)))
+                  (wire/decode (:body reply))))
+        submit! (fn [type payload] (deref (show/submit! runtime type payload) 5000 ::missing))
+        placement {:id :owned-look :roles [{:id :wash :selector {:fixture-ids [:head-1]}}]
+                   :members [{:id :fill :cue-id :ember :role :wash}]}
+        run-of #(get-in @(:state runtime) [:model :composition-runs %])
+        member-of #(get (members-of runtime (:owner-id (run-of %))) 0)
+        main "template-group/owned-look/main"
+        left "template-group/owned-look/left"]
+    (try
+      (let [cue (get-in @(:state runtime) [:model :registry :cues :ember])]
+        (is (= :accepted (:status (submit! :command {:op :cue/put :cue (assoc cue :operator-only? true) :source repl-source})))))
+      (is (= :accepted (:status (submit! :composition {:id :owned-macro :mode :macro
+                                                       :slots [{:id :fill :cue-id :ember}]}))))
+      (is (= :accepted (:status (post! "/api/composition/run" {:id :owned-macro}))))
+      (is (= panel-source (get-in (member-of :owned-macro) [:source :requested-by])))
+      (is (= :accepted (:status (submit! :composition-run {:id :owned-macro :source repl-source}))))
+      (is (= repl-source (get-in (member-of :owned-macro) [:source :requested-by])))
+      (is (= :accepted (:status (submit! :template-group placement))))
+      (is (= :accepted (:status (post! "/api/template-group/launch" {:id :owned-look}))))
+      (is (= [panel-source [:head-1]] [(get-in (member-of main) [:source :requested-by]) (:targets (member-of main))]))
+      (is (= :accepted (:status (submit! :template-group-launch {:id :owned-look :placement :left :source device-source}))))
+      (is (= device-source (:requested-by (run-of left))))
+      (is (= 2 (:version (submit! :template-group (assoc-in placement [:roles 0 :selector :fixture-ids] [:head-2])))))
+      (is (= :accepted (:status (submit! :template-group-relaunch {:id :owned-look :source repl-source}))))
+      (is (= [repl-source [:head-2]] [(get-in (member-of main) [:source :requested-by]) (:targets (member-of main))]))
+      (is (= :accepted (:status (post! "/api/template-group/relaunch" {:id :owned-look :placement :left}))))
+      (is (= [panel-source [:head-2]] [(get-in (member-of left) [:source :requested-by]) (:targets (member-of left))]))
+      (finally (show/stop! runtime)))))
+
 (deftest the-placement-run-prefix-is-reserved
   (testing "a saved macro cannot take a running placement's run"
     (with-runtime [r]
