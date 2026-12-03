@@ -13,6 +13,7 @@
             [tolglow.compiler.capability :as capability]
             [tolglow.connections :as connections]
             [tolglow.cue-timing :as cue-timing]
+            [tolglow.effects.post :as post]
             [tolglow.show :as show]
             [tolglow.show.launch-prep :as launch-prep]
             [tolglow.spatial :as spatial]))
@@ -145,6 +146,31 @@
                  (:target-resolution (first (:instances frame)))))
           (is (= [:incapable-target :incapable-target]
                  (mapv #(:code (cue-timing/receipt (:model prepared) %)) ["grid-9" "grid-10"]))))))))
+
+(deftest prepared-blackout-keeps-the-performers-launch-selector
+  (let [model (-> (show-model)
+                  (assoc-in [:registry :effects :mask] (post/group-blackout :mask))
+                  (assoc-in [:registry :cues :blackout] (post/blackout-cue :blackout :mask {:group-id :rgbs})))
+        selector {:fixture-ids [(rgb 1)]}
+        source {:adapter :repl :session-id "performer"}
+        [inline prepared]
+        (twins (fn [rt step! prepare!]
+                 (show/submit! rt {:op :cue/launch :cue-id :wash :source source :command-id "base-wash"})
+                 (step! 0)
+                 (show/submit! rt {:op :cue/launch :cue-id :blackout :source source :command-id "held-mask"
+                                   :grid {:beats 1} :launch {:mode :held :selector selector}})
+                 (step! 25)
+                 (prepare!)
+                 (ticks step! 50 550))
+               model)
+        frame (peek (:frames prepared))
+        output (get-in frame [:output 1])
+        mask (first (filter #(= :blackout (:cue-id %)) (:instances frame)))]
+    (is (same-frames? inline prepared))
+    (is (= 1 (get-in prepared [:counts :installed])))
+    (is (= selector (:selector mask)))
+    (is (= [255 0 0] (subvec output 0 3)) "The rest of the original group stays lit")
+    (is (= [0 0 0] (subvec output 4 7)) "The selected fixture blacks out")))
 
 (deftest a-launch-whose-preparation-is-not-ready-at-the-beat-lands-inline
   ;; The policy (#918): nothing waits for the worker and there is no frame
