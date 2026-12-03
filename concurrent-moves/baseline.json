@@ -1,0 +1,114 @@
+{
+  "mode": "baseline",
+  "requests": [
+    {
+      "test": "paused stale Move up",
+      "op": "reorder",
+      "id": "bridge",
+      "order": 1,
+      "expected-revision": 1
+    }
+  ],
+  "states": {
+    "initial": [
+      {
+        "id": "opening",
+        "order": 1,
+        "revision": 1,
+        "text": "Opening review goal"
+      },
+      {
+        "id": "bridge",
+        "order": 2,
+        "revision": 1,
+        "text": "Bridge review goal"
+      },
+      {
+        "id": "finale",
+        "order": 3,
+        "revision": 1,
+        "text": "Finale review goal"
+      }
+    ],
+    "afterSecondWindow": [
+      {
+        "id": "finale",
+        "order": 1,
+        "revision": 1,
+        "text": "Finale review goal"
+      },
+      {
+        "id": "opening",
+        "order": 2,
+        "revision": 1,
+        "text": "Opening review goal"
+      },
+      {
+        "id": "bridge",
+        "order": 3,
+        "revision": 1,
+        "text": "Bridge review goal"
+      }
+    ],
+    "afterStaleClick": [
+      {
+        "id": "bridge",
+        "order": 1,
+        "revision": 1,
+        "text": "Bridge review goal"
+      },
+      {
+        "id": "finale",
+        "order": 2,
+        "revision": 1,
+        "text": "Finale review goal"
+      },
+      {
+        "id": "opening",
+        "order": 3,
+        "revision": 1,
+        "text": "Opening review goal"
+      }
+    ]
+  },
+  "chromium": "156.0.8078.79",
+  "staleHttp": 200,
+  "staleBody": "[\"^ \",\"~:status\",\"~:accepted\",\"~:revision\",6,\"~:op\",\"~:reorder\",\"~:goal-id\",\"bridge\",\"~:goals\",[\"bridge\",\"finale\",\"opening\"],\"~:goal-revision\",1]",
+  "finalBrowserOrder": [
+    "Bridge review goal",
+    "Finale review goal",
+    "Opening review goal"
+  ],
+  "owner": {
+    "tolglow": "1e83d87f81fa32bc649b531d4ae5630fae05504b",
+    "afterglow": "b80b3452fd36fa34712bffc4abcf3521f6c6c5ee",
+    "final-owner-goals": [
+      {
+        "id": "bridge",
+        "order": 1,
+        "revision": 1,
+        "text": "Bridge review goal"
+      },
+      {
+        "id": "finale",
+        "order": 2,
+        "revision": 1,
+        "text": "Finale review goal"
+      },
+      {
+        "id": "opening",
+        "order": 3,
+        "revision": 1,
+        "text": "Opening review goal"
+      }
+    ]
+  },
+  "sourceSha256": {
+    "src/tolglow/agent_goals.clj": "4646aaef2b0474936e41470c0dfff5eafba76604e0c39e5cf9de5879de2bf94e",
+    "src/studio/tolglow/studio/agent_goals.cljs": "e06625feed709178e0e7b718474892af9a23bd8c5757b97bdf217ba306113ce3"
+  },
+  "buildSha256": {
+    "js/main.js": "f9c4c08ecd39f310d539e45f5d89bff5b42319e92b8e7cae425afb5bde5a8f28",
+    "compute/runtime/transport.js": "ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69"
+  }
+}

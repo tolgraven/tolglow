@@ -1,0 +1,193 @@
+{
+  "mode": "candidate",
+  "requests": [
+    {
+      "test": "paused stale Move up",
+      "op": "reorder",
+      "id": "bridge",
+      "order": 1,
+      "expected-order": 2,
+      "expected-revision": 1
+    },
+    {
+      "test": "refresh and move one position",
+      "op": "reorder",
+      "id": "bridge",
+      "order": 2,
+      "expected-order": 3,
+      "expected-revision": 1
+    },
+    {
+      "test": "fresh move while an unrelated goal changes",
+      "op": "reorder",
+      "id": "bridge",
+      "order": 1,
+      "expected-order": 2,
+      "expected-revision": 1
+    }
+  ],
+  "states": {
+    "initial": [
+      {
+        "id": "opening",
+        "order": 1,
+        "revision": 1,
+        "text": "Opening review goal"
+      },
+      {
+        "id": "bridge",
+        "order": 2,
+        "revision": 1,
+        "text": "Bridge review goal"
+      },
+      {
+        "id": "finale",
+        "order": 3,
+        "revision": 1,
+        "text": "Finale review goal"
+      }
+    ],
+    "afterSecondWindow": [
+      {
+        "id": "finale",
+        "order": 1,
+        "revision": 1,
+        "text": "Finale review goal"
+      },
+      {
+        "id": "opening",
+        "order": 2,
+        "revision": 1,
+        "text": "Opening review goal"
+      },
+      {
+        "id": "bridge",
+        "order": 3,
+        "revision": 1,
+        "text": "Bridge review goal"
+      }
+    ],
+    "afterStaleClick": [
+      {
+        "id": "finale",
+        "order": 1,
+        "revision": 1,
+        "text": "Finale review goal"
+      },
+      {
+        "id": "opening",
+        "order": 2,
+        "revision": 1,
+        "text": "Opening review goal"
+      },
+      {
+        "id": "bridge",
+        "order": 3,
+        "revision": 1,
+        "text": "Bridge review goal"
+      }
+    ],
+    "afterRetry": [
+      {
+        "id": "finale",
+        "order": 1,
+        "revision": 1,
+        "text": "Finale review goal"
+      },
+      {
+        "id": "bridge",
+        "order": 2,
+        "revision": 1,
+        "text": "Bridge review goal"
+      },
+      {
+        "id": "opening",
+        "order": 3,
+        "revision": 1,
+        "text": "Opening review goal"
+      }
+    ],
+    "afterUnrelatedEdit": [
+      {
+        "id": "finale",
+        "order": 1,
+        "revision": 2,
+        "text": "Finale review goal, edited in the second window"
+      },
+      {
+        "id": "bridge",
+        "order": 2,
+        "revision": 1,
+        "text": "Bridge review goal"
+      },
+      {
+        "id": "opening",
+        "order": 3,
+        "revision": 1,
+        "text": "Opening review goal"
+      }
+    ],
+    "afterFreshMove": [
+      {
+        "id": "bridge",
+        "order": 1,
+        "revision": 1,
+        "text": "Bridge review goal"
+      },
+      {
+        "id": "finale",
+        "order": 2,
+        "revision": 2,
+        "text": "Finale review goal, edited in the second window"
+      },
+      {
+        "id": "opening",
+        "order": 3,
+        "revision": 1,
+        "text": "Opening review goal"
+      }
+    ]
+  },
+  "chromium": "156.0.8078.79",
+  "staleHttp": 422,
+  "staleBody": "[\"^ \",\"~:status\",\"~:rejected\",\"~:reason\",\"~:agent-goal/stale\",\"~:message\",\"That goal moved since it was shown. Check its position and retry\",\"~:details\",[\"^ \",\"~:id\",\"bridge\",\"~:order\",3,\"~:revision\",1]]",
+  "alert": "That goal moved since it was shown. Check its position and retry",
+  "freshHoldMs": 290,
+  "finalBrowserOrder": [
+    "Bridge review goal",
+    "Finale review goal, edited in the second window",
+    "Opening review goal"
+  ],
+  "owner": {
+    "tolglow": "6286a11435a8451fa566f9b1a6d76b289f9504b5",
+    "afterglow": "b80b3452fd36fa34712bffc4abcf3521f6c6c5ee",
+    "final-owner-goals": [
+      {
+        "id": "bridge",
+        "order": 1,
+        "revision": 1,
+        "text": "Bridge review goal"
+      },
+      {
+        "id": "finale",
+        "order": 2,
+        "revision": 2,
+        "text": "Finale review goal, edited in the second window"
+      },
+      {
+        "id": "opening",
+        "order": 3,
+        "revision": 1,
+        "text": "Opening review goal"
+      }
+    ]
+  },
+  "sourceSha256": {
+    "src/tolglow/agent_goals.clj": "3ea23bc4307a5ed26f09fc3bd88527eaebb5c907bc347bc1e1571a4475eba4da",
+    "src/studio/tolglow/studio/agent_goals.cljs": "fd74c720f97ee5829a063837af49b6b71ae4ad7ab0f335ad7702fc89703b7620"
+  },
+  "buildSha256": {
+    "js/main.js": "13d39a74325bca54e6c32acd636de6cac20cfea363b47f55a02840c93660f323",
+    "compute/runtime/transport.js": "ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69"
+  }
+}
