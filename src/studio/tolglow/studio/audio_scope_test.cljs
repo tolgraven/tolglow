@@ -91,14 +91,29 @@
                                  "-97 ppm · 60.08 ms"]
                                 [{:tracking? true :state "locked" :ppm 12.0 :correction-ms 0.5}
                                  "+12 ppm · 0.50 ms"]
+                                [{:tracking? true :state :locked :ppm 0.0 :correction-ms 0.0}
+                                 "0 ppm · 0.00 ms"]
+                                [{:tracking? true :state :locked :ppm 0.2 :correction-ms 0.001}
+                                 "0 ppm · 0.00 ms"]
+                                [{:tracking? true :state :locked :ppm -0.2 :correction-ms -0.001}
+                                 "0 ppm · 0.00 ms"]
+                                [{:tracking? true :state :locked :correction-ms 0.0} "—"]
                                 [{:tracking? true :state :behind :ppm -12.0 :correction-ms 3.1}
                                  "-12 ppm · 3.10 ms · catching up · timing invalid"]
                                 [{:tracking? true :state :out-of-bound :ppm 1004.2 :correction-ms -72.344}
-                                 "+1004 ppm · -72.34 ms · out of bound · timing invalid"]]]
+                                 "+1004 ppm · -72.34 ms · out of bound · timing invalid"]
+                                [{:tracking? true :state :out-of-bound :ppm 1004.2}
+                                 "out of bound · timing invalid"]]]
         (frame-stream/install! :connections {:token expected :value {:audio-metrics {:clock-drift drift}}})
         (frame-stream/notify! :connections)
         (let [markup (renderToStaticMarkup (r/as-element [@#'connections/audio-readouts audio]))]
           (is (.includes markup (str "<span>Clock drift</span><strong>" expected "</strong>")) expected)))
+      (doseq [state ["stopped" "completed" "error"]]
+        (let [audio (assoc audio :state state :running? false)
+              markup (renderToStaticMarkup (r/as-element [@#'connections/audio-readouts audio]))]
+          (is (.includes markup "<span>Last clock drift</span><strong>out of bound · timing invalid</strong>") state)))
+      (let [markup (renderToStaticMarkup (r/as-element [@#'connections/audio-readouts nil]))]
+        (is (.includes markup "<span>Clock drift</span><strong>—</strong>") "a disconnected view ignores the retained lane"))
       (is (= audio (get-in @db/app-db [:connections :audio]))
           "live drift readings stay outside app-db")
       (finally

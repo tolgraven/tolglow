@@ -915,16 +915,22 @@
       [mapping-editor s :notes cues disabled?] [mapping-editor s :parameters cues disabled?]]]))
 
 (defn- clock-drift-text [{:keys [tracking? state ppm correction-ms]}]
-  (let [state (some-> state name)]
+  (let [state (some-> state name)
+        invalid (case state
+                  "behind" "catching up · timing invalid"
+                  "out-of-bound" "out of bound · timing invalid"
+                  nil)
+        estimate (when (and (js/Number.isFinite ppm) (js/Number.isFinite correction-ms))
+                   (let [ppm-text (value-text ppm)
+                         rounded-ppm (js/Number ppm-text)
+                         correction-text (value-text correction-ms 2)]
+                     (str (when (pos? rounded-ppm) "+") (if (zero? rounded-ppm) "0" ppm-text)
+                          " ppm · " (if (= "-0.00" correction-text) "0.00" correction-text) " ms")))]
     (cond
       (false? tracking?) "host clock"
       (and tracking? (= "measuring" state)) "measuring"
-      (and tracking? (js/Number.isFinite ppm) (js/Number.isFinite correction-ms))
-      (str (when (pos? ppm) "+") (.toFixed ppm 0) " ppm · " (.toFixed correction-ms 2) " ms"
-           (case state
-             "behind" " · catching up · timing invalid"
-             "out-of-bound" " · out of bound · timing invalid"
-             ""))
+      (and tracking? invalid) (str (when estimate (str estimate " · ")) invalid)
+      (and tracking? estimate) estimate
       :else "—")))
 
 (defn- audio-level []
@@ -936,7 +942,8 @@
   runs: only this part of the panel follows the :connections lane."
   [audio]
   (let [audio (:audio (with-live {:audio audio} @(rf/subscribe [:connections/live])))
-        features (:features audio) metrics (:metrics audio)]
+        features (:features audio) metrics (:metrics audio)
+        clock-drift (clock-drift-text (:clock-drift metrics))]
     [:<>
      [:div.connection-metrics
       [:div [:span "Level"] [:strong (value-text (:energy-dbfs features) 1) [:small " dBFS"]]]
@@ -944,7 +951,8 @@
       [:div [:span "Events"] [:strong (value-text (or (:received-event-count audio) (:events metrics)))]]
       [:div [:span "Blocks"] [:strong (value-text (:blocks metrics))]]
       [:div.connection-clock-drift
-       [:span "Clock drift"] [:strong (clock-drift-text (:clock-drift metrics))]]]
+       [:span (if (and (not (:running? audio)) (not= "—" clock-drift)) "Last clock drift" "Clock drift")]
+       [:strong clock-drift]]]
      (when features [:p.small.muted (str "Energy: " (:energy-class features) " · " (if (:breakdown? features) "low-energy passage" "normal passage")
                                        " · input age " (value-text (:input-age-ms features)) " ms")])]))
 
