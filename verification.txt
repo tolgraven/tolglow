@@ -1,0 +1,13 @@
+Tolglow proposal e8e8191164e83b0479639ea4700da0f75d2840e2 replayed on master f5302c65795188c37baa59774fed0ac479b42783.
+Afterglow CI pin 0258712873bd04bc8aeced2a44b0ad29095fee27. OpenJDK 21.0.13.
+
+Baseline Shift plus pad on both Push models
+stage nil, owner commands [:cue/launch], one instance.
+
+Candidate definition spacing checked across eight changed source files.
+Candidate JVM replay covered tolglow.surface.push-staging-test, tolglow.surface.push-2-cue-grid-test,
+tolglow.surface.push-3-cue-grid-test, tolglow.surface.push-vector-encoders-test,
+tolglow.cue-staging-test, and tolglow.cue-staging-revision-test.
+
+Ran 60 tests containing 1045 assertions.
+0 failures, 0 errors.
