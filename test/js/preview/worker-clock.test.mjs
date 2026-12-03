@@ -375,6 +375,26 @@ function surfaceFor(w, identity = '[null,null,null]') {
   return shown;
 }
 
+test('the worker closes its first transferred bitmap if it cannot acquire the surface context', async t => {
+  for (const [mode, expected] of [['unavailable', 'No worker bitmap presentation context'],
+                                 ['throwing', 'injected surface context failure']]) await t.test(mode, async () => {
+    const w = worker();
+    await w.refresh(1000 / 60);
+    const first = w.frames().at(-1);
+    assert.ok(first.bitmap && !first.bitmap.closed);
+    const canvas = {getContext(type) {
+      assert.equal(type, 'bitmaprenderer');
+      if (mode === 'throwing') throw new Error(expected);
+      return null;
+    }};
+    w.send({type: 'surface', canvas, identity: '[null,null,null]', frameId: first.frameId, bitmap: first.bitmap});
+    assert.equal(w.messages.findLast(message => message.type === 'error')?.message, expected);
+    assert.equal(first.bitmap.closed, true, 'the worker closes the received image it could not present');
+    assert.equal(w.fences.size, 0);
+    assert.deepEqual(w.timerWaits, []);
+  });
+});
+
 test('one requested readback copies the fenced source image while presentation continues', async t => {
   const w = worker(); t.after(() => w.dispose());
   const identity = '["runtime","show",1]';
