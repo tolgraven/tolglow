@@ -33,15 +33,16 @@
                   (string? actor) (first (str/split actor #"/" 2)))]
     (case channel
       "push-2" "Push 2"
+      "push-3" "Push 3"
       "studio" "Studio"
       "repl" "REPL"
       "Operator")))
 
 (defn- target-unavailability [instance parameter]
-  (let [schema (get-in instance [:definition :params parameter])]
+  (let [{:keys [type] :as schema} (get-in instance [:definition :params parameter])]
     (cond
       (not= :running (:phase instance)) "The edited instance is no longer running."
-      (not (and (#{:number :integer :vector} (:type schema))
+      (not (and (or (#{:number :integer} type) (history/compound-types type))
                 (params/valid-value? schema (get-in instance [:params parameter]))))
       "The edited parameter is no longer available.")))
 

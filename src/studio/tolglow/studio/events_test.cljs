@@ -163,6 +163,23 @@
     (is (str/includes? message "Restored Previous session from before the update, but Tolglow could not record it"))
     (is (str/includes? message "Read-only file system"))))
 
+(deftest a-checkpoint-receipt-distinguishes-show-restore-from-signal-recovery
+  (let [{:keys [db]} (checkpoint-db)
+        posted (transition (:db (transition db [:checkpoints/confirm :restore :named])) [:checkpoints/submit])
+        restored-view (:db (full-frame (:db posted) (merge (:show base) checkpoint-owner {:epoch 8 :revision 4})))
+        on-success (get-in posted [:studio/http :on-success])
+        feedback (fn [result]
+                   (get-in (transition restored-view
+                                       (conj on-success {:status :accepted :epoch 8 :signal-track-recovery result}))
+                           [:db :show-checkpoints :feedback]))]
+    (is (= {:message "Restored Named save. Recovered 1 archived signal recording." :error? false}
+           (feedback {:status :recovered :recordings ["cross-track"]})))
+    (is (= {:message "Restored Named save. Archived signal recordings still need recovery (cross-track)." :error? true}
+           (feedback {:status :not-recovered :problems [{:id "cross-track" :reason :hash-mismatch}]})))
+    (is (= {:message "Restored Named save. Archived signal recordings exceed the recovery limits. Their references were kept."
+            :error? true}
+           (feedback {:status :not-recovered :problems [{:reason :backup-limit}]})))))
+
 (deftest a-new-show-folder-explains-its-identity-file-once
   (let [render #(renderToStaticMarkup (r/as-element [checkpoints/folder-notice (checkpoints/notice-props %)]))
         with-folder #(assoc-in base [:show :show-folder] %)
@@ -561,6 +578,24 @@
   (testing "other cues keep the selected launch mode"
     (is (= "toggle" (events/press-mode (assoc-in base [:ui :launch-mode] "toggle") "ember")))
     (is (= "one-shot" (events/press-mode (assoc-in base [:ui :launch-mode] "one-shot") "ember")))))
+
+(deftest a-resolved-blackout-pad-holds-without-an-authored-launch-mode
+  (doseq [ui-mode ["toggle" "one-shot"]]
+    (let [db (-> base
+                 (assoc-in [:ui :launch-mode] ui-mode)
+                 (assoc-in [:server-projection :view :held-blackout-cue-ids] [:stage/effect-only-out])
+                 (update-in [:show :cues] conj {:id "stage/effect-only-out" :effect-id "mask"}))
+          down (transition db [:studio/gesture-down {:pointer-id 5 :cue-id "stage/effect-only-out"}])
+          launch (first-command down)
+          holding (when launch (:db (transition (:db down) (conj (:on-success launch) {:instance-id "7:22"}))))
+          release (when holding (first-command (transition holding [:studio/gesture-up 5])))
+          cancel (when holding (first-command (transition holding [:studio/gesture-cancel 5])))]
+      (is (= "held" (events/press-mode db "stage/effect-only-out")))
+      (is (= {:cue-id "stage/effect-only-out" :launch {:mode "held"}}
+             (select-keys (:fields launch) [:cue-id :launch])))
+      (doseq [request [release cancel]]
+        (is (= ["instance/end" "7:22"] [(:op request) (get-in request [:fields :instance-id])])))
+      (is (= ui-mode (events/press-mode db "ember"))))))
 
 (deftest reused-pointer-and-late-held-acknowledgement-stay-independent
   (let [gesture [:studio/gesture-down {:pointer-id 11 :cue-id "ember" :x 0 :y 0}]

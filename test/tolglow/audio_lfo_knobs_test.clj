@@ -20,7 +20,8 @@
 
 (defn- extraction [model shape seq]
   {:status :ok :shape shape :seq seq :run-id "run-1" :window {:end-beat 9.9}
-   :spec-digest (lfo/spec-digest (get-in model [:audio-lfos :lfos :bass :config]))})
+   :spec-digest (lfo/spec-digest (get-in model [:audio-lfos :lfos :bass :config]))
+   :extractor-generation (get-in model [:audio-lfos :lfos :bass :extractor-generation])})
 
 (defn- at-beat [model beat] (assoc-in model [:transport :beat] beat))
 

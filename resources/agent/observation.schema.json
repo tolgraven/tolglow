@@ -115,7 +115,7 @@
       "properties": {"legend": {"type": "object"},
                      "upcoming": {"type": "array", "maxItems": 256},
                      "ramps": {"type": "array", "maxItems": 256},
-                     "recent": {"type": "array", "maxItems": 64},
+                     "recent": {"type": "array", "maxItems": 64, "description": "Rows follow legend.recent. The optional fourth cell carries a refusal code when the third already has a lifecycle reason."},
                      "more": {"type": "boolean", "description": "upcoming or ramps were paged to the section budget."},
                      "upcoming_total": {"type": "integer", "minimum": 0},
                      "ramps_total": {"type": "integer", "minimum": 0}}

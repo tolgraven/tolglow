@@ -7,7 +7,8 @@
             [tolglow.studio.cue-pad-preview :as pad-preview]
             [tolglow.studio.frame-stream :as frame-stream]
             [tolglow.studio.reactions :as reactions]
-            [tolglow.studio.state-socket]))
+            [tolglow.studio.state-socket]
+            [tolglow.transit :as transit]))
 
 (use-fixtures :each {:before frame-stream/reset-all! :after frame-stream/reset-all!})
 
@@ -97,6 +98,46 @@
         (ratom/dispose! timeline)
         (ratom/dispose! rdm))
       (finally (reset! rf-db/app-db before)))))
+
+(deftest a-released-remote-query-waits-for-a-new-entry-on-reacquisition
+  (let [query [:timeline/view {:bars 8}]
+        subscription [:studio/remote-result query :fresh]
+        paused {:value {:beat 4.0 :time-ms 2000.0 :playing? false}}
+        first-owner (watch subscription)]
+    (try
+      (publish! :remote "first" {:results {query paused}})
+      (ratom/flush!)
+      (is (identical? paused @first-owner))
+      (finally (ratom/dispose! first-owner)))
+    (let [returning (watch subscription)]
+      (try
+        (is (nil? @returning) "the previous result can still be published when the owner returns")
+        (publish! :remote "other-query-patch" {:results {query paused [:rdm/status] {:value {}}}})
+        (ratom/flush!)
+        (is (nil? @returning) "an unrelated lane update retains the old timeline entry")
+        (let [response (transit/decode (transit/encode paused))]
+          (is (= paused response) "the paused transport and full result are unchanged")
+          (is (not (identical? paused response)) "decoding a new response creates a distinct entry")
+          (frame-stream/install! :remote {:token "re-leased" :value {:results {query response}}})
+          (ratom/flush!)
+          (is (nil? @returning) "installation alone does not publish the sample")
+          (frame-stream/notify! :remote)
+          (ratom/flush!)
+          (is (identical? response @returning) "the equal result satisfies the new lease after publication"))
+        (finally (ratom/dispose! returning))))))
+
+(deftest fresh-remote-readers-share-an-existing-lease-with-ordinary-readers
+  (let [query [:timeline/view {:bars 8}]
+        paused {:value {:beat 4.0 :playing? false}}]
+    (publish! :remote "cached" {:results {query paused}})
+    (let [ordinary (watch [:studio/remote-result query])
+          shared (watch [:studio/remote-result query :fresh])]
+      (try
+        (is (identical? paused @ordinary) "ordinary subscriptions keep immediate cached reads")
+        (is (identical? paused @shared) "the opted-in reader can use an already active lease")
+        (finally
+          (ratom/dispose! shared)
+          (ratom/dispose! ordinary))))))
 
 (deftest a-cue-cell-receives-only-its-own-pad-preview
   (let [page {:cells [{:x 0 :y 0 :cue-id :breathe} {:x 1 :y 0 :cue-id "flash"}]}

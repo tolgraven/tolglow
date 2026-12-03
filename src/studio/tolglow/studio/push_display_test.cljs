@@ -287,6 +287,27 @@
       (is (not (str/includes? shown "push-room-parameters")))
       (is (not (str/includes? shown "push-scene-canvas"))))))
 
+(deftest audio-footer-shows-the-value-of-each-encoder-without-a-touch
+  (let [offset {:id "offset" :name "Motion offset" :value [1 1 1 1]
+                :effective-value [0.123456 -0.5 0 0.75]
+                :schema {:type "vector" :size 4 :bounds [-1 1]
+                         :component-labels ["Pan" "Tilt" "Roll" "Spread"]
+                         :component-schemas [{:dmx-bits 16} {} {} {}]}}
+        view {:display-mode "audio" :instance-id "ember"
+              :parameters (into [{:id "level" :value 0.8 :schema {:type "number"}}
+                                 {:id "mode" :value "smooth"
+                                  :schema {:choices [{:value "smooth" :label "Smooth"}]}}]
+                                (concat (map #(assoc offset :component %) (range 4))
+                                        [{:id "period" :value (/ 7 6) :ratio-label "7/6"
+                                          :schema {:type "number" :semantic/type "beat-ratio" :unit "beats"}}
+                                         {:id "gate" :value true :effective-value false :schema {:type "boolean"}}]))}
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)]))]
+    (is (= ["0.8" "Smooth" "0.12346" "-0.5" "0" "0.75" "7/6" "Off"]
+           (mapv second (re-seq #"\bclass=\"push-compact-value\"[^>]*>([^<]+)" html))))
+    (is (str/includes? html "7/6<small>beats</small>"))
+    (is (str/includes? html ">Roll</span>"))
+    (is (not (str/includes? html "push-parameter touched")))))
+
 (deftest touched-compound-values-extend-only-into-free-adjacent-slots
   (let [color {:id "tint" :param "tint" :schema {:type "color"}}
         level {:id "level" :param "level" :schema {:type "number" :bounds [0 1]}}
@@ -315,6 +336,19 @@
     (is (str/includes? html "Offset components"))
     (is (= 4 (count (re-seq #"ring-component ring-" html))))))
 
+(deftest a-vector-panel-keeps-its-encoder-slots-between-touches
+  (let [with-blank-tail (update vector-takeover :parameters #(assoc % 6 nil 7 nil))
+        released (dissoc with-blank-tail :touched-parameter :touched-parameters)
+        next-touch (assoc released :touched-parameters
+                          [{:instance-id "i1" :param "offset" :component 2 :encoder 4}])]
+    (doseq [snapshot [with-blank-tail released next-touch]
+            :let [view (display/normalize-view snapshot)
+                  html (renderToStaticMarkup (r/as-element [display/display view]))]]
+      (is (= [{:start 2 :width 4}]
+             (mapv #(select-keys % [:start :width]) (display/compound-areas (display/encoder-slots view)))))
+      (is (= 4 (count (re-seq #"ring-component ring-" html))))
+      (is (not (str/includes? html "typed-rings"))))))
+
 (deftest the-push-display-draws-each-colour-layout-in-its-own-space
   ;; A device snapshot carries its schema through JSON, so the layout is text.
   (doseq [[layout value css letters] [["rgb" [1 0.5 0] "rgb(255,128,0)" ["R" "G" "B"]]
@@ -334,6 +368,28 @@
     (is (= letters (mapv second (re-seq #"<span class=\"color-channel-name\">([^<]+)</span>" html)))
         where)
     (is (= (contains? #{"rgba" "hsla"} layout) (str/includes? html "α")) where)))
+
+(deftest the-push-display-shows-the-palette-and-rendered-draft-in-pad-order
+  (let [red [1 0 0] blue [0 0 1]
+        ramp [{:position 0 :color red} {:position 1 :color blue}]
+        cells [{:position [7 0] :color red :order 1} {:position [0 7] :color blue :order 2}]
+        html (fn [kind draft]
+               (let [view (display/normalize-view {:pad-overlay {:layout "color-pads" :title "Ember · Fade"
+                                                                 :kind kind :draft draft :cells cells}})]
+                 (renderToStaticMarkup (r/as-element [display/display view]))))
+        gradient (html "gradient" ramp)
+        color (html "color" red)]
+    (is (str/includes? gradient "linear-gradient(90deg,rgb(255,0,0) 0%,rgb(0,0,255) 100%)"))
+    (is (str/includes? gradient "Gradient with 2 stops"))
+    (is (< (str/index-of gradient "Pad 1, 1, rgb(0,0,255), stop 2")
+           (str/index-of gradient "Pad 8, 8, rgb(255,0,0), stop 1")))
+    (is (str/includes? color "Color preview"))
+    (is (str/includes? color "background:rgb(255,0,0)"))
+    (let [long-ramp (conj (mapv #(hash-map :position (/ % 64) :color [0 0 0]) (range 64))
+                          {:position 1 :color [1 1 1]})
+          long-preview (html "gradient" long-ramp)]
+      (is (str/includes? long-preview "Gradient with 65 stops"))
+      (is (str/includes? long-preview "rgb(255,255,255) 100%)")))))
 
 (deftest a-touched-knob-shows-its-links-in-the-encoder-area
   ;; Transit/JSON delivery turns keywords into strings; both spellings render.

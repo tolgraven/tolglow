@@ -126,11 +126,15 @@ in a compound slot. Their fields carry the recipe's parameter names:
 ## Hold a group blackout
 
 `blackout-cue` gives the cue `:launch-mode :held`, `:show-control? true` and
-`:role :show-control`, priority 1000 and the group `:selector`. Push pads read
-a cue's `:launch-mode`, and Studio pads now do too. A cue authored as held is
-momentary whatever Studio's launch mode is. Hold the pad to black the group
-out, and release it to restore the group. Pointer-cancel, a window blur and
-page-hide release it as well.
+`:role :show-control`, priority 1000 and the group `:selector`. Push and Studio
+also make a cue momentary when its current or pinned effect is a blackout
+mask. Push keeps the mask momentary with Shift or a device launch override.
+If a pending Push tap becomes a blackout before its scheduled beat, the
+show refuses the launch. Press the pad again to start a hold that can be
+released by that pad.
+Hold the pad to black the group out, and release it to restore the group.
+In Studio, pointer cancellation, removal of the pad, window blur and
+page-hide also release it.
 
 Studio's **Stage and adjust** action launches a cue without a held pad. It is
 unavailable for the momentary blackout, and the same stage request from the

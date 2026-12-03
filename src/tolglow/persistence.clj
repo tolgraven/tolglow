@@ -7,6 +7,7 @@
             [tolglow.transit :as wire]
             [afterglow.control.model :as control]
             [afterglow.control.pages :as cue-pages]
+            [afterglow.control.params :as params]
             [afterglow.control.system :as system]
             [afterglow.control.devices.expressive :as expressive]
             [afterglow.reactive.registry :as reactive-registry]
@@ -32,6 +33,8 @@
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.personalities :as personalities]
             [tolglow.signals :as signals]
+            [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.timeline :as timeline]
             [tolglow.composition.response :as response]
             [tolglow.composition.sequence :as sequence]
             [tolglow.composition :as composition]
@@ -45,6 +48,7 @@
             [tolglow.spatial.cues :as spatial-cues]
             [tolglow.fixtures.library :as fixture-service]
             [tolglow.rig :as rig]
+            [tolglow.rig.capability-rules :as capability-rules]
             [afterglow.runtime.keyframes.storage :as keyframe-storage]
             [tolglow.rig.pixel-storage :as pixel-storage]
             [tolglow.event-subscribers :as event-subscribers]
@@ -327,6 +331,15 @@
     (check! (and (identifier? (get display id)) (string? (get display label)) (seq (get display label)))
             path "Saved edit target display needs an ID and label")))
 
+(defn- saved-compound-edit? [target before after]
+  (and (#{:instance-param :unavailable-instance-param} (first target))
+       (or (and (vector? before) (vector? after) (pos? (count before))
+                (= (count before) (count after))
+                (every? registry/finite-number? before)
+                (every? registry/finite-number? after))
+           (and (params/valid-value? {:type :gradient} before)
+                (params/valid-value? {:type :gradient} after)))))
+
 (defn- validate-edit-history! [{:keys [epoch] :as model}]
   (let [path [:control :edit-history]
         history (get-in model path)
@@ -364,16 +377,20 @@
                   node-path "Saved edit must reference a tracked target generation")
           (check! (and (edit-label? actor) (edit-label? control-id) (not= before after)
                        (or (and (registry/finite-number? before) (registry/finite-number? after))
-                           (and (#{:instance-param :unavailable-instance-param} (first target))
-                                (vector? before) (vector? after) (pos? (count before))
-                                (= (count before) (count after))
-                                (every? registry/finite-number? before)
-                                (every? registry/finite-number? after))))
+                           (saved-compound-edit? target before after)))
                   node-path "Invalid saved edit labels or values")
           (when (contains? node :target-display)
             (validate-edit-display! (:target-display node) (conj node-path :target-display))))))
     (check! (= (set (keys generations)) (into #{} (keep :target) (vals nodes)))
             (conj path :generations) "Saved edit generations must match retained history targets")))
+
+(defn- normalize-model [model]
+  (cond-> model
+    (get-in model [:integrations :agents]) (update-in [:integrations :agents] agents/validate-state)
+    (get-in model [:integrations :fixtures]) (update-in [:integrations :fixtures] fixture-service/validate-state)
+    (get-in model [:integrations :sync]) (update-in [:integrations :sync] live-sync/validate-state)
+    (get-in model [:integrations :repl]) (update-in [:integrations :repl] repl-manager/validate-state)
+    (contains? model :reactive) (update :reactive reactive-registry/validate-registry)))
 
 (defn validate-model
   "Validate a complete portable model without sampling effects or publishing IO.
@@ -395,6 +412,10 @@
   (when (contains? (:extensions model) knob-presets/state-key)
     (check! (knob-presets/valid-saved-state? (get-in model [:extensions knob-presets/state-key]))
             [:extensions knob-presets/state-key] "Invalid knob looks"))
+  ;; Signal tracks (#885).
+  (when (contains? (:extensions model) signal-tracks/state-key)
+    (check! (signal-tracks/valid-saved-state? (get-in model [:extensions signal-tracks/state-key]))
+            [:extensions signal-tracks/state-key] "Invalid signal tracks"))
   ;; Video edit history (#672-#674).
   (when (contains? (:extensions model) video-history/state-key)
     (check! (video-history/valid-saved-state? (get-in model [:extensions video-history/state-key]))
@@ -422,6 +443,9 @@
        (catch clojure.lang.ExceptionInfo error
          (check-errors! (:errors (ex-data error)) [:extensions personalities/state-key])))
   (lighting/validate! (:settings model))
+  (try (capability-rules/settings (get-in model [:settings capability-rules/settings-scope]))
+       (catch clojure.lang.ExceptionInfo error
+         (fail! (:path (ex-data error)) (ex-message error))))
   (when (contains? (:settings model) :section-patterns)
     (section-patterns/override-settings (get-in model [:settings :section-patterns])))
   (prefabs/validate! (get-in model [:settings :prefabs]))
@@ -488,12 +512,7 @@
   (when (contains? model :event-subscribers)
     (event-subscribers/validate-state (:event-subscribers model))
     (event-subscribers/validate-ramp-destinations! model))
-  (cond-> model
-    (get-in model [:integrations :agents]) (update-in [:integrations :agents] agents/validate-state)
-    (get-in model [:integrations :fixtures]) (update-in [:integrations :fixtures] fixture-service/validate-state)
-    (get-in model [:integrations :sync]) (update-in [:integrations :sync] live-sync/validate-state)
-    (get-in model [:integrations :repl]) (update-in [:integrations :repl] repl-manager/validate-state)
-    (contains? model :reactive) (update :reactive reactive-registry/validate-registry)))
+  (normalize-model model))
 
 (defn validate-frame-output
   "Validate an already portable committed frame. Byte conversion happens only
@@ -576,12 +595,12 @@
 (defn- unpack-universes [universes]
   (update-vals universes #(if (bytes? %) (mapv (fn [b] (bit-and b 255)) %) %)))
 
-(defn- encode-document
-  "Encode a validated show and check the actual file size."
-  [document]
-  (let [source (wire/encode (cond-> (update-in document [:model :rig] pixel-storage/compact)
-                              (:frame-output document)
-                              (update-in [:frame-output :universes] pack-universes)))]
+(defn- compact-document [document]
+  (cond-> (update-in document [:model :rig] pixel-storage/compact)
+    (:frame-output document) (update-in [:frame-output :universes] pack-universes)))
+
+(defn- encode-document [document]
+  (let [source (wire/encode document)]
     (check! (fits-file? source) [] "Show document exceeds the 16 MiB UTF-8 limit")
     source))
 
@@ -592,19 +611,20 @@
     (cond-> document (get-in document [:frame-output :universes])
       (update-in [:frame-output :universes] unpack-universes))))
 
-(defn- prepare-edit-history [model]
-  (if-let [history (control/edit-history-snapshot model)]
-    (let [receipts (get-in model [:control :history])
-          gesture-ids (into #{} (keep (fn [[id receipt]]
-                                        (when (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
-                                                (get-in receipt [:command :op])) id))) receipts)]
-      (cond-> (assoc-in model [:control :edit-history] history)
-        (:modulation model) (update-in [:modulation :holds] modulation/portable-holds)
-        (seq gesture-ids) (update-in [:control :history] #(apply dissoc % gesture-ids))
-        (seq gesture-ids) (update-in [:control :history-order] #(filterv (complement gesture-ids) %))))
-    model))
+(defn- prepare-control-history [model]
+  (let [history (control/edit-history-snapshot model)
+        transient-ops (cond-> #{:timeline/zoom}
+                        history (into #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}))
+        receipts (get-in model [:control :history])
+        transient-ids (into #{} (keep (fn [[id receipt]]
+                                      (when (transient-ops (get-in receipt [:command :op])) id))) receipts)]
+    (cond-> model
+      history (assoc-in [:control :edit-history] history)
+      (and history (:modulation model)) (update-in [:modulation :holds] modulation/portable-holds)
+      (seq transient-ids) (update-in [:control :history] #(apply dissoc % transient-ids))
+      (seq transient-ids) (update-in [:control :history-order] #(filterv (complement transient-ids) %)))))
 
-(defn- make-document [model frame-output]
+(defn- make-document [model frame-output validate?]
   (let [{:keys [model settled]} (control/settle-temporary-gestures-for-save model)
         model (if (:modulation model)
                 (reduce-kv (fn [model [_ id param] {:keys [actor control-id gesture-id]}]
@@ -612,25 +632,28 @@
                                      [actor control-id gesture-id] false)) model settled)
                 model)
         sampled? (some (comp pos? :last-sequence val) settled)
-        model (cond-> model sampled? effect-keyframes/without-checkpoints)]
+        model (cond-> model sampled? effect-keyframes/without-checkpoints)
+        ;; An unkept generated knob candidate (#667) is a draft, never saved.
+        model (-> (dissoc model :knob-candidates)
+                  (cond-> (:knobs model) (update :knobs knobs/saved-state))
+                  cue-timing/without-queue
+                  cue-staging/without-stages
+                  prepare-control-history
+                  (cond-> (contains? (:extensions model) (peek timeline/window-path))
+                    (update :extensions dissoc (peek timeline/window-path)))
+                  save-auto)
+        model ((if validate? validate-model normalize-model) model)]
     ;; A sampled temporary value may already be in the captured frame or
     ;; predictive windows. The restore path can regenerate them safely.
-    ;; An unkept generated knob candidate (#667) is a draft, never saved.
-    (cond-> {:schema-version schema-version
-             :model (-> (dissoc model :knob-candidates)
-                        (cond-> (:knobs model) (update :knobs knobs/saved-state))
-                        cue-timing/without-queue
-                        cue-staging/without-stages
-                        prepare-edit-history
-                        save-auto
-                        validate-model)}
-      (and (some? frame-output) (not sampled?)) (assoc :frame-output (validate-frame-output model frame-output)))))
+    (cond-> {:schema-version schema-version :model model}
+      (and (some? frame-output) (not sampled?))
+      (assoc :frame-output (if validate? (validate-frame-output model frame-output) frame-output)))))
 
 (defn freeze
   "Return a detached, size-checked snapshot including any timestamp or binary values."
   ([model] (freeze model nil))
   ([model frame-output]
-   (decode-document (encode-document (make-document model frame-output)))))
+   (decode-document (encode-document (compact-document (make-document model frame-output true))))))
 
 (defn- remap-references [value instance-ids owner-ids]
   (letfn [(walk [value]
@@ -750,11 +773,48 @@
         model (cond-> model
                 (get-in saved [:control :edit-history])
                 (update-in [:control :edit-history] restore-edit-history ids epoch))]
-    (validate-model (sensors/prepare-restored-model model))))
+    (signal-tracks/prepare-stored-model (validate-model (sensors/prepare-restored-model model)))))
 
 (defn write-string "Freeze and serialize one schema-2 show as Transit JSON."
   ([model] (write-string model nil))
-  ([model frame-output] (encode-document (make-document model frame-output))))
+  ([model frame-output] (encode-document (compact-document (make-document model frame-output true)))))
+
+(defn- cached-entry-bound [cache section [key value]]
+  (let [path [section key]
+        [cached bytes] (get @cache path)]
+    (if (and bytes (identical? value cached))
+      bytes
+      (let [bytes (wire/encoded-size-upper-bound [key value])]
+        (vswap! cache assoc path [value bytes])
+        bytes))))
+
+(defn- document-size-bound [cache {:keys [model frame-output]}]
+  (let [extensions (:extensions model)
+        split-extensions? (and (seq extensions) (every? keyword? (keys extensions)))
+        fields (if split-extensions? (dissoc model :extensions) model)]
+    ;; All split maps have keyword keys. Each encoded [key value] covers the
+    ;; key, value and separator even with the largest compact Transit cache
+    ;; reference. Reserve 128 extra bytes for the containing map delimiters,
+    ;; document keys, schema version and the optional :extensions key.
+    (+ 128
+       (transduce (map (partial cached-entry-bound cache :model)) + fields)
+       (if split-extensions? (transduce (map (partial cached-entry-bound cache :extensions)) + extensions) 0)
+       (transduce (map (partial cached-entry-bound cache :output)) + frame-output))))
+
+(defn check-prepared-signal-save!
+  "Check the actual full-save format and limit for a show with an internally
+  validated signal store. Use the same save transformations as the writer.
+  The store is the only proposed model change. A worker may reuse bounds for
+  unchanged fields when a newer frame intervenes."
+  [model frame-output cache]
+  (let [store (get-in model [:extensions signal-tracks/state-key])]
+    (when-not (identical? store (::portable-store @cache))
+      (portable! store [:extensions signal-tracks/state-key] 2)
+      (vswap! cache assoc ::portable-store store)))
+  (let [document (compact-document (make-document model frame-output false))]
+    (when (> (document-size-bound cache document) max-document-characters)
+      (encode-document document)))
+  nil)
 
 (def ^:private json-factory (delay (JsonFactory.)))
 

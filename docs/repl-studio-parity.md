@@ -761,7 +761,8 @@ frame or more.
 
 A quantized apply fires where grid cue launches fire, after the cycle's queued
 input, so an earlier Discard or instance end is applied first. A clock source
-change or a backward beat jump reports the apply as missed. The audition itself
+or epoch change, or a backward jump of more than 1/4 beat, reports the apply as
+missed. A same-source phase nudge keeps it on its boundary. The audition itself
 follows the jump: its private musical anchors take the same rebase as the live
 show's. While an apply is scheduled, Discard is the only way to cancel it.
 
@@ -1334,6 +1335,18 @@ link appears in `(audio-lfo/lfo-view model :bass)`.
 @(show/submit! runtime :command {:op :knob/set :knob-id :sweep :value 0.5})
 ```
 
+In **Connections → Audio input**, **Clock drift** reads the live capture
+metrics at `[:metrics :clock-drift]`, the same values the REPL sees through
+`tolglow.audio.capture/status`. Device-clock tracking shows the estimated ppm
+and applied timestamp correction. It marks timing invalid when the tracker
+falls behind or exceeds its bound. A capture overflow or discontinuity can also
+invalidate timestamps even while the clock estimate stays locked. Host-clock
+sources report **host clock**.
+When a capture ends, **Last clock drift** labels its retained reading. An
+unavailable reading displays a dash unless capture has flagged its timing
+invalid. A disconnected Studio session displays a dash.
+Physical driver cadence and timestamp accuracy remain open on [#912](https://github.com/tolgraven/tolglow/issues/912).
+
 **Tracked gaps.** Window, mode, smoothing and silence policy are not knob
 destinations. Physical input and recorded material are open on
 [issue #676](https://github.com/tolgraven/tolglow/issues/676).
@@ -1619,11 +1632,22 @@ setting.
 Studio's **Output budget** panel and `show/submit! runtime :settings` stay
 unrestricted. A refusal returns `:code :agent-budget-loosening` with the
 loosened paths in Chat's tool result and in the REPL acknowledgement.
+The same holds for a limit bound to a cue parameter (#901): an agent's
+parameter write, launch, stop, cue or effect revision, knob turn, macro or
+staged draft apply that would raise what the limit reads is refused, directly
+or when its scheduled step fires. The command data is the ordinary owner
+command; Studio's `/api/command` and `show/submit! runtime :command` stay
+unrestricted because their source is the web surface or the REPL. A refused
+scheduled step shows as `:rejected` in `(:recent (show/schedule runtime))` and
+in Perform's schedule list.
 [What Chat may change](group-lighting-scenes.md#what-chat-may-change)
 
 **Tracked gap.** The **Output budget** panel shows the current budget, which
 may be the agent's tighter value, and does not show the operator setting that
-caps the agent. Neither surface can switch
+caps the agent. It does not mark a bound limit an agent has lowered through
+its cue parameter, or say which agent write was refused; the refusal is only
+in the tool result, the REPL acknowledgement and the schedule's recent
+outcomes. Neither surface can switch
 `tolglow.lighting-budget.agent-policy/policy` without code. Close this when
 Studio shows both values and the operator can choose the policy from Studio
 and the REPL ([issue #835](https://github.com/tolgraven/tolglow/issues/835)).
@@ -1665,6 +1689,46 @@ or read the review and its flags; the review is REPL and file output. Push
 cannot start one. Close these when an operator can start a Room rehearsal and
 read its review in Studio, from the same `tolglow.rehearsal` operations
 ([issue #670](https://github.com/tolgraven/tolglow/issues/670)).
+
+## Record signal tracks
+
+The common data is the show model's signal track store
+(`[:extensions :tolglow.signal-tracks/store]`), written by the
+`:signal-tracks` message (`{:op :put :bundle b}`, `{:op :remove :id id}`).
+Recording itself is a frame observer on the same runtime, so whatever Studio
+or the REPL sends while it runs (a Push grab, a stem route, a stop) is
+recorded the same way. [Signal tracks](signal-tracks.md)
+
+For a selected cue launch, arm `tracks/attach-run!` with the launch command
+ID, submit the usual `show/submit! :command`, then call `tracks/finish!`
+after the instance ends. The recorder attaches the signals to the actual
+`show/live-runs-record` take. `tracks/store!`, `tracks/recordings`, and
+`tracks/summary` use the same show storage as rehearsal recordings.
+[Record a selected run take](signal-tracks.md#record-a-selected-run-take-from-the-repl)
+
+A stored recording survives a show save, checkpoint and restore made from
+either side, since both save through the same show file.
+
+**Tracked gaps.** Studio cannot start or stop a recording, list stored
+recordings, read a track's per-grid summary or choose tracks for a sharing
+package; Push cannot either. The store is in every snapshot's model export but
+has no projection. Close these when Studio reads `tracks/recordings` and
+`tracks/summary` through the same operations
+([issue #885](https://github.com/tolgraven/tolglow/issues/885)).
+
+## Zoom the timeline from Push
+
+Turn the assigned encoder clockwise to zoom closer or counterclockwise to see a wider window. Each detent sends `:timeline/zoom` to the show that owns the Studio timeline. The owner applies the same bounded steps as Studio's zoom controls. The view preference sits outside operator history.
+
+On Push 2 the default is the otherwise free top-left encoder, CC 14, labelled **Tempo Encoder** in Ableton's MIDI map. Tolglow's existing BPM and master bindings still use CC 15 and CC 79. Set `:timeline-zoom-encoder` on `show/connect-device!` to another free relative encoder CC to move the binding. An existing mapping at CC 14 keeps priority. [Ableton Push 2 MIDI map](https://github.com/Ableton/push-interface/blob/main/doc/Push2-map.json)
+
+Push 3 uses its captured User Mode layout. When you capture the top-left encoder, name its turn `:tempo` in `:layout :encoders` to select it by default. An existing binding stays in use. For a differently named free encoder, pass its captured ID, for example `:timeline-zoom-encoder :left-aux`. With MPE enabled, the encoder turn must use a fixed channel outside the zone's rotating member channels. Set `:timeline-zoom-encoder false` on either device to disable the mapping. [Push 3 capture and connection](push-display-packaging.md)
+
+## Navigate operator history from Push
+
+Press **Undo** to move back one committed edit in the same show history Studio displays. **Shift + Undo** moves forward when the current step has one redo branch. At a fork, the Undo button lights briefly. A connected display says **Choose a redo branch in Studio**. Open **Operator history** in Studio, preview a step, then choose **Apply to show** to switch branches.
+
+Push 2 uses the native Undo CC 119 when the connection leaves it free. Push 3 uses a free `:undo` button in its captured User Mode aftertouch layout, or the configured staged Undo button. Set `:history-button` on `show/connect-device!` to a free Push 2 button CC or a captured Push 3 button ID to move this binding. Set it to `false` to disable general Show history navigation on that connection. A shared staged Undo button keeps its staged behavior while the cue is staged, through the button lift. [Operator history](https://github.com/tolgraven/tolglow/issues/510)
 
 ## Stage a cue before launching it
 
@@ -1734,6 +1798,89 @@ in `tolglow.rig.roles` and `tolglow.rig.retarget`. Close this when an operator
 can confirm a proposal and see each fixture's role in the rig editor
 ([issue #858](https://github.com/tolgraven/tolglow/issues/858); review in
 #889 for translation).
+
+## Audition a zoom substitution
+
+From the trusted REPL, take a committed target model and supply the source head and
+its matched target ID. This XR7 slice takes static `:replace` zoom writes on an
+effect whose target IDs have already been assigned. The REPL reports
+`:output-block-bindings` for direct output bindings, `:reactive-effect` for
+reactive inputs, and `:layer-uses-zoom` when a native layer reads or writes zoom.
+The returned definitions are scoped
+to the chosen target head. They can be inspected before publishing through
+the ordinary effect and cue operations. The example uses a target fixture with a
+calibrated `:zoom-range-deg` and a demo source with an illustrative calibration.
+
+```clojure
+(require '[tolglow.demo :as demo]
+         '[tolglow.effects :as fx]
+         '[tolglow.rig.capability-substitution :as substitute]
+         '[tolglow.show :as show])
+
+(let [model (:model (show/export-show runtime))
+      target (first (filter :zoom-range-deg (get-in model [:rig :fixtures])))
+      source (assoc (first (demo/fixtures)) :zoom-range-deg [10 50])
+      effect (fx/effect :zoom-wash {} (fx/color [0.8 0.1 0.0]) (fx/zoom 0.75))
+      cue {:id :zoom-wash :version 1 :effect-id :zoom-wash}]
+  (substitute/zoom-candidates model {:source-head source :target-id (:id target)
+                                    :effect effect :cue cue}))
+```
+
+A source setting of `0.75` requests `40°`. A target range of `[52 20]` in
+DMX order uses `0.375` for the same angle. A target range of `[35 15]`
+saturates at `35°`. For a fixture without zoom, such as a showcase wash par,
+pass that fixture's ID to see the fixed-angle report with the other writes
+retained. A predicted look comes from a hypothetical standalone cue launch
+and includes the target's lighting budget where enabled. If the cue aims at
+an unreachable point, the look includes the authored `:aim` and the renderer's
+`:aim-reachable?` result.
+
+### Prefer a fixture fallback order
+
+Pass `:normalized-throws [source target]` to `zoom-candidates` when both aim
+points are known. Supply the distances from the respective heads to their aim
+points in the same normalization convention for the two rooms. For a cue with
+a constant, reachable target aim, `:preserve-footprint` tries to keep the cone
+width across a plane perpendicular to the beam at those distances. This uses a
+point-emitter model. The report shows the source angle, the requested target
+angle and any saturation at the fixture's limits.
+
+With throws `[0.6 0.8]` and a source angle of `40°`, the footprint candidate
+requests `30.54°`. The default still requests `40°`. Use the type IDs on the
+source and target heads (`:fixture-type-id`) to select a preferred order.
+
+```clojure
+@(show/submit! runtime :settings
+   {:scope :capability-substitution
+    :values {:fixture-pair [:source-profile :target-profile]
+             :attribute :zoom
+             :order [:preserve-footprint :preserve-degrees :fixed-beam]}})
+```
+
+The next `zoom-candidates` call on the committed model puts the first admitted
+candidate in `:default` and keeps the other admitted candidates available.
+Each edit supplies all three candidate IDs once. Use `:order nil` to clear the
+preference for that pair. The show saves up to 128 fixture-type pairs under
+`[:settings :capability-substitution]` in the `xrig-rules/1` format. Untyped
+fixtures and shows without a preference use the built-in order. An absent throw,
+unreachable aim, or native layer that rewrites the aim point falls through
+to the next valid candidate.
+
+In **Rig & space → Fixture fallback order**, choose **Zoom** or **Aim**, then
+select the source and target fixture types. The selectors list published types,
+patched types and types in saved preferences. Use **Up** and **Down** to
+reorder the candidates and **Save order**
+to apply the edit. **Restore default** clears the saved row. The open panel shows
+committed changes from the REPL after the show projection updates. Both paths use
+the same settings owner through `:settings` and Transit `POST /api/settings`.
+Studio includes the prior saved order with the edit. The owner rejects an edit
+if that pair’s order changed before the write, and the panel shows the current
+order. In the REPL, use `:attribute :aim` and an order containing
+`:travel-to-level`, `:travel-to-colour`, `:static` and `:drop` once each.
+Inspect a particular cue with `zoom-candidates` for zoom or with the
+[aim sweep recipe](effect-recipes.md#carry-an-aim-sweep-across-static-washes)
+for aim.
+The remaining rules are tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
 
 ## Tell the agent what the night should feel like
 

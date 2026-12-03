@@ -96,6 +96,22 @@
     (is (nil? (model/position nil 0)))
     (is (nil? (model/accept nil {:time-ms 5} 0)))))
 
+(deftest transport-transitions-at-the-same-beat-and-timestamp
+  (let [initial (model/accept nil (sample 10 1000) 5000)
+        moving-sample (sample 10.4 1200)
+        moving (model/accept initial moving-sample 5200)]
+    (is (close? 10.1 (model/position moving 5250)))
+    (is (identical? moving (model/accept moving moving-sample 5250)))
+    (doseq [changed [(assoc moving-sample :playing? false)
+                     (assoc moving-sample :epoch 2)]]
+      (let [next (model/accept moving changed 5250)]
+        (is (= changed (:sample next)))
+        (is (= 10.4 (model/position next 5250) (model/position next 5300)))))
+    (let [stopped (model/accept moving (assoc moving-sample :playing? false) 5250)
+          resumed (model/accept stopped moving-sample 5260)]
+      (is (= moving-sample (:sample resumed)))
+      (is (= 10.4 (model/position resumed 5260))))))
+
 (deftest grid-density-follows-pixel-spacing
   (let [lines [{:beat 60.0 :kind :bar :bar 15} {:beat 61.0 :kind :beat} {:beat 62.0 :kind :beat}
                {:beat 63.0 :kind :beat} {:beat 64.0 :kind :phrase :bar 16 :phrase 4}]

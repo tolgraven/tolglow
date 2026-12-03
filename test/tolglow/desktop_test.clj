@@ -356,8 +356,8 @@
         b (folder-show base "folder-b")]
     (try
       (is (= #{:legacy :legacy-prior} (:available (show/recovery-status b))) "the prior slot is offered too")
-      (let [reply (locking (:lock a)
-                    ;; A's show owner cannot commit while this thread holds its lock.
+      (let [reply (locking (get-in a [:observer-worker :tick-lock])
+                    ;; Pause A's scheduled ticks while the caller prepares and enqueues the restore.
                     (let [reply (show/load-latest-show! a :legacy)]
                       (testing "while A's restore is in flight, B can neither restore nor dismiss"
                         (is (= :legacy-busy (:code (ex-data (is (thrown? clojure.lang.ExceptionInfo
