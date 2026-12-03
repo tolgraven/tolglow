@@ -2,15 +2,19 @@
   (:require [afterglow.control.model :as control]
             [afterglow.render.frame :as frame]
             [afterglow.runtime.replay :as replay]
+            [clojure.data.json :as json]
             [clojure.test :refer [deftest is]]
+            [tolglow.agent-observation :as observation]
             [tolglow.automation.prediction :as prediction]
             [tolglow.automation.random :as random]
             [tolglow.composition.response :as response]
             [tolglow.effects :as fx]
             [tolglow.effects.parameter-sources :as parameter-sources]
+            [tolglow.lighting-activity :as activity]
             [tolglow.modulation :as modulation]
             [tolglow.show :as show]
-            [tolglow.signals :as signals]))
+            [tolglow.signals :as signals]
+            [tolglow.studio :as studio]))
 
 (def ^:private fixtures
   [{:id :current :position [0 0 0] :universe 1 :address 1
@@ -148,31 +152,41 @@
         (let [snapshot @(:state runtime)
               before @packets
               owner-frame (frame/portable-frame (:output snapshot))
-              projections (when (= :inspect arm)
-                            (let [ordinary (prediction/frame (:model snapshot) (frame/compile-patch fixtures) [] 125)
-                                  expected (mapv forecast [[] (subvec bar-offsets 0 1) bar-offsets])]
-                              (is (= [51 102] (subvec (forecast-packet ordinary) 0 2)))
-                              (is (= (peek before)
-                                     (forecast-packet (show/hypothetical-frame runtime [] {:offsets []}))))
-                              (is (= (peek expected) (forecast bar-offsets)))
-                              (is (identical? snapshot @(:state runtime)))
-                              (is (= owner-frame (frame/portable-frame (:output @(:state runtime)))))
-                              (is (= before @packets))
-                              expected))]
+              {:keys [projections look-preview]}
+              (when (= :inspect arm)
+                (let [ordinary (prediction/frame (:model snapshot) (frame/compile-patch fixtures) [] 125)
+                      expected (mapv forecast [[] (subvec bar-offsets 0 1) bar-offsets])
+                      look (show/look runtime)
+                      preview (show/hypothetical-look runtime proposal {:offsets bar-offsets})]
+                  (is (= [51 102] (subvec (forecast-packet ordinary) 0 2)))
+                  (is (= (peek before)
+                         (forecast-packet (show/hypothetical-frame runtime [] {:offsets []}))))
+                  (is (= (peek expected) (forecast bar-offsets)))
+                  (is (= "ok" (get preview "status")))
+                  (is (= look (get preview "baseline")))
+                  (is (= {"look" (get preview "candidate")}
+                         (observation/apply-delta {"look" look} preview)))
+                  (is (some #(= ["look" "groups" "rows"] (vec (take 3 (second %))))
+                            (get preview "changes")))
+                  (is (identical? snapshot @(:state runtime)))
+                  (is (= owner-frame (frame/portable-frame (:output @(:state runtime)))))
+                  (is (= before @packets))
+                  {:projections expected :look-preview preview}))]
           (if (= :launch arm)
             (submit-at! runtime 125 :command {:op :cue/launch :cue-id :prospective :launch candidate-launch
                                              :command-id "forecast-one-bar-candidate"})
             (show/tick! runtime 125))
-          {:predictions projections
-           :samples (into [(sample)] (map (fn [time-ms] (show/tick! runtime time-ms) (sample)))
-                          (range 250 2126 125))}))
+          (let [samples (into [(sample)] (map (fn [time-ms] (show/tick! runtime time-ms) (sample)))
+                              (range 250 2126 125))]
+            {:predictions projections :samples samples :look-preview look-preview :committed-look (show/look runtime)})))
       (finally (show/stop! runtime)))))
 
 (deftest timeline-matches-the-same-clock-and-one-bar-owner-packets
-  (let [{:keys [samples predictions]} (one-bar-run :inspect)
+  (let [{:keys [samples predictions look-preview]} (one-bar-run :inspect)
         untouched (:samples (one-bar-run :untouched))
-        launched (:samples (one-bar-run :launch))
+        {launched :samples committed :committed-look} (one-bar-run :launch)
         captured (mapv #(get-in launched [% :packet]) [0 1 16])]
+    (is (= (dissoc committed "frame") (dissoc (get look-preview "candidate") "frame")))
     (is (= untouched samples))
     (is (= captured predictions))
     (is (= [233 77] (subvec (first captured) 0 2)))
@@ -249,6 +263,8 @@
         (is (= :forecast-input-unsupported
                (:code (refusal #(show/hypothetical-frame runtime [{:id :current :params {:draw callback}}]
                                                          {:offsets []})))))
+        (is (= "nonportable-value"
+               (get (show/hypothetical-look runtime [{:id :current :params {:draw callback}}]) "reason")))
         (is (= :invalid-forecast-offsets (:code (refusal #(forecast [{:beats 1} {:beats 1}])))))
         (is (zero? @called))
         (is (identical? snapshot @(:state runtime)))
@@ -488,18 +504,79 @@
 (deftest hypothetical-frame-refuses-a-stale-or-missing-owner-render
   (let [packets (atom [])
         runtime (virtual-show packets)
+        preview (fn [] (show/hypothetical-look runtime [{:id :prospective}]))
         unavailable (fn []
                       (try (show/hypothetical-frame runtime []) nil
                            (catch clojure.lang.ExceptionInfo error (ex-data error))))]
     (try
       (is (= {:code :forecast-snapshot-unavailable :reason :awaiting-committed-frame} (unavailable)))
+      (is (= "awaiting-committed-frame" (get (preview) "reason")))
       (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current})
       (let [old-output (:output @(:state runtime))]
         (with-redefs-fn {#'show/render-frame (fn [& _] (throw (ex-info "Injected owner frame failure" {})))}
           #(submit-at! runtime 1 :command {:op :master/set :value 0.5}))
         (is (identical? old-output (:output @(:state runtime))))
         (is (= 0.5 (get-in @(:state runtime) [:model :master])))
-        (is (= {:code :forecast-snapshot-unavailable :reason :frame-render-failed} (unavailable))))
+        (is (= {:code :forecast-snapshot-unavailable :reason :frame-render-failed} (unavailable)))
+        (let [result (preview)]
+          (is (= "unavailable" (get result "status")))
+          (is (= "frame-render-failed" (get result "reason")))
+          (is (nil? (get result "candidate")))))
       (show/tick! runtime 2)
       (is (= (peek @packets) (forecast-packet (show/hypothetical-frame runtime []))))
+      (finally (show/stop! runtime)))))
+
+(deftest measured-preview-shares-one-capture-with-the-agent-and-studio
+  (let [packets (atom [])
+        runtime (virtual-show packets)
+        controls {:cue-id "prospective" :params {:draw 0.8 :wave 0.6} :offsets [{:bars 1}]}
+        inspect (fn [] (show/hypothetical-look runtime [{:id :prospective :params (:params controls)}]
+                                               (select-keys controls [:offsets])))]
+    (try
+      (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current})
+      (submit-at! runtime 1 :settings {:scope :lighting-activity :values {:enabled? true}})
+      (show/tick! runtime 125)
+      (let [state @(:state runtime)
+            sent @packets
+            expected (inspect)
+            handler (studio/handler runtime)
+            preview-post #(handler {:request-method :post :uri "/api/agent/observation/preview"
+                                    :headers {"host" "localhost" "content-type" "application/json"}
+                                    :body (java.io.StringReader. (json/write-str %))})
+            response (preview-post controls)]
+        (is (= "tolglow-look-preview/1" (get expected "schema")))
+        (is (= "ok" (get expected "status")))
+        (is (= (get-in state [:model :frame-number]) (get-in expected ["id" "frame"])))
+        (is (= (get expected "v") (get-in expected ["candidate" "v"])))
+        (is (number? (get-in (show/look runtime) ["meters" "activity"])))
+        (is (not-any? #(contains? (get-in expected [% "meters"]) "activity") ["baseline" "candidate"]))
+        (with-redefs [activity/advance-meter (fn [& _] (throw (ex-info "Preview sampled stage activity" {})))]
+          (is (= expected (show/dispatch-tool! runtime "preview_look" controls {}))))
+        (is (= 200 (:status response)))
+        (is (= expected (json/read-str (:body response))))
+        (let [invalid (assoc controls :cue-id "~0123456789ab")
+              refused (show/dispatch-tool! runtime "preview_look" invalid {})]
+          (is (= :unresolved-id (:code refused)))
+          (is (= (json/read-str (json/write-str refused)) (json/read-str (:body (preview-post invalid))))))
+        (is (= "unavailable" (get (json/read-str (:body (preview-post (assoc controls :cue-id "unknown-cue")))) "status")))
+        (let [invalid (json/read-str (:body (preview-post (assoc controls :extra true))))]
+          (is (= "invalid-look-preview" (get invalid "code"))))
+        (is (= "ok" (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [{:ms 125}]) {}) "status")))
+        (with-redefs-fn {#'observation/max-look-preview-bytes 128}
+          #(let [result (inspect)]
+             (is (= (get expected "id") (get result "id")))
+             (is (= "look-preview-too-large" (get result "reason")))
+             (is (nil? (get result "changes")))))
+        (is (identical? state @(:state runtime)))
+        (is (= sent @packets))
+        (doseq [offset [{:beats 0} {:bars 1.0e308} {:bars Long/MAX_VALUE}]]
+          (is (= "invalid-forecast-offsets"
+                 (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [offset]) {}) "reason"))))
+        (let [forecast prediction/committed-frame]
+          (with-redefs [prediction/committed-frame
+                        (fn [snapshot cues patch options]
+                          (submit-at! runtime 250 :command {:op :master/set :value 0.1})
+                          (forecast snapshot cues patch options))]
+            (is (= expected (inspect)) "The baseline stays with the captured model while another tick commits")))
+        (is (not= (get-in expected ["baseline" "meters" "level"]) (get-in (show/look runtime) ["meters" "level"]))))
       (finally (show/stop! runtime)))))

@@ -1085,6 +1085,27 @@
       (catch clojure.lang.ExceptionInfo e
         (if (::overflow (ex-data e)) nil (throw e))))))
 
+(def ^:private max-look-preview-bytes (* 128 1024))
+
+(defn look-preview
+  "Compare the captured and candidate packets through one versioned look plan."
+  [store {:keys [state] :as input} {:keys [forecast reason]}]
+  (let [receipt {"schema" "tolglow-look-preview/1" "id" (identity-of input) "v" look-version}
+        unavailable #(assoc receipt "status" "unavailable" "reason" (wire-name %))]
+    (if reason
+      (unavailable reason)
+      (let [{:keys [model output]} state
+            plan (look-plan (:cache store) (:rig model))
+            measure #(look-section model (select-keys % [:universes]) :compact plan)
+            baseline (measure output)
+            candidate (measure forecast)
+            ops (changes {:sections {"look" baseline}} {:sections {"look" candidate}})
+            preview (assoc receipt "status" "ok" "baseline" baseline "candidate" candidate
+                           "changes" (or ops [["set" ["look"] candidate]]))]
+        (if (<= (utf8-size (canonical-json preview)) max-look-preview-bytes)
+          preview
+          (unavailable :look-preview-too-large))))))
+
 (defn snapshot-envelope
   "A complete observation. Slow sections whose digest the consumer already
   holds (`have`) are sent as the digest alone. The `tick` profile never
@@ -1447,6 +1468,7 @@
 (def tool-references
   "Where each studio tool carries references to show IDs."
   {"launch_cue" [[[] [[[:cue-id] :cue] [[:launch :params :keys] :param]]]]
+   "preview_look" [[[] [[[:cue-id] :cue] [[:params :keys] :param]]]]
    "stop_instance" [[[] [[[:instance-id] :instance]]]]
    "set_parameter" [[[] [[[:instance-id] :instance] [[:param] :param]]]]
    "schedule_events" [[[:events :*] event-fields]]

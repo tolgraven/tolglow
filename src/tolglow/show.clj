@@ -160,6 +160,7 @@
             [afterglow.reactive.clock :as reactive-clock]
             [tolglow.agent-observation :as agent-observation]
             [tolglow.agents :as agents]
+            [tolglow.integrations.agent :as agent]
             [afterglow.control.devices.repl :as devices]
             [taoensso.timbre :as timbre]
             [tolglow.composition.response :as response]
@@ -441,6 +442,33 @@
 
 (defn- agent-observation-input [runtime state]
   {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})
+
+(defn- hypothetical-look-from [runtime state cues options]
+  (let [result (try
+                 {:forecast (prediction/committed-frame state cues @(:patch runtime)
+                                                        (merge {:offsets []} options))}
+                 (catch clojure.lang.ExceptionInfo error
+                   (let [{:keys [code reason ack]} (ex-data error)]
+                     (cond
+                       (#{:forecast-snapshot-unavailable :forecast-input-unsupported
+                          :forecast-transport-stopped :forecast-effect-failed :invalid-forecast-offsets} code)
+                       {:reason (or reason code)}
+                       (= :rejected (:status ack)) {:reason (:code ack :launch-rejected)}
+                       :else (throw error)))))]
+    (agent-observation/look-preview (:agent-observations runtime)
+                                    (agent-observation-input runtime state) result)))
+
+(defn hypothetical-look
+  "Measure a registered cue launch against the captured committed packet. Both
+  readings use the same look version and rig. Changes address the candidate
+  cells by path. Pass :offsets as to hypothetical-frame. By default the copied
+  launch is sampled at the captured clock. No live activity is sampled.
+
+    (show/hypothetical-look runtime [{:id :ember :params {:level 0.6}}]
+      {:offsets [{:bars 1}]})"
+  ([runtime cues] (hypothetical-look runtime cues nil))
+  ([runtime cues options]
+   (hypothetical-look-from runtime @(:state runtime) cues options)))
 
 (defn agent-observation
   "What a show-control agent reads (#849): `tolglow-agent-obs/1` projected on
@@ -5473,6 +5501,7 @@
                                                             (venue-tools/energy-binding model arguments))]
           "inspect_show" [:inspect nil]
           "inspect_lighting" [:inspect-lighting arguments]
+          "preview_look" [:preview-look arguments]
           "publish_effect" [:definition (merge envelope {:kind :effects :definition (:definition arguments)})]
           "put_cue" [:agent-cue (merge envelope {:cue (:cue arguments)})]
           "launch_cue" [:command (merge envelope arguments {:op :cue/launch})]
@@ -5502,6 +5531,9 @@
       :inspect-schedule (agent-inspection runtime state #(subscribers/compact-view model))
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
+      :preview-look (let [{:keys [cue-id params offsets] :or {offsets []}} payload]
+                      (agent-inspection runtime state
+                        #(hypothetical-look-from runtime state [{:id cue-id :params params}] {:offsets offsets})))
       (deref (submit! runtime type payload) 5000 {:status :pending :message "Command remains queued"}))))
 
 (defn- unresolved-refusal
@@ -5533,20 +5565,26 @@
             (throw (ex-info "Agent run belongs to a previous show session" {})))
         ;; Resolve after the textual normalization, so a resolved string ID is
         ;; not turned into a keyword of the same name afterwards. Venue tools
-        ;; translate their own arguments and get them as sent.
-        arguments (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
-        observation (:observation metadata)
-        {:keys [value errors]} (if observation
-                                  (agent-observation/resolve-tool model tool arguments
-                                                                  (assoc (select-keys observation [:session :basis])
-                                                                         :store (:agent-observations runtime)))
-                                  (agent-observation/resolve-tool model tool arguments))]
-    (if (seq errors)
-      (unresolved-refusal errors)
-      ;; The owner must use the epoch that supplied the references even if the
-      ;; caller did not pass a chat admission epoch (for example, in the REPL).
-      (dispatch-resolved-tool! runtime state tool value
-                               (assoc metadata :expected-epoch (get metadata :expected-epoch (:epoch model)))))))
+        ;; translate their own arguments. A preview resolves the cue as sent.
+        arguments (if (#{"set_lighting_scene" "preview_look"} tool) arguments (data/normalize-json arguments))
+        problems (when (= "preview_look" tool)
+                   (agent/validate-arguments (:parameters agent/look-preview-tool)
+                                             (cond-> arguments (keyword? (:cue-id arguments))
+                                               (update :cue-id #(subs (str %) 1)))))]
+    (if (seq problems)
+      {:status :rejected :code :invalid-look-preview :message (:message (first problems)) :errors problems}
+      (let [observation (:observation metadata)
+            {:keys [value errors]} (if observation
+                                     (agent-observation/resolve-tool model tool arguments
+                                                                     (assoc (select-keys observation [:session :basis])
+                                                                            :store (:agent-observations runtime)))
+                                     (agent-observation/resolve-tool model tool arguments))]
+        (if (seq errors)
+          (unresolved-refusal errors)
+          ;; The owner must use the epoch that supplied the references even if the
+          ;; caller did not pass a chat admission epoch (for example, in the REPL).
+          (dispatch-resolved-tool! runtime state tool value
+                                   (assoc metadata :expected-epoch (get metadata :expected-epoch (:epoch model)))))))))
 
 (defn resolve-observed-ids
   "Resolve the show IDs in one tool call's arguments as dispatch-tool! does

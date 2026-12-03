@@ -1,5 +1,6 @@
 (ns tolglow.studio.agent-observation
-  (:require [goog.crypt :as crypt]
+  (:require [clojure.string :as str]
+            [goog.crypt :as crypt]
             [goog.crypt.Sha256]
             [re-frame.core :as rf]
             [reagent.core :as r]
@@ -74,7 +75,7 @@
       (if (= (owner db) (:owner state))
         state
         (-> state
-            (dissoc :snapshot :delta :section :pending :error)
+            (dissoc :snapshot :delta :section :pending :error :preview :preview-request :preview-error)
             (assoc :owner (owner db)))))))
 
 (defn- latest-token [{:keys [delta snapshot]}] (:token (or delta snapshot)))
@@ -239,6 +240,36 @@
         (assoc-in db state-path (assoc state :section section))
         db))))
 
+(rf/reg-event-fx ::preview
+  (fn [{:keys [db]} [_ request-id cue-id bars]]
+    (let [{:keys [owner session preview-request] :as state} (active-state db)]
+      (when (and (:runtime-id owner) (nil? preview-request))
+        {:db (assoc-in db state-path (-> state
+                                        (assoc :preview-request request-id)
+                                        (dissoc :preview :preview-error)))
+         :studio/http {:path "/api/agent/observation/preview"
+                       :body {:runtime-id (:runtime-id owner) :expected-epoch (:epoch owner)
+                              :cue-id cue-id :offsets (if (pos? bars) [{:bars bars}] [])}
+                       :raw-response? true
+                       :on-success [::preview-result session request-id]
+                       :on-failure [::preview-result session request-id]}}))))
+
+(rf/reg-event-db ::preview-result
+  (fn [db [_ session request-id result]]
+    (let [{:keys [owner preview-request] :as state} (active-state db)
+          id (get result "id")]
+      (if (and (= session (:session state)) (= request-id preview-request))
+        (assoc-in db state-path
+                  (merge (dissoc state :preview-request)
+                         (cond
+                           (string? result) {:preview-error result}
+                           (and (= "tolglow-look-preview/1" (get result "schema"))
+                                (= (:runtime-id owner) (get id "runtime"))
+                                (= (:epoch owner) (get id "epoch"))
+                                (= (observation-id (:show-id owner)) (get id "show"))) {:preview result}
+                           :else {:preview-error "The server returned an unexpected look preview."})))
+        db))))
+
 (rf/reg-sub ::state (fn [db _] (active-state db)))
 
 (defn- pretty-json [{:keys [text]} section]
@@ -281,6 +312,39 @@
       [:pre {:aria-label "Delta JSON" :tab-index 0} (pretty-json delta nil)]]
      [:p.debug-empty "Read a delta after a snapshot to inspect the changes."])])
 
+(defn- preview-view [{:keys [owner preview preview-request preview-error]}]
+  (r/with-let [cue (r/atom "") bars (r/atom "1")]
+    (let [offset (if (str/blank? @bars) js/NaN (js/Number @bars))
+          ready? (and (:runtime-id owner) (not preview-request) (not (str/blank? @cue))
+                      (js/Number.isFinite offset) (<= 0 offset))
+          changes (get preview "changes")]
+      [:section.debug-inspector {:aria-label "Candidate look"}
+       [:h2 "Candidate look"]
+       [:form.debug-observation-tools
+        {:on-submit (fn [event]
+                      (.preventDefault event)
+                      (when ready? (rf/dispatch [::preview (random-uuid) (str/trim @cue) offset])))}
+        [:label "Cue ID"
+         [:input {:value @cue :max-length 256 :required true :on-change #(reset! cue (.. % -target -value))}]]
+        [:label "Bars ahead"
+         [:input {:type "number" :min 0 :step "any" :value @bars :required true
+                  :on-change #(reset! bars (.. % -target -value))}]]
+        [:button.button {:type "submit" :disabled (not ready?)} "Preview cue"]]
+       (cond
+         preview-request [:p {:role "status"} "Measuring candidate…"]
+         preview-error [:p {:role "status"} preview-error]
+         (= "unavailable" (get preview "status")) [:p {:role "status"} "Preview unavailable · " (get preview "reason")]
+         (some? changes)
+         [:<>
+          [:p.debug-count "Baseline frame " (get-in preview ["id" "frame"]) " · Look v" (get preview "v")
+           " · " (count changes) (if (= 1 (count changes)) " change" " changes")]
+          [:pre {:aria-label "Candidate look changes" :tab-index 0}
+           (js/JSON.stringify (clj->js changes) nil 2)]
+          [:details
+           [:summary "Measured looks"]
+           [:pre {:aria-label "Measured looks JSON" :tab-index 0}
+            (js/JSON.stringify (clj->js (select-keys preview ["baseline" "candidate"])) nil 2)]]])])))
+
 (defn- watch-page! [session]
   (let [page-active? (volatile! true)
         visibility! #(rf/dispatch-sync [::visibility session (or (not @page-active?) (.-hidden js/document))])
@@ -299,7 +363,7 @@
   (r/with-let [session (str "studio-debug-" (random-uuid))
                _ (rf/dispatch [::open session (.-hidden js/document)])
                unwatch! (watch-page! session)]
-    (let [{:keys [owner profile pending snapshot delta section error follow? stream-status]} @(rf/subscribe [::state])
+    (let [{:keys [owner profile pending snapshot delta section error follow? stream-status] :as state} @(rf/subscribe [::state])
           available? (and (:runtime-id owner) (nil? pending))
           manual? (and available? (not follow?))]
       [:section.debug-observation {:aria-label "Agent observation"}
@@ -333,5 +397,6 @@
                    "Manual reads"))]]
        [:div.debug-observation-results
         [snapshot-view snapshot section]
-        [delta-view delta]]])
+        [delta-view delta]]
+       [preview-view state]])
     (finally (unwatch!) (rf/dispatch [::close session]))))

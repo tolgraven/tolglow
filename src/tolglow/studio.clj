@@ -248,6 +248,11 @@
                              (or (get definitions id)
                                  (when (keyword? id) (get definitions (subs (str id) 1))))))
             :agent-observation! (partial agent-observation-response runtime)
+            :agent-look-preview! (fn [{:keys [runtime-id expected-epoch] :as request}]
+                                   (when (and runtime-id (not= runtime-id (:id runtime)))
+                                     (throw (ex-info "Show session changed" {:http/status 409})))
+                                   (show/dispatch-tool! runtime "preview_look" (dissoc request :runtime-id :expected-epoch)
+                                                        {:expected-epoch expected-epoch}))
             :agent-observation-stream! #(observation-stream/response (:observation-stream bindings) % agent-observation-options)
             :export! #(show/export-show-source runtime)
             :checkpoint! (partial checkpoint-action! runtime)

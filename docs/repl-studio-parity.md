@@ -1939,8 +1939,9 @@ launched.
 `(show/hypothetical-frame runtime [{:id :ember}] {:offsets [{:bars 1}]})`
 launches on a copy at the committed clock and returns its raw packet one bar
 later. Add intermediate ticks to match the cadence of a stateful effect.
-Studio reads the delivered packet from the same owner. The forecast schedule
-is available through the JVM API. [Forecast inputs and full-bar example](headless-modules.md)
+Studio reads the delivered packet from the same owner. For the measured
+candidate readout, use [Preview a candidate look](#preview-a-candidate-look).
+[Forecast inputs and full-bar example](headless-modules.md)
 
 ## Tell the agent what the night should feel like
 
@@ -2145,6 +2146,21 @@ pages large group tables using the observation budget. The REPL returns all
 groups. On a rig without patch groups, both readers show the same spatial
 rows such as `spatial-left-1` and `spatial-right-1`. Their memberships come
 from the fixture locations in the patch. See [measured look fields](agent-observation.md#look).
+
+## Preview a candidate look
+
+```clojure
+(def preview (show/hypothetical-look runtime [{:id :ember}] {:offsets [{:bars 1}]}))
+(get preview "changes")
+```
+
+In **Debug → Agent observation → Candidate look**, enter **Cue ID** and
+**Bars ahead**, then choose **Preview cue**. Compare the baseline frame and
+the changed paths with the REPL result. Open **Measured looks** for the two
+packet measurements. A paused show can sample at zero bars ahead. For a
+future tick, both surfaces report that the transport is stopped. Use the
+REPL, HTTP or agent tool to supply launch parameter overrides or intermediate
+ticks. [Preview contract and API example](agent-observation.md#candidate-look)
 
 ## Reviewing a show feature
 
