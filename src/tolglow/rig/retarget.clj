@@ -479,12 +479,8 @@
                     (seq sections) (assoc :sections (mapv first results))))
            (cond-> reports (not lit?) (conj (assoc where :reason :all-slots-dark)))])))))
 
-(def ^:private instance-addressed-ops
-  #{:instance/end :instance/kill :instance/opacity :param/set :param/ramp})
-
 (defn- instance-addressed? [event]
-  (and (instance-addressed-ops (keyword (:op event)))
-       (not= :variable (keyword (:target event)))))
+  (events/instance-target? (events/normalize-action (select-keys event [:op :target]))))
 
 (defn- source-instance-reference?
   [ctx event]

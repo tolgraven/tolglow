@@ -715,3 +715,46 @@
     (is (= [:wash-retarget] (mapv :cue-id (vals (:instances model)))))
     (is (= [["source-all" :selector-order-not-portable] ["source-random" :selector-order-not-portable]]
            (mapv (juxt :event :reason) report)))))
+
+(deftest scheduled-global-destinations-retain-their-owner-timing
+  (let [base (assoc (reference/model :pars) :rig {:fixtures [{:id :preview-dimmer :position [0 1 0]
+                                                             :universe 1 :address 1 :channels {:dimmer 1}}]})
+        source (-> base
+                   (update :registry registry/publish :effects {:id :full :version 1 :outputs {:dimmer 1.0}})
+                   (update :registry registry/publish :cues {:id :full :effect-id :full}))
+        ctx (retarget/prepare source base)
+        entries [{:id "light" :op :cue/launch :cue-id :full}
+                 {:id "start" :op "param/set" :target "master" :value 0.8}
+                 {:id "fade" :op :param/ramp :target :master :to 0.0 :over {:ms 1000}}
+                 {:id "variable-start" :op :param/set :target :variable :variable :wash-note :value 2.0}
+                 {:id "variable-ramp" :op "param/ramp" :target "variable" :variable :wash-note
+                  :to 4.0 :over {:ms 1000}}]
+        {:keys [decision report]} (retarget/retarget-decision
+                                   ctx source {:id "global" :calls [{:id "global-post" :name "schedule_events"
+                                                                      :arguments {:events entries}}]})
+        posted (get-in decision [:calls 0 :arguments :events])
+        capture (atom nil)
+        dimmer #(some-> @capture (get 1) first (bit-and 255))
+        rt (show/create-runtime {:model (assoc (retarget/target-model ctx)
+                                               :transport {:playing? true :bpm 120.0 :beat 0.0})
+                                 :workspace-options nil :sink {:send! (fn [universes _] (reset! capture universes))}})
+        model #(:model @(:state rt))]
+    (try
+      (is (= entries posted))
+      (is (empty? report))
+      (show/tick! rt 0.0)
+      (let [reply (show/submit! rt :command {:op :schedule/post :events posted
+                                           :source {:adapter :repl :session-id "global-replay"}})]
+        (show/tick! rt 100.0)
+        (is (= {:status :accepted :event-ids (mapv :id entries)}
+               (select-keys (deref reply 5000 nil) [:status :event-ids]))))
+      (is (<= 203 (dimmer) 205))
+      (show/tick! rt 600.0)
+      (is (= 0.8 (:master (model))) "the owner still holds the committed starting level halfway through")
+      (is (<= 101 (dimmer) 103) "the captured frame uses the midpoint master level")
+      (is (= 3.0 (get-in (events/frame-overlays (model) 600.0) [:variables :wash-note])))
+      (show/tick! rt 1100.0)
+      (is (= 0.0 (:master (model))))
+      (is (= 0 (dimmer)))
+      (is (= 4.0 (get-in (model) [:variables :wash-note])))
+      (finally (show/stop! rt)))))
