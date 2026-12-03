@@ -1,0 +1,4 @@
+[:studio] Build completed. (297 files, 215 compiled, 0 warnings, 88.74s)
+[:compute-worker] Build completed. (66 files, 12 compiled, 0 warnings, 10.83s)
+Ran 749 tests containing 5840 assertions.
+0 failures, 0 errors.

@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict';
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {join, resolve} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+
+const require = createRequire(resolve('package.json'));
+const {chromium} = require('playwright-core');
+const [origin, controls, output] = process.argv.slice(2);
+mkdirSync(output, {recursive: true});
+const results = {};
+const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox', '--enable-unsafe-swiftshader']});
+const check = async (label, assertion) => {const result = await assertion(); results[label] = result ?? true; console.log('ok', label);};
+
+async function action(name) {
+  writeFileSync(join(controls, name), '');
+  for (let i = 0; i < 200; i++) {
+    const response = join(controls, name + '.json');
+    if (existsSync(response)) {
+      try { return JSON.parse(readFileSync(response, 'utf8')); } catch {}
+    }
+    await wait(100);
+  }
+  throw new Error('Show did not complete ' + name);
+}
+
+async function open(width, height, touch = false) {
+  const page = await browser.newPage({viewport: {width, height}, hasTouch: touch, isMobile: touch});
+  page.setDefaultTimeout(25000);
+  const errors = [];
+  const requests = [];
+  const queryFrames = [];
+  page.on('request', request => requests.push([request.method(), new URL(request.url()).pathname]));
+  page.on('websocket', socket => socket.on('framesent', ({payload}) => {
+    if (typeof payload === 'string' && payload.includes('~:queries')) queryFrames.push(payload);
+  }));
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+  const region = page.getByRole('region', {name: 'Signal recording', exact: true});
+  await region.getByRole('button', {name: 'Signal recording', exact: true}).click();
+  return {page, region, errors, requests, queryFrames};
+}
+
+async function status(region, text) {
+  await region.getByRole('status').filter({hasText: text}).waitFor();
+  return region.getByRole('status').innerText();
+}
+
+async function inspect(region) {
+  await region.getByRole('button', {name: 'Saved recordings', exact: true}).click();
+  await region.getByLabel('Track', {exact: true}).selectOption('control/repl/ember/level@capture-proof');
+  await region.getByRole('button', {name: 'Inspect track', exact: true}).click();
+  await region.getByRole('table').waitFor();
+}
+
+try {
+  const desktop = await open(1280, 1000);
+  const {page, region} = desktop;
+  const observer = await open(1050, 850);
+  const statusQuery = 'run-signals/status';
+  const hasLease = tab => tab.queryFrames.at(-1)?.includes(statusQuery);
+  const until = async predicate => {
+    for (let i = 0; i < 80; i++) {
+      if (predicate()) return;
+      await wait(100);
+    }
+    assert.ok(predicate(), 'Expected a changed websocket query set');
+  };
+  await until(() => hasLease(desktop) && hasLease(observer));
+  await wait(2000);
+  await check('Idle Perform windows make zero signal requests', () => {
+    const idle = [...desktop.requests, ...observer.requests].filter(([, path]) => path.startsWith('/api/run-signals'));
+    assert.deepEqual(idle, []);
+    return {getCount: 0, websocketLeases: 2};
+  });
+  const cue = id => page.locator(`button[data-cue-id="${id}"]`).first();
+  await page.getByRole('button', {name: 'Toggle', exact: true}).click();
+  await region.getByLabel('Cue', {exact: true}).selectOption('ember');
+  const audioEvents = region.getByRole('checkbox', {name: 'Audio events', exact: true});
+  await audioEvents.click();
+  await audioEvents.and(page.locator('input:not(:checked)')).waitFor();
+  await region.getByRole('button', {name: 'Arm next launch', exact: true}).click();
+  await check('Armed for Ember', () => status(region, 'Armed for the next launch of Ember'));
+  await check('A second window receives the armed status', () => status(observer.region, 'Another window armed capture for Ember'));
+  await check('The host rejects a stale epoch without altering the arm', async () => {
+    const response = await page.evaluate(async () => {
+      const identity = await (await fetch('/api/identity')).json();
+      return (await fetch('/api/run-signals/arm', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({...identity, epoch: identity.epoch - 1, 'cue-id': 'sage', 'session-id': 'stale', sources: ['port']})})).status;
+    });
+    assert.equal(response, 409);
+    await status(observer.region, 'Another window armed capture for Ember');
+    return {status: response};
+  });
+  await region.screenshot({path: join(output, 'armed-desktop.png')});
+  await cue('sage').click();
+  await cue('sage').waitFor();
+  await check('Sage leaves Ember armed', () => status(region, 'Armed for the next launch of Ember'));
+  await cue('ember').click();
+  await check('Ordinary Ember pad starts capture', () => status(region, 'Recording Ember through the end of its run'));
+  const moves = await action('move');
+  await action('end');
+  await check('Waited for the release tail', () => status(region, 'Ready to save · studio-signal-proof.2'));
+  assert.ok(moves['instance-id']);
+  await region.getByRole('button', {name: 'Save recording', exact: true}).click();
+  await check('Saved on the second Run Take', () => status(region, 'Saved to studio-signal-proof.2'));
+  await check('A second window receives the save', () => status(observer.region, 'Saved to studio-signal-proof.2'));
+  await inspect(region);
+  const receipt = await action('inspect');
+  const [recording] = receipt.recordings;
+  assert.equal(receipt.recordings.length, 1);
+  assert.equal(recording['attached-to']['instance-id'], moves['instance-id']);
+  assert.equal(recording['attached-to']['take-id'], 'studio-signal-proof.2');
+  assert.equal(recording['frames-dropped'], 0);
+  assert.ok(recording.tracks.some(track => track.id === 'audio/rms' && track.rows >= 2));
+  assert.ok(recording.tracks.some(track => track.id === 'control/repl/ember/level@capture-proof' && track.rows === 3));
+  assert.ok(receipt['distinct-dmx-packets'] >= 4);
+  await check('Studio preview and REPL inspect the same recording', async () => ({...receipt, table: await region.getByRole('table').innerText()}));
+  await region.screenshot({path: join(output, 'saved-desktop.png')});
+  assert.deepEqual(desktop.errors, []);
+
+  const phone = await open(390, 844, true);
+  await inspect(phone.region);
+  const tablet = await open(820, 1180, true);
+  await inspect(tablet.region);
+  for (const [label, {page, region, errors}] of [['phone', phone], ['tablet', tablet]]) {
+    await check(`${label} inspection fits without horizontal scrolling`, async () => {
+      const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      const panelOverflow = await region.evaluate(element => element.scrollWidth - element.clientWidth);
+      assert.equal(pageOverflow, 0);
+      assert.equal(panelOverflow, 0);
+      assert.deepEqual(errors, []);
+      return {pageOverflow, panelOverflow};
+    });
+    await region.screenshot({path: join(output, `saved-${label}.png`)});
+    await page.close();
+  }
+
+  await check('A restored show clears the prior epoch’s saved status in both windows', async () => {
+    const result = await action('restore');
+    assert.ok(result.epoch > result['old-epoch']);
+    for (const tab of [desktop, observer]) {
+      await tab.region.getByRole('status').waitFor({state: 'detached'});
+      await tab.region.getByRole('button', {name: 'Arm next launch', exact: true}).waitFor();
+    }
+    return result;
+  });
+  await action('pause');
+  await page.locator('#launch-grid').selectOption('bar');
+  await region.getByRole('button', {name: 'Arm next launch', exact: true}).click();
+  await status(region, 'Armed for the next launch of Ember');
+  await cue('ember').click();
+  await check('Quantized capture waits for its ordinary launch', () => status(region, 'Ember is queued'));
+  await page.getByRole('button', {name: 'Cancel queued Ember'}).click();
+  await check('Cancel a queued cue and show the capture failure', () => status(region, 'The queued cue launch was cancelled'));
+  await status(observer.region, 'The queued cue launch was cancelled');
+  await region.screenshot({path: join(output, 'cancelled-desktop.png')});
+  await check('Leaving Perform releases the second window’s query', async () => {
+    const previous = observer.queryFrames.length;
+    await observer.page.getByText('Connections', {exact: true}).first().click();
+    await until(() => observer.queryFrames.length > previous && !hasLease(observer));
+    assert.ok(hasLease(desktop));
+    assert.deepEqual(observer.errors, []);
+    return {disposed: true, remainingLease: true};
+  });
+  assert.deepEqual(desktop.errors, []);
+  await check('Status never uses a GET on either window', () => {
+    const polled = [...desktop.requests, ...observer.requests].filter(([method, path]) => method === 'GET' && path === '/api/run-signals');
+    assert.deepEqual(polled, []);
+    return {getCount: 0};
+  });
+  results.result = 'pass';
+} catch (error) {
+  results.result = 'fail';
+  results.error = String(error.stack || error);
+  console.error(error);
+  const pages = browser.contexts().flatMap(context => context.pages());
+  if (pages.length) {
+    results.body = (await pages[0].locator('body').innerText()).slice(0, 3500);
+    results.panel = await pages[0].locator('.run-signal-panel').first().ariaSnapshot().catch(() => null);
+    await pages[0].screenshot({path: join(output, 'failure.png')}).catch(() => null);
+  }
+  process.exitCode = 1;
+} finally {
+  writeFileSync(join(controls, 'stop'), '');
+  try {
+    await browser.close();
+    results['Browser shutdown'] = 'complete';
+  } catch (error) {
+    results.result = 'fail';
+    results.shutdownError = String(error.stack || error);
+    console.error(error);
+    process.exitCode = 1;
+  }
+  writeFileSync(join(output, 'browser-report.json'), JSON.stringify(results, null, 2));
+}
