@@ -44,6 +44,11 @@
 
 (defn- show-key [{:keys [show-id epoch]}] [show-id epoch])
 
+(defn- installed-frame? [hub state]
+  (let [fields [:show-id :epoch :frame-number]]
+    (= (select-keys (:model state) fields)
+       (select-keys (:model ((:installed! hub))) fields))))
+
 (defn- event-frames [events key frame]
   (into {} (keep (fn [[reason time]]
                    (let [at (:frame-number time)]
@@ -68,7 +73,11 @@
             same-show? (= key (:show-key marker))
             wake (when same-show?
                    (observation/stream-wakes marker current (event-frames events key (:frame current))))]
-        (when (or (not same-show?) (seq wake))
+        ;; A REPL resume token can already name a frame whose event handoff
+        ;; has not completed. Let its frame signal wake this lease before
+        ;; projecting a first envelope so the resumed observation cannot regress.
+        (when (and (or (not same-show?) (seq wake))
+                   (or marker (nil? base) (installed-frame? hub state)))
           (let [envelope ((:read! hub) state (assoc options :base base :wake wake))
                 token (get envelope "token")]
             (cond
@@ -98,10 +107,11 @@
       (catch InterruptedException _))))
 
 (defn create
-  "An inert hub. initial-state is the committed reference at attachment.
+  "An inert hub. installed! reads the reference used by manual and REPL reads.
   read! projects a committed frame with the same options as the REPL."
-  [initial-state read!]
-  (let [hub {:committed (volatile! [initial-state nil]) :read! read! :clients (atom {}) :closed? (atom false)
+  [installed! read!]
+  (let [hub {:committed (volatile! [(installed!) nil]) :installed! installed! :read! read!
+             :clients (atom {}) :closed? (atom false)
              :events (atom {}) :wake (Semaphore. 0)}]
     (assoc hub :worker (delay (doto (Thread. #(run-worker hub) "tolglow-agent-observations")
                                 (.setDaemon true) (.start))))))

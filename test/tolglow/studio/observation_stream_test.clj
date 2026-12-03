@@ -177,10 +177,19 @@
                 (acknowledge! client start)
                 (is (await! #(= (get start "token") (:base @(first (vals @(:clients hub)))))))
                 (is (quiet? client) "the wake is published with the frame's committed events")
-                (.countDown resume)
-                (is (deref owner 4000 false))
-                (let [delta (receive client)]
-                  (is (= #{"human" "event:audio/section-change"} (set (get delta "wake"))))))
+                (let [repl (show/agent-observation runtime {:session "repl-barrier" :profile :tick})
+                      resumed (connect port (str "session=repl-barrier&profile=tick&base=" (get repl "token")))]
+                  (try
+                    (is (quiet? resumed) "a newer REPL base cannot resume to the preceding frame")
+                    (.countDown resume)
+                    (is (deref owner 4000 false))
+                    (let [delta (receive client)
+                          continuation (receive resumed)]
+                      (is (= #{"human" "event:audio/section-change"} (set (get delta "wake"))))
+                      (is (= ["delta" (get repl "token") (get repl "token")]
+                             (mapv continuation ["kind" "base" "token"])))
+                      (is (= (frame repl) (frame continuation))))
+                    (finally (abort! resumed)))))
               (finally (.countDown resume) (abort! client)))))))))
 
 (deftest resume-across-repl-and-sockets-with-snapshot-fallbacks

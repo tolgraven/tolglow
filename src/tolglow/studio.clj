@@ -53,7 +53,7 @@
   (show/attach-observer! runtime id
     (fn []
       (let [debug (debug-stream/create (:id runtime) #(deref (:state runtime)))
-            observations-feed (observation-stream/create @(:state runtime)
+            observations-feed (observation-stream/create #(deref (:state runtime))
                                                          (partial show/agent-observation runtime))
             stream (state-stream/create #(stream-view runtime %) #(show/heartbeat! runtime %)
                      {:frame-rate (:frame-rate runtime) :runtime-id (:id runtime)
