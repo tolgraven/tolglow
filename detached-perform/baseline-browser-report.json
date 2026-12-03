@@ -1,0 +1,24 @@
+{
+  "commit": "2b2e1148cbfc23e565f6c11b38ec719928cee724",
+  "visibilityInput": "opener visibilitychange simulated; popup remains visible during real socket and save",
+  "hiddenResult": {
+    "queryBeforeHide": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2],[\"~:studio/observation-demand\",\"~:perform\"]]]",
+    "queryAfterHide": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[]]",
+    "popup": {
+      "hidden": false,
+      "top": 486,
+      "bottom": 523.5,
+      "height": 860
+    },
+    "finishStatus": 200,
+    "showRecordings": 1,
+    "popupStatus": "Ready to save · studio-signal-proof.1",
+    "popupReads": 1
+  },
+  "afterOpenerVisible": {
+    "lease": true,
+    "reads": 2,
+    "status": "Saved to studio-signal-proof.1"
+  },
+  "statusGets": 0
+}
