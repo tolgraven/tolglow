@@ -9,6 +9,7 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.registry :as registry]
             [tolglow.rehearsal :as rehearsal]
+            [tolglow.rehearsal.agent-script :as script]
             [tolglow.rehearsal.passage :as passage]
             [tolglow.rehearsal.retarget :as rr]
             [tolglow.rig.reference :as reference]
@@ -423,6 +424,38 @@
         (is (= (captured-choices source) (captured-choices target) (captured-choices (:target repeated))))
         (is (= 0 (captured-max-lit (:frames source)) (captured-max-lit (:frames target))))
         (is (= (rr/output-digest target) (rr/output-digest (:target repeated))))))))
+
+(deftest captured-replay-distinguishes-section-occurrences-with-the-same-name
+  (is (= [] (script/anchor-events {:sections []})))
+  (doseq [section-ids [[:groove :groove] [:first/groove :second/groove]]]
+    (let [p (passage/club 670 {:bpm 120 :sections (mapv #(hash-map :id % :kind :groove :bars 1) section-ids)})
+          model (with-global-wash (captured-source-model p :pars) :all)
+          requested (volatile! [])
+          configure (fn [suggestion]
+                      (let [beat (:beat suggestion)]
+                        (vswap! requested conj beat)
+                        (assoc-in suggestion [:calls 0 :arguments :configuration]
+                                  {:enabled? true :seed 670 :scope {:cue-ids [:global-wash]} :max-lit 6
+                                   :interval {:beats 1}
+                                   :launch {:mode :timed :duration {:beats 1}
+                                            :params {:level (if (zero? beat) 0.25 0.75)}}})))
+          replay #(rr/run-captured-take p :pars {:model model :decide configure})
+          {:keys [source target]} (replay)
+          second-take (replay)
+          anchor-events (script/anchor-events (update p :sections #(mapv (fn [section]
+                                                                          (assoc section :anchor :chorus-wash :kind :chorus))
+                                                                        %)))]
+      (is (= [0.0 4.0 0.0 4.0] @requested) "each source occurrence is configured once")
+      (is (= 4 (count (set (map :id anchor-events)))) "anchor and ramp IDs also distinguish the occurrences")
+      (doseq [take [source target]]
+        (is (= {} (:status take)))
+        (is (= section-ids (mapv :section (:agent take))))
+        (is (= 2 (count (set (map :run-id (:agent take))))))
+        (is (= [:accepted :accepted] (mapv #(get-in % [:receipts "configure_auto" :status]) (:agent take))))
+        (is (= [0.25 0.25 0.25 0.25 0.75 0.75 0.75 0.75 0.75]
+               (mapv #(get-in % [:params :level]) (:auto-launches take)))))
+      (is (= (captured-choices source) (captured-choices target) (captured-choices (:target second-take))))
+      (is (= (rr/output-digest target) (rr/output-digest (:target second-take)))))))
 
 (deftest a-role-the-target-lacks-is-reported-and-left-dark
   (let [target (assoc (reference/model :movers-pars) :rig (roles/assign (showcase-rig/rig) {:side.wash [:wash-1 :wash-2]}))
