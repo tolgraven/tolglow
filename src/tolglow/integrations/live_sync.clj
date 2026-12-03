@@ -3,7 +3,7 @@
   (:require [afterglow.sync :as sync]
             [afterglow.sync.config :as config]
             [afterglow.sync.session :refer [fail! error-data emit! apply-clock! commands! run-callbacks
-                                            enqueue-io! queue! ingest!]]
+                                            enqueue-io! queue! ingest! *input-generation*]]
             [afterglow.sync.midi :as midi]
             [afterglow.time :refer [finite-number?] :rename {finite-number? finite?}]
             [tolglow.integrations.ableton :as ableton]
@@ -136,27 +136,37 @@
         (commands! manager run (:commands result)))
       (catch Exception error (emit! manager run {:type :sync/error :error (error-data error)})))))
 
-(defn- live-request! [manager run id op payload]
+(defn- queue-live-request! [manager run id op payload ready?]
   (let [{:keys [transport handle]} (:live @(:resources run))]
-    (if-not transport
-      (do (emit! manager run {:type :live/execution :id id :op op :status :rejected :error {:code :not-connected}}) false)
+    (cond
+      (or (nil? transport) @(:cancelled? run)) :not-connected
       (enqueue-io! manager run
                    (fn []
-                     (let [start ((get-in manager [:options :now-ms]))
-                           status-version @(:status-version run)
-                           [response disconnected?]
-                           (try [((:request! transport) handle id op
-                                  (cond-> payload (= op :inspect)
-                                    (assoc :sync-session-id (:id run)
-                                           :expected-bridge-id (get-in @(:state manager) [:config :live :bridge-id])))) false]
-                                (catch Exception error
-                                  [{:id id :status :indeterminate :error (error-data error)}
-                                   (true? (:live/not-sent? (ex-data error)))]))
-                           end ((get-in manager [:options :now-ms]))]
-                       (queue! manager run {:type :live/response :op op :response response :payload payload
-                                            :time-ms (/ (+ start end) 2.0) :received-at-ms end :round-trip-ms (- end start)
-                                            :status-version status-version :disconnected? disconnected?})
-                       (when (= op :inspect) (reset! (:poll-pending? run) false))))))))
+                     (when (or (nil? ready?) (ready?))
+                       (let [start ((get-in manager [:options :now-ms]))
+                             status-version @(:status-version run)
+                             [response disconnected?]
+                             (try [((:request! transport) handle id op
+                                    (cond-> payload (= op :inspect)
+                                      (assoc :sync-session-id (:id run)
+                                             :expected-bridge-id (get-in @(:state manager) [:config :live :bridge-id])))) false]
+                                  (catch Exception error
+                                    [{:id id :status :indeterminate :error (error-data error)}
+                                     (true? (:live/not-sent? (ex-data error)))]))
+                             end ((get-in manager [:options :now-ms]))]
+                         (queue! manager run {:type :live/response :op op :response response :payload payload
+                                              :time-ms (/ (+ start end) 2.0) :received-at-ms end :round-trip-ms (- end start)
+                                              :status-version status-version :disconnected? disconnected?})
+                         (when (= op :inspect) (reset! (:poll-pending? run) false)))))) nil
+
+      @(:cancelled? run) :not-connected
+      :else :queue-full)))
+
+(defn- live-request! [manager run id op payload]
+  (let [rejection (queue-live-request! manager run id op payload nil)]
+    (when (= :not-connected rejection)
+      (emit! manager run {:type :live/execution :id id :op op :status :rejected :error {:code rejection}}))
+    (nil? rejection)))
 
 (defn bridge-connected?
   "Has the running Live bridge opened its companion connection? Until then,
@@ -287,14 +297,32 @@
           max-progress (+ 1/4 (* 999 (/ elapsed-ms 60000.0)))]
       (> (- (:beat current) (:beat previous)) max-progress))))
 
+(defn- reject-handoff! [manager run id code]
+  (let [receipt {:id id :status :rejected :error {:code code}}]
+    (remember-handoff! manager id receipt)
+    (emit! manager run (assoc receipt :type :live/execution :op :handoff))
+    false))
+
 (defn- send-handoff!
-  "Send the companion a handoff to mode as the latest one: only the latest
-  handoff's receipt may roll the surface back (receive-response!). Every
-  handoff Tolglow sends goes through here. Returns live-request!'s result."
-  ([manager run mode] (send-handoff! manager run mode (str (UUID/randomUUID))))
-  ([manager run mode id]
-   (swap! (:state manager) assoc :last-handoff-id id)
-   (live-request! manager run id :handoff {:mode mode})))
+  "Reserve the ordered companion request before changing local ownership.
+  Only the latest admitted request may roll the surface back."
+  ([manager run mode] (send-handoff! manager run mode (str (UUID/randomUUID)) nil))
+  ([manager run mode id on-admit!]
+   (let [ready (promise)
+         generation (or *input-generation* @(:binding-generation run))
+         ready? #(and @ready (not @(:cancelled? run)) (= generation @(:binding-generation run)))]
+     (if-let [rejection (queue-live-request! manager run id :handoff {:mode mode} ready?)]
+       (reject-handoff! manager run id rejection)
+       (try
+         (swap! (:state manager) assoc :last-handoff-id id)
+         (when on-admit!
+           ;; An older initial status sample cannot initiate a second handoff.
+           (reset! (:setup-mode? run) true)
+           (on-admit!))
+         true
+         ;; Release held lighting cues and update feedback before the
+         ;; companion opens its MIDI gate.
+         (finally (deliver ready true)))))))
 
 (defn- process-status! [manager run result at-ms round-trip-ms polled?]
   (let [{:keys [config] previous :recording} @(:state manager) source (get-in config [:live :source-id])
@@ -348,19 +376,34 @@
         (doseq [notice (:events result)] (emit! manager run notice))
         (commands! manager run (:commands result))))))
 
-(defn- surface-changed! [run mode]
-  (when-let [changed! (:surface-mode! (run-callbacks run))] (changed! mode)))
+(defn- surface-changed! [manager run mode]
+  (when-let [changed! (:surface-mode! (run-callbacks run))]
+    (try
+      (changed! mode)
+      (catch Exception error
+        (let [details (error-data error)]
+          (swap! (:state manager) assoc :last-error details)
+          (emit! manager run {:type :sync/error :error details}))))))
+
+(defn- apply-handoff! [manager run mode envelope]
+  (let [result (locking (:lock manager)
+                 (let [result (ableton/handoff (:bridge @(:state manager)) mode envelope)]
+                   (swap! (:state manager) #(-> %
+                                                (assoc :bridge (:state result))
+                                                (assoc-in [:config :live :mode] mode)))
+                   result))]
+    (when envelope (commands! manager run (:commands result)))
+    (doseq [event (:events result)] (emit! manager run event))
+    (surface-changed! manager run mode)))
 
 (defn- receive-handoff! [manager run {:keys [mode envelope request-id]}]
-  (let [result (bridge-step! manager #(ableton/handoff % mode envelope))]
-    (swap! (:state manager) assoc-in [:config :live :mode] mode)
-    (commands! manager run (:commands result))
-    (doseq [event (:events result)] (emit! manager run event))
-    (surface-changed! run mode)
-    (let [id (or request-id (str (UUID/randomUUID)))]
-      (when-not (and (:live @(:resources run))
-                     (send-handoff! manager run mode id))
-        (when request-id (remember-handoff! manager request-id {:id request-id :status :rejected :error {:code :not-connected}}))))))
+  (when-not (#{:lighting :live} mode)
+    (fail! :invalid-surface-mode "Unknown surface mode"))
+  (if (and (nil? request-id) (not (get-in @(:state manager) [:config :live :enabled?])))
+    ;; MIDI-only sessions have no companion to mirror.
+    (apply-handoff! manager run mode envelope)
+    (send-handoff! manager run mode (or request-id (str (UUID/randomUUID)))
+                   #(apply-handoff! manager run mode envelope))))
 
 (defn- receive-recording! [manager run {:keys [command ack]} at]
   (let [{:keys [config recording previous-recording]} @(:state manager)
@@ -418,12 +461,7 @@
     (when (and (not= :executed (:status response)) (= :live (some-> (:mode payload) name keyword))
                (= :live (get-in @(:state manager) [:config :live :mode]))
                (= (:id response) (:last-handoff-id @(:state manager))))
-      (when-let [envelope (some-> (:envelope! (run-callbacks run)) (apply []))]
-        (let [result (bridge-step! manager #(ableton/handoff % :lighting envelope))]
-          (commands! manager run (:commands result))
-          (doseq [event (:events result)] (emit! manager run event))))
-      (swap! (:state manager) assoc-in [:config :live :mode] :lighting)
-      (surface-changed! run :lighting)
+      (apply-handoff! manager run :lighting (some-> (:envelope! (run-callbacks run)) (apply [])))
       (when (= :indeterminate (:status response))
         (send-handoff! manager run :lighting)))))
   (when (#{:place-in-arrangement :describe-selected-parameter :watch-parameters} op)
