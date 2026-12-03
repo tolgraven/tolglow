@@ -843,7 +843,7 @@
       ;; `start!` fills this in. It is part of the map here so that the REPL
       ;; sessions' `runtime`, captured from this map, reaches the checkpoints.
       :recovery (atom nil)
-      :executor worker-pool
+      :executor worker-pool :serial-effects? (true? (:serial-effects? options))
       :spatial-sampling field-sampler
       :leases (atom {})
       :audio-returns (duplex/create) :open-audio-returns! (get options :open-audio-returns! duplex/open-java!)
@@ -913,6 +913,7 @@
   "Create an unscheduled show. The CPU backend is the default. Explicit
   :compute-backend :native-gpu acquires one session owned by this show.
   :worker-timeout-ms sets the per-frame effect worker deadline (default 500).
+  :serial-effects? true evaluates effects synchronously on logical ticks.
   :background-compile true compiles the programs of published revisions and
   first launches on an owned worker, off the frame: a revision is adopted,
   by all its instances together, once its programs are ready, and a first
@@ -4030,8 +4031,9 @@
                                  frame))
                              ramp-frame (keys (:param-targets ramp-frame)))
         result (update (engine/advance (subscribers/with-frame-overlays engine-model engine-ramps) frame-input compile-step
-                                       ;; An audition evaluates serially, off the live worker pool.
-                                       (if audition? mapv (executor/mapper (:executor runtime))))
+                                       (if (or audition? (:serial-effects? runtime))
+                                         mapv
+                                         (executor/mapper (:executor runtime))))
                        :model subscribers/without-frame-overlays model engine-ramps)
         _ (release-pure-bindings! runtime (set used-bindings))
         manual-aim (surface-aim/contribution model patch)
