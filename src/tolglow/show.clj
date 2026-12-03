@@ -165,7 +165,7 @@
             [tolglow.video.source :as video-source]
             [tolglow.video.surface-cues :as video-surface-cues])
   (:import [java.util Arrays UUID]
-           [java.util.concurrent LinkedBlockingQueue]))
+           [java.util.concurrent ExecutorService Executors LinkedBlockingQueue ThreadFactory]))
 
 (defn- clock-time [clock]
   (let [{:keys [origin-nanos time-ms]} @clock]
@@ -711,6 +711,7 @@
 (defn- configure-runtime
   [compute-owner {:keys [model sink workers agent-options batch?] :or {workers 2 batch? true} :as options}]
    (let [model (-> (or model (demo/model))
+                   signal-tracks/prepare-stored-model
                    prefabs/startup
                    (update :rig pixel-layout/prepare-startup)
                    calibration/disarm-restored photometry/disarm fog-scan/disarm)
@@ -806,6 +807,12 @@
                     :output (render/resolve-frame patch [] {:include-values? (not batch?) :compact-values? batch?})
                     :status {}})
       :queue (LinkedBlockingQueue. 256) :cue-release-queue (LinkedBlockingQueue. 256)
+      :signal-writes {:pending (atom #{}) :outcomes (atom [])
+                      :executor (delay (Executors/newSingleThreadExecutor
+                                        (reify ThreadFactory
+                                          (newThread [_ task]
+                                            (doto (Thread. ^Runnable task "tolglow-signal-save-check")
+                                              (.setDaemon true))))))}
       ;; Owner only, under the lock: messages a cycle held back, in order (#784).
       :held-messages (atom [])
       ;; Owner only: the rig a held rig edit is compiling for, and the
@@ -1904,7 +1911,7 @@
                        {:model (video-history/apply-edit model payload)
                         :ack {:status :accepted}}))
     :personality (personalities/apply-operation model payload)
-    :signal-tracks (signal-tracks/apply-operation model payload)
+    :signal-tracks {:model model :ack {::deferred-signal-write true}}
     :event-subscriber (let [inline-registration (::inline-registration payload)]
                         (when (and inline-registration (nil? (get-in runtime [:event-callbacks :inline-handlers])))
                           (throw (ex-info "Restart the runtime to enable process-local callback registrations" {})))
@@ -4403,7 +4410,17 @@
     (compare [_ left right]
       (Long/compare (:ingress-order left) (:ingress-order right)))))
 
-(declare ^:private owner-cycle!)
+(declare ^:private owner-cycle! ^:private enqueue-signal-write!)
+
+(def ^:private ^:dynamic *owner-cycle-thread* nil)
+
+(defn- on-owner-thread? [runtime]
+  (or (identical? *owner-cycle-thread* (Thread/currentThread))
+      (Thread/holdsLock (:lock runtime))))
+
+(defn- require-off-owner-import! [runtime]
+  (when (on-owner-thread? runtime)
+    (throw (ex-info "Imports must be submitted outside the lighting owner cycle" {}))))
 
 (defn tick!
   "Advance one owner cycle; restore resources/model together, then retire IO
@@ -4412,15 +4429,16 @@
   ([runtime] (tick! runtime (now-ms runtime)))
   ([runtime time-ms] (tick! runtime time-ms nil))
   ([runtime time-ms output-slot]
-   (if-let [{:keys [tick-lock]} (:observer-worker runtime)]
-     ;; The previous cycle's observers finish before this cycle reads its
-     ;; inputs, so commands they submit land as they would inline. The tick
-     ;; lock keeps a second caller from starting a cycle between another
-     ;; caller's settle and commit; it is never held by a fold.
-     (locking tick-lock
-       (settle-observers! runtime)
-       (owner-cycle! runtime time-ms output-slot))
-     (owner-cycle! runtime time-ms output-slot))))
+   (binding [*owner-cycle-thread* (Thread/currentThread)]
+     (if-let [{:keys [tick-lock]} (:observer-worker runtime)]
+       ;; The previous cycle's observers finish before this cycle reads its
+       ;; inputs, so commands they submit land as they would inline. The tick
+       ;; lock keeps a second caller from starting a cycle between another
+       ;; caller's settle and commit; it is never held by a fold.
+       (locking tick-lock
+         (settle-observers! runtime)
+         (owner-cycle! runtime time-ms output-slot))
+       (owner-cycle! runtime time-ms output-slot)))))
 
 (defn- owner-cycle!
   "The body of one owner cycle (see tick!)."
@@ -4605,12 +4623,14 @@
                                         (render/resolve-frame (patch! runtime (get-in model [:rig :fixtures])) [] {:blackout? true})
                                         (:output before))))))
                  message-receipts (map vector processed receipts)
-                 operations (keep (fn [[message [_ ack _ replayed?]]]
-                                    (when-not replayed?
-                                      {:operation (:type message) :command (get-in message [:payload :op])
-                                       :ack ack :emitter-id (or (get-in message [:authority :operator-id])
-                                                              (get-in message [:payload :source :adapter]))}))
-                                  message-receipts)
+                 signal-outcomes (get-in runtime [:signal-writes :outcomes])
+                 operations (concat @signal-outcomes
+                                    (keep (fn [[message [_ ack _ replayed?]]]
+                                            (when-not (or replayed? (::deferred-signal-write ack))
+                                              {:operation (:type message) :command (get-in message [:payload :op])
+                                               :ack ack :emitter-id (or (get-in message [:authority :operator-id])
+                                                                      (get-in message [:payload :source :adapter]))}))
+                                          message-receipts))
                  ;; Confidence belongs to this live clock sample and its resource generation.
                  next-state (assoc next-state
                                    :checkpoint-results (checkpoint-results before message-receipts)
@@ -4651,6 +4671,7 @@
              (reset! (:state runtime) (waveforms/remember-frame!
                                         (:state runtime)
                                         (dissoc next-state :autopilot-author-request :pending-reactive-faults)))
+             (when (seq @signal-outcomes) (reset! signal-outcomes []))
              (prepare-held-rig-edit! runtime (:model next-state))
              (commit-draft-view! runtime draft-initial @draft-view)
              (vreset! author-request (:autopilot-author-request next-state))
@@ -4659,7 +4680,10 @@
                       (into (vec (:fault-events next-state)) (keep (fn [event]
                               (when (= :event/handler-failed (:type event))
                                 (assoc (:data event) :type :event/handler-failed)))) (:events committed)))
-             (doseq [[reply ack] receipts] (deliver reply ack))
+             (doseq [[message [reply ack]] message-receipts]
+               (if (::deferred-signal-write ack)
+                 (enqueue-signal-write! runtime message)
+                 (deliver reply ack)))
              (when-not restored?
                (try (observe-sync-commands! runtime (:model before) (:model next-state) receipts
                                            (:events committed) fired-outcomes)
@@ -4782,10 +4806,13 @@
          (when (and (= :import type) authority) (require-import-device! runtime authority))
          (when (contains? (get output-arming type) (keyword (:op payload)))
            (require-devices! runtime [type (keyword (:op payload))]))
+         (when (or (= :import type) (and (= :signal-tracks type) (signal-tracks/put-operation? payload)))
+           (require-off-owner-import! runtime))
          (let [;; A client's receipt for a rig edit travels beside the payload (#811).
                receipt-id (when (#{:rig :fixture-patch} type) (:receipt-id payload))
                payload (cond-> payload (#{:rig :fixture-patch} type) (dissoc :receipt-id))
                payload (if (= :rig type) (prepare-rig-edit before payload) payload)
+               payload (if (= :signal-tracks type) (signal-tracks/prepare-operation payload) payload)
                payload (if (and (= :fog-calibration type) (= :fit (:op payload)))
                          (merge payload (fog-scan/prepare-fit before (:session-id payload) (:trace @(:venue-fog runtime))))
                          payload)
@@ -4851,6 +4878,9 @@
 (defn submit!
   "Enqueue an operation. Full restores are validated and resource-prepared off
   the frame-owner lock, then committed atomically by the next owner cycle.
+  Signal track puts validate on the submitting thread before enqueuing.
+  Their receipts resolve after the complete save check and model commit.
+  Submit them outside the owner cycle.
   Use :cue-schedule and :cue-cancel for explicit musical launch timing.
   Host adapters pass authenticated operator authority as a separate argument.
   Serialized payloads cannot confer operator privileges."
@@ -5003,6 +5033,8 @@
                       (vswap! candidates conj candidate))
                     (deliver (:reply message) {:status :rejected :message "Show stopped"}))
                   (reset! (:held-messages runtime) [])
+                  (doseq [reply (first (reset-vals! (get-in runtime [:signal-writes :pending]) #{}))]
+                    (deliver reply {:status :rejected :message "Show stopped"}))
                   (doseq [message (vals @(:push-gesture-ends runtime))]
                     (deliver (:reply message) {:status :rejected :message "Show stopped"}))
                   (vreset! (:push-gesture-ends runtime) {})
@@ -5032,6 +5064,8 @@
                               #(send-output! runtime (render/idle-universes (:compiled @(:patch runtime))) 0 nil)
                               #(mpv-session/close! (:section-player runtime))
                               #(effect-faults/close! (:effect-logs runtime))
+                              #(let [executor (get-in runtime [:signal-writes :executor])]
+                                 (when (realized? executor) (.shutdownNow ^ExecutorService @executor)))
                               #(compute/close! (:compute runtime))
                               #(programs/retire! @(:compiler-context runtime))
                               #(some-> (:rig-preparation runtime) deref :context programs/retire!)
@@ -5653,18 +5687,147 @@
                    :defaults (select-keys options [:mapping-policy :param-mappings :cue-mappings])})]
     (expressive/preview model request profile)))
 
-(defn- capture-show [runtime format-show]
+(defn- show-save-model [runtime model output atmosphere]
+  (let [model (merge (surface/detach-all (fog-scan/disarm model))
+                     (connections/export-state (:connections runtime) model))]
+    (cond-> (fog-deadline/save-ids model output)
+      atmosphere (assoc-in venue-fog/saved-path atmosphere))))
+
+(defn- format-show [model output windows format]
+  (format (effect-keyframes/for-save model windows) (render/portable-frame output)))
+
+(defn- capture-show [runtime format]
   ;; Model/output come from one commit. Serialize after releasing the frame
   ;; owner so that large pixel runs can keep rendering during a download.
   (let [[model output windows] (locking (:lock runtime)
-                                 (let [{:keys [model output keyframes]} @(:state runtime)
-                                       atmosphere (venue-fog/for-save runtime output)
-                                       model (merge (surface/detach-all (fog-scan/disarm model))
-                                                    (connections/export-state (:connections runtime) model))]
-                                   [(cond-> (fog-deadline/save-ids model output)
-                                      atmosphere (assoc-in venue-fog/saved-path atmosphere))
+                                 (let [{:keys [model output keyframes]} @(:state runtime)]
+                                   [(show-save-model runtime model output (venue-fog/for-save runtime output))
                                     output keyframes]))]
-    (format-show (effect-keyframes/for-save model windows) (render/portable-frame output))))
+    (format-show model output windows format)))
+
+(defn- require-signal-session! [runtime epoch]
+  (when-not (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch])))
+    (throw (ex-info "Signal write belongs to a stopped or previous show session" {}))))
+
+(defn- bound-fog-numbers [sample fields]
+  (reduce (fn [sample field]
+            (let [value (get sample field)]
+              (cond-> sample
+                (and (or (float? value) (int? value)) (Double/isFinite (double value)))
+                ;; A plain Transit value string is uncached and takes more
+                ;; bytes than any finite primitive float or integer here.
+                (assoc field "------------------------------------------------"))))
+          sample fields))
+
+(defn- signal-save-atmosphere [runtime output]
+  (let [sample (venue-fog/for-save runtime output)]
+    (if (= :sent-dmx (:basis sample))
+      ;; Physical delivery advances these numbers even between rendered
+      ;; frames. Size them at their bound without freezing the fog clock.
+      (-> sample
+          (bound-fog-numbers [:sample-time-ms :mixed-m3 :mixed-density :fog-level :fog-level-change-per-s])
+          (update :sources (fn [sources]
+                             (mapv #(bound-fog-numbers % [:local-m3 :emitted-m3 :flow-m3-s]) sources))))
+      sample)))
+
+(defn- signal-save-basis [runtime]
+  (let [{:keys [model output keyframes]} @(:state runtime)]
+    {:model model :output output :keyframes keyframes
+     :connections (connections/save-basis (:connections runtime))
+     :atmosphere (signal-save-atmosphere runtime output)}))
+
+(defn- current-signal-save-basis? [runtime basis]
+  (let [{:keys [model output keyframes]} @(:state runtime)]
+    (and (identical? model (:model basis))
+         (identical? output (:output basis))
+         (identical? keyframes (:keyframes basis))
+         (= (:atmosphere basis) (signal-save-atmosphere runtime output))
+         (let [expected (:connections basis)
+               current (connections/save-basis (:connections runtime))]
+           (and (= (count expected) (count current)) (every? true? (map identical? expected current)))))))
+
+(defn- finish-signal-write! [runtime {:keys [reply payload expected-epoch]} ack]
+  (let [{:keys [pending outcomes]} (:signal-writes runtime)]
+    (swap! pending disj reply)
+    (when @(:running runtime)
+      (swap! outcomes conj {:operation :signal-tracks :command (:op payload)
+                            :ack (assoc ack :epoch expected-epoch)}))
+    (deliver reply ack)))
+
+(defn- signal-write-result [model payload]
+  (try (signal-tracks/apply-prepared-operation model payload)
+       (catch Exception error {:ack (merge {:status :rejected} (error-data error))})))
+
+(defn- propose-signal-write [model payload cache]
+  (let [path [:extensions signal-tracks/state-key]
+        before (get-in model path)
+        prior (::signal-proposal @cache)]
+    (if (and prior (identical? before (:before prior)))
+      {:model (assoc-in model path (:store prior)) :ack (:ack prior)}
+      (let [{:keys [ack] :as result} (signal-write-result model payload)]
+        (when-let [updated (:model result)]
+          (vswap! cache assoc ::signal-proposal {:before before :store (get-in updated path) :ack ack}))
+        result))))
+
+(defn- check-signal-write [runtime {:keys [model output keyframes atmosphere]} payload cache]
+  (try
+    (let [result (propose-signal-write model payload cache)]
+      (when-let [proposed (:model result)]
+        (format-show (show-save-model runtime proposed output atmosphere) output keyframes
+                     #(persistence/check-prepared-signal-save! %1 %2 cache)))
+      result)
+    (catch Exception error {:ack (merge {:status :rejected} (error-data error))})))
+
+(defn- commit-signal-write! [runtime message {:keys [model ack]} basis]
+  (let [state (:state runtime)
+        before (:model @state)
+        committed? (volatile! false)]
+    (try
+      (when model (swap! state assoc :model model))
+      ;; Save inputs such as REPL scratch can change under their own locks.
+      ;; Fence the model update on both sides. Saves and signal readers take
+      ;; the host lock, so an invalidated proposal is never visible to them.
+      (when (or (nil? model) (nil? basis) (current-signal-save-basis? runtime (assoc basis :model model)))
+        (vreset! committed? true)
+        (finish-signal-write! runtime message ack))
+      @committed?
+      (finally
+        (when (and model (not @committed?))
+          (swap! state assoc :model before))))))
+
+(defn- run-signal-write! [runtime {:keys [payload expected-epoch] :as message}]
+  (try
+    (if (= :remove (:op payload))
+      (locking (:lock runtime)
+        (require-signal-session! runtime expected-epoch)
+        (commit-signal-write! runtime message (signal-write-result (:model @(:state runtime)) payload) nil))
+      (let [cache (volatile! {})]
+        (loop [remaining 8]
+          (let [basis (locking (:lock runtime)
+                        (require-signal-session! runtime expected-epoch)
+                        (signal-save-basis runtime))
+                result (check-signal-write runtime basis payload cache)
+                committed? (locking (:lock runtime)
+                             (require-signal-session! runtime expected-epoch)
+                             (when (current-signal-save-basis? runtime basis)
+                               (commit-signal-write! runtime message result basis)))]
+            (when-not committed?
+              (if (> remaining 1)
+                (recur (dec remaining))
+                (throw (ex-info "Show changed while checking the 16 MiB UTF-8 save limit. Retry the signal import."
+                                {:signal-tracks/error :stale-save-basis}))))))))
+    (catch Exception error
+      (locking (:lock runtime)
+        (finish-signal-write! runtime message (merge {:status :rejected} (error-data error)))))))
+
+(defn- enqueue-signal-write! [runtime {:keys [reply] :as message}]
+  ;; Called after a frame commits, under the owner lock. The single worker
+  ;; preserves write order and validates against the frame actually published.
+  (let [{:keys [pending executor]} (:signal-writes runtime)]
+    (if (< (count @pending) 256)
+      (do (swap! pending conj reply)
+          (.execute ^ExecutorService @executor ^Runnable #(run-signal-write! runtime message)))
+      (finish-signal-write! runtime message {:status :rejected :message "Signal write queue is full"}))))
 
 (defn export-show
   "Freeze the full domain state and last output from one committed snapshot."
@@ -5717,7 +5880,9 @@
 (defn load-show!
   "Read a bounded full show file and enqueue its atomic restore; returns a receipt."
   [runtime path]
-  (submit! runtime :import {:source (read-checkpoint-source path)}))
+  (require-off-owner-import! runtime)
+  (let [epoch (get-in @(:state runtime) [:model :epoch])]
+    (submit! runtime :import {:expected-epoch epoch :source (read-checkpoint-source path)})))
 
 (defn- capture-checkpoint-identity [runtime expected]
   (let [identity (show-identity (:model @(:state runtime)))]
@@ -5780,6 +5945,7 @@
   ([runtime kind] (load-latest-show! runtime kind nil))
   ([runtime kind expected] (load-latest-show! runtime kind expected nil))
   ([runtime kind expected receipt-id]
+   (require-off-owner-import! runtime)
    (let [{:keys [show-id epoch]} (capture-checkpoint-identity runtime expected)
          owner (some-> (:recovery runtime) deref)]
      (if (and owner (contains? legacy-kinds kind))

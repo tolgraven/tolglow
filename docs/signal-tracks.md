@@ -130,8 +130,22 @@ in the result lists what was delivered.
 
 Stored bundles live in the show model under
 `[:extensions :tolglow.signal-tracks/store]`, at most 64 recordings and 1,024
-tracks, each track kept once by hash. A show save or checkpoint (a full
-backup) keeps them, and a restore validates every hash. A sharing export is
+tracks, each track kept once by hash. The store reserves up to 8 MiB of the
+16 MiB show file for encoded signal data, including recording metadata. A put
+must fit both the signal budget and the 16 MiB UTF-8 size limit for the complete
+backup. A complete version 1 backup within the file limit can still be restored.
+A removal always frees unreferenced tracks.
+
+`store!` prepares immutable data on the submitting thread and returns a receipt.
+An owner cycle queues the save check, which runs off the lighting thread. After
+the check, an accepted receipt means the recording has been committed against
+the current show. An edit or new frame can invalidate the check while it runs.
+The worker retries against a fresh frame and returns a rejection if it cannot
+establish that the full backup fits. Call `store!` outside a lighting tick.
+Loading a complete show validates its track references and content hashes before
+the restored model goes to the owner.
+
+A sharing export is
 separate and explicit: `signal-tracks/export-package` carries a recording's
 description and only the tracks named in `:tracks`, listing the omitted ones.
 Each audio-derived track it carries is listed under `:privacy` with

@@ -106,7 +106,8 @@
 
 (defn store!
   "Store a finished bundle in the show, replacing a recording with the same
-  ID. Returns the receipt promise the next frame delivers."
+  ID. Prepares it on the calling thread, outside the lighting owner cycle.
+  Returns a receipt promise for preparation rejection or the owner commit."
   [runtime bundle]
   (show/submit! runtime :signal-tracks {:op :put :bundle bundle}))
 
@@ -115,14 +116,18 @@
   [runtime id]
   (show/submit! runtime :signal-tracks {:op :remove :id id}))
 
+(defn- committed-model [runtime]
+  (locking (:lock runtime) (:model @(:state runtime))))
+
 (defn recordings
   "The stored recordings: ID, attachment, frames, truncation and each
   track's ID, kind, unit, range, row count and dropped count."
   [runtime]
-  (let [model (:model @(:state runtime))
+  (let [model (committed-model runtime)
         {:keys [recordings tracks]} (signal-tracks/stored model)]
     (mapv (fn [[id recording]]
-            (assoc (select-keys recording [:id :attached-to :frames :frames-dropped :truncated?])
+            (assoc (signal-tracks/copy-recording-attachment
+                    (select-keys recording [:id :attached-to :frames :frames-dropped :truncated?]))
                    :tracks (mapv (fn [[track-id hash]]
                                    (let [track (get tracks hash)]
                                      (assoc (select-keys track [:kind :unit :range :dropped :truncated?])
@@ -133,7 +138,7 @@
 (defn bundle
   "The stored bundle of recording id."
   [runtime id]
-  (signal-tracks/stored-bundle (:model @(:state runtime)) id))
+  (signal-tracks/stored-bundle (committed-model runtime) id))
 
 (defn summary
   "The per-grid summary of one stored track (signal-tracks/summary)."
