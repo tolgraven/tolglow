@@ -301,3 +301,12 @@
       (is (= "Cancel event" (model/action-label (assoc ramp :state :pending))))
       (is (nil? (model/action-label stopped)))
       (is (nil? (model/action-label (assoc pending :cancellable? false)))))))
+
+(deftest recording-columns-are-clipped-on-the-future-half
+  (let [grid {:origin-beat 0 :beats-per-bin 1 :from-beat 10.2 :to-beat 12.4}
+        scale {:ppb 10 :centre 50 :width 100}
+        box #(model/recording-rect % [-1 1 0.3 0.2 0.1 0.0] grid 10.5 scale 42)]
+    (is (= [50 5 1 40] (box 10)))
+    (is (= [55 10 1 40] (box 11)))
+    (is (< (js/Math.abs (- 4 (second (box 12)))) 0.00001))
+    (is (nil? (box 13)))))

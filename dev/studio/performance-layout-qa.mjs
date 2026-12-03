@@ -329,6 +329,11 @@ try {
     await page.locator('[data-live-instance]').first().waitFor({state:'attached',timeout:60000});
     const live=page.getByRole('button',{name:/^Live ·/});
     if(await live.isVisible()) await (touch ? live.tap() : live.click());
+    // The Timeline's sampling status can move the entire Live board between
+    // measurements. Collapse it through Studio before checking card geometry.
+    const timeline=page.getByRole('region',{name:'Musical timeline'});
+    await timeline.getByRole('button',{name:'Hide',exact:true}).click();
+    await timeline.locator('.timeline-body').waitFor({state:'detached'});
     await positionBoard(page);
     // The desktop run leaves the Wave selector running with a fixture-driven sample.
     const waveSelector=page.locator('article',{has:page.getByRole('heading',{name:'Wave selector',exact:true})});

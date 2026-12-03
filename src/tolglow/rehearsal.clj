@@ -66,13 +66,23 @@
         (on-chunk! round)
         {:status 200}))))
 
+(defn- take-tick! [rt status t]
+  (show/tick! rt t)
+  (when-let [error (get-in @(:state rt) [:status :error])]
+    (vswap! status
+            (fn [{:keys [error-count first-error-ms]}]
+              {:error error
+               :error-count (inc (or error-count 0))
+               :first-error-ms (or first-error-ms t)
+               :last-error-ms t}))))
+
 (defn- tick-until!
   "Tick the owner at time t until done? holds. The agent thread enqueues tool
   commands that the owner only applies on a tick; the logical time does not
   move while it waits."
-  [rt t done?]
+  [tick! t done?]
   (loop [n 0]
-    (show/tick! rt t)
+    (tick! t)
     (cond (done?) n
           (> n 20000) (throw (ex-info "The rehearsal agent did not finish" {}))
           :else (do (Thread/sleep 0 50000) (recur (inc n))))))
@@ -423,7 +433,8 @@
 (defn run-take
   "Play passage through a fresh show owner with captured output, ticking it
   in logical time. Returns the frames, the agent log, gesture and transport
-  receipts, and the scheduler's recent outcomes. Options: :frame-ms (default
+  receipts, and the scheduler's recent outcomes. A failed tick retains the latest
+  owner error, count and first/last logical times in :status. Options: :frame-ms (default
   125) and :max-frames.
 
   Signal tracks (#885): :record-signals? true records the take's signal
@@ -440,12 +451,14 @@
          model (passage/model (:bpm passage))
          captured (atom nil)
          rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil})
+         status (volatile! {})
+         tick! #(take-tick! rt status %)
          meter (capacity/prepare (render/compile-patch (get-in model [:rig :fixtures])))
          categories (cue-categories model)
          end-beat (passage/length-beats passage)]
      (try
-       (show/tick! rt 0.0)
-       (route-stems! rt (:routes passage) #(show/tick! rt 0.0))
+       (tick! 0.0)
+       (route-stems! rt (:routes passage) #(tick! 0.0))
        (let [callbacks (show/audio-callbacks rt)
              observe! (launch-observer rt)
              signals (when record-signals?
@@ -473,11 +486,11 @@
                          :auto-launches (observe!)
                          :agent (applied (:agent progress) (:recent schedule))
                          :schedule schedule
-                         :status (select-keys (:status @(:state rt)) [:error])}))
+                         :status @status}))
                (let [[progress pending] (deliver! rt callbacks passage progress t beat
-                                                  (fn [result] (tick-until! rt t #(realized? result)) (observe!)))
+                                                  (fn [result] (tick-until! tick! t #(realized? result)) (observe!)))
                      next-t (+ t frame-ms)
-                     _ (show/tick! rt next-t)
+                     _ (tick! next-t)
                      _ (observe!)
                      record (frame-record (:model @(:state rt)) meter @captured categories passage next-t)]
                  (recur next-t (settle progress pending (:beat record)) (conj frames record) (inc n)))))))
