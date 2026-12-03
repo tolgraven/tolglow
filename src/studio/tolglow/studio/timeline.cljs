@@ -28,7 +28,7 @@
 
 (rf/reg-sub ::connected? (fn [db _] (true? (get-in db [:connection :connected?]))))
 
-  ;; On the main page's Perform view or in a detached Perform window (#669).
+;; On the main page's Perform view or in a detached Perform window (#669).
 (rf/reg-sub ::visible? (fn [db _] (view-tabs/shown? db :perform)))
 
 (defn toggle-selection [db id]
@@ -42,7 +42,7 @@
 
 (defn- px [value] (str (.toFixed value 2) "px"))
 
-  ;; Icons ---------------------------------------------------------------------------
+;; Icons ---------------------------------------------------------------------------
 
 (def ^:private icon-paths
   "One glyph per action category, drawn on a 16-unit grid."
@@ -62,7 +62,7 @@
   (into [:svg.timeline-icon {:view-box "0 0 16 16" :aria-hidden true :focusable "false"}]
         (get icon-paths (wire category) [[:circle {:cx 8 :cy 8 :r 3 :class "solid"}]])))
 
-  ;; Store and frame loop -----------------------------------------------------------------
+;; Store and frame loop -----------------------------------------------------------------
 
 (def ^:private parts
   [:window :meter :grid :events :ramps :sections :audio :audio-status :meters :feel :clock])
@@ -232,7 +232,7 @@
         origin @(:origin store)]
     (when (and scale (number? origin)) {:scale scale :origin origin :window window})))
 
-  ;; Lanes ---------------------------------------------------------------------------------
+;; Lanes ---------------------------------------------------------------------------------
 
 (defn- curve [{:keys [shape shape-progress stopped-level] :as item} fill?]
   (when-let [{:keys [end-x points]} (model/curve-path shape (model/falling? item) shape-progress stopped-level)]
@@ -390,7 +390,7 @@
       [:span title] [:i {:aria-hidden true} (if closed? "▸" "▾")]]
      (when-not closed? body)]))
 
-  ;; Meters ----------------------------------------------------------------------------------
+;; Meters ----------------------------------------------------------------------------------
 
 (defn- percent [value] (str (js/Math.round (* 100 value)) "%"))
 
@@ -440,7 +440,7 @@
    (into [:div.timeline-meter-row]
          (for [reading (part store :meters)] ^{:key (wire (:id reading))} [meter reading]))])
 
-  ;; Details and toolbar -----------------------------------------------------------------------
+;; Details and toolbar -----------------------------------------------------------------------
 
 (defn- selected-item [store selected]
   (when selected
