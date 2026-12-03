@@ -1,0 +1,78 @@
+
+> tolglow-studio@0.1.0 studio:test
+> shadow-cljs compile studio-test && node -r ./dev/studio-node-globals.cjs target/studio-tests.js
+
+shadow-cljs - config: /dev/shm/tolglow-1044-exact.GPeb95/tolglow/shadow-cljs.edn
+shadow-cljs - running: lein with-profile +cljs run -m shadow.cljs.devtools.cli --npm compile studio-test
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx950m -Djava.io.tmpdir=/dev/shm/tolglow-1044-exact.GPeb95/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx950m -Djava.io.tmpdir=/dev/shm/tolglow-1044-exact.GPeb95/tmp
+[:studio-test] Compiling ...
+[:studio-test] Build completed. (285 files, 284 compiled, 2 warnings, 115.11s)
+
+[1m------ WARNING #1 - :infer-warning ---------------------------------------------[0m
+ File: /dev/shm/tolglow-1044-exact.GPeb95/tolglow/src/shared/tolglow/studio/pretty.cljc:262:73
+--------------------------------------------------------------------------------
+[2m 259 | [0m
+[2m 260 | (defn- new-buffer [] #?(:clj (StringBuilder.) :cljs (StringBuffer.)))[0m
+[2m 261 | [0m
+[1m 262 | (defn- buffer-length [] #?(:clj (.length ^StringBuilder *buffer*) :cljs (.getLength *buffer*)))[0m
+-------------------------------------------------------------------------------^
+ [33;1mCannot infer target type in expression (. *buffer* getLength)[0m
+--------------------------------------------------------------------------------
+[2m 263 | [0m
+[2m 264 | (defn- emit! [^String text][0m
+[2m 265 |   #?(:clj (.append ^StringBuilder *buffer* text) :cljs (.append *buffer* text))[0m
+[2m 266 |   (let [newline (.lastIndexOf text "\n")][0m
+--------------------------------------------------------------------------------
+
+[1m------ WARNING #2 - :infer-warning ---------------------------------------------[0m
+ File: /dev/shm/tolglow-1044-exact.GPeb95/tolglow/src/studio/tolglow/studio/cue_pad_preview.cljs:20:48
+--------------------------------------------------------------------------------
+[2m  17 |        (swap! visible[0m
+[2m  18 |               (fn [rows][0m
+[2m  19 |                 (reduce (fn [rows entry][0m
+[1m  20 |                           (let [row (js/Number (.. entry -target -dataset -row))][0m
+------------------------------------------------------^-------------------------
+ [33;1mCannot infer target type in expression (. (. (. entry -target) -dataset) -row)[0m
+--------------------------------------------------------------------------------
+[2m  21 |                             ((if (.-isIntersecting entry) conj disj) rows row)))[0m
+[2m  22 |                         rows (array-seq entries))))))))[0m
+[2m  23 | [0m
+[2m  24 | (defn- row-ref [observer visible row][0m
+--------------------------------------------------------------------------------
+re-frame: overwriting :error handler for: {
+  ns: null,
+  name: 'event-handler',
+  fqn: 'event-handler',
+  _hash: -487718843,
+  'cljs$lang$protocol_mask$partition0$': 2153775105,
+  'cljs$lang$protocol_mask$partition1$': 4096
+}
+
+Testing tolglow.studio.events-test
+
+Testing tolglow.studio.provider-review-test
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+
+FAIL in (a-late-start-reply-must-not-replace-a-newer-capture-published-by-another-operator) (tolglow/studio/provider_review_test.cljs:106:9)
+Post-stop request emitted {:device-id "coreaudio:original", :sample-rate 48000, :channels 1, :big-endian? false, :mixer-name "Original", :buffer-blocks 8, :block-frames 480, :analyzer-options {}}
+expected: (= "coreaudio:newer" (:device-id (emitted-config restarted)))
+  actual: (not (= "coreaudio:newer" "coreaudio:original"))
+
+Ran 124 tests containing 1022 assertions.
+1 failures, 0 errors.
