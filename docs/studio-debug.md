@@ -32,6 +32,14 @@ read. The latest delta shows its base and new token, digest, wake reasons and
 JSON operations. If the server requires a new snapshot, its wake reason
 appears in the Snapshot panel. Each button makes one request.
 
+**Follow live** opens an observation connection and updates the same panels as
+frames commit at the observation cadence. **Pause** releases the connection and
+keeps the displayed capture available for manual reads. Resuming or reconnecting
+continues from the last accepted token when the server still has that basis.
+Changing profiles starts with a fresh snapshot. Hiding the page releases the
+connection until it becomes visible again. Leaving Agent observation ends the
+session.
+
 Use the displayed session, profile and token with
 [`show/agent-observation`](repl-studio-parity.md#read-the-show-as-an-agent-sees-it)
 to continue in the REPL. [Live follow is tracked in #1116](https://github.com/tolgraven/tolglow/issues/1116).
