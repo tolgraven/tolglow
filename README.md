@@ -11,3 +11,5 @@ The candidate was then rebased with the same patch ID as `26dd70d6` on `a8932656
 ## Reproduction
 
 Run `lein test tolglow.recorded-signal-grid-test tolglow.signal-tracks-test tolglow.rehearsal-test` from the source checkout. Run `lein run -m clojure.main /path/to/capture-grid.clj /path/to/capture-grid.json` to record the measured output. The plotting program reads that report with `python3 /path/to/plot-grid.py /path/to/capture-grid.json /path/to/recorded-kick-grid.png`.
+
+On the published `26dd70d6` head, the captured report matched the earlier report byte for byte. The complete captured DMX digest vectors, attack positions, loop result and pause receipt agree. The targeted 61 tests and 523 assertions and the repository definition-spacing check passed again. [Exact-head suite](release-targeted.log) · [Exact-head capture](grid-release-capture.log)

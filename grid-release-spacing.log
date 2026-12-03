@@ -1,0 +1,3 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-886/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-886/tmp
+Checked definition spacing in 899 Clojure files.

@@ -1,0 +1,6 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-886/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-886/tmp
+Captured [384 384 384] packets at [70.0 124.0 180.0] BPM
+Grid {:division 12, :step-beats 0.3333333333333333, :max-error-beats 0.026666666666666616}
+Max applied timing error 0.00583333333335645 beat
+Loop packets match. The paused transport held 30 frames.
