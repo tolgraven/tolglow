@@ -103,7 +103,7 @@
         step (when previous (- beat (:beat previous)))]
     (cond
       (not (number? beat)) state
-      (and previous (= beat (:beat previous)) (= time-ms (:time-ms previous))) state
+      (= sample previous) state
       (and previous playing? (:playing? previous) (= epoch (:epoch previous))
            (number? period) (< 0 period max-period-ms) (<= 0 step max-step-beats))
       {:sample sample :from (min beat (position state now)) :to beat :start now :duration period}
