@@ -1,0 +1,12 @@
+Baseline b38656bd13cbd0aa459de6b3639fdcd0274a0fbd
+Standalone tree 46cb6e13095e2681312e7455f2e80dd91355f171
+Afterglow baf6c3687ebb41400236971a99435c530fb2a937
+Mode paced
+2026-12-03T12:44:02Z
+Linux x86_64
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx850m
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, emulated-client, sharing)
+ 12:44:02 up 1 day,  2:53,  0 users,  load average: 5.29, 4.83, 5.53
+ 12:45:16 up 1 day,  2:54,  0 users,  load average: 2.53, 4.17, 5.25

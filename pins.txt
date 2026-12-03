@@ -1,0 +1,11 @@
+Current master b38656bd13cbd0aa459de6b3639fdcd0274a0fbd
+Standalone tree 46cb6e13095e2681312e7455f2e80dd91355f171
+Preserved #1017 8c2698200af525b07de84ae9cda92b42d3c83fb3
+Original #1017 parent f5ca78a2c6180f47552ac0564874a3a09f3604e7
+Preserved #973 2950ad24ec00780a8f7cff36057b080910c923a8
+Current Afterglow baf6c3687ebb41400236971a99435c530fb2a937
+ src/tolglow/audio/shape.clj       | 46 ++++++++++++++++++++++-----------------
+ test/tolglow/audio/shape_test.clj | 19 ++++++++++++++++
+ 2 files changed, 45 insertions(+), 20 deletions(-)
+224dbf2db7b4175cc59bf0cd6ec228b9f7862d0b 0000000000000000000000000000000000000000
+224dbf2db7b4175cc59bf0cd6ec228b9f7862d0b 0000000000000000000000000000000000000000
