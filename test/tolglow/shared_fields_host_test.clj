@@ -171,6 +171,64 @@
   ;; ArtDMX payload starts after the 18-byte header.
   (boolean (some (fn [packet] (some #(not (zero? %)) (drop 18 packet))) packets)))
 
+(def ^:private show-control-look
+  {:id :control-only :version 1 :targets [] :outputs {} :show-control? true})
+
+(def ^:private constant-look
+  {:id :constant-dimmer :version 1 :outputs {:dimmer 0.6}})
+
+(deftest eager-programs-without-evaluators-have-no-retirement-state
+  (let [options {:bind-pure reuse/evaluator}
+        scalar (assoc options :enabled? false)
+        video {:id :video-only :version 1 :outputs {:color {:op :video :mapping :wall}}}]
+    (is (nil? (batch/pure-bindings (batch/compile-effect show-control-look rig options))))
+    (is (nil? (batch/pure-bindings (batch/compile-effect show-control-look rig scalar))))
+    (is (nil? (batch/pure-bindings (batch/compile-effect video rig options))))
+    (is (some? (batch/pure-bindings (batch/compile-effect constant-look rig scalar)))
+        "ordinary constant output still binds an evaluator")))
+
+(deftest zero-binding-programs-do-not-enroll-in-frame-retirement
+  (let [ids (mapv #(keyword (str "control-only-" %)) (range 128))
+        definitions (conj (mapv #(assoc show-control-look :id %) ids) constant-look)
+        model (reduce (fn [model {:keys [id] :as definition}]
+                        (-> model
+                            (bench/command [id :publish] {:op :registry/publish :kind :effects :definition definition})
+                            (bench/command [id :cue] {:op :cue/put :cue {:id id :effect-id id}})))
+                      (control/new-show {:show-id "no-binding-programs" :rig {:fixtures rig}}) definitions)
+        retire! batch/retire-pure-bindings!
+        retirements (atom 0)
+        clock (volatile! 0.0)
+        sink (bench/capture-sink)
+        runtime (show/create-runtime {:model model :sink sink :workspace-options nil :batch? false
+                                      :worker-timeout-ms 2000 :physical-now-ms #(deref clock)})
+        frame! (fn [time-ms commands]
+                 (vreset! clock (double time-ms))
+                 (let [replies (mapv #(show/submit! runtime :command %) commands)]
+                   (show/tick! runtime (double time-ms))
+                   (let [acks (mapv #(deref % 5000 {:status :timeout}) replies)]
+                     (is (every? #(= :accepted (:status %)) acks))
+                     (is (nil? (get-in @(:state runtime) [:status :error])))
+                     acks)))
+        launch! (fn [time-ms ids]
+                  (frame! time-ms (mapv (fn [id] {:op :cue/launch :cue-id id}) ids)))
+        end! (fn [time-ms instances]
+               (frame! time-ms (mapv (fn [id] {:op :instance/end :instance-id id}) instances)))
+        instances #(keys (get-in @(:state runtime) [:model :instances]))]
+    (with-redefs [batch/retire-pure-bindings! (fn [program] (swap! retirements inc) (retire! program))]
+      (try
+        (doseq [[time-ms cue-ids] [[25 [(first ids)]] [75 ids]]]
+          (launch! time-ms cue-ids)
+          (is (= (count cue-ids) (count (instances))))
+          (is (= 0 (count @(:pure-bindings runtime))) "zero-binding programs never enter the frame's collection")
+          (end! (+ time-ms 25) (instances))
+          (is (empty? (instances))))
+        (is (zero? @retirements) "zero-binding programs never run retirement")
+        (launch! 125 [:constant-dimmer])
+        (is (= 1 (count (show/retained-pure-bindings runtime))))
+        (end! 150 (instances))
+        (is (empty? (show/retained-pure-bindings runtime)))
+        (finally (show/stop! runtime))))))
+
 (defn- predictive-wave-model []
   (-> (control/new-show {:show-id "shared-fields-predictive" :rig {:fixtures rig}})
       (bench/command :publish {:op :registry/publish :kind :effects
@@ -228,6 +286,40 @@
                   (is (empty? (show/retained-pure-bindings runtime))))
                 (finally (show/stop! runtime))))))))))
 
+(deftest stopping-the-show-retires-its-live-predictive-fields-once
+  (let [closed (atom 0)
+        sent (atom 0)
+        capture (bench/capture-sink)
+        sink (assoc capture :close! #(swap! closed inc)
+                     :send! (fn [universes frame]
+                              (swap! sent inc)
+                              ((:send! capture) universes frame)))
+        runtime (show/create-runtime {:model (predictive-wave-model) :sink sink :workspace-options nil
+                                      :workers 2 :worker-timeout-ms 2000 :compute-backend :distributed
+                                      :physical-now-ms (constantly 25.0)})]
+    (try
+      (let [reply (show/submit! runtime :command {:op :cue/launch :cue-id :wave-a})]
+        (show/tick! runtime 25.0)
+        (is (= :accepted (:status (deref reply 5000 {:status :timeout})))))
+      (is (lit? @(:latest sink)))
+      (let [bindings (show/retained-pure-bindings runtime)
+            expected-sends (inc @sent)]
+        (is (= 2 (count bindings)))
+        (vreset! (:latest sink) [])
+        (show/stop! runtime)
+        (is (empty? @(:pure-bindings runtime)))
+        (is (not-any? reuse/retains? bindings))
+        (let [idle (mapv vec @(:latest sink))]
+          (is (seq idle) "shutdown still sends idle DMX")
+          (is (not (lit? idle)))
+          (is (= expected-sends @sent))
+          (is (= 1 @closed))
+          (show/stop! runtime)
+          (is (= idle (mapv vec @(:latest sink))))
+          (is (= expected-sends @sent))
+          (is (= 1 @closed))))
+      (finally (show/stop! runtime)))))
+
 (defn- wait-through-cancellation! [^CountDownLatch resume ^CountDownLatch cancelled]
   (loop []
     (let [result (try (.await resume 12 TimeUnit/SECONDS)
@@ -236,12 +328,15 @@
         (recur)
         (assert result "the test did not resume the cache miss")))))
 
-(deftest cancelled-deferred-samples-retain-nothing-after-the-last-release
+(deftest cancelled-deferred-samples-retain-nothing-after-program-retirement
   (let [evaluator reuse/evaluator
         map-work executor/map-work]
-    (doseq [previous-frame? [false true]]
-      (testing (if previous-frame? "a paused frame previously used the program"
-                                  "the launch's first frame misses its deadline")
+    (doseq [termination [:first-frame-release :resumed-release :stop]
+            :let [previous-frame? (not= :first-frame-release termination)]]
+      (testing (case termination
+                 :first-frame-release "the launch's first frame misses its deadline"
+                 :resumed-release "a paused frame previously used the program"
+                 :stop "the show stops while the cancelled worker is still sampling")
         (let [clock (volatile! 0.0)
               started (CountDownLatch. 1)
               cancelled (CountDownLatch. 1)
@@ -292,15 +387,19 @@
                   (is (.await started 2 TimeUnit/SECONDS))
                   (is (.await cancelled 2 TimeUnit/SECONDS))
                   (is (= ::executor/timeout (get-in @(:state runtime) [:status :error :details :type])))
-                  (frame! 100 {:op :instance/end :instance-id id})
-                  (is (nil? (get-in @(:state runtime) [:status :error])))
-                  (is (empty? (get-in @(:state runtime) [:model :instances])))
-                  (is (= 1 (.getCount completed)) "the owner ended the cue while the cancelled miss was blocked")
+                  (if (= :stop termination)
+                    (show/stop! runtime)
+                    (do
+                      (frame! 100 {:op :instance/end :instance-id id})
+                      (is (nil? (get-in @(:state runtime) [:status :error])))
+                      (is (empty? (get-in @(:state runtime) [:model :instances])))))
+                  (is (empty? @(:pure-bindings runtime)))
+                  (is (= 1 (.getCount completed)) "the owner retired the program while the cancelled miss was blocked")
                   (.countDown resume)
                   (is (.await completed 5 TimeUnit/SECONDS))
                   (is (= 2 (count @created)))
                   (is (not-any? reuse/retains? @created) "the late worker retains neither field")
-                  (when previous-frame?
+                  (when (= :resumed-release termination)
                     (let [id (:instance-id (frame! 125 launch))]
                       (is (= (set @created) (set (show/retained-pure-bindings runtime))))
                       (frame! 150 {:op :instance/end :instance-id id})

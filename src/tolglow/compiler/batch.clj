@@ -434,18 +434,23 @@
                                          (let [bound (bind-pure declaration calculate)]
                                            (swap! program update :bindings conj bound)
                                            bound))))
-           step (cond-> (build-effect definition fixtures options)
-                  program (vary-meta assoc ::pure-bindings program))
-           backend (:backend (meta step))]
-       (cond
-         (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)
-         (not (compiler/predictable-outputs? definition)) step
-         (= :deferred backend)
-         (let [cpu (delay (build-effect definition fixtures (dissoc options :prepare-group)))]
-           (keyframes/predictable step (fn [ctx]
-                                         (try (@cpu ctx)
-                                              (finally (clear-retired-sample! program))))))
-         :else (keyframes/predictable step))))))
+           step (build-effect definition fixtures options)
+           backend (:backend (meta step))
+           compiled (cond
+                      (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)
+                      (not (compiler/predictable-outputs? definition)) step
+                      (= :deferred backend)
+                      (let [cpu (delay (build-effect definition fixtures (dissoc options :prepare-group)))]
+                        (keyframes/predictable step (fn [ctx]
+                                                      (try (@cpu ctx)
+                                                           (finally (clear-retired-sample! program))))))
+                      :else (keyframes/predictable step))]
+       ;; Empty eager programs have no fields to retire. Only a deferred
+       ;; sampler can still add bindings after compilation has returned.
+       (cond-> compiled
+         (and program (or (seq (:bindings @program))
+                          (and (= :deferred backend) (keyframes/predictable? compiled))))
+         (vary-meta assoc ::pure-bindings program))))))
 
 (defn compiler-for-rig
   "Return definition -> step, suitable for engine/advance and a shell-owned cache.
