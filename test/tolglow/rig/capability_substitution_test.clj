@@ -77,6 +77,47 @@
 (defn- capture [model definition cue]
   (capture-cues model [[definition cue]]))
 
+(deftest regular-strobe-endpoints-translate-through-the-capability-table
+  (let [source (some #(when (= :wash-5 (:id %)) %) (get-in (gig/model) [:rig :fixtures]))
+        target {:id :rgb-par :fixture-type-id :rgb-par-type :universe 1 :address 1
+                :channels {:dimmer 1 :red 2 :green 3 :blue 4}}
+        model (target-model target)
+        cue {:id :translated-strobe :effect-id :translated-strobe :version 1
+             :selector {:fixture-ids [:wash-5]}}
+        build (fn [strobe]
+                (fx/effect :translated-strobe {:targets [:wash-5]}
+                           (fx/color [1.0 0.25 0.0]) (fx/intensity 0.6)
+                           (fx/output :strobe strobe)))
+        request {:attribute :strobe :source-head source :target-id :rgb-par :cue cue}
+        propose (fn [strobe] (substitution/candidates model (assoc request :effect (build strobe))))]
+    (doseq [[byte rate] [[11 1.0] [250 30.0]]]
+      (let [{:keys [default candidates] :as result} (propose (/ byte 255.0))
+            {:keys [effect cue report predicted-look]} (first candidates)]
+        (is (= :dimmer-pulse default) (pr-str (dissoc result :candidates)))
+        (is (= [{:source-byte byte :source-attribute :strobe :requested-rate-hz rate
+                 :target-ids [:rgb-par] :pulse-rate-hz rate :pulse-duty 0.5 :duty-approximated? true
+                 :delivery {:status :unknown-frame-rate}}]
+               report))
+        (is (= #{:dimmer :color} (set (map :attribute (:outputs effect)))))
+        (is (= {:fixture-ids [:rgb-par]} (:selector cue)))
+        (is (= [1.0 0.25 0.0] (get-in predicted-look [:rgb-par :color])))
+        (is (= {:dimmer 153 :red 255 :green 64 :blue 0} (capture model effect cue)))))
+    (doseq [byte [0 6 153 255]]
+      (is (= :source-strobe-rate-unavailable (:reason (propose (/ byte 255.0))))))
+    (let [fast (substitution/candidates model (assoc request :target-frame-rate 40
+                                                    :effect (build (/ 250.0 255.0))))
+          rejected (first (:rejected fast))]
+      (is (nil? (:default fast)))
+      (is (= :insufficient-frame-rate (:reason rejected)))
+      (is (= {:status :insufficient-frame-rate :frame-rate 40 :max-distinct-pulses-hz 20.0}
+             (get-in rejected [:report 0 :delivery]))))
+    (is (= :unsupported-strobe-write
+           (:reason (propose (fx/pulse {:period {:beats 1}})))))
+    (let [hypothetical-cameo (assoc-in target [:channels :strobe] 5)]
+      (is (= :incompatible-strobe-targets
+             (:reason (substitution/candidates (target-model hypothetical-cameo)
+                                               (assoc request :effect (build (/ 250.0 255.0))))))))))
+
 (defn- predicted-bytes [look attributes]
   (into {} (map (fn [attribute]
                   [attribute (Math/round (* 255.0 (double (get-in look [:channels attribute]))))]))
@@ -150,6 +191,81 @@
                   :red (mapv #(bit-and 255 (aget universe (dec %))) [332 339 346])}))
              elapsed-beats)
        (finally (show/stop! runtime))))))
+
+(deftest strobe-substitution-preserves-authored-envelope-targets
+  (let [source-model (gig/model)
+        source (some #(when (= :wash-5 (:id %)) %) (get-in source-model [:rig :fixtures]))
+        target {:id :rgb-par :fixture-type-id :rgb-par-type :universe 1 :address 1
+                :channels {:dimmer 1 :red 2 :green 3 :blue 4}}
+        model (target-model target)
+        cue {:id :strobe :effect-id :strobe :version 1 :selector {:fixture-ids [:wash-5]}}
+        effect (fx/effect :strobe {:targets [:wash-5]}
+                          (fx/color [1 0 0]) (fx/intensity 0.6) (fx/output :strobe (/ 11.0 255)))
+        request {:attribute :strobe :source-head source :target-id :rgb-par :target-frame-rate 40
+                 :effect effect :cue cue}
+        propose #(substitution/candidates model %)
+        packet-rows (fn [capture-model launch indices]
+                      (mapv (fn [{:keys [packet]}] (mapv packet indices))
+                            (varied-tempo-capture capture-model 120 [launch] [0 0.1 0.2 0.3 0.4 1 2])))
+        attack {:ms 200}
+        modulated (assoc-in request [:effect :envelope] {:attack attack :attributes [:strobe]})]
+    (testing "a constant expression can still be a varying physical shutter write"
+      (is (= [[0] [3] [6] [8] [11] [11] [11]] (packet-rows source-model modulated [329])))
+      (is (= {:reason :unsupported-strobe-write :default nil :candidates []}
+             (select-keys (propose modulated) [:reason :default :candidates]))))
+    (testing "an incomplete source band returns a refusal"
+      (let [malformed (assoc-in request [:source-head :channels :strobe :functions]
+                                [{:start nil :end 11 :type :strobe :hz [1 1]}])]
+        (is (= :source-strobe-profile-unavailable (:reason (propose malformed))))))
+    (testing "the source's dimmer and color still follow their attack"
+      (let [authored (assoc-in request [:effect :envelope] {:attack attack :attributes [:dimmer :color]})
+            translated (first (:candidates (propose authored)))]
+        (is (= [[0 0 11] [38 64 11] [77 128 11] [115 191 11] [153 255 11] [153 255 11] [153 255 11]]
+               (packet-rows source-model authored [328 331 329])))
+        (is (= [[0 0] [38 64] [77 128] [115 191] [153 255] [0 255] [153 255]]
+               (packet-rows model translated [0 1])))))
+    (testing "an envelope targeting an absent source dimmer does not scale the new gate"
+      (let [authored (-> request
+                         (update-in [:effect :outputs] #(filterv (fn [entry] (not= :dimmer (:attribute entry))) %))
+                         (assoc-in [:effect :envelope] {:attack attack}))
+            translated (first (:candidates (propose authored)))]
+        (is (= (vec (repeat 7 [255 11])) (packet-rows source-model authored [328 329])))
+        (is (= [[255] [255] [255] [255] [255] [0] [255]] (packet-rows model translated [0])))))))
+
+(deftest strobe-substitution-preserves-hdr-dimmer-drive
+  (let [target {:id :rgb-par :fixture-type-id :rgb-par-type :universe 1 :address 1
+                :channels {:dimmer 1 :red 2 :green 3 :blue 4}}
+        source (-> target (assoc :id :rgb-strobe :fixture-type-id :rgb-strobe-type)
+                   (assoc-in [:channels :strobe]
+                             {:offset 5 :functions [{:start 11 :end 11 :type :strobe :hz [1 1]}]}))
+        hdr {:enabled? true :gain 1.0 :white-mix 1.0}
+        source-model (assoc-in (target-model source) [:settings :hdr] hdr)
+        model (assoc-in (target-model target) [:settings :hdr] hdr)
+        cue {:id :strobe :effect-id :strobe :version 1 :selector {:fixture-ids [:rgb-strobe]}}
+        effect (fx/effect :strobe {:targets [:rgb-strobe]}
+                          (fx/color [1 0 0]) (fx/output :dimmer 1.25) (fx/output :strobe (/ 11.0 255)))
+        request {:attribute :strobe :source-head source :target-id :rgb-par :target-frame-rate 40
+                 :effect effect :cue cue}
+        result (substitution/candidates model request)
+        translated (first (:candidates result))]
+    (is (= :dimmer-pulse (:default result)) (pr-str (dissoc result :candidates)))
+    (when translated
+      (let [source-packets (mapv :packet (varied-tempo-capture source-model 120 [request] [0 1 2]))
+            target-packets (mapv :packet (varied-tempo-capture model 120 [translated] [0 1 2]))
+            source-rgbd (subvec (first source-packets) 0 4)
+            target-rgbd (mapv #(subvec % 0 4) target-packets)
+            channels [:dimmer :red :green :blue]]
+        (is (every? #(= 11 (nth % 4)) source-packets))
+        (is (pos? (nth source-rgbd 2)) (pr-str source-rgbd))
+        (is (= [source-rgbd [0 255 0 0] source-rgbd] target-rgbd))
+        (is (= (zipmap channels source-rgbd)
+               (predicted-bytes (get-in translated [:predicted-look :rgb-par]) channels)))))
+    (testing "the destination budget still limits the HDR high phase"
+      (let [capped (assoc-in model [:settings :lighting-budget]
+                            (budget/settings {:enabled? true :global {:limit 0.0}}))
+            {:keys [effect cue predicted-look]} (first (:candidates (substitution/candidates capped request)))]
+        (is (= [0.0 0.0 0.0] (get-in predicted-look [:rgb-par :emitted-color])))
+        (is (= 0 (:dimmer (capture capped effect cue))))))))
 
 (deftest travel-to-level-preserves-the-gig-sweep-on-the-beat
   (let [model (gig/model)
