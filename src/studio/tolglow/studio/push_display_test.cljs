@@ -336,6 +336,19 @@
     (is (str/includes? html "Offset components"))
     (is (= 4 (count (re-seq #"ring-component ring-" html))))))
 
+(deftest a-vector-panel-keeps-its-encoder-slots-between-touches
+  (let [with-blank-tail (update vector-takeover :parameters #(assoc % 6 nil 7 nil))
+        released (dissoc with-blank-tail :touched-parameter :touched-parameters)
+        next-touch (assoc released :touched-parameters
+                          [{:instance-id "i1" :param "offset" :component 2 :encoder 4}])]
+    (doseq [snapshot [with-blank-tail released next-touch]
+            :let [view (display/normalize-view snapshot)
+                  html (renderToStaticMarkup (r/as-element [display/display view]))]]
+      (is (= [{:start 2 :width 4}]
+             (mapv #(select-keys % [:start :width]) (display/compound-areas (display/encoder-slots view)))))
+      (is (= 4 (count (re-seq #"ring-component ring-" html))))
+      (is (not (str/includes? html "typed-rings"))))))
+
 (deftest the-push-display-draws-each-colour-layout-in-its-own-space
   ;; A device snapshot carries its schema through JSON, so the layout is text.
   (doseq [[layout value css letters] [["rgb" [1 0.5 0] "rgb(255,128,0)" ["R" "G" "B"]]
