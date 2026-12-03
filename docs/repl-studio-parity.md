@@ -1824,10 +1824,15 @@ fixtures and shows without a preference use the built-in order. An absent throw,
 unreachable aim, or native layer that rewrites the aim point falls through
 to the next valid candidate.
 
-The REPL and Studio's existing Transit `POST /api/settings` use the same
-settings owner. Studio’s `GET /api/settings` reads the saved order and its
-ordinary authoring commands publish and launch the resulting definitions.
-The Studio table editor and remaining rules are tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
+In **Rig & space → Zoom fallback order**, select the source and target fixture
+types. The selectors list published types, patched types and types in saved
+preferences. Use **Up** and **Down** to reorder the candidates and **Save order**
+to apply the edit. **Restore default** clears the saved row. The open panel shows
+committed changes from the REPL after the show projection updates. Both paths use
+the same settings owner through `:settings` and Transit `POST /api/settings`.
+The editor shows the footprint rule’s prerequisites. To check a particular cue’s
+eligibility, run `zoom-candidates` with its authored aim and measured throws.
+The remaining rules are tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
 
 ## Tell the agent what the night should feel like
 

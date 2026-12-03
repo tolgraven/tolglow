@@ -12,9 +12,11 @@
 
 (def ^:private defaults {:schema (:schema table) :overrides {}})
 
+(defn fixture-type-id? [id]
+  (or (keyword? id) (and (string? id) (not (str/blank? id)))))
+
 (defn- fixture-pair? [pair]
-  (and (vector? pair) (= 2 (count pair))
-       (every? #(or (keyword? %) (and (string? %) (not (str/blank? %)))) pair)))
+  (and (vector? pair) (= 2 (count pair)) (every? fixture-type-id? pair)))
 
 (defn- order? [attribute order]
   (when-let [row (get-in table [:rows attribute])]
