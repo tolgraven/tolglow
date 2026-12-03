@@ -1,0 +1,13 @@
+base 0ee023e89eeb20343838e6b83449feca00550747
+head de9e5251802df638f48e70664e10279bd48fc919
+prospective tree 8e8e4508b14ce8e5f7e538ffac4499c5f8d6bf32
+Afterglow 7cb560a92686aab8e034f15b3aa77c69efe76ddf
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-885-studio/studio-prospective/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-885-studio/studio-prospective/tmp
+lein test tolglow.signal-run-session-lifecycle-test
+lein test tolglow.studio-test
+lein test tolglow.studio.state-stream-test
+lein test tolglow.cue-timing-host-test
+lein test tolglow.signal-tracks-test
+Ran 133 tests containing 1237 assertions.
+0 failures, 0 errors.
