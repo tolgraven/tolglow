@@ -235,7 +235,11 @@
    "/api/lighting-scene" :lighting-scene "/api/personality" :personality
    "/api/audio/returns/configure" :audio-return-configure
    "/api/composition" :composition "/api/composition/append" :composition-append "/api/composition/cards" :composition-cards "/api/composition/run" :composition-run
-   "/api/composition/stop" :composition-stop "/api/import" :import "/api/auto" :auto
+   "/api/composition/stop" :composition-stop
+   "/api/template-group" :template-group "/api/template-group/remove" :template-group-remove
+   "/api/template-group/launch" :template-group-launch "/api/template-group/stop" :template-group-stop "/api/template-group/relaunch" :template-group-relaunch
+   "/api/template-group/cards" :template-group-cards
+   "/api/import" :import "/api/auto" :auto
    "/api/response" :response "/api/response/release" :response-release
    "/api/response/delete" :response-delete "/api/page/generate" :page-generate "/api/settings" :settings
    "/api/variable-block" :variable-block "/api/agent-goal" :agent-goal
@@ -299,7 +303,7 @@
                     (update-in [:page :cells] #(into {} (map (fn [{:keys [x y cue-id]}] [[x y] cue-id])) %))
                     (and (= operation :definition) (contains? json-params :source))
                     (assoc :definition (data/read-edn (:source json-params)))
-                    (#{:definition :composition-run} operation)
+                    (#{:definition :composition-run :template-group-launch :template-group-relaunch} operation)
                     (assoc :origin (listener-source json-params)))]
       (await-acknowledgement (submit! operation payload) (:receipt-id payload)))))
 

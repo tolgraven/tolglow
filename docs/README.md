@@ -52,6 +52,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Fixture roles and reference rigs](fixture-roles.md) | Declare what job each fixture does (`back.beam`), the canonical reference rigs and rig.sig, and retarget agent decisions onto them with a report of what cannot map |
 | [2023 gig rig](gig-2023-venue.md) | Load the last real-venue rig: Cameo Thunder Wash 600 RGB/RGBW and 60 W beam types with sources, the corrected patch and its legacy parity check |
 | [Musical timeline](timeline.md) | See fired and upcoming events, ramps, captured audio, sections, the beat grid and level meters around now, in Studio and from the REPL |
+| [Template groups](template-groups.md) | Proposal and first slice (#812): reusable cue groups whose roles bind to fixtures per launch, several placements at once, and sized, arranged member cards |
 | [Linked knobs](linked-knobs.md) | Map one normalized knob to several typed destinations with per-link range, curve, direction and exact beat-ratio steps; override, conflict and dangling-target rules |
 | [Generated knobs](generated-knobs.md) | Generate, audition in the Room, reroll, edit and keep a playable knob mapping from the running cues, deterministic under a seed and repeatable from its saved recipe |
 | [Event and DMX inspection](studio-event-stream.md) | Committed typed events, actual handler delivery and raw channel data for a selected universe |

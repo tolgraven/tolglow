@@ -803,7 +803,9 @@
    [:ui :cue-staging] [:ui :launch-grid] [:connection :connected?] [:awaiting-full?]
    [:server-projection :view :operator-history]])
 
-(def ^:private board-paths [[:show] [:ui :performance] [:server-projection :view :compositions]])
+(def ^:private board-paths
+  [[:show] [:ui :performance]
+   [:server-projection :view :compositions] [:server-projection :view :template-groups]])
 
 (def ^:private knob-presets-paths
   [[:show :knob-presets :slots] [:show :knobs :knobs] [:connection :connected?] [:ui :knob-presets :error]])

@@ -38,6 +38,7 @@
             [tolglow.composition.response :as response]
             [tolglow.composition.sequence :as sequence]
             [tolglow.composition :as composition]
+            [tolglow.template-groups :as template-groups]
             [tolglow.agents :as agents]
             [tolglow.autopilot.actions :as conductor-actions]
             [tolglow.automation.policy :as policy]
@@ -230,7 +231,9 @@
       (check! (and (map? run) (= (:epoch model) (:epoch run))
                    (identifier? (:owner-id run)) (nonnegative? (:started-at-ms run))
                    (= id (get-in run [:definition :id]))) [:composition-runs id] "Invalid composition execution")
-      (composition/save model (:definition run))
+      ;; A captured definition can outlive its saved composition. Earlier shows
+      ;; could also use the prefix now reserved for template placements.
+      (composition/save model (:definition run) {:placement? true})
       (when-let [spec (:spec run)]
         (check-errors! (sequence/validate-sequence spec) [:composition-runs id :spec])
         (let [state (:state run) clock (:clock run)]
@@ -492,6 +495,10 @@
       (check! (and (vector? position) (= 2 (count position)) (every? natural? position)
                    (get-in model [:registry :cues cue])) [:pages id :cells position] "Invalid cue placement")))
   (validate-compositions! model)
+  ;; Template groups (#812) name cues, so they are checked against the
+  ;; registry, and placement runs carry their template data.
+  (try (template-groups/validate-state model)
+       (catch clojure.lang.ExceptionInfo error (check-errors! (:errors (ex-data error)) [])))
   (validate-auto! model)
   (check! (vector? (:responses model [])) [:responses] "Responses must be an ordered vector")
   (doseq [r (:responses model)] (response/compile-response r))
