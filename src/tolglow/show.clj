@@ -410,9 +410,10 @@
 (defn hypothetical-frame
   "Forecast registered cue launches over a copy of the last committed show.
   Existing instances keep their committed revisions, resolved parameters and
-  layer priorities.
-  The result is a hypothetical render before output response or lighting budget.
-  No live state or output is changed. Pass [] to sample the existing cues."
+  layer priorities. The raw forecast uses the sampled master, effect groups
+  and committed pose for launch checks. Pass [] to evaluate the copied
+  instances at the committed time. Read the snapshot for the actual packet.
+  A missing or failed owner frame refuses the forecast."
   [runtime cues]
   (prediction/committed-frame @(:state runtime) cues @(:patch runtime)))
 
@@ -1129,17 +1130,8 @@
   (let [beat (double (get-in model [:transport :beat] 0))]
     (some #(human-holds/holding model % beat) destinations)))
 
-(defn- committed-values
-  "ID -> row lookup into the last committed frame, rich or compact. Rows are
-  projected only when looked up, so ordinary launches pay nothing. tick! binds
-  it to aim-paths/*committed-values* for its owner cycle only."
-  [runtime]
-  (when-let [{:keys [values compact]} (some-> runtime :state deref :output)]
-    (let [indices (delay (when compact (zipmap (:target-order compact) (range))))]
-      (fn [id]
-        (or (get values id)
-            (when-let [index (and compact (get @indices id))]
-              (first (render/project-compact compact [index]))))))))
+(defn- committed-values [runtime]
+  (aim-paths/committed-value-lookup (some-> runtime :state deref :output)))
 
 (defn- requester
   "The source a non-command message speaks for: its :origin, which Studio's
@@ -4213,6 +4205,7 @@
                   updated (advance-light-scenes runtime (lighting/publish with-fog frame) patch frame time-ms bypass?)]
               (lighting-levels/publish updated (lighting-scenes/groups updated) (:lighting-capacity frame)))
      :output frame :variable-observation variables :video-latch video-latch
+     ::prediction/frame-master frame-master
      ;; The light gain the fixtures rendered with; projector outputs follow it (#673).
      :projector-gain (if (:blackout? render-options) 0.0 (double (:master render-options)))
      ::waveforms/response-frame response-frame

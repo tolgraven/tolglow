@@ -24,15 +24,17 @@
 
 (defn- cue [id] {:id id :effect-id id :version 1})
 
-(defn- virtual-show [packets]
-  (let [ids [:current :prospective]
-        model (control/new-show {:show-id :prediction-test :rig {:fixtures fixtures}
-                                 :registry {:effects (zipmap ids (map definition ids))
-                                            :cues (zipmap ids (map cue ids))}})]
-    (show/create-runtime {:model model :recovery false :workspace-options nil :workers 1
-                          :worker-timeout-ms 10000 :effect-log! (fn [_])
-                          :sink {:send! (fn [universes _]
-                                          (swap! packets conj (mapv #(bit-and 255 %) (get universes 1))))}})))
+(defn- virtual-show
+  ([packets] (virtual-show packets nil))
+  ([packets registry]
+   (let [ids [:current :prospective]
+         model (control/new-show {:show-id :prediction-test :rig {:fixtures fixtures}
+                                  :registry (merge {:effects (zipmap ids (map definition ids))
+                                                    :cues (zipmap ids (map cue ids))} registry)})]
+     (show/create-runtime {:model model :recovery false :workspace-options nil :workers 1
+                           :worker-timeout-ms 10000 :effect-log! (fn [_])
+                           :sink {:send! (fn [universes _]
+                                           (swap! packets conj (mapv #(bit-and 255 %) (get universes 1))))}}))))
 
 (defn- submit-at! [runtime at type payload]
   (let [reply (show/submit! runtime type payload)]
@@ -150,4 +152,111 @@
                                                 {:fixtures equal-fixtures :compiled ::wrong-patch}))))
           (is (identical? snapshot @(:state runtime)))
           (is (= sent @packets))))
+      (finally (show/stop! runtime)))))
+
+(deftest hypothetical-frame-uses-the-group-level-and-master-sampled-by-the-owner
+  (let [packets (atom [])
+        runtime (virtual-show packets)
+        launch {:params {:draw 1.0}}
+        proposal [{:id :prospective :prediction-launch launch}]
+        preview #(forecast-packet (show/hypothetical-frame runtime %))
+        compare-level (fn [expected]
+                        (let [before @(:state runtime)
+                              sent @packets
+                              hypothetical (preview proposal)]
+                          (is (= (peek sent) (preview [])))
+                          (is (= expected (mapv hypothetical [0 4]))
+                              (pr-str (select-keys (:model before) [:time-ms :master])))
+                          (is (identical? before @(:state runtime)))
+                          (is (= sent @packets))
+                          hypothetical))]
+    (try
+      (submit-at! runtime 0 :command
+                  {:op :effect-groups/configure
+                   :config {:manual [{:id :both :cue-ids [:current :prospective] :level 0.0}]}})
+      (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current :launch launch})
+      ;; With no contribution, these RGB fixtures default their dimmers to full
+      ;; while all three emitter channels remain dark.
+      (let [muted (compare-level [255 255])]
+        (is (= [0 0 0 0 0 0] (mapv muted [1 2 3 5 6 7]))))
+      (submit-at! runtime 0 :command {:op :effect-groups/level-set :channel-id [:manual :both] :value 0.5})
+      (compare-level [128 128])
+      (submit-at! runtime 0 :command {:op :effect-groups/level-set :channel-id [:manual :both] :value 1.0})
+      (compare-level [255 255])
+      (submit-at! runtime 100 :command
+                  {:op :schedule/post :source {:adapter :repl :session-id "forecast-test"}
+                   :events [{:id "fade" :op :param/ramp :target :master :to 0.0 :over {:ms 1000}}]})
+      (show/tick! runtime 600)
+      (is (= 1.0 (get-in @(:state runtime) [:model :master])))
+      (compare-level [128 128])
+      (submit-at! runtime 700 :command {:op :master/set :value 0.0})
+      (compare-level [0 0])
+      (finally (show/stop! runtime)))))
+
+(deftest hypothetical-frame-samples-the-attack-of-the-admitted-pinned-effect
+  (let [packets (atom [])
+        pinned (fx/effect :prospective {:targets [:prospective] :envelope {:attack {:ms 250}}}
+                 (fx/intensity 1.0) (fx/output :red 0.4))
+        latest (assoc pinned :version 2 :envelope {:attack {:ms 5}})
+        runtime (virtual-show packets {:effects {:prospective latest}
+                                       :cues {:prospective (assoc (cue :prospective) :effect-version 1)}
+                                       :versions {[:effects :prospective 1] pinned}})
+        proposal [{:id :prospective :effect-id :prospective}]]
+    (try
+      (show/tick! runtime 100)
+      (let [before @(:state runtime)
+            forecast (forecast-packet (show/hypothetical-frame runtime proposal))
+            planner (forecast-packet (prediction/frame (:model before) (frame/compile-patch fixtures) proposal 100))]
+        (is (= 255 (nth forecast 4)))
+        (is (= 5 (nth planner 4)))
+        (is (identical? before @(:state runtime)))
+        (let [id (:instance-id (submit-at! runtime 100 :command {:op :cue/launch :cue-id :prospective}))]
+          (is (= 1 (get-in @(:state runtime) [:model :instances id :effect-version]))))
+        (show/tick! runtime 350)
+        (is (= (peek @packets) forecast)))
+      (finally (show/stop! runtime)))))
+
+(deftest hypothetical-frame-holds-the-effect-clocks-while-stopped
+  (let [packets (atom [])
+        oscillator (fx/effect :current {:targets [:current]}
+                     (fx/intensity 1.0)
+                     (fx/output :red {:op :fract :args [(fx/phase-accumulator :phase 1.0
+                                                         {:phase-reference :transport})]}))
+        other (fx/effect :prospective {:targets [:prospective] :envelope {:attack {:ms 250}}}
+                (fx/intensity 1.0) (fx/output :red 0.4))
+        runtime (virtual-show packets {:effects {:current oscillator :prospective other}})]
+    (try
+      (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current})
+      (show/tick! runtime 125)
+      (submit-at! runtime 125 :command {:op :transport/set :transport {:playing? false}})
+      (let [before @(:state runtime)
+            sent @packets
+            forecast (forecast-packet (show/hypothetical-frame runtime [{:id :prospective}]))]
+        (is (= 64 (get-in (peek sent) [1])))
+        (is (= (peek sent) (forecast-packet (show/hypothetical-frame runtime []))))
+        (is (= [64 0] (mapv forecast [1 4])))
+        (is (identical? before @(:state runtime)))
+        (is (= sent @packets))
+        (submit-at! runtime 125 :command {:op :cue/launch :cue-id :prospective})
+        (show/tick! runtime 375)
+        (is (= (peek @packets) forecast)))
+      (finally (show/stop! runtime)))))
+
+(deftest hypothetical-frame-refuses-a-stale-or-missing-owner-render
+  (let [packets (atom [])
+        runtime (virtual-show packets)
+        unavailable (fn []
+                      (try (show/hypothetical-frame runtime []) nil
+                           (catch clojure.lang.ExceptionInfo error (ex-data error))))]
+    (try
+      (is (= {:code :forecast-snapshot-unavailable :reason :awaiting-committed-frame} (unavailable)))
+      (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current})
+      (let [old-output (:output @(:state runtime))]
+        (with-redefs-fn {#'show/render-frame (fn [& _] (throw (ex-info "Injected owner frame failure" {})))}
+          #(submit-at! runtime 1 :command {:op :master/set :value 0.5}))
+        (is (identical? old-output (:output @(:state runtime))))
+        (is (= 0.5 (get-in @(:state runtime) [:model :master])))
+        (is (= {:code :forecast-snapshot-unavailable :reason :frame-render-failed} (unavailable))))
+      (show/tick! runtime 2)
+      (is (= (peek @packets) (forecast-packet (show/hypothetical-frame runtime []))))
       (finally (show/stop! runtime)))))

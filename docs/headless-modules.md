@@ -37,10 +37,26 @@ Use the device's mapping ID, or its session ID when no mapping ID is configured.
 A connected device supplies its axes and mapping defaults. For an offline model,
 use `tolglow.expressive/preview` with a declared device kind.
 
-`(show/hypothetical-frame runtime [{:id :ember :effect-id :ember}])` previews
-the proposed launch with the last committed revisions, parameters and layer
-priorities held for already running cues. The preview samples the effect clocks and
-returns the resolved frame before output response and lighting budget.
+`(show/hypothetical-frame runtime [{:id :ember}])` previews a registered cue
+using its admitted definition and launch parameters at the committed instant.
+The preview keeps live state and output sink history intact. Running cues keep
+their committed revisions, sampled parameters and layer priorities. The raw
+render applies effect group levels and the last sampled master. Synchronized
+aim path launch checks use the committed pose. Pass `[]` to sample at the
+committed time. While playing, a launch preview samples at the longest attack
+of the admitted cues, with the sampled inputs held steady. While stopped, both
+effect clocks stay at the committed sample. Each forecast evaluates effects once
+from copied instance state. An effect that changes output on each evaluation can
+produce a different value at the same clock. Read the committed snapshot for the
+actual packet.
+
+A forecast uses one successful owner render and throws
+`:forecast-snapshot-unavailable` until one is available after start, restore or
+a frame render failure.
+
+The raw frame precedes output response and lighting budget. It models declared
+effect group membership. Output layers sourced from live spatial sampling and
+other device inputs are outside this forecast.
 
 With a provider configured on the active show, start a chat with the same tool
 access as Studio. The returned handle has a `:result` promise and a `:cancel!`
