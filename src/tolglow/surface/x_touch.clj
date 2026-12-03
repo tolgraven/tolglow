@@ -126,6 +126,9 @@
     :param (when (live-scalar-param? model target) (select-keys target [:instance-id :param]))
     nil))
 
+(defn- target-generation [model {:keys [edit-target instance-id param]}]
+  (get-in model [:control :edit-history :generations (or edit-target [:instance-param instance-id param])] 0))
+
 (defn- touch-fader [options state model envelope strip]
   (if (contains? (:touches state) strip)
     (changed state)
@@ -137,7 +140,8 @@
           state (assoc-in state [:touches strip] target)]
       (if-let [selection (when (:operator-gestures? options) (gesture-target model target))]
         (gesture/start state (fader-control-id strip)
-                       (assoc selection :encoder strip) envelope false)
+                       (assoc selection :encoder strip ::target-generation (target-generation model selection))
+                       envelope false)
         (changed state)))))
 
 (defn- release-fader [state envelope strip]
@@ -191,11 +195,36 @@
       (let [write #(with-envelope envelope (changed state (mixer/write target position)))]
         (cond
           (nil? active) (write)
-          (contains? #{nil :waiting :pending} (:status active))
+          (contains? #{nil :waiting :pending :retrying} (:status active))
           (changed (assoc-in state (conj (active-fader-path state control-id) ::buffered-write)
                              (first (:commands (write)))))
           :else (sample-fader-position state active write)))
       (changed state))))
+
+(defn- acknowledge-fader [state {:keys [op control-id gesture-id] :as command} {:keys [status code] :as ack}]
+  (let [path [:encoder-gestures control-id]
+        active (get-in state path)
+        result (gesture/acknowledge state command ack)]
+    (cond
+      (and (= :gesture/begin op) (= :rejected status) (= :queue-full code)
+           (= gesture-id (:gesture-id active)) (not (:released? active)))
+      ;; The owner never queued this Begin. Keep the captured position and
+      ;; any physical lift until a refresh can retry the same gesture.
+      (update-in result (into [:state] path) assoc :status :retrying
+                 ::begin-retry (assoc command ::target-generation (::target-generation active)))
+
+      (= :gesture/begin op) (drain-fader-positions result)
+      :else result)))
+
+(defn- retry-fader-begins [{:keys [state] :as result}]
+  (reduce (fn [result control-id]
+            (let [path [:state :encoder-gestures control-id]]
+              (if-let [command (get-in result (conj path ::begin-retry))]
+                (-> result
+                    (update-in path dissoc ::begin-retry)
+                    (update :commands conj command))
+                result)))
+          result (sort (keys (:encoder-gestures state)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Input
@@ -495,7 +524,8 @@
      :start (partial feedback options)
      :input (partial input options)
      :feedback (partial feedback options)
-     :advance (fn [state _model envelope] (gesture/retry-due {:state state} (:time-ms envelope)))
+     :advance (fn [state _model envelope]
+                (retry-fader-begins (gesture/retry-due {:state state :commands []} (:time-ms envelope))))
      :reconcile (fn [state _model]
                   (let [result (gesture/reconcile state)]
                     (if (identical? state (:state result))
@@ -508,8 +538,7 @@
      :ack (fn [state command ack]
             (cond
               (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel} (:op command))
-              (let [result (gesture/acknowledge state command ack)]
-                (if (= :gesture/begin (:op command)) (drain-fader-positions result) result))
+              (acknowledge-fader state command ack)
 
               (:gesture-id command)
               (let [result (bindings/acknowledge-hold (:holds state) (:gesture-id command) ack)]

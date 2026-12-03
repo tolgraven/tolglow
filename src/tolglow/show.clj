@@ -1812,6 +1812,15 @@
                  {:status :rejected :command-id (:command-id payload) :code :invalid-command
                   :message "An explicit edit target requires a trusted mixer gesture"})}
 
+    (and (= :gesture/begin (:op payload))
+         (contains? payload ::x-touch/target-generation)
+         (not= (::x-touch/target-generation payload)
+               (get-in model [:control :edit-history :generations (first (device-gesture-key payload authority))] 0)))
+    {:model model :events []
+     :ack (merge (select-keys model [:show-id :epoch :revision])
+                 {:status :rejected :command-id (:command-id payload) :code :target-changed
+                  :message "The fader target changed before the gesture could begin"})}
+
     ;; Staged cue launches (#477): stage edits share the operator history.
     (cue-staging/operations (:op payload))
     (let [identity (cue-clock-identity runtime model)]
@@ -5004,36 +5013,40 @@
                                (dissoc payload :runtime-id :expected-epoch)))
                            (dissoc payload :runtime-id :expected-epoch)))
                queue (ingress-queue runtime type payload authority)
-               accepted? (locking (:lock runtime)
-                           (when (and (= :import type) authority) (require-import-device! runtime authority))
-                           (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
-                                (let [message (cond-> {:type type :payload payload :reply reply :expected-epoch epoch
-                                                       :ingress-order (vswap! (:ingress-order runtime) inc)}
-                                                (and (#{:command :import} type) authority) (assoc :authority authority)
-                                                checkpoint-request (assoc ::checkpoint-request checkpoint-request)
-                                                staged-outcome? (assoc ::cue-staging/stream-outcome? true)
-                                                (string? receipt-id)
-                                                (assoc ::rig-receipt {:id receipt-id
-                                                                      :identity {:runtime-id (:id runtime) :show-id (:show-id before)
-                                                                                 :epoch epoch}}))]
-                                  (if (and (= :command type) (device-gesture-terminal? payload authority))
-                                    (do (enqueue-device-gesture-end! runtime message) true)
-                                    ;; Messages a cycle held back still count against the
-                                    ;; queue's 256 slots (#784).
-                                    ;; Blackout, master, transport and the other commands
-                                    ;; that never wait are not crowded out by held messages (#811).
-                                    (and (< (+ (.size ^LinkedBlockingQueue queue)
-                                               (if (and (= :command type) (= :independent (message-class type (:op payload))))
-                                                 0 (count @(:held-messages runtime))))
-                                            256)
-                                         (.offer ^LinkedBlockingQueue queue
-                                                 (if (contains? publication-types type) (prepare-publication! runtime message nil) message)))))))]
-           (when-not accepted? (throw (ex-info "Show changed or command queue is full" {})))))
+               rejection (locking (:lock runtime)
+                           (when (and (= :import type) authority)
+                             (require-import-device! runtime authority))
+                           (if-not (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch])))
+                             :stale-epoch
+                             (let [message (cond-> {:type type :payload payload :reply reply :expected-epoch epoch
+                                                    :ingress-order (vswap! (:ingress-order runtime) inc)}
+                                             (and (#{:command :import} type) authority) (assoc :authority authority)
+                                             checkpoint-request (assoc ::checkpoint-request checkpoint-request)
+                                             staged-outcome? (assoc ::cue-staging/stream-outcome? true)
+                                             (string? receipt-id)
+                                             (assoc ::rig-receipt {:id receipt-id
+                                                                   :identity {:runtime-id (:id runtime) :show-id (:show-id before)
+                                                                              :epoch epoch}}))]
+                               (if (and (= :command type) (device-gesture-terminal? payload authority))
+                                 (do (enqueue-device-gesture-end! runtime message) nil)
+                                 ;; Messages a cycle held back still count against the
+                                 ;; queue's 256 slots (#784).
+                                 ;; Blackout, master, transport and the other commands
+                                 ;; that never wait are not crowded out by held messages (#811).
+                                 (when-not (and (< (+ (.size ^LinkedBlockingQueue queue)
+                                                      (if (and (= :command type) (= :independent (message-class type (:op payload))))
+                                                        0 (count @(:held-messages runtime))))
+                                                   256)
+                                                (.offer ^LinkedBlockingQueue queue
+                                                        (if (contains? publication-types type) (prepare-publication! runtime message nil) message)))
+                                   :queue-full)))))]
+           (when rejection (throw (ex-info "Show changed or command queue is full" {:code rejection})))))
        (catch Exception error
          (when @candidate (connections/abort-prepared! @candidate))
          (let [command-id (or (:command-id payload) (get-in payload [:command :command-id]))]
            (deliver reply (cond-> (merge {:status :rejected} (error-data error))
-                            (= :preview-only (:code (ex-data error))) (assoc :code :preview-only)
+                            (#{:preview-only :queue-full :stale-epoch} (:code (ex-data error)))
+                            (assoc :code (:code (ex-data error)))
                             command-id (assoc :command-id command-id))))))
      reply))
 
@@ -5752,7 +5765,8 @@
                                                                                  (contains? command :grid)))
                                                              deferred? (or quantized?
                                                                            (and x-touch? gesture?
-                                                                                (= :gesture/sample (:op command))))
+                                                                                (or (= :gesture/sample (:op command))
+                                                                                    (contains? command ::x-touch/target-generation))))
                                                              history? (and push-source (= push-source (:source command))
                                                                            (#{:history/undo :history/redo} (:op command)))
                                                              staged-action? (and push-source (= push-source (:source command))

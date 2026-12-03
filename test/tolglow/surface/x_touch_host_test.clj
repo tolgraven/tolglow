@@ -442,6 +442,58 @@
             (is (= [[bend 0 24]] (motors))))
           (finally (show/stop! runtime)))))))
 
+(deftest a-mixer-retouch-retries-a-refused-begin-only-for-the-original-target
+  (doseq [[note bend level-index later-write] [[104 0xe0 0 {:op :effect-groups/level-set
+                                                            :channel-id [:manual :g0] :value 0.3}]
+                                             [112 0xe8 1 {:op :master/set :value 0.3}]]
+          superseded? [false true]]
+    (testing (str "strip " note ", a later direct write " (if superseded? "precedes" "does not precede") " retry")
+      (let [{:keys [runtime input! receive! tick!] :as h} (harness)
+            fill! #(dotimes [_ %]
+                     (show/submit! runtime {:op :variable/set :variable :queue-fill :value 1
+                                            :source {:adapter :repl :session-id "xt-test"}}))]
+        (try
+          (let [{:keys [main refresh!]} (desk! h)
+                motors #(filterv (fn [bytes] (= bend (first bytes))) (take-sent! h :main))
+                touch [0x90 note 127]
+                lift [0x90 note 0]]
+            (input! :main touch)
+            (motors)
+            (with-redefs-fn {#'show/device-command-wait-ms 1}
+              (fn []
+                (receive! :main [bend 0 32])
+                (fill! 255)
+                (receive! :main [bend 0 80] lift touch [bend 0 12] [bend 0 24] lift)
+                (tick!)
+                (dotimes [_ 2]
+                  (fill! 256)
+                  (device-session/refresh! main)
+                  (is (= :queue-full (get-in (device-session/snapshot main) [:last-ack :code])))
+                  (is (empty? (motors)))
+                  (tick!))))
+            (is (= [(/ 10240.0 16383.0)] (mapv :after (rest (:nodes (show/operator-history runtime))))))
+            (if superseded?
+              (let [write (show/submit! runtime (assoc later-write :source {:adapter :repl :session-id "xt-test"}))]
+                (device-session/refresh! main)
+                (tick!)
+                (refresh!)
+                (is (= :accepted (:status (deref write 1000 ::missing))))
+                (is (= 0.3 (nth (mixer-levels h) level-index)))
+                (is (= [[bend 51 38]] (motors)))
+                (is (= [(/ 10240.0 16383.0)] (mapv :after (rest (:nodes (show/operator-history runtime)))))))
+              (do
+                (refresh!)
+                (is (= (/ 3072.0 16383.0) (nth (mixer-levels h) level-index)))
+                (is (= [[bend 0 24]] (motors)))
+                (is (= [(/ 10240.0 16383.0) (/ 3072.0 16383.0)]
+                       (mapv :after (rest (:nodes (show/operator-history runtime))))))))
+            (is (empty? (get-in (device-session/snapshot main) [:local :touches])))
+            (is (empty? (get-in (device-session/snapshot main) [:local :encoder-gestures])))
+            (is (empty? (get-in (model-of h) [:control :edit-history :open])))
+            (refresh!)
+            (is (empty? (motors))))
+          (finally (show/stop! runtime)))))))
+
 (deftest removed-group-history-cannot-claim-a-recreated-channel
   (let [{:keys [runtime input!] :as h} (harness)
         configure (fn [manual] {:op :effect-groups/configure :config {:manual manual}})]
