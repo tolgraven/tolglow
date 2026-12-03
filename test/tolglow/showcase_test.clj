@@ -254,26 +254,29 @@
         (is (empty? (:instances (:model @(:state runtime))))))
       (finally (show/stop! runtime)))))
 
-(deftest the-documented-config-starts-a-show-that-plays-its-timeline
-  (let [config (-> showcase/config
-                   (assoc :web-server false)
-                   (update :show merge {:recovery false :workspace-options nil}))
-        runtime (app/start! config)]
-    (try
-      (is (= [:show :showcase-timeline] (get-in runtime [:application :loaded-components])))
-      (let [player (get-in runtime [:application :modules :showcase-timeline :player])
-            deadline (+ (System/currentTimeMillis) 20000)]
-        (while (and (< (System/currentTimeMillis) deadline)
-                    (< (:accepted (showcase/status player)) 7))
-          (Thread/sleep 50))
-        (let [status (showcase/status player)
-              snapshot (show/snapshot runtime)]
-          (is (>= (:accepted status) 7) "Two posts and the five opening binds")
-          (is (empty? (:outcomes status)))
-          (is (empty? (:rejected status)))
-          (is (= :first-light (:timeline status)))
-          (is (= {:type :preview} (get-in snapshot [:status :output])))
-          (is (= #{:haze :aurora :wash-tide} (into #{} (map :cue-id) (:instances snapshot))))
-          (is (empty? (keep :fault (:instances snapshot))))
-          (is (= 3 (count (get-in snapshot [:output :universes]))))))
-      (finally (app/stop! runtime)))))
+(deftest the-documented-configs-play-their-timelines-in-preview
+  (doseq [[config timeline accepted opening-cues]
+          [[showcase/config :first-light 7 #{:haze :aurora :wash-tide}]
+           [showcase/after-hours-config :after-hours 2 #{:haze :wash-tide :searchlight-drift :matrix-chase}]]]
+    (testing (name timeline)
+      (let [runtime (app/start! (-> config
+                                   (assoc :web-server false)
+                                   (update :show merge {:recovery false :workspace-options nil})))]
+        (try
+          (is (= [:show :showcase-timeline] (get-in runtime [:application :loaded-components])))
+          (let [player (get-in runtime [:application :modules :showcase-timeline :player])
+                deadline (+ (System/currentTimeMillis) 20000)]
+            (while (and (< (System/currentTimeMillis) deadline)
+                        (< (:accepted (showcase/status player)) accepted))
+              (Thread/sleep 50))
+            (let [status (showcase/status player)
+                  snapshot (show/snapshot runtime)]
+              (is (>= (:accepted status) accepted) "The opening scheduler posts and binds were accepted")
+              (is (empty? (:outcomes status)))
+              (is (empty? (:rejected status)))
+              (is (= timeline (:timeline status)))
+              (is (= {:type :preview} (get-in snapshot [:status :output])))
+              (is (= opening-cues (into #{} (map :cue-id) (:instances snapshot))))
+              (is (empty? (keep :fault (:instances snapshot))))
+              (is (= 3 (count (get-in snapshot [:output :universes]))))))
+          (finally (app/stop! runtime)))))))

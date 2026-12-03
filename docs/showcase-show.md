@@ -20,11 +20,11 @@ time from a seed. It was built for
 ## Run it
 
 ```
-lein run --config tolglow.showcase/config
-lein run --config tolglow.showcase/config --port 4201
+lein run --config tolglow.showcase/config              # First light
+lein run --config tolglow.showcase/after-hours-config  # After hours
 ```
 
-The config is the shipped `resources/tolglow.edn` with the showcase model and a
+Both configs use the shipped `resources/tolglow.edn` with the showcase model and a
 `:showcase-timeline` post module. It starts a 40 Hz preview show and serves
 Studio on 127.0.0.1 (port 8500 unless `--port` is given). No physical output is
 selected. The timeline starts on the next bar line and loops. Open Studio, choose
@@ -33,8 +33,7 @@ the timeline's upcoming events and running ramps.
 
 Start options are the ordinary ones in [Starting a show](application-startup.md).
 To load the show without autoplay, set `[:showcase-timeline :autoplay]` to
-`false` in a copy of the config. To autoplay the second timeline, set
-`[:showcase-timeline :timeline]` to `:after-hours`.
+`false` in a copy of either config.
 
 ## Play it from the REPL
 
@@ -289,6 +288,15 @@ cues running at given bars, and `tolglow.showcase-cues-test` pins the
 after-hours timeline. Update them with intentional changes.
 
 ## Capture the Room
+
+Both timelines have Room stills, clips and render metadata on their evidence
+branches. The archived clips replay capture-only output from seed 656, rendered
+at 1920 × 1080 and 40 fps in headless Chrome using ANGLE Metal on the M4 Pro.
+
+| First light | After hours |
+| --- | --- |
+| ![First light blinder drop at bar 20.05](https://github.com/tolgraven/tolglow/blob/media/showcase-show-656/showcase-show-656/room-still-bar-20_05.jpg?raw=true) | ![After hours searchlights, floor cones and tube chase at bar 2.6](https://github.com/tolgraven/tolglow/blob/media/showcase-656/showcase-656-after-hours/after-hours-still-bar-2_6.png?raw=true) |
+| [18.8 s Room clip](https://github.com/tolgraven/tolglow/blob/media/showcase-show-656/showcase-show-656/room-bars-16-26.mp4?raw=true) · [Stills and render metadata](https://github.com/tolgraven/tolglow/tree/media/showcase-show-656/showcase-show-656) | [19.7 s Room clip](https://github.com/tolgraven/tolglow/blob/media/showcase-656/showcase-656-after-hours/after-hours-room.mp4?raw=true) · [Stills and render metadata](https://github.com/tolgraven/tolglow/tree/media/showcase-656/showcase-656-after-hours) |
 
 ```
 lein run -m tolglow.qa.showcase-capture target/showcase-clip 16 26
