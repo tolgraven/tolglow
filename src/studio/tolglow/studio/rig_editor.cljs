@@ -239,7 +239,7 @@
   (fn [db [_ axis rate]]
     (let [state (editor db)]
       (cond
-        (not (and (#{:pan :tilt} axis) (some-> (selected-fixture db state) rp/moving?))) db
+        (not (rp/motor-axis? (selected-fixture db state) axis)) db
 
         (or (nil? rate) (and (number? rate) (js/Number.isFinite rate) (pos? rate)))
         (let [edited (edit-selected db #(rp/set-motor-rate % axis rate))]

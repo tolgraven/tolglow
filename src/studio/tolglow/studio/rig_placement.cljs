@@ -18,6 +18,9 @@
 
 (defn moving? [fixture] (every? #(contains? (:channels fixture) %) [:pan :tilt]))
 
+(defn motor-axis? [fixture axis]
+  (and (#{:pan :tilt} axis) (contains? (:channels fixture) axis)))
+
 (defn surface-label [{:keys [kind] :as hit}]
   (if (= "truss" kind) (str "truss " (get hit :truss-id)) (str/replace (str (get hit :surface-id "surface")) "-" " ")))
 
@@ -129,17 +132,18 @@
                            :else "Home (0°) is outside this travel range.")]]))
 
 (defn- motor-rate-fields [fixture error]
-  [:fieldset.rig-axis {:aria-label "Motor rates"}
-   [:legend "Motor rates"]
-   [:div.rig-vector-fields
-    (for [axis [:pan :tilt]
-          :let [rate (get-in fixture [:calibration :motor-rate-deg-per-sec axis])
-                value (if (or (transit/bigdec? rate) (transit/bigint? rate)) (aget rate "rep") rate)]]
-      ^{:key axis}
-      [fields/number-field (str (str/capitalize (name axis)) " motor rate · °/s") value [:rig-editor/motor-rate axis]
-       {:optional? true :step "any" :placeholder "Unmeasured"}])]
-   [:p.small.muted "Leave unmeasured axes blank. Arrive together uses both rates."]
-   (when error [:p.fixture-invalid {:role "alert"} error])])
+  (when-let [axes (seq (filter #(motor-axis? fixture %) [:pan :tilt]))]
+    [:fieldset.rig-axis {:aria-label "Motor rates"}
+     [:legend "Motor rates"]
+     [:div.rig-vector-fields
+      (for [axis axes
+            :let [rate (get-in fixture [:calibration :motor-rate-deg-per-sec axis])
+                  value (if (or (transit/bigdec? rate) (transit/bigint? rate)) (aget rate "rep") (some-> rate str))]]
+        ^{:key axis}
+        [fields/number-field (str (str/capitalize (name axis)) " motor rate · °/s") value [:rig-editor/motor-rate axis]
+         {:optional? true :step "any" :placeholder "Unmeasured"}])]
+     [:p.small.muted (str "Leave unmeasured axes blank." (when (= 2 (count axes)) " Arrive together uses both rates."))]
+     (when error [:p.fixture-invalid {:role "alert"} error])]))
 
 (defn mount-panel
   "Mounting and axis calibration of the selected fixture."
@@ -152,8 +156,8 @@
                          [:wall-left "Left wall"] [:wall-right "Right wall"] [:wall-front "Front wall"]]]
         ^{:key key} [:button.button {:on-click #(dispatch! [:rig-editor/mount key])} label])]
      [:p.small.muted "The orange line is the home beam (pan 0°, tilt 0°); the blue line is the mounting axis. With Aim home, drag a fixture to point its home beam. The rotation fields above give exact angles."]
-     (when (moving? fixture) [:<> [motor-rate-fields fixture motor-rate-error]
-                             [axis-fields fixture :pan] [axis-fields fixture :tilt]])
+     [motor-rate-fields fixture motor-rate-error]
+     (when (moving? fixture) [:<> [axis-fields fixture :pan] [axis-fields fixture :tilt]])
      (when-let [axes (missing-calibration fixture)]
        [:p.fixture-invalid (str "Enter the documented " (str/join " and " axes) " range before saving.")])]))
 
@@ -176,7 +180,7 @@
      [:div.panel-top [:span.section-label "AIM CALIBRATION"]]
      (cond
        (nil? fixture) [:p.small.muted "Select a moving head (pick it in the scene or the object list)."]
-       (not (moving? fixture)) [:p.small.muted "The selected fixture has no pan and tilt."]
+       (not (moving? fixture)) [:p.small.muted "Aim calibration needs both pan and tilt."]
        :else
        [:<>
         [:p.small.muted "Tap a floor or wall point you have measured, or enter it. Check aim solves the pan/tilt the head needs from the draft mounting and travel. Send test aim points the real head there; save the rig first."]

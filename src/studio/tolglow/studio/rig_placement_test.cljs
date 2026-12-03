@@ -218,3 +218,12 @@
     (is (= db (run db [:rig-editor/motor-rate :roll 2])))
     (let [static (assoc-in db [:ui :rig-draft :fixtures 0 :channels] (:channels par))]
       (is (= static (run static [:rig-editor/motor-rate :pan 2]))))))
+
+(deftest a-one-axis-fixture-edits-only-its-patched-motor
+  (let [db (tool base "mount" {:selection {:kind "fixtures" :id "head"}})
+        rates [:ui :rig-draft :fixtures 0 :calibration :motor-rate-deg-per-sec]]
+    (doseq [[axis absent] [[:pan :tilt] [:tilt :pan]]]
+      (let [one-axis (update-in db [:ui :rig-draft :fixtures 0 :channels] dissoc absent)
+            saved (run one-axis [:rig-editor/motor-rate axis 68.5])]
+        (is (= {axis 68.5} (get-in saved rates)))
+        (is (= saved (run saved [:rig-editor/motor-rate absent 52])))))))
