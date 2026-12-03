@@ -870,12 +870,13 @@
   (or (= "held" (some-> (:launch-mode cue) wire-id)) (true? (:held cue))))
 
 (defn press-mode
-  "The launch mode a pad press uses. A cue authored as momentary, with
-  `:launch-mode :held` (or the older `:held true`) as Push reads it, holds
-  whatever Studio's launch mode is: a group blackout pad blacks out only while
-  it is pressed. Every other cue follows the selected launch mode."
+  "An authored held cue or a blackout identified by the show owner follows the
+  press and release of its pad. Other cues use Studio's selected launch mode."
   [db cue-id]
-  (if (authored-held? (cue db cue-id)) "held" (get-in db [:ui :launch-mode])))
+  (let [blackouts (get-in db [:server-projection :view :held-blackout-cue-ids])]
+    (if (or (authored-held? (cue db cue-id)) (some #(= cue-id (wire-id %)) blackouts))
+      "held"
+      (get-in db [:ui :launch-mode]))))
 
 (rf/reg-event-fx :studio/gesture-down [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ {:keys [pointer-id cue-id page-id] :as input}]]
