@@ -405,13 +405,11 @@
 (defn with-capture-button
   "Claim one captured button: a press queues a host capture."
   [profile button]
-  (let [{:keys [input]} profile]
-    (assoc profile
-           :unique-command-prefix? true
-           :input (fn [state {:keys [type control-id pressed?] :as event} model envelope]
-                    (if (and (= :button type) (= button control-id))
-                      {:state (cond-> state pressed? (push/capture-press envelope))}
-                      (input state event model envelope))))))
+  (push/with-capture-button
+   profile
+   (fn [_ {:keys [type control-id pressed?]}]
+     (when (and (= :button type) (= button control-id))
+       pressed?))))
 
 ;; ---------------------------------------------------------------------------
 ;; Vector takeover (#813)
