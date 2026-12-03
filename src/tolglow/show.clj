@@ -160,6 +160,7 @@
             [afterglow.reactive.clock :as reactive-clock]
             [tolglow.agent-observation :as agent-observation]
             [tolglow.agents :as agents]
+            [tolglow.integrations.agent :as agent]
             [afterglow.control.devices.repl :as devices]
             [taoensso.timbre :as timbre]
             [tolglow.composition.response :as response]
@@ -5508,8 +5509,6 @@
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       :preview-look (let [{:keys [cue-id params offsets] :or {offsets []}} payload]
-                      (when-not (and cue-id (or (nil? params) (map? params)) (vector? offsets) (<= (count offsets) 16))
-                        (throw (ex-info "A preview needs a cue ID and at most 16 tick offsets" {:code :invalid-look-preview})))
                       (agent-inspection runtime state
                         #(hypothetical-look-from runtime state [{:id cue-id :params params}] {:offsets offsets})))
       (deref (submit! runtime type payload) 5000 {:status :pending :message "Command remains queued"}))))
@@ -5543,20 +5542,26 @@
             (throw (ex-info "Agent run belongs to a previous show session" {})))
         ;; Resolve after the textual normalization, so a resolved string ID is
         ;; not turned into a keyword of the same name afterwards. Venue tools
-        ;; translate their own arguments and get them as sent.
-        arguments (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
-        observation (:observation metadata)
-        {:keys [value errors]} (if observation
-                                  (agent-observation/resolve-tool model tool arguments
-                                                                  (assoc (select-keys observation [:session :basis])
-                                                                         :store (:agent-observations runtime)))
-                                  (agent-observation/resolve-tool model tool arguments))]
-    (if (seq errors)
-      (unresolved-refusal errors)
-      ;; The owner must use the epoch that supplied the references even if the
-      ;; caller did not pass a chat admission epoch (for example, in the REPL).
-      (dispatch-resolved-tool! runtime state tool value
-                               (assoc metadata :expected-epoch (get metadata :expected-epoch (:epoch model)))))))
+        ;; translate their own arguments. A preview resolves the cue as sent.
+        arguments (if (#{"set_lighting_scene" "preview_look"} tool) arguments (data/normalize-json arguments))
+        problems (when (= "preview_look" tool)
+                   (agent/validate-arguments (:parameters agent/look-preview-tool)
+                                             (cond-> arguments (keyword? (:cue-id arguments))
+                                               (update :cue-id #(subs (str %) 1)))))]
+    (if (seq problems)
+      {:status :rejected :code :invalid-look-preview :message (:message (first problems)) :errors problems}
+      (let [observation (:observation metadata)
+            {:keys [value errors]} (if observation
+                                     (agent-observation/resolve-tool model tool arguments
+                                                                     (assoc (select-keys observation [:session :basis])
+                                                                            :store (:agent-observations runtime)))
+                                     (agent-observation/resolve-tool model tool arguments))]
+        (if (seq errors)
+          (unresolved-refusal errors)
+          ;; The owner must use the epoch that supplied the references even if the
+          ;; caller did not pass a chat admission epoch (for example, in the REPL).
+          (dispatch-resolved-tool! runtime state tool value
+                                   (assoc metadata :expected-epoch (get metadata :expected-epoch (:epoch model)))))))))
 
 (defn resolve-observed-ids
   "Resolve the show IDs in one tool call's arguments as dispatch-tool! does

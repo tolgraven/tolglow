@@ -395,7 +395,6 @@
         runtime (virtual-show packets {:effects {:current oscillator :prospective other}})]
     (try
       (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current})
-      (submit-at! runtime 1 :settings {:scope :lighting-activity :values {:enabled? true}})
       (show/tick! runtime 125)
       (submit-at! runtime 125 :command {:op :transport/set :transport {:playing? false}})
       (let [before @(:state runtime)
@@ -535,14 +534,16 @@
                                                (select-keys controls [:offsets])))]
     (try
       (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current})
+      (submit-at! runtime 1 :settings {:scope :lighting-activity :values {:enabled? true}})
       (show/tick! runtime 125)
       (let [state @(:state runtime)
             sent @packets
             expected (inspect)
-            response ((studio/handler runtime)
-                      {:request-method :post :uri "/api/agent/observation/preview"
-                       :headers {"host" "localhost" "content-type" "application/json"}
-                       :body (java.io.StringReader. (json/write-str controls))})]
+            handler (studio/handler runtime)
+            preview-post #(handler {:request-method :post :uri "/api/agent/observation/preview"
+                                    :headers {"host" "localhost" "content-type" "application/json"}
+                                    :body (java.io.StringReader. (json/write-str %))})
+            response (preview-post controls)]
         (is (= "tolglow-look-preview/1" (get expected "schema")))
         (is (= "ok" (get expected "status")))
         (is (= (get-in state [:model :frame-number]) (get-in expected ["id" "frame"])))
@@ -553,10 +554,18 @@
           (is (= expected (show/dispatch-tool! runtime "preview_look" controls {}))))
         (is (= 200 (:status response)))
         (is (= expected (json/read-str (:body response))))
+        (let [invalid (assoc controls :cue-id "~0123456789ab")
+              refused (show/dispatch-tool! runtime "preview_look" invalid {})]
+          (is (= :unresolved-id (:code refused)))
+          (is (= (json/read-str (json/write-str refused)) (json/read-str (:body (preview-post invalid))))))
+        (is (= "unavailable" (get (json/read-str (:body (preview-post (assoc controls :cue-id "unknown-cue")))) "status")))
+        (is (= "invalid-look-preview" (get (json/read-str (:body (preview-post (assoc controls :extra true))) "code")))
+        (is (= "ok" (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [{:ms 125}]) {}) "status")))
         (is (identical? state @(:state runtime)))
         (is (= sent @packets))
-        (is (= "invalid-forecast-offsets"
-               (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [{:beats 0}]) {}) "reason")))
+        (doseq [offset [{:beats 0} {:bars 1.0e308}]]
+          (is (= "invalid-forecast-offsets"
+                 (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [offset]) {}) "reason"))))
         (let [forecast prediction/committed-frame]
           (with-redefs [prediction/committed-frame
                         (fn [snapshot cues patch options]

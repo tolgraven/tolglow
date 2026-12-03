@@ -60,6 +60,8 @@
 
 (def ^:private block-query-path "/api/translation/blocks/query")
 
+(def ^:private look-preview-path "/api/agent/observation/preview")
+
 (defn- read-body-text [request]
   (with-open [reader (io/reader (or (:body request) (java.io.StringReader. "")) :encoding "UTF-8")]
     (let [buffer (char-array 4096) text (StringBuilder.)
@@ -159,6 +161,7 @@
           params (cond
                    (str/starts-with? (:uri request) "/api/show/checkpoints/")
                    (assoc data ::text-checkpoint-id? (not transit?))
+                   (= look-preview-path (:uri request)) data
                    form? (cond->> (normalize-form (:uri request) data)
                            (not transit?) (normalize-group-json (:uri request)))
                    :else data)]
@@ -614,7 +617,7 @@
                  "Parameter frames unavailable")
    {block-query-path
     (available block-assignment-query! "Block assignments unavailable" #(ok (block-assignment-query! (:json-params %))))
-    "/api/agent/observation/preview"
+    look-preview-path
     (available agent-look-preview! "Candidate look preview unavailable" #(ok (agent-look-preview! (:json-params %))))
     "/api/cue-variations/preview"
     (available cue-variation-preview! "Cue variations unavailable" #(ok (cue-variation-preview! (:json-params %))))

@@ -53,7 +53,11 @@
                  (every? #(empty? (time/validate-duration %)) offsets))
     (throw (ex-info "Forecast offsets must be a vector of at most 512 valid durations"
                     {:code :invalid-forecast-offsets})))
-  (let [ticks (mapv #(+ time-ms (time/estimate-ms (time/normalize-duration % meter) bpm)) offsets)]
+  (let [ticks (try
+                (mapv #(+ time-ms (time/estimate-ms (time/normalize-duration % meter) bpm)) offsets)
+                (catch clojure.lang.ExceptionInfo error
+                  (throw (ex-info "Forecast offsets exceed the transport's time range"
+                                  {:code :invalid-forecast-offsets} error))))]
     (when-not (and (every? time/finite-number? ticks) (apply < time-ms ticks))
       (throw (ex-info "Forecast offsets must increase strictly after the committed clock"
                       {:code :invalid-forecast-offsets})))
