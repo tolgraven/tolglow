@@ -1,0 +1,16 @@
+Tolglow cc00c5af081ff180c416b8fd15b633ac6ffaf869
+Afterglow b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+
+[:studio] Build completed. (291 files, 209 compiled, 0 warnings, 291.06s)
+[:compute-worker] Build completed. (66 files, 12 compiled, 0 warnings, 36.87s)
+f6d15e27e0bcd7f219e0ddce835c22a8acd81d0a6d75c822c1168ca112e61573  src/studio/tolglow/studio/agent_goals.cljs
+0bb45191418c2ccb82f7dbcac701d45615cd0ff56e3132a490e85a0d4ec27aac  src/studio/tolglow/studio/events.cljs
+d19d332272453b519c2beb49c068a3440fb382929f3c11050dfe045cfb9a86d3  resources/studio/js/main.js
+ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69  resources/studio/compute/runtime/transport.js
+Chromium 156.0.8078.79
+fixed: typed text stayed open through the old acknowledgement and saved as a follow-up edit
+fixed: after removing the saved goal, the completed editor stayed closed
+fixed final owner Bridge revision nil
+
+Ran 716 tests containing 5564 assertions.
+0 failures, 0 errors.
