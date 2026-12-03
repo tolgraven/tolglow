@@ -748,8 +748,8 @@ async function matchedFrameBudget() {
     await page.getByLabel('Room full lights', {exact: true}).selectOption('4');
     const imageControls = page.locator('#preview-panel details.preview-film summary');
     await imageControls.click();
-    await page.getByLabel('Preview bloom', {exact: true}).press('Home');
-    await page.getByLabel('Preview grain', {exact: true}).press('Home');
+    await page.getByLabel('Preview Bloom', {exact: true}).press('Home');
+    await page.getByLabel('Preview Grain', {exact: true}).press('Home');
     await imageControls.click();
     // Reduced motion holds simulation time. Zero fog keeps visible lighting fixed.
     await page.locator('#fog-density').press('Home');
