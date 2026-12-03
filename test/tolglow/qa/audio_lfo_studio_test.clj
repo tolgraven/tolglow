@@ -7,7 +7,8 @@
             [tolglow.audio-lfo :as lfo]
             [tolglow.audio.capture :as capture]
             [tolglow.audio.fixtures :as fixtures]
-            [tolglow.qa.audio-lfo-studio :as studio]))
+            [tolglow.qa.audio-lfo-studio :as studio]
+            [tolglow.qa.timeline :as timeline]))
 
 (defn- first-whole-bar
   "The first whole bar's extraction from the paced input through the real
@@ -74,3 +75,33 @@
                         (and (= :ok status) (<= 0.8 confidence) (< (Math/abs (- 82.5 frequency-hz)) 1.0)))
                       result)
               (pr-str result)))))))
+
+(deftest timeline-pcm-follows-sample-time-and-the-live-transport
+  (let [start 6200.0
+        playing {:beat 0.97 :bpm 120.0 :time-ms start :playing? true}
+        read-passage (fn [chunks]
+                       (let [now (atom start)
+                             transport (atom playing)
+                             source ((timeline/paced-source #(deref now) #(deref transport)) {})
+                             pcm (byte-array 1920)]
+                         (try
+                           (is (= start (:started-at-ms source)))
+                           (reduce (fn [offset [bytes arrival clock]]
+                                     (reset! now arrival)
+                                     (reset! transport clock)
+                                     (let [read ((:read! source) pcm offset bytes)]
+                                       (is (= bytes read))
+                                       (+ offset read)))
+                                   0 chunks)
+                           (vec pcm)
+                           (finally ((:close! source))))))
+        whole (read-passage [[1920 (+ start 24) playing]])
+        with-change (fn [clock]
+                      (read-passage [[960 (+ start 14) playing]
+                                     [960 (+ start 104) clock]]))]
+    (is (= whole (with-change playing)) "A late, split read produces identical samples.")
+    (doseq [changed [(assoc playing :bpm 60.0 :beat 0.99 :time-ms (+ start 10))
+                     (assoc playing :playing? false :beat 0.99 :time-ms (+ start 10))]]
+      (let [pcm (with-change changed)]
+        (is (= (subvec whole 0 960) (subvec pcm 0 960)))
+        (is (not= (subvec whole 960) (subvec pcm 960)))))))
