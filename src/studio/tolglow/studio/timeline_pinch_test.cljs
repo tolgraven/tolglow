@@ -21,7 +21,7 @@
         ref! (pinch/listener-ref #(swap! steps conj %))
         fire! (fn [kind fields]
                 (let [prevented? (volatile! false)
-                      event (js/Object.assign #js {:preventDefault #(vreset! prevented? true)} fields)]
+                      event (js/Object.assign #js {:cancelable true :touches #js [] :preventDefault #(vreset! prevented? true)} fields)]
                   ((get @handlers kind) event)
                   @prevented?))
         fingers (fn [distance second-target]
@@ -30,6 +30,9 @@
     (ref! node)
     (is (false? (fire! "wheel" #js {:ctrlKey false :cancelable true :deltaY -70})))
     (is (false? (fire! "touchstart" (fingers 60 :outside))))
+    (is (false? (fire! "gesturestart" #js {:scale 1})))
+    (is (false? (fire! "gesturechange" #js {:scale 2})))
+    (fire! "touchend" #js {})
     (is (true? (fire! "touchstart" (fingers 60 :inside))))
     (fire! "gesturestart" #js {:scale 1})
     (fire! "gesturechange" #js {:scale 2})
@@ -41,6 +44,10 @@
     (fire! "gesturechange" #js {:scale 0.5})
     (fire! "gestureend" #js {})
     (fire! "wheel" #js {:ctrlKey true :cancelable true :deltaMode 0 :deltaY -70 :timeStamp 1234})
+    (fire! "touchstart" (fingers 60 :inside))
+    (fire! "touchmove" (js/Object.assign (fingers 120 :inside) #js {:cancelable false}))
+    (is (false? (fire! "touchstart" (fingers 120 :inside))))
+    (fire! "touchend" #js {})
     (is (= [1 -1 1] @steps))
     (ref! nil)
     (is (empty? @handlers))))

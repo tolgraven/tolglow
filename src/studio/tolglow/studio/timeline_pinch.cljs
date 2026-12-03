@@ -16,23 +16,25 @@
                    (- (.-clientY a) (.-clientY b)))))
 
 (defn- touch-listeners [node source begin! scale!]
-  (letfn [(start [e]
+  (letfn [(inside? [touch] (.contains node (.-target touch)))
+          (start [e]
             (let [touches (.-touches e)]
-              (if (and (= 2 (.-length touches))
-                       (every? #(.contains node (.-target %)) (array-seq touches)))
+              (if (and (.-cancelable e) (not= :scrolling @source)
+                       (= 2 (.-length touches)) (every? inside? (array-seq touches)))
                 (do (.preventDefault e)
                     (begin! :touch (separation touches)))
-                (vreset! source nil))))
+                (when-not (= :scrolling @source) (vreset! source :contacts)))))
           (move [e]
-            (when (= :touch @source)
+            (cond
+              (not (.-cancelable e)) (vreset! source :scrolling)
+              (= :touch @source)
               (if (= 2 (.-length (.-touches e)))
                 (do (.preventDefault e)
                     (scale! (separation (.-touches e))))
-                (vreset! source nil))))
+                (vreset! source :contacts))))
           (end [e]
-            (when (= :touch @source)
-              (.preventDefault e)
-              (vreset! source nil)))]
+            (when (and (= :touch @source) (.-cancelable e)) (.preventDefault e))
+            (vreset! source (when (some inside? (array-seq (.-touches e))) :contacts)))]
     [["touchstart" start] ["touchmove" move] ["touchend" end] ["touchcancel" end]]))
 
 (defn- trackpad-listeners [node source begin! advance! scale!]
@@ -41,7 +43,7 @@
               ;; Chromium and Firefox encode trackpad pinch as Ctrl+wheel.
               (when (and (.-ctrlKey e) (.-cancelable e))
                 (.preventDefault e)
-                (when-not (#{:touch :gesture} @source)
+                (when (or (nil? @source) (= :wheel @source))
                   (let [now (.-timeStamp e)
                         unit (case (.-deltaMode e) 1 16 2 (.-clientHeight node) 1)]
                     (when (or (not= :wheel @source) (> (- now @last-wheel) 240))
@@ -51,14 +53,17 @@
             (start [e]
               ;; Safari sends gesture events for trackpad magnification. Direct
               ;; touch has precedence on devices which emit both event families.
-              (.preventDefault e)
-              (when-not (= :touch @source) (begin! :gesture (aget e "scale"))))
+              (when (and (.-cancelable e) (not (#{:contacts :touch :scrolling} @source)))
+                (.preventDefault e)
+                (begin! :gesture (aget e "scale"))))
             (change [e]
-              (.preventDefault e)
-              (when (= :gesture @source) (scale! (aget e "scale"))))
+              (when (and (.-cancelable e) (= :gesture @source))
+                (.preventDefault e)
+                (scale! (aget e "scale"))))
             (end [e]
-              (.preventDefault e)
-              (when (= :gesture @source) (vreset! source nil)))]
+              (when (= :gesture @source)
+                (when (.-cancelable e) (.preventDefault e))
+                (vreset! source nil)))]
       [["wheel" wheel] ["gesturestart" start] ["gesturechange" change] ["gestureend" end]])))
 
 (defn- bind! [node zoom!]
