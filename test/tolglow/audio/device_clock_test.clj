@@ -4,8 +4,8 @@
             [tolglow.audio.capture :as capture]
             [tolglow.audio.fixtures :as fixtures]))
 
-(defn- run-source [config source-clock total-frames pcm delay window-specs]
-  (let [now (volatile! 0.0)
+(defn- run-source [config source-clock total-frames pcm delay window-specs & {:keys [origin] :or {origin 0.0}}]
+  (let [now (volatile! origin)
         frames (volatile! 0)
         reads (volatile! [])
         opened (volatile! nil)
@@ -13,13 +13,13 @@
         events (volatile! [])
         windows (atom [])
         rate (:sample-rate config)
-        clock (fn [] {:time-ms @now :beat (/ @now 500.0) :bpm 120.0
+        clock (fn [] {:time-ms @now :beat (/ (- @now origin) 500.0) :bpm 120.0
                       :meter {:beats-per-bar 4} :playing? true :source :manual})
         manager (capture/create-manager
                  {:now-ms #(deref now)
                   :open-source! (fn [settings]
                                   (vreset! opened settings)
-                                  {:started-at-ms 0.0 :sample-clock source-clock
+                                  {:started-at-ms origin :sample-clock source-clock
                                    :read! (fn [^bytes out offset length]
                                             (let [start @frames
                                                   n (min (quot length 2) (- total-frames start))]
@@ -30,7 +30,7 @@
                                                                       out offset (* n 2)))
                                                   (vswap! reads conj (quot length 2))
                                                   (vswap! frames + n)
-                                                  (vreset! now (+ (* 1000.0 (/ @frames rate)) (delay (count @reads))))
+                                                  (vreset! now (+ origin (* 1000.0 (/ @frames rate)) (delay (count @reads))))
                                                   (* n 2))
                                                 -1)))
                                    :close! (fn [])})})
@@ -76,6 +76,20 @@
     (is (= 1 (get-in status [:metrics :clock-drift :clamps])))
     (is (nil? (get by-index 3)) "the interrupted window was discarded")
     (is (= :ok (get-in by-index [4 :status])) "the next whole window was shaped")))
+
+(deftest device-drift-is-independent-of-the-absolute-host-clock-origin
+  (let [config {:default? true :sample-rate 48000.0 :channels 1 :block-frames 480}
+        frames (* 1200 480)
+        delay (fn [read-count]
+                (if (= read-count 203) 13.0 (+ 14.0 (* 0.1 (mod read-count 7)))))
+        run #(run-source config :device frames nil delay nil :origin %)
+        [relative shifted] (mapv run [0.0 1.0e9])
+        [a b] (mapv #(get-in % [:status :metrics :clock-drift]) [relative shifted])]
+    (is (= [:completed :completed] (mapv #(get-in % [:result :status]) [relative shifted])))
+    (is (= frames (get-in relative [:status :sample-counter]) (get-in shifted [:status :sample-counter])))
+    (is (= :locked (:state a) (:state b)))
+    (is (< (abs (- (:ppm a) (:ppm b))) 0.001))
+    (is (< (abs (- (:correction-ms a) (:correction-ms b))) 1.0e-5))))
 
 (deftest device-clock-correction-reaches-features-and-named-stem-onsets
   (let [rate 48000.0 block-frames 240 frames 480000
