@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+args=()
+for arg in "$@"; do
+  if [[ "$arg" != "--use-angle=metal" ]]; then
+    args+=("$arg")
+  fi
+done
+
+exec "${TOLGLOW_CHROMIUM_BIN:-chromium}" --use-angle=swiftshader --enable-unsafe-swiftshader "${args[@]}"

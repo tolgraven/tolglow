@@ -1,0 +1,89 @@
+{
+  "startedAt": "2026-12-03T07:02:56.773Z",
+  "checks": {
+    "owner committed shapes from the paced input": [
+      {
+        "id": "bass-envelope",
+        "commits": 2,
+        "status": "ok"
+      },
+      {
+        "id": "synth-cycle",
+        "commits": 2,
+        "status": "ok"
+      }
+    ],
+    "panel shows both LFOs from the shared projection": [
+      {
+        "id": "bass-envelope",
+        "status": "ok",
+        "name": "Bass envelope",
+        "band": "bass 60 Hz–250 Hz",
+        "metrics": {
+          "Waveform": "audio/bass-envelope",
+          "Level": "-26.6 dBFS",
+          "Confidence": "—",
+          "Pitch": "—",
+          "Late by": "0.170 beats",
+          "Shapes": "5"
+        },
+        "source": 32,
+        "current": 33,
+        "target": 33,
+        "caption": "morphing 0% of 4.00 beats",
+        "overflow": 0
+      },
+      {
+        "id": "synth-cycle",
+        "status": "ok",
+        "name": "Synth cycle",
+        "band": "full range",
+        "metrics": {
+          "Waveform": "audio/synth-cycle",
+          "Level": "-17.4 dBFS",
+          "Confidence": "98%",
+          "Pitch": "82.6 Hz",
+          "Late by": "0.470 beats",
+          "Shapes": "4"
+        },
+        "source": 128,
+        "current": 33,
+        "target": 33,
+        "caption": "morphing 44% of 8.00 beats",
+        "overflow": 0
+      }
+    ],
+    "both waveforms are in the LFO picker catalog": [
+      "audio/bass-envelope",
+      "audio/synth-cycle"
+    ],
+    "Apply sends :audio-lfo/configure and the projection follows": true,
+    "silence holds the last shape": [
+      {
+        "id": "bass-envelope",
+        "status": "silent",
+        "target": [
+          1,
+          0.7084,
+          0.4546,
+          0.4943
+        ]
+      },
+      {
+        "id": "synth-cycle",
+        "status": "silent",
+        "target": [
+          0.2595,
+          0.3012,
+          0.3884,
+          0.4361
+        ]
+      }
+    ],
+    "phone width fits without horizontal scroll": {
+      "overflow": 0
+    }
+  },
+  "result": "pass",
+  "finishedAt": "2026-12-03T07:03:38.031Z"
+}
