@@ -3948,7 +3948,8 @@
         bypass? (or calibrating? (false? (get-in model [:transport :playing?])) (pause-look/blackout? model))
         hard-off? (or (pause-look/blackout? model) (zero? frame-master))
         suspended? (or bypass? hard-off?)
-        guard? (and (:flash-guard? runtime) (not audition?) (lighting/guard-active? model before))
+        guard-enabled? (and (:flash-guard? runtime) (not audition?))
+        guard? (and guard-enabled? (lighting/guard-active? model before))
         meter-plan (when (or conductor? guard? (lighting/needs-meter? (:settings model))) (capacity-plan! runtime patch))
         ;; An audition has no compute owner: it always renders on the CPU.
         resolve-frame (compute/frame-renderer (when-not audition? (:compute runtime)) frame-start-ns)
@@ -4192,7 +4193,8 @@
                           (:contributions result)))]
     {:model (let [with-fog (cond-> (or (:model observation) (:model result))
                              setpoint (fog-control/publish previous-control (:status setpoint)))
-                  updated (advance-light-scenes runtime (lighting/publish with-fog frame) patch frame time-ms bypass?)]
+                  published (lighting/publish with-fog frame guard-enabled? (:output before))
+                  updated (advance-light-scenes runtime published patch frame time-ms bypass?)]
               (lighting-levels/publish updated (lighting-scenes/groups updated) (:lighting-capacity frame)))
      :output frame :variable-observation variables :video-latch video-latch
      ;; The light gain the fixtures rendered with; projector outputs follow it (#673).

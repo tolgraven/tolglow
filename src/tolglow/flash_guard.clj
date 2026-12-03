@@ -134,12 +134,11 @@
      :state {:plan plan :writers writers :heads next-heads :step-time now
              :times times :recent-crossings recent :limited-until until}}))
 
-(defn publish [model report]
-  (let [before (get-in model [:variables :lighting/flash-guard])
-        limiting? (boolean (:limiting? report))]
+(defn publish [model before report]
+  (let [limiting? (boolean (:limiting? report))]
     (cond-> (if report
               (assoc-in model [:variables :lighting/flash-guard] report)
-              (cond-> model before (update :variables dissoc :lighting/flash-guard)))
+              (update model :variables dissoc :lighting/flash-guard))
       (not= (boolean (:limiting? before)) limiting?)
       (events/collect :lighting {:kind :lighting-rig :id (:show-id model)}
                       [(assoc (select-keys report [:scope :limit-hz :rate-hz :held-heads :reason :reasons :instance-ids])

@@ -117,9 +117,11 @@
                      {:budget budget-context :response (:state shaped) :activity (:state scored)})
               (:state guarded) (assoc :flash-guard (:state guarded)))}))
 
-(defn publish [model frame]
-  (let [usage (:lighting-budget frame)]
-    (cond-> (flash-guard/publish (activity/publish model (:lighting-activity frame)) (:flash-guard frame))
+(defn publish [model frame guard-enabled? previous-frame]
+  (let [usage (:lighting-budget frame)
+        published (activity/publish model (:lighting-activity frame))]
+    (cond-> published
+      guard-enabled? (flash-guard/publish (:flash-guard previous-frame) (:flash-guard frame))
       usage (assoc-in [:variables :lighting/budget] usage)
       (and (nil? usage) (contains? (:variables model) :lighting/budget))
       (update :variables dissoc :lighting/budget))))
