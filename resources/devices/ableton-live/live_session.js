@@ -661,12 +661,23 @@
       "scene-created?": newScene};
   };
 
+  Session.prototype.placementClipKey = function (clip) {
+    var name = this.read(clip, "name"), data = this.readDictionary(clip.call("get_all_notes_extended"));
+    if (typeof name !== "string" || !data || !Array.isArray(data.notes)) return null;
+    // A copy has its own note IDs and may list the notes in a different order.
+    var notes = data.notes.map(function (note) {
+      return JSON.stringify([note.pitch, note.start_time, note.duration, note.velocity,
+        note.mute, note.probability, note.velocity_deviation, note.release_velocity]);
+    }).sort();
+    return JSON.stringify([name, notes]);
+  };
+
   // Copy a Session clip on this track into its Arrangement. An overlap or a
   // clip no longer on the track is refused before the write.
   Session.prototype.placeClip = function (payload, mark) {
     var track = this.track(payload["track-id"], payload["expected-name"]), clip = this.clip(payload["clip-id"]), self = this;
     var beat = payload["arrangement-beat"], length = Number(this.read(clip, "length"));
-    if (!finite(beat) || beat < 0 || !finite(length) || length <= 0)
+    if (!finite(beat) || beat < 0 || !finite(Math.fround(beat)) || !finite(length) || length <= 0)
       fault("placement-range", "Use a nonnegative arrangement beat and a source clip of known length");
     var onTrack = ids(track.get("clip_slots")).some(function (id, i) {
       return !!self.read(self.object({id: id}), "has_clip") && Number(self.object(self.slotPath(track, i) + " clip").id) === Number(clip.id);
@@ -680,6 +691,8 @@
       if (!finite(start) || !finite(end) || (start < beat + length && beat < end))
         fault("placement-overlap", "That range of the track's Arrangement already holds a clip");
     });
+    var source = this.placementClipKey(clip);
+    if (source === null) fault("placement-unavailable", "Source MIDI clip cannot be read back");
     mark(); track.call("duplicate_clip_to_arrangement", "id " + Number(clip.id), beat);
 
     var after = ids(track.get("arrangement_clips"));
@@ -690,7 +703,9 @@
       fault("placement-unconfirmed", unconfirmed);
     var placed = this.object({id: added[0]});
     var start = this.read(placed, "start_time"), end = this.read(placed, "end_time");
-    if (!this.read(placed, "is_midi_clip") || !finite(start) || Math.abs(start - beat) > 1e-6 || !finite(end) || end <= start)
+    // LiveAPI's destination_time and start_time are 32-bit floats.
+    if (!this.read(placed, "is_midi_clip") || (start !== beat && start !== Math.fround(beat)) ||
+        !finite(end) || end <= start || this.placementClipKey(placed) !== source)
       fault("placement-unconfirmed", unconfirmed);
     return {"arrangement-beat": beat};
   };

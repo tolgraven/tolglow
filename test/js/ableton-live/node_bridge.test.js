@@ -58,13 +58,31 @@ test("timeout is indeterminate, duplicate is not retried, and late receipt can r
   } finally { await bridge.stop(); }
 });
 
-for (const hostResult of ["no copy", "wrong beat"]) {
-  test(`place-clip reports an unconfirmed Arrangement write once when Live returns ${hostResult}`, async () => {
-    const live = liveSet({ tracks: [{ name: "Tolglow run a", clip: true }] });
-    const track = live.song.tracks[0];
+const fractionalBeat = 512 + 1 / 960;
+const placementCases = [
+  { label: "a missing copy", beat: 16.375, copy: () => {} },
+  { label: "a neighboring MIDI tick", beat: fractionalBeat,
+    copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat + 1 / 960)) },
+  { label: "an unrelated copy with the same name and length", beat: 16.375,
+    copy: (duplicate, _source, beat, other) => duplicate(other, beat) },
+  { label: "two concurrent copies on the same track", beat: 16.375,
+    copy: (duplicate, source, beat, other) => { duplicate(source, beat); duplicate(other, beat + 8); } },
+  { label: "the requested copy with Live's float beat", beat: fractionalBeat, executed: true,
+    copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat)) }
+];
+
+for (const placement of placementCases) {
+  test(`place-clip checks ${placement.label} through loopback`, async () => {
+    const live = liveSet({ tracks: [{ name: "Tolglow run a", clip: true }, { name: "Another track", clip: true }] });
+    const [track, otherTrack] = live.song.tracks;
     const edited = track.slots[0].clip;
-    edited.props.name = "A run [r.1]";
-    edited.props.length = 5.375;
+    const other = otherTrack.slots[0].clip;
+    for (const clip of [edited, other]) {
+      clip.props.name = "A run [r.1]";
+      clip.props.length = 5.375;
+    }
+    edited.notes.push({ note_id: 1, pitch: 60, start_time: 1.25, duration: 0.75, velocity: 113, mute: 0 });
+    other.notes.push({ ...edited.notes[0], note_id: 2, pitch: 65 });
     const api = live.session.api;
     let copyCalls = 0;
     live.session.api = where => {
@@ -74,7 +92,8 @@ for (const hostResult of ["no copy", "wrong beat"]) {
         object.call = (method, ...args) => {
           if (method !== "duplicate_clip_to_arrangement") return call(method, ...args);
           copyCalls++;
-          return hostResult === "no copy" ? null : call(method, args[0], args[1] + 1);
+          const duplicate = (clipId, beat) => call(method, clipId, beat);
+          return placement.copy(duplicate, args[0], args[1], "id " + other.id);
         };
       }
       return object;
@@ -84,11 +103,19 @@ for (const hostResult of ["no copy", "wrong beat"]) {
     try {
       const request = scoped({ id: "place-edited-take", op: "place-clip", payload: {
         "track-id": "track:" + track.id, "expected-name": "Tolglow run a",
-        "clip-id": "clip:" + edited.id, "arrangement-beat": 16.375
+        "clip-id": "clip:" + edited.id, "arrangement-beat": placement.beat
       } });
       const { body: receipt } = await post(port, request);
-      assert.equal(receipt.status, "indeterminate");
-      assert.equal(receipt.error.code, "placement-unconfirmed");
+      if (placement.executed) {
+        assert.equal(receipt.status, "executed");
+        assert.deepEqual(receipt.result, { "arrangement-beat": placement.beat });
+        const placed = live.entities[track.props.arrangement_clips[1]];
+        assert.equal(placed.props.start_time, Math.fround(placement.beat));
+        assert.notEqual(placed.notes[0].note_id, edited.notes[0].note_id);
+      } else {
+        assert.equal(receipt.status, "indeterminate");
+        assert.equal(receipt.error.code, "placement-unconfirmed");
+      }
       assert.deepEqual((await post(port, request)).body, receipt);
       assert.equal(copyCalls, 1, "the bridge must not repeat a possibly applied write");
     } finally { await bridge.stop(); }

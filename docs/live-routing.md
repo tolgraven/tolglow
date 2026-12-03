@@ -604,9 +604,10 @@ inspects again.
   (`Track.duplicate_clip_to_arrangement`), keyed by take ID:
   - a take already in the Arrangement is not placed again;
   - a placement refused before the write can be attempted again on the next sync;
-  - the companion confirms a new MIDI clip at the requested song beat before
-    acknowledging placement. An unconfirmed copy stops the sync with an
-    indeterminate receipt. Inspect the track before placing the clip again;
+  - before acknowledging placement, the companion confirms a single new MIDI
+    clip at the requested song beat using LiveAPI's float precision, with the
+    source clip's name and MIDI notes. An unconfirmed copy stops the sync with
+    an indeterminate receipt. Inspect the track before placing the clip again;
   - a range another clip holds, for example after a loop, is reported as
     `placement-overlap` for that take only. Its Session clip is still written
     and the sync still completes.
