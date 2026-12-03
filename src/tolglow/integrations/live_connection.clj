@@ -10,10 +10,11 @@
   operations over its loopback HTTP endpoint; tests use a simulated Set.
 
   Operations (payload -> result):
-    :inspect-set     {:parameter-layout-binding text}
+    :inspect-set     {:parameter-layout-binding text :parameter-layout-id text}
                      -> {:tracks [track] :tempo bpm :signature {:beats-per-bar n}
                          :can-capture-midi? bool :live-version text :parameter-layout-id text}
-                     Sync binds the layout ID to the show session on read-back.
+                     Ordinary inspection takes {}. Sync binds the expected
+                     layout ID to the show session on read-back.
                      track = {:track-id :index :name :kind :arm? :monitor :input
                               :group-track-id (nil when ungrouped)
                               :clips [{:clip-id :slot-index :name :length-beats :envelopes?}]
@@ -61,11 +62,12 @@
                      value of their parameter devices as
                      {:type :parameter-device-value :track-id :slot :value
                       :automation-state :serial} (live-devices/ingest).
-    :configure-parameter-device {:track-id :expected-name :device-id :ordinal
+    :configure-parameter-device {:track-id :expected-name :device-id :ordinal :parameter-layout-id
                                  :slots [slot] :banks [[index ..] ..]}
-                     -> {:device-id :relayed n}: hands a slot layout to one
-                     Tolglow parameters device (#625); the next inspect
-                     reads back what it applied.
+                     -> {:device-id :relayed n :parameter-layout-id}: hands a
+                     slot layout to one Tolglow parameters device (#625) when
+                     the expected layout ID is current. The receipt carries
+                     the new ID for the next configuration and read-back.
     :set-parameter-values {:track-id :expected-name :parameter-layout-id
                            :values [{:device :index :value}]} -> {:written n}
                      A missing or obsolete layout ID refuses the entire batch

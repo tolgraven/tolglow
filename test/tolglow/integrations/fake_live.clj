@@ -191,13 +191,16 @@
   (let [state @live]
     (case op
       :inspect-set (let [binding (:parameter-layout-binding payload)
-                         state (if (and (string? binding) (seq binding) (not= binding (:parameter-layout-binding state)))
-                                 (swap! live #(-> % (assoc :parameter-layout-binding binding) (update :parameter-layout-revision inc)))
-                                 state)]
-                     {:status :executed
-                      :result {:tracks (mapv public-track (:tracks state)) :tempo (:tempo state)
-                               :signature (:signature state) :can-capture-midi? (:can-capture-midi? state)
-                               :parameter-layout-id (parameter-layout-id state) :live-version "simulated"}})
+                         bind? (and (string? binding) (seq binding))]
+                     (if (and bind? (not= (:parameter-layout-id payload) (parameter-layout-id state)))
+                       (rejected :stale-parameter-layout)
+                       (let [state (if (and bind? (not= binding (:parameter-layout-binding state)))
+                                     (swap! live #(-> % (assoc :parameter-layout-binding binding) (update :parameter-layout-revision inc)))
+                                     state)]
+                         {:status :executed
+                          :result {:tracks (mapv public-track (:tracks state)) :tempo (:tempo state)
+                                   :signature (:signature state) :can-capture-midi? (:can-capture-midi? state)
+                                   :parameter-layout-id (parameter-layout-id state) :live-version "simulated"}})))
       :ensure-track (if (:host? payload)
                       ;; Like the companion: the host is wherever the device is now, and
                       ;; only an empty or Tolglow-named track may be adopted.
@@ -294,6 +297,7 @@
       (let [[i code] (check-track state payload)
             d (when i (device-on-track (get-in state [:tracks i]) (:device-id payload)))]
         (cond
+          (not= (:parameter-layout-id payload) (parameter-layout-id state)) (rejected :stale-parameter-layout)
           code (rejected code)
           (nil? d) (rejected :stale-device)
           (not= (:ordinal payload) (get-in state [:tracks i :parameter-devices d :ordinal])) (rejected :device-renamed)
@@ -306,7 +310,8 @@
                                                                          :quantized? (not= :float (keyword type))
                                                                          :value (clojure.core/max (double min) (clojure.core/min (double max) (:value %))))))
                                               ps (:slots payload)))))
-                    {:status :executed :result {:device-id (:device-id payload) :relayed (count (:slots payload))}})))
+                    {:status :executed :result {:device-id (:device-id payload) :relayed (count (:slots payload))
+                                                :parameter-layout-id (parameter-layout-id @live)}})))
       :set-parameter-values
       (let [[i code] (check-track state payload)
             devices (when i (into {} (map-indexed (fn [n d] [(:ordinal d) n])) (get-in state [:tracks i :parameter-devices])))]

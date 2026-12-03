@@ -420,6 +420,42 @@
         (is (empty? (filter #(= :watch-run-tracks (first %)) (:requests @ls))) "{:watch? false} skips the watch"))
       (finally (show/stop! rt)))))
 
+(deftest an-indeterminate-device-configuration-is-read-back-on-the-next-sync
+  (let [parameters (into {} (for [n (range 65)]
+                              [(keyword (str "extra-slot-" n)) {:type :number :default 0.0 :bounds [0.0 1.0]}]))
+        reg (update-in registry [:effects :beam :params] merge parameters)
+        rt (show/create-runtime {:model (model-with reg) :sink {:send! (fn [_ _])} :workspace-options nil
+                                 :phrase-capture false :live-runs {:record-id "configure-readback"}})
+        track (runs/lane-track-name :a 0)
+        remote (fake/create {:companion? false :tracks [{:name track}]})
+        conn (live/open (fake/transport remote) {})
+        configurations #(keep (fn [[op payload]] (when (= :configure-parameter-device op) payload)) (:requests @remote))]
+    (try
+      (doseq [ordinal (range 3)] (fake/add-parameter-device! remote track ordinal))
+      (show/tick! rt 0)
+      (let [launched (show/submit! rt :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})]
+        (show/tick! rt 500)
+        (let [instance-id (:instance-id (deref launched 5000 nil))
+              ended (show/submit! rt :command {:op :instance/end :instance-id instance-id :force? true})]
+          (show/tick! rt 1000)
+          (is (= :accepted (:status (deref ended 5000 nil))))))
+      (fake/inject-fault! remote :configure-parameter-device :lose-ack)
+      (let [uncertain (show/sync-live-runs! rt conn {:watch? false})
+            inspected-id (get-in uncertain [:set :parameter-layout-id])]
+        (is (not (:complete? uncertain)))
+        (is (nil? (:parameter-layout-id uncertain)) "no layout was bound after the uncertain write")
+        (is (= [0] (mapv :ordinal (configurations))))
+        (is (= [1 2] (get-in uncertain [:parameter-devices [:a 0] :stale])))
+        (let [resynced (show/sync-live-runs! rt conn {:watch? false})
+              [original pending-a pending-b] (configurations)]
+          (is (:complete? resynced))
+          (is (= [0 1 2] (mapv :ordinal (configurations))) "the device that already applied its layout is left alone")
+          (is (= inspected-id (:parameter-layout-id pending-a)))
+          (is (every? string? (map :parameter-layout-id [original pending-a pending-b resynced])))
+          (is (apply distinct? (map :parameter-layout-id [original pending-a pending-b resynced])))
+          (is (= [0 1 2] (get-in resynced [:parameter-devices [:a 0] :present])))))
+      (finally (show/stop! rt)))))
+
 (deftest slot-values-from-another-thread-never-hold-the-owner
   (let [sent (atom 0)
         levels (atom [])

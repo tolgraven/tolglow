@@ -5869,8 +5869,7 @@
                 (check-current!)
                 (let [r (live-connection/request! conn :watch-run-tracks {:track-ids track-ids})]
                   (cond-> (select-keys r [:status :result]) (:code r) (assoc :code (:code r)))))
-        mirror (cond-> (assoc (dissoc result :set) :parameter-layout-id (get-in result [:set :parameter-layout-id]))
-                 watch (assoc :watch watch))]
+        mirror (cond-> (dissoc result :set) watch (assoc :watch watch))]
     (locking (:player-lock @state)
       (check-current!)
       (swap! state (fn [s] (assoc s :mirror mirror :device-specs specs

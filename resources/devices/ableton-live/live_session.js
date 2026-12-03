@@ -321,9 +321,14 @@
   Session.prototype.parameterLayoutId = function () {
     return this.watchSession + ":" + this.parameterLayoutRevision;
   };
+  Session.prototype.requireParameterLayout = function (payload) {
+    if (payload["parameter-layout-id"] !== this.parameterLayoutId())
+      fault("stale-parameter-layout", "Read the current layout before changing parameter device slots");
+  };
   // Hand a slot layout to the device: names, ranges, units, choices and banks
   // are parameter attributes only the device's own patcher can change.
   Session.prototype.configureParameterDevice = function (payload, mark) {
+    this.requireParameterLayout(payload);
     var track = this.track(payload["track-id"], payload["expected-name"]);
     var device = this.parameterDevice(track, payload["device-id"], payload.ordinal), slots = payload.slots;
     if (!Array.isArray(slots) || slots.length > SLOTS || !slots.every(validSlot)) fault("slots", "Name up to " + SLOTS + " valid parameter slots");
@@ -332,7 +337,7 @@
     this.parameterLayoutRevision++;
     mark();
     this.relay(Number(device.id), {slots: slots, banks: Array.isArray(payload.banks) ? payload.banks : []});
-    return {"device-id": "device:" + Number(device.id), relayed: slots.length};
+    return {"device-id": "device:" + Number(device.id), relayed: slots.length, "parameter-layout-id": this.parameterLayoutId()};
   };
   // Tolglow's values on the device's dials, clamped to each parameter's range.
   // Watched slots are written through the ids the watch already holds, and a
@@ -340,8 +345,7 @@
   // the companion's own, so the slot's observer does not report it back
   // (Tolglow also drops the echo; this saves the round trip).
   Session.prototype.setParameterValues = function (payload, mark) {
-    if (payload["parameter-layout-id"] !== this.parameterLayoutId())
-      fault("stale-parameter-layout", "Sync the parameter device layout before writing its slots");
+    this.requireParameterLayout(payload);
     var track = this.track(payload["track-id"], payload["expected-name"]), self = this, values = payload.values;
     if (!Array.isArray(values) || values.length > SLOTS * 8) fault("values", "Name up to " + (SLOTS * 8) + " slot values");
     var trackId = Number(track.id), watched = {}, devices = null;
@@ -399,6 +403,8 @@
   Session.prototype.slotPathByIndex = function (index, slot) { return "live_set tracks " + index + " clip_slots " + slot; };
 
   Session.prototype.inspectSet = function (payload) {
+    var binding = payload && payload["parameter-layout-binding"], bind = typeof binding === "string" && binding.length;
+    if (bind) this.requireParameterLayout(payload);
     var song = this.object("live_set"), self = this;
     this.hostTrackId(true);
     var numerator = Number(this.read(song, "signature_numerator")), denominator = Number(this.read(song, "signature_denominator"));
@@ -407,8 +413,7 @@
     var tracks = this.trackIds().map(function (id, index) { return self.describeTrack(id, index); });
     // A restore can move a logical parameter without changing its visible
     // attributes. Final sync binds this read-back to the restored show session.
-    var binding = payload && payload["parameter-layout-binding"];
-    if (typeof binding === "string" && binding.length && binding !== this.parameterLayoutBinding) {
+    if (bind && binding !== this.parameterLayoutBinding) {
       this.parameterLayoutBinding = binding;
       this.parameterLayoutRevision++;
     }

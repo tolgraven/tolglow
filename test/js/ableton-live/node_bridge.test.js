@@ -73,15 +73,21 @@ test("a delayed parameter write cannot reach a slot in the restored layout", asy
   } });
   const { port } = await startTestBridge(bridge);
   const send = (id, op, payload) => post(port, scoped({ id, op, payload }));
+  const configure = async (id, layoutId, slots) => (await send(id, "configure-parameter-device", {
+    ...setup, "parameter-layout-id": layoutId, slots
+  })).body.result["parameter-layout-id"];
+  const bind = async (id, layoutId, binding) => (await send(id, "inspect-set", {
+    "parameter-layout-id": layoutId, "parameter-layout-binding": binding
+  })).body.result;
   try {
-    await send("original-configuration", "configure-parameter-device", { ...setup, slots: [level] });
-    const original = (await send("original-layout", "inspect-set", { "parameter-layout-binding": "original-show" })).body.result;
+    const initial = (await send("initial-layout", "inspect-set", {})).body.result["parameter-layout-id"];
+    const original = await bind("original-layout", await configure("original-configuration", initial, [level]), "original-show");
     const oldPayload = { ...target, "parameter-layout-id": original["parameter-layout-id"], values: [{ device: 0, index: 5, value: 0.83 }] };
     const unknown = await send("old-value", "set-parameter-values", oldPayload);
     assert.deepEqual([unknown.status, unknown.body.status], [504, "indeterminate"]);
 
-    await send("restored-configuration", "configure-parameter-device", { ...setup, slots: [{ ...level, index: 0 }, aim] });
-    const restored = (await send("restored-layout", "inspect-set", { "parameter-layout-binding": "restored-show" })).body.result;
+    const updated = await configure("restored-configuration", original["parameter-layout-id"], [{ ...level, index: 0 }, aim]);
+    const restored = await bind("restored-layout", updated, "restored-show");
     assert.equal(device.params[6].props.name, "Aim X");
     const priorValue = device.params[6].props.value;
     await send("watch-restored", "watch-run-tracks", { "track-ids": [target["track-id"]] });
@@ -93,11 +99,56 @@ test("a delayed parameter write cannot reach a slot in the restored layout", asy
     const freshPayload = { ...target, "parameter-layout-id": restored["parameter-layout-id"], values: [{ device: 0, index: 0, value: 0.61 }] };
     assert.equal((await send("restored-value", "set-parameter-values", freshPayload)).body.status, "executed");
     assert.equal(device.params[1].props.value, Math.fround(0.61));
-    const stable = (await send("reinspect-restored-show", "inspect-set", { "parameter-layout-binding": "restored-show" })).body.result;
+    const staleBinding = await send("old-binding", "inspect-set", {
+      "parameter-layout-id": original["parameter-layout-id"], "parameter-layout-binding": "original-show"
+    });
+    assert.equal(staleBinding.body.error?.code, "stale-parameter-layout");
+    const stable = await bind("reinspect-restored-show", restored["parameter-layout-id"], "restored-show");
     assert.equal(stable["parameter-layout-id"], restored["parameter-layout-id"]);
-    await send("bind-equivalent-display", "inspect-set", { "parameter-layout-binding": "second-restored-show" });
+    await bind("bind-equivalent-display", stable["parameter-layout-id"], "second-restored-show");
     const unchangedDisplay = await send("earlier-binding", "set-parameter-values", freshPayload);
     assert.equal(unchangedDisplay.body.error?.code, "stale-parameter-layout", "binding again needs no changed slot attributes");
+  } finally { await bridge.stop(); }
+});
+
+test("a delayed parameter configuration cannot relabel a restored slot", async () => {
+  const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }] });
+  const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
+  const target = { "track-id": "track:" + track.id, "expected-name": "Tolglow run a" };
+  const setup = { ...target, "device-id": "device:" + device.id, ordinal: 0 };
+  const level = { index: 5, name: "Level", "short-name": "Level", type: "float", min: 0, max: 1 };
+  const aim = { index: 5, name: "Aim X", "short-name": "Aim X", type: "float", min: -1, max: 1 };
+  let delayed;
+  const bridge = testBridge({ timeoutMs: 40, sendToMax: (_, text) => {
+    const request = JSON.parse(text);
+    if (request.id === "old-configuration") delayed = request;
+    else bridge.receive(live.adapter.handle(request));
+  } });
+  const { port } = await startTestBridge(bridge);
+  const send = (id, op, payload) => post(port, scoped({ id, op, payload }));
+  const inspect = async (id, payload = {}) => (await send(id, "inspect-set", payload)).body.result["parameter-layout-id"];
+  try {
+    const original = await inspect("original-layout");
+    const oldPayload = { ...setup, "parameter-layout-id": original, slots: [level] };
+    const unknown = await send("old-configuration", "configure-parameter-device", oldPayload);
+    assert.deepEqual([unknown.status, unknown.body.status], [504, "indeterminate"]);
+
+    const applied = await send("restored-configuration", "configure-parameter-device", {
+      ...setup, "parameter-layout-id": original, slots: [{ ...level, index: 0 }, aim]
+    });
+    assert.equal(applied.body.status, "executed");
+    const restored = await inspect("restored-layout", { "parameter-layout-binding": "restored-show",
+      "parameter-layout-id": applied.body.result["parameter-layout-id"] });
+    assert.equal(device.params[6].props.name, "Aim X");
+
+    bridge.receive(live.adapter.handle(delayed));
+    const late = await send("old-configuration", "configure-parameter-device", oldPayload);
+    assert.deepEqual([late.body.status, late.body.error?.code, device.params[6].props.name], ["rejected", "stale-parameter-layout", "Aim X"]);
+    const fresh = await send("restored-value", "set-parameter-values", {
+      ...target, "parameter-layout-id": restored, values: [{ device: 0, index: 0, value: 0.61 }]
+    });
+    assert.equal(fresh.body.status, "executed");
+    assert.equal(device.params[1].props.value, Math.fround(0.61));
   } finally { await bridge.stop(); }
 });
 
