@@ -201,6 +201,24 @@ tail. The original paced QA source also failed this way when it started its
 passage at the beat of its first read. The source now reports its opening
 time as `:started-at-ms`. [#878](https://github.com/tolgraven/tolglow/issues/878)
 
+An eight-bar sweep at these same tempos and offsets compared offline replay
+with the capture and shape workers on simulated time. All 666 windows completed
+by both paths had the same status. The workers completed another 27 windows at
+the end of the passages. At zero offset, all 63 replay statuses matched the
+pre-guard build. [Raw windows and replay scripts](https://github.com/tolgraven/tolglow/tree/0b4310086ea552735c556ac740396d84911af069/offset-sweep-2026-12-03)
+
+| Input | Capture-worker result |
+| --- | --- |
+| 110 Hz sine | All 231 windows qualified. |
+| Synth ending on 82.5 Hz | 226 of 231 windows qualified. The five misses occurred at 180 BPM and −30 ms. At zero offset the largest pitch error was 0.159 Hz. |
+| Plucked guitar | 101 of 117 played windows qualified. Three strings ring together near the end of each played bar. A chord can fall below 0.8 confidence even with zero offset. |
+
+When pitch confidence falls, the previous target and its morph stay in effect.
+The cue can keep moving as its LFO phase advances. **Hold** and **Release**
+choose what happens on silence. In a running 180 BPM show, Hold retained the
+waveform through silence and Release targeted zero with its rest shape set to
+low. Both accepted a later played window. [Bound cue and waveform observations](https://github.com/tolgraven/tolglow/tree/9c1321fb9338178d067c7e8c9eff89d4b9a2bfac/live-hold-and-drift-2026-12-03)
+
 ## Measured
 
 `lein run -m tolglow.qa.audio-lfo <dir>` replays three deterministic passages
