@@ -11,10 +11,20 @@ const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH
 try {
   const page = await browser.newPage({viewport: {width: 1080, height: 640}});
   const queries = [];
-  page.on('websocket', socket => socket.on('framesent', ({payload}) => {
-    if (typeof payload === 'string' && payload.includes('~:queries'))
-      queries.push(payload.includes('timeline/view'));
-  }));
+  let holdReplies = false;
+  const delayed = [];
+  await page.routeWebSocket('**/*', socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(payload => {
+      if (typeof payload === 'string' && payload.includes('~:queries'))
+        queries.push(payload.includes('timeline/view'));
+      server.send(payload);
+    });
+    server.onMessage(payload => {
+      if (holdReplies) delayed.push(() => socket.send(payload));
+      else socket.send(payload);
+    });
+  });
   await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
   const panel = page.locator('#timeline-panel');
   await panel.scrollIntoViewIfNeeded();
@@ -42,10 +52,11 @@ try {
   await page.waitForFunction(() => window.timelineActivity.paints > 2);
   const active = await read();
   await page.screenshot({path: join(output, 'visible.png')});
-  await panel.evaluate(el => {
-    el.nextElementSibling.scrollIntoView({block: 'start'});
-  });
-  await page.waitForFunction(() => document.getElementById('timeline-panel').getBoundingClientRect().bottom <= 0);
+  const scrollAway = async () => {
+    await panel.evaluate(el => el.nextElementSibling.scrollIntoView({block: 'start'}));
+    await page.waitForFunction(() => document.getElementById('timeline-panel').getBoundingClientRect().bottom <= 0);
+  };
+  await scrollAway();
   // Allow the intersection notification and the socket subscription update to settle.
   await page.waitForTimeout(750);
   const offscreenStart = await read();
@@ -72,6 +83,27 @@ try {
   assert.notEqual(returned.clock, active.clock);
   assert.equal(offscreenEnd.height, active.height);
   assert.notEqual(returned.transform, offscreenEnd.transform);
+
+  // The next two gestures outrun the server's query-removal reply. A cached
+  // result must stay labeled until the reacquired interest receives a sample.
+  holdReplies = true;
+  await scrollAway();
+  await assertQuery(false);
+  await panel.scrollIntoViewIfNeeded();
+  await assertQuery(true);
+  await panel.locator('.timeline-status-full').filter({hasText: 'previous sample'}).waitFor();
+  holdReplies = false;
+  for (const deliver of delayed.splice(0)) deliver();
+  await panel.locator('.timeline-status-full').filter({hasText: 'previous sample'}).waitFor({state: 'hidden'});
+  console.log('Rapid re-entry with server replies held passed');
+
+  async function assertQuery(expected) {
+    await page.waitForTimeout(0);
+    const deadline = Date.now() + 10000;
+    while (queries.at(-1) !== expected && Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(queries.at(-1), expected, 'socket timeline query demand');
+  }
 } finally {
   await browser.close();
 }
