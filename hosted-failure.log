@@ -1,0 +1,10 @@
+2026-12-03T23:24:22.2971234Z FAIL in (slot-values-from-another-thread-never-hold-the-owner) (live_devices_test.clj:507)
+2026-12-03T23:24:22.2972125Z one writer thread, however slow the sends
+2026-12-03T23:24:22.2972677Z expected: (= 1 (clojure.core/deref writers))
+2026-12-03T23:24:22.2973104Z   actual: (not (= 1 0))
+2026-12-03T23:24:22.2974557Z ERROR in (slot-values-from-another-thread-never-hold-the-owner) (AFn.java:429)
+2026-12-03T23:24:22.2975840Z expected: (apply < (clojure.core/deref levels))
+2026-12-03T23:24:22.3007122Z   actual: clojure.lang.ArityException: Wrong number of args (0) passed to: clojure.core/<
+2026-12-03T23:26:45.6392903Z Ran 2827 tests containing 233474 assertions.
+2026-12-03T23:26:45.6393198Z 1 failures, 1 errors.
+2026-12-03T23:26:46.2307275Z ##[error]Process completed with exit code 1.
