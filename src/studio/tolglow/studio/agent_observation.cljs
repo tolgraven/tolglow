@@ -13,6 +13,59 @@
 (def ^:private envelope-fields
   #{"schema" "kind" "profile" "token" "base" "digest" "id" "wake"})
 
+(defonce ^:private stream (atom nil))
+
+(defn- stop-stream! [session]
+  (let [{:keys [socket retry] :as current} @stream]
+    (when (= session (:session current))
+      (reset! stream nil)
+      (js/clearTimeout retry)
+      (when socket
+        (set! (.-onmessage socket) nil)
+        (set! (.-onclose socket) nil)
+        (.close socket 1000 "Leaving observation stream")))))
+
+(defn- stream-current? [session generation]
+  (let [current @stream]
+    (and (= session (:session current)) (= generation (:generation current)))))
+
+(rf/reg-fx ::connect
+  (fn [{:keys [session generation profile base]}]
+    (when-let [previous (:session @stream)] (stop-stream! previous))
+    (let [url (js/URL. "/api/agent/observation/stream" (.-href js/location))
+          params (.-searchParams url)
+          closed! #(when (stream-current? session generation)
+                     (rf/dispatch-sync [::stream-closed session generation]))]
+      (set! (.-protocol url) (if (= "https:" (.-protocol url)) "wss:" "ws:"))
+      (.set params "session" session)
+      (.set params "profile" profile)
+      (when base (.set params "base" base))
+      (reset! stream {:session session :generation generation})
+      (try
+        (let [socket (js/WebSocket. (.-href url))]
+          (swap! stream assoc :socket socket)
+          (set! (.-onmessage socket)
+                #(when (stream-current? session generation)
+                   (rf/dispatch-sync [::stream-envelope session generation (.-data %)])))
+          (set! (.-onclose socket) closed!))
+        (catch :default _ (swap! stream assoc :retry (js/setTimeout closed! 0)))))))
+
+(rf/reg-fx ::disconnect stop-stream!)
+
+(rf/reg-fx ::retry
+  (fn [[session generation attempt]]
+    (stop-stream! session)
+    (reset! stream {:session session
+                    :retry (js/setTimeout #(rf/dispatch-sync [::reconnect session generation])
+                                          (min 5000 (* 250 (js/Math.pow 2 attempt))))})))
+
+(rf/reg-fx ::ack
+  (fn [[session generation token]]
+    (let [socket (:socket @stream)]
+      (when (and (stream-current? session generation) socket (= 1 (.-readyState socket)))
+        (try (.send socket (js/JSON.stringify (clj->js {:op "ack" :token token})))
+             (catch :default _ (.close socket 4000 "Observation acknowledgement failed")))))))
+
 (defn- owner [db] (projection/identity-of (:show db)))
 
 (defn- active-state [db]
@@ -20,32 +73,88 @@
     (when-let [state (get-in db state-path)]
       (if (= (owner db) (:owner state))
         state
-        (assoc (select-keys state [:session :profile]) :owner (owner db))))))
+        (-> state
+            (dissoc :snapshot :delta :section :pending :error :follow-base)
+            (assoc :owner (owner db)))))))
+
+(defn- latest-token [{:keys [delta snapshot]}] (:token (or delta snapshot)))
+
+(defn- connect-stream [db {:keys [session profile follow-base hidden? follow?] :as state}]
+  (if (and follow? (not hidden?))
+    (let [base (when (= follow-base (latest-token state)) follow-base)
+          state (-> state (assoc :stream-status :connecting :follow-base base)
+                    (update :generation (fnil inc 0)))]
+      {:db (assoc-in db state-path state)
+       ::connect {:session session :generation (:generation state) :profile profile
+                  :base base}})
+    {:db (assoc-in db state-path state)}))
 
 (rf/reg-event-db ::open
-  (fn [db [_ session]]
+  (fn [db [_ session hidden?]]
     (if (= :observation (get-in db [:debug :tab]))
-      (assoc-in db state-path {:session session :profile "compact" :owner (owner db)})
+      (assoc-in db state-path {:session session :profile "compact" :owner (owner db) :hidden? hidden?})
       db)))
 
-(rf/reg-event-db ::close
-  (fn [db [_ session]]
+(rf/reg-event-fx ::close
+  (fn [{:keys [db]} [_ session]]
     (if (= session (get-in db (conj state-path :session)))
-      (update db :debug dissoc :observation)
-      db)))
+      {:db (update db :debug dissoc :observation) ::disconnect session}
+      {:db db})))
 
-(rf/reg-event-db ::profile
-  (fn [db [_ profile]]
+(rf/reg-event-fx ::profile
+  (fn [{:keys [db]} [_ profile]]
     (let [{:keys [pending] :as state} (active-state db)]
       (if (and state (nil? pending) (some #{profile} profiles) (not= profile (:profile state)))
-        (assoc-in db state-path (assoc (select-keys state [:session :owner]) :profile profile))
-        db))))
+        (connect-stream db (-> state
+                               (dissoc :snapshot :delta :section :error :follow-base :attempt)
+                               (assoc :profile profile)))
+        {:db db}))))
+
+(rf/reg-event-fx ::follow
+  (fn [{:keys [db]} [_ session]]
+    (let [{:keys [owner pending follow? hidden?] :as state} (active-state db)]
+      (when (= session (:session state))
+        (if follow?
+          {:db (assoc-in db state-path (assoc state :follow? false :stream-status :paused))
+           ::disconnect session}
+          (when (and (:runtime-id owner) (nil? pending))
+            (connect-stream db (-> state (dissoc :error :attempt)
+                                   (assoc :follow? true :stream-status (when hidden? :hidden))))))))))
+
+(rf/reg-event-fx ::visibility
+  (fn [{:keys [db]} [_ session hidden?]]
+    (let [state (active-state db)]
+      (when (and (= session (:session state)) (not= (boolean (:hidden? state)) hidden?))
+        (let [state (assoc state :hidden? hidden?)]
+          (if (and hidden? (:follow? state))
+            {:db (assoc-in db state-path (assoc state :stream-status :hidden)) ::disconnect session}
+            (connect-stream db state)))))))
+
+(defn- live-state [db session generation]
+  (let [state (active-state db)]
+    (when (and (:follow? state) (not (:hidden? state))
+               (= session (:session state)) (= generation (:generation state)))
+      state)))
+
+(defn- retry-stream [db {:keys [session generation attempt] :or {attempt 0} :as state}]
+  {:db (assoc-in db state-path (assoc state :stream-status :reconnecting :attempt (min 5 (inc attempt))))
+   ::retry [session generation attempt]})
+
+(rf/reg-event-fx ::stream-closed
+  (fn [{:keys [db]} [_ session generation]]
+    (when-let [state (live-state db session generation)]
+      (when (not= :reconnecting (:stream-status state)) (retry-stream db state)))))
+
+(rf/reg-event-fx ::reconnect
+  (fn [{:keys [db]} [_ session generation]]
+    (when-let [state (live-state db session generation)]
+      (when (= :reconnecting (:stream-status state)) (connect-stream db state)))))
 
 (rf/reg-event-fx ::read
   (fn [{:keys [db]} [_ kind request-id]]
-    (let [{:keys [owner session profile pending snapshot delta] :as state} (active-state db)
-          base (when (= kind :delta) (:token (or delta snapshot)))]
-      (when (and session (:runtime-id owner) (nil? pending) (or (= kind :snapshot) base))
+    (let [{:keys [owner session profile pending follow?] :as state} (active-state db)
+          base (when (= kind :delta) (latest-token state))]
+      (when (and session (:runtime-id owner) (nil? pending) (not follow?) (or (= kind :snapshot) base))
         (let [params (js/URLSearchParams. (clj->js (cond-> {:session session :profile profile}
                                                     base (assoc :base base))))]
           {:db (assoc-in db state-path (-> state
@@ -83,7 +192,7 @@
                  (= epoch (some-> identity (aget "epoch")))
                  (= runtime-id (aget identity "runtime"))
                  (= (observation-id show-id) (aget identity "show"))
-                 (string? token)
+                 (string? token) (re-matches #"[A-Za-z0-9-]{1,64}" token)
                  (or (= "snapshot" kind)
                      (and (= "delta" kind) base (= base (field "base")) (array? changes))))
         {:kind kind :token token :base (field "base") :digest (field "digest")
@@ -94,15 +203,28 @@
          :text text}))
     (catch :default _ nil)))
 
+(defn- install-envelope [state result]
+  (if (= "snapshot" (:kind result))
+    (-> state (assoc :snapshot result :section "clock") (dissoc :delta))
+    (assoc state :delta result)))
+
+(rf/reg-event-fx ::stream-envelope
+  (fn [{:keys [db]} [_ session generation text]]
+    (when-let [{:keys [owner profile follow-base] :as state} (live-state db session generation)]
+      (when (not= :reconnecting (:stream-status state))
+        (if-let [result (envelope text profile owner follow-base)]
+          {:db (assoc-in db state-path (-> state (install-envelope result)
+                                           (assoc :stream-status :following :follow-base (:token result) :attempt 0)))
+           ::ack [session generation (:token result)]}
+          (retry-stream db state))))))
+
 (rf/reg-event-db ::received
   (fn [db [_ session request-id text]]
     (if-let [{:keys [owner profile pending] :as state} (pending-state db session request-id)]
       (let [state (dissoc state :pending)]
         (assoc-in db state-path
                   (if-let [result (envelope text profile owner (:base pending))]
-                    (if (= "snapshot" (:kind result))
-                      (-> state (assoc :snapshot result :section "clock") (dissoc :delta))
-                      (assoc state :delta result))
+                    (install-envelope state result)
                     (assoc state :error "The server returned an unexpected observation."))))
       db)))
 
@@ -161,29 +283,57 @@
       [:pre {:aria-label "Delta JSON" :tab-index 0} (pretty-json delta nil)]]
      [:p.debug-empty "Read a delta after a snapshot to inspect the changes."])])
 
+(defn- watch-page! [session]
+  (let [page-active? (volatile! true)
+        visibility! #(rf/dispatch-sync [::visibility session (or (not @page-active?) (.-hidden js/document))])
+        hide! #(do (vreset! page-active? false) (visibility!))
+        show! #(do (vreset! page-active? true) (visibility!))]
+    (.addEventListener js/document "visibilitychange" visibility!)
+    (.addEventListener js/window "pagehide" hide!)
+    (.addEventListener js/window "pageshow" show!)
+    (fn []
+      (.removeEventListener js/document "visibilitychange" visibility!)
+      (.removeEventListener js/window "pagehide" hide!)
+      (.removeEventListener js/window "pageshow" show!)
+      (stop-stream! session))))
+
 (defn panel []
   (r/with-let [session (str "studio-debug-" (random-uuid))
-               _ (rf/dispatch [::open session])]
-    (let [{:keys [owner profile pending snapshot delta section error]} @(rf/subscribe [::state])
-          enabled? (and (:runtime-id owner) (nil? pending))]
+               _ (rf/dispatch [::open session (.-hidden js/document)])
+               unwatch! (watch-page! session)]
+    (let [{:keys [owner profile pending snapshot delta section error follow? stream-status]} @(rf/subscribe [::state])
+          available? (and (:runtime-id owner) (nil? pending))
+          manual? (and available? (not follow?))]
       [:section.debug-observation {:aria-label "Agent observation"}
        [:div.debug-observation-tools
         [:label "Profile"
          [:select {:value (or profile "compact") :disabled (boolean pending)
-                   :on-change #(rf/dispatch [::profile (.. % -target -value)])}
+                   :on-change #(rf/dispatch-sync [::profile (.. % -target -value)])}
           (for [profile profiles] ^{:key profile} [:option {:value profile} profile])]]
-        [:button.button {:type "button" :disabled (not enabled?)
+        [:button.button {:type "button" :disabled (not manual?)
                          :on-click #(rf/dispatch [::read :snapshot (random-uuid)])}
          "Read snapshot"]
-        [:button.button {:type "button" :disabled (not (and enabled? snapshot))
+        [:button.button {:type "button" :disabled (not (and manual? snapshot))
                          :on-click #(rf/dispatch [::read :delta (random-uuid)])}
-         "Read delta"]]
+         "Read delta"]
+        [:button.button {:type "button" :disabled (not (or follow? available?))
+                         :on-click #(rf/dispatch-sync [::follow session])}
+         (if follow? "Pause" "Follow live")]]
        [:div.debug-observation-status
-        [:span "Manual reads"]
         [:code "tolglow-agent-obs/1"]
         [:small "Session " [:code session]]
-        [:span {:role "status"} (cond pending "Reading committed state…" error error)]]
+        [:span {:role "status"}
+         (cond
+           pending "Reading committed state…"
+           error error
+           :else (case stream-status
+                   :connecting "Connecting to live observations…"
+                   :following "Following live"
+                   :reconnecting "Reconnecting to live observations…"
+                   :hidden "Live observations suspended while hidden"
+                   :paused "Paused"
+                   "Manual reads"))]]
        [:div.debug-observation-results
         [snapshot-view snapshot section]
         [delta-view delta]]])
-    (finally (rf/dispatch [::close session]))))
+    (finally (unwatch!) (rf/dispatch [::close session]))))
