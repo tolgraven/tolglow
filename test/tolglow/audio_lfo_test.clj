@@ -326,7 +326,7 @@
                 (if (zero? n) -1 (do (System/arraycopy bytes @position out offset n) (swap! position + n) n))))
      :close! #(swap! closed inc)}))
 
-(defn- gated-pcm-source [bytes blocks closed]
+(defn- gated-pcm-source [bytes ^LinkedBlockingQueue blocks closed]
   (let [source (pcm-source bytes 800 closed)]
     (assoc source :read! (fn [buffer offset length]
                            (if (= :eof (.take blocks))
@@ -413,6 +413,7 @@
         closed (atom 0)
         bytes (fixtures/pcm16-bytes (fixtures/passage :delay-synth {:sample-rate 8000.0 :bpm 120.0 :bars 2}))
         model (control/new-show {:time-ms 5000.0
+                                 :rig {:fixtures [{:id :head :universe 1 :address 1 :channels {:dimmer 1}}]}
                                  :transport {:playing? true :bpm 120.0 :beat 18.0 :time-ms 5000.0}})
         rt (capture-runtime {:model model
                              :audio-options {:open-source! (fn [_] (gated-pcm-source bytes blocks closed))}})
@@ -431,7 +432,7 @@
                                                {:default? true :sample-rate 8000.0 :block-frames 400}
                                                (show/audio-callbacks rt))]
           (dotimes [_ 11] (.offer blocks :block))
-          (is (= 8.0 (:start-beat (deref entered 5000 nil))))
+          (is (= 8.0 (:start-beat (deref entered 5000 nil))) (pr-str (:error (capture/status owner))))
           (at! rt 5010.0 :command {:op :show/restart})
           (is (= 1 (:epoch (show/snapshot rt))))
           (is (= (:run-id handle) (capture/active-run-id owner)))
@@ -460,19 +461,21 @@
         results (atom [])
         handle (capture/start! manager {:default? true :sample-rate 8000.0 :block-frames 400}
                                {:events! identity
-                                :clock! (constantly {:playing? true :bpm 120.0 :beat 0.0 :time-ms 0.0})
+                                :clock! (constantly {:playing? true :bpm 120.0 :beat 0.0 :time-ms 0.0
+                                                     :source :manual :epoch 0 :confidence 1.0})
                                 :shape-specs! #(if @fenced? (do (deliver observed-fence true) nil) specs)
                                 :shapes! (fn [{:keys [bass]}] (swap! results conj bass) (deliver first-shape bass))})]
     (try
       (dotimes [_ 11] (.offer blocks :block))
-      (is (= 1 (:seq (deref first-shape 5000 nil))))
+      (is (= 1 (:seq (deref first-shape 5000 nil))) (pr-str (:error (capture/status manager))))
       (reset! fenced? true)
       (.offer blocks :block)
       (is (true? (deref observed-fence 5000 nil)))
       (reset! fenced? false)
       (dotimes [_ 20] (.offer blocks :block))
       (.offer blocks :eof)
-      (is (= :completed (:status (deref (:result handle) 5000 nil))))
+      (let [result (deref (:result handle) 5000 nil)]
+        (is (= :completed (:status result)) (pr-str (select-keys result [:status :error]))))
       (is (= [1 2] (mapv :seq @results)))
       (is (= [[0.0 1.0] [2.0 3.0]] (mapv (comp (juxt :start-beat :end-beat) :window) @results)))
       (finally
