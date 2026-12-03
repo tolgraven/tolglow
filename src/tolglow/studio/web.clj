@@ -297,7 +297,9 @@
                          (vector? (get-in json-params [:page :cells])))
                     (update-in [:page :cells] #(into {} (map (fn [{:keys [x y cue-id]}] [[x y] cue-id])) %))
                     (and (= operation :definition) (contains? json-params :source))
-                    (assoc :definition (data/read-edn (:source json-params))))]
+                    (assoc :definition (data/read-edn (:source json-params)))
+                    (#{:definition :composition-run} operation)
+                    (assoc :origin (listener-source json-params)))]
       (await-acknowledgement (submit! operation payload) (:receipt-id payload)))))
 
 (def ^:private history-operations #{:history/undo :history/redo :history/select})
