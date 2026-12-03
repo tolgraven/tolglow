@@ -1,0 +1,7 @@
+Tolglow 808c904d (exact)
+Afterglow 8c4cb0646dbf185c70d39b3b1cd267f87eb602e9
+
+FAIL in (blocked-display-writes-leave-output-untouched-through-an-epoch-change) (output_isolation_test.clj:498)
+expected: (= 2 (+ (:pending (retirements runtime)) (:retired (retirements runtime))))
+  actual: (not (= 2 3))
+{:result {:test 1, :pass 18, :fail 1, :error 0}, :reads [{:pending 2, :retired 0} {:pending 2, :retired 0} {:pending 2, :retired 0} {:pending 1, :retired 1} {:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}

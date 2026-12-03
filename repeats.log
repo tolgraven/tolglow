@@ -1,0 +1,14 @@
+Tolglow 85437bdcc1b53ea7faf32ed90334c6ca4bad7e5c (exact)
+Afterglow 8c4cb0646dbf185c70d39b3b1cd267f87eb602e9
+{:trial 0, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 1, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 2, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 3, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 4, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 5, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 6, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 7, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 8, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 9, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 10, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
+{:trial 11, :result {:test 1, :pass 19, :fail 0, :error 0}, :reads [{:pending 1, :retired 1} {:pending 1, :retired 1} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2} {:pending 0, :retired 2}]}
