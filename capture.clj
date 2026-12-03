@@ -87,7 +87,8 @@
             (show/tick! runtime 126)
             (let [next (sample)]
               (assert (= 2 (get-in next [:versions :deferred])))
-              [before fallback next]))))
+              (submit-at! runtime 127 :response {:id :mute :params [:draw] :range [0.0 0.0]})
+              [before fallback next (sample)]))))
       (finally (show/stop! runtime)))))
 
 (let [[mode tolglow-pin afterglow-pin edn-path rows-path] *command-line-args*
@@ -99,16 +100,21 @@
                 (fn [_ model patch] (prediction/frame model patch [] (:time-ms model))))
       captured (run-capture preview)
       forecasted-red (get-in (second captured) [:hypothetical :channels-1-through-8 5])
+      response (last captured)
+      dimmers (fn [kind] (mapv (get-in response [kind :channels-1-through-8]) [0 4]))
       result {:tolglow tolglow-pin :afterglow afterglow-pin
               :java (System/getProperty "java.version")
               :entry (if use-owner? 'tolglow.show/hypothetical-frame 'tolglow.automation.prediction/frame)
-              :universe 1 :red-channel 6 :frames captured}]
+              :universe 1 :red-channel 6 :frames (vec (take 3 captured))
+              :authored-zero-response response}]
   (assert (= (if use-owner? 77 230) forecasted-red))
+  (assert (= [0 0] (dimmers :committed)))
+  (assert (= (if use-owner? [0 0] [51 51]) (dimmers :hypothetical)))
   (when use-owner? (assert (every? :equal-512-bytes? captured)))
   (with-open [writer (io/writer edn-path)]
     (binding [*out* writer] (pprint/pprint result)))
   (with-open [writer (io/writer rows-path)]
-    (doseq [{:keys [show-time-ms committed hypothetical]} captured]
+    (doseq [{:keys [show-time-ms committed hypothetical]} (:frames result)]
       (.write writer (str show-time-ms "," (get-in committed [:channels-1-through-8 5]) ","
                           (get-in hypothetical [:channels-1-through-8 5]) "," (:digest committed) "\n"))))
   (shutdown-agents))

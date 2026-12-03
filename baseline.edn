@@ -55,4 +55,22 @@
     :digest
     "5e4bfb3f52b9ce4c059c7bd7fd06af76fd8e9eec9db4e36f14f308a3250970b4"},
    :equal-512-bytes? true,
-   :no-state-or-capture-write? true}]}
+   :no-state-or-capture-write? true}],
+ :authored-zero-response
+ {:show-time-ms 127,
+  :frame-number 7,
+  :versions
+  {:current 1, :rejected 2, :deferred 2, :registered-deferred 2},
+  :resolved-deferred-wave nil,
+  :committed
+  {:channels-1-through-8 [0 102 0 0 0 230 0 0],
+   :bytes 512,
+   :digest
+   "3d8da56c6b29676baaba582921902e34f095fb7e5f9707967042c6a162dc7642"},
+  :hypothetical
+  {:channels-1-through-8 [51 102 0 0 51 230 0 0],
+   :bytes 512,
+   :digest
+   "5e4bfb3f52b9ce4c059c7bd7fd06af76fd8e9eec9db4e36f14f308a3250970b4"},
+  :equal-512-bytes? false,
+  :no-state-or-capture-write? true}}

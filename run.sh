@@ -9,7 +9,7 @@ proof_dir=$(mktemp -d "${TMPDIR:-/tmp}/tolglow-850-capture.XXXXXX")
 trap 'rm -rf -- "$proof_dir"' EXIT
 mkdir -p "$proof_dir"/{baseline,candidate,afterglow,tmp,cache,home}
 baseline=3097d6e878a736c8b1875bdba10496682c882f04
-candidate=a392aaf184945019c29bbac7374c4f5b0eb62507
+candidate=19b985cc6e6cc0c925662ac65b9fff8135ace8a8
 afterglow=b191f62a1a4f48bf97af9c85d461fa2254aa32e6
 printf 'Tolglow baseline %s\nTolglow candidate %s\nAfterglow %s\n' "$baseline" "$candidate" "$afterglow"
 git -C "$tolglow_repo" archive "$baseline" project.clj dev/tolglow/build_manifest.clj src resources | tar -xf - -C "$proof_dir/baseline"

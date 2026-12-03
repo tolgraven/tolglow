@@ -16,10 +16,15 @@ The committed values come from the runtime's in-memory DMX sink. The forecasts c
 
 The table shows universe 1 channel 6, the deferred fixture's red byte. Every sample asserts that the forecast leaves owner state identity and capture history intact. The candidate matches all 512 captured bytes at each recorded sample. The renderer for the figure checks that the owner capture digests match across the two source pins. [Baseline raw capture](baseline.edn) · [Candidate raw capture](candidate.edn)
 
+At 127 ms an authored multiply response of zero is active for both running
+cues. The owner and candidate yield dimmer bytes `[0 0]`. The baseline
+forecast yields `[51 51]`. The EDN records this fourth sample separately from
+the media's reload sequence.
+
 | Source | Commit |
 | --- | --- |
 | Tolglow baseline | `3097d6e878a736c8b1875bdba10496682c882f04` |
-| Tolglow candidate | `a392aaf184945019c29bbac7374c4f5b0eb62507` |
+| Tolglow candidate | `19b985cc6e6cc0c925662ac65b9fff8135ace8a8` |
 | Afterglow, both runs | `b191f62a1a4f48bf97af9c85d461fa2254aa32e6` |
 
 ## Reproduce
@@ -32,7 +37,7 @@ bash run.sh /path/to/tolglow /path/to/afterglow ./capture
 
 The script exports the pinned source trees, uses only a capture sink and writes the two EDN files, their chart data, a PNG and a GIF. The millisecond values are explicit virtual clock inputs. The capture addresses the fallback frame and its neighboring samples. [Capture harness](capture.clj) · [Runner](run.sh) · [Figure generator](draw.py)
 
-The paired source regression run on OpenJDK 21.0.13 passed 117 tests and 2,205 assertions, including the ambient pause and held-position packet comparisons.
+The focused source suites cover the committed-input forecast, authored response envelopes, transport pause and held-position packet comparisons. The capture ran on OpenJDK 21.0.13.
 
 ```sh
 AFTERGLOW_ROOT=/path/to/afterglow lein test \
@@ -40,5 +45,6 @@ AFTERGLOW_ROOT=/path/to/afterglow lein test \
   tolglow.studio.aim-paths-host-test \
   tolglow.automation.policy-test tolglow.lighting-budget-test \
   tolglow.effects.state-migration-test tolglow.effects.modulation-reload-test \
-  tolglow.block-bindings-test
+  tolglow.block-bindings-test tolglow.composition.response-test \
+  tolglow.transport-pause-test
 ```
