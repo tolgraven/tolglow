@@ -401,7 +401,6 @@
                     (if (zero? n)
                       {:status (if @(:cancelled? run) :stopped :completed) :analyzer-state state}
                       (let [nominal-start (+ origin (* 1000.0 (/ cursor (:sample-rate config))))
-                            nominal-end (+ nominal-start (* 1000.0 (/ n (:sample-rate config))))
                             arrived (now-ms)
                             _ (when-not (finite? arrived)
                                 (throw (failure :invalid-clock "Capture clock must be finite")))
@@ -409,7 +408,10 @@
                             ;; still buffers was captured after this block ended.
                             buffered-ms (* 1000.0 (/ (or (:buffered-frames read) 0) (:sample-rate config)))
                             _ (when-let [t @tracker]
-                                (let [next (drift/observe t (- nominal-end origin) (- arrived nominal-end buffered-ms))]
+                                ;; Keep fit boundaries in sample-clock time so the
+                                ;; absolute host clock cannot round a block across one.
+                                (let [position-ms (/ (* 1000.0 (+ cursor n)) (:sample-rate config))
+                                      next (drift/observe t position-ms (- arrived origin position-ms buffered-ms))]
                                   (vreset! tracker (update next :correction-ms max (- nominal-start)))))
                             correction (if-let [t @tracker] (:correction-ms t) 0.0)
                             drift-metrics (if-let [t @tracker] (assoc (drift/metrics t) :block-frames block-frames)
