@@ -321,13 +321,13 @@ resampling are tracked in [#884](https://github.com/tolgraven/tolglow/issues/884
 
 ### Exchange a chase between a strip and a matrix
 
-Pass the two layout IDs and the source rig to `fallback/candidates`. Use an
-open `:path` strip with one pixel per column of the `:grid` matrix. In this
-recipe `strip-model` and `matrix-model` are exported show models, and
-`strip-chase` and `strip-cue` are the authored effect and cue on the strip.
+Pass the two layout IDs and the source rig to `fallback/candidates`. In this
+example an open `:path` strip has one pixel per column of the `:grid` matrix.
+`strip-model` and `matrix-model` are exported show models, and `strip-chase`
+and `strip-cue` are the authored effect and cue on the strip.
 
 ```clojure
-(def extrusion
+(def matrix-fallbacks
   (fallback/candidates matrix-model
     {:attribute :density
      :source-rig (:rig strip-model)
@@ -336,7 +336,7 @@ recipe `strip-model` and `matrix-model` are exported show models, and
      :effect strip-chase
      :cue strip-cue}))
 
-(def matrix-cue (first (:candidates extrusion)))
+(def matrix-cue (first (filter #(= :extrude (:id %)) (:candidates matrix-fallbacks))))
 
 (fallback/candidates strip-model
   (merge (select-keys matrix-cue [:effect :cue])
@@ -353,20 +353,46 @@ carries one logical row back to strip wire order. Both follow the grid's
 indices start at zero. Omit `:sample-row` for the unique middle row of an
 odd-height matrix. An even-height matrix requires a row choice.
 
+`:unroll` follows one path across the matrix. It starts at the grid origin,
+follows `column-step` on even rows, and reverses direction on odd rows. The
+logical path works with both straight and serpentine wiring. Equal pixel
+counts produce a one-for-one mapping. A larger matrix samples the nearest
+source center using `index / (pixel-count - 1)` on each path. A tie goes to
+the earlier strip pixel. The open strip needs at least two pixels and the grid needs
+at least two rows and columns. Strip-to-matrix unroll requires at least as
+many matrix pixels as strip pixels.
+
+Extrusion remains the default when the strip count equals the column count.
+To prefer a snake on ordinary generated layouts, save the density order on
+the target show. Use the actual source and target fixture-type IDs when every
+pixel in each layout has the same declared type.
+
+```clojure
+(show/submit! matrix-runtime :settings
+  {:scope :capability-substitution
+   :values {:fixture-pair [:pixel-layout/path :pixel-layout/grid]
+            :attribute :density
+            :order [:unroll :extrude :blocks :sample-point :sample-row]}})
+```
+
+Export the updated target model before deriving again. The first eligible
+candidate in the saved order becomes the default. Use `:order nil` on the same
+pair to restore the built-in order.
+
 Scope the cue to the full source layout using its fixture IDs or patch group.
 Individual color and dimmer outputs can address subsets of that layout.
 Position and surface-UV reads retain the source pixel's coordinates. The
 translated expressions still evaluate on the new cue's beat clock. The report
-lists mapped source and destination pixels by logical column. A missing pixel,
-an unmatched column count, or an output addressed outside the layout causes a
-refusal. Unknown layout orientation remains a rig layout authoring choice.
+lists source and destination pixels by logical column or snake path position.
+A missing pixel or an output addressed outside the layout causes a refusal.
+Extrusion and row sampling require equal strip and column counts.
 
 Use the REPL to derive the candidate. Its effect and cue publish and launch
 through ordinary REPL or Studio definition authoring. Version an existing
 entry before publishing revised content. Layout assignment in Studio is
 tracked in [#883](https://github.com/tolgraven/tolglow/issues/883). Other
-density projections, including resampling across unequal widths, are tracked
-in [#884](https://github.com/tolgraven/tolglow/issues/884).
+density projections, including dominant-axis projection and downsampling, are
+tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
 
 ### Sample a gradient parameter
 

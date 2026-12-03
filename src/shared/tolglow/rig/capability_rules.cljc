@@ -8,8 +8,12 @@
   {:schema "xrig-rules/1"
    :rows {:zoom [:preserve-degrees :preserve-footprint :fixed-beam]
           :aim [:travel-to-level :travel-to-colour :static :drop]
-          :density [:blocks :sample-point :extrude :sample-row]
+          :density [:blocks :sample-point :extrude :sample-row :unroll]
           :white [:white-to-rgb]}})
+
+(def layout-type-ids
+  "Stable fixture-pair IDs for density preferences on untyped pixel layouts."
+  {:path :pixel-layout/path :grid :pixel-layout/grid})
 
 (def max-overrides 128)
 
@@ -26,12 +30,13 @@
     (and (vector? order) (= (count row) (count order)) (= (set row) (set order)))))
 
 (defn- expand-saved-order [attribute order]
-  (if (= :density attribute)
-    (case order
-      [:blocks] (get-in table [:rows :density])
-      ([:blocks :sample-point] [:sample-point :blocks]) (into order [:extrude :sample-row])
-      order)
-    order))
+  (let [saved (when (vector? order) (set order))
+        earlier (when (and (= :density attribute) (vector? order) (= (count order) (count saved)))
+                  (some #{saved} [#{:blocks} #{:blocks :sample-point}
+                                  #{:blocks :sample-point :extrude :sample-row}]))]
+    (if earlier
+      (into order (remove earlier) (get-in table [:rows :density]))
+      order)))
 
 (defn- refuse! [path message]
   (throw (ex-info message {:code :invalid-capability-rules :path path})))

@@ -581,19 +581,21 @@
          (not-any? #{:position :surface-uv}
                    (map first (mapcat :inputs outputs))))))
 
-(defn- audition-density [model base id effect cue entries target-ids by-source report]
-  (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
-        outputs (into [] (keep (fn [output]
+(defn- density-proposal [model patch budget-context id effect cue entries target-ids by-source report]
+  (let [outputs (into [] (keep (fn [output]
                                  (let [targets (into [] (mapcat by-source) (distinct (:targets output)))]
                                    (when (seq targets) (assoc output :targets targets))))) entries)
         proposal {:id id :report report
                   :effect (assoc effect :targets target-ids :outputs outputs)
                   :cue (assoc cue :selector {:fixture-ids target-ids})}]
+    (assoc (audition-group model patch budget-context (mapv (:by-id patch) target-ids) proposal) :id id)))
+
+(defn- audition-density [model base id effect cue entries target-ids by-source report]
+  (let [patch (render/compile-patch (get-in model [:rig :fixtures]))]
     (candidate-results
      (assoc base :target-ids target-ids)
-     [(assoc (audition-group model patch (budget/planning-context model patch)
-                             (mapv (:by-id patch) target-ids) proposal)
-             :id id)])))
+     [(density-proposal model patch (budget/planning-context model patch)
+                        id effect cue entries target-ids by-source report)])))
 
 (defn- density-block-candidates
   [model {:keys [source-heads target-layouts effect cue]}]
@@ -708,27 +710,68 @@
 
 (defn- layout-geometry [source target]
   (let [direction (mapv (comp layout-kind :spec) [source target])
-        strip (if (= [:strip :matrix] direction) source target)
-        matrix (if (= [:strip :matrix] direction) target source)
-        {:keys [rows columns]} (:spec matrix)]
+        forward? (= [:strip :matrix] direction)
+        [strip matrix] (if forward? [source target] [target source])
+        {:keys [rows columns]} (:spec matrix)
+        strip-count (count (:heads strip))
+        width-matches? (= columns strip-count)]
     (when (and (#{[:strip :matrix] [:matrix :strip]} direction)
-               (< 1 rows) (< 1 columns) (= columns (count (:heads strip))))
-      {:id (if (= [:strip :matrix] direction) :extrude :sample-row)
-       :strip strip :matrix matrix})))
+               (< 1 rows) (< 1 columns) (< 1 strip-count))
+      (let [eligible (if forward?
+                       (cond-> #{}
+                         width-matches? (conj :extrude)
+                         (<= strip-count (count (:heads matrix))) (conj :unroll))
+                       (if width-matches? #{:sample-row} #{}))]
+        (when (seq eligible)
+          {:forward? forward? :eligible eligible :strip strip :matrix matrix})))))
+
+(defn- homogeneous-layout-type [{:keys [heads]}]
+  (let [ids (into #{} (map :fixture-type-id) heads)]
+    (when (= 1 (count ids)) (first ids))))
+
+(defn- layout-candidate-order [model source target forward?]
+  (let [types (mapv homogeneous-layout-type [source target])
+        {:keys [path grid]} rules/layout-type-ids
+        [source-type target-type] (if (every? rules/fixture-type-id? types) types
+                                     (if forward? [path grid] [grid path]))]
+    (rules/candidate-order model :density {:fixture-type-id source-type} {:fixture-type-id target-type})))
 
 (defn- matrix-row [{:keys [spec heads]} row]
   (mapv #(nth heads (pixel-layout/grid-wire-index spec row %)) (range (:columns spec))))
 
-(defn- layout-mapping [{:keys [id strip matrix]} row]
+(defn- nearest-strip-index [path-index strip-count path-count]
+  ;; Round the exact normalized distance to the closest source center. At a
+  ;; midpoint choose the earlier strip head without floating-point rounding.
+  (let [end (dec path-count)
+        numerator (* path-index (dec strip-count))]
+    (quot (+ (* 2 numerator) (dec end)) (* 2 end))))
+
+(defn- unroll-mapping [strip-ids matrix]
+  (let [path (into [] (mapcat (fn [row]
+                               (let [pixels (matrix-row matrix row)]
+                                 (if (odd? row) (rseq pixels) pixels))))
+                   (range (get-in matrix [:spec :rows])))
+        placements (reduce-kv (fn [groups index pixel]
+                                (let [source-index (nearest-strip-index index (count strip-ids) (count path))]
+                                  (update groups source-index conj (:id pixel))))
+                              (vec (repeat (count strip-ids) [])) path)]
+    (mapv (fn [index source-id target-ids]
+            {:source-pixel-index index :source-id source-id :target-ids target-ids})
+          (range) strip-ids placements)))
+
+(defn- layout-mapping [{:keys [strip matrix]} id row]
   (let [strip-ids (mapv :id (:heads strip))
         rows (get-in matrix [:spec :rows])]
-    (if (= :extrude id)
+    (case id
+      :extrude
       (let [{:keys [spec heads]} matrix]
         (mapv (fn [column source-id]
                 {:column column :source-id source-id
                  :target-ids (mapv (fn [r] (:id (nth heads (pixel-layout/grid-wire-index spec r column))))
                                    (range rows))})
               (range) strip-ids))
+      :unroll (unroll-mapping strip-ids matrix)
+      :sample-row
       (mapv (fn [column source target-id]
               {:row row :column column :source-id (:id source) :target-ids [target-id]})
             (range) (matrix-row matrix row) strip-ids))))
@@ -786,6 +829,28 @@
                  [entry]))
              entries outputs)))
 
+(defn- audition-layouts [model base source target geometry row effect cue entries outputs]
+  (let [{:keys [forward? eligible]} geometry
+        order (filterv eligible (layout-candidate-order model source target forward?))
+        patch (render/compile-patch (get-in model [:rig :fixtures]))
+        budget-context (budget/planning-context model patch)
+        selected (into #{} (mapcat :targets) entries)
+        proposals (mapv (fn [id]
+                          (let [report (layout-mapping geometry id row)
+                                by-source (into {} (map (juxt :source-id :target-ids)) report)
+                                target-ids (into [] (comp (filter #(selected (:source-id %)))
+                                                          (mapcat :target-ids)) report)]
+                            (if (empty? target-ids)
+                              {:id id :reason :no-layout-sample-output}
+                              (density-proposal model patch budget-context id effect cue
+                                                (spatial-layout-entries (:heads source) by-source entries outputs)
+                                                target-ids by-source report)))) order)
+        result (candidate-results base proposals)]
+    (cond
+      (:default result) (assoc result :target-ids (get-in result [:candidates 0 :effect :targets]))
+      (= :no-layout-sample-output (:reason (first proposals))) (assoc result :reason :no-layout-sample-output)
+      :else result)))
+
 (defn- layout-density-candidates
   [model {:keys [source-rig source-layout target-layout sample-row effect cue] :as request}]
   (let [base (dissoc (result-base :density nil) :target-id)
@@ -801,7 +866,7 @@
       (try
         (let [source (pixel-layout-entry source-rig source-layout)
               target (pixel-layout-entry (:rig model) target-layout)
-              {:keys [id matrix] :as geometry} (when (and source target) (layout-geometry source target))
+              {:keys [forward? matrix] :as geometry} (when (and source target) (layout-geometry source target))
               n-rows (get-in matrix [:spec :rows])
               explicit-row? (contains? request :sample-row)
               row (if explicit-row? sample-row (when (and n-rows (odd? n-rows)) (quot n-rows 2)))
@@ -812,27 +877,19 @@
           (cond
             (nil? geometry) (fail :incompatible-pixel-layout)
             invalid-head (assoc (fail :invalid-source-coordinates) :fixture-id (:id invalid-head))
-            (and (= :extrude id) explicit-row?) (fail :unexpected-sample-row)
-            (and (= :sample-row id) (nil? row) (not explicit-row?)) (fail :ambiguous-sample-row)
-            (and (= :sample-row id) (not (and (integer? row) (<= 0 row (dec n-rows)))))
+            (and forward? explicit-row?) (fail :unexpected-sample-row)
+            (and (not forward?) (nil? row) (not explicit-row?)) (fail :ambiguous-sample-row)
+            (and (not forward?) (not (and (integer? row) (<= 0 row (dec n-rows)))))
             (fail :invalid-sample-row)
             (seq errors) (assoc base :reason :invalid-effect :errors errors)
             cue-error (merge base cue-error)
             :else
             (if-let [entries (layout-entries source-rig source-ids effect (:selector cue))]
-              (let [{:keys [outputs block-plan shader]} (compiler/compile-plan effect)
-                    report (layout-mapping geometry row)
-                    by-source (into {} (map (juxt :source-id :target-ids)) report)
-                    selected (into #{} (mapcat :targets) entries)
-                    target-ids (into [] (comp (filter #(selected (:source-id %))) (mapcat :target-ids)) report)]
+              (let [{:keys [outputs block-plan shader]} (compiler/compile-plan effect)]
                 (cond
                   (not (density-outputs? (set source-ids) entries)) (fail :layouts-need-scoped-rgb-outputs)
                   (or block-plan shader (some :video outputs)) (fail :unsupported-layout-effect)
-                  (empty? target-ids) (fail :no-layout-sample-output)
-                  :else
-                  (audition-density model base id effect cue
-                                    (spatial-layout-entries (:heads source) by-source entries outputs)
-                                    target-ids by-source report)))
+                  :else (audition-layouts model base source target geometry row effect cue entries outputs)))
               (fail :unsupported-layout-scope))))
         (catch clojure.lang.ExceptionInfo error
           (let [{layout-error :rig/error :keys [path]} (ex-data error)]
@@ -854,7 +911,9 @@
   and :source-samples (destination fixture ID to {:layout-id :pixel-index}),
   where each zero-based pixel index names one explicit point in its layout.
   Supply :source-rig, :source-layout, and :target-layout for strip/matrix
-  substitution at matching column counts. An optional zero-based :sample-row
+  substitution. Extrusion and row sampling use matching column counts. A
+  forward unroll maps an open strip along the matrix's logical serpentine
+  path for equal counts and upsampling. An optional zero-based :sample-row
   chooses a matrix row. The unique middle row is used when omitted."
   [model {:keys [attribute target-id] :as request}]
   (case attribute
