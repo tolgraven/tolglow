@@ -16,6 +16,7 @@
             [tolglow.json-schema :as schema]
             [tolglow.perf.mixed-rig :as mixed]
             [tolglow.show :as show]
+            [tolglow.signal-tracks :as tracks]
             [tolglow.studio :as studio]
             [tolglow.transit :as transit])
   (:import [java.io ByteArrayInputStream]
@@ -149,6 +150,53 @@
     (is (= 64 (count (distinct one))) "the observed state changes on every frame")
     (is (= one (digests {:workers 1})) "replayed")
     (is (= one (digests {:workers 2})) "two effect workers")))
+
+(defn- commit-replay-frame! [rt t commands]
+  (let [receipts (mapv #(show/submit! rt :command %) commands)]
+    (show/tick! rt t)
+    (mapv #(deref % 2000 ::missing) receipts)))
+
+(defn- observed-level [rt instance-id]
+  (let [snapshot (show/agent-observation rt {:profile :full})]
+    {:digest (get snapshot "digest")
+     :level (get-in snapshot ["run" "rows" instance-id 9 "level"])}))
+
+(defn- archived-take-observations [workers]
+  (let [source (io/resource "tolglow/signal_tracks/version-one-ordered.transit.json")
+        bundle (tracks/validate-bundle (transit/decode (slurp source)))
+        rt (show/create-runtime {:workers workers :workspace-options nil
+                                 :sink {:send! (fn [_ _])}})
+        owner-model #(get @(:state rt) :model)
+        launch (fn [id] {:op :cue/launch :cue-id id :command-id (name id)
+                         :launch {:mode :persistent} :source push})]
+    (try
+      (let [receipts (commit-replay-frame! rt 0.0 (mapv launch [:ember :breathe]))
+            ember (:instance-id (first receipts))
+            start (tracks/replay-start (tracks/replay-cursor bundle) (owner-model))]
+        (is (= [:accepted :accepted] (mapv :status receipts)))
+        (loop [frame 1 cursor start observations [(observed-level rt ember)]]
+          (if (> frame 32)
+            (do (is (= [2 0 []] ((juxt :delivered :skipped :pending) cursor)))
+                observations)
+            (let [t (* frame frame-ms)
+                  [rows remaining] (tracks/due cursor t)
+                  acks (commit-replay-frame! rt t (mapv tracks/replay-command rows))]
+              (when (seq rows)
+                (is (= (count rows) (count (filter #(= :accepted (:status %)) acks)))))
+              (recur (inc frame) (tracks/replay-observe remaining (owner-model))
+                     (conj observations (observed-level rt ember)))))))
+      (finally (show/stop! rt)))))
+
+(deftest archived-controller-take-replays-the-same-observation-at-every-tick
+  ;; The archived take wrote Ember twice on the same beat, from two Push
+  ;; sessions. The second value must win even when two effects can run in parallel.
+  (let [serial (archived-take-observations 1)]
+    (is (= 33 (count (set (map :digest serial)))))
+    (is (not= 0.35 (:level (first serial))))
+    (is (every? #(= 0.35 (:level %)) (rest serial)))
+    (doseq [workers [1 2 2]]
+      (testing (str workers " worker(s)")
+        (is (= serial (archived-take-observations workers)))))))
 
 (deftest a-parameter-edit-addresses-one-cell
   (let [rt (runtime)]
