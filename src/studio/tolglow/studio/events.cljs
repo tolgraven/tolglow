@@ -464,6 +464,15 @@
 
 (declare settle-rig-pending)
 
+(defn settle-agent-goal-draft
+  "Retire a saved draft when the show projection reaches its acknowledged revision."
+  [db]
+  (let [saved-at (get-in db [:ui :agent-goals :awaiting])
+        shown-at (get-in db [:show :revision])]
+    (if (and (some? saved-at) (some? shown-at) (<= saved-at shown-at))
+      (update-in db [:ui :agent-goals] dissoc :draft :awaiting)
+      db)))
+
 (defn- staged-requests-changed? [db show]
   (and (or (seq (get-in db [:ui :cue-staging :requests])) (get-in db [:ui :cue-staging :error-ref]))
        (let [before (:show db)]
@@ -493,6 +502,7 @@
                              :server-projection server :server-presentation presentation)
                     settle-history
                     spatial-drafts/settle
+                    settle-agent-goal-draft
                     (assoc-in [:ui :page-id] (if (some #(= page-id (:id %)) (:pages show)) page-id (:id (first (:pages show))))))
         updated (settle-connection-drafts updated (:server-presentation db) (get-in db [:server-projection :view]))
         updated (cond-> updated

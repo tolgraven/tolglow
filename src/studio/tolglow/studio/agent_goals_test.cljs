@@ -20,7 +20,8 @@
     :palette [{:at {:phrase 0} :colors [[0.9 0.1 0.02]]} {:at {:phrase 12} :colors [[0.35 0.02 0.3]]}]}])
 
 (defn- db [& [ui]]
-  {:show {:epoch 4 :runtime-id "rt" :agent-goals {:active active :limit 8 :text-limit 600}}
+  {:show {:epoch 4 :runtime-id "rt" :show-id "main" :revision 4
+          :agent-goals {:active active :limit 8 :text-limit 600}}
    :session "browser-1" :connection {:connected? true} :ui {:agent-goals ui}})
 
 (defn- run [db event]
@@ -28,6 +29,15 @@
   (:effects (interceptor/execute event (remove #(= :do-fx (:id %)) (registrar/get-handler :event (first event))))))
 
 (defn- next-db [db event] (:db (run db event)))
+
+(defn- project-goals [db revision rows]
+  (let [view (-> (:show db)
+                 (assoc :revision revision :frame-number revision)
+                 (assoc-in [:agent-goals :active] rows))]
+    (next-db (assoc db :stream-id "stream")
+             [:studio/stream-frame (:session db) "stream"
+              {:protocol projection/protocol :kind :full :token (str "rev-" revision)
+               :identity (projection/identity-of view) :view view}])))
 
 (defn- html [db] (renderToStaticMarkup (r/as-element [goals/view db])))
 
@@ -112,23 +122,32 @@
 
 (deftest the-editor-closes-on-the-acknowledged-revision
   (let [saving (next-db (db {:draft (assoc (goals/draft-from-goal (second active)) :text "Deeper violet")}) [::goals/save])
-        token (get-in saving [:ui :agent-goals :pending])]
+        token (get-in saving [:ui :agent-goals :pending])
+        ack [::goals/sent token {:status "accepted" :goal-id "g-2" :goal-revision 2 :revision 5}]
+        revised (assoc-in active [1 :revision] 2)
+        removed [(first active)]]
     (testing "a queued reply keeps the draft and says so"
       (let [queued (next-db saving [::goals/sent token {:status "pending" :message "Command remains queued"}])]
         (is (some? (goals/editing queued)))
         (is (re-find #"role=\"status\"[^>]*>Command remains queued" (html queued)))))
     (testing "an accepted save keeps the editor until the projection shows that revision"
-      (let [acked (next-db saving [::goals/sent token {:status "accepted" :goal-id "g-2" :goal-revision 2}])]
-        (is (= "Deeper violet" (:text (goals/editing acked))) "the old projection is still revision 1")
-        (is (nil? (goals/editing (assoc-in acked [:show :agent-goals :active 1 :revision] 2))))))))
+      (let [acked (next-db saving ack)]
+        (is (= "Deeper violet" (:text (goals/editing acked))) "the old projection is still revision 4")
+        (doseq [settled [(project-goals acked 5 revised)
+                         (next-db (project-goals saving 5 revised) ack)
+                         (project-goals acked 6 removed)]]
+          (is (nil? (goals/editing settled)))
+          (is (nil? (get-in settled [:ui :agent-goals :awaiting])))
+          (is (nil? (goals/editing (project-goals settled 7 removed)))
+              "later removal cannot resurrect the saved draft"))))))
 
 (deftest typing-during-save-keeps-a-draft-for-the-acknowledged-goal
   (let [draft (assoc (goals/draft-from-goal (second active)) :text "Deeper violet")
         saving (next-db (db {:draft draft}) [::goals/save])
         token (get-in saving [:ui :agent-goals :pending])
-        ack [::goals/sent token {:status "accepted" :goal-id "g-2" :goal-revision 2}]
+        ack [::goals/sent token {:status "accepted" :goal-id "g-2" :goal-revision 2 :revision 5}]
         type-more [::goals/field :text "Deeper violet at the end"]
-        projected (fn [db] (assoc-in db [:show :agent-goals :active 1 :revision] 2))]
+        projected (fn [db] (project-goals db 5 (assoc-in active [1 :revision] 2)))]
     (is (nil? (:fx (run saving [::goals/save]))) "a second save cannot replace the pending one")
     (is (nil? (:fx (run saving [::goals/send {:op :remove :id "g-2"}]))) "another command cannot replace it either")
     (doseq [edited [(-> saving (next-db type-more) projected (next-db ack))
@@ -146,7 +165,7 @@
           token (get-in saving [:ui :agent-goals :pending])
           edited (-> saving
                      (next-db [::goals/field :text "Warm through the opening"])
-                     (next-db [::goals/sent token {:status "accepted" :goal-id "g-3" :goal-revision 1}]))
+                     (next-db [::goals/sent token {:status "accepted" :goal-id "g-3" :goal-revision 1 :revision 5}]))
           [[_ request]] (:fx (run edited [::goals/save]))]
       (is (= {:op :edit :id "g-3" :expected-revision 1
               :changes {:scope "section" :text "Warm through the opening"}}

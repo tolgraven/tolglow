@@ -146,17 +146,7 @@
      [:down "Move down" (when (< r n) {:op :reorder :id id :order (inc r) :expected-order r :expected-revision revision})]
      [:remove "Remove" {:op :remove :id id :expected-revision revision}]]))
 
-(defn acknowledged?
-  "Whether the projection shows the goal revision a save was acknowledged at."
-  [db {:keys [id revision]}]
-  (some #(and (= id (wire (:id %))) (>= (:revision %) revision)) (goals db)))
-
-(defn editing
-  "The open draft, unless its save was acknowledged and the projection
-  already shows that revision."
-  [db]
-  (let [{:keys [draft awaiting]} (get-in db ui-path)]
-    (when (and draft (not (and awaiting (acknowledged? db awaiting)))) draft)))
+(defn editing [db] (get-in db (conj ui-path :draft)))
 
 (defn request
   "The Studio HTTP effect for a command. The listener names the source; the
@@ -221,21 +211,22 @@
 
 (rf/reg-event-db ::sent
   (fn [db [_ token ack]]
-    (answered db token
-              (fn [ui]
-                (cond
-                  (not= "accepted" (wire (:status ack)))
-                  ;; Queued but not yet applied: keep the draft and say so.
-                  (-> ui (dissoc :saving) (assoc :notice (or (:message ack) "The show has not applied this yet")))
+    (-> (answered db token
+                  (fn [ui]
+                    (cond
+                      (not= "accepted" (wire (:status ack)))
+                      ;; Queued but not yet applied: keep the draft and say so.
+                      (-> ui (dissoc :saving) (assoc :notice (or (:message ack) "The show has not applied this yet")))
 
-                  (:saving ui)
-                  (let [id (wire (:goal-id ack))
-                        revision (:goal-revision ack)]
-                    ;; Later typing stays open and can be saved against this revision.
-                    (cond-> (-> ui (dissoc :saving) (update :draft assoc :id id :expected-revision revision))
-                      (= (:saving ui) (:draft ui)) (assoc :awaiting {:id id :revision revision})))
+                      (:saving ui)
+                      (let [id (wire (:goal-id ack))
+                            revision (:goal-revision ack)]
+                        ;; Later typing stays open and can be saved against this goal revision.
+                        (cond-> (-> ui (dissoc :saving) (update :draft assoc :id id :expected-revision revision))
+                          (= (:saving ui) (:draft ui)) (assoc :awaiting (:revision ack))))
 
-                  :else ui)))))
+                      :else ui)))
+        events/settle-agent-goal-draft)))
 
 (rf/reg-event-db ::failed
   (fn [db [_ token message]] (answered db token #(-> % (dissoc :saving) (assoc :error (str message))))))
