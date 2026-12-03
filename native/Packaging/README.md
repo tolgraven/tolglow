@@ -32,7 +32,7 @@ For example, place this in `show.clj` to start a preview with no physical output
 
 Include `:web-server` in the startup order. The desktop window owns its own loopback listener on an OS-assigned port. Stop Show or quit the window to close the show and run configured shutdown handlers. The command-line equivalent for a packaged app is `open -a "Tolglow Studio" --args --open-show "/path/to/show"`.
 
-The **Full JVM Clojure** engine uses the bundled Core Audio and CoreMIDI helpers for Connections. Refresh shows the native inventory without starting audio capture or opening MIDI endpoints for control. Start capture explicitly or configure it in the chosen show. macOS may ask for audio input permission on the first capture. The packager builds both helpers from the revisions in the application source archive.
+Both macOS engines use the bundled Core Audio and CoreMIDI helpers for Connections. Refresh shows the native inventory without starting audio capture or opening MIDI endpoints for control. Start capture explicitly or configure it in the chosen show. macOS may ask for audio input permission on the first capture. The packager builds both helpers from the revisions in the application source archive.
 
 ## Edit the application
 
