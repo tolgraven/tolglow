@@ -169,6 +169,60 @@
   ;; ArtDMX payload starts after the 18-byte header.
   (boolean (some (fn [packet] (some #(not (zero? %)) (drop 18 packet))) packets)))
 
+(deftest deferred-predictive-fields-follow-their-program
+  (let [definition (assoc wave :keyframes {:interval {:ms 100}})
+        model (-> (control/new-show {:show-id "shared-fields-predictive" :rig {:fixtures rig}})
+                  (bench/command :publish {:op :registry/publish :kind :effects :definition definition})
+                  (bench/command :cue-a {:op :cue/put :cue {:id :wave-a :effect-id :wave}})
+                  (bench/command :cue-b {:op :cue/put :cue {:id :wave-b :effect-id :wave}}))
+        evaluator reuse/evaluator
+        owner (Thread/currentThread)]
+    (doseq [overlap? [false true]]
+      (testing (if overlap? "one instance ends while another shares the program"
+                            "the only instance ends immediately after its first predictive frame")
+        (let [created (atom [])
+              sink (bench/capture-sink)
+              clock (volatile! 0.0)]
+          (with-redefs [reuse/evaluator (fn [declaration calculate]
+                                         (let [bound (evaluator declaration calculate)]
+                                           (when (:shared-outputs? declaration)
+                                             (swap! created conj [bound (Thread/currentThread)]))
+                                           bound))]
+            (let [runtime (show/create-runtime {:model model :workspace-options nil :sink sink :workers 2
+                                                :worker-timeout-ms 2000
+                                                :compute-backend :distributed :physical-now-ms #(deref clock)})
+                  frame! (fn [time-ms command]
+                           (vreset! clock (double time-ms))
+                           (vreset! (:latest sink) [])
+                           (let [reply (show/submit! runtime :command command)]
+                             (show/tick! runtime (double time-ms))
+                             (let [ack (deref reply 5000 {:status :timeout})]
+                               (is (= :accepted (:status ack)) (pr-str command))
+                               ack)))]
+              (try
+                (is (empty? @created) "predictive sampling is lazy")
+                (let [first-id (:instance-id (frame! 25 {:op :cue/launch :cue-id :wave-a}))
+                      bindings (set (keep (fn [[bound _]] (when (reuse/retains? bound) bound)) @created))]
+                  (is (= 2 (count bindings)) "the real sampler retained both shared fields")
+                  (is (not-any? #(identical? owner (second %)) @created)
+                      "the sampler initialized on an effect worker")
+                  (is (= bindings (set (show/retained-pure-bindings runtime))))
+                  (is (lit? @(:latest sink)))
+                  (if overlap?
+                    (let [second-id (:instance-id (frame! 50 {:op :cue/launch :cue-id :wave-b}))]
+                      (is (= #{first-id second-id} (set (keys (get-in @(:state runtime) [:model :instances])))))
+                      (frame! 75 {:op :instance/end :instance-id first-id})
+                      (is (= #{second-id} (set (keys (get-in @(:state runtime) [:model :instances])))))
+                      (is (= bindings (set (show/retained-pure-bindings runtime))))
+                      (is (every? reuse/retains? bindings))
+                      (is (lit? @(:latest sink)))
+                      (frame! 100 {:op :instance/end :instance-id second-id}))
+                    (frame! 50 {:op :instance/end :instance-id first-id}))
+                  (is (empty? (get-in @(:state runtime) [:model :instances])))
+                  (is (not-any? reuse/retains? bindings))
+                  (is (empty? (show/retained-pure-bindings runtime))))
+                (finally (show/stop! runtime))))))))))
+
 (deftest stopped-transport-retains-shared-fields-above-sixteen-thousand-pixels
   (let [{:keys [playing stopped held released instances retained-after-release]} (run-large-show)
         later (rest stopped)]

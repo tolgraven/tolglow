@@ -386,6 +386,12 @@
                    false))
                outputs)))
 
+(defn pure-bindings
+  "Return the program's binding collection, or nil. The lazy predictive CPU
+  sampler can add bindings to this reference on its first evaluation."
+  [step]
+  (::pure-bindings (meta step)))
+
 (defn compile-effect
   "Compile the live backend. Future keyframes retain owned numeric samples. A
   deferred GPU rig uses its equivalent CPU field evaluator for predictive
@@ -396,7 +402,17 @@
    (if (:reactive definition)
      (vary-meta (compiler/compile-effect definition nil nil fixtures)
                 assoc :backend :ordinary :fallback-reasons [:reactive-inputs])
-     (let [step (build-effect definition fixtures options)
+     (let [bind-pure (:bind-pure options)
+           bindings (when bind-pure (atom []))
+           ;; Both the initial build and the lazy CPU sampler close over the
+           ;; same program's collector, wherever their compilation runs.
+           options (cond-> options bindings
+                     (assoc :bind-pure (fn [declaration calculate]
+                                         (let [bound (bind-pure declaration calculate)]
+                                           (swap! bindings conj bound)
+                                           bound))))
+           step (cond-> (build-effect definition fixtures options)
+                  bindings (vary-meta assoc ::pure-bindings bindings))
            backend (:backend (meta step))]
        (cond
          (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)

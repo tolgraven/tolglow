@@ -535,46 +535,24 @@
                 demanded?))
           false (some-> (:response-sample-readers runtime) deref)))
 
-(def ^:private ^:dynamic *pure-bindings*
-  "Collects the pure bindings one program compile creates, or nil."
-  nil)
-
-(defn- bind-pure
-  "reuse/evaluator, recording the binding in the compile that created it."
-  [declaration calculate]
-  (let [bound (reuse/evaluator declaration calculate)]
-    (when-let [^java.util.List collected *pure-bindings*]
-      (.add collected bound))
-    bound))
-
-(defn- recording-bindings
-  "Wrap a definition -> step compiler so each step carries, as ::pure-bindings
-  metadata, the pure bindings its compile created (#875)."
-  [compiler]
-  (fn [definition]
-    (let [collected (java.util.ArrayList.)
-          step (binding [*pure-bindings* collected] (compiler definition))]
-      (if (and (seq collected) (instance? clojure.lang.IObj step))
-        (vary-meta step assoc ::pure-bindings (vec collected))
-        step))))
-
 (defn- release-pure-bindings!
   "A pure binding keeps its last output while its program stays cached, even
   after every instance running it has released. Clear the bindings of
   programs the previous frame ran and this frame did not, so a released or
-  replaced cue retains nothing (#875). Runs on the frame owner, outside any
-  CAS retry."
+  replaced cue retains nothing (#875). Keep each program's live collection
+  so a worker's first predictive sample is visible to the frame owner."
   [runtime used]
-  (when-let [frame-bindings (:pure-bindings runtime)]
-    (doseq [bound @frame-bindings :when (not (contains? used bound))]
+  (when-let [frame-programs (:pure-bindings runtime)]
+    (doseq [bindings @frame-programs :when (not (contains? used bindings))
+            bound @bindings]
       (reuse/clear! bound))
-    (reset! frame-bindings used)))
+    (reset! frame-programs used)))
 
 (defn retained-pure-bindings
   "Pure bindings of the programs the last frame ran that still retain a value.
   For tests and diagnostics."
   [runtime]
-  (filterv reuse/retains? (some-> (:pure-bindings runtime) deref)))
+  (into [] (comp (mapcat deref) (filter reuse/retains?)) (some-> (:pure-bindings runtime) deref)))
 
 (defn- compiler-context
   "The rig's compiler and program cache. `submit` runs compiles off the frame
@@ -582,9 +560,9 @@
   the show's compute session, so a show using them compiles on the owner."
   [fixtures batch? compute-owner submit]
   (let [gpu? (compute/expressions-enabled? compute-owner)
-        options (cond-> {:enabled? batch? :bind-pure bind-pure}
+        options (cond-> {:enabled? batch? :bind-pure reuse/evaluator}
                   gpu? (assoc :prepare-group (compute/group-preparer compute-owner)))]
-    (assoc (programs/context (recording-bindings (batch/compiler-for-rig fixtures options)) (when-not gpu? submit))
+    (assoc (programs/context (batch/compiler-for-rig fixtures options) (when-not gpu? submit))
            :fixtures fixtures)))
 
 (defn- cached-compile [compiler-context]
@@ -3989,11 +3967,11 @@
                    (let [dry (modulation-middleware context)]
                      (waveforms/capture-response dry (response dry))))
                  (comp response modulation-middleware))
-        used-bindings (java.util.concurrent.ConcurrentHashMap/newKeySet)
+        used-program-bindings (java.util.concurrent.ConcurrentHashMap/newKeySet)
         compile-step (fn [definition]
                        (let [compiled ((:compile runtime) definition)
-                             _ (when-let [bindings (::pure-bindings (meta compiled))]
-                                 (.addAll used-bindings bindings))
+                             _ (when-let [bindings (batch/pure-bindings compiled)]
+                                 (.add used-program-bindings bindings))
                              step (spatial-cues/with-aims definition compiled)]
                          ;; Certified literals have no parameter schemas, and
                          ;; these transforms touch only declared parameters.
@@ -4018,7 +3996,7 @@
                                        ;; An audition evaluates serially, off the live worker pool.
                                        (if audition? mapv (executor/mapper (:executor runtime))))
                        :model subscribers/without-frame-overlays model engine-ramps)
-        _ (release-pure-bindings! runtime (set used-bindings))
+        _ (release-pure-bindings! runtime (set used-program-bindings))
         manual-aim (surface-aim/contribution model patch)
         pause-layer (pause-layer! runtime model)
         meter-opts (get-in model [:settings :lighting-capacity])
