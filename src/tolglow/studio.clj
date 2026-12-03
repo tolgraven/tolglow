@@ -141,9 +141,11 @@
                      (and (::web/text-checkpoint-id? payload) (= (:show-id payload) (web/json-data current-id)))
                      (assoc :show-id current-id))]
       (case action
-        :status (when-let [status (show/recovery-status runtime)]
-                  (-> (select-keys status [:runtime-id :show-id :epoch :checkpoints :enabled? :folder :timeline])
-                      (update :timeline #(cond-> (dissoc % :last-error) (:last-error %) (assoc :capture-error? true)))))
+        :status (let [status (select-keys (show/recovery-status runtime)
+                                          [:runtime-id :show-id :epoch :checkpoints :enabled? :folder :timeline])]
+                  (cond-> status
+                    (get-in status [:timeline :last-error])
+                    (update :timeline #(-> % (dissoc :last-error) (assoc :capture-error? true)))))
         :restore
         (let [kind (case (:kind payload)
                      (:recovery "recovery") :recovery

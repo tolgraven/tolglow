@@ -537,7 +537,7 @@
                   (is (connections/restart-requested? (:connections runtime) :sync))
                   (is (empty? @input-opens))
                   (show/activate-recovery! runtime)
-                  (is (await-result #(and (= 3 (count (entries))) (not-any? (comp #{first-id} :id) (entries)))))
+                  (is (await-result #(and (= 3 (count (entries))) (not (.exists ^java.io.File file)))))
                   (is (apply >= (map :captured-at-ms (entries))))
                   (reset! later-ids (set (map :id (entries))))))))
           (finally (show/stop! runtime)))

@@ -98,7 +98,7 @@
     (is (not (contains? (:studio/http loading) :body)))
     (is (str/includes? markup "aria-labelledby=\"show-checkpoint-title\""))
     (is (every? #(str/includes? markup %) ["Working autosave" "Named save" "Previous session"
-                                         "2023-11-14T22:13:20.000Z" "Automatic recovery is off."]))
+                                         "2023-11-14T22:13:20.000Z" "Working autosave is off."]))
     (is (nil? (:studio/http (transition db [:checkpoints/submit]))))
     (is (nil? (get-in (transition db [:checkpoints/confirm :discard :named]) [:db :show-checkpoints :confirmation])))
     (is (= "/api/show/checkpoints/restore" (get-in request [:studio/http :path])))

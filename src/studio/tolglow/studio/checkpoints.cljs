@@ -284,7 +284,7 @@
     (if (string? kind)
       [:<> "Restore the timeline checkpoint from " (timestamp (:captured-at-ms entry))
        "? This replaces the active show and its edit history, including unsaved changes. "
-       "Lighting output follows the restored show on its next rendered frame."]
+       "Connected lighting output follows the restored show on its next rendered frame."]
       (str "Restore " (checkpoint-name kind) "? This replaces the active show, including unsaved changes."))))
 
 (defn folder-explanation
@@ -416,7 +416,7 @@
             catalog-request "Loading checkpoints…"
             catalog-error catalog-error
             feedback (:message feedback)
-            (and current (false? enabled?)) "Automatic recovery is off.")]
+            (and current (false? enabled?)) "Working autosave is off.")]
          (if confirmation
            [:div.checkpoint-confirm {:aria-live "polite"}
             [:p (confirmation-text action kind (checkpoint-entry current kind))]
