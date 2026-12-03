@@ -384,7 +384,12 @@
     (is (< (str/index-of gradient "Pad 1, 1, rgb(0,0,255), stop 2")
            (str/index-of gradient "Pad 8, 8, rgb(255,0,0), stop 1")))
     (is (str/includes? color "Color preview"))
-    (is (str/includes? color "background:rgb(255,0,0)"))))
+    (is (str/includes? color "background:rgb(255,0,0)"))
+    (let [long-ramp (conj (mapv #(hash-map :position (/ % 64) :color [0 0 0]) (range 64))
+                          {:position 1 :color [1 1 1]})
+          long-preview (html "gradient" long-ramp)]
+      (is (str/includes? long-preview "Gradient with 65 stops"))
+      (is (str/includes? long-preview "rgb(255,255,255) 100%)")))))
 
 (deftest a-touched-knob-shows-its-links-in-the-encoder-area
   ;; Transit/JSON delivery turns keywords into strings; both spellings render.

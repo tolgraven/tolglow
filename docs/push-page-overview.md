@@ -80,8 +80,10 @@ One stop gives a solid color. Multiple stops are spaced evenly across the ramp.
 Lift the encoder to apply the draft as one Studio Undo step and return to the
 cue grid. Pads that were held through the transition must lift before they can
 trigger cues again. The palette uses fixed swatches in Poly and Mono
-Aftertouch. Per-pad MPE Glide and Slide and physical pad, LED and on-device
-display verification for these palettes remain open in [#529](https://github.com/tolgraven/tolglow/issues/529).
+Aftertouch. The screen shows the swatch colors. Pad LED messages use the closest
+color in the connection's `:pad-leds :palette`. Per-pad MPE Glide and Slide and
+physical pad, LED and on-device display verification for these palettes remain
+open in [#529](https://github.com/tolgraven/tolglow/issues/529).
 
 ```clojure
 (let [options {:instance-id instance-id :layout :full :seed 0}

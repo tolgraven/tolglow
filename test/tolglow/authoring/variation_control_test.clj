@@ -393,7 +393,7 @@
       (finally (show/stop! runtime)))))
 
 (defn- ratio-pad-session [runtime mode pads options]
-  (let [callback (atom nil) surface (atom nil)
+  (let [callback (atom nil) surface (atom nil) midi-packets (atom [])
         captured {:session-id "push3-encoder-chooser" :user-mode? true :schedule! nil :expression-mode mode
                   :cue-variation-pads? true
                   :layout {:pads (update-vals pads #(hash-map :channel 3 :note %))
@@ -406,13 +406,15 @@
                             :open! (constantly :capture) :render! (fn [_ view] (reset! surface view))
                             :close! (fn [_])}
                   :midi {:open! #(do (reset! callback %) :capture) :close! (fn [_])
-                         :send! (fn [_ batch] (when-not (every? pad-led? batch)
-                                                (throw (ex-info "Unexpected Push 3 MIDI output" {:batch batch}))))}}
+                         :send! (fn [_ batch]
+                                  (when-not (every? pad-led? batch)
+                                    (throw (ex-info "Unexpected Push 3 MIDI output" {:batch batch})))
+                                  (swap! midi-packets into batch))}}
         device (show/connect-device! runtime :push-3 (merge captured options))
         receive! #(@callback %)
         packet! #(while-ticking runtime (fn [] (receive! %)))
         overlay #(:pad-overlay @surface)]
-    {:device device :receive! receive! :packet! packet! :view #(deref surface)
+    {:device device :receive! receive! :packet! packet! :view #(deref surface) :midi-packets midi-packets
      :press! #(packet! [0x93 % 100]) :lift! #(packet! [0x83 % 0])
      :present! #(presentation/presented! @surface) :overlay overlay
      :cell (fn [position] (some #(when (= position (:position %)) %) (:cells (overlay))))}))
@@ -500,9 +502,10 @@
       (let [runtime (show/create-runtime {:model (color-pad-model) :workspace-options nil})]
         (try
           (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
-                {:keys [device packet! press! lift! present! overlay cell]}
+                {:keys [device packet! press! lift! present! overlay cell midi-packets]}
                 (ratio-pad-session runtime mode {[5 3] 13 [1 0] 14 [2 6] 15}
-                                   {:encoder-bindings {:period {:param :gradient} :level {:param :level}}})
+                                   {:encoder-bindings {:period {:param :gradient} :level {:param :level}}
+                                    :pad-leds {:palette {21 [0.14 0.14 0.14] 22 [0.86 1 0.72] 23 [0 0.25 1]}}})
                 value #(get-in (model runtime) [:instances id :params :gradient])
                 instance-ids #(set (keys (:instances (model runtime))))
                 history #(get-in (model runtime) [:control :edit-history])
@@ -510,6 +513,7 @@
             (packet! [0x92 9 127])
             (is (= [:color-pads :gradient initial-gradient]
                    ((juxt :layout :kind :draft) (overlay))))
+            (is (= [[0x90 14 21] [0x90 15 22] [0x90 13 23]] @midi-packets))
             (press! 13)
             (present!)
             (press! 13)
@@ -524,6 +528,7 @@
               (press! 14)
               (is (= draft (:draft (overlay))) "The second pad can arrive before the first redraw receives a receipt")
               (is (= [1 2] (mapv #(-> % cell :order) [[5 3] [1 0]])))
+              (is (= 3 (count @midi-packets)) "A draft redraw keeps already sent pad colors")
               (packet! (if (= mode :mono-aftertouch) [0xd3 127] [0xa3 13 127]))
               (is (= draft (:draft (overlay))))
               (lift! 13)
@@ -535,6 +540,7 @@
               (packet! [0x82 9 0])
               (is (= draft (value)) (pr-str (:last-ack (session/snapshot device))))
               (is (nil? (overlay)))
+              (is (= [[0x80 14 0] [0x80 15 0] [0x80 13 0]] (take-last 3 @midi-packets)))
               (press! 15)
               (present!)
               (lift! 15)

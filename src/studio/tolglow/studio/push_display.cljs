@@ -72,7 +72,7 @@
                                 (let [{:keys [kind draft cells]} overlay]
                                   (assoc (select-keys overlay [:layout :kind :title])
                                          :draft (if (#{:gradient "gradient"} kind)
-                                                  (mapv #(select-keys % [:position :color]) (take 64 draft))
+                                                  (mapv #(select-keys % [:position :color]) draft)
                                                   (vec (take 3 draft)))
                                          :cells (mapv #(select-keys % [:position :color :order]) (take 64 cells))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.

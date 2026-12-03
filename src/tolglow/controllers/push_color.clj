@@ -37,6 +37,8 @@
       prior
       (let [orders (into {} (map-indexed (fn [i {:keys [position]}] [position (inc i)])) picks)]
         {:cache-key selection :stable-pad-choices? true
+         :colors (into {} (map (fn [{:keys [position color]}]
+                                 [position (mapv #(Math/round (* 255.0 %)) color)])) cells)
          :view {:layout layout :basis basis :cells cells}
          :display {:layout layout :kind (get-in basis [:schema :type]) :title (:title basis)
                    :draft draft :cells (mapv #(assoc % :order (get orders (:position %))) cells)}}))))
