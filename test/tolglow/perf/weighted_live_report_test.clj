@@ -1,7 +1,11 @@
 (ns tolglow.perf.weighted-live-report-test
   (:require [clojure.test :refer [deftest is]]
+            [tolglow.perf.weighted-live.gc-pauses :as gc]
             [tolglow.perf.weighted-live.report :as report])
-  (:import [java.util Locale Locale$Category]))
+  (:import [java.io IOException]
+           [java.nio.file Files LinkOption]
+           [java.nio.file.attribute FileAttribute]
+           [java.util Locale Locale$Category]))
 
 (deftest saved-capture-joins-by-target-and-by-delivered-source
   (let [delivery (fn [slot frame-id source-time-ms source]
@@ -46,3 +50,81 @@
     (is (re-find #"Per-render GC pause overlap unknown" printed))
     (is (re-find #"Per-render stage wall times and thread CPU unknown" printed))
     (is (re-find #"Whole-window process CPU 73\.000 ms and JVM collector time 9\.000 ms" printed))))
+
+(deftest saved-capture-bounds-and-unions-recorded-pauses
+  (let [capture {:first-slot 1 :last-slot 3 :period-ms 25 :outputs []
+                 :renders [{:slot 1 :started-at-ms 5 :ready-at-ms 17}
+                           {:slot 2 :started-at-ms 25 :ready-at-ms 29}
+                           {:slot 3 :started-at-ms 40 :ready-at-ms 41}]
+                 :gc-pauses {:status :aligned :event-type "jdk.GCPhasePause"
+                             :clock {:coverage-ns [0 40000000] :offset-ns [1000000 2000000]}
+                             :pauses [{:start-ns 4000000 :end-ns 8000000}
+                                      {:start-ns 7000000 :end-ns 10000000}
+                                      {:start-ns 15250000 :end-ns 19000000}]}}
+        {:keys [slowest] :as analysis} (report/analyze capture 3)
+        unavailable (report/analyze (assoc capture :gc-pauses {:status :unavailable :reason :recording-data-loss}) 3)]
+    (is (= [{:lower-ms 5.0 :upper-ms 7.75 :possible-pauses 3}
+            {:lower-ms 0.0 :upper-ms 0.0 :possible-pauses 0}
+            nil] (mapv :gc-overlap slowest)))
+    (is (every? (comp nil? :gc-overlap) (:slowest unavailable)))
+    (is (re-find #"\[5\.000 ms, 7\.750 ms\] from 3 possible JFR pause" (with-out-str (report/print-analysis analysis))))
+    (is (re-find #"unknown \(outside-recording-coverage\)" (with-out-str (report/print-analysis analysis))))
+    (is (re-find #"unknown \(recording-data-loss\)" (with-out-str (report/print-analysis unavailable))))))
+
+(deftest clock-alignment-refuses-disjoint-brackets-and-data-loss
+  (let [at #(java.time.Instant/ofEpochSecond 0 %)
+        brackets [{:at (at 0) :before-ns 100 :after-ns 200}
+                  {:at (at 1000) :before-ns 1300 :after-ns 1400}]
+        align #'tolglow.perf.weighted-live.gc-pauses/align]
+    (is (= :clock-alignment (:reason (align {:anchors brackets}))))
+    (is (= :missing-clock-anchors (:reason (align {:anchors (take 1 brackets)}))))
+    (is (= :recording-data-loss (:reason (align {:anchors brackets :data-loss? true}))))))
+
+(deftest recorder-setup-failure-cleans-the-temp-file-before-running-the-capture
+  (let [path (Files/createTempFile "test-weighted-gc" ".jfr" (make-array FileAttribute 0))
+        calls (atom 0)
+        no-links (make-array LinkOption 0)]
+    (try
+      (let [capture (fn []
+                      (swap! calls inc)
+                      (is (not (Files/exists path no-links)))
+                      {:renders [:original]})
+            reported (with-redefs-fn {#'gc/unavailable-reason (constantly nil)
+                                      #'gc/temporary-path (constantly path)
+                                      #'gc/anchor-factory #(throw (IOException. "Injected factory failure"))}
+                       #(gc/observe (constantly 0) capture))]
+        (is (= 1 @calls))
+        (is (= {:renders [:original] :gc-pauses {:status :unavailable :reason :recording-setup-failed}} reported)))
+      (finally (Files/deleteIfExists path)))))
+
+(deftest recorder-finalization-or-cleanup-failure-preserves-the-capture
+  (let [path (Files/createTempFile "test-weighted-gc" ".jfr" (make-array FileAttribute 0))
+        calls (atom 0)
+        no-links (make-array LinkOption 0)
+        captured {:renders [:original]}
+        failure (IOException. "Injected recorder failure")
+        producer-failure (ex-info "Injected producer failure" {})
+        capture (fn [] (swap! calls inc) captured)
+        open (fn [owned _] (vswap! owned assoc :path path))]
+    (try
+      (with-redefs-fn {#'gc/unavailable-reason (constantly nil)
+                      #'gc/open-recording! open
+                      #'gc/finish-recording! (fn [& _] (throw failure))}
+        (fn []
+          (is (= (assoc captured :gc-pauses {:status :unavailable :reason :recording-finalization-failed})
+                 (gc/observe (constantly 0) capture)))
+          (is (= 1 @calls))
+          (is (not (Files/exists path no-links)))))
+      (with-redefs-fn {#'gc/unavailable-reason (constantly nil)
+                      #'gc/open-recording! open
+                      #'gc/finish-recording! (constantly {:status :aligned})
+                      #'gc/delete-file! (fn [_] (throw failure))}
+        (fn []
+          (is (= (assoc captured :gc-pauses {:status :unavailable :reason :recording-cleanup-failed})
+                 (gc/observe (constantly 0) capture)))
+          (let [thrown (try
+                         (gc/observe (constantly 0) (fn [] (swap! calls inc) (throw producer-failure)))
+                         (catch Exception error error))]
+            (is (identical? producer-failure thrown))
+            (is (= 3 @calls)))))
+      (finally (Files/deleteIfExists path)))))

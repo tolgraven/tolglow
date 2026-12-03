@@ -8,14 +8,13 @@
             [tolglow.perf.effect-samples :as samples]
             [tolglow.perf.native-timing :as native-timing]
             [tolglow.perf.output-deadlines :as deadlines]
+            [tolglow.perf.weighted-live.gc-pauses :as gc-pauses]
             [tolglow.perf.weighted-live.scene :as scene]
             [tolglow.perf.weighted-live.transport :as transport]
             [tolglow.show :as show])
   (:import [com.sun.management OperatingSystemMXBean ThreadMXBean]
            [java.lang.management ManagementFactory]
            [java.util.concurrent Executors ScheduledExecutorService TimeUnit]))
-
-(defn- now-since [origin] (/ (- (System/nanoTime) origin) 1e6))
 
 (defn- wait-until [clock deadline]
   (let [remaining (- deadline (clock))]
@@ -217,7 +216,7 @@
         (:gpu-budget-ms options) (assoc :native-material-session (compute/status (:compute runtime))))
       (finally (show/stop! runtime)))))
 
-(defn capture [{:keys [pixels warmup slots native-material-budget-ms]
+(defn capture [{:keys [pixels warmup slots native-material-budget-ms gc-pauses?]
                 :or {pixels 20000 warmup 160 slots 240}}]
   (when-not (and (pos-int? pixels) (pos-int? warmup) (pos-int? slots))
     (throw (ex-info "Pixel and slot counts must be positive integers" {})))
@@ -225,7 +224,9 @@
              (not (and (pos-int? native-material-budget-ms) (<= native-material-budget-ms Integer/MAX_VALUE))))
     (throw (ex-info "Native material timing budget must be a positive number of milliseconds" {})))
   (let [{:keys [model volume-ids]} (scene/build pixels)
-        origin (System/nanoTime) clock #(now-since origin)
+        origin (System/nanoTime)
+        clock-ns #(- (System/nanoTime) origin)
+        clock #(/ (clock-ns) 1e6)
         wire (atom []) sink (transport/sink pixels clock wire)
         options (cond-> {:model model :frame-rate 40 :workers 2 :workspace-options nil :recovery false
                          :spatial-sampling (bench/spatial-sampling)
@@ -235,10 +236,11 @@
         first-slot (inc warmup)
         last-slot (+ warmup slots)
         run! #(capture-runtime pixels options sink
-                               (fn [runtime] (record! runtime volume-ids clock wire first-slot last-slot)))]
-    (if native-material-budget-ms
-      (native-timing/observe {:sink sink :first-slot first-slot :last-slot last-slot} run!)
-      (run!))))
+                               (fn [runtime] (record! runtime volume-ids clock wire first-slot last-slot)))
+        capture! (if native-material-budget-ms
+                   #(native-timing/observe {:sink sink :first-slot first-slot :last-slot last-slot} run!)
+                   run!)]
+    (if gc-pauses? (gc-pauses/observe clock-ns capture!) (capture!))))
 
 (defn- successful-native-await? [report]
   (let [ready-slots (into #{} (comp (filter :ready-at-ms) (map :slot)) (:renders report))]
@@ -248,11 +250,23 @@
                       (some #(= [:native-await :returned] ((juxt :stage :outcome) %)) spans)))
                (get-in report [:native-material-timing :frames])))))
 
-(defn -main [path & [pixels warmup slots option budget & extra]]
-  (when (and option (not (and (= "--native-material-timing-ms" option) (some-> budget parse-long) (empty? extra))))
-    (throw (ex-info "Use OUTPUT.edn [pixels warmup slots] [--native-material-timing-ms budget]" {})))
-  (let [config (into {} (keep (fn [[key v]] (when v [key (parse-long v)])))
-                     [[:pixels pixels] [:warmup warmup] [:slots slots] [:native-material-budget-ms budget]])
+(defn- capture-options [options]
+  (loop [[option & rest-options] options, config {}]
+    (let [budget (when (= "--native-material-timing-ms" option) (some-> (first rest-options) parse-long))]
+      (cond
+        (nil? option) config
+        (and (= "--gc-pauses" option) (not (:gc-pauses? config)))
+        (recur rest-options (assoc config :gc-pauses? true))
+        (and budget (not (:native-material-budget-ms config)))
+        (recur (next rest-options) (assoc config :native-material-budget-ms budget))
+        :else (throw (ex-info "Use OUTPUT.edn [pixels warmup slots] [--native-material-timing-ms budget] [--gc-pauses]" {}))))))
+
+(defn -main [path & arguments]
+  (let [[positional options] (split-with #(not (.startsWith ^String % "--")) arguments)
+        [pixels warmup slots & extra] positional
+        _ (when (seq extra) (throw (ex-info "Expected at most pixels, warmup and slots before options" {})))
+        config (into (capture-options options) (keep (fn [[key v]] (when v [key (parse-long v)])))
+                     [[:pixels pixels] [:warmup warmup] [:slots slots]])
         report (capture config)]
     (io/make-parents path)
     (spit path (pr-str report))
@@ -262,5 +276,5 @@
     (when-not (get-in report [:summary :show-output-exercised?])
       (throw (ex-info "Live venue probe did not exercise complete lit and moving output"
                       {:report path})))
-    (when (and budget (not (successful-native-await? report)))
+    (when (and (:native-material-budget-ms config) (not (successful-native-await? report)))
       (throw (ex-info "No ready render recorded a returned native material wait" {:report path})))))
