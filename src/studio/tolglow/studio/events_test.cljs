@@ -111,6 +111,25 @@
            (get-in accepted [:db :show-checkpoints :feedback])))
     (is (= [:checkpoints/refresh] (:dispatch accepted)))))
 
+(deftest timeline-checkpoint-selection-is-read-only-until-the-exact-entry-is-confirmed
+  (let [{:keys [db]} (checkpoint-db)
+        id "1700000000000-c8e35707-2d38-4f2c-a01f-e1c03df9ca54"
+        entry {:id id :captured-at-ms 1700000000000 :bytes 8192}
+        db (assoc-in db [:show-checkpoints :catalog :timeline]
+                     {:enabled? true :entries [entry] :retain 3 :interval-ms 60000 :restorable? true})
+        confirming (transition db [:checkpoints/confirm :restore id])
+        requested (transition (:db confirming) [:checkpoints/submit])
+        markup (renderToStaticMarkup (r/as-element [checkpoints/panel (checkpoints/view-props db)]))]
+    (is (str/includes? markup "Checkpoint timeline"))
+    (is (str/includes? markup "Capture interval 60 s · 1 of 3 retained"))
+    (is (str/includes? markup "8 KiB on disk"))
+    (is (nil? (:studio/http confirming)))
+    (is (= (assoc checkpoint-owner :kind :timeline :checkpoint-id id) (get-in requested [:studio/http :body])))
+    (is (nil? (:studio/http (transition (assoc-in (:db confirming) [:show-checkpoints :catalog :timeline :entries] [])
+                                       [:checkpoints/submit]))))
+    (is (nil? (:studio/http (transition (assoc-in (:db confirming) [:show-checkpoints :catalog :timeline :restorable?] false)
+                                       [:checkpoints/submit]))))))
+
 (def show-folder {:id "5f0c3c1e-0000-4000-8000-000000000001" :file ".tolglow-folder-id"
                   :path "/Users/op/Shows/Club" :new? true})
 

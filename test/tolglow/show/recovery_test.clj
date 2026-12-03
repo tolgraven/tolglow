@@ -3,6 +3,7 @@
             [clojure.data.json :as json]
             [clojure.test :refer [deftest is]]
             [tolglow.application :as app]
+            [tolglow.connections :as connections]
             [tolglow.demo :as demo]
             [tolglow.persistence :as persistence]
             [tolglow.show :as show]
@@ -30,6 +31,10 @@
   (is (= {:enabled? true :interval-ms 10000}
          (select-keys (recovery/options nil) [:enabled? :interval-ms])))
   (is (false? (:enabled? (recovery/options false))))
+  (is (nil? (:timeline (recovery/options nil))))
+  (is (= {:interval-ms 60000 :retain 20} (:timeline (recovery/options {:timeline {}}))))
+  (doseq [timeline [true {:retain 65} {:interval-ms 0}]]
+    (is (thrown? clojure.lang.ExceptionInfo (recovery/options {:timeline timeline}))))
   (with-directory
     (fn [directory]
       (let [file (io/file directory "show.transit")]
@@ -448,3 +453,96 @@
               (is (= [200 {:status :accepted}] (post "discard-prior" (identity) nil)))
               (is (= #{:recovery :named} (set (keys (:checkpoints (status)))))))
             (finally (show/stop! runtime))))))))
+
+
+(deftest timeline-restores-exact-offline-state-and-retains-later-checkpoints
+  (with-directory
+    (fn [directory]
+      (let [audio-opens (atom 0)
+            options {:workspace-options nil :workers 1 :defer-recovery? true
+                     :model (assoc-in (demo/model) [:integrations :audio-capture]
+                                      {:version 1 :config {:default? true} :capture-wanted? true})
+                     :audio-options {:open-source! (fn [_] (swap! audio-opens inc) nil)}
+                     :recovery {:directory directory :enabled? false :timeline {:interval-ms 450 :retain 3}}}
+            runtime (show/start! options (constantly nil))
+            identity #(select-keys (show/recovery-status runtime) [:runtime-id :show-id :epoch])
+            entries #(get-in (show/recovery-status runtime) [:timeline :entries])
+            submit (fn [payload & [authority]]
+                     (deref (show/submit! runtime :command payload authority) 5000 {}))
+            choose (fn [op]
+                     (let [{:keys [current-id position]} (show/operator-history runtime)]
+                       (submit (merge {:runtime-id (:id runtime) :expected-epoch (:epoch (identity))
+                                       :expected-cursor current-id :expected-history-position position} op)
+                               {:operator-id "timeline-test"})))
+            level (fn [cue]
+                    (some (fn [[_ instance]] (when (= cue (:cue-id instance)) (get-in instance [:params :level])))
+                          (get-in @(:state runtime) [:model :instances])))
+            later-ids (atom nil)]
+        (try
+          (let [ember (:instance-id (submit {:op :cue/launch :cue-id :ember :launch {:mode :persistent :params {:level 0.2}}}))
+                ice (:instance-id (submit {:op :cue/launch :cue-id :ice :launch {:mode :persistent :params {:level 0.25}}}))
+                turn (fn [id value]
+                       (let [gesture {:instance-id ember :param :level :control-id "level" :gesture-id id}
+                             phase (fn [payload] (:status (submit (merge gesture payload) {:operator-id "timeline-test"})))]
+                         (is (= :accepted (phase {:op :gesture/begin})))
+                         (is (= :accepted (phase {:op :gesture/sample :sequence 1 :value value})))
+                         (is (= :accepted (phase {:op :gesture/end :last-sequence 1})))))
+                history #(select-keys (show/operator-history runtime) [:current-id :position])]
+            (turn "first" 0.4)
+            (is (= :accepted (:status (choose {:op :history/undo}))))
+            (turn "second" 0.6)
+            (let [before (history) initial (identity)]
+              (is (= [nil 0 0] (mapv :parent-id (:nodes (show/operator-history runtime)))))
+              (is (= [0.6 0.25] [(level :ember) (level :ice)]))
+              (is (empty? (entries)))
+              (show/activate-recovery! runtime)
+              (is (await-result #(seq (entries))))
+              (let [first-id (:id (first (entries)))
+                    file (recovery/timeline-file @(:recovery runtime) (:show-id initial) first-id)]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"reserved" (show/save-show! runtime file)))
+                (is (= :accepted (:status (submit {:op :param/set :instance-id ice :param :level :value 0.8
+                                                  :source {:adapter :sequencer :session-id "sequence"}}))))
+                (is (= before (history)))
+                (is (await-result #(and (> (count (entries)) 1)
+                                        (let [file (recovery/timeline-file @(:recovery runtime) (:show-id initial)
+                                                                           (:id (first (entries))))
+                                              model (some-> file recovery/read-source persistence/read-string :model)]
+                                          (= 0.8 (get-in model [:instances ice :params :level]))))))
+                (let [later-id (:id (first (entries)))
+                      handler (studio/handler runtime)
+                      headers {"accept" "application/transit+json" "content-type" "application/transit+json"}
+                      catalog #(wire/decode (:body (handler {:request-method :get :uri "/api/show/checkpoints" :headers headers})))
+                      restore (fn [owner id]
+                                (let [response (handler {:request-method :post :uri "/api/show/checkpoints/restore" :headers headers
+                                                         :body (java.io.StringReader. (wire/encode (assoc owner :kind :timeline :checkpoint-id id)))})]
+                                  [(:status response) (wire/decode (:body response))]))]
+                  (is (= {:enabled? true :interval-ms 450 :retain 3 :restorable? true}
+                         (dissoc (:timeline (catalog)) :entries)))
+                  (is (empty? (:checkpoints (catalog))))
+                  (is (= [0.6 0.8] [(level :ember) (level :ice)]))
+                  (is (= :timeline-unavailable (:code (second (restore initial "../recovery")))))
+                  (is (= :accepted (:status (second (restore initial first-id)))))
+                  (is (= [0.6 0.25] [(level :ember) (level :ice)]))
+                  (is (= before (history)))
+                  (is (= [nil 0 0] (mapv :parent-id (:nodes (show/operator-history runtime)))))
+                  (is (= :stale-checkpoint-session (get-in (second (restore initial later-id)) [:details :code])))
+                  (is (= :accepted (:status (deref (show/load-timeline-checkpoint! runtime later-id) 5000 {}))))
+                  (is (= [0.6 0.8] [(level :ember) (level :ice)]))
+                  (is (connections/restart-requested? (:connections runtime) :audio))
+                  (is (= 0 @audio-opens))
+                  (is (await-result #(and (= 3 (count (entries))) (not-any? (comp #{first-id} :id) (entries)))))
+                  (is (apply >= (map :captured-at-ms (entries))))
+                  (reset! later-ids (set (map :id (entries))))))))
+          (finally (show/stop! runtime)))
+        (let [options (-> options (assoc-in [:recovery :timeline] nil) (dissoc :model))
+              preview (show/start! options (constantly nil))
+              live (show/start! options (constantly {:send! (fn [& _]) :close! (fn [])}))]
+          (try
+            (let [{:keys [enabled? entries]} (:timeline (show/recovery-status preview))]
+              (is (false? enabled?))
+              (is (= 3 (count entries)))
+              (is (some @later-ids (map :id entries)))
+              (is (false? (get-in (show/recovery-status live) [:timeline :restorable?])))
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without a lighting output"
+                                    (show/load-timeline-checkpoint! live (:id (first entries))))))
+            (finally (show/stop! preview) (show/stop! live))))))))

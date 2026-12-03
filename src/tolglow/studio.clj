@@ -141,8 +141,9 @@
                      (and (::web/text-checkpoint-id? payload) (= (:show-id payload) (web/json-data current-id)))
                      (assoc :show-id current-id))]
       (case action
-        :status (select-keys (show/recovery-status runtime)
-                            [:runtime-id :show-id :epoch :checkpoints :enabled? :folder])
+        :status (when-let [status (show/recovery-status runtime)]
+                  (-> (select-keys status [:runtime-id :show-id :epoch :checkpoints :enabled? :folder :timeline])
+                      (update :timeline #(cond-> (dissoc % :last-error) (:last-error %) (assoc :capture-error? true)))))
         :restore
         (let [kind (case (:kind payload)
                      (:recovery "recovery") :recovery
@@ -150,9 +151,13 @@
                      (:prior "prior") :prior
                      (:legacy "legacy") :legacy
                      (:legacy-prior "legacy-prior") :legacy-prior
+                     (:timeline "timeline") :timeline
                      (throw (ex-info "Unknown show checkpoint kind" {})))
               receipt-id (str (random-uuid))]
-          (deref (show/load-latest-show! runtime kind identity receipt-id) checkpoint-wait-ms
+          (deref (if (= :timeline kind)
+                   (show/load-timeline-checkpoint! runtime (:checkpoint-id payload) identity receipt-id)
+                   (show/load-latest-show! runtime kind identity receipt-id))
+                 checkpoint-wait-ms
                  {:status :pending :receipt-id receipt-id :message "Restore remains queued"}))
         :discard-prior
         (if (show/discard-prior-recovery! runtime identity)
@@ -164,7 +169,8 @@
           {:status :rejected :message "The checkpoint from before the update is no longer offered"})))
     (catch clojure.lang.ExceptionInfo error
       (let [code (:code (ex-data error))]
-        (if (#{:legacy-busy :legacy-resolved :legacy-unavailable :show-stopped} code)
+        (if (#{:legacy-busy :legacy-resolved :legacy-unavailable :show-stopped
+               :timeline-preview-only :timeline-unavailable} code)
           {:status :rejected :code code :message (ex-message error)}
           (throw error))))
     (catch java.io.IOException error

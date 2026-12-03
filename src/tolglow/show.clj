@@ -4731,7 +4731,8 @@
                                             (first (filter (comp #{:param/changed} :type) (:events result))))]
                         (when-let [candidate (:candidate result)]
                           (vswap! retired conj (connections/commit-restore! (:connections runtime) candidate))
-                          (vreset! restored-generation (:generation (connections/status (:connections runtime))))
+                          (when-not (get-in message [:payload :timeline-restore?])
+                            (vreset! restored-generation (:generation (connections/status (:connections runtime)))))
                           (let [{:keys [session-id lease after-restore!]} authority]
                             (vreset! restoring-device (when after-restore! (assoc authority :receipt reply)))
                             (reset! (:device-reconnects runtime) (if after-restore! {session-id lease} {})))
@@ -5008,7 +5009,7 @@
 
 (declare ^:private check-restored-signal-save!)
 
-(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory]}]
+(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?]}]
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
@@ -5048,8 +5049,9 @@
                                {model :model result :result}
                                (legacy-tracks/prepare restored sidecar-directory
                                                      #(check-restored-signal-save! runtime prepared % frame-output))]
-                           {:model model :frame-output frame-output :candidate (assoc prepared :model model)
-                            :signal-track-recovery result})
+                           (cond-> {:model model :frame-output frame-output :candidate (assoc prepared :model model)
+                                    :signal-track-recovery result}
+                             timeline-restore? (assoc :timeline-restore? true)))
                          (if (= :calibration type)
                            (do
                              (when (= :solved (:op payload)) (throw (ex-info "Solve results must be computed by the host" {})))
@@ -6199,7 +6201,9 @@
                                          [kind {:modified-at-ms (.lastModified ^java.io.File file)}])))
                             (into [:recovery :named :prior] (keys recovery/legacy-kinds)))]
       (cond-> (assoc (merge status identity) :runtime-id (:id runtime)
-                     :checkpoints checkpoints :available (set (keys checkpoints)))
+                     :checkpoints checkpoints :available (set (keys checkpoints))
+                     :timeline (assoc (recovery/timeline-status owner show-id)
+                                      :restorable? (nil? (get-in runtime [:sink :send!]))))
         (not= show-id (get-in status [:last-saved :show-id])) (dissoc :last-saved)
         (:show-folder runtime) (assoc :folder (:show-folder runtime))))))
 
@@ -6250,11 +6254,12 @@
 
 (def ^:private legacy-kinds (set (keys recovery/legacy-kinds)))
 
-(defn- import-checkpoint! [runtime show-id epoch {:keys [source sidecar-directory]} receipt-id]
+(defn- import-checkpoint! [runtime show-id epoch {:keys [source sidecar-directory timeline-restore?]} receipt-id]
   (enqueue! runtime :import {:runtime-id (:id runtime) :expected-epoch epoch
                              :expected-source-show-id show-id :source source}
             nil
             (cond-> {:sidecar-directory sidecar-directory}
+              timeline-restore? (assoc :timeline-restore? true)
               receipt-id (assoc :checkpoint-request {:id receipt-id
                                                      :identity {:runtime-id (:id runtime) :show-id show-id :epoch epoch}}))))
 
@@ -6313,6 +6318,25 @@
                             (some-> (recovery/latest-file owner show-id kind) read!)))]
          (when-not checkpoint (throw (ex-info "Show checkpoint is unavailable" {:kind kind :show-id show-id})))
          (import-checkpoint! runtime show-id epoch checkpoint receipt-id))))))
+
+(defn load-timeline-checkpoint!
+  "Restore an exact retained snapshot in preview, including its committed edit
+  tree. The normal import validation and epoch fence apply. Saved audio and sync
+  requests stay stopped. The selected file and newer snapshots remain available
+  under the usual retention limit. See recovery-status for IDs and identity."
+  ([runtime id] (load-timeline-checkpoint! runtime id nil nil))
+  ([runtime id expected receipt-id]
+   (require-off-owner-import! runtime)
+   (when (get-in runtime [:sink :send!])
+     (throw (ex-info "Restore timeline checkpoints in a preview show without a lighting output" {:code :timeline-preview-only})))
+   (let [{:keys [show-id epoch]} (capture-checkpoint-identity runtime expected)
+         owner (some-> (:recovery runtime) deref)
+         selected (when owner
+                    (recovery/read-selected-source #(recovery/timeline-file owner show-id id) [show-id id]))]
+     (when-not selected
+       (throw (ex-info "That timeline checkpoint is unavailable. Refresh to see retained snapshots."
+                       {:code :timeline-unavailable})))
+     (import-checkpoint! runtime show-id epoch (assoc selected :timeline-restore? true) receipt-id))))
 
 (defn dismiss-legacy-recovery!
   "Stop offering the checkpoints from before per-folder recovery to this and
@@ -7132,7 +7156,8 @@
 (defn start!
   "Start the scheduled show in preview or with :ola or :artnet. An embedded
   host may supply its own sink opener. Set :recovery false to disable the
-  automatic working checkpoint, or supply :interval-ms and :directory."
+  automatic working checkpoint, or supply :interval-ms and :directory. An opt-in
+  :timeline map under :recovery independently defines its :interval-ms and :retain."
   ([] (start! {}))
   ([options] (start! options output/open-sink!))
   ([{:keys [frame-rate defer-recovery?] :or {frame-rate 40} :as options} open-sink!]
