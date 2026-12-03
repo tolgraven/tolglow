@@ -241,9 +241,12 @@
       (run!))))
 
 (defn- successful-native-await? [report]
-  (and (pos? (get-in report [:native-material-session :session :draws] 0))
-       (some #(and (= :native-await (:stage %)) (= :returned (:outcome %)))
-             (mapcat :spans (get-in report [:native-material-timing :frames])))))
+  (let [ready-slots (into #{} (comp (filter :ready-at-ms) (map :slot)) (:renders report))]
+    (and (pos? (get-in report [:native-material-session :session :draws] 0))
+         (some (fn [{:keys [slot spans]}]
+                 (and (ready-slots slot)
+                      (some #(= [:native-await :returned] ((juxt :stage :outcome) %)) spans)))
+               (get-in report [:native-material-timing :frames])))))
 
 (defn -main [path & [pixels warmup slots option budget & extra]]
   (when (and option (not (and (= "--native-material-timing-ms" option) (some-> budget parse-long) (empty? extra))))
@@ -260,4 +263,4 @@
       (throw (ex-info "Live venue probe did not exercise complete lit and moving output"
                       {:report path})))
     (when (and budget (not (successful-native-await? report)))
-      (throw (ex-info "Measured render slots did not receive any native material results" {:report path})))))
+      (throw (ex-info "No ready render recorded a returned native material wait" {:report path})))))

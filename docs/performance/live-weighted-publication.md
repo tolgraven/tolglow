@@ -96,7 +96,9 @@ The final option sets a diagnostic time budget for native results. The show and
 publisher still run on the 25 ms slot grid. Use the normal command above for
 the CPU capture. The timing command saves its report before checking that the
 show exercised complete lit and moving output and that it recorded native
-draws and at least one returned wait in the measured window.
+draws and at least one returned wait joined to a ready render in the measured
+window. A returned wait can still miss the compute deadline and trigger CPU
+fallback.
 
 `:native-material-timing` joins `:frames` to `:renders` by `:slot`. Every span
 has monotonic `:start-ns` and `:end-ns` values and an `:outcome`. The

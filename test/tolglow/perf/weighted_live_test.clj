@@ -241,14 +241,22 @@
         path (str file)
         seen (atom [])
         base {:summary {:show-output-exercised? true}}
-        report (assoc base :native-material-timing {:frames []})]
+        frames [{:slot 161 :spans [{:stage :native-await :outcome :returned}]}]
+        partial (assoc base :native-material-timing {:frames frames}
+                            :native-material-session {:session {:draws 1}}
+                            :renders [{:slot 162 :ready-at-ms 4050}])
+        matched (update partial :renders conj {:slot 161 :ready-at-ms 4025})
+        run-native! #(live/-main path "20000" "160" "240" "--native-material-timing-ms" "60000")]
     (try
-      (with-redefs [live/capture (fn [opts] (swap! seen conj opts) (if (seq opts) report base))]
+      (with-redefs [live/capture (fn [opts] (swap! seen conj opts) (if (seq opts) partial base))]
         (live/-main path)
         (is (= [{}] @seen))
         (is (= base (edn/read-string (slurp path))))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"did not receive any native material results"
-                             (live/-main path "20000" "160" "240" "--native-material-timing-ms" "60000")))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No ready render recorded a returned native material wait"
+                             (run-native!)))
         (is (= {:pixels 20000 :warmup 160 :slots 240 :native-material-budget-ms 60000} (peek @seen)))
-        (is (= report (edn/read-string (slurp path)))))
+        (is (= partial (edn/read-string (slurp path)))))
+      (with-redefs [live/capture (constantly matched)]
+        (is (nil? (run-native!)))
+        (is (= matched (edn/read-string (slurp path)))))
       (finally (Files/deleteIfExists file)))))
