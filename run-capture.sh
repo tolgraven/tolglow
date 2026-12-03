@@ -19,4 +19,8 @@ git -C "$repo" archive "$ref" src resources dev test docs/effect-recipes.md proj
 git -C "$paired" archive "$afterglow" src resources project.clj | tar -xf - -C "$AFTERGLOW_ROOT"
 cd "$work/tolglow"
 printf 'Tolglow %s · Afterglow %s\n' "$(git -C "$repo" rev-parse "$ref")" "$afterglow"
-"$lein" -o run -m clojure.main "$art/replay.clj" "$art/mapped-input.edn" "$art/ported-packet-rows.edn"
+if [[ ${1:-} == --review ]]; then
+  "$lein" -o run -m clojure.main "$art/review-capture.clj" "${2:-$art/review-rows.csv}"
+else
+  "$lein" -o run -m clojure.main "$art/replay.clj" "$art/mapped-input.edn" "$art/ported-packet-rows.edn"
+fi

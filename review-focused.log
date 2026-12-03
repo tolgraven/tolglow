@@ -1,0 +1,36 @@
+Tolglow 4d1425cde3bcca8fba916221f8d14ca72b5198aa · Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-836-owner.DMJ2mv/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-836-owner.DMJ2mv/tmp
+
+lein test tolglow.flash-guard-test
+
+lein test tolglow.lighting-activity-test
+
+lein test tolglow.lighting-budget-test
+
+lein test tolglow.lighting-budget-bound-test
+Dec 03, 2026 7:00:51 PM tolglow.effects.faults$create$fn__65213 invoke
+WARNING: {:epoch 0, :event-id "raise", :run 1, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "raise", :code :agent-budget-loosening, :time-ms 1000, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:cues :limit-cue :level] :current] [[:cues :limit-cue :level] :latent] [[:instances \"0:1\" :level] :instance]]"}
+Dec 03, 2026 7:00:51 PM tolglow.effects.faults$create$fn__65213 invoke
+WARNING: {:epoch 0, :event-id "swell", :run 2, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "swell", :code :agent-budget-loosening, :time-ms 1850, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:cues :limit-cue :level] :current] [[:cues :limit-cue :level] :latent] [[:instances \"0:1\" :level] :instance]]"}
+Dec 03, 2026 7:00:52 PM tolglow.effects.faults$create$fn__65213 invoke
+WARNING: {:epoch 0, :event-id "cut", :run 2, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "cut", :code :agent-budget-loosening, :time-ms 1250, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:instances \"0:1\" :level] :ramp]]"}
+Dec 03, 2026 7:00:54 PM tolglow.effects.faults$create$fn__65213 invoke
+WARNING: {:epoch 0, :event-id "relaunch", :run 1, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "relaunch", :code :agent-budget-loosening, :time-ms 1200, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:cues :limit-cue :level] :current]]"}
+Dec 03, 2026 7:00:54 PM tolglow.effects.faults$create$fn__65213 invoke
+WARNING: {:epoch 0, :event-id "end", :run 2, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "end", :code :agent-budget-loosening, :time-ms 2025, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:cues :limit-cue :level] :current] [[:cues :limit-cue :level] :latent]]"}
+Dec 03, 2026 7:00:54 PM tolglow.effects.faults$create$fn__65213 invoke
+WARNING: {:epoch 0, :event-id "macro", :run 1, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "macro", :code :agent-budget-loosening, :time-ms 600, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:compositions :with-limit :slots \"slot-0\"] :macro]]"}
+
+lein test tolglow.effects.selection-test
+
+lein test tolglow.lighting-scenes-test
+
+lein test tolglow.output-response-test
+
+lein test tolglow.lighting-capacity-test
+
+lein test tolglow.effects.post-test
+
+Ran 123 tests containing 2144 assertions.
+0 failures, 0 errors.
