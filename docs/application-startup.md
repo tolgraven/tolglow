@@ -138,6 +138,36 @@ From the running REPL, the same capture operations apply to the existing show ha
 configured bridge or a lost capture stream appears as a Connections error. The
 separate MIDI and audio return routes use their own providers.
 
+## Use native MIDI ports on macOS
+
+Build the [Afterglow CoreMIDI bridge](https://github.com/tolgraven/afterglow/tree/master/native/CoreMIDIBridge)
+from the paired repository. Use its path in `TOLGLOW_MIDI_BRIDGE` or `:show :core-midi-bridge`.
+Enable both bridges for a device refresh that keeps CoreMIDI and Core Audio outside the JVM.
+
+```sh
+"${AFTERGLOW_ROOT:-../afterglow}/native/CoreMIDIBridge/build"
+TOLGLOW_MIDI_BRIDGE="${AFTERGLOW_ROOT:-$PWD/../afterglow}/target/coremidi-bridge/AfterglowCoreMIDIBridge" \
+TOLGLOW_AUDIO_BRIDGE="$PWD/target/audio-bridge/TolglowAudioBridge" lein run
+```
+
+**Connections → Refresh device lists** and the REPL use the same inventory.
+Selecting a CoreMIDI port saves its port ID. A saved index and unique name can
+move to that ID. A missing ID, or a previous index with an ambiguous or missing
+name, requires reselection. Explicit controller connections can use the port IDs
+shown by the same inventory.
+
+```clojure
+(show/sync-action! runtime :ports {})
+(show/sync-action! runtime :status {})
+;; Use the matching input and output :port-id values from the list.
+(show/connect-device! runtime :midi {:session-id "controller"
+                                     :input-port-id input-id :output-port-id output-id})
+(show/disconnect-device! runtime "controller")
+```
+
+If the helper exits, its leases end with it. Disconnect the affected controller
+sessions, refresh the device list, and reconnect to open new leases.
+
 ## Original startup behavior
 
 The effects branch at `01146ec` runs `tolglow.core/activate-show`, initializes

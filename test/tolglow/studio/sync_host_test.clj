@@ -31,6 +31,43 @@
 (defn- message! [receive! time bytes]
   (receive! {:type :midi/message :source-id :midi-clock :time-ms time :bytes bytes}))
 
+(deftest configured-coremidi-process-serves-studio-and-owns-clock-leases
+  (let [dir (.toFile (Files/createTempDirectory "tolglow-coremidi-" (make-array FileAttribute 0)))
+        helper (io/file dir "midi-bridge")]
+    (try
+      (spit helper (str "#!/bin/sh\n"
+                        "active=0\n"
+                        "while read -r req op a b; do\n"
+                        "  case \"$op\" in\n"
+                        "    hello) printf '%s ok 1\\n' \"$req\" ;;\n"
+                        "    list) printf '%s port 0 input 10 53757266616365\\n%s port 1 input 11 53757266616365\\n%s ok\\n' \"$req\" \"$req\" \"$req\" ;;\n"
+                        "    open) if [ \"$a:$b\" = 11:0 ]; then active=1; printf '%s ok\\n' \"$req\"; else printf '%s error endpoint-changed\\n' \"$req\"; fi ;;\n"
+                        "    close) active=0; printf '%s ok\\n' \"$req\" ;;\n"
+                        "    stats) printf '%s ok %s 0\\n' \"$req\" \"$active\" ;;\n"
+                        "  esac\n"
+                        "done\n"))
+      (assert (.setExecutable helper true))
+      (let [runtime (show/create-runtime {:core-midi-bridge (.getPath helper) :workspace-options nil :recovery false})
+            status! #(show/sync-action! runtime :status {})]
+        (try
+          (is (= :idle (get-in (status!) [:midi-provider :state])))
+          (let [response ((studio/handler runtime) {:request-method :get :uri "/api/sync/ports"})
+                rows (json/read-str (:body response) :key-fn keyword)]
+            (is (= 200 (:status response)))
+            (is (= rows (show/sync-action! runtime :ports {})))
+            (is (= ["coremidi:10" "coremidi:11"] (mapv :port-id rows))))
+          (show/sync-action! runtime :configure {:selected-source :midi-clock
+                                               :midi {:enabled? true :input-port-id "coremidi:11"}})
+          (show/sync-action! runtime :start {})
+          (is (session/flush! (connections/sync (:connections runtime))))
+          (is (= {:state :running :leases 1} (:midi-provider (status!))))
+          (is (= "coremidi:11" (get-in (show/export-show runtime) [:model :integrations :sync :config :midi :input-port-id])))
+          (show/sync-action! runtime :stop {})
+          (is (= {:state :running :leases 0} (:midi-provider (status!))))
+          (finally (show/stop! runtime)))
+        (is (= {:state :closed} ((get-in runtime [:midi-provider :status])))))
+      (finally (doseq [file (reverse (file-seq dir))] (io/delete-file file true))))))
+
 (deftest external-clock-drives-real-effect-frames-and-pauses
   (let [{:keys [runtime closed] :as f} (fixture)]
     (try
