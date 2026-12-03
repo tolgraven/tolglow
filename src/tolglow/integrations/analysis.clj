@@ -169,7 +169,7 @@
       (or (nil? latest) (< (:time-ms segment) (max (:time-ms latest) (:seen-ms latest 0.0)))) [segment]
 
       (and (== (:bpm segment) (:bpm latest))
-           (< (Math/abs (- (:beat segment) (clock-beat-at latest (:time-ms segment)))) 1.0e-6))
+           (< (Math/abs (double (- (:beat segment) (clock-beat-at latest (:time-ms segment))))) 1.0e-6))
       (assoc segments (dec (count segments)) (assoc latest :seen-ms (:time-ms segment)))
 
       :else
@@ -405,7 +405,7 @@
         clock (validate-clock clock)
         discontinuity? (and (:sample-rate state)
                             (or (not= (double sample-rate) (double (:sample-rate state)))
-                                (> (Math/abs (- started-at-ms (:last-end-ms state))) tolerance)))
+                                (> (Math/abs (double (- started-at-ms (:last-end-ms state)))) tolerance)))
         state (if (or (nil? (:sample-rate state)) discontinuity?)
                 (initialize state (double sample-rate) started-at-ms) state)
         state (prepare-sections state clock)
