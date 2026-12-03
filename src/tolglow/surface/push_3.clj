@@ -136,6 +136,29 @@
                         {:push-3/error :invalid-history-button :history-button history-button})))
       (when free? button))))
 
+(defn timeline-encoder!
+  "Use an unbound captured :tempo encoder, or a captured logical override."
+  [{:keys [layout encoder-bindings vector-encoders timeline-zoom-encoder]}]
+  (when-not (false? timeline-zoom-encoder)
+    (let [id (or timeline-zoom-encoder :tempo)
+          free? (and (contains? (:encoders layout) id)
+                     (not (contains? encoder-bindings id))
+                     (not (some #{id} (:encoders vector-encoders))))]
+      (when (and (some? timeline-zoom-encoder) (not free?))
+        (throw (ex-info "Push 3 timeline zoom needs a free captured User Mode encoder"
+                        {:push-3/error :invalid-timeline-encoder :timeline-zoom-encoder timeline-zoom-encoder})))
+      (when free? id))))
+
+(defn- bind-timeline-encoder [{:keys [encoder-bindings host-encoder] :as options} id]
+  (when (and (not (ifn? host-encoder)) (some #(= :host (:target %)) (vals encoder-bindings)))
+    (throw (ex-info "Existing Push 3 host bindings need a host encoder handler" {})))
+  (-> options
+      (assoc-in [:encoder-bindings id] {:target :host :control {:target ::timeline-zoom}})
+      (assoc :host-encoder (fn [control steps fine? model]
+                             (if (= ::timeline-zoom (:target control))
+                               (push/timeline-zoom-commands steps)
+                               (host-encoder control steps fine? model))))))
+
 (defn validate-options!
   "Check :cue-grid before any port opens: buttons are captured, unbound
   User Mode buttons mapped to cue-grid/actions, including a mode; the
@@ -598,8 +621,11 @@
         _ (validate-pad-leds! options)
         staging-config (staging-options! options)
         vector-encoders (when (some? (:vector-encoders options)) (validate-vector-encoders! options))
-        history-button (history-button! options)]
-    (cond-> (push/isolate own-keys (push-3/profile (dissoc options :vector-encoders :staged-cue-launch :history-button)))
+        history-button (history-button! options)
+        timeline-encoder (timeline-encoder! options)
+        afterglow-options (cond-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder)
+                            timeline-encoder (bind-timeline-encoder timeline-encoder))]
+    (cond-> (push/isolate own-keys (push-3/profile afterglow-options))
       vector-encoders
       (with-vector-encoders (assoc (merge (select-keys options [:layout :encoder-bindings :button-bindings]) vector-encoders)
                                    :palette (:palette (merge default-leds (:pad-leds options)))))
