@@ -1,0 +1,32 @@
+{
+  "head": "acf9719de10b776d0d7cfef9f30c8f7ca736425c",
+  "afterglow": "7cb560a92686aab8e034f15b3aa77c69efe76ddf",
+  "boundaries": [
+    {
+      "label": "Connections position",
+      "frame": 0
+    },
+    {
+      "label": "Room visible",
+      "frame": 14
+    },
+    {
+      "label": "Scroll away",
+      "frame": 27
+    },
+    {
+      "label": "Scroll back",
+      "frame": 39
+    }
+  ],
+  "beatBefore": "86.32 beats",
+  "beatAfter": "91.02 beats",
+  "roomBefore": "Show compute · 0.5 ms",
+  "offscreenComputeCount": 0,
+  "roomWasVisibleOffscreen": false,
+  "roomReturned": "Show compute · 1.4 ms",
+  "roomAdvanced": "Show compute · 0.7 ms",
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "frames": 60,
+  "pageErrors": []
+}
