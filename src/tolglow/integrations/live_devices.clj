@@ -606,8 +606,10 @@
 
 (defn ingest
   "Decode parameter-device values reported by the companion into commands.
-  ctx: {:model :record :mirror :player :envelope-fn :catalog :now-ms}. An event:
+  ctx: {:model :record :mirror :player :envelope-fn :catalog :now-ms :present?},
+  where :present? confirms a device's read-back layout. An event:
     {:type :parameter-device-value :track-id t :slot n :value v
+     :parameter-layout-id layout
      :automation-state 0|1|2 :value-changed? bool :watch-session w :serial k}
   automation-state is Live's DeviceParameter.automation_state: 1 means the
   value is automation playing back. :value-changed? false reports a change of
@@ -624,7 +626,7 @@
   Returns {:state :commands :dropped}, at most one :param/set per instance
   parameter (the last value wins). A value that cannot be applied is counted
   and dropped; nothing here throws on Live's data."
-  [state {:keys [model mirror player envelope-fn catalog now-ms] :as ctx} events]
+  [state {:keys [model mirror player envelope-fn catalog now-ms present?] :as ctx} events]
   (binding [*kinds* (java.util.IdentityHashMap.) *slot-index* (java.util.IdentityHashMap.)]
   (let [lanes (track-lanes mirror)
         now (or now-ms 0)
@@ -700,13 +702,19 @@
                          (catch Exception _
                            (-> acc (update :state count! :invalid)
                                (update :dropped conj (assoc (select-keys event [:track-id :slot :serial]) :reason :invalid))))))
-        result (reduce (fn [acc {:keys [type watch-session serial] :as event}]
-                         (cond
-                           (= :clip-started type) (update acc :state clip-started (:track-id event))
-                           (not= :parameter-device-value type) (update acc :state count! :unknown-event)
-                           (and serial (not (::released event)) (contains? (:serials (:state acc)) [watch-session serial]))
-                           (update acc :state count! :repeat)
-                           :else (safe-step acc (dissoc event ::released))))
+        result (reduce (fn [acc {:keys [type track-id slot parameter-layout-id watch-session serial] :as event}]
+                         (let [[cue-id lane] (get lanes track-id)]
+                           (cond
+                             (= :clip-started type) (update acc :state clip-started track-id)
+                             (not= :parameter-device-value type) (update acc :state count! :unknown-event)
+                             (and present? cue-id (integer? slot) (<= 0 slot)
+                                  (not (and (= parameter-layout-id (:parameter-layout-id mirror))
+                                            (present? cue-id lane (quot slot slots-per-device)))))
+                             (-> acc (update :state count! :unverified-layout)
+                                 (update :dropped conj (assoc (select-keys event [:track-id :slot :serial]) :reason :unverified-layout)))
+                             (and serial (not (::released event)) (contains? (:serials (:state acc)) [watch-session serial]))
+                             (update acc :state count! :repeat)
+                             :else (safe-step acc (dissoc event ::released)))))
                        {:state state :pending {} :meta {} :dropped []}
                        (concat (map #(assoc % ::released true) released) events))]
     {:state (:state result)

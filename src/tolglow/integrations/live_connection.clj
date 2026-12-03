@@ -12,7 +12,7 @@
   Operations (payload -> result):
     :inspect-set     {:parameter-layout-binding text :parameter-layout-id text}
                      -> {:tracks [track] :tempo bpm :signature {:beats-per-bar n}
-                         :can-capture-midi? bool :live-version text :parameter-layout-id text}
+                         :can-capture-midi? bool :live-version text :parameter-layout-id text :run-watch-revision n}
                      Ordinary inspection takes {}. Sync binds the expected
                      layout ID to the show session on read-back.
                      track = {:track-id :index :name :kind :arm? :monitor :input
@@ -55,12 +55,13 @@
     :show-clip       {:clip-id} -> {:clip-id :view \"Detail/Clip\"}
     :fire-clip       {:clip-id} -> {:clip-id}
     :stop-clips      {:track-ids [..]} -> {}
-    :watch-run-tracks {:track-ids [..]} -> {:watching n :watching-slots m}
+    :watch-run-tracks {:track-ids [..] :parameter-layout-id text :run-watch-revision n
+                       :parameter-devices? bool} -> {:watching n :watching-slots m}
                      Report Session clip starts and stops on these tracks as
                      {:type :clip-started|:clip-stopped :track-id :clip-id :serial}
                      events (live-runs/player decodes them), and every slot
                      value of their parameter devices as
-                     {:type :parameter-device-value :track-id :slot :value
+                     {:type :parameter-device-value :track-id :parameter-layout-id :slot :value
                       :automation-state :serial} (live-devices/ingest).
     :configure-parameter-device {:track-id :expected-name :device-id :ordinal :parameter-layout-id
                                  :slots [slot] :banks [[index ..] ..]}

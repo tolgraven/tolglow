@@ -818,7 +818,9 @@ companion rejects delayed writes and configurations from an earlier layout.
 The host reads the current layout again on the next sync after an uncertain
 configuration. Configuring devices and mirroring values require a companion
 that supports layout IDs. A previous companion can still inspect and watch
-the Set. Each
+the Set. A partial sync can watch clip playback. Parameter input is applied
+only for a verified device under the layout reported by its watch. A delayed
+watch request cannot replace a newer subscription. Each
 write joins its slot's outstanding writes (up to 16, forgotten after 3 s); a
 value Live reports that matches any of them (within 1e-5 of a continuous
 range, half a step otherwise) is that write's echo and retires it and every

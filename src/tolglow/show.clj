@@ -2960,10 +2960,12 @@
   The Live bridge calls this for `parameter-device` callbacks; the REPL can
   call it with the same event:
     {:type :parameter-device-value :track-id t :slot n :value v
+     :parameter-layout-id layout
      :automation-state 0|1|2 :watch-session w :serial k}
   At most 1024 events wait; more are counted and dropped."
   ([runtime event]
-   (live-parameter-device-value! runtime event (some-> runtime :live-runs deref :device-layout-session)))
+   (let [{:keys [device-layout-session mirror]} (some-> runtime :live-runs deref)]
+     (live-parameter-device-value! runtime (merge (select-keys mirror [:parameter-layout-id]) event) device-layout-session)))
   ([runtime event session]
    (let [state (:live-runs runtime)]
      (if-not (and state (:enabled? @state))
@@ -5862,13 +5864,15 @@
         result (live-runs/sync! conn record
                                 (-> (merge {:parameter-devices {:specs specs :envelopes envelopes}} (dissoc options :watch?))
                                     (assoc :check-current! check-current! :parameter-layout-binding (str session))))
-        ;; Watch the bound run tracks: clip starts and stops, and every
-        ;; parameter-device slot on them. Off with {:watch? false}.
+        ;; Clip playback can be watched while the parameter layout is unsettled.
         track-ids (vec (sort (distinct (vals (:tracks result)))))
         watch (when (and (not (false? (:watch? options))) (seq track-ids))
                 (check-current!)
-                (let [r (live-connection/request! conn :watch-run-tracks {:track-ids track-ids})]
-                  (cond-> (select-keys r [:status :result]) (:code r) (assoc :code (:code r)))))
+                (let [payload (assoc (select-keys (:set result) [:parameter-layout-id :run-watch-revision])
+                                     :track-ids track-ids :parameter-devices? (some? (:parameter-layout-id result)))
+                      r (live-connection/request! conn :watch-run-tracks payload)
+                      code (or (:code r) (get-in r [:error :code]))]
+                  (cond-> (select-keys r [:status :result]) code (assoc :code code))))
         mirror (cond-> (dissoc result :set) watch (assoc :watch watch))]
     (locking (:player-lock @state)
       (check-current!)

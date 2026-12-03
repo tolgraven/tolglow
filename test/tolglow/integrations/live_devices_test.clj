@@ -807,6 +807,86 @@
               (is (= 0.0 (get-in @(:state rt) [:model :instances instance :params :aim 0])))))))
       (finally (deliver release true) (show/stop! rt)))))
 
+(deftest restored-parameter-input-waits-for-the-device-layout
+  (doseq [outcome [:indeterminate :rejected]]
+    (testing (name outcome)
+      (let [model (model-with registry)
+            layout (assoc (devices/allocate nil (:keys (devices/slot-keys effect {} nil))) :seeded? true)
+            level-key [:level nil]
+            aim-key [:aim 0]
+            prior-slot (get-in layout [:slots level-key])
+            aim-slot (get-in layout [:slots aim-key])
+            restored (-> layout (assoc-in [:slots level-key] aim-slot) (assoc-in [:slots aim-key] prior-slot))
+            source (persistence/write-string (assoc-in model devices/saved-layouts-path {:a restored}))
+            track (runs/lane-track-name :a 0)
+            remote (fake/create {:companion? false :tracks [{:name track}]})
+            _ (fake/add-parameter-device! remote track)
+            unconfigured? (atom false)
+            transport (fake/transport remote)
+            conn (live/open (assoc transport :request! (fn [handle id op payload]
+                                                          (if (and (= :configure-parameter-device op)
+                                                                   (compare-and-set! unconfigured? true false))
+                                                            {:id id :status outcome :code :configure-unavailable}
+                                                            ((:request! transport) handle id op payload)))) {})
+            rt (show/create-runtime {:model (assoc-in model devices/saved-layouts-path {:a layout})
+                                     :sink {:send! (fn [_ _])} :workspace-options nil :phrase-capture false
+                                     :live-runs {:record-id "settled-layout"}})
+            submit! (fn [time type payload]
+                      (let [receipt (show/submit! rt type payload)]
+                        (show/tick! rt time)
+                        (deref receipt 5000 ::missing)))
+            instances #(vals (get-in @(:state rt) [:model :instances]))]
+        (try
+          (show/tick! rt 0)
+          (let [launched (submit! 500 :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})]
+            (is (= :accepted (:status (submit! 1000 :command {:op :instance/end :instance-id (:instance-id launched) :force? true})))))
+          (is (:complete? (show/sync-live-runs! rt conn)))
+          (is (= :accepted (:status (submit! 1500 :import {:source source}))))
+          (reset! unconfigured? true)
+          (let [partial (show/sync-live-runs! rt conn)
+                track-id (get-in partial [:tracks [:lane :a 0]])
+                clip-id (get-in partial [:clips "settled-layout.1" :clip-id])
+                raw-layout-id (get-in partial [:set :parameter-layout-id])
+                {:keys [parameter-device! run-clip!]} (show/sync-callbacks rt)
+                turn! (fn [id value serial]
+                        (parameter-device! {:type :parameter-device-value :track-id track-id :slot prior-slot :value value
+                                            :automation-state 0 :watch-session "fresh-http" :serial serial :parameter-layout-id id}))]
+            (is (not (:complete? partial)))
+            (is (= [0] (get-in partial [:parameter-devices [:a 0] :stale])))
+            (is (= "Level" (get-in (fake/parameter-device remote track 0) [:parameters prior-slot :name])))
+            (is (= :executed (get-in partial [:watch :status])))
+            (when (= :indeterminate outcome)
+              (is (nil? (:parameter-layout-id partial)))
+              (is (zero? (get-in partial [:watch :result :watching-slots]))))
+            (is (= {:status :queued} (run-clip! {:type :clip-started :track-id track-id :clip-id clip-id})))
+            (show/tick! rt 2000)
+            (show/tick! rt 2010)
+            (is (= 0.0 (get-in (first (instances)) [:params :aim 0]))
+                "clip playback remains available while the parameter layout is pending")
+            (run-clip! {:type :clip-stopped :track-id track-id})
+            (show/tick! rt 2020)
+            (show/tick! rt 2030)
+            (let [launched (submit! 2040 :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})
+                  aim-x #(get-in @(:state rt) [:model :instances (:instance-id launched) :params :aim 0])]
+              (is (= :accepted (:status launched)))
+              (is (= {:status :queued} (turn! raw-layout-id 0.61 1)))
+              (show/tick! rt 2050)
+              (show/tick! rt 2060)
+              (is (= 0.0 (aim-x)) "a turn on the physical Level slot cannot move restored Aim X")
+              (let [fresh (show/sync-live-runs! rt conn)]
+                (is (:complete? fresh))
+                (is (= "aim X" (get-in (fake/parameter-device remote track 0) [:parameters prior-slot :name])))
+                (is (= {:status :queued} (turn! raw-layout-id 0.72 2)))
+                (show/tick! rt 2070)
+                (show/tick! rt 2080)
+                (is (= 0.0 (aim-x)) "a delayed value stamped by the old watch stays stale after resync")
+                (is (= 2 (get-in (show/live-parameter-devices rt) [:counts :unverified-layout])))
+                (is (= {:status :queued} (turn! (:parameter-layout-id fresh) 0.8 3)))
+                (show/tick! rt 2090)
+                (show/tick! rt 2100)
+                (is (= 0.8 (aim-x)) "a turn under the confirmed layout reaches Aim X"))))
+          (finally (show/stop! rt)))))))
+
 (deftest a-performer-picking-an-earlier-value-is-a-move-not-an-echo
   ;; Delta review of #769, finding A: without the companion's receipt the
   ;; queue still holds earlier writes; on a choice slot or at a range end only

@@ -72,7 +72,7 @@
           :exclusive-arm? exclusive-arm? :can-capture-midi? can-capture-midi? :capture-bars capture-bars
           :envelope-lanes? envelope-lanes? :scenes scenes :insert-joins-group? insert-joins-group?
           :device-insert? device-insert? :relay? relay? :device-applies? device-applies? :parameter-writes []
-          :parameter-layout-session (str (random-uuid)) :parameter-layout-revision 0
+          :parameter-layout-session (str (random-uuid)) :parameter-layout-revision 0 :run-watch-revision 0
           :watched [] :song-beat 0 :playing {} :selected nil :faults {} :requests []})))
 
 (defn- next-id! [live prefix]
@@ -200,7 +200,8 @@
                          {:status :executed
                           :result {:tracks (mapv public-track (:tracks state)) :tempo (:tempo state)
                                    :signature (:signature state) :can-capture-midi? (:can-capture-midi? state)
-                                   :parameter-layout-id (parameter-layout-id state) :live-version "simulated"}})))
+                                   :parameter-layout-id (parameter-layout-id state) :run-watch-revision (:run-watch-revision state)
+                                   :live-version "simulated"}})))
       :ensure-track (if (:host? payload)
                       ;; Like the companion: the host is wherever the device is now, and
                       ;; only an empty or Tolglow-named track may be adopted.
@@ -287,12 +288,18 @@
                         0 (rejected :group-creation-unavailable)
                         1 {:status :executed :result {:track-id (:track-id (first found)) :created? false}}
                         (rejected :duplicate-tracks)))
-      :watch-run-tracks (do (swap! live assoc :watched (vec (:track-ids payload)))
-                            {:status :executed
-                             :result {:watching (count (:track-ids payload))
-                                      :watching-slots (* parameter-slots
-                                                         (reduce + (for [t (:tracks state) :when (some #{(:track-id t)} (:track-ids payload))]
-                                                                     (count (:parameter-devices t)))))}})
+      :watch-run-tracks (cond
+                          (not= (:parameter-layout-id payload) (parameter-layout-id state)) (rejected :stale-parameter-layout)
+                          (not= (:run-watch-revision payload) (:run-watch-revision state)) (rejected :stale-run-watch)
+                          :else (let [tracks (vec (:track-ids payload))]
+                                  (swap! live #(-> % (assoc :watched tracks) (update :run-watch-revision inc)))
+                                  {:status :executed
+                                   :result {:watching (count tracks)
+                                            :watching-slots (if (false? (:parameter-devices? payload))
+                                                              0
+                                                              (* parameter-slots
+                                                                 (reduce + (for [t (:tracks state) :when (some #{(:track-id t)} tracks)]
+                                                                             (count (:parameter-devices t))))))}}))
       :configure-parameter-device
       (let [[i code] (check-track state payload)
             d (when i (device-on-track (get-in state [:tracks i]) (:device-id payload)))]

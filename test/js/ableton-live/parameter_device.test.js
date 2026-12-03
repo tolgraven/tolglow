@@ -127,7 +127,7 @@ test("a run clip carries envelopes of its track's parameter device, and inspect-
 test("watch-run-tracks reports slot values with Live's automation state, once per change, until the device stops", () => {
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 2 }] });
   const track = live.song.tracks[0], [first, second] = live.parameterDevicesOf(0);
-  const r = live.request("watch-run-tracks", { "track-ids": ["track:" + track.id] });
+  const r = live.watchTracks({ "track-ids": ["track:" + track.id] });
   assert.deepEqual(r.result, { watching: 1, "watching-slots": SLOTS * 2 });
   live.automate(first.params[1].id, 0.5);
   live.automate(first.params[1].id, 0.5);
@@ -162,7 +162,7 @@ test("a slot watch starts from the current value: LiveAPI's first callback is no
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }], initialCallback: true });
   const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
   device.params[1].props.value = 0.42;
-  live.request("watch-run-tracks", { "track-ids": ["track:" + track.id] });
+  live.watchTracks({ "track-ids": ["track:" + track.id] });
   assert.deepEqual(live.emitted, [], "nothing is reported for values already on the dials");
   live.automate(device.params[1].id, 0.5);
   live.turn(device.params[1].id, 0.5);
@@ -174,7 +174,7 @@ test("values the companion wrote for Tolglow are not reported back, and unchange
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }] });
   const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
   configure(live, { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [level] });
-  live.request("watch-run-tracks", { "track-ids": ["track:" + track.id] });
+  live.watchTracks({ "track-ids": ["track:" + track.id] });
   const layoutId = live.request("inspect-set").result["parameter-layout-id"];
   const write = (v) => live.request("set-parameter-values", { "track-id": "track:" + track.id, "parameter-layout-id": layoutId,
     values: [{ device: 0, index: 0, value: v }] });
@@ -192,7 +192,7 @@ test("a performer returning to a value Tolglow wrote earlier is reported", () =>
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }] });
   const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
   configure(live, { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [shape] });
-  live.request("watch-run-tracks", { "track-ids": ["track:" + track.id] });
+  live.watchTracks({ "track-ids": ["track:" + track.id] });
   const layoutId = live.request("inspect-set").result["parameter-layout-id"];
   const write = (v) => live.request("set-parameter-values", { "track-id": "track:" + track.id, "parameter-layout-id": layoutId,
     values: [{ device: 0, index: 3, value: v }] });

@@ -100,6 +100,7 @@
     this.slotWatches = {};
     this.relay = options.relay || null;
     this.watchSerial = 0;
+    this.runWatchRevision = 0;
     this.watchSession = options.watchSession || (String(new Date().getTime()) + "-" + Math.floor(Math.random() * 1e9));
     this.parameterLayoutRevision = 0;
     this.parameterLayoutBinding = null;
@@ -417,7 +418,7 @@
       this.parameterLayoutBinding = binding;
       this.parameterLayoutRevision++;
     }
-    return {tracks: tracks, "parameter-layout-id": this.parameterLayoutId(),
+    return {tracks: tracks, "parameter-layout-id": this.parameterLayoutId(), "run-watch-revision": this.runWatchRevision,
       tempo: Number(this.read(song, "tempo")),
       signature: {"beats-per-bar": numerator * 4 / denominator, "bars-per-phrase": 4},
       "can-capture-midi?": !!this.read(song, "can_capture_midi"), "live-version": version};
@@ -794,9 +795,13 @@
   // the previous set of watches; writes nothing to the Set.
   Session.prototype.watchRunTracks = function (payload) {
     var self = this, wanted = payload["track-ids"];
+    this.requireParameterLayout(payload);
+    if (payload["run-watch-revision"] !== this.runWatchRevision)
+      fault("stale-run-watch", "Inspect the current run watches before replacing them");
     if (!this.observe || !this.emit) fault("watch-unavailable", "This companion cannot observe track playback");
     if (!Array.isArray(wanted) || wanted.length > 512) fault("track-ids", "Name up to 512 run tracks");
     var tracks = wanted.map(function (id) { return self.track(id); });
+    this.runWatchRevision++;
     Object.keys(this.watches).forEach(function (id) { self.watches[id].close(); });
     this.watches = {};
     this.hostTrackId();
@@ -805,7 +810,8 @@
       entry.close = self.observe(id, "playing_slot_index", function (value) { self.playingChanged(id, value); }, null);
       self.watches[id] = entry;
     });
-    return {watching: tracks.length, "watching-slots": this.watchSlots(tracks)};
+    return {watching: tracks.length, "watching-slots": this.watchSlots(payload["parameter-devices?"] === false ? [] : tracks,
+      payload["parameter-layout-id"])};
   };
   Session.prototype.closeSlotWatches = function () {
     var self = this;
@@ -815,7 +821,7 @@
   // Observe value and automation_state of every slot of the parameter devices
   // on these tracks. Each change is read in the deferred callback and emitted
   // once, with automation_state: 1 is Live automation playing back.
-  Session.prototype.watchSlots = function (tracks) {
+  Session.prototype.watchSlots = function (tracks, layoutId) {
     var self = this, count = 0;
     this.closeSlotWatches();
     tracks.forEach(function (track) {
@@ -826,10 +832,10 @@
           // Seed the known value and state, as the track watch reads
           // playing_slot_index first: LiveAPI's first callback after
           // assigning `property` then reports nothing new.
-          var id = Number(parameter.id), entry = {track: trackId, slot: d.ordinal * SLOTS + index,
+          var id = Number(parameter.id), entry = {track: trackId, slot: d.ordinal * SLOTS + index, layoutId: layoutId,
             value: Number(self.read(parameter, "value")), state: Number(self.read(parameter, "automation_state")), own: [], closers: []};
           entry.reportedState = entry.state;
-          var changed = function () { self.slotChanged(id); };
+          var changed = function () { self.slotChanged(id, entry); };
           entry.closers.push(self.observe(id, "value", changed, null));
           entry.closers.push(self.observe(id, "automation_state", changed, null));
           self.slotWatches[id] = entry;
@@ -839,9 +845,9 @@
     });
     return count;
   };
-  Session.prototype.slotChanged = function (parameterId) {
+  Session.prototype.slotChanged = function (parameterId, watcher) {
     var entry = this.slotWatches[parameterId];
-    if (!entry) return;
+    if (!entry || entry !== watcher || entry.layoutId !== this.parameterLayoutId()) return;
     var parameter = this.api({id: parameterId});
     if (!parameter || !Number(parameter.id)) return;
     var value = Number(this.read(parameter, "value")), state = Number(this.read(parameter, "automation_state"));
@@ -858,7 +864,8 @@
       valueChanged = false;
     } else if (valueChanged) entry.own = [];
     entry.reportedState = state;
-    this.emit({type: "parameter-device-value", "track-id": "track:" + entry.track, slot: entry.slot, value: value,
+    this.emit({type: "parameter-device-value", "track-id": "track:" + entry.track, "parameter-layout-id": entry.layoutId,
+      slot: entry.slot, value: value,
       "automation-state": state, "value-changed?": valueChanged, "watch-session": this.watchSession, serial: ++this.watchSerial});
   };
   Session.prototype.playingChanged = function (trackId, value) {
