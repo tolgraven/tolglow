@@ -441,11 +441,12 @@ track once. One companion hosts either the launcher or Capture's cue track
   with `RackDevice.insert_chain` and `DrumChain.in_note` (both since Live
   12.3); on an older Live it is reported as `chain-creation-unavailable`.
   `DrumPad` has no colour setter and its name is read-only, so nothing is
-  written to the pad itself. Live keeps the nearest palette colour, so a chain
-  whose colour is already close to the cue's (within 96 in RGB distance) is
-  not rewritten: a rerun leaves the Set alone, while a changed cue colour is
-  written. The read-back reports the colour and setup does not count a
-  palette difference as a problem.
+  written to the pad itself. Live chooses the nearest palette colour. The
+  companion remembers that choice for the chain and the exact cue colour, so
+  rerunning setup in the same session skips an unchanged choice. A changed cue
+  colour or an external change to the chain colour is applied on the next
+  setup. After reloading the companion, it may apply the cue colour once to
+  read Live's palette choice again. The readback reports the actual colour.
 - `:inspect-launcher` reads the track, its input routing, the Drum Rack, the
   scroll row and every filled pad back, and `live-launcher/setup!` verifies
   them. Problems: a wrong track name, a missing Drum Rack, a wrong scroll

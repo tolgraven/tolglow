@@ -56,11 +56,6 @@
   // A cue launcher track (#228). Other Tolglow tracks, such as the Capture
   // cue track the companion hosts after #680 setup, are never adopted by it.
   var LAUNCHER_NAME = /^Tolglow launcher(\s|$)/;
-  // Live stores a chain colour as the nearest entry of its palette, so a
-  // read-back this close to the requested colour is that colour: rewriting it
-  // would dirty the Set on every setup. Squared RGB distance.
-  var PALETTE_SNAP = 96 * 96;
-
   function fault(code, message) { var e = new Error(message); e.code = code; throw e; }
   function finite(n) { return typeof n === "number" && isFinite(n); }
   function integer(n, lo, hi) { return finite(n) && Math.floor(n) === n && n >= lo && n <= hi; }
@@ -146,6 +141,8 @@
     // the track's input routing when the device reloads or moves, because a
     // rerun of setup on a configured Set writes (and so tells us) nothing.
     this.feed = null;
+    // The active launcher rack's observed palette choice for each MIDI note.
+    this.padColors = null;
   }
 
   Session.prototype.object = function (path) {
@@ -950,10 +947,6 @@
     return {id: hostId, track: track, index: index, own: own, rack: rack, devices: deviceIds.length};
   };
   Session.prototype.rackPath = function (where) { return "live_set tracks " + where.index + " devices " + where.rack; };
-  function colorDistance(a, b) {
-    var d = function (shift) { return ((a >> shift) & 255) - ((b >> shift) & 255); };
-    return d(16) * d(16) + d(8) * d(8) + d(0) * d(0);
-  }
   Session.prototype.ensureLauncher = function (payload, mark) {
     var name = payload.name, row = payload["scroll-row"];
     if (typeof name !== "string" || !LAUNCHER_NAME.test(name) || name.length > 128)
@@ -1011,6 +1004,9 @@
         fault("pad", "A pad needs a MIDI note, a name and a packed RGB color");
     });
     var found = this.launcherRack(payload), rack = found.rack, byNote = this.padsByNote(rack), insert = this.canInsert();
+    var rackId = Number(rack.id);
+    if (!this.padColors || this.padColors.rack !== rackId) this.padColors = {rack: rackId, byNote: {}};
+    var colors = this.padColors.byNote;
     var written = [], skipped = [];
     pads.forEach(function (p) {
       var pad = byNote[p.note], chains = pad ? ids(pad.get("chains")) : [], created = false, chain;
@@ -1026,12 +1022,20 @@
         created = true;
       } else chain = self.object({id: chains[0]});
       var name = p.name.slice(0, 128);
-      var renamed = String(self.read(chain, "name")) !== name, auto = !!self.read(chain, "is_auto_colored");
-      if (renamed) { mark(); chain.set("name", name); }
-      if (renamed || auto || colorDistance(Number(self.read(chain, "color")), p.color) > PALETTE_SNAP) {
-        mark(); chain.set("is_auto_colored", 0); chain.set("color", p.color);
+      if (String(self.read(chain, "name")) !== name) { mark(); chain.set("name", name); }
+      var chainId = Number(chain.id), color = Number(self.read(chain, "color"));
+      var auto = !!self.read(chain, "is_auto_colored"), known = colors[p.note];
+      // Nearby RGB requests can snap to different swatches. Reuse a snap
+      // only for the same chain, request and current Live read-back.
+      var matches = known && known.chain === chainId && known.requested === p.color && known.selected === color;
+      if (auto || (color !== p.color && !matches)) {
+        mark();
+        if (auto) chain.set("is_auto_colored", 0);
+        chain.set("color", p.color);
+        color = Number(self.read(chain, "color"));
       }
-      written.push({note: p.note, name: String(self.read(chain, "name")), color: Number(self.read(chain, "color")), "chain-created?": created});
+      colors[p.note] = {chain: chainId, requested: p.color, selected: color};
+      written.push({note: p.note, name: String(self.read(chain, "name")), color: color, "chain-created?": created});
     });
     return {pads: written, skipped: skipped, "color-policy": "nearest-live-palette"};
   };
