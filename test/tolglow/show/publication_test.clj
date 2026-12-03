@@ -231,18 +231,19 @@
    :modulation-bind :independent :modulation-unbind :independent :modulation-hold :independent
    :modulation-resume :independent
    :spatial-cue :dependent :autopilot-authored :dependent :lighting-scene :dependent :video-mapping :dependent
-   :personality :dependent :event-subscriber :dependent :venue-surface :dependent :fog-calibration :dependent
+   :personality :dependent :signal-tracks :dependent :event-subscriber :dependent :venue-surface :dependent :fog-calibration :dependent
    :photometry :dependent :calibration :dependent :patch-save :dependent :patch-enabled :dependent
    :definition :dependent :material-edit :dependent :agent-cue :dependent :rig :dependent :fixture-patch :dependent
    :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-run :dependent
    :composition-stop :dependent :response :dependent :response-release :dependent :response-delete :dependent
    :page-generate :dependent :modulation-start :dependent :waveform :dependent :modulation-stop :dependent
    :aim-path :dependent :modulation-cue :dependent :variable-block :dependent :audio-return-configure :dependent
-   :settings :dependent :auto :dependent :import :dependent})
+   :settings :dependent :auto :dependent :import :dependent :agent-goal :dependent})
 
 (def ^:private independent-ops
   #{:blackout/set :master/set :transport/set :param/set :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select
+    :holds/clear :holds/release-session
     :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set :group/apply :effect-selection/configure :effect-selection/toggle

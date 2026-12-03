@@ -287,6 +287,27 @@
       (is (not (str/includes? shown "push-room-parameters")))
       (is (not (str/includes? shown "push-scene-canvas"))))))
 
+(deftest audio-footer-shows-the-value-of-each-encoder-without-a-touch
+  (let [offset {:id "offset" :name "Motion offset" :value [1 1 1 1]
+                :effective-value [0.123456 -0.5 0 0.75]
+                :schema {:type "vector" :size 4 :bounds [-1 1]
+                         :component-labels ["Pan" "Tilt" "Roll" "Spread"]
+                         :component-schemas [{:dmx-bits 16} {} {} {}]}}
+        view {:display-mode "audio" :instance-id "ember"
+              :parameters (into [{:id "level" :value 0.8 :schema {:type "number"}}
+                                 {:id "mode" :value "smooth"
+                                  :schema {:choices [{:value "smooth" :label "Smooth"}]}}]
+                                (concat (map #(assoc offset :component %) (range 4))
+                                        [{:id "period" :value (/ 7 6) :ratio-label "7/6"
+                                          :schema {:type "number" :semantic/type "beat-ratio" :unit "beats"}}
+                                         {:id "gate" :value true :effective-value false :schema {:type "boolean"}}]))}
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)]))]
+    (is (= ["0.8" "Smooth" "0.12346" "-0.5" "0" "0.75" "7/6" "Off"]
+           (mapv second (re-seq #"\bclass=\"push-compact-value\"[^>]*>([^<]+)" html))))
+    (is (str/includes? html "7/6<small>beats</small>"))
+    (is (str/includes? html ">Roll</span>"))
+    (is (not (str/includes? html "push-parameter touched")))))
+
 (deftest touched-compound-values-extend-only-into-free-adjacent-slots
   (let [color {:id "tint" :param "tint" :schema {:type "color"}}
         level {:id "level" :param "level" :schema {:type "number" :bounds [0 1]}}
