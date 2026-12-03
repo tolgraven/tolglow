@@ -769,7 +769,7 @@ async function matchedFrameBudget() {
     // fixed look before waiting for a frame from the software renderer.
     await page.locator('#fog-density').press('Home');
     const imageControls = page.locator('#preview-panel details.preview-film summary');
-    await imageControls.evaluate(summary => summary.click());
+    await imageControls.evaluate(summary => summary.click(), undefined, {timeout: 90000});
     await page.getByLabel('Preview Bloom', {exact: true}).press('Home');
     await page.getByLabel('Preview Grain', {exact: true}).press('Home');
     await imageControls.evaluate(summary => summary.click());
