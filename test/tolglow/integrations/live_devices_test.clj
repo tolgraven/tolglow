@@ -8,15 +8,17 @@
   (tolglow.integrations.fake-live); no Live, Max or device is used."
   (:require [afterglow.control.model :as control]
             [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [tolglow.authoring.parameter-controls :as controls]
             [tolglow.integrations.fake-live :as fake]
             [tolglow.integrations.live-connection :as live]
             [tolglow.integrations.live-devices :as devices]
             [tolglow.integrations.live-runs :as runs]
+            [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio])
-  (:import [java.io ByteArrayInputStream]))
+  (:import [java.io ByteArrayInputStream File]))
 
 (def effect
   {:id :beam :version 1 :category :light
@@ -505,6 +507,101 @@
     (is (not-any? #(and (= (first (first-run [:band 0])) (first %)) (not (last %))) (vals second-run))
         "band's old slots stay unused, not given to another parameter")
     (is (= "Level" (:name (nth (:parameters (fake/parameter-device ls "Tolglow run a" 0)) (first (second-run [:level nil]))))))))
+
+(deftest show-backups-keep-each-run-channels-stable-slot-layout
+  (let [two-cues (assoc-in registry [:cues :b] {:id :b :effect-id :beam :version 1 :name "Beam B"})
+        revised (-> effect (assoc :version 2) (update :params dissoc :band))
+        legacy-model (model-with (assoc-in two-cues [:effects :beam] revised))
+        legacy-source (persistence/write-string legacy-model)
+        runtime (fn [model id] (show/create-runtime {:model model :sink {:send! (fn [_ _])} :workspace-options nil
+                                                    :phrase-capture false :live-runs {:record-id id}}))
+        source (runtime (model-with two-cues) "source")
+        target (runtime legacy-model "target")
+        backup (File/createTempFile "live-device-layouts-" ".transit")
+        fixture (fn []
+                  (let [names (mapv #(runs/lane-track-name % 0) [:a :b])
+                        set (fake/create {:companion? false :tracks (mapv #(hash-map :name %) names)})]
+                    (doseq [name names] (fake/add-parameter-device! set name))
+                    set))
+        sync! (fn [rt set] (show/sync-live-runs! rt (live/open (fake/transport set) {})))
+        submit! (fn [rt time type payload]
+                  (let [reply (show/submit! rt type payload)]
+                    (show/tick! rt time)
+                    (deref reply 1000 ::missing)))
+        record! (fn [rt cue-id time]
+                  (let [launch (submit! rt time :command {:op :cue/launch :cue-id cue-id :launch {:mode :persistent}})]
+                    (is (= :accepted (:status launch)))
+                    (is (= :accepted (:status (submit! rt (+ time 500) :command
+                                                      {:op :instance/end :instance-id (:instance-id launch) :force? true}))))))
+        projection (fn [rt] (into {} (map (juxt :cue-id identity)) (:channels (show/live-parameter-devices rt))))]
+    (try
+      (record! source :a 500)
+      (let [set (fixture)]
+        (is (:complete? (sync! source set)))
+        (is (= :accepted (:status (submit! source 1500 :definition {:kind :effects :definition revised}))))
+        (record! source :b 2000)
+        (is (:complete? (sync! source set))))
+      (show/save-show! source backup)
+      (let [expected (update-vals (projection source) :slots)
+            established-slot (:slot (slot-of {:slots (:a expected)} :level nil))
+            exported (:body (request (studio/handler source) "/api/export"))
+            file (persistence/read-string (slurp backup))
+            layouts (fn [document] (get-in (:model document) devices/saved-layouts-path))
+            target-set (fixture)]
+        (is (= #{:a :b} (set (keys (layouts file)))))
+        (is (= (layouts file) (layouts (persistence/read-string exported))))
+        (is (some :retired? (:a expected)))
+        (is (not-any? :retired? (:b expected)))
+        (record! target :a 500)
+        (record! target :b 1500)
+        (is (:complete? (sync! target target-set)))
+        (is (not= established-slot (:slot (slot-of (:a (projection target)) :level nil))))
+        (is (= :queued (:status (show/live-parameter-device-value! target {:type :parameter-device-value}))))
+        (testing "an accepted restore immediately replaces the layouts and drops prior Live ownership"
+          (let [reply (show/load-show! target backup)]
+            (show/tick! target 2500)
+            (is (= :accepted (:status (deref reply 1000 ::missing)))))
+          (is (= expected (update-vals (projection target) :slots)))
+          (is (every? empty? (map :tracks (vals (projection target)))))
+          (is (zero? (get-in (show/live-parameter-devices target) [:inbox :queued])))
+          (let [ring (json/read-str (:body (request (studio/handler target) "/api/live-parameter-devices")) :key-fn keyword)]
+            (is (= (into {} (map (fn [[cue slots]] [(name cue) (mapv (juxt :slot :name) slots)])) expected)
+                   (into {} (map (fn [{:keys [cue-id slots]}] [cue-id (mapv (juxt :slot :name) slots)])) (:channels ring))))))
+        (testing "restored slots take precedence over a Set configured under a different layout"
+          (is (:complete? (sync! target target-set)))
+          (doseq [[cue slots] expected]
+            (let [parameters (:parameters (fake/parameter-device target-set (runs/lane-track-name cue 0) 0))]
+              (is (= (mapv :name slots) (mapv #(get-in parameters [(:slot %) :name]) slots))))))
+        (testing "invalid layouts reject without changing the owner"
+          (let [model (:model file)
+                path (into devices/saved-layouts-path [:a :slots [:level nil]])
+                bad-model (assoc-in model path (get-in model (into devices/saved-layouts-path [:a :slots [:period nil]])))
+                result (submit! target 3000 :import {:source (pr-str {:schema-version 2 :model bad-model})})]
+            (is (= :rejected (:status result)))
+            (is (= expected (update-vals (projection target) :slots)))))
+        (testing "an older file clears the old reservations and allows a new layout"
+          (let [watching (promise)
+                resume (promise)
+                transport (fake/transport target-set)
+                paused (assoc transport :request! (fn [handle id op payload]
+                                                    (when (= :watch-run-tracks op)
+                                                      (deliver watching true)
+                                                      (deref resume 5000 nil))
+                                                    ((:request! transport) handle id op payload)))
+                pending (future (try (show/sync-live-runs! target (live/open paused {}))
+                                     (catch clojure.lang.ExceptionInfo error (ex-data error))))]
+            (try
+              (is (true? (deref watching 5000 false)))
+              (is (= :accepted (:status (submit! target 3500 :import {:source legacy-source}))))
+              (finally (deliver resume true)))
+            (is (= :stale-show (:code (deref pending 5000 ::missing)))))
+          (is (not= established-slot (:slot (slot-of (:a (projection target)) :level nil))))
+          (is (not-any? :retired? (:slots (:a (projection target)))))
+          (is (every? empty? (map :tracks (vals (projection target)))))))
+      (finally
+        (show/stop! source)
+        (show/stop! target)
+        (io/delete-file backup true)))))
 
 (deftest a-performer-picking-an-earlier-value-is-a-move-not-an-echo
   ;; Delta review of #769, finding A: without the companion's receipt the

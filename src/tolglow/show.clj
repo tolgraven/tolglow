@@ -605,7 +605,7 @@
   "Owner state for the run record (#683). options is false to disable, or
   live-runs/new-record options; each runtime gets its own record ID so its
   run clips never share a name with another session's in one Set."
-  [options]
+  [options model]
   (if (false? options)
     {:enabled? false}
     (let [record-id (or (:record-id options) (subs (str (java.util.UUID/randomUUID)) 0 8))]
@@ -617,7 +617,8 @@
        ;; Parameter devices on run tracks (#625): slot layouts, ownership,
        ;; values reported by the companion and Tolglow writes waiting to be
        ;; sent. :device-send! replaces the bridge sender (tests capture it).
-       :devices (live-devices/new-state) :device-inbox [] :device-inbox-dropped 0
+       :devices (assoc (live-devices/new-state) :layouts (get-in model live-devices/saved-layouts-path {}))
+       :device-layout-session (Object.) :device-inbox [] :device-inbox-dropped 0
        :device-outbox {} :device-flush? false :device-send! (:device-send! options) :device-writer (delay (device-writer))
        :device-sends {:requests 0 :executed 0 :failed 0 :not-connected 0}
        :device-cost {:samples 0 :total-ns 0 :max-ns 0 :max-values 0 :values 0}})))
@@ -810,7 +811,7 @@
                                           :used-sessions #{(get-in initial-position [:provenance :session-id])}})})
       :sync-input (atom {:epoch (:epoch model) :events []})
       :phrase-capture (atom (new-phrase-capture (get options :phrase-capture {})))
-      :live-runs (atom (new-live-runs (get options :live-runs {})))
+      :live-runs (atom (new-live-runs (get options :live-runs {}) model))
       ;; The cue launcher's last Live setup and pad-clip write (#228).
       :live-launcher (atom {})
       ;; Shared parameter-visualization frames (#625), started by the first view.
@@ -2801,6 +2802,13 @@
       (-> s (update :devices live-devices/ensure-layouts model (:record s) (device-catalog model))
           (assoc :device-layout-key [registry channels])))))
 
+(defn- restore-live-device-layouts! [state model]
+  (swap! state assoc
+         :devices (assoc (live-devices/new-state) :layouts (get-in model live-devices/saved-layouts-path {}))
+         :device-layout-session (Object.) :device-layout-key nil :device-specs nil
+         :device-inbox [] :device-inbox-dropped 0 :device-outbox {}
+         :mirror nil :player nil :inbox [] :inbox-dropped 0 :replies {} :end-replies {}))
+
 (declare live-bridge-connection)
 
 (defn- device-writer
@@ -2814,34 +2822,34 @@
 (defn- send-device-writes!
   "Send one batch, one request per run track in track order. A write that did
   not execute forgets only its own expected echo (by sequence number)."
-  [runtime state outbox]
+  [runtime state session outbox]
   (let [send! (or (:device-send! @state)
                   (fn [payload]
                     (if (live-sync/bridge-connected? (connections/sync (:connections runtime)))
                       (live-connection/request! (live-bridge-connection runtime) :set-parameter-values payload)
                       {:status :rejected :code :not-connected})))]
-    (doseq [[track-id {:keys [cue-id lane values]}] (sort-by key outbox)]
+    (doseq [[track-id {:keys [cue-id lane values]}] (sort-by key outbox)
+            :while (identical? session (:device-layout-session @state))]
       (let [ordered (map val (sort-by key values))
             payload {:track-id track-id :expected-name (live-runs/lane-track-name cue-id lane)
                      :values (mapv #(dissoc % :slot :seq) ordered)}
             receipt (try (send! payload) (catch Exception error {:status :indeterminate :message (.getMessage error)}))
-            status (:status receipt)]
+            status (:status receipt)
+            sequences (into {} (keep (fn [{:keys [slot seq]}] (when seq [slot [seq]]))) ordered)]
         (locking (:player-lock @state)
-          (swap! state (fn [s]
-                         (cond-> (-> (update-in s [:device-sends :requests] inc)
-                                     (update-in [:device-sends :last-seq] (fnil max 0) (reduce max 0 (keep :seq ordered))))
-                           (= :executed status)
-                           (-> (update-in [:device-sends :executed] inc)
-                               ;; Slots the companion set itself (or found already showing
-                               ;; the value) send no echo: stop waiting for one.
-                               (update :devices live-devices/writes-confirmed track-id (get-in receipt [:result :own])
-                                       (into {} (keep (fn [{:keys [slot seq]}] (when seq [slot [seq]]))) ordered)))
-                           (= :not-connected (:code receipt)) (update-in [:device-sends :not-connected] inc)
-                           (not= :executed status)
-                           (-> (update-in [:device-sends :failed] inc)
-                               (assoc-in [:device-sends :last-failure] (select-keys receipt [:status :code :message]))
-                               (update :devices live-devices/forget-writes track-id
-                                       (into {} (keep (fn [{:keys [slot seq]}] (when seq [slot [seq]]))) ordered)))))))))))
+          (when (identical? session (:device-layout-session @state))
+            (swap! state (fn [s]
+                           (cond-> (-> (update-in s [:device-sends :requests] inc)
+                                       (update-in [:device-sends :last-seq] (fnil max 0) (reduce max 0 (keep :seq ordered))))
+                             (= :executed status)
+                             (-> (update-in [:device-sends :executed] inc)
+                                 ;; The companion suppresses echoes for slots covered by its receipt.
+                                 (update :devices live-devices/writes-confirmed track-id (get-in receipt [:result :own]) sequences))
+                             (= :not-connected (:code receipt)) (update-in [:device-sends :not-connected] inc)
+                             (not= :executed status)
+                             (-> (update-in [:device-sends :failed] inc)
+                                 (assoc-in [:device-sends :last-failure] (select-keys receipt [:status :code :message]))
+                                 (update :devices live-devices/forget-writes track-id sequences)))))))))))
 
 (defn- drain-device-writes!
   "On the writer thread: send what waits, then look again, until the outbox
@@ -2851,7 +2859,7 @@
     (loop []
       (let [[old _] (swap-vals! state assoc :device-outbox {})]
         (when (seq (:device-outbox old))
-          (send-device-writes! runtime state (:device-outbox old))))
+          (send-device-writes! runtime state (:device-layout-session old) (:device-outbox old))))
       (let [[old _] (swap-vals! state (fn [s] (if (empty? (:device-outbox s)) (assoc s :device-flush? false) s)))]
         (when (seq (:device-outbox old)) (recur))))
     (finally
@@ -4477,9 +4485,14 @@
                       (when-not restored? (get-in next-state [:output :fog-demands]))))
              ;; Every consumer of this committed state shares one parameter
              ;; sample, held beside it rather than inside it (#533).
-             (reset! (:state runtime) (waveforms/remember-frame!
-                                        (:state runtime)
-                                        (dissoc next-state :autopilot-author-request :pending-reactive-faults)))
+             (let [state (:live-runs runtime)
+                   committed (waveforms/remember-frame! (:state runtime)
+                                                        (dissoc next-state :autopilot-author-request :pending-reactive-faults))]
+               (if (and restored? (:enabled? @state))
+                 (locking (:player-lock @state)
+                   (restore-live-device-layouts! state (:model committed))
+                   (reset! (:state runtime) committed))
+                 (reset! (:state runtime) committed)))
              (prepare-held-rig-edit! runtime (:model next-state))
              (commit-draft-view! runtime draft-initial @draft-view)
              (vreset! author-request (:autopilot-author-request next-state))
@@ -5405,7 +5418,14 @@
                                  (let [{:keys [model output keyframes]} @(:state runtime)
                                        atmosphere (venue-fog/for-save runtime output)
                                        model (merge (surface/detach-all (fog-scan/disarm model))
-                                                    (connections/export-state (:connections runtime) model))]
+                                                    (connections/export-state (:connections runtime) model))
+                                       runs @(:live-runs runtime)
+                                       layouts (get-in runs [:devices :layouts])
+                                       model (cond
+                                               (seq layouts) (assoc-in model live-devices/saved-layouts-path layouts)
+                                               (and (:enabled? runs) (contains? (:extensions model) (peek live-devices/saved-layouts-path)))
+                                               (update model :extensions dissoc (peek live-devices/saved-layouts-path))
+                                               :else model)]
                                    [(cond-> (fog-deadline/save-ids model output)
                                       atmosphere (assoc-in venue-fog/saved-path atmosphere))
                                     output keyframes]))]
@@ -5773,6 +5793,10 @@
 
 (declare live-bridge-connection)
 
+(defn- require-live-device-layout-session! [state session]
+  (when-not (identical? session (:device-layout-session @state))
+    (throw (ex-info "Show was restored during Live run sync" {:code :stale-show :http/status 409}))))
+
 (defn sync-live-runs!
   "Mirror the run record into a Live Set over a companion connection, keep
   the result for the projection and return it. With no connection it uses the
@@ -5783,38 +5807,44 @@
   ([runtime conn] (sync-live-runs! runtime conn {}))
   ([runtime conn options]
    (let [state (live-runs-state runtime :sync)
-         model (:model @(:state runtime))
-         catalog (device-catalog model)
-         ;; Parameter devices (#625): each channel's slot layout, seeded on its
-         ;; first sync from the slot names its devices show in Live, so a
-         ;; restarted show keeps recorded automation on its parameter.
-         unseeded? (some (complement :seeded?) (vals (get-in (device-layouts @state model) [:devices :layouts])))
+         [initial initial-model] (locking (:player-lock @state) [@state (:model @(:state runtime))])
+         session (:device-layout-session initial)
+         layouts (get-in (device-layouts initial initial-model) [:devices :layouts])
+         unseeded? (some #(when-let [layout (get layouts %)] (not (:seeded? layout)))
+                         (get-in initial [:record :channel-order]))
+         ;; A channel without an established layout can still recover slots
+         ;; from an existing Set, including when restoring an older show file.
          before (when unseeded?
                   (let [r (live-connection/request! conn :inspect-set {})]
                     (when (= :executed (:status r)) (:result r))))
-         devices (locking (:player-lock @state)
-                   (let [s (device-layouts @state model)
-                         record (:record s)
-                         s (cond-> s
-                             before (update :devices live-devices/seed-from-set model before live-runs/lane-track-name
-                                            (into {} (map (fn [[cue-id ch]] [cue-id (:lanes ch)])) (:channels record))
-                                            catalog))]
-                     (swap! state assoc :devices (:devices s) :device-layout-key (:device-layout-key s))
-                     (:devices s)))
+         [model catalog record devices] (locking (:player-lock @state)
+                                         (require-live-device-layout-session! state session)
+                                         (let [model (:model @(:state runtime))
+                                               catalog (device-catalog model)
+                                               s (device-layouts @state model)
+                                               record (:record s)
+                                               s (cond-> s
+                                                   before (update :devices live-devices/seed-from-set model before live-runs/lane-track-name
+                                                                  (into {} (map (fn [[cue-id ch]] [cue-id (:lanes ch)])) (:channels record))
+                                                                  catalog))]
+                                           (swap! state assoc :devices (:devices s) :device-layout-key (:device-layout-key s))
+                                           [model catalog record (:devices s)]))
          specs (live-devices/specs devices model catalog)
          envelopes (fn [take spec]
                      (live-devices/take-envelopes model spec (get-in devices [:layouts (:cue-id take)]) take
                                                   (live-runs/held-beats take) catalog))
-         result (live-runs/sync! conn (:record @state)
+         result (live-runs/sync! conn record
                                  (merge {:parameter-devices {:specs specs :envelopes envelopes}} (dissoc options :watch?)))
          ;; Watch the bound run tracks: clip starts and stops, and every
          ;; parameter-device slot on them. Off with {:watch? false}.
          track-ids (vec (sort (distinct (vals (:tracks result)))))
          watch (when (and (not (false? (:watch? options))) (seq track-ids))
+                 (require-live-device-layout-session! state session)
                  (let [r (live-connection/request! conn :watch-run-tracks {:track-ids track-ids})]
                    (cond-> (select-keys r [:status :result]) (:code r) (assoc :code (:code r)))))
          mirror (cond-> (dissoc result :set) watch (assoc :watch watch))]
      (locking (:player-lock @state)
+       (require-live-device-layout-session! state session)
        (swap! state (fn [s] (assoc s :mirror mirror :device-specs specs
                                    :player (if-let [p (:player s)] (live-runs/with-mirror p mirror) (live-runs/player mirror))))))
      (cond-> result watch (assoc :watch watch)))))
@@ -5853,11 +5883,11 @@
   and writes run clips with envelopes."
   [runtime]
   (let [state (live-runs-state runtime :parameter-devices)
-        model (:model @(:state runtime))
-        s (locking (:player-lock @state)
-            (let [s (device-layouts @state model)]
-              (swap! state assoc :devices (:devices s) :device-layout-key (:device-layout-key s))
-              s))
+        [model s] (locking (:player-lock @state)
+                    (let [model (:model @(:state runtime))
+                          s (device-layouts @state model)]
+                      (swap! state assoc :devices (:devices s) :device-layout-key (:device-layout-key s))
+                      [model s]))
         specs (live-devices/specs (:devices s) model (device-catalog model))
         status (get-in s [:mirror :parameter-devices] {})
         tracks (get-in s [:mirror :tracks] {})
