@@ -402,22 +402,29 @@
 (defn capture-layout!
   "Prompt for each control in plan and record the first matching message it
   sends. Repeats of an already captured address are ignored, so a bounced pad
-  cannot be learned twice. Returns {:layout .. :samples .. :skipped ..}.
+  cannot be learned twice. Settling has a fixed deadline even if the device
+  keeps sending messages. Returns {:layout .. :samples .. :skipped ..}.
   operator is {:prompt! (fn [item index total])}; replay operators emit the
   device bytes from prompt!."
   [{:keys [transport plan operator timeout-ms settle-ms] :or {timeout-ms 30000 settle-ms 250}}]
   (let [queue (LinkedBlockingQueue.)
         handle ((:open! transport) #(.put queue (vec %)))
-        drain! (fn [ms] (loop [] (when (.poll queue (long ms) TimeUnit/MILLISECONDS) (recur))))]
+        deadline-after (fn [ms] (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS ms)))
+        poll-before! (fn [deadline]
+                       (let [remaining (- deadline (System/nanoTime))]
+                         (when (pos? remaining) (.poll queue remaining TimeUnit/NANOSECONDS))))
+        drain! (fn [ms]
+                 (let [deadline (deadline-after ms)]
+                   (loop [] (when (poll-before! deadline) (recur)))
+                   (.clear queue)))]
     (try
       (drain! 50)
       (loop [items (map-indexed vector plan) layout {} samples [] skipped []]
         (if-let [[index item] (first items)]
           (do ((:prompt! operator) item index (count plan))
-              (let [deadline (+ (System/currentTimeMillis) timeout-ms)
+              (let [deadline (deadline-after timeout-ms)
                     bytes (loop []
-                            (let [remaining (- deadline (System/currentTimeMillis))
-                                  message (when (pos? remaining) (.poll queue remaining TimeUnit/MILLISECONDS))]
+                            (let [message (poll-before! deadline)]
                               (cond (nil? message) nil
                                     (and ((expected-type (:kind item)) (channel-type message))
                                          (not (contains? (used-addresses layout) (address-of item message))))
