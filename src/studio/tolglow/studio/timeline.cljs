@@ -483,7 +483,8 @@
   (let [status @(:status store)
         [text compact] (case status
                          :error ["The timeline is unavailable for this show." "Unavailable"]
-                         :loading (when (nil? (part store :window))
+                         :loading (if (part store :window)
+                                    ["Waiting for the current timeline. Showing the previous sample." "Earlier sample"]
                                     ["Waiting for the timeline…" "Waiting for sample…"])
                          :stale [@(:stale store) (if (part store :window) "Earlier sample" "Waiting for sample…")]
                          nil)]
@@ -527,7 +528,7 @@
 
 (defn- selection [store selected]
   (when-let [item (selected-item store selected)]
-    [detail-panel item @(rf/subscribe [::connected?])]))
+    [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))]))
 
 (defn- track-window! [store]
   ;; A zoom change leases a new window. The lanes keep the previous
@@ -553,7 +554,8 @@
     nil
     (finally
       (stop-loop! store)
-      (r/dispose! feed))))
+      (r/dispose! feed)
+      (reset! (:status store) :loading))))
 
 (defn- body [store in-view?]
   (r/with-let [viewport (observe-width store)
@@ -580,5 +582,8 @@
     (let [{:keys [open?] :as settings} @(rf/subscribe [::settings])
           visible? @(rf/subscribe [::visible?])]
       [:section#timeline-panel.timeline-panel.panel {:aria-label "Musical timeline" :data-open (boolean open?)}
-       [toolbar store settings]
-       (when (and open? visible?) [visibility/watch-visibility (fn [in-view?] [body store in-view?])])])))
+       [visibility/watch-visibility
+        (fn [in-view?]
+          [:<>
+           [toolbar store settings]
+           (when (and open? visible?) [body store in-view?])])]])))

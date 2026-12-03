@@ -26,14 +26,16 @@ try {
     window.timelineActivity = {writes: 0, paints: 0};
     new MutationObserver(records => window.timelineActivity.writes += records.length)
       .observe(layer, {attributes: true, attributeFilter: ['style']});
-    const ctx = el.querySelector('canvas').getContext('2d');
+    window.originalTimelineCanvas = el.querySelector('canvas');
+    const ctx = window.originalTimelineCanvas.getContext('2d');
     const clear = ctx.clearRect.bind(ctx);
     ctx.clearRect = (...args) => { window.timelineActivity.paints++; return clear(...args); };
   });
   const read = () => panel.evaluate(el => {
     const rect = el.getBoundingClientRect();
     const layer = el.querySelector('.timeline-layer.interactive');
-    return {...window.timelineActivity, height: rect.height,
+    return {...window.timelineActivity, height: rect.height, sameCanvas: el.querySelector('canvas') === window.originalTimelineCanvas,
+      clock: el.querySelector('.timeline-readout').textContent,
       visible: rect.top < innerHeight && rect.bottom > 0,
       transform: layer.style.transform, zoom: el.querySelector('.timeline-zoom').textContent};
   });
@@ -54,6 +56,7 @@ try {
   await panel.scrollIntoViewIfNeeded();
   await page.waitForFunction(({paints}) => window.timelineActivity.paints > paints + 2, offscreenEnd);
   const returned = await read();
+  await page.screenshot({path: join(output, 'returned.png')});
   const report = {active, offscreenStart, offscreenEnd, offscreenLease, returned, queries};
   console.log(JSON.stringify(report));
   writeFileSync(join(output, 'visibility.json'), JSON.stringify(report,null,2));
@@ -65,6 +68,8 @@ try {
   assert.equal(queries.at(-1), true, 'reacquire the timeline query');
   assert.equal(returned.visible, true);
   assert.equal(returned.zoom, zoom);
+  assert.equal(returned.sameCanvas, true);
+  assert.notEqual(returned.clock, active.clock);
   assert.equal(offscreenEnd.height, active.height);
   assert.notEqual(returned.transform, offscreenEnd.transform);
 } finally {
