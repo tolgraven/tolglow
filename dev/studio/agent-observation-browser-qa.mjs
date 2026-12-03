@@ -1,6 +1,7 @@
 // Run against the disposable preview host via lein run -m tolglow.qa.studio-browser agent-observation.
 import assert from 'node:assert/strict';
-import {mkdir, writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 
@@ -35,8 +36,10 @@ async function read(page, button) {
   assert.ok(response.ok());
   assert.equal(response.request().method(), 'GET');
   const document = await response.json();
-  await page.getByRole('button', {name: 'Read snapshot', exact: true}).waitFor();
-  await page.waitForFunction(() => !document.querySelector('.debug-observation-tools button').disabled);
+  const region = document.kind === 'snapshot' ? 'Snapshot' : 'Latest delta';
+  const token = page.getByRole('region', {name: region, exact: true}).locator('dl > div')
+    .filter({has: page.locator('dt').filter({hasText: /^Token$/})});
+  await token.getByText(document.token, {exact: true}).waitFor();
   return {document, params: new URL(response.url()).searchParams};
 }
 
@@ -64,8 +67,10 @@ async function verifySize(name, width, height, profile, cue) {
     assert.equal(snapshot.document.profile, profile);
     assert.deepEqual(JSON.parse(await snapshotText.innerText()), snapshot.document.clock);
     await section.selectOption('');
+    await snapshotText.filter({hasText: '"schema"'}).waitFor();
     assert.deepEqual(JSON.parse(await snapshotText.innerText()), snapshot.document);
     await section.selectOption('clock');
+    await snapshotText.filter({hasNotText: '"schema"'}).waitFor();
     for (const reason of snapshot.document.wake) assert.ok(await snapshotRegion.getByText(reason, {exact: true}).isVisible());
     assert.ok(await page.getByText(snapshot.params.get('session'), {exact: true}).isVisible());
     assert.equal(snapshot.params.get('base'), null);
@@ -89,6 +94,7 @@ async function verifySize(name, width, height, profile, cue) {
     assert.equal(next.params.get('base'), delta.document.token);
     const otherProfile = profile === 'compact' ? 'tick' : 'compact';
     await profileSelect.selectOption(otherProfile);
+    await page.getByRole('button', {name: 'Read delta', disabled: true}).waitFor();
     assert.equal(requests.length, 3);
     assert.ok(await page.getByRole('button', {name: 'Read delta'}).isDisabled());
     await page.getByRole('button', {name: 'Event feed'}).click();
@@ -107,6 +113,12 @@ async function verifySize(name, width, height, profile, cue) {
 }
 
 try {
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  for (const path of ['/studio/js/main.js', '/studio/compute/runtime/transport.js']) {
+    const response = await fetch(origin + path);
+    assert.ok(response.ok);
+    assert.equal(digest(Buffer.from(await response.arrayBuffer())), digest(await readFile('resources' + path)));
+  }
   await verifySize('desktop', 1440, 960, 'compact', 'sweep');
   await verifySize('tablet', 820, 1180, 'full', 'breathe');
   await verifySize('phone', 390, 844, 'tick', 'spot');
