@@ -15,7 +15,7 @@
    :preserve-footprint ["Preserve beam footprint" "Eligible with measured zoom on both heads, known throws and a constant, reachable target aim."]
    :fixed-beam ["Keep the fixed beam" "Use the target’s fixed angle when it has no zoom channel."]
    :travel-to-level ["Travel to level" "Follow the sweep with dimmer levels on the static fixtures."]
-   :travel-to-colour ["Travel to colour" "Planned fallback."]
+   :travel-to-colour ["Travel to colour" "Sweep an authored gradient across the matched RGB fixtures."]
    :static ["Keep the role lit" "Use the cue’s steady colour and level."]
    :drop ["Drop the cue" "Omit the translated cue and leave other cues playing."]})
 
