@@ -1,0 +1,383 @@
+{
+  "version": "27.2",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+  "origin": "loopback",
+  "input": "Untrusted DOM gesture-shaped, Ctrl+wheel and touch events. Ordinary scrolling exercised by Playwright mouse wheel.",
+  "overlappingCtrlWheelDeltaY": [
+    -70,
+    -140,
+    70
+  ],
+  "wheelScrollPx": 25,
+  "ordinaryWheelTrusted": true,
+  "responses": [
+    200,
+    200,
+    200,
+    200
+  ],
+  "samples": [
+    {
+      "label": "initial",
+      "bars": 8,
+      "owner": {
+        "bars": 8
+      },
+      "text": "±8 bars",
+      "width": 625,
+      "pixelsPerBeat": 9.765625,
+      "nowOffsetPx": 1,
+      "scrollY": 64,
+      "scrollX": 0,
+      "innerWidth": 1100,
+      "maxScrollY": 4365,
+      "scale": 1,
+      "zoomSteps": []
+    },
+    {
+      "label": "spread with overlapping Ctrl+wheel",
+      "bars": 4,
+      "owner": {
+        "bars": 4
+      },
+      "text": "±4 bars",
+      "width": 625,
+      "pixelsPerBeat": 19.53125,
+      "nowOffsetPx": 1,
+      "scrollY": 64,
+      "scrollX": 0,
+      "innerWidth": 1100,
+      "maxScrollY": 4365,
+      "scale": 1,
+      "zoomSteps": [
+        1
+      ]
+    },
+    {
+      "label": "reverse in the same gesture",
+      "bars": 8,
+      "owner": {
+        "bars": 8
+      },
+      "text": "±8 bars",
+      "width": 625,
+      "pixelsPerBeat": 9.765625,
+      "nowOffsetPx": 1,
+      "scrollY": 64,
+      "scrollX": 0,
+      "innerWidth": 1100,
+      "maxScrollY": 4365,
+      "scale": 1,
+      "zoomSteps": [
+        1,
+        -1
+      ]
+    },
+    {
+      "label": "abandoned gesture below zoom threshold",
+      "bars": 8,
+      "owner": {
+        "bars": 8
+      },
+      "text": "±8 bars",
+      "width": 625,
+      "pixelsPerBeat": 9.765625,
+      "nowOffsetPx": 1,
+      "scrollY": 64,
+      "scrollX": 0,
+      "innerWidth": 1100,
+      "maxScrollY": 4365,
+      "scale": 1,
+      "zoomSteps": [
+        1,
+        -1
+      ]
+    },
+    {
+      "label": "fresh pinch after touch cancellation",
+      "bars": 16,
+      "owner": {
+        "bars": 16
+      },
+      "text": "±16 bars",
+      "width": 625,
+      "pixelsPerBeat": 4.8828125,
+      "nowOffsetPx": 1,
+      "scrollY": 64,
+      "scrollX": 0,
+      "innerWidth": 1100,
+      "maxScrollY": 4365,
+      "scale": 1,
+      "zoomSteps": [
+        1,
+        -1,
+        -1
+      ]
+    },
+    {
+      "label": "fresh spread restore",
+      "bars": 8,
+      "owner": {
+        "bars": 8
+      },
+      "text": "±8 bars",
+      "width": 625,
+      "pixelsPerBeat": 9.765625,
+      "nowOffsetPx": 1,
+      "scrollY": 64,
+      "scrollX": 0,
+      "innerWidth": 1100,
+      "maxScrollY": 4365,
+      "scale": 1,
+      "zoomSteps": [
+        1,
+        -1,
+        -1,
+        1
+      ]
+    },
+    {
+      "label": "outside gestures ignored",
+      "bars": 8,
+      "owner": {
+        "bars": 8
+      },
+      "text": "±8 bars",
+      "width": 625,
+      "pixelsPerBeat": 9.765625,
+      "nowOffsetPx": 1,
+      "scrollY": 64,
+      "scrollX": 0,
+      "innerWidth": 1100,
+      "maxScrollY": 4365,
+      "scale": 1,
+      "zoomSteps": [
+        1,
+        -1,
+        -1,
+        1
+      ]
+    },
+    {
+      "label": "ordinary wheel scroll",
+      "bars": 8,
+      "owner": {
+        "bars": 8
+      },
+      "text": "±8 bars",
+      "width": 625,
+      "pixelsPerBeat": 9.765625,
+      "nowOffsetPx": 1,
+      "scrollY": 179,
+      "scrollX": 0,
+      "innerWidth": 1100,
+      "maxScrollY": 4365,
+      "scale": 1,
+      "zoomSteps": [
+        1,
+        -1,
+        -1,
+        1
+      ]
+    }
+  ],
+  "gestures": [
+    {
+      "type": "gesturestart",
+      "scale": 1,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.12,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.22,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.4,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.64,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.82,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 2,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.85,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.65,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.42,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.2,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gestureend",
+      "scale": 1,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturestart",
+      "scale": 1,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 1.3,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gestureend",
+      "scale": 1.3,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 2,
+      "prevented": false,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturestart",
+      "scale": 1,
+      "prevented": false,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 2,
+      "prevented": false,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturestart",
+      "scale": 1,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 0.5,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gestureend",
+      "scale": 0.5,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturestart",
+      "scale": 1,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 2,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gestureend",
+      "scale": 2,
+      "prevented": true,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturestart",
+      "scale": 1,
+      "prevented": false,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gesturechange",
+      "scale": 2,
+      "prevented": false,
+      "trusted": false,
+      "constructor": "Event"
+    },
+    {
+      "type": "gestureend",
+      "scale": 2,
+      "prevented": false,
+      "trusted": false,
+      "constructor": "Event"
+    }
+  ],
+  "pageErrors": []
+}
