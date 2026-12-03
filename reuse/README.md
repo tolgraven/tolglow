@@ -18,3 +18,11 @@ The 19 direct launch controls compare stock and scratch results for target valid
 Run `../replay.sh ... --reuse` from this directory for the narrower prototype, or pass `--reuse-unrestricted` for the first prototype, the parameter-mixing controls and the warmed owner test. The usage, source pins and Maven-cache setup are in the parent README.
 
 All six narrower-prototype capture cells matched the same 100 ordered ArtDMX frame digests. Both fixture target forms used an inline control and the two prepared modes. Each prepared cell installed 128 launches and reused the common state 126 times, once for each launch after the first in each of two bursts. The aggregate digest matched `8bb30ba2bc66fe7ca5cc0dd8160df62473281202e2214d20b5fac46edb96ebd1`.
+
+## Matched Naut screen
+
+`../replay.sh /path/to/tolglow /path/to/afterglow --naut` runs the reference, guarded reuse, and reference arms in one warmed JVM. Each arm measures eight ordinary 64-cue bursts, two bursts with four consecutive parameter cohorts, and two bursts with unique parameters. Setup and output use an isolated temporary source archive and a capture sink. The run uses the repository's 25 ms logical tick fixture. Separate tests check all 60 ordered ArtDMX frames per scenario against the reference and verify template hits. It does not measure live 40 Hz publishing.
+
+Use the stock 25.0.2 JDK and existing dependency cache on Naut. `TOLGLOW_918_JAVA` can select an existing JDK executable, and `TOLGLOW_918_MAVEN_CACHE` sets the cache location. Check the original [#918 quiet-host criterion](https://github.com/tolgraven/tolglow/issues/918) before interpreting wall time. This small screen and its raw per-burst observations are separate from the 20-burst absolute acceptance run. The same runner's `--naut-smoke` mode uses one measured burst per scenario and arm, yields at the logical tick boundary, and gives the background publication worker 120 ms of lead time for loaded Linux smoke checks.
+
+The Linux smoke passed all nine measured due beats with zero extra frames and 960 installed preparations including warmup. Its six packet runs matched all 60 ordered frames within each scenario. The candidate reused 63, 15 and zero launches for the ordinary, mixed and unique scenarios, respectively. Raw smoke output is in `naut-linux-smoke.edn.log`.
