@@ -41,10 +41,9 @@ try {
   const active = await read();
   await page.screenshot({path: join(output, 'visible.png')});
   await panel.evaluate(el => {
-    for (let p = el.parentElement; p; p = p.parentElement) p.scrollTop = 0;
-    window.scrollTo(0, 0);
+    el.nextElementSibling.scrollIntoView({block: 'start'});
   });
-  await page.waitForFunction(() => document.getElementById('timeline-panel').getBoundingClientRect().top >= innerHeight);
+  await page.waitForFunction(() => document.getElementById('timeline-panel').getBoundingClientRect().bottom <= 0);
   // Allow the intersection notification and the socket subscription update to settle.
   await page.waitForTimeout(750);
   const offscreenStart = await read();
