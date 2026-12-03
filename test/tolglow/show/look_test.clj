@@ -139,3 +139,36 @@
     (is (< 1 (count (distinct (map #(get-in % [:value "meters" "level"]) serial)))))
     (is (= serial (capture-take 1 false)) "Repeat with the same seed")
     (is (= serial (capture-take 2 false)) "Parallel evaluation commits the same layers and bytes")))
+
+(deftest a-failed-owner-cycle-cannot-meter-old-bytes-with-a-new-rig
+  (let [rig {:fixtures [{:id :lamp :universe 1 :address 1 :channels {:dimmer 1} :groups [:wash]}]}
+        rt (show/create-runtime {:model (control/new-show {:show-id :failed-look :rig rig})
+                                 :workers 1 :workspace-options nil :recovery false
+                                 :sink {:send! (fn [_ _])}})]
+    (try
+      (show/tick! rt 0)
+      (is (= 1 (get (row (show/look rt) "wash") "n")))
+      (let [before @(:state rt)
+            edited (assoc-in rig [:fixtures 0 :universe] 2)
+            reply (show/submit! rt :rig edited)]
+        (with-redefs [engine/advance (fn [& _] (throw (ex-info "Injected frame failure after the rig edit" {})))]
+          (show/tick! rt 25))
+        (is (= :accepted (:status (deref reply 2000 nil))))
+        (is (= 2 (get-in @(:state rt) [:model :rig :fixtures 0 :universe])))
+        (is (identical? (:output before) (:output @(:state rt))))
+        (is (some? (get-in @(:state rt) [:status :error])))
+        (let [unavailable (show/look rt)
+              response ((studio/handler rt) {:request-method :get :uri "/api/agent/observation"
+                                             :query-string "profile=compact"
+                                             :headers {"host" "localhost" "accept" "application/json"}})]
+          (is (= "unavailable" (get unavailable "status")))
+          (is (empty? (get unavailable "meters")))
+          (is (empty? (get-in unavailable ["groups" "rows"])))
+          (is (= 200 (:status response)))
+          (is (= unavailable (get (json/read-str (:body response)) "look")))
+          (is (empty? (get (show/agent-observation-page rt ["look" "groups"] {}) "rows")))))
+      (show/tick! rt 50)
+      (is (= [2] (vec (keys (get-in @(:state rt) [:output :universes])))))
+      (is (nil? (get (show/look rt) "status")))
+      (is (= 1 (get (row (show/look rt) "wash") "n")))
+      (finally (show/stop! rt)))))

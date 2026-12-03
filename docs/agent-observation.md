@@ -168,6 +168,8 @@ calibrated fixture meter. A closed shutter contributes zero visible light.
 The meter applies each emitter's response and any shared dimmer channel.
 Only visible light sources contribute to these counts. The observation and
 `(show/look runtime)` use the same projection on the reader's thread.
+If the frame owner reports an error, the look carries `status: unavailable`
+and empty meters and rows until a successful frame.
 
 - **L0 meters** include `lit`, the share of visible heads delivering more than
   1/255 of their own capacity, and `level`, the mean of their local brightness.

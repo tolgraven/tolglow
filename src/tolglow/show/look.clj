@@ -115,3 +115,6 @@
                                             (map (fn [{:keys [wire level rgb strobe]}]
                                                    [wire [(rounded level) (colour rgb) (some-> strobe rounded)]])))
                                       samples)}))))
+
+(defn unavailable [frame-number full?]
+  (assoc (project frame-number nil nil full?) "status" "unavailable" "meters" {}))

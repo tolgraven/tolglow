@@ -1042,10 +1042,17 @@
 (defn- look-plan [cache rig]
   (memo cache [:look-rig-plan look-version] [rig] #(rig-index rig)))
 
+(defn- state-look [cache {:keys [model output status]} profile]
+  ;; A failed owner cycle can accept a rig edit while retaining its last
+  ;; packet. The old addresses and poses cannot be read through the new rig.
+  (if (:error status)
+    (look/unavailable (get model :frame-number 0) (= :full profile))
+    (look-section model output profile (look-plan cache (:rig model)))))
+
 (defn committed-look
   "Project unpaged L0 and L1 from the same read path as a Studio observation."
-  [store {:keys [model output]}]
-  (look-section model output :compact (look-plan (:cache store) (:rig model))))
+  [store state]
+  (state-look (:cache store) state :compact))
 
 (defn document
   "Project one committed state into the logical observation: identity, block
@@ -1065,14 +1072,13 @@
          model (:model state)
          output (:output state)
          slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
-         index (look-plan cache (:rig model))
          fit (fn [section value] (fit-section profile section scale value))
          dynamic {"clock" (clock-section model)
                   "run" (fit "run" (run-section model {:session session :salt salt}))
                   "sched" (fit "sched" (sched-section model {:session session :salt salt}))
                   "audio" (audio-section model)
                   "signals" {}
-                  "look" (fit "look" (look-section model output profile index))
+                  "look" (fit "look" (state-look cache state profile))
                   "budgets" (budgets-section model output frame-rate)
                   "humans" (humans-section model)
                   "agents" {}
@@ -1361,7 +1367,6 @@
         session (parse-session session)
         prior (find-basis store session profile base)
         model (get-in input [:state :model])
-        output (get-in input [:state :output])
         cache (:cache store)
         _ (when (and (some? base) (not (page-basis-current? cache input prior section)))
             (throw (ex-info "Observation page base is no longer available"
@@ -1370,7 +1375,7 @@
                 ("rig" "catalog" "goals") (unpaged-slow cache section model)
                 "run" (run-section model {:session session :salt (:salt store)})
                 "sched" (sched-section model {:session session :salt (:salt store)})
-                "look" (look-section model output :full (look-plan cache (:rig model)))
+                "look" (state-look cache (:state input) :full)
                 (throw (ex-info "Section has no pageable table" {:section section})))
         values (case path
                  ["rig"] (into (sorted-map) (dissoc value "fixtures" "groups" "types"))
