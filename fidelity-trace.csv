@@ -1,0 +1,8 @@
+time_ms,modulated-source_strobe,authored-envelope_dimmer,translated-envelope_dimmer,authored-envelope_red,translated-envelope_red,implicit-source_dimmer,implicit-target_dimmer,hdr-source_green,hdr-target_green,hdr-target_dimmer
+0,0,0,0,0,0,255,255,64,64,255
+50,3,38,38,64,64,255,255,64,64,255
+100,6,77,77,128,128,255,255,64,64,255
+150,8,115,115,191,191,255,255,64,64,255
+200,11,153,153,255,255,255,255,64,64,255
+500,11,153,0,255,255,255,0,64,0,0
+1000,11,153,153,255,255,255,255,64,64,255

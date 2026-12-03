@@ -1,0 +1,11 @@
+Tolglow f4a74ab9d701de7c3ef11313f8ed46f24f8c65f7 · Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+lein -o test tolglow.rig.capability-substitution-test tolglow.flash-guard-test
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/tmp/tolglow-884-xr8-next/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/tmp/tolglow-884-xr8-next/tmp
+
+lein test tolglow.rig.capability-substitution-test
+
+lein test tolglow.flash-guard-test
+
+Ran 53 tests containing 1158 assertions.
+0 failures, 0 errors.

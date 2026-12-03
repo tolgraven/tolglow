@@ -1,0 +1,3 @@
+The corrected head reproduced every original captured packet and every cadence/guard CSV row.
+74bd134af2e948687b27ecfd2ccf227570306fa8fd799e7d249e04e34d79a0ee  packets.edn
+443ade316f423075a6762a89276822147175a7d4a57471201520f0a2919b3674  packet-trace.csv
