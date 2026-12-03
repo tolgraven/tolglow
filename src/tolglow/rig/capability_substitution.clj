@@ -721,7 +721,9 @@
                        (cond-> #{}
                          width-matches? (conj :extrude)
                          (<= strip-count (count (:heads matrix))) (conj :unroll))
-                       (if width-matches? #{:sample-row} #{}))]
+                       (cond-> #{}
+                         (or width-matches? (= rows strip-count)) (conj :project-dominant-axis)
+                         width-matches? (conj :sample-row)))]
         (when (seq eligible)
           {:forward? forward? :eligible eligible :strip strip :matrix matrix})))))
 
@@ -829,26 +831,116 @@
                  [entry]))
              entries outputs)))
 
+(defn- pixel-programs [heads entries outputs]
+  (let [source-ids (into #{} (map :id) heads)]
+    (reduce (fn [programs {:keys [targets] :as entry}]
+              (let [write (assoc (dissoc entry :targets) :blend (:blend entry :replace))]
+                (reduce #(update %1 %2 (fnil conj []) write) programs (distinct targets))))
+            {} (spatial-layout-entries heads source-ids entries outputs))))
+
+
+(defn- beat-pulse [value]
+  ;; Extract the leaves of an authored fx/intensity (fx/pulse ...). Rebuilding
+  ;; the whole expression makes a different DSL shape ineligible.
+  (let [[mix] (:args value)
+        [_ high subtract] (:args mix)
+        [_ floor] (:args subtract)
+        [add] (:args floor)
+        [fract] (:args add)
+        [cycles] (:args fract)
+        [divide phase] (:args cycles)
+        [_ period] (:args divide)
+        period (:value period)
+        phase (:value phase)
+        high (:value high)]
+    (when (and (registry/finite-number? period) (<= 2 period pixel-layout/max-pixels)
+               (== period (long period)) (registry/finite-number? phase) (< -1 phase 1)
+               (registry/finite-number? high) (< 0 high) (<= high 1))
+      (let [slot (Math/round (double (* phase period)))]
+        (when (and (== phase (/ slot (double period)))
+                   (= value (:value (fx/intensity (fx/pulse {:period {:beats period}
+                                                             :duty (/ 1.0 period) :phase phase :high high})))))
+          [period (mod slot (long period))])))))
+
+(defn- bright-pulse [program]
+  (let [{color :value color-blend :blend} (last (filter #(= :color (:attribute %)) program))
+        {dimmer :value dimmer-blend :blend} (last (filter #(= :dimmer (:attribute %)) program))
+        rgb (if (= :clamp (:op color)) (get-in color [:args 0 :value]) (:value color))]
+    (when (and (= :replace color-blend dimmer-blend)
+               (vector? rgb) (= 3 (count rgb)) (every? #(and (registry/finite-number? %) (<= 0 % 1)) rgb)
+               (some pos? rgb)
+               (or (= color (fx/expression rgb)) (= color (:value (fx/color rgb)))))
+      (beat-pulse dimmer))))
+
+
+(defn- uniform-slice? [programs slice]
+  (apply = (map (comp programs :id) slice)))
+
+
+(defn- moving-slices? [programs slices]
+  (let [pulses (keep (comp bright-pulse programs :id first) slices)]
+    (some #(> (count (into #{} (map second) %)) 1) (vals (group-by first pulses)))))
+
+
+(defn- dominant-axis-mapping [{:keys [matrix strip]} programs]
+  (let [rows (mapv (partial matrix-row matrix) (range (get-in matrix [:spec :rows])))
+        columns (apply mapv vector rows)
+        axes (filterv (fn [[_ slices]]
+                        (and (every? (partial uniform-slice? programs) slices)
+                             (moving-slices? programs slices)))
+                      [[:column columns] [:row rows]])
+        [[axis slices]] axes]
+    (cond
+      (not= 1 (count axes)) {:reason :no-provable-dominant-axis}
+      (not= (count slices) (count (:heads strip))) {:reason :projection-axis-length-mismatch :axis axis}
+      :else
+      {:report (into []
+                     (keep-indexed (fn [index [source target]]
+                                     (when (seq (programs (:id source)))
+                                       {:axis axis :row (if (= axis :row) index 0)
+                                        :column (if (= axis :column) index 0)
+                                        :source-id (:id source) :target-ids [(:id target)]})))
+                     (map vector (map first slices) (:heads strip)))})))
+
+
+(defn- layout-decision [{:keys [geometry row effect heads entries outputs]} id]
+  (cond
+    (= :project-dominant-axis id)
+    (if (:envelope effect)
+      {:reason :no-provable-dominant-axis}
+      (dominant-axis-mapping geometry (pixel-programs heads entries outputs)))
+
+    (and (= :sample-row id) (nil? row)) {:reason :ambiguous-sample-row}
+    :else {:report (layout-mapping geometry id row)}))
+
+
+(defn- layout-proposal [{:keys [model patch budget-context effect cue heads entries outputs selected] :as context} id]
+  (let [{:keys [report reason] :as mapping} (layout-decision context id)]
+    (if reason
+      (assoc mapping :id id)
+      (let [by-source (into {} (map (juxt :source-id :target-ids)) report)
+            target-ids (into [] (comp (filter #(selected (:source-id %))) (mapcat :target-ids)) report)]
+        (if (empty? target-ids)
+          {:id id :reason :no-layout-sample-output}
+          (density-proposal model patch budget-context id effect cue
+                            (spatial-layout-entries heads by-source entries outputs)
+                            target-ids by-source report))))))
+
+
 (defn- audition-layouts [model base source target geometry row effect cue entries outputs]
   (let [{:keys [forward? eligible]} geometry
         order (filterv eligible (layout-candidate-order model source target forward?))
         patch (render/compile-patch (get-in model [:rig :fixtures]))
-        budget-context (budget/planning-context model patch)
-        selected (into #{} (mapcat :targets) entries)
-        proposals (mapv (fn [id]
-                          (let [report (layout-mapping geometry id row)
-                                by-source (into {} (map (juxt :source-id :target-ids)) report)
-                                target-ids (into [] (comp (filter #(selected (:source-id %)))
-                                                          (mapcat :target-ids)) report)]
-                            (if (empty? target-ids)
-                              {:id id :reason :no-layout-sample-output}
-                              (density-proposal model patch budget-context id effect cue
-                                                (spatial-layout-entries (:heads source) by-source entries outputs)
-                                                target-ids by-source report)))) order)
-        result (candidate-results base proposals)]
+        context {:model model :patch patch :budget-context (budget/planning-context model patch)
+                 :geometry geometry :row row :effect effect :cue cue :heads (:heads source)
+                 :entries entries :outputs outputs :selected (into #{} (mapcat :targets) entries)}
+        proposals (mapv (partial layout-proposal context) order)
+        result (candidate-results base proposals)
+        fallback (or (some #(when (= :sample-row (:id %)) %) proposals) (first proposals))]
     (cond
       (:default result) (assoc result :target-ids (get-in result [:candidates 0 :effect :targets]))
-      (= :no-layout-sample-output (:reason (first proposals))) (assoc result :reason :no-layout-sample-output)
+      (#{:ambiguous-sample-row :no-layout-sample-output :no-provable-dominant-axis :projection-axis-length-mismatch}
+       (:reason fallback)) (assoc result :reason (:reason fallback))
       :else result)))
 
 (defn- layout-density-candidates
@@ -878,8 +970,7 @@
             (nil? geometry) (fail :incompatible-pixel-layout)
             invalid-head (assoc (fail :invalid-source-coordinates) :fixture-id (:id invalid-head))
             (and forward? explicit-row?) (fail :unexpected-sample-row)
-            (and (not forward?) (nil? row) (not explicit-row?)) (fail :ambiguous-sample-row)
-            (and (not forward?) (not (and (integer? row) (<= 0 row (dec n-rows)))))
+            (and (not forward?) explicit-row? (not (and (integer? row) (<= 0 row (dec n-rows)))))
             (fail :invalid-sample-row)
             (seq errors) (assoc base :reason :invalid-effect :errors errors)
             cue-error (merge base cue-error)
@@ -913,8 +1004,9 @@
   Supply :source-rig, :source-layout, and :target-layout for strip/matrix
   substitution. Extrusion and row sampling use matching column counts. A
   forward unroll maps an open strip along the matrix's logical serpentine
-  path for equal counts and upsampling. An optional zero-based :sample-row
-  chooses a matrix row. The unique middle row is used when omitted."
+  path for equal counts and upsampling. A matrix beat chase can project a
+  single varying axis onto an equal-count strip. An optional zero-based
+  :sample-row chooses a matrix row. The unique middle row is used when omitted."
   [model {:keys [attribute target-id] :as request}]
   (case attribute
     :zoom (zoom-candidates model request)

@@ -8,7 +8,7 @@
   {:schema "xrig-rules/1"
    :rows {:zoom [:preserve-degrees :preserve-footprint :fixed-beam]
           :aim [:travel-to-level :travel-to-colour :static :drop]
-          :density [:blocks :sample-point :extrude :sample-row :unroll]
+          :density [:blocks :sample-point :extrude :sample-row :unroll :project-dominant-axis]
           :white [:white-to-rgb]}})
 
 (def layout-type-ids
@@ -38,18 +38,23 @@
 (defn- pair-attribute? [pair attribute]
   (or (= :density attribute) (fixture-pair? pair)))
 
+(defn- order-for? [candidates order]
+  (and (vector? order) (= (count candidates) (count order)) (= (set candidates) (set order))))
+
 (defn- order? [attribute order]
   (when-let [row (get-in table [:rows attribute])]
-    (and (vector? order) (= (count row) (count order)) (= (set row) (set order)))))
+    (order-for? row order)))
+
+(def ^:private previous-density-candidates
+  #{:blocks :sample-point :extrude :sample-row :unroll})
 
 (defn- expand-saved-order [attribute order]
-  (let [saved (when (vector? order) (set order))
-        earlier (when (and (= :density attribute) (vector? order) (= (count order) (count saved)))
-                  (some #{saved} [#{:blocks} #{:blocks :sample-point}
-                                  #{:blocks :sample-point :extrude :sample-row}]))]
-    (if earlier
-      (into order (remove earlier) (get-in table [:rows :density]))
-      order)))
+  (if-let [earlier (when (= :density attribute)
+                    (some #(when (order-for? % order) %)
+                          [#{:blocks} #{:blocks :sample-point}
+                           #{:blocks :sample-point :extrude :sample-row} previous-density-candidates]))]
+    (into order (remove earlier) (get-in table [:rows :density]))
+    order))
 
 (defn- refuse! [path message]
   (throw (ex-info message {:code :invalid-capability-rules :path path})))
@@ -80,30 +85,46 @@
                      (assoc-in settings [:overrides pair] rows)))
                  value overrides))))
 
+(defn- retain-projection-position [order saved]
+  (if (nil? saved)
+    (conj order :project-dominant-axis)
+    (let [positions (zipmap saved (range))
+          projection (:project-dominant-axis positions)
+          old-row (:sample-row positions)
+          new-row (first (keep-indexed (fn [index id] (when (= :sample-row id) index)) order))
+          position (if (< projection old-row) (min projection new-row) (max projection (inc new-row)))]
+      (into (conj (subvec order 0 position) :project-dominant-axis) (subvec order position)))))
+
 (defn edit-settings
   "Reorder one fixture-type or generic layout pair, or clear its row with :order nil.
   When supplied, :expected-order must match the saved row (nil for no override).
-  The legacy density order is expanded for both saved rows and their guards."
+  Historical saved density orders and their guards are expanded. The preceding
+  five-candidate order is also accepted from an older client. Legacy edits
+  preserve the preference between projection and row sampling."
   [current {:keys [fixture-pair attribute order expected-order] :as edit}]
   (when-not (and (= #{:fixture-pair :attribute :order} (disj (set (keys edit)) :expected-order))
                  (pair? fixture-pair))
     (refuse! [:fixture-pair] "Supply two fixture types or a directed strip/matrix pair"))
   (when-not (pair-attribute? fixture-pair attribute)
     (refuse! [:attribute] "A generic strip/matrix preference supports only density"))
-  (when-not (and (get-in table [:rows attribute]) (or (nil? order) (order? attribute order)))
-    (refuse! [:order] "Place each candidate of a supported capability row exactly once or clear the row"))
-  (let [expected-order (expand-saved-order attribute expected-order)
-        _ (when (and (some? expected-order) (not (order? attribute expected-order)))
-            (refuse! [:expected-order] "Expected a complete saved order or nil"))
-        current (settings current)
-        rows (get-in current [:overrides fixture-pair])]
-    (when (and (contains? edit :expected-order) (not= expected-order (get rows attribute)))
-      (throw (ex-info "The saved order changed. Review the current order before editing."
-                      {:code :stale-capability-rule :path [:overrides fixture-pair attribute]})))
-    (let [rows (if order (assoc rows attribute order) (dissoc rows attribute))]
-      (settings (if (seq rows)
-                  (assoc-in current [:overrides fixture-pair] rows)
-                  (update current :overrides dissoc fixture-pair))))))
+  (let [legacy? (and (= :density attribute) (order-for? previous-density-candidates order))
+        guarded? (contains? edit :expected-order)
+        expected-order (expand-saved-order attribute expected-order)]
+    (when-not (and (get-in table [:rows attribute]) (or (nil? order) legacy? (order? attribute order)))
+      (refuse! [:order] "Place each candidate of a supported capability row exactly once or clear the row"))
+    (when (and (some? expected-order) (not (order? attribute expected-order)))
+      (refuse! [:expected-order] "Expected a complete saved order or nil"))
+    (let [current (settings current)
+          rows (get-in current [:overrides fixture-pair])
+          saved (get rows attribute)]
+      (when (and guarded? (not= expected-order saved))
+        (throw (ex-info "The saved order changed. Review the current order before editing."
+                        {:code :stale-capability-rule :path [:overrides fixture-pair attribute]})))
+      (let [order (if legacy? (retain-projection-position order saved) order)
+            rows (if order (assoc rows attribute order) (dissoc rows attribute))]
+        (settings (if (seq rows)
+                    (assoc-in current [:overrides fixture-pair] rows)
+                    (update current :overrides dissoc fixture-pair)))))))
 
 (defn candidate-order
   "Use a directed pair or the type IDs of two patched heads."
