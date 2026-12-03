@@ -327,11 +327,11 @@
 
 (defn advance-shapes
   "The capture thread's share of audio-shaped LFOs (#676): feed one block to
-  the extractor bank for the requested specs ({lfo-id spec-with-:digest}; a
+  the extractor bank for the requested specs (with digest and generation; a
   spec that fails validation is skipped). Returns [bank jobs]. Window-end
   analysis is not done here; hand the jobs to a `shape-worker`."
   [bank specs block]
-  (let [specs (into {} (filter (fn [[_ spec]] (empty? (shape/validate-spec (dissoc spec :digest)))))
+  (let [specs (into {} (filter (fn [[_ spec]] (empty? (shape/validate-spec (dissoc spec :digest :extractor-generation)))))
                     (when (map? specs) specs))
         {:keys [bank jobs]} (shape/advance-bank (or bank (shape/new-bank (:sample-rate block))) specs block)]
     [bank jobs]))
@@ -345,8 +345,8 @@
         ;; Window-end analysis runs here, never on the capture thread.
         shapes (shape-worker/start!
                 (fn [result]
-                  (when-not @(:cancelled? run)
-                    (callback! manager run :shapes! (:shapes! @(:callbacks run))
+                  (when (and (not @(:cancelled? run)) (identical? run (:run @(:state manager))))
+                    (callback! manager run :shapes! (::publish! (meta result))
                                (update-vals result #(assoc % :run-id (:run-id run))))))
                 (fn [error] (update-public! manager run update-in [:metrics :callback-errors] (fnil inc 0))))
         result
@@ -364,7 +364,7 @@
                   frame-size (* 2 (:channels config)) buffer (byte-array (* frame-size (:block-frames config)))]
               (when @(:cancelled? run) (close-source! run))
               (update-public! manager run merge {:state :running :running? true :source (:description source)})
-              (loop [cursor 0 state @last-analyzer timing-valid? true]
+              (loop [cursor 0 state @last-analyzer timing-valid? true shape-owner nil]
                 (if @(:cancelled? run)
                   {:status :stopped :analyzer-state state}
                   (let [callbacks @(:callbacks run)
@@ -403,7 +403,15 @@
                                    :discontinuity? (or possible-overflow? (pos? lost) (pos? discarded))}
                             specs (when-let [specs! (:shape-specs! callbacks)]
                                     (try (specs!) (catch Exception _ nil)))
-                            [bank jobs] (advance-shapes @shape-state specs block)
+                            usable-specs? (map? specs)
+                            ;; A fenced callback returns nil during rebind. Keep the sequence, but
+                            ;; end the open window before the next owner supplies usable specs.
+                            shape-block (cond-> block
+                                          (and @shape-state (not (identical? shape-owner callbacks)))
+                                          (assoc :discontinuity? true))
+                            [bank jobs] (if usable-specs?
+                                          (advance-shapes @shape-state specs shape-block)
+                                          [@shape-state []])
                             captured (waveforms/capture-block @capture-state block)
                             history (waveforms/capture-block @history-state block)
                             waveform (waveforms/capture-view captured)
@@ -448,12 +456,13 @@
                         (when-not @(:cancelled? run)
                           (when (seq events) (callback! manager run :events! (:events! callbacks) events))
                           (when features (callback! manager run :features! (:features! callbacks) features))
-                          ((:submit! shapes) jobs)
+                          ;; Keep the callback that supplied the spec for each immutable job.
+                          ((:submit! shapes) (map #(with-meta % {::publish! (:shapes! callbacks)}) jobs))
                           (when-let [subscriptions (:subscriptions callbacks)]
                             (let [published (analysis/publish! subscriptions events)]
                               (update-public! manager run update-in [:metrics :subscriber-errors] + (count (:errors published))))))
                         (if (:eof? read) {:status :completed :analyzer-state state}
-                            (recur (+ cursor n) state timing-valid?)))))))))
+                            (recur (+ cursor n) state timing-valid? (when usable-specs? callbacks))))))))))
           (catch Throwable error
             {:status (if @(:cancelled? run) :stopped :error)
              :error (when-not @(:cancelled? run) (error-data error)) :analyzer-state @last-analyzer}))]

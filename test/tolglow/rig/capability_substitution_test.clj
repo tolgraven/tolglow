@@ -323,6 +323,28 @@
                           (rules/edit-settings complete pair-edit)))
     (is (= rules/max-overrides (count (:overrides complete))))))
 
+(deftest a-conditional-pair-edit-rejects-a-newer-order-on-the-show-owner
+  (let [runtime (show/create-runtime {:model (target-model typed-target) :recovery false})
+        pair (:fixture-pair pair-edit)
+        other-pair [:profile-c :profile-b]
+        studio-edit (assoc pair-edit :expected-order nil)
+        committed #(get-in (show/snapshot runtime) [:settings rules/settings-scope :overrides])]
+    (try
+      (accepted! runtime 1 :settings (settings-message (assoc pair-edit :fixture-pair other-pair)))
+      (accepted! runtime 2 :settings (settings-message studio-edit))
+      (let [newer [:fixed-beam :preserve-degrees :preserve-footprint]
+            repl (show/submit! runtime :settings (settings-message (assoc pair-edit :order newer)))
+            stale (show/submit! runtime :settings (settings-message (assoc studio-edit :expected-order footprint-order :order nil)))]
+        (show/tick! runtime 3)
+        (is (= :accepted (:status (deref repl 1000 {}))))
+        (let [ack (deref stale 1000 {})]
+          (is (= :rejected (:status ack)))
+          (is (= :stale-capability-rule (get-in ack [:details :code]))))
+        (is (= {pair {:zoom newer} other-pair {:zoom footprint-order}} (committed)))
+        (accepted! runtime 4 :settings (settings-message (assoc studio-edit :expected-order newer :order nil)))
+        (is (= {other-pair {:zoom footprint-order}} (committed))))
+      (finally (show/stop! runtime)))))
+
 (deftest studio-settings-uses-the-same-fixture-pair-edit
   (let [rt (show/create-runtime {:model (target-model typed-target) :recovery false})
         app (web/app {:snapshot! (fn [_] (show/snapshot rt))
