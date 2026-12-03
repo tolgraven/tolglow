@@ -383,15 +383,16 @@
                              :draft (select-keys (:draft audition) [:id :revision])
                              :frame-revision (:frame-revision audition)
                              :time-ms (:time-ms audition)})
-            :output {:values (reflections/with-footprints optics (preview/values output fixtures gains))
-                     :edge-tracking (:edge-tracking output [])
-                     :atmosphere (:atmosphere output)
-                     :fog-control (fog-control/view (:fog-control output))
-                     :preview-only? true
-                     :lighting-capacity (:lighting-capacity output)
-                     :lighting-budget (:lighting-budget output)
-                     :lighting-activity (:lighting-activity output)
-                     :universes (vec (sort (keys (:universes output))))}
+            :output (cond-> {:values (reflections/with-footprints optics (preview/values output fixtures gains))
+                             :edge-tracking (:edge-tracking output [])
+                             :atmosphere (:atmosphere output)
+                             :fog-control (fog-control/view (:fog-control output))
+                             :preview-only? true
+                             :lighting-capacity (:lighting-capacity output)
+                             :lighting-budget (:lighting-budget output)
+                             :lighting-activity (:lighting-activity output)
+                             :universes (vec (sort (keys (:universes output))))}
+                      (:flash-guard output) (assoc :flash-guard (:flash-guard output)))
             :status (merge status {:running? @(:running runtime)
                                    ;; Response-sample lease predicates that threw. The count
                                    ;; ticks every frame, so Studio gets only whether it repeated;
@@ -870,6 +871,7 @@
                               :publish! #(submit! @runtime-ref :rdm-update (merge %1 %2))}))
       :response-cache (atom {:responses [] :middleware identity})
       :compute compute-owner :compiler-context compiler-context :batch? batch?
+      :flash-guard? (true? (:flash-guard? options))
       ;; false composes every native layer on Afterglow's general path (#908).
       :typed-layers? (:typed-layers? options true)
       :state-migrations (atom {})
@@ -906,6 +908,8 @@
   deterministic; a function receives each compile task instead.
   :typed-layers? false composes every native layer on Afterglow's general
   path instead of its typed colour path, for oracle checks and profiling.
+  :flash-guard? true opts this runtime into limiting large luminance rises
+  from directly agent-launched cues on its delivered lighting frames.
   :background-observers true folds each committed model into the phrase
   capture and the run record on an owned thread after the frame; the owner
   finishes any fold still waiting before its next cycle, and readers before
@@ -3944,7 +3948,8 @@
         bypass? (or calibrating? (false? (get-in model [:transport :playing?])) (pause-look/blackout? model))
         hard-off? (or (pause-look/blackout? model) (zero? frame-master))
         suspended? (or bypass? hard-off?)
-        meter-plan (when (or conductor? (lighting/needs-meter? (:settings model))) (capacity-plan! runtime patch))
+        guard? (and (:flash-guard? runtime) (not audition?) (lighting/guard-active? model before))
+        meter-plan (when (or conductor? guard? (lighting/needs-meter? (:settings model))) (capacity-plan! runtime patch))
         ;; An audition has no compute owner: it always renders on the CPU.
         resolve-frame (compute/frame-renderer (when-not audition? (:compute runtime)) frame-start-ns)
         previous-cache (when (= (:epoch model) (get-in before [:model :epoch])) (:autopilot-cache before))
@@ -4164,11 +4169,12 @@
                  (update :model spatial/accept-candidate space))
         finished (when (or (get-in model [:settings :output-response :enabled?])
                            (get-in model [:settings :lighting-budget :enabled?])
-                           (get-in model [:settings :lighting-activity :enabled?]))
+                           (get-in model [:settings :lighting-activity :enabled?])
+                           guard?)
                    (lighting/finish-frame before (:model result) patch meter-plan budget (:output resolved)
                      (lighting/contributions standby (:contributions result) extra-blocks) time-ms
                      calibrating? hard-off?
-                     (get limit :effective-master frame-master) (:blackout-ids render-options)))
+                     (get limit :effective-master frame-master) (:blackout-ids render-options) guard?))
         delivered (or (:frame finished) (:output resolved))
         frame (cond-> delivered
                 setpoint (assoc :fog-control (:status setpoint) :fog-demands (:leases setpoint))
