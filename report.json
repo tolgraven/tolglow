@@ -1,0 +1,119 @@
+{
+  "origin": "http://127.0.0.1:20220",
+  "startedAt": "2026-12-03T06:56:46.274Z",
+  "checks": {
+    "no retired sessions before the import": {
+      "chip": "None closing",
+      "counts": {
+        "Closing": 0,
+        "Closed": 0,
+        "Close failed": 0,
+        "Reopen failed": 0,
+        "Abandoned at stop": 0,
+        "Closed after stop": 0,
+        "Refused connects": 0
+      },
+      "sessions": [],
+      "buttons": 0,
+      "lastRefusal": null,
+      "skin": "ember"
+    },
+    "the import lists qa-push as closing; qa-midi has closed": {
+      "panel": {
+        "chip": "1 still closing",
+        "counts": {
+          "Closing": 1,
+          "Closed": 1,
+          "Close failed": 0,
+          "Reopen failed": 0,
+          "Abandoned at stop": 0,
+          "Closed after stop": 0,
+          "Refused connects": 1
+        },
+        "sessions": [
+          {
+            "id": "qa-push",
+            "state": "Closing"
+          }
+        ],
+        "buttons": 0,
+        "lastRefusal": "Last refused connect · Previous device session is still closing:device/closingqa-push",
+        "skin": "ember"
+      },
+      "status": {
+        "last-refusal": {
+          "session-id": "qa-push",
+          "code": "device/closing",
+          "message": "Previous device session is still closing"
+        },
+        "retired": 1,
+        "abandoned": 0,
+        "late": 0,
+        "pending": 1,
+        "refused": 1,
+        "reopen-failed": 0,
+        "failed": 0,
+        "closing": [
+          "qa-push"
+        ]
+      }
+    },
+    "the REPL refusal is shown with its message, code and session": "Last refused connect · Previous device session is still closing:device/closingqa-push",
+    "after release the session is closed and the closed count rose": {
+      "panel": {
+        "chip": "None closing",
+        "counts": {
+          "Closing": 0,
+          "Closed": 2,
+          "Close failed": 0,
+          "Reopen failed": 0,
+          "Abandoned at stop": 0,
+          "Closed after stop": 0,
+          "Refused connects": 1
+        },
+        "sessions": [],
+        "buttons": 0,
+        "lastRefusal": "Last refused connect · Previous device session is still closing:device/closingqa-push",
+        "skin": "ember"
+      },
+      "status": {
+        "last-refusal": {
+          "session-id": "qa-push",
+          "code": "device/closing",
+          "message": "Previous device session is still closing"
+        },
+        "retired": 2,
+        "abandoned": 0,
+        "late": 0,
+        "pending": 0,
+        "refused": 1,
+        "reopen-failed": 0,
+        "failed": 0,
+        "closing": []
+      }
+    },
+    "a successful connect of qa-push clears its refusal": {
+      "chip": "None closing",
+      "counts": {
+        "Closing": 0,
+        "Closed": 2,
+        "Close failed": 0,
+        "Reopen failed": 0,
+        "Abandoned at stop": 0,
+        "Closed after stop": 0,
+        "Refused connects": 1
+      },
+      "sessions": [],
+      "buttons": 0,
+      "lastRefusal": null,
+      "skin": "ember"
+    },
+    "no page errors or rejected requests on desktop": true,
+    "phone width fits without horizontal scroll": true,
+    "the REPL reconnect held qa-push until stop": [
+      "qa-push"
+    ]
+  },
+  "result": "pass",
+  "finishedAt": "2026-12-03T06:56:57.315Z"
+}
