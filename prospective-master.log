@@ -1,0 +1,15 @@
+base 572ad18f7218dea2245bfde3c4e7518be2b9578c
+head d35c487ff7d7b3dc4750a0a464bc82a13382cad9
+prospective tree b10a5a01fdd1ee499e9eba4ce61dd0ebdfd209e4
+Afterglow 7cb560a92686aab8e034f15b3aa77c69efe76ddf
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-885-studio/replay-prospective/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-885-studio/replay-prospective/tmp
+
+lein test tolglow.authoring.variation-control-test
+
+lein test tolglow.signal-tracks-test
+
+lein test tolglow.rehearsal-test
+
+Ran 74 tests containing 875 assertions.
+0 failures, 0 errors.
