@@ -115,6 +115,7 @@
             [tolglow.show.position-hold :as position-hold]
             [tolglow.show.programs :as programs]
             [tolglow.show.publication :as publication]
+            [tolglow.showcase.timeline :as showcase-timeline]
             [tolglow.integrations.analysis :as analysis]
             [tolglow.integrations.mpv-session :as mpv-session]
             [tolglow.integrations.reference-position :as reference-position]
@@ -543,13 +544,24 @@
           (swap! (:observers runtime) assoc id observer)
           observer))))
 
+(defn- take-observer! [runtime id matches?]
+  (locking (:lock runtime)
+    (when-let [observer (get @(:observers runtime) id)]
+      (when (matches? observer)
+        (swap! (:observers runtime) dissoc id)
+        observer))))
+
 (defn detach-observer!
-  "Remove a registered observer from future frame commits and close it once."
-  [runtime id]
-  (when-let [observer (locking (:lock runtime)
-                        (let [[before _] (swap-vals! (:observers runtime) dissoc id)]
-                          (get before id)))]
-    ((:close! observer))))
+  "Remove a registered observer from future frame commits and close it once.
+  Pass the expected observer returned by attach-observer! to detach only that
+  registration. The conditional form returns true when it removed it."
+  ([runtime id]
+   (when-let [observer (take-observer! runtime id (constantly true))]
+     ((:close! observer))))
+  ([runtime id expected]
+   (when-let [observer (take-observer! runtime id #(identical? expected %))]
+     ((:close! observer))
+     true)))
 
 (defn lease-response-samples!
   "Ask the show owner to retain exact live response inputs on committed frames
@@ -2165,6 +2177,7 @@
                         :ack {:status :accepted :id (:id payload)}}
     :composition-run {:model (composition/start model (:id payload) time-ms (requester payload)) :ack {:status :accepted}}
     :composition-stop {:model (composition/stop model (:id payload) time-ms) :ack {:status :accepted}}
+    :showcase-stop (showcase-timeline/stop-owned model payload time-ms command)
     :response
     (let [definition (assoc payload :enabled? true :state (envelope/initial-state
                                             (musical-time/frame-clock {:time-ms time-ms :transport (:transport model)})))

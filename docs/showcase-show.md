@@ -56,8 +56,10 @@ observer for the rest. It starts on the next bar line at least two beats ahead.
 `:origin` sets an explicit transport beat for bar 0. `status` reports rejected
 operations, binds that never found their cue in `:missed`, and in `:outcomes`
 any scheduled event that was rejected, missed or cancelled. `stop!` withdraws
-what the timeline still has scheduled, stops its macros and ends the instances
-it launched.
+that player's upcoming events and active ramps, stops its macros, removes its
+event subscribers and ends its cue instances. A ramp holds the value reached
+at cancellation. Other operator work stays active. Use the returned player
+when stopping a timeline. An earlier player cannot stop a replacement.
 
 With the application running, the runtime is the `:show` module and the
 player is under `:player` in the `:showcase-timeline` module value.
@@ -257,8 +259,9 @@ Each event is `{:at {:bar n :beat b} :op …}` in the scheduler's vocabulary:
 `timeline/prepare` routes the events:
 
 - **Scheduler.** 67 events become `:schedule/post` batches at absolute beats
-  with event IDs `first-light/<pass>/<index>`. The show owner fires them and
-  plays the ramps.
+  with event IDs `first-light/<player>/<pass>/<index>` for a live player.
+  A private replay uses `first-light/<pass>/<index>`. The show owner fires
+  the events and plays the ramps.
 - **Direct.** 21 events are submitted from the frame observer one frame
   before their beat: waveform binds, subscriber save and remove, and the launch
   and end of `:rolling-volume`. The scheduler has no action for the first two.

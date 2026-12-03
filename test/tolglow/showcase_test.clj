@@ -254,6 +254,98 @@
         (is (empty? (:instances (:model @(:state runtime))))))
       (finally (show/stop! runtime)))))
 
+(deftest stopping-a-player-cancels-its-active-ramp-with-an-empty-pending-queue
+  (let [source {:adapter :repl :session-id "operator"}
+        timeline {:id :stop-ramp :bpm 128 :meter showcase/meter :length {:bar 4}
+                  :events [{:at {:bar 0} :op :param/ramp :cue-id :haze :param :level :to 0.9 :over {:beats 4}}]}
+        runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})]
+    (try
+      (let [haze (show/submit! runtime {:op :cue/launch :cue-id :haze :launch {:params {:level 0.2}} :source source})
+            player (showcase/play! runtime {:timeline timeline :origin 0.0})]
+        (doseq [t (range 0 500 25)] (show/tick! runtime t))
+        (let [id (:instance-id @haze)
+              {:keys [upcoming ramps]} (show/schedule runtime)
+              ramp-id (:event-id (first ramps))]
+          (is (empty? upcoming))
+          (is (= 1 (count ramps)))
+          (showcase/stop! runtime player)
+          (show/tick! runtime 500)
+          (let [held (get-in @(:state runtime) [:model :instances id :params :level])]
+            (is (and (number? held) (< 0.2 held 0.9)))
+            (is (empty? (:ramps (show/schedule runtime))))
+            (is (some #(and (= ramp-id (:event-id %)) (= :cancelled (:status %))) (:recent (show/schedule runtime))))
+            (show/tick! runtime 750)
+            (is (= held (get-in @(:state runtime) [:model :instances id :params :level])))
+            (is (= source (get-in @(:state runtime) [:model :instances id :source])))
+            (is (empty? (:rejected (showcase/status player)))))))
+      (finally (show/stop! runtime)))))
+
+(deftest stopping-a-player-preserves-other-work-and-releases-its-own-launches
+  (let [operator {:adapter :repl :session-id "operator"}
+        accent {:id :accent :match {:type :clock/beat :category :clock}
+                :actions [{:op :cue/launch :select {:ids [:wash-ember] :pick :first}
+                           :launch {:mode :one-shot :duration {:beats 3}}}]}
+        other-accent (assoc-in accent [:actions 0 :select :ids] [:dimmer-sweep])
+        timeline {:id :owned-work :bpm 128 :meter showcase/meter :length {:bar 4}
+                  :events [{:at {:bar 0} :op :cue/launch :cue-id :haze}
+                           {:at {:bar 0} :op :cue/launch :cue-id :rolling-volume :launch {:targets rig/tubes}}
+                           {:at {:bar 0} :op :subscriber/save :subscriber accent}
+                           {:at {:bar 0} :op :macro/run :macro-id :heavy-colour}
+                           {:at {:bar 3} :op :master/set :value 0.9}]}
+        runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})
+        committed-model #(get @(:state runtime) :model)]
+    (try
+      (let [macro (show/submit! runtime :composition-run {:id :mixed-movement :source operator})
+            haze (show/submit! runtime {:op :cue/launch :cue-id :haze :launch {:mode :one-shot :duration {:beats 6}}
+                                        :source operator})
+            other-event (show/post-events! runtime [{:id "operator-level" :op :master/set :at {:bar 3} :value 0.8}]
+                                           {:source operator})
+            subscriber (show/register-event-subscriber! runtime other-accent)
+            player (showcase/play! runtime {:timeline timeline :origin 0.0})]
+        (doseq [t (range 0 700 25)] (show/tick! runtime t))
+        (is (every? #(= :accepted (:status @%)) [macro haze other-event subscriber]))
+        (let [before (committed-model)
+              operator-haze (:instance-id @haze)
+              before-cues (set (map :cue-id (vals (:instances before))))]
+          (is (= #{:mixed-movement :heavy-colour} (set (keys (:composition-runs before)))))
+          (is (every? before-cues [:haze :rolling-volume :wash-ember :dimmer-sweep]))
+          (is (= 2 (count (get-in before [:event-subscribers :subscribers]))))
+          (showcase/stop! runtime player)
+          (doseq [t (range 700 950 25)] (show/tick! runtime t))
+          (let [after (committed-model)
+                active (remove #(= :releasing (:phase %)) (vals (:instances after)))
+                active-cues (set (map :cue-id active))]
+            (is (= #{:mixed-movement} (set (keys (:composition-runs after)))))
+            (is (= #{:haze :pinstripes :can-can :dimmer-sweep} active-cues))
+            (is (= [operator-haze] (into [] (keep #(when (= :haze (:cue-id %)) (:id %))) active)))
+            (is (= [other-accent] (get-in after [:event-subscribers :subscribers])))
+            (is (= ["operator-level"] (mapv :event-id (:upcoming (show/schedule runtime)))))
+            (is (empty? (:rejected (showcase/status player)))))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-stale-stop-cannot-remove-a-replacement-with-the-same-timeline-id
+  (let [timeline {:id :replace-player :bpm 128 :meter showcase/meter :length {:bar 4}
+                  :events [{:at {:bar 0} :op :cue/launch :cue-id :haze :sources (:haze looks/sources)}
+                           {:at {:bar 1} :op :master/set :value 0.6}]}
+        runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})]
+    (try
+      (let [first (showcase/play! runtime {:timeline timeline :origin 0.0})]
+        ;; The first post is still queued when the player is stopped.
+        (showcase/stop! runtime first)
+        (let [replacement (showcase/play! runtime {:timeline timeline :origin 0.25})]
+          (showcase/stop! runtime first)
+          (doseq [t (range 0 400 25)] (show/tick! runtime t))
+          (is (identical? replacement (showcase/play! runtime {:timeline timeline})))
+          (is (= 1 (count (:upcoming (show/schedule runtime)))))
+          (is (= [:haze] (mapv :cue-id (:instances (show/snapshot runtime)))))
+          (is (= 2 (:accepted (showcase/status replacement))))
+          (is (empty? (:missed (showcase/status replacement))))
+          (is (empty? (:rejected (showcase/status replacement))))
+          (showcase/stop! runtime replacement)
+          (show/tick! runtime 400)
+          (is (empty? (:upcoming (show/schedule runtime))))))
+      (finally (show/stop! runtime)))))
+
 (deftest the-documented-config-starts-a-show-that-plays-its-timeline
   (let [config (-> showcase/config
                    (assoc :web-server false)
