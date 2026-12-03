@@ -183,6 +183,22 @@ basis changed; wait for each reply.
 ;; => {:status :accepted}
 ```
 
+## Prepared grid launches
+
+Studio pads and REPL commands with `:grid` use the same `cue-timing/schedule`
+operation. `show/start!` prepares the targets and capability verdict while a
+launch waits and checks those inputs again at the beat. Both surfaces receive
+the cue's grid receipt. The runtime snapshot also reports how admission used
+the preparation, including capability rejections and aim-path refusals.
+
+```clojure
+(get-in (show/snapshot runtime) [:status :prepared-launches])
+;; => {:prepared 11 :installed 9 :rejected 2}
+```
+
+Studio receives these counts in the shared snapshot. Reading the counts uses
+the REPL until Studio has a diagnostics view that displays them.
+
 ## Sample a gradient parameter
 
 An effect output can read a `:gradient` parameter with

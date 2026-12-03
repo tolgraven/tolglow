@@ -114,11 +114,13 @@
 
 (defn- launch-basis
   "What target resolution reads besides the command: the show epoch, the
-  rig and the cue, compared by identity, and the scene groups' members,
-  compared by value (a scene's feedback rewrites its group every frame)."
+  rig and the cue, compared by identity, and scene group membership for
+  group selectors, compared by value (scene feedback rewrites the maps)."
   [model command]
-  [(:epoch model) (get-in model [:rig :fixtures]) (get-in model [:registry :cues (:cue-id command)])
-   (update-vals (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {}) :fixture-ids)])
+  (let [selector (launch-selector model command)]
+    [(:epoch model) (get-in model [:rig :fixtures]) (get-in model [:registry :cues (:cue-id command)])
+     (when (and (map? selector) (contains? selector :group-id))
+       (update-vals (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {}) :fixture-ids))]))
 
 (defn- launch-key
   "What resolution and the capability verdict read from the command itself.
@@ -174,12 +176,23 @@
        (basis-current? (:basis prepared) (launch-basis model command))))
 
 (defn prepared-stale?
-  "True when a prepare-launch result no longer matches `model` as a whole:
-  its resolution basis changed, or the cue now runs another definition than
-  its verdict read. A host prepares such a launch again (#918)."
+  "True when target resolution or the capability verdict from a
+  prepare-launch attempt needs to be worked out again."
   [prepared model command]
   (or (not (resolution-current? prepared model command))
       (not (identical? (get-in prepared [:verdict :definition]) (launched-definition model command)))))
+
+(defn launch-inputs
+  "Model inputs that can change the work for a waiting grid launch (#918).
+  They can be compared before the worker finishes, even for an attempt that
+  could not resolve a cue, definition or group."
+  [model command]
+  [(launch-basis model command) (launched-definition model command)])
+
+(defn same-launch-inputs?
+  "Compare the inputs captured for two attempts at the same waiting launch."
+  [[basis definition] [previous-basis previous-definition]]
+  (and (basis-current? basis previous-basis) (identical? definition previous-definition)))
 
 (defn- prepared-launch
   "The launch of `command` as prepared ahead (#918), when the owner bound
@@ -200,16 +213,19 @@
           :else (do (outcome id :stale) nil))))))
 
 (defn- note-prepared!
-  "Report whether a prepared launch was installed whole, its capability
-  verdict was worked out again because the definition or rig changed, or
-  Afterglow rejected the launch it was prepared for."
-  [command scoped result verdict]
-  (let [instance (get-in result [:model :instances (get-in result [:ack :instance-id])])]
+  "Count the admission outcome after the capability check."
+  [command scoped admitted verdict]
+  (let [instance (get-in admitted [:model :instances (get-in admitted [:ack :instance-id])])]
     ((:outcome *prepared-launches*) (:command-id command)
      (cond
-       (or (not= :accepted (get-in result [:ack :status])) (nil? instance)) :rejected
-       (capability/verdict-applies? verdict instance scoped (get-in result [:model :rig :fixtures])) :installed
+       (or (not= :accepted (get-in admitted [:ack :status])) (nil? instance)) :rejected
+       (capability/verdict-applies? verdict instance scoped (get-in admitted [:model :rig :fixtures])) :installed
        :else :verdict-stale))))
+
+(defn- note-refused! [command-id]
+  (when-let [{:keys [lookup outcome]} *prepared-launches*]
+    (when (and (some? command-id) (some? (lookup command-id)))
+      (outcome command-id :refused))))
 
 (defn- captured [model effect]
   (if (contains? effect :imported-prefabs) effect (prefabs/capture (prefabs/catalog model) effect)))
@@ -275,6 +291,7 @@
            prepared (cond
                       refusal
                       (let [[code message] refusal]
+                        (note-refused! (:command-id command))
                         {:ack (merge (select-keys model [:show-id :epoch :revision])
                                      {:command-id (:command-id command) :status :rejected :code code :message message})})
                       ahead {:command (:command ahead)}
@@ -289,8 +306,8 @@
        (if-let [scoped (:command prepared)]
          (let [result (control/apply-command model scoped)
                verdict (:verdict ahead)
-               _ (when ahead (note-prepared! command scoped result verdict))
                admitted (capability/admit-launch model scoped result verdict)]
+           (when ahead (note-prepared! command scoped admitted verdict))
            (targets/remember (aim-paths/stretch-launch admitted model scoped) scoped))
          {:model model :events [] :ack (:ack prepared)})))))
 

@@ -4,11 +4,10 @@
   After each committed frame the owner hands the launches newly waiting for a
   grid boundary, with that committed model, to an owned worker. The worker
   processes one batch at a time and the owner coalesces changes into one
-  pending batch. The worker resolves each launch's targets and its capability verdict
-  (`tolglow.spatial/prepare-launch`). At the beat, admission installs that
-  work when everything it read is unchanged (same epoch, rig, scene groups,
-  cue, launch and effect definition) and otherwise, or when the worker has
-  not finished, does it inline. There is no frame budget or deadline:
+  pending batch. The worker resolves each launch's targets and its capability
+  verdict (`tolglow.spatial/prepare-launch`). At the beat, admission reuses
+  work whose inputs are unchanged and computes the remainder inline, also
+  covering work the worker has yet to finish. There is no frame budget or deadline:
   prepared work is only ever a shortcut to the same values. The instance
   itself, its ID, order, clock and history are still built by Afterglow's
   admission on the owner, in launch order."
@@ -101,19 +100,20 @@
 (defn- refresh-requests [state model pending current-basis changed?]
   (let [{:keys [requests prepared intents batch]} state
         commands (cue-timing/scheduled-commands model)
-        fresh (into #{}
+        fresh (into {}
                     (keep (fn [{:keys [command-id] :as command}]
-                            (let [previous (get prepared command-id)]
-                              (when (and (some? command-id)
-                                         (or (not (contains? requests command-id))
-                                             (not (identical? (get intents command-id) (get pending command-id)))
-                                             (and changed? (or (not (map? previous))
-                                                               (spatial/prepared-stale? previous model command)))))
-                                command-id))))
+                            (when (some? command-id)
+                              (let [request (get requests command-id)
+                                    same-intent? (and request (identical? (get intents command-id)
+                                                                         (get pending command-id)))]
+                                (when (or changed? (not same-intent?))
+                                  (let [inputs (spatial/launch-inputs model command)]
+                                    (when (or (not same-intent?)
+                                              (not (spatial/same-launch-inputs? inputs (:inputs request))))
+                                      [command-id {:inputs inputs}])))))))
                     commands)
-        request (Object.)
-        requests (into (select-keys requests (keys pending)) (map #(vector % request)) fresh)
-        queued (into fresh (map (comp :command-id second)) (:commands batch))
+        requests (into (select-keys requests (keys pending)) fresh)
+        queued (into (set (keys fresh)) (map (comp :command-id second)) (:commands batch))
         work (into []
                    (keep (fn [{:keys [command-id] :as command}]
                            (when (contains? queued command-id)
@@ -153,8 +153,9 @@
   (targets reused, capability worked out again), :stale (inline: something it
   read changed after its last preparation), :not-ready (inline: the worker
   had not finished), :unpreparable (inline: admission reads more than the
-  snapshot, or preparing it failed) and :rejected (Afterglow refused the
-  launch)."
+  snapshot, or preparing it failed), :rejected (Afterglow or the capability
+  check refused the launch) and :refused (an aim-path check refused a launch
+  the owner had queued for preparation)."
   [context]
   (:counts @(:state context)))
 
