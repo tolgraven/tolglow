@@ -29,9 +29,15 @@ test('a real worker returns the exact observation image after an older page repo
     const result = await page.evaluate(async () => {
       const engine = new RoomPreview(document.querySelector('canvas'));
       try {
-        engine.setQuality('low'); engine.setFog(0);
+        engine.setQuality('low'); engine.setFog(0); engine.setWorkLight(1);
+        engine.setFilm({bloom: 0, exposure: 0, grain: 0});
         const snapshot = {'show-id': 'observation-test', epoch: 1, revision: 1, 'frame-number': 41,
           'time-ms': 0, rig: {room: {width: 12, height: 5, depth: 10}, fixtures: [], trusses: []}, output: {values: {}}};
+        const pixel = canvas => {
+          const check = document.createElement('canvas'); check.width = check.height = 1;
+          const context = check.getContext('2d'); context.drawImage(canvas, 0, 0);
+          return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+        };
         const reported = new Promise(resolve => {
           engine.observedFrame = (_canvas, _show, _epoch, frame, capture) => {
             if (frame !== 41) return;
@@ -43,6 +49,8 @@ test('a real worker returns the exact observation image after an older page repo
         if (!await engine.whenReady || !engine.surface) throw new Error('The worker did not acquire the surface');
         const {frame, capture} = await reported;
         if (typeof capture !== 'function') throw new Error('The report has no exact image request');
+        const dark = await capture(true);
+        if (!dark) throw new Error('The dark observation request returned no image');
         // Hold the observation from 41 until the actual worker has submitted 43.
         const newer = new Promise(resolve => {
           const listener = event => {
@@ -52,21 +60,24 @@ test('a real worker returns the exact observation image after an older page repo
           };
           engine.worker.addEventListener('message', listener);
         });
+        engine.setFilm({exposure: 1});
         engine.update({...snapshot, revision: 2, 'frame-number': 43, 'time-ms': 25});
         await newer;
         const sample = await capture(true);
         if (!sample) throw new Error('The visible observation request returned no image');
-        const check = document.createElement('canvas'); check.width = check.height = 1;
-        const context = check.getContext('2d'); context.drawImage(sample.canvas, 0, 0);
-        const alpha = context.getImageData(0, 0, 1, 1).data[3];
         engine.update({...snapshot, epoch: 2, revision: 3, 'frame-number': 44});
         return {reported: frame, sampled: sample.showFrame, show: sample.showId, epoch: sample.epoch,
-          size: [sample.canvas.width, sample.canvas.height], detached: sample.canvas !== engine.canvas, alpha,
+          size: [sample.canvas.width, sample.canvas.height], detached: sample.canvas !== engine.canvas,
+          darkFrame: dark.showFrame, darkRgb: pixel(dark.canvas), litRgb: pixel(sample.canvas),
           retired: await capture(true) === null};
       } finally {engine.dispose();}
     });
-    assert.deepEqual(result, {reported: 41, sampled: 43, show: 'observation-test', epoch: 1,
-      size: [1, 1], detached: true, alpha: 255, retired: true});
+    const {darkRgb, litRgb, ...sample} = result;
+    assert.deepEqual(sample, {reported: 41, sampled: 43, show: 'observation-test', epoch: 1,
+      size: [1, 1], detached: true, darkFrame: 41, retired: true});
+    assert.deepEqual(darkRgb, [0, 0, 0]);
+    assert.ok(litRgb.every(channel => channel > 12), `frame 43 should show the lit room but returned ${litRgb}`);
+    t.diagnostic(`Frame 41 RGB ${darkRgb}; frame 43 RGB ${litRgb}`);
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
