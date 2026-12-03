@@ -2817,7 +2817,7 @@
       (live-sync/acknowledge! manager (get-in command [:source :note])
                          (assoc ack :sync-run-id (get-in command [:source :sync-run-id])) envelope))))
 
-(declare live-run-clip! live-parameter-device-value! live-capture-playback! release-capture-runs!)
+(declare live-run-clip! live-parameter-device-value! live-capture-playback! release-capture-runs! interrupt-capture-return!)
 
 (defn- capture-forwarding?
   "Does the companion's recent status confirm it still knows the bound
@@ -2853,6 +2853,7 @@
   the callback never waits for rendering or writes the show model."
   [runtime]
   (let [epoch (get-in @(:state runtime) [:model :epoch])
+        capture-generation (some-> (:phrase-capture runtime) deref :generation)
         manager (connections/sync (:connections runtime))
         current? #(and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch])))]
     {:envelope! #(sync-envelope runtime epoch)
@@ -2884,10 +2885,9 @@
      :parameter-device! (fn [event] (when (current?) (live-parameter-device-value! runtime event)))
      :events! (fn [event]
                 (when (current?)
-                  (locking (:sync-input runtime)
-                    (let [before @(:sync-input runtime)]
-                      (when (and (= epoch (:epoch before)) (< (count (:events before)) 256))
-                        (reset! (:sync-input runtime) (update before :events conj event)) true)))))
+                  (when (= :live/capture-return-lost (:type event))
+                    (interrupt-capture-return! runtime capture-generation (:reason event)))
+                  (push-sync-event! runtime epoch event)))
      :commands! (fn [commands]
                   (if-not (current?) false
                     (reduce (fn [accepted? command]
@@ -3421,6 +3421,17 @@
     (when (:player @state)
       (swap! state enqueue-capture {:type ::release :reason reason})
       true)))
+
+(defn- interrupt-capture-return!
+  "Discard queued playback from the interrupted return and release its held
+  runs even when their launch receipts are still pending. Keep track bindings
+  so a reconnect to the same Set can resume without changing the layout."
+  [runtime generation reason]
+  (when-let [state (:phrase-capture runtime)]
+    (locking (:player-lock @state)
+      (let [capture @state]
+        (when (and (identical? generation (:generation capture)) (:player capture))
+          (swap! state assoc :inbox [{:type ::release :reason reason}]))))))
 
 (def ^:private capture-batch-window-ms
   "A wall-clock bound on arrival time (the bridge's receive clock), not a
@@ -6425,8 +6436,8 @@
 (declare live-capture-setup! live-capture-send! live-capture-focus!)
 
 (defn- capture-live-status
-  [{:keys [desired setup sent focus player inbox inbox-dropped unbound-dropped playback binding stale]} surface-mode companion?]
-  (let [bound? (boolean (and binding (seq (:track-channels player))))]
+  [{:keys [desired setup sent focus player inbox inbox-dropped unbound-dropped playback binding stale]} surface-mode companion? connected?]
+  (let [bound? (boolean (and connected? binding (seq (:track-channels player))))]
     {:desired (when desired (select-keys desired [:route :tracks]))
      :setup setup :sent sent :focus focus
      :playback (cond-> (assoc playback :bound? bound?
@@ -6443,11 +6454,11 @@
                  stale (assoc :stale stale))}))
 
 (defn- capture-readout [runtime {:keys [last] :as state}]
-  {:enabled? true
-   :last (some-> last capture-summary)
-   :live (capture-live-status state (get-in (sync/export-state (connections/sync (:connections runtime)))
-                                           [:config :live :mode])
-                             (capture-forwarding? runtime))})
+  (let [manager (connections/sync (:connections runtime))]
+    {:enabled? true
+     :last (some-> last capture-summary)
+     :live (capture-live-status state (get-in (sync/export-state manager) [:config :live :mode])
+                               (capture-forwarding? runtime) (live-sync/capture-return-connected? manager))}))
 
 (defn capture-projection
   "The last capture, Live setup, sends, focus and decoder status as published

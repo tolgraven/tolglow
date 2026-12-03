@@ -43,12 +43,14 @@
   and the surface handoff reach the simulated Live (which then forwards MIDI
   as the companion does in that mode, fake/companion-midi), status polls
   answer executed. Every operation is logged."
-  [ls requests]
+  [ls requests unreachable?]
   (fn [_]
     (let [inner (fake/transport ls {:json? true})]
       {:open! (fn [_] :bridge) :close! (fn [_])
        :request! (fn [handle id op payload]
                    (swap! requests conj op)
+                   (when @unreachable?
+                     (throw (ex-info "Connection refused" {:sync/error :live-transport :live/not-sent? true})))
                    (if (or (contains? live/operations op) (#{:handoff :inspect} op))
                      ;; Keyword statuses, as live-transport reads the companion's replies.
                      (update ((:request! inner) handle id op payload) :status keyword)
@@ -59,13 +61,15 @@
                              :envelope-lanes? true})))
   ([ls]
    (let [requests (atom [])
+         unreachable? (atom false)
          rt (show/create-runtime
              {:model (control/new-show {:show-id :capture-live :transport {:playing? true :beat 0.0 :bpm 120.0}
                                         :registry registry :pages {:pads page}
                                         :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}})
               :sink {:send! (fn [_ _])} :workspace-options nil :live-runs false
-              :sync-options {:live-factory (bridge-factory ls requests)}})]
-     {:rt rt :ls ls :requests requests :manager (connections/sync (:connections rt)) :serial (atom 0)})))
+              :sync-options {:live-factory (bridge-factory ls requests unreachable?)}})]
+     {:rt rt :ls ls :requests requests :unreachable? unreachable?
+      :manager (connections/sync (:connections rt)) :serial (atom 0)})))
 
 (defn- start-bridge! [{:keys [rt manager]}]
   (show/sync-action! rt :configure {:config {:live {:enabled? true}} :page-id "pads"})
@@ -393,6 +397,66 @@
       (Thread/sleep 25)))
   (is (pred (live-sync/companion-capture manager)) "the companion's status poll arrived"))
 
+(deftest stopping-and-reconnecting-live-releases-capture-notes
+  (let [{:keys [rt manager] :as f} (fixture)
+        app (studio/handler rt)
+        studio-playback #(get-in (request app :get "/api/capture") [:json :live :playback])]
+    (try
+      (sent! f)
+      (let [old-run (sync/active-run-id manager)]
+        (note! f :note-on 36)
+        (at! f 12)
+        (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+        (is (true? (:bound? (studio-playback))))
+        (is (:stopped? (show/sync-action! rt :stop {})))
+        (at! f 13)
+        (is (empty? (capture-instances rt)) "the missing Live note-off must not leave the cue lit")
+        (is (false? (:bound? (playback rt))))
+        (is (false? (:bound? (studio-playback))))
+        (show/sync-action! rt :start {})
+        (await-companion! f 13 #(and % (:capture-host %)))
+        (is (not= old-run (sync/active-run-id manager)))
+        (is (true? (:bound? (studio-playback))))
+        (note! f :note-on 36)
+        (at! f 14)
+        (is (false? (:accepted? (show/sync-action! rt :live {:protocol-version 1 :bridge-id "tolglow-m4l"
+                                                           :sync-session-id old-run :event-id "old-release"
+                                                           :kind "midi" :event {:type "note-off" :note 36}}))))
+        (at! f 14)
+        (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+        (note! f :note-off 36)
+        (at! f 15)
+        (is (empty? (capture-instances rt))))
+      (finally (show/stop! rt)))))
+
+(deftest refused-companion-connection-releases-capture-notes-and-return-recovers
+  (let [{:keys [rt unreachable?] :as f} (fixture)
+        app (studio/handler rt)
+        bound-in-studio? #(get-in (request app :get "/api/capture") [:json :live :playback :bound?])]
+    (try
+      (sent! f)
+      (await-companion! f 12 #(and % (:capture-host %)))
+      (note! f :note-on 36)
+      (at! f 12)
+      (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+      (reset! unreachable? true)
+      (await-companion! f 13 nil?)
+      (at! f 13)
+      (is (empty? (capture-instances rt)))
+      (is (false? (:bound? (playback rt))))
+      (is (false? (bound-in-studio?)))
+      (reset! unreachable? false)
+      (await-companion! f 14 #(and % (:capture-host %)))
+      (is (true? (:bound? (playback rt))))
+      (is (true? (bound-in-studio?)))
+      (note! f :note-on 36)
+      (at! f 15)
+      (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+      (note! f :note-off 36)
+      (at! f 16)
+      (is (empty? (capture-instances rt)))
+      (finally (show/stop! rt)))))
+
 (deftest a-setup-that-cannot-inspect-the-set-keeps-the-binding
   (let [{:keys [rt ls] :as f} (fixture)]
     (try
@@ -483,6 +547,8 @@
           (is (= [[:red :live-capture-clip]] (capture-instances rt)))
           (swap! ls assoc :capture-host nil)
           (await-companion! f 17 #(and % (nil? (:capture-host %))))
+          (at! f 17)
+          (is (empty? (capture-instances rt)) "the companion's lost host releases its runs before a handoff")
           (is (= :executed (:status (show/focus-capture! rt {:handoff? true}))))
           (at! f 18)
           (at! f 19)

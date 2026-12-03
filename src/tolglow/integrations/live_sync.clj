@@ -144,15 +144,18 @@
                    (fn []
                      (let [start ((get-in manager [:options :now-ms]))
                            status-version @(:status-version run)
-                           response (try ((:request! transport) handle id op
-                                          (cond-> payload (= op :inspect)
-                                            (assoc :sync-session-id (:id run)
-                                                   :expected-bridge-id (get-in @(:state manager) [:config :live :bridge-id]))))
-                                         (catch Exception error {:id id :status :indeterminate :error (error-data error)}))
+                           [response disconnected?]
+                           (try [((:request! transport) handle id op
+                                  (cond-> payload (= op :inspect)
+                                    (assoc :sync-session-id (:id run)
+                                           :expected-bridge-id (get-in @(:state manager) [:config :live :bridge-id])))) false]
+                                (catch Exception error
+                                  [{:id id :status :indeterminate :error (error-data error)}
+                                   (true? (:live/not-sent? (ex-data error)))]))
                            end ((get-in manager [:options :now-ms]))]
                        (queue! manager run {:type :live/response :op op :response response :payload payload
                                             :time-ms (/ (+ start end) 2.0) :received-at-ms end :round-trip-ms (- end start)
-                                            :status-version status-version})
+                                            :status-version status-version :disconnected? disconnected?})
                        (when (= op :inspect) (reset! (:poll-pending? run) false))))))))
 
 (defn bridge-connected?
@@ -161,6 +164,15 @@
   [manager]
   (let [{:keys [active]} @(:state manager)]
     (boolean (and active (get-in @(:resources active) [:live :transport])))))
+
+(defn capture-return-connected?
+  "Whether the running bridge can receive Capture playback. The bridge opens
+  its HTTP transport before contacting Max, so retain a confirmed disconnect
+  until the companion answers again."
+  [manager]
+  (let [{:keys [active status capture-disconnected?]} @(:state manager)]
+    (boolean (and (= :running status) active (get-in @(:resources active) [:live :transport])
+                  (not capture-disconnected?)))))
 
 (defn companion-transport
   "A live-connection transport ({:open! :request! :close!}) that sends each
@@ -285,7 +297,7 @@
    (live-request! manager run id :handoff {:mode mode})))
 
 (defn- process-status! [manager run result at-ms round-trip-ms polled?]
-  (let [config (:config @(:state manager)) source (get-in config [:live :source-id])
+  (let [{:keys [config] previous :recording} @(:state manager) source (get-in config [:live :source-id])
         transport (:clock result)
         recording (assoc result :sampled-at-ms at-ms :round-trip-ms round-trip-ms)]
     (when-not (and (map? result) (finite? at-ms) (<= 0 at-ms)
@@ -315,7 +327,11 @@
     (when (and (true? (get-in result [:capabilities :observe-parameters?]))
                (compare-and-set! (:setup-watchers? run) false true))
       (update-parameter-watchers! manager run))
-    (swap! (:state manager) (fn [state] (assoc state :previous-recording (:recording state) :recording recording)))
+    (swap! (:state manager) (fn [state] (assoc state :previous-recording (:recording state) :recording recording
+                                              :capture-disconnected? false)))
+    (when (and (:capture-host previous) (contains? result :capture-host)
+               (not= (:capture-host previous) (:capture-host result)))
+      (emit! manager run {:type :live/capture-return-lost :reason :capture-host-changed}))
     (emit! manager run {:type :live/status :status recording})))
 
 (defn- midi-control! [manager run event]
@@ -381,7 +397,7 @@
             (swap! (:state manager) update-in [:parameter-watch :skipped] (fnil conj []) diagnostic)
             (emit! manager run (assoc diagnostic :type :live/parameter-lost))))))))
 
-(defn- receive-response! [manager run {:keys [op response status-version time-ms round-trip-ms payload]}]
+(defn- receive-response! [manager run {:keys [op response status-version time-ms round-trip-ms payload disconnected?]}]
   (when (and (= :executed (:status response)) (#{:inspect :configure-destination} op))
     (if (= status-version @(:status-version run))
       (process-status! manager run (:result response) time-ms round-trip-ms true)
@@ -414,6 +430,9 @@
     (swap! (:state manager) assoc :last-execution response))
   (if (= :inspect op)
     (when-not (= :executed (:status response))
+      (when (and disconnected? (= status-version @(:status-version run)) (not (:capture-disconnected? @(:state manager))))
+        (swap! (:state manager) assoc :recording nil :previous-recording nil :capture-disconnected? true)
+        (emit! manager run {:type :live/capture-return-lost :reason :companion-disconnected}))
       (swap! (:state manager) assoc :last-error (:error response)))
     (emit! manager run (assoc response :type :live/execution :op op))))
 
@@ -445,7 +464,8 @@
 
 
 (defn- prepare-state [state _phase]
-  (assoc state :bridge (bridge (:config state)) :recording nil :previous-recording nil :parameter-watch nil))
+  (assoc state :bridge (bridge (:config state)) :recording nil :previous-recording nil :parameter-watch nil
+               :capture-disconnected? false))
 
 (defn- run-state []
   {:status-version (atom 0) :parameter-generation (atom nil) :setup-watchers? (atom false) :setup-mode? (atom false) :mirrored-pair (atom nil)
@@ -467,7 +487,10 @@
     :rebind (do (reset! (:callback-ids run) []) (reset! (:poll-pending? run) false)
                 (reset! (:polled-position run) nil)
                 (reset! (:setup-watchers? run) false) (reset! (:parameter-generation run) nil))
-    :stopping (release-held! manager run)))
+    :stopping (do (when (:live @(:resources run))
+                    (swap! (:state manager) assoc :recording nil :previous-recording nil)
+                    (emit! manager run {:type :live/capture-return-lost :reason :sync-stopped}))
+                  (release-held! manager run))))
 
 (defn- adapter [factory]
   {:defaults settings/defaults :normalize settings/normalize

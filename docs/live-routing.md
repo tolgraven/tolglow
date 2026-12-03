@@ -441,6 +441,12 @@ status.
 When runs end:
 - The capture clip stopping ends the runs capture playback started. The
   companion reports that stop like a run-track stop, marked `capture?`.
+- Stopping the bridge, a refused connection to the companion, or a status
+  report that changes its Capture host releases the held Capture cues and
+  discards playback queued before the interruption. The shared Studio and
+  REPL status clears `:bound?` while the bridge is disconnected. A reconnect
+  to the same track resumes playback using the existing layout. Playback from
+  a different track identity still needs setup to bind again.
 - A handoff back to lighting keeps held runs while the binding is current:
   lighting forwards all host playback, so their own note-offs end them. With
   no binding they are released.
