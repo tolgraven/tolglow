@@ -145,6 +145,26 @@
             (is (= {:cue-ids [:accent]} (scope rt))))))
       (finally (show/stop! rt)))))
 
+(deftest a-future-line-cannot-reopen-a-window-for-an-early-arrival
+  (let [rt (runtime)
+        reply {:from {:beat 1} :until {:beat 3}}
+        config (assoc (mood :accent) :suggestion reply)
+        line {:beat 2}]
+    (try
+      (submit! rt 0.0 :auto (mood :wash-color))
+      (let [direct (submit! rt 0.0 :auto (assoc config :at line))
+            nested (submit! rt 0.0 :command {:op :schedule/post :command-id "early-suggestion"
+                                             :events [{:op :auto/configure :at line :request config}]})]
+        (is (= [:rejected :stale-suggestion :before-window] ((juxt :status :code :reason) direct)))
+        (is (= :rejected (:status nested)))
+        (is (= {:control/error :stale-suggestion :reason :before-window}
+               (select-keys (:details nested) [:control/error :reason])))
+        (is (empty? (:upcoming (show/schedule rt))))
+        (play! rt frame-ms 1500.0)
+        (is (> (beat rt) 2.0))
+        (is (= {:cue-ids [:wash-color]} (scope rt))))
+      (finally (show/stop! rt)))))
+
 (deftest the-basis-survives-auto-decisions-and-chains-through-receipts
   ;; Review of #823: a show revision moved with every planner decision, so a
   ;; revision basis refused the second call of any round while auto ran.
@@ -210,7 +230,7 @@
       (is (== 8.0 (get-in looped [:transport :beat])))
       (is (= :before-window (:reason (suggestion/refusal looped reply))) "the set jumped back to the intro")
       (is (= :outside-window (:reason (suggestion/refusal looped reply {:due-beat 50.0}))) "an at before the window")
-      (is (nil? (suggestion/refusal looped reply {:due-beat 64.0})) "a line inside the window may wait for it"))))
+      (is (nil? (suggestion/refusal looped reply {:due-beat 64.0})) "the due beat alone is inside the window"))))
 
 (deftest agent-tools-carry-a-suggestion-and-read-the-session-back
   (let [rt (runtime)]

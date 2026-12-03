@@ -852,7 +852,7 @@
               [autopilot/panel] [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]
        :room [:div.performance-room [room-panel as]]
        :tools [:div.performance-tools [db-slice/view auto-paths auto-panel] [db-slice/view auto-plan-paths auto-plan/panel]
-                [rehearsal/panel nil] [db-slice/view response-paths response-panel]
+                [db-slice/view rehearsal/paths rehearsal/panel] [db-slice/view response-paths response-panel]
                 [modulation/panel nil]]}
       ;; Added tiles of a saved layout still read the whole db.
       {:render (fn [entry tier] [with-db panel-tiles/render parameter-control entry tier])

@@ -1723,6 +1723,11 @@
     (if (:late-beats event) (double beat)
       (first (subscribers/step-due event beat beat (get-in model [:transport :meter]))))))
 
+(defn- scheduled-auto-suggestion-refusal [model given event]
+  (when (some? given)
+    (or (suggestion/refusal model given)
+        (suggestion/refusal model given {:due-beat (auto-due-beat model event)}))))
+
 (defn- schedule-auto
   "Post an auto request with :at on the beat scheduler. It applies on the
   first frame at or after its line, before the planner decides on that frame,
@@ -1735,7 +1740,7 @@
                 ;; An agent's suggestion rides with the change and is checked again when it falls due (#670).
                 (:suggestion payload) (assoc-in [:request :suggestion] (:suggestion payload)))
         source (if (map? (:source payload)) (:source payload) {:adapter :repl :session-id "repl"})]
-    (if-let [refused (suggestion/refusal model (:suggestion payload) {:due-beat (auto-due-beat model event)})]
+    (if-let [refused (scheduled-auto-suggestion-refusal model (:suggestion payload) event)]
       {:model model :ack (suggestion/refusal-ack refused (:command-id payload) model)}
       (update (command model {:op :schedule/post :events [event] :source source
                               :command-id (or (:command-id payload) (str "auto/" (UUID/randomUUID)))}
@@ -1769,9 +1774,8 @@
                                                               :op :auto/configure)
                                                  (map? (:at event))
                                                  (as-> e (merge (dissoc e :at) (late-position model {:at (:at e)}))))]
-                                  (when-let [refused (suggestion/refusal model (:suggestion request)
-                                                                         {:due-beat (auto-due-beat model prepared)})]
-                                    (throw (ex-info (:message refused) {:control/error suggestion/code})))
+                                  (when-let [refused (scheduled-auto-suggestion-refusal model (:suggestion request) prepared)]
+                                    (throw (ex-info (:message refused) (assoc (dissoc refused :message :code) :control/error (:code refused)))))
                                   prepared))
                               event))))))
 

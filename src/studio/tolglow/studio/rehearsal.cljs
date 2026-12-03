@@ -14,6 +14,8 @@
 
 (def ^:private ui-path [:ui :rehearsal])
 
+(def paths [ui-path [:rehearsal :status] [:connection :connected?]])
+
 (def poll-ms 1000)
 
 (def passages [["club" "Club: groove, breakdown, return, quiet"] ["concert-a" "Concert, take A"] ["concert-b" "Concert, take B"]])
