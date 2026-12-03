@@ -10,9 +10,13 @@
   operations over its loopback HTTP endpoint; tests use a simulated Set.
 
   Operations (payload -> result):
-    :inspect-set     {:capture-host-name name (optional)}
+    :inspect-set     {:capture-host-name name :parameter-layout-binding text :parameter-layout-id text}
                      -> {:tracks [track] :tempo bpm :signature {:beats-per-bar n}
-                            :can-capture-midi? bool :live-version text}
+                         :can-capture-midi? bool :live-version text :parameter-layout-id text
+                         :run-watch-revision n :companion-session-id text :capture-host id}
+                     Ordinary inspection takes {}. Capture setup can name its
+                     host. Parameter sync binds the expected layout ID to the
+                     show session on read-back.
                      track = {:track-id :index :name :kind :arm? :monitor :input
                               :group-track-id (nil when ungrouped)
                               :clips [{:clip-id :slot-index :name :length-beats :envelopes?}]
@@ -55,20 +59,24 @@
     :show-clip       {:clip-id} -> {:clip-id :view \"Detail/Clip\"}
     :fire-clip       {:clip-id} -> {:clip-id}
     :stop-clips      {:track-ids [..]} -> {}
-    :watch-run-tracks {:track-ids [..]} -> {:watching n :watching-slots m}
+    :watch-run-tracks {:track-ids [..] :parameter-layout-id text :run-watch-revision n
+                       :parameter-devices? bool} -> {:watching n :watching-slots m}
                      Report Session clip starts and stops on these tracks as
                      {:type :clip-started|:clip-stopped :track-id :clip-id :serial}
                      events (live-runs/player decodes them), and every slot
                      value of their parameter devices as
-                     {:type :parameter-device-value :track-id :slot :value
+                     {:type :parameter-device-value :track-id :parameter-layout-id :slot :value
                       :automation-state :serial} (live-devices/ingest).
-    :configure-parameter-device {:track-id :expected-name :device-id :ordinal
+    :configure-parameter-device {:track-id :expected-name :device-id :ordinal :parameter-layout-id
                                  :slots [slot] :banks [[index ..] ..]}
-                     -> {:device-id :relayed n}: hands a slot layout to one
-                     Tolglow parameters device (#625); the next inspect
-                     reads back what it applied.
-    :set-parameter-values {:track-id :expected-name
+                     -> {:device-id :relayed n :parameter-layout-id}: hands a
+                     slot layout to one Tolglow parameters device (#625) when
+                     the expected layout ID is current. The receipt carries
+                     the new ID for the next configuration and read-back.
+    :set-parameter-values {:track-id :expected-name :parameter-layout-id
                            :values [{:device :index :value}]} -> {:written n}
+                     A missing or obsolete layout ID refuses the entire batch
+                     before writing any slot.
     :ensure-launcher {:name :scroll-row} -> {:track-id :device-index :rack-created? :renamed?}
                      The cue launcher (#228): adopts the companion's own track
                      (empty, a Tolglow launcher track, or holding only a Drum
@@ -151,6 +159,14 @@
   (cond-> (-> track (update :kind keywordize) (update :monitor keywordize))
     (:clips track) (update :clips (partial mapv #(update % :length-beats wire-beat)))
     (:arrangement-clips track) (update :arrangement-clips (partial mapv #(-> % (update :start-beat wire-beat) (update :end-beat wire-beat))))))
+
+(defn companion-session-id
+  "Identify the companion that reported the Set. Older companion builds
+  put their session ID before the revision in :parameter-layout-id."
+  [{:keys [companion-session-id parameter-layout-id]}]
+  (or companion-session-id
+      (when (string? parameter-layout-id)
+        (second (re-matches #"(.+):[0-9]+" parameter-layout-id)))))
 
 (defn normalize-result
   "Bring a result decoded from JSON back to Tolglow data: enumerations become
@@ -309,31 +325,37 @@
 (defn setup!
   "Inspect, apply the plan, then inspect again and verify every arm, monitor
   and input routing from the read-back. Stops at the first receipt that is not
-  executed. Returns {:ready? :tracks :problems :applied [[op status]] :set},
-  plus :refused {:op :status :code} for the receipt that stopped it."
-  [conn desired]
-  (let [host (first (filter :host? (:tracks desired)))
-        ;; Naming the capture host lets a reloaded companion know it again.
-        inspect (fn [] (let [r (request! conn :inspect-set (if host {:capture-host-name (:name host)} {}))]
-                         (when-not (= :executed (:status r)) (fail! "Live Set could not be inspected" {:receipt r}))
-                         (:result r)))
-        before (inspect)
-        refused (volatile! nil)
-        applied (loop [[[op payload] & more] (setup-plan before desired) created nil applied []]
-                  (if-not op applied
-                    (let [payload (cond-> payload (and (= op :configure-track) (nil? (:track-id payload))) (assoc :track-id created))
-                          receipt (request! conn op payload)
-                          applied (conj applied [op (:status receipt)])]
-                      (if (= :executed (:status receipt))
-                        (recur more (if (= op :ensure-track) (get-in receipt [:result :track-id]) created) applied)
-                        (do (vreset! refused (cond-> {:op op :status (:status receipt)}
-                                               (or (:code receipt) (get-in receipt [:error :code]))
-                                               (assoc :code (or (:code receipt) (get-in receipt [:error :code])))))
-                            applied)))))
-        after (inspect)
-        verdict (verify-setup after desired)]
-    (cond-> (assoc verdict :applied applied :set after :desired desired)
-      @refused (assoc :refused @refused))))
+  executed. An optional conflict check can refuse setup after read-only
+  inspection and before adoption or track changes. Returns
+  {:ready? :tracks :problems :applied [[op status]] :set}, plus
+  :refused {:op :status :code} for the receipt that stopped it."
+  ([conn desired] (setup! conn desired nil))
+  ([conn desired conflict]
+   (let [inspect (fn [payload] (let [r (request! conn :inspect-set payload)]
+                                 (when-not (= :executed (:status r)) (fail! "Live Set could not be inspected" {:receipt r}))
+                                 (:result r)))
+         before (inspect {})]
+     (if-let [problem (when conflict (conflict before))]
+       {:ready? false :tracks {} :applied [] :desired desired :problems [problem]}
+       (let [refused (volatile! nil)
+             applied (loop [[[op payload] & more] (setup-plan before desired) created nil applied []]
+                       (if-not op applied
+                         (let [payload (cond-> payload (and (= op :configure-track) (nil? (:track-id payload))) (assoc :track-id created))
+                               receipt (request! conn op payload)
+                               applied (conj applied [op (:status receipt)])]
+                           (if (= :executed (:status receipt))
+                             (recur more (if (= op :ensure-track) (get-in receipt [:result :track-id]) created) applied)
+                             (do (vreset! refused (cond-> {:op op :status (:status receipt)}
+                                                    (or (:code receipt) (get-in receipt [:error :code]))
+                                                    (assoc :code (or (:code receipt) (get-in receipt [:error :code])))))
+                                 applied)))))
+             ;; Tell a reloaded companion which existing track is its host
+             ;; only after that track passed the conflict check.
+             host (first (filter :host? (:tracks desired)))
+             after (inspect (if host {:capture-host-name (:name host)} {}))
+             verdict (verify-setup after desired)]
+         (cond-> (assoc verdict :applied applied :set after :desired desired)
+           @refused (assoc :refused @refused)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Capture (#671)

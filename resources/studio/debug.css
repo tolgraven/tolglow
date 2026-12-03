@@ -47,6 +47,27 @@
 .debug-inspector dt,.debug-channel small,.debug-catalog small { font-size:11px; color:var(--muted) }
 .debug-inspector dd { margin:4px 0; font-size:13px; overflow-wrap:anywhere }
 .debug-inspector pre { overflow:auto; max-height:250px; padding:10px; background:#121713; color:#d1ddca; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere }
+.debug-observation { margin-top:12px }
+.debug-observation-tools { display:flex; flex-wrap:wrap; align-items:end; gap:8px }
+.debug-observation-tools label { min-width:118px }
+.debug-observation-tools .button { align-self:end }
+.debug-observation-status { display:flex; flex-wrap:wrap; gap:6px 16px; margin:9px 0 0; color:var(--muted); font-size:12px; overflow-wrap:anywhere }
+.debug-observation-status [role=status] { color:#e6bc83 }
+.debug-observation-status [role=status]:empty { display:none }
+.debug-observation-results { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.debug-observation .debug-inspector { margin-bottom:0 }
+.debug-observation h2 { font-size:16px; margin:0 0 10px }
+.debug-observation dl { gap:8px 18px; margin-bottom:14px }
+.debug-observation dd { margin:2px 0 0 }
+.debug-observation-wake { flex-basis:100% }
+.debug-observation-wake dd { display:flex; flex-wrap:wrap; gap:6px }
+.debug-observation-wake code { color:var(--debug-mint); background:#26372e; border-radius:4px; padding:2px 5px }
+.debug-observation pre { max-height:clamp(170px,42vh,440px); margin-bottom:0 }
+.debug-observation pre:focus-visible { outline:2px solid var(--debug-mint); outline-offset:2px }
+@media(max-width:760px) {
+  .debug-observation-results { grid-template-columns:minmax(0,1fr); gap:0 }
+  .debug-observation-status small { flex-basis:100% }
+}
 .debug-bank { max-width:200px; margin-bottom:12px }
 .debug-channels { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:4px }
 .debug-channel { position:relative; display:grid; grid-template-columns:1fr auto; align-items:center; gap:3px; min-width:0; overflow:hidden; background:#212b24; padding:8px; border-radius:4px; border:1px solid var(--debug-line) }

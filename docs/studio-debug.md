@@ -1,6 +1,6 @@
 # Studio Debug
 
-Open **Debug** from the workspace or press **8** while the page has focus outside an editor. The direct URL is `/debug`. The page has three views.
+Open **Debug** from the workspace or press **8** while the page has focus outside an editor. The direct URL is `/debug`.
 
 ## Event feed
 
@@ -22,6 +22,33 @@ An existing registration can be disabled, edited or removed. Editing keeps a loc
 
 Select a patched universe to subscribe to the corresponding 512-byte output packet. The frame counter follows the last packet received. Each bank shows 64 numbered channels, their unsigned values from 0 through 255, and a level bar. Leaving the DMX view unsubscribes that universe. The display is also available on a preview-only host.
 
+## Agent observation
+
+Choose **Agent observation**, select the `tick`, `compact` or `full` profile, and
+select **Read snapshot** to see a committed frame through the agent's read-only
+projection. Inspect a section such as `clock` or select **Whole snapshot** for the
+complete response. **Read delta** asks what changed since the last successful
+read. The latest delta shows its base and new token, digest, wake reasons and
+JSON operations. If the server requires a new snapshot, its wake reason
+appears in the Snapshot panel. Each button makes one request.
+
+**Follow live** opens an observation connection and updates the same panels as
+frames commit at the observation cadence. **Pause** releases the connection and
+keeps the displayed capture available for manual reads. Resuming or reconnecting
+continues from the last accepted token when the server still has that basis.
+Changing profiles starts with a fresh snapshot. Hiding the page releases the
+connection until it becomes visible again. Leaving Agent observation ends the
+session.
+
+Use the displayed session, profile and token with
+[`show/agent-observation`](repl-studio-parity.md#read-the-show-as-an-agent-sees-it)
+to continue in the REPL. [Live follow is tracked in #1116](https://github.com/tolgraven/tolglow/issues/1116).
+
+## Browser checks
+
 Run `lein run -m tolglow.qa.studio-browser event-feed-layout` after a production Studio build to exercise the compact journal at phone, iPad and desktop sizes.
+
+Run `lein run -m tolglow.qa.studio-browser agent-observation` after the same
+build to exercise observation reads at those viewport sizes.
 
 The browser regression entry point is [debug_browser.cjs](../test/studio/debug_browser.cjs). Set `STUDIO_URL` to an isolated Studio host that includes the event journal. See the [Studio state stream](state-stream.md) for the show subscription used by the rest of Studio.

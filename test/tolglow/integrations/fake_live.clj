@@ -72,6 +72,7 @@
           :exclusive-arm? exclusive-arm? :can-capture-midi? can-capture-midi? :capture-bars capture-bars
           :envelope-lanes? envelope-lanes? :scenes scenes :insert-joins-group? insert-joins-group?
           :device-insert? device-insert? :relay? relay? :device-applies? device-applies? :parameter-writes []
+          :parameter-layout-session (str (random-uuid)) :parameter-layout-revision 0 :run-watch-revision 0
           :watched [] :song-beat 0 :playing {} :selected nil :faults {} :requests []
           ;; The companion's surface mode (handoff), the capture host it adopted
           ;; in this session, and callbacks it would send (companion-events!).
@@ -186,19 +187,32 @@
   [live name]
   (swap! live update :tracks (fn [ts] (mapv #(assoc % :companion? (= name (:name %))) ts))))
 
+(defn- parameter-layout-id [state]
+  (str (:parameter-layout-session state) ":" (:parameter-layout-revision state)))
+
 (defn- execute [live op payload]
   (let [state @live]
     (case op
-      :inspect-set (do
-                     ;; Like the companion: setup's capture host name lets a
-                     ;; reloaded device know its track again, writing nothing.
-                     (let [companion (first (filter :companion? (:tracks state)))]
-                       (when (and companion (= (:capture-host-name payload) (:name companion)))
-                         (swap! live assoc :capture-host (:track-id companion))))
-                     {:status :executed
-                      :result {:tracks (mapv public-track (:tracks state)) :tempo (:tempo state)
-                               :signature (:signature state) :can-capture-midi? (:can-capture-midi? state)
-                               :live-version "simulated"}})
+      :inspect-set (let [binding (:parameter-layout-binding payload)
+                         bind? (and (string? binding) (seq binding))]
+                     (if (and bind? (not= (:parameter-layout-id payload) (parameter-layout-id state)))
+                       (rejected :stale-parameter-layout)
+                       (let [companion (first (filter :companion? (:tracks state)))
+                             adopt? (and companion (= (:capture-host-name payload) (:name companion)))
+                             state (swap! live
+                                          (fn [current]
+                                            (cond-> current
+                                              adopt? (assoc :capture-host (:track-id companion))
+                                              (and bind? (not= binding (:parameter-layout-binding current)))
+                                              (-> (assoc :parameter-layout-binding binding)
+                                                  (update :parameter-layout-revision inc)))))]
+                         {:status :executed
+                          :result {:tracks (mapv public-track (:tracks state)) :tempo (:tempo state)
+                                   :signature (:signature state) :can-capture-midi? (:can-capture-midi? state)
+                                   :parameter-layout-id (parameter-layout-id state) :run-watch-revision (:run-watch-revision state)
+                                   :companion-session-id (:parameter-layout-session state)
+                                   :capture-host (when (= (:track-id companion) (:capture-host state)) (:capture-host state))
+                                   :live-version "simulated"}})))
       :ensure-track (if (:host? payload)
                       ;; Like the companion: the host is wherever the device is now. It
                       ;; is adopted only when it already has this exact name or is an
@@ -289,32 +303,42 @@
                         0 (rejected :group-creation-unavailable)
                         1 {:status :executed :result {:track-id (:track-id (first found)) :created? false}}
                         (rejected :duplicate-tracks)))
-      :watch-run-tracks (do (swap! live assoc :watched (vec (:track-ids payload)))
-                            {:status :executed
-                             :result {:watching (count (:track-ids payload))
-                                      :watching-slots (* parameter-slots
-                                                         (reduce + (for [t (:tracks state) :when (some #{(:track-id t)} (:track-ids payload))]
-                                                                     (count (:parameter-devices t)))))}})
+      :watch-run-tracks (cond
+                          (not= (:parameter-layout-id payload) (parameter-layout-id state)) (rejected :stale-parameter-layout)
+                          (not= (:run-watch-revision payload) (:run-watch-revision state)) (rejected :stale-run-watch)
+                          :else (let [tracks (vec (:track-ids payload))]
+                                  (swap! live #(-> % (assoc :watched tracks) (update :run-watch-revision inc)))
+                                  {:status :executed
+                                   :result {:watching (count tracks)
+                                            :watching-slots (if (false? (:parameter-devices? payload))
+                                                              0
+                                                              (* parameter-slots
+                                                                 (reduce + (for [t (:tracks state) :when (some #{(:track-id t)} tracks)]
+                                                                             (count (:parameter-devices t))))))}}))
       :configure-parameter-device
       (let [[i code] (check-track state payload)
             d (when i (device-on-track (get-in state [:tracks i]) (:device-id payload)))]
         (cond
+          (not= (:parameter-layout-id payload) (parameter-layout-id state)) (rejected :stale-parameter-layout)
           code (rejected code)
           (nil? d) (rejected :stale-device)
           (not= (:ordinal payload) (get-in state [:tracks i :parameter-devices d :ordinal])) (rejected :device-renamed)
           (not (:relay? state)) (rejected :relay-unavailable)
-          :else (do (when (:device-applies? state)
+          :else (do (swap! live update :parameter-layout-revision inc)
+                    (when (:device-applies? state)
                       (swap! live update-in [:tracks i :parameter-devices d :parameters]
                              (fn [ps] (reduce (fn [ps {:keys [index name type min max]}]
                                                 (update ps index #(assoc % :name name :min (double min) :max (double max)
                                                                          :quantized? (not= :float (keyword type))
                                                                          :value (clojure.core/max (double min) (clojure.core/min (double max) (:value %))))))
                                               ps (:slots payload)))))
-                    {:status :executed :result {:device-id (:device-id payload) :relayed (count (:slots payload))}})))
+                    {:status :executed :result {:device-id (:device-id payload) :relayed (count (:slots payload))
+                                                :parameter-layout-id (parameter-layout-id @live)}})))
       :set-parameter-values
       (let [[i code] (check-track state payload)
             devices (when i (into {} (map-indexed (fn [n d] [(:ordinal d) n])) (get-in state [:tracks i :parameter-devices])))]
         (cond
+          (not= (:parameter-layout-id payload) (parameter-layout-id state)) (rejected :stale-parameter-layout)
           code (rejected code)
           (some #(not (contains? devices (:device %))) (:values payload)) (rejected :parameter-device-missing)
           :else (do (swap! live (fn [s]

@@ -213,13 +213,14 @@
 (defn setup!
   "live-connection/setup! that reports a Set it cannot inspect (no bridge, a
   refused or lost inspection) as a problem instead of throwing."
-  [conn desired]
-  (try (live/setup! conn desired)
-       (catch clojure.lang.ExceptionInfo e
-         (if-let [receipt (:receipt (ex-data e))]
-           {:ready? false :tracks {} :applied [] :desired desired
-            :problems [(merge {:code :inspect-failed} (receipt-status receipt) {:op :inspect-set})]}
-           (throw e)))))
+  ([conn desired] (setup! conn desired nil))
+  ([conn desired conflict]
+   (try (live/setup! conn desired conflict)
+        (catch clojure.lang.ExceptionInfo e
+          (if-let [receipt (:receipt (ex-data e))]
+            {:ready? false :tracks {} :applied [] :desired desired
+             :problems [(merge {:code :inspect-failed} (receipt-status receipt) {:op :inspect-set})]}
+            (throw e))))))
 
 (defn setup-summary
   "A setup verdict without the inspected Set, as Studio and the status show it."

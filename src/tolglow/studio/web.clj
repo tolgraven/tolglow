@@ -58,11 +58,13 @@
                                (if transit? (transit/encode %) (json/write-str (json-data %)))))))
         response))))
 
+(def ^:private block-query-path "/api/translation/blocks/query")
+
 (defn- read-body-text [request]
   (with-open [reader (io/reader (or (:body request) (java.io.StringReader. "")) :encoding "UTF-8")]
     (let [buffer (char-array 4096) text (StringBuilder.)
           limit (cond
-                  (#{"/api/import" "/api/fixtures/import" "/api/fixtures/publish"} (:uri request)) (* 32 1024 1024)
+                  (#{"/api/import" "/api/fixtures/import" "/api/fixtures/publish" block-query-path} (:uri request)) (* 32 1024 1024)
                   (= "/api/workspaces/write" (:uri request)) (* 13 1024 1024)
                   :else 262144)]
       (loop []
@@ -138,9 +140,12 @@
 
 (defn- wrap-api-body [handler]
   (fn [request]
-    (let [text (read-body-text request)
-          mime (some-> (get-in request [:headers "content-type"]) (str/split #";" 2) first str/trim str/lower-case)
+    (let [mime (some-> (get-in request [:headers "content-type"]) (str/split #";" 2) first str/trim str/lower-case)
           transit? (= mime transit-type)
+          _ (when (and (= block-query-path (:uri request)) (not transit?))
+              (throw (ex-info "Block assignments require typed Transit input"
+                              {:http/status 415 :code :transit-required})))
+          text (read-body-text request)
           decoded (cond transit? (transit/decode-command text)
                      (str/blank? text) {}
                      :else (json/read-str text :key-fn keyword))
@@ -149,6 +154,7 @@
                  {:source text}
                  decoded)
           form? (and (or (not transit?) (= "studio-v1" (get-in request [:headers "x-tolglow-form"])))
+                     (not= block-query-path (:uri request))
                      (not (str/starts-with? (:uri request) "/api/fixtures/")))
           params (cond
                    (str/starts-with? (:uri request) "/api/show/checkpoints/")
@@ -384,10 +390,14 @@
 (defn- get-routes
   [{:keys [snapshot! materials! definition! export! heartbeat! provider-get! chat-history! patch! checkpoint!
            app-agent! fixture! rdm! audio! video! sync! section-reference! waveform! workspace! terminal! sensor! repl! calibration! photometry! fog-calibration! event-subscribers! show-identity!
-           capture! live-runs! live-launcher! parameter-frames! agent-observation!]}]
+           capture! live-runs! live-launcher! run-signals! parameter-frames! agent-observation!]}]
   (merge
    {;; The runtime, show and epoch a window binds to before it loads Studio (#669).
     "/api/identity" (available show-identity! "Show identity unavailable" (fn [_] (ok (show-identity!))))
+    "/api/run-signals" (read-action run-signals! :status "Signal capture unavailable")
+    "/api/run-signals/recordings" (read-action run-signals! :recordings "Signal capture unavailable")
+    "/api/run-signals/summary" (read-action run-signals! :summary "Signal capture unavailable"
+                                             #(query-fields % {:recording-id nil :track-id nil :from nil}))
     "/api/event-subscribers" (available event-subscribers! "Event subscribers unavailable" (fn [_] (ok (event-subscribers!))))
     "/api/fog-calibration" (available fog-calibration! "Venue calibration unavailable" (fn [_] (ok (fog-calibration!))))
     "/api/photometry" (available photometry! "Fixture photometry unavailable" (fn [_] (ok (photometry!))))
@@ -543,9 +553,9 @@
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
 (defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
-                             app-agent! checkpoint! cue-variation-preview!
+                             app-agent! checkpoint! cue-variation-preview! block-assignment-query!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
-                             capture! video! live-launcher! live-runs! parameter-frames!]
+                             capture! video! live-launcher! live-runs! run-signals! parameter-frames!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
@@ -600,9 +610,13 @@
    ;; Mirror the run record into Live over the running bridge, configuring each
    ;; run track's parameter devices (#625), as show/sync-live-runs! does.
    (post-actions "/api/live-runs/" live-runs! ok {"sync" :sync} "Run record unavailable")
+   (post-actions "/api/run-signals/" run-signals! ok {"arm" :arm "finish" :finish "cancel" :cancel}
+                 "Signal capture unavailable")
    (post-actions "/api/parameter-frames/" parameter-frames! ok {"subscribe" :subscribe "unsubscribe" :unsubscribe}
                  "Parameter frames unavailable")
-   {"/api/cue-variations/preview"
+   {block-query-path
+    (available block-assignment-query! "Block assignments unavailable" #(ok (block-assignment-query! (:json-params %))))
+    "/api/cue-variations/preview"
     (available cue-variation-preview! "Cue variations unavailable" #(ok (cue-variation-preview! (:json-params %))))
     "/api/materials/preview" #(ok (material-preview! (:json-params %)))
     "/api/variable-block/sources" (available variable-sources! "Show variables unavailable" #(ok (variable-sources! (:json-params %))))
@@ -641,6 +655,9 @@
                                    ["/api/compute/stream" {:get (available (:compute-stream! services) "Compute unavailable" (:compute-stream! services))}]
                                    ["/api/debug/events" {:name :api/debug-events
                                                          :get (available (:debug-stream! services) "Debug stream unavailable" (:debug-stream! services))}]
+                                   ["/api/agent/observation/stream"
+                                    {:get (available (:agent-observation-stream! services) "Observation stream unavailable"
+                                                     (:agent-observation-stream! services))}]
                                    ["/api/preview/airplay/interfaces"
                                     {:get (available (:airplay-interfaces services) "Preview receiver unavailable"
                                                      (fn [_] (ok ((:airplay-interfaces services)))))}]

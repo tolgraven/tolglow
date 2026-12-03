@@ -1,8 +1,10 @@
 (ns tolglow.build-manifest-test
   (:require [clojure.test :refer [deftest is]]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [afterglow.render.gpu :as gpu]
-            [tolglow.build-manifest :as manifest]))
+            [tolglow.build-manifest :as manifest]
+            [tolglow.test-runner :as runner]))
 
 (deftest lein-uses-the-paired-sources-and-merges-direct-overrides
   (let [deps (manifest/dependencies '[[org.clojure/clojure "test-version"]
@@ -40,3 +42,13 @@
                  "ableton-live/tolglow-bus-receive.maxpat" "ableton-live/tolglow-bus-send.maxpat"
                  "ableton-live/live_api.js" "ableton-live/max_adapter.js" "ableton-live/parameter_observers.js" "ableton-live/node_bridge.js"]]
     (is (some? (io/resource (str "devices/" asset))) asset)))
+
+(deftest every-jvm-test-file-has-a-test-lane
+  (let [root (.toURI (io/file "test"))
+        registered (conj (set (get runner/suites "parity")) 'tolglow.studio.terminal-docker-test)
+        tests (for [file (file-seq (io/file "test"))
+                    :when (re-find #"_test\.cljc?$" (.getName file))
+                    :let [path (.getPath (.relativize root (.toURI file)))]]
+                (-> path (str/replace #"\.cljc?$" "") (str/replace "/" ".") (str/replace "_" "-") symbol))]
+    (is (seq tests))
+    (is (empty? (remove registered tests)))))

@@ -15,12 +15,14 @@
             [tolglow.integrations.fake-live :as fake]
             [tolglow.integrations.live-capture :as live-capture]
             [tolglow.integrations.live-connection :as live]
+            [tolglow.integrations.live-devices :as devices]
+            [tolglow.integrations.live-runs :as runs]
             [tolglow.integrations.live-sync :as live-sync]
             [tolglow.integrations.phrase-clip :as clip]
             [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio])
-  (:import [java.io ByteArrayInputStream]))
+  (:import [java.io ByteArrayInputStream File]))
 
 (defn- effect [id]
   {:id id :version 1 :category :light
@@ -59,25 +61,29 @@
 (defn- fixture
   ([] (fixture (fake/create {:tracks [{:name "Bass" :arm? true :input {:port "Keyboard" :channel 1}}]
                              :envelope-lanes? true})))
-  ([ls]
+  ([ls] (fixture ls false))
+  ([ls live-runs]
    (let [requests (atom [])
          unreachable? (atom false)
          rt (show/create-runtime
              {:model (control/new-show {:show-id :capture-live :transport {:playing? true :beat 0.0 :bpm 120.0}
                                         :registry registry :pages {:pads page}
                                         :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}})
-              :sink {:send! (fn [_ _])} :workspace-options nil :live-runs false
+              :sink {:send! (fn [_ _])} :workspace-options nil :live-runs live-runs
               :sync-options {:live-factory (bridge-factory ls requests unreachable?)}})]
      {:rt rt :ls ls :requests requests :unreachable? unreachable?
       :manager (connections/sync (:connections rt)) :serial (atom 0)})))
 
-(defn- start-bridge! [{:keys [rt manager]}]
-  (show/sync-action! rt :configure {:config {:live {:enabled? true}} :page-id "pads"})
-  (show/sync-action! rt :start {})
+(defn- await-bridge! [manager]
   (let [deadline (+ (System/currentTimeMillis) 10000)]
     (while (and (not (live-sync/bridge-connected? manager)) (< (System/currentTimeMillis) deadline))
       (Thread/sleep 5)))
   (is (live-sync/bridge-connected? manager) "the bridge opened its companion connection"))
+
+(defn- start-bridge! [{:keys [rt manager]}]
+  (show/sync-action! rt :configure {:config {:live {:enabled? true}} :page-id "pads"})
+  (show/sync-action! rt :start {})
+  (await-bridge! manager))
 
 (defn- at! [{:keys [rt manager]} beat]
   ;; 120 BPM: a beat is 500 ms. Drain the bridge, run the owner cycle, let
@@ -396,6 +402,237 @@
       (at! f beat)
       (Thread/sleep 25)))
   (is (pred (live-sync/companion-capture manager)) "the companion's status poll arrived"))
+
+(deftest capture-playback-and-parameter-devices-share-a-show-and-a-save
+  (let [names (mapv #(runs/lane-track-name % 0) [:red :blue])
+        ls (fake/create {:tracks (mapv #(hash-map :name %) names) :envelope-lanes? true})
+        {:keys [rt manager serial] :as f} (fixture ls {:record-id "capture-and-runs"})
+        backup (File/createTempFile "capture-and-run-layouts-" ".transit")
+        instances #(get-in @(:state rt) [:model :instances])
+        receive! (fn [kind event]
+                   (show/sync-action! rt :live {:protocol-version 1 :bridge-id "tolglow-m4l"
+                                               :sync-session-id (sync/active-run-id manager)
+                                               :event-id (str "combined:" (swap! serial inc))
+                                               :kind kind :event event}))]
+    (try
+      (doseq [name names] (fake/add-parameter-device! ls name))
+      (let [[host] (sent! f)
+            synced (show/sync-live-runs! rt)
+            channels (:channels (show/live-parameter-devices rt))
+            blue (first (filter #(= :blue (:cue-id %)) channels))
+            track (get-in synced [:tracks [:lane :blue 0]])
+            clip-id (get-in synced [:clips "capture-and-runs.2" :clip-id])
+            slot (:slot (first (filter #(= :level (:param %)) (:slots blue))))
+            schemas #(hash-map :capture (get-in % live-capture/saved-path)
+                               :devices (get-in % devices/saved-layouts-path))]
+        (is (:complete? synced) (pr-str (:problems synced)))
+        (is (some? clip-id))
+        (is (integer? slot))
+        (show/save-show! rt backup)
+        (let [{:keys [capture devices] :as saved} (schemas (:model (persistence/read-string (slurp backup))))]
+          (is (= 1 (:version capture)))
+          (is (= #{:red :blue} (set (keys devices))))
+          (await-companion! f 9 #(and (= (:track-id host) (:capture-host %)) (:capture-playing? %)))
+          (is (:accepted? (note! f :note-on 36)))
+          (is (:accepted? (receive! :run-clip {:type :clip-started :track-id track :clip-id clip-id :serial 1})))
+          (at! f 9.25)
+          (at! f 9.5)
+          (let [blue-id (:id (first (filter #(= :blue (:cue-id %)) (vals (instances)))))]
+            (is (some? blue-id))
+            (is (:accepted? (receive! :parameter-device {:type :parameter-device-value :track-id track :slot slot
+                                                          :value 0.72 :automation-state 1 :serial 2
+                                                          :parameter-layout-id (:parameter-layout-id synced)})))
+            (at! f 9.75)
+            (at! f 10)
+            (is (= 0.72 (get-in (instances) [blue-id :params :level])))
+            (is (some #{[:red :live-capture-clip]} (capture-instances rt)))
+            (is (:accepted? (note! f :note-off 36)))
+            (at! f 10.25)
+            (at! f 10.5)
+            (is (not-any? #(= :red (:cue-id %)) (vals (instances))))
+            (is (= 0.72 (get-in (instances) [blue-id :params :level]))))
+          (let [reply (show/load-show! rt backup)]
+            (at! f 11)
+            (is (= :accepted (:status (deref reply 5000 {})))))
+          (is (= saved (schemas (:model (persistence/read-string (show/export-show-source rt))))))
+          (is (false? (get-in (playback rt) [:bound?])))
+          (is (every? empty? (map :tracks (:channels (show/live-parameter-devices rt)))))
+          (is (empty? (instances)))))
+      (finally
+        (show/stop! rt)
+        (.delete backup)))))
+
+(deftest capture-and-live-runs-refuse-a-shared-track-before-writing
+  (let [run-name (runs/lane-track-name :blue 0)
+        setup-data (fn [layout names]
+                     (live-capture/saved-state {:layout layout :desired (live/desired-setup layout {:names names})}))
+        load! (fn [{:keys [rt] :as f} saved]
+                (let [model (:model (persistence/read-string (show/export-show-source rt)))
+                      source (persistence/write-string (assoc-in model live-capture/saved-path saved))
+                      reply (show/submit! rt :import {:source source})]
+                  (at! f 0)
+                  (is (= :accepted (:status (deref reply 5000 {}))))))
+        run-sync-conflict (fn [rt]
+                            (try (show/sync-live-runs! rt)
+                                 (catch clojure.lang.ExceptionInfo e (ex-data e))))
+        unchanged (fn [ls] (select-keys @ls [:tracks :capture-host :parameter-layout-revision :run-watch-revision]))]
+    (testing "an older Capture layout can load, but neither operation can write once both need its name"
+      (doseq [[layout-options channel] [[{:cues [:red]} 1] [{:cues [:red] :lane-channel 2} 2]]]
+        (let [layout (clip/allocate-layout {} registry layout-options)
+              host? (= channel 1)
+              saved (setup-data layout {channel run-name})
+              ls (fake/create {:companion? (not host?) :tracks [{:name run-name :companion? host?}]
+                               :envelope-lanes? true})
+              {:keys [rt] :as f} (fixture ls {:record-id "tracks-by-name"})]
+          (try
+            (fake/add-parameter-device! ls run-name)
+            (load! f saved)
+            (let [current (assoc f :manager (connections/sync (:connections rt)))]
+              (perform! current)
+              (start-bridge! current))
+            (let [before (unchanged ls)
+                  request-count (count (:requests @ls))
+                  refused (show/setup-live-capture! rt)
+                  run-refusal (run-sync-conflict rt)]
+              (is (false? (:ready? refused)))
+              (is (= :capture-run-track-conflict (get-in refused [:problems 0 :code]) (:code run-refusal)))
+              (is (= run-name (get-in refused [:problems 0 :name]) (:name run-refusal)))
+              (is (= 409 (:http/status run-refusal)))
+              (is (= before (unchanged ls)))
+              (is (every? (comp #{:inspect :inspect-set} first) (drop request-count (:requests @ls))))
+              (is (= saved (get-in (:model (persistence/read-string (show/export-show-source rt))) live-capture/saved-path))))
+            (finally (show/stop! rt))))))
+    (testing "a Capture setup cannot adopt the current run's track after its name changes"
+      (let [ls (fake/create {:tracks [{:name run-name}]})
+            {:keys [rt] :as f} (fixture ls {:record-id "run-track-first"})]
+        (try
+          (perform! f)
+          (start-bridge! f)
+          (let [synced (show/sync-live-runs! rt)
+                track-id (get-in synced [:tracks [:lane :blue 0]])]
+            (is (:complete? synced))
+            (fake/move-companion! ls run-name)
+            (fake/rename-track! ls track-id "Tolglow Capture")
+            (let [before (unchanged ls)
+                  result (show/setup-live-capture! rt)]
+              (is (false? (:ready? result)))
+              (is (= :capture-run-track-conflict (get-in result [:problems 0 :code])))
+              (is (= track-id (get-in result [:problems 0 :track-id])))
+              (is (= before (unchanged ls)))))
+          (finally (show/stop! rt)))))
+    (testing "run sync cannot take the renamed, still-owned Capture host"
+      (let [ls (fake/create)
+            {:keys [rt] :as f} (fixture ls {:record-id "capture-track-first"})]
+        (try
+          (start-bridge! f)
+          (let [setup (show/setup-live-capture! rt)
+                track-id (get-in setup [:tracks 0 :track-id])]
+            (is (:ready? setup))
+            (fake/rename-track! ls track-id run-name)
+            (perform! f)
+            (let [before (unchanged ls)
+                  result (run-sync-conflict rt)]
+              (is (= :capture-run-track-conflict (:code result)))
+              (is (= track-id (:track-id result)))
+              (is (= before (unchanged ls)))))
+          (finally (show/stop! rt)))))
+    (testing "an ID reused by another companion session does not reserve that new track"
+      (let [capture-set (fake/create)
+            run-set (fake/create {:companion? false :tracks [{:name run-name}]})
+            {:keys [rt] :as f} (fixture capture-set {:record-id "different-set"})]
+        (try
+          (perform! f)
+          (let [synced (show/sync-live-runs! rt (live/open (fake/transport run-set) {}))]
+            (is (:complete? synced))
+            (start-bridge! f)
+            (let [setup (show/setup-live-capture! rt)]
+              (is (:ready? setup))
+              (is (= (get-in synced [:tracks [:lane :blue 0]]) (get-in setup [:tracks 0 :track-id])))))
+          (finally (show/stop! rt)))))))
+
+(deftest sync-callbacks-with-capture-disabled
+  (let [runtime (show/create-runtime {:workspace-options nil :phrase-capture false})
+        {:keys [surface-mode! run-clip! events!]} (show/sync-callbacks runtime)]
+    (try
+      (is (nil? (surface-mode! :lighting)))
+      (is (nil? (run-clip! {:type :clip-stopped :capture? true})))
+      (is (true? (events! {:type :live/capture-return-lost :reason :disconnected})))
+      (finally (show/stop! runtime)))))
+
+(deftest a-throwing-capture-subscriber-cannot-interrupt-a-restore
+  (let [{:keys [rt] :as f} (fixture)
+        backup (File/createTempFile "capture-observer-restore-" ".transit")]
+    (try
+      (sent! f)
+      (let [before (show/snapshot rt)
+            generation #(-> rt :connections connections/status :generation)
+            before-generation (generation)
+            model (:model (persistence/read-string (show/export-show-source rt)))
+            path (into live-capture/saved-path [:desired :tracks 0 :name])
+            source (persistence/write-string (assoc-in model path "Other Capture"))
+            notified? (atom false)
+            detach! (show/observe-capture-status!
+                      rt #(do (reset! notified? true) (throw (ex-info "Subscriber failed" {}))))]
+        (try
+          (spit backup source)
+          (let [reply (show/load-show! rt backup)]
+            (at! f 10)
+            (is (= :accepted (:status (deref reply 5000 {})))))
+          (is (true? @notified?))
+          (is (< (:epoch before) (:epoch (show/snapshot rt))))
+          (is (= (inc before-generation) (generation)))
+          (is (= "Other Capture" (get-in (show/capture-projection rt) [:live :desired :tracks 0 :name])))
+          (is (false? (get-in (playback rt) [:bound?])))
+          (finally (detach!))))
+      (finally
+        (show/stop! rt)
+        (.delete backup)))))
+
+(deftest a-clip-stop-dispatched-before-restore-cannot-release-the-new-capture-run
+  (let [{:keys [rt] :as f} (fixture)
+        backup (File/createTempFile "capture-callback-restore-" ".transit")
+        entered (promise)
+        resume (promise)
+        clip-event? @#'show/capture-clip-event?]
+    (try
+      (let [[host] (sent! f)
+            track-id (:track-id host)
+            retired-stop! (:run-clip! (show/sync-callbacks rt))]
+        (show/save-show! rt backup)
+        (with-redefs-fn
+          {#'show/capture-clip-event? (fn [runtime event]
+                                      (deliver entered true)
+                                      (when-not (deref resume 10000 false)
+                                        (throw (ex-info "Clip callback barrier timed out" {})))
+                                      (clip-event? runtime event))}
+          (fn []
+            (let [pending (future (retired-stop! {:type :clip-stopped :track-id track-id :capture? true}))]
+              (try
+                (is (true? (deref entered 5000 false)))
+                (let [reply (show/load-show! rt backup)]
+                  (at! f 10)
+                  (is (= :accepted (:status (deref reply 5000 {})))))
+                (let [current (assoc f :manager (connections/sync (:connections rt)))]
+                  (await-bridge! (:manager current))
+                  (is (:ready? (show/setup-live-capture! rt)))
+                  (is (:accepted? (note! current :note-on 36)))
+                  (at! current 11)
+                  (at! current 12)
+                  (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+                  (deliver resume true)
+                  (is (nil? (deref pending 5000 ::missing)))
+                  (at! current 13)
+                  (at! current 14)
+                  (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+                  (is (:accepted? (note! current :note-off 36)))
+                  (at! current 15)
+                  (at! current 16)
+                  (is (empty? (capture-instances rt))))
+                (finally (deliver resume true)))))))
+      (finally
+        (deliver resume true)
+        (show/stop! rt)
+        (.delete backup)))))
 
 (deftest stopping-and-reconnecting-live-releases-capture-notes
   (let [{:keys [rt manager] :as f} (fixture)
@@ -1115,10 +1352,10 @@
       (at! f 4)
       (show/capture-phrase! rt {:bars 1 :end-beat 4})
       (is (= #{:red} (set (keys (get-in @(:phrase-capture rt) [:layout :cues])))))
-      (with-redefs [live-capture/setup! (fn [connection desired]
+      (with-redefs [live-capture/setup! (fn [connection desired conflict]
                                           (deliver entered true)
                                           (when-not (deref resume 5000 false) (throw (ex-info "Setup barrier timed out" {})))
-                                          (setup! connection desired))]
+                                          (setup! connection desired conflict))]
         (let [reply (future (show/setup-live-capture! rt))]
           (try
             (is (true? (deref entered 5000 false)))
@@ -1148,8 +1385,8 @@
       (let [saved (show/export-show-source rt)]
         (perform! f)
         (start-bridge! f)
-        (with-redefs [live-capture/setup! (fn [conn desired]
-                                            (let [verdict (setup! conn desired)]
+        (with-redefs [live-capture/setup! (fn [conn desired conflict]
+                                            (let [verdict (setup! conn desired conflict)]
                                               (deliver entered true)
                                               (when-not (deref resume 10000 false)
                                                 (throw (ex-info "No show replacement" {})))
@@ -1195,9 +1432,9 @@
                                                       (when (= 2 (swap! connections inc))
                                                         (deliver queued true))
                                                       connection))
-                      live-capture/setup! (fn [connection desired]
+                      live-capture/setup! (fn [connection desired conflict]
                                             (if (= 1 (swap! setup-calls inc))
-                                              (let [verdict (setup! connection desired)]
+                                              (let [verdict (setup! connection desired conflict)]
                                                 (deliver entered true)
                                                 (when-not (deref resume 10000 false)
                                                   (throw (ex-info "Setup barrier timed out" {})))

@@ -515,6 +515,7 @@
    "tolglow/composition.clj" [1 "macro launches as :composition; an agent may not start a run with a bound member"]
    "tolglow/show/scene_draft.clj" [2 "staged steps on a private copy; apply-draft runs guard-result for its applier"]
    "tolglow/knob_candidates.clj" [1 "audition writes on the private Room model only"]
+   "tolglow/operator_levels.clj" [1 "ends mixer gestures on a save copy and carries only the edit tree forward"]
    "tolglow/lighting_scenes.clj" [1 "scene commands; admit-scene runs admit-bound for the scene's source"]
    "tolglow/routing.clj" [1 "frame-time routing configured by the operator, not an agent"]
    "tolglow/integrations/audio_return.clj" [1 "audio-return voices; source :audio-return"]

@@ -1291,6 +1291,14 @@ session box all commit `:control-surface/layout`:
 The session box's menu shows the mode that a button press on the unit
 selected, and its tooltip names the page, the selected strip and flip.
 
+An X-Touch group or master fader move while touched updates the committed
+level. Release creates one edit in `(show/operator-history runtime)` and
+Studio's **Operator history** panel. Undo and Redo use that same edit tree.
+The REPL and Studio can set the same levels through
+`:effect-groups/level-set` and `:master/set`. A later write to a level
+blocks history from overwriting it. The physical motor check remains on
+[#310](https://github.com/tolgraven/tolglow/issues/310).
+
 **Tracked gaps.** Studio has no form for up/down links, follow offsets other
 than one page, or a member's non-default viewport; the REPL accepts all three.
 Studio shows the selected strip only in the menu's tooltip and cannot select a
@@ -1783,6 +1791,33 @@ can confirm a proposal and see each fixture's role in the rig editor
 ([issue #858](https://github.com/tolgraven/tolglow/issues/858); review in
 #889 for translation).
 
+## Inspect a saved cue on another rig
+
+In **Rig & space → Fixture translation preview**, choose the source show's export,
+select a cue and assign each source head to an installed pixel layout. **Inspect
+assignments** shows the destination universes and occupied DMX addresses. The
+inspector follows the effect version pinned by the source cue. If a target head
+is repatched, inspect again for its new addresses.
+
+The REPL reads the same installed patch. With the Wash steps export and the
+Showcase rig, ask where Washes 5–7 would land on Tubes 5–7.
+
+```clojure
+(require '[tolglow.show :as show])
+
+(let [request {:source (slurp "2023-gig-wash-steps.transit")
+               :cue-id :wash-steps
+               :target-layouts {:wash-5 :tube-5, :wash-6 :tube-6, :wash-7 :tube-7}}
+      result (show/block-assignment-query runtime request)]
+  (-> result :result :candidates first :report first :dmx-spans))
+;; => [{:universe 2 :start 161 :end 200}]
+```
+
+The start and end addresses are both included. To browse cues, supply only
+`:source`. When paging through assignments, pass the previous result's
+`[:target :patch-basis]` as `:expected-patch-basis`. The REPL reports a changed patch in
+exception data with `:code :stale-patch`. Inspection leaves running fixtures under their current cues.
+
 ## Audition a zoom substitution
 
 From the trusted REPL, take a committed target model and supply the source head and
@@ -1816,8 +1851,11 @@ saturates at `35°`. For a fixture without zoom, such as a showcase wash par,
 pass that fixture's ID to see the fixed-angle report with the other writes
 retained. A predicted look comes from a hypothetical standalone cue launch
 and includes the target's lighting budget where enabled. If the cue aims at
-an unreachable point, the look includes the authored `:aim` and the renderer's
-`:aim-reachable?` result.
+an unreachable point, the last zoom report row identifies the matched fixture
+and its requested point at the sampled instant. Read it with
+`(-> candidate :report peek :aim-report)`. The predicted look also retains
+the authored `:aim`. The physical pan and tilt channels stop at the fixture’s
+calibrated limits.
 
 ### Prefer a fixture fallback order
 
@@ -1865,6 +1903,44 @@ Inspect a particular cue with `zoom-candidates` for zoom or with the
 [aim sweep recipe](effect-recipes.md#carry-an-aim-sweep-across-static-washes)
 for aim.
 The remaining rules are tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
+
+## Audition a strobe substitution
+
+For an authored cue with a static `:replace` strobe write, pass its patched
+source head and the destination RGB heads to the capability table.
+
+```clojure
+(let [result (substitute/candidates target-model
+               {:attribute :strobe :source-head source-head
+                :target-frame-rate (:frame-rate runtime)
+                :target-ids [:target-wash-1 :target-wash-2]
+                :effect authored-effect :cue authored-cue})]
+  (select-keys (first (:candidates result)) [:id :report :predicted-look]))
+```
+
+`:dimmer-pulse` uses the documented endpoint as the nominal oscillator rate
+and gates the authored dimmer at 50% duty. Packet timing quantizes the pulse.
+The report names the source DMX byte, requested rate, nominal pulse and
+publication-rate status. The candidate is refused when the nominal rate
+requires more than the configured publication cadence can represent with
+separate bright and dark frames. An omitted cadence reports
+`:unknown-frame-rate`. This slice accepts an ordinary periodic band endpoint
+on one source and matched RGB heads of one type without shutter channels.
+Other shutter functions, interior bytes without an established rate, and
+explicit flash-duration writes are refused. An envelope that targets the
+shutter write makes its DMX byte time-varying, so that cue is also refused.
+Authored dimmer and color envelopes still apply to their original outputs.
+Audition uses the target's standalone HDR settings and represents one frame.
+The show owner's optional guard applies at output when the translated cue is
+launched.
+
+## Forecast a registered cue on an explicit clock
+
+`(show/hypothetical-frame runtime [{:id :ember}] {:offsets [{:bars 1}]})`
+launches on a copy at the committed clock and returns its raw packet one bar
+later. Add intermediate ticks to match the cadence of a stateful effect.
+Studio reads the delivered packet from the same owner. The forecast schedule
+is available through the JVM API. [Forecast inputs and full-bar example](headless-modules.md)
 
 ## Tell the agent what the night should feel like
 
@@ -2024,11 +2100,12 @@ same stale-page refusal after a newer frame for dynamic tables. HTTP uses
 409 for a stale page and 400 for an invalid profile, session or path. The
 REPL raises an exception in both cases.
 
-**Tracked gap.** Studio has no view of the observation yet; the endpoint
-serves it as JSON only. Close it when an operator can open a debug view in
-Studio, pick a profile and see the snapshot, the latest delta and its wake
-reasons for the same token the REPL reads
-([issue #849](https://github.com/tolgraven/tolglow/issues/849)).
+In Studio, open **Debug → Agent observation**, choose a profile, and select
+**Read snapshot**. **Read delta** cites the last received token and displays
+the new token, its base, and the server's wake reasons and change operations.
+The browser shows its session ID. Use it with the displayed profile and token
+in the REPL calls above to continue from the same observation. See the
+[Studio Debug guide](studio-debug.md#agent-observation).
 
 Observed IDs act through one step (#923). An agent's tool call goes through
 `show/dispatch-tool!` whether it came from Studio's chat, the wire proposer
@@ -2043,11 +2120,29 @@ checks the same mapping without dispatching:
 (show/resolve-observed-ids runtime "launch_cue" {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis (get snap "token")})
 ```
 
+An observation-backed host passes the same `{:session … :basis …}` as
+`:observation` in the tool's host metadata. Both calls refuse an expired
+basis before resolving references and report a removed observed ID at the
+argument path.
+
 Feedback goes both ways: Studio's chat shows the refused tool result with its
 errors, and the REPL gets the same map. **Tracked gap.** Studio has no form
 of its own that takes observation IDs (operators pick real cues), so only
 agent paths exercise it. `resolve-decision` is waiting for #853's
 `show/agent-decide!` ([issue #923](https://github.com/tolgraven/tolglow/issues/923)).
+
+## Read the measured look
+
+```clojure
+(show/look runtime)
+(get-in (show/look runtime) ["groups" "rows"])
+```
+
+In Studio, open **Debug → Agent observation**, select **Read snapshot** and
+choose **look** from **Snapshot section**. The frame number identifies the
+committed packet. Compare it with the REPL result for the same frame. Studio
+pages large group tables using the observation budget. The REPL returns all
+groups. See [measured look fields](agent-observation.md#look).
 
 ## Reviewing a show feature
 
@@ -2060,6 +2155,8 @@ agent paths exercise it. `resolve-decision` is waiting for #853's
 ## A tracked gap
 
 The running REPL can discover and restore the current show's working, named, and prior-session checkpoints through `show/recovery-status` and `show/load-latest-show!`. `show/discard-prior-recovery!` dismisses the prior-session checkpoint. Studio's checkpoint controls show the source and modification time and report the owner's restore or discard result. [Operator examples](show-files.md#working-recovery-and-manual-checkpoints) · [Studio checkpoint controls](https://github.com/tolgraven/tolglow/pull/563)
+
+Studio’s **Restore show** also lists the opt-in **Checkpoint timeline** from `(:timeline (show/recovery-status runtime))`. Studio’s confirmed restore and `show/load-timeline-checkpoint!` apply the same snapshot ID to the current show through the show owner. [Configuration and REPL example](show-files.md#checkpoint-timeline) · [Issue #510](https://github.com/tolgraven/tolglow/issues/510)
 
 The tethered Push saved-show browser previews the latest named and working recovery checkpoints. With explicit checkpoint and Confirm buttons, the device confirms the file shown on the display through the shared import owner, shows progress or refusal, and reopens in a fresh session after a committed restore. Verification uses virtual MIDI and captured Push 2 and Push 3 displays. Browsing registered effects, cues, and waveforms and applying their actions remain tracked in the catalog issue. [Push controls](push-display-packaging.md#browse-saved-shows) · [Saved-show browser](https://github.com/tolgraven/tolglow/pull/581) · [Issue #552](https://github.com/tolgraven/tolglow/issues/552)
 
@@ -2195,6 +2292,13 @@ control without making a take. The automated checks drive one runtime from
 Push, Studio and simulated Live values and compare the Ring projection with
 the REPL's ([test](../test/tolglow/integrations/live_devices_test.clj),
 [browser check](../dev/studio/live-parameter-devices-browser-qa.mjs)).
+
+Studio's full show export and `show/save-show!` save the same per-channel slot
+assignments. Studio's show import and `show/load-show!` restore them through the
+show owner. Open **Show parameter devices** or call
+`(show/live-parameter-devices runtime)` to inspect restored slots before syncing
+to Live. The same test covers two channels and the slots kept for removed
+parameters.
 
 The same panel mounts a shared parameter frame of the first running channel
 (`show/parameter-frames-action!`, `/api/parameter-frames`). A Live device or
