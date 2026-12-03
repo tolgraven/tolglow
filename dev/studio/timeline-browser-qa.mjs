@@ -7,7 +7,14 @@
 // asserts the layout and behaviour, writes stills, a recording (timeline.mp4,
 // through the system ffmpeg; FFMPEG_PATH overrides it) and report.json.
 // TIMELINE_QA_ONLY=budget measures summed main-thread rAF callback time and Room presentations.
+// TIMELINE_QA_ONLY=matched-budget runs hidden / open / hidden on a static lit
+// Room. Create the matched-budget flag in the control directory before starting
+// the host. The fixed tier defaults to desktop (TIMELINE_QA_MATCHED_QUALITY).
 // Set TIMELINE_QA_HEADED=1 for a visible budget run on an available physical display.
+// Set TIMELINE_QA_MATCHED_DISPLAY=physical to request numerical attribution on
+// an independently calibrated foreground display. The observer reads
+// matched-budget-profile.json in the control directory and appends JSON lines
+// to TIMELINE_QA_MATCHED_DISPLAY_RECEIPT while the browser is running.
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
 // TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
 // section geometry and raw display-frame motion without changing stock gates.
@@ -16,11 +23,12 @@
 // Headless desktop Chrome is not evidence for a foreground display or iPad Safari.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {measureRoom} from '../preview/room-cadence.mjs';
-import {installCallbackMeter, frameCostSummary} from './timeline-frame-cost.mjs';
+import {compareTimelineBudget, frameCostSummary, installCallbackMeter,
+  installTimelineBudgetControls, timelineBudgetOrder} from './timeline-frame-cost.mjs';
 
 const [origin = 'http://127.0.0.1:4191', output = 'target/timeline-qa/out', control = 'target/timeline-qa/control'] = process.argv.slice(2);
 const only = process.env.TIMELINE_QA_ONLY;
@@ -44,14 +52,14 @@ async function state() {
   return response.json();
 }
 
-async function launch(name, {width, height, touch = false, scale = 1, headed = false}) {
+async function launch(name, {width, height, touch = false, scale = 1, headed = false, reducedMotion}) {
   const profile = resolve(output, '..', 'chrome-profile-' + name + '-' + Date.now());
   const context = await chromium.launchPersistentContext(profile, {
     executablePath, headless: !headed,
     args: [...(headed ? [] : ['--headless=new']), ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
            '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
            '--autoplay-policy=no-user-gesture-required'],
-    viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: false,
+    viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: false, reducedMotion,
   });
   const page = context.pages()[0] || await context.newPage();
   const problems = [];
@@ -190,11 +198,15 @@ async function snapshotWithRunningRamp(page) {
   throw new Error('no running ramp reached the centre line while a section was predicted: ' + JSON.stringify(seen));
 }
 
-async function ready(page) {
-  await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+async function waitForTimeline(page) {
   await page.locator('#timeline-panel .timeline-event').first().waitFor({timeout: 30000});
   await page.locator('#timeline-panel .timeline-section[data-source=causal]').first().waitFor({timeout: 90000});
   await page.locator('#timeline-panel .timeline-ramp[data-state=running]').first().waitFor({timeout: 90000});
+}
+
+async function ready(page) {
+  await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+  await waitForTimeline(page);
 }
 
 // A failed run can leave the host at another tempo. Every run starts from 120
@@ -664,8 +676,18 @@ async function zoom() {
   }
 }
 
-// Compare elapsed time inside main-thread rAF callbacks, including the sampler,
-// with the Timeline open and hidden. The Room sampler measures presentations separately.
+async function measureTimelineRoom(page, ms) {
+  const {passDiagnostic, ...room} = await page.evaluate(measureRoom, ms);
+  const rows = passDiagnostic?.rows ?? [];
+  const {costs, ...controls} = passDiagnostic?.controls ?? {};
+  return {frames: rows.length, callbacks: rows.reduce((sum, row) => sum + row.callbacks, 0),
+    interrupted: passDiagnostic?.interrupted ?? true,
+    ...(costs && {controls, samplerMs: frameCostSummary(costs.map(costMs => ({costMs})))}),
+    callbackMs: rows.length ? frameCostSummary(rows) : null,
+    frameIntervalMs: {median: room.windowRaf.p50Ms, p95: room.windowRaf.p95Ms}, room};
+}
+
+// Record raw timings during the legacy running-show replay.
 async function frameBudget() {
   // The Room renders only while its canvas is in the viewport. At 1440 x 900
   // the open timeline pushes it below the fold, so the viewport is tall enough
@@ -685,16 +707,13 @@ async function frameBudget() {
         return r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
       }));
       assert.ok(visible, 'the Room and Timeline panel are both in the viewport');
-      const {passDiagnostic, ...room} = await page.evaluate(measureRoom, ms);
-      assert.ok(room.presented.frames >= 2, 'the Room presented successive frames');
-      assert.equal(passDiagnostic.interrupted, false, 'the Room stayed active during the sample');
-      // A headless run can qualify the measurement but only a foreground run
-      // can measure physical-device presentation. Preserve this in the report.
-      assert.deepEqual(room.invalid.filter(reason => reason !== 'headless browser has no foreground display'), []);
-      const rows = passDiagnostic.rows;
-      return {frames: rows.length, callbacks: rows.reduce((sum, row) => sum + row.callbacks, 0),
-        roomRendering: true, callbackMs: frameCostSummary(rows),
-        frameIntervalMs: {median: room.windowRaf.p50Ms, p95: room.windowRaf.p95Ms}, room};
+      const arm = await measureTimelineRoom(page, ms);
+      assert.ok(arm.room.presented.frames >= 2, 'the Room presented successive frames');
+      assert.equal(arm.interrupted, false, 'the Room stayed active during the sample');
+      assert.ok(arm.callbackMs, 'the document recorded complete animation frames');
+      // Preserve the software-only qualification in the receipt.
+      assert.deepEqual(arm.room.invalid.filter(reason => reason !== 'headless browser has no foreground display'), []);
+      return {...arm, roomRendering: true};
     };
     await sleep(2000);
     const open = await measure(8000);
@@ -705,10 +724,145 @@ async function frameBudget() {
     await page.screenshot({path: join(output, 'timeline-room-hidden.png')});
     await page.locator('#timeline-panel').getByRole('button', {name: 'Show', exact: true}).click();
     report.measurements.frameBudget = {viewport: '1440x1440 @1x', roomRendering: true, timelineOpen: open, timelineHidden: hidden,
-      addedMedianMs: open.callbackMs.median - hidden.callbackMs.median, addedP95Ms: open.callbackMs.p95 - hidden.callbackMs.p95};
+      attribution: 'unmatched running-show observations'};
     assert.deepEqual(problems, [], 'no page errors');
     pass('frame cost measured with the Room open', report.measurements.frameBudget);
   } finally { await context.close(); }
+}
+
+async function matchedFrameBudget() {
+  const quality = process.env.TIMELINE_QA_MATCHED_QUALITY ?? 'desktop';
+  assert.ok(['mobile', 'desktop', 'high'].includes(quality), 'select a fixed Room tier');
+  const runtime = readFileSync(join(control, 'matched-budget-runtime'), 'utf8').trim();
+  assert.ok(runtime && (await state())['runtime-id'] === runtime, 'start the matched-budget QA host first');
+  const headed = process.env.TIMELINE_QA_HEADED === '1';
+  const display = process.env.TIMELINE_QA_MATCHED_DISPLAY ?? 'software';
+  assert.ok(['software', 'physical'].includes(display), 'select a software smoke or physical display run');
+  const physical = display === 'physical';
+  assert.ok(!physical || headed, 'physical numerical attribution requires headed mode');
+  const displayReceipt = process.env.TIMELINE_QA_MATCHED_DISPLAY_RECEIPT;
+  assert.ok(!physical || displayReceipt, 'physical numerical attribution requires an independent display receipt path');
+  const viewport = {width: 1440, height: 1920};
+  const {context, page, problems, profile} = await launch('matched-budget', {...viewport, headed, reducedMotion: 'reduce'});
+  const result = report.measurements.matchedFrameBudget = {fixtureRuntime: runtime, quality, viewport, headed, display, arms: []};
+  const profileMarker = join(control, 'matched-budget-profile.json');
+  const transport = async () => {
+    const start = Date.now();
+    const snapshot = await state();
+    const readMs = {start, end: Date.now()};
+    const clock = snapshot.transport;
+    return {beat: clock.beat, bpm: clock.bpm, playing: clock['playing?'], runtime: snapshot['runtime-id'],
+      pending: snapshot.schedule.upcoming.length, readMs,
+      fired: snapshot.schedule.recent.filter(event => event.status === 'fired').map(event =>
+        ({id: event['event-id'], beat: event['at-beat']}))};
+  };
+  try {
+    if (physical) writeFileSync(profileMarker, JSON.stringify({profileDir: profile, fixtureRuntime: runtime}));
+    await page.addInitScript(installCallbackMeter);
+    await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+    await page.bringToFront();
+    const panel = page.locator('#timeline-panel');
+    const toggleTimeline = show => panel.getByRole('button', {name: show ? 'Show' : 'Hide', exact: true})
+      .evaluate(button => button.click());
+    await toggleTimeline(false);
+    // The Room controls are available while its renderer starts. Apply the
+    // fixed look before waiting for a frame from the software renderer.
+    await page.locator('#fog-density').press('Home');
+    const imageControls = page.locator('#preview-panel details.preview-film summary');
+    await imageControls.evaluate(summary => summary.click(), undefined, {timeout: 90000});
+    await page.getByLabel('Preview Bloom', {exact: true}).press('Home');
+    await page.getByLabel('Preview Grain', {exact: true}).press('Home');
+    await imageControls.evaluate(summary => summary.click());
+    await page.getByLabel('Preview fixture updates', {exact: true}).selectOption('hold');
+    await page.getByLabel('Preview camera', {exact: true}).selectOption('audience');
+    await page.getByLabel('Room full lights', {exact: true}).selectOption('4');
+    await page.getByLabel('Preview quality', {exact: true}).selectOption(quality);
+    await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
+    await page.waitForFunction(quality => {
+      const preview = document.querySelector('#preview').tolglowPreview;
+      const t = preview.getTelemetry();
+      if (t.failed) throw new Error(t.failed);
+      return preview.ready && t.quality === quality && t.lightingMode === 'hold' && t.fogAmount === 0 && t.activeLights > 0 &&
+        t.lightBudget === 4 && t.film?.bloom === 0 && t.film?.grain === 0;
+    }, quality, {timeout: 90000});
+    await page.evaluate(installTimelineBudgetControls);
+    const warmRenderer = () => page.locator('#preview').evaluate(async canvas => {
+      let frame, targetHz, stableFrames = 0;
+      const deadline = performance.now() + 60000;
+      while (performance.now() < deadline) {
+        const telemetry = canvas.tolglowPreview.getTelemetry();
+        if (telemetry.frames !== frame) {
+          frame = telemetry.frames;
+          stableFrames = telemetry.targetRefreshHz === targetHz ? stableFrames + 1 : 1;
+          targetHz = telemetry.targetRefreshHz;
+          if (stableFrames >= 3 && targetHz > 0) return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('Room presentation policy did not settle during warm-up');
+    });
+
+    const timelineReadout = () => panel.evaluate(element => {
+      const layer = element.querySelector('.timeline-layer.interactive');
+      if (!layer?.style.transform) return null;
+      const {origin, centre, shift, ppb} = layer.dataset;
+      const x = new DOMMatrix(layer.style.transform).m41;
+      return {beat: Number(origin) + (Number(centre) - Number(shift) - x) / Number(ppb), readMs: performance.timeOrigin + performance.now(),
+        events: Array.from(layer.querySelectorAll('[data-event-id][data-state]'), event =>
+          ({id: event.dataset.eventId, state: event.dataset.state}))};
+    });
+    for (const name of timelineBudgetOrder) {
+      // Invoke the product's panel control while preserving DOM focus.
+      // Document focus is qualified independently of the Room's activity.
+      const show = name === 'open';
+      if (name !== 'hidden-before') await toggleTimeline(show);
+      await panel.locator('.timeline-viewport').waitFor({state: show ? 'visible' : 'detached'});
+      if (show) await waitForTimeline(page);
+      if (name === 'hidden-before') await warmRenderer();
+      await sleep(2000);
+      const before = await transport();
+      const timelineBefore = show ? await timelineReadout() : null;
+      const bounds = await page.locator('#preview').evaluate(canvas => {
+        const {top, left, bottom, right} = canvas.getBoundingClientRect();
+        return {top, left, bottom, right, visible: top >= -1 && left >= -1 && bottom <= innerHeight + 1 && right <= innerWidth + 1};
+      });
+      const measurement = bounds.visible
+        ? await measureTimelineRoom(page, 8000).catch(error => ({probeError: error.message}))
+        : {probeError: 'Room canvas was not fully in the viewport'};
+      const after = await transport();
+      if (show) await sleep(300); // allow the Timeline's 250 ms sample interval
+      const timeline = show ? {before: timelineBefore, after: await timelineReadout()} : undefined;
+      result.arms.push({name, ...measurement, bounds, timeline, transport: {before, after}});
+    }
+    assert.deepEqual(problems, [], 'no page errors');
+    const calibration = physical ? {profileDir: profile, samples: []} : undefined;
+    if (calibration && existsSync(displayReceipt)) {
+      // The independent observer may be writing its final line while the run ends.
+      calibration.samples = readFileSync(displayReceipt, 'utf8').split('\n').slice(0, -1).filter(Boolean).map(line => JSON.parse(line));
+    }
+    if (calibration) result.calibration = calibration;
+    result.comparison = compareTimelineBudget(result.arms, quality, runtime, {physical, headed, calibration});
+    if (result.comparison.status === 'attributed') {
+      pass('Timeline frame cost measured with matching Room controls', result.comparison);
+    } else if (result.comparison.status === 'software-smoke') {
+      pass('Matched Timeline and Room controls on the software smoke', result.comparison);
+    } else {
+      report.result = result.comparison.status;
+      process.exitCode = 1;
+      console.error('Timeline comparison ' + result.comparison.status + ':', result.comparison.reasons.join('; '));
+    }
+  } catch (error) {
+    result.failureState = await page.evaluate(() => ({
+      focused: document.hasFocus(), visible: !document.hidden,
+      roomStatus: document.querySelector('#preview-panel .preview-status')?.textContent,
+      renderer: document.querySelector('#preview')?.tolglowPreview?.getTelemetry(),
+    })).catch(() => null);
+    throw error;
+  } finally {
+    await context.close();
+    if (physical) rmSync(profileMarker, {force: true});
+    rmSync(profile, {recursive: true, force: true});
+  }
 }
 
 async function recording() {
@@ -830,15 +984,15 @@ async function desktopDiagnostics() {
 }
 
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, budget: frameBudget, waveform, 'waveform-legacy': waveformLegacy,
+  phone, zoom, budget: frameBudget, 'matched-budget': matchedFrameBudget, waveform, 'waveform-legacy': waveformLegacy,
   recording, 'desktop-diagnostics': desktopDiagnostics};
 try {
   for (const [name, step] of Object.entries(steps)) {
     const enabled = only ? only.split(',').includes(name) :
-      name !== 'desktop-diagnostics' && name !== 'waveform-legacy' && (name !== 'waveform' || waveformStudy);
+      !['desktop-diagnostics', 'waveform-legacy', 'matched-budget'].includes(name) && (name !== 'waveform' || waveformStudy);
     if (enabled) await step();
   }
-  report.result = 'passed';
+  report.result ??= 'passed';
 } catch (error) {
   report.result = 'failed';
   report.error = String(error && error.stack || error);
