@@ -754,6 +754,21 @@ async function matchedFrameBudget() {
       return t.quality === quality && t.lightingMode === 'hold' && t.fogAmount === 0 && t.activeLights > 0;
     }, quality, {timeout: 90000});
     await page.evaluate(installTimelineBudgetControls);
+    const warmRenderer = () => page.locator('#preview').evaluate(async canvas => {
+      let frame, targetHz, stableFrames = 0;
+      const deadline = performance.now() + 60000;
+      while (performance.now() < deadline) {
+        const telemetry = canvas.tolglowPreview.getTelemetry();
+        if (telemetry.frames !== frame) {
+          frame = telemetry.frames;
+          stableFrames = telemetry.targetRefreshHz === targetHz ? stableFrames + 1 : 1;
+          targetHz = telemetry.targetRefreshHz;
+          if (stableFrames >= 3 && targetHz > 0) return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('Room presentation policy did not settle during warm-up');
+    });
 
     const panel = page.locator('#timeline-panel');
     const timelineReadout = () => panel.evaluate(element => {
@@ -771,6 +786,7 @@ async function matchedFrameBudget() {
       await panel.getByRole('button', {name: show ? 'Show' : 'Hide', exact: true}).evaluate(button => button.click());
       await panel.locator('.timeline-viewport').waitFor({state: show ? 'visible' : 'detached'});
       if (show) await panel.locator('.timeline-event').first().waitFor();
+      if (name === 'hidden-before') await warmRenderer();
       await sleep(2000);
       const before = await transport();
       const timelineBefore = show ? await timelineReadout() : null;
