@@ -8,7 +8,8 @@
    :show {:runtime-id "host" :show-id "gig" :epoch 7}})
 
 (def snapshot
-  {"schema" "tolglow-agent-obs/1" "profile" "compact" "id" {"epoch" 7 "frame" 32}
+  {"schema" "tolglow-agent-obs/1" "profile" "compact"
+   "id" {"runtime" "host" "show" "gig" "epoch" 7 "frame" 32}
    "token" "one" "kind" "snapshot" "wake" ["start"] "clock" {"bar" 1}})
 
 (def delta
@@ -75,3 +76,15 @@
     (is (= "The server returned an unexpected observation." (get-in invalid [:debug :observation :error])))
     (doseq [db [failed invalid]]
       (is (= "one" (.get (query (transition db [::observation/read :delta :retry])) "base"))))))
+
+(deftest a-response-must-identify-the-requested-runtime-and-show
+  (let [request (transition (opened) [::observation/read :snapshot :r1])
+        unicode-show (assoc-in initial [:show :show-id] "Gíg #2023")
+        unicode-db (:db (transition unicode-show [::observation/open "debug-window"]))
+        unicode-request (transition unicode-db [::observation/read :snapshot :r2])]
+    (doseq [[key value] [["runtime" "replacement-host"] ["show" "other-show"]]]
+      (let [refused (record-response request (assoc-in snapshot ["id" key] value))]
+        (is (nil? (get-in refused [:debug :observation :snapshot])))
+        (is (= "The server returned an unexpected observation." (get-in refused [:debug :observation :error])))))
+    (is (= "one" (get-in (record-response unicode-request (assoc-in snapshot ["id" "show"] "~a7e090d5e270"))
+                         [:debug :observation :snapshot :token])))))

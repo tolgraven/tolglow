@@ -1,6 +1,9 @@
 (ns tolglow.studio.agent-observation
-  (:require [re-frame.core :as rf]
+  (:require [goog.crypt :as crypt]
+            [goog.crypt.Sha256]
+            [re-frame.core :as rf]
             [reagent.core :as r]
+            [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]))
 
 (def ^:private state-path [:debug :observation])
@@ -58,7 +61,16 @@
     (when (and (= session (:session state)) (= request-id (get-in state [:pending :request-id])))
       state)))
 
-(defn- envelope [text profile epoch base]
+(defn- observation-id [id]
+  ;; Match the server's observation ID without exposing the raw show name on its wire.
+  (let [text (events/wire-id id)]
+    (if (re-matches #"[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,63}" text)
+      text
+      (let [digest (goog.crypt.Sha256.)]
+        (.update digest (crypt/stringToUtf8ByteArray text))
+        (str "~" (subs (crypt/byteArrayToHex (.digest digest)) 0 12))))))
+
+(defn- envelope [text profile {:keys [runtime-id show-id epoch]} base]
   (try
     (let [document (js/JSON.parse text)
           field #(aget document %)
@@ -69,6 +81,8 @@
       (when (and (= "tolglow-agent-obs/1" (field "schema"))
                  (= profile (field "profile"))
                  (= epoch (some-> identity (aget "epoch")))
+                 (= runtime-id (aget identity "runtime"))
+                 (= (observation-id show-id) (aget identity "show"))
                  (string? token)
                  (or (= "snapshot" kind)
                      (and (= "delta" kind) base (= base (field "base")) (array? changes))))
@@ -85,7 +99,7 @@
     (if-let [{:keys [owner profile pending] :as state} (pending-state db session request-id)]
       (let [state (dissoc state :pending)]
         (assoc-in db state-path
-                  (if-let [result (envelope text profile (:epoch owner) (:base pending))]
+                  (if-let [result (envelope text profile owner (:base pending))]
                     (if (= "snapshot" (:kind result))
                       (-> state (assoc :snapshot result :section "clock") (dissoc :delta))
                       (assoc state :delta result))
