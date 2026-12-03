@@ -406,6 +406,11 @@
   (if (= (label source-id) (label target-id)) source-id
       (if (string? source-id) (label target-id) target-id)))
 
+(defn destination-cue-id
+  "Return the registered target ID for a carried or held-dark source cue."
+  [ctx cue-id]
+  (get (:cue-targets ctx) (label cue-id)))
+
 (defn- place
   "How cue-id plays on the target under limit: [:carried id], [:dark id],
   [:twin id] (over the cap), [:unavailable id] (unavailable source forecast)
@@ -414,7 +419,7 @@
   (let [l (label cue-id)
         carried? (contains? (:carried ctx) l)
         twin (get-in ctx [:twins l :cue :id])
-        target (get-in ctx [:cue-targets l])
+        target (destination-cue-id ctx cue-id)
         capped? (and carried? (some? limit))
         source-count (when capped?
                        (let [count-source (get-in ctx [:source-counts l])]

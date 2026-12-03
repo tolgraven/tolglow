@@ -182,11 +182,14 @@
         recorded (captured-auto-launches (auto-capture model config {}))
         partial (auto-capture model config {:recorded recorded :performers [:small]})
         unavailable (auto-capture model config {:recorded recorded :performers [:small :large]})
+        unmapped (auto-capture model config {:recorded {0.0 [{:unavailable-cue-id :large} {:cue-id :small}]}})
         dark (auto-capture model config {:recorded {}})
         reasons #(get-in % [:model :auto :reasons])]
     (is (= #{:small :large} (set (map :cue-id (recorded 0.0)))))
     (is (= [:large] (mapv :cue-id (accepted-auto-commands partial))))
     (is (= [{:reason :recorded-cues-unavailable :cue-ids [:small]} {:reason :eligible}] (reasons partial)))
+    (is (= [:small] (mapv :cue-id (accepted-auto-commands unmapped))))
+    (is (= [{:reason :recorded-cues-unavailable :cue-ids [:large]} {:reason :eligible}] (reasons unmapped)))
     (is (empty? (accepted-auto-commands unavailable)))
     (is (= [{:reason :recorded-cues-unavailable :cue-ids (mapv :cue-id (recorded 0.0))}
             {:reason :recorded-target-unavailable}]

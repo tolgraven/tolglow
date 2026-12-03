@@ -43,6 +43,15 @@
      (rehearsal/run-take passage (assoc options :model model
                                         :decide #(retarget/retarget-suggestion ctx source %))))))
 
+(defn- destination-launch [ctx registry dark-ids {:keys [cue-id params]}]
+  (if-let [target (retarget/destination-cue-id ctx cue-id)]
+    (let [cue (get-in registry [:cues target])]
+      {:cue-id target
+       :params (if (dark-ids target)
+                 (select-keys params (keys (:params (registry/cue-effect registry cue))))
+                 params)})
+    {:unavailable-cue-id cue-id}))
+
 (defn- replay-launches [ctx model launches]
   (let [registry (:registry model)
         dark-ids (into #{} (map (comp :id :cue)) (vals (:dark ctx)))]
@@ -51,14 +60,7 @@
                  (when (> (count (set (map :session turn))) 1)
                    (throw (ex-info "Multiple captured auto sessions launched on the same frame" {:time-ms time})))
                  [(double time)
-                  (mapv (fn [{:keys [cue-id params]}]
-                          (let [cue (get-in registry [:cues cue-id])
-                                effect (registry/cue-effect registry cue)]
-                            {:cue-id cue-id
-                             :params (if (contains? dark-ids cue-id)
-                                       (select-keys params (keys (:params effect)))
-                                       params)}))
-                        turn)]))
+                  (mapv #(destination-launch ctx registry dark-ids %) turn)]))
           (group-by :time-ms launches))))
 
 (defn run-captured-take

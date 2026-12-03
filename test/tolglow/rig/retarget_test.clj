@@ -372,6 +372,26 @@
 (defn- captured-source-model [p rig]
   (assoc (reference/model rig) :transport (:transport (rr/source-model p))))
 
+(deftest captured-replay-launches-the-carried-cue-when-the-destination-name-is-taken
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})
+        source (with-global-wash (captured-source-model p :pars) :all)
+        destination (-> (captured-source-model p :pars)
+                        (update :registry registry/publish :effects
+                                {:id :venue-black :version 1 :outputs {:dimmer 0.0}})
+                        (update :registry registry/publish :cues
+                                {:id :global-wash :effect-id :venue-black}))
+        config {:enabled? true :scope {:cue-ids [:global-wash]} :interval {:beats 1}
+                :launch {:mode :timed :duration {:beats 1} :params {:level 0.75}}}
+        take (rr/run-captured-take p destination
+                                   {:model source :decide #(assoc-in % [:calls 0 :arguments :configuration] config)})
+        launches #(get-in take [% :auto-launches])
+        values #(mapv (fn [launch] (select-keys launch [:started-at-beat :params])) (launches %))]
+    (is (= {} (get-in take [:source :status]) (get-in take [:target :status])))
+    (is (seq (launches :source)))
+    (is (= #{:global-wash-retarget} (set (map :cue-id (launches :target)))))
+    (is (= (values :source) (values :target)))
+    (is (= 6 (captured-max-lit (get-in take [:target :frames]))))))
+
 (deftest captured-replay-preserves-combined-source-admission
   (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 2}]})
         show-model (fn [rig]

@@ -206,6 +206,12 @@
                                :prediction-launch (assoc (launch-options config) :params params)))))
           launches)))
 
+(defn- unavailable-recorded-ids [pool captured]
+  (let [eligible (into #{} (map :id) pool)]
+    (keep (fn [{:keys [cue-id unavailable-cue-id]}]
+            (or unavailable-cue-id (when-not (eligible cue-id) cue-id)))
+          captured)))
+
 (defn- definition [model cue] (get-in model [:registry :effects (:effect-id cue)]))
 
 (defn- movement? [effect]
@@ -702,8 +708,7 @@
                 pool (if recorded
                        (recorded-candidates model config state captured)
                        (candidates model config state))
-                unavailable (when (seq captured)
-                              (into [] (comp (map :cue-id) (remove (set (map :id pool)))) captured))
+                unavailable (when (seq captured) (unavailable-recorded-ids pool captured))
                 [seed ordered] (if recorded
                                  [(:seed state) pool]
                                  (let [[seed shuffled] (random/shuffle-values (:seed state) pool)]
@@ -756,7 +761,7 @@
                       (= :beats unit) (assoc :next-at-beat next-at))
              :commands commands
              :reasons (cond-> (vec handed)
-                        (seq unavailable) (conj (tag {:reason :recorded-cues-unavailable :cue-ids unavailable}))
+                        (seq unavailable) (conj (tag {:reason :recorded-cues-unavailable :cue-ids (vec unavailable)}))
                         (seq refused) (conj (tag {:reason :launch-refused :refused refused}))
                         ;; A cue or page deleted after configure: plan without it, and say so.
                         (seq (validate-references model config))
