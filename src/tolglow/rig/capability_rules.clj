@@ -6,7 +6,8 @@
 
 (def table
   {:schema "xrig-rules/1"
-   :rows {:zoom [:preserve-degrees :preserve-footprint :fixed-beam]}})
+   :rows {:zoom [:preserve-degrees :preserve-footprint :fixed-beam]
+          :white [:white-to-rgb]}})
 
 (def max-overrides 128)
 

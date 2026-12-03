@@ -5,6 +5,7 @@
             [tolglow.compiler :as compiler]
             [tolglow.demo :as demo]
             [tolglow.effects :as fx]
+            [tolglow.effects.authoring :as authoring]
             [tolglow.lighting-budget :as budget]
             [tolglow.persistence :as persistence]
             [tolglow.rig.capability-rules :as rules]
@@ -12,7 +13,8 @@
             [tolglow.show :as show]
             [tolglow.showcase.rig :as showcase]
             [tolglow.studio.web :as web]
-            [tolglow.transit :as transit])
+            [tolglow.transit :as transit]
+            [tolglow.venues.gig-2023 :as gig])
   (:import [java.io ByteArrayInputStream]))
 
 (def source-head (assoc (first (demo/fixtures)) :zoom-range-deg [10 50]))
@@ -338,3 +340,75 @@
           (is (= 200 (:status state)))
           (is (= {} (get-in (transit/decode (:body state)) [rules/settings-scope :overrides])))))
       (finally (show/stop! rt)))))
+
+(defn- cameo-head [fixture-type]
+  (first (filter #(= fixture-type (:fixture-type-id %)) (gig/fixtures))))
+
+(def ^:private venue-rgbw (cameo-head :cameo-thunder-wash-600-rgbw))
+
+(def ^:private venue-rgb (cameo-head :cameo-thunder-wash-600-rgb))
+
+(def ^:private emitter-cue {:id :venue-emitter :version 1 :effect-id :venue-emitter :effect-version 1})
+
+(defn- venue-candidates [attribute definition]
+  (substitution/candidates (target-model venue-rgb)
+                           {:attribute attribute :source-head venue-rgbw :target-id (:id venue-rgb)
+                            :effect definition :cue (assoc emitter-cue :effect-id (:id definition))}))
+
+(deftest direct-white-adds-the-documented-neutral-rgb-on-the-venue-pair
+  (let [definition (fx/effect :venue-emitter {} (fx/color [0.2 0.1 0.0]) (fx/output :white 0.5))
+        authored (capture (target-model venue-rgbw) definition emitter-cue)
+        result (venue-candidates :white definition)
+        {:keys [effect cue report predicted-look]} (first (:candidates result))
+        channels [:red :green :blue]
+        translated (select-keys (capture (target-model venue-rgb) effect cue) channels)
+        {:keys [white-level rgb-drive-per-white base-rgb target-rgb clipped-channels]} (first report)]
+    (is (= {:schema "xrig-rules/1" :attribute :white :default :white-to-rgb}
+           (select-keys result [:schema :attribute :default])))
+    (is (= 128 (:white authored)))
+    (is (= 0.5 white-level))
+    (is (< (abs (- 0.3697295058934883 rgb-drive-per-white)) 1.0e-12))
+    (is (= [0.2 0.1 0.0] base-rgb))
+    (is (= (mapv #(+ % (* 0.5 rgb-drive-per-white)) base-rgb) target-rgb))
+    (is (empty? clipped-channels))
+    (is (= {:red 98 :green 73 :blue 47} translated))
+    (is (= translated (predicted-bytes predicted-look channels)))))
+
+(deftest a-color-effect-retains-its-authored-output-and-captured-rgb
+  (let [definition (first (filter #(= :ice (:id %)) (demo/definitions)))
+        authored-cue (assoc emitter-cue :effect-id (:id definition))
+        result (venue-candidates :color definition)
+        {:keys [effect cue predicted-look]} (first (:candidates result))
+        channels [:red :green :blue]
+        direct (capture (target-model venue-rgb) definition authored-cue)
+        translated (capture (target-model venue-rgb) effect cue)]
+    (is (= :unchanged-color (:default result)))
+    (is (= (:outputs definition) (:outputs effect)))
+    (is (= {:red 51 :green 166 :blue 184} (select-keys direct channels)))
+    (is (= direct translated))
+    (is (= (select-keys translated channels) (predicted-bytes predicted-look channels)))))
+
+(deftest an-existing-procedural-white-effect-keeps-dimmer-and-clips-its-rgb
+  (let [definition (assoc (authoring/procedural {:domain :brightness :serial 0 :amount 0.6}
+                                               [(assoc venue-rgbw :id (:id venue-rgb))])
+                          :id :venue-emitter :version 1)
+        result (venue-candidates :white definition)
+        {:keys [effect cue report]} (first (:candidates result))
+        captured (capture (target-model venue-rgb) effect cue)]
+    (is (= :white-to-rgb (:default result)))
+    (is (= [:red :green :blue] (:clipped-channels (first report))))
+    (is (= {:red 255 :green 255 :blue 255 :dimmer 153}
+           (select-keys captured [:red :green :blue :dimmer])))))
+
+(deftest white-substitution-refuses-write-forms-it-cannot-preserve
+  (let [white (fx/output :white 0.5)
+        effect (fx/effect :venue-emitter {} white)]
+    (doseq [[definition reason]
+            [[(fx/effect :venue-emitter {} (fx/output :white (fx/sine {:period {:beats 1}}))) :unsupported-color-write]
+             [(fx/effect :venue-emitter {} (assoc white :blend :max)) :unsupported-color-write]
+             [(assoc effect :envelope {:attributes [:white] :attack {:ms 20}}) :color-envelope]
+             [(assoc effect :layer {:transforms [{:attribute :color :value [0.2 0.3 0.4]}]}) :layer-uses-color]
+             [(fx/effect :venue-emitter {} white (fx/color [0.5 0.5 0.5]) (fx/output :red 0.1)) :mixed-color-writes]]]
+      (let [result (venue-candidates :white definition)]
+        (is (= reason (:reason result)))
+        (is (empty? (:candidates result)))))))

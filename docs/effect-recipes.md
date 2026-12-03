@@ -134,6 +134,37 @@ Use `output` directly for an existing output-level tween expression. A tween
 is sampled by the existing tween compiler and is not an arbitrary numeric node
 that can be nested inside other arithmetic.
 
+### Substitute white on an RGB fixture
+
+Use `tolglow.rig.capability-substitution/candidates` with `:attribute :white`,
+the destination show model, the RGBW `:source-head`, the already matched RGB
+`:target-id`, and the authored `:effect` and `:cue`. Effect and output selectors
+use destination IDs. The candidate runs through the compiler, launch checks and
+a hypothetical frame with the show’s lighting budget. Its effect and cue
+address the matched head. `:attribute :color` returns an ordinary color cue
+with its original output expressions, rendered by the destination fixture.
+
+The `xrig-rules/1` white rule adds the same amount to each RGB component.
+Per unit of white drive, each RGB channel receives
+`(300 / 683) / (0.321 + 0.793 + 0.074) = 0.3697295059` in linear drive.
+The numerator is the broadband white response and the denominator is the sum
+of the three primary responses in Afterglow’s `photometry/emitter-spectrum`.
+This matches the modeled visible output with equal RGB drive under the same
+per-emitter optical power reference. The rule clamps at full drive and lists
+any clipped channels. It applies the destination’s usual color correction and
+DMX packing to authored color. With separate direct RGB writes, it keeps the
+channels direct. The ratio is a modeled starting point for the fixture pair.
+
+For example, `:white 0.5` adds `0.184864753` to each component. A base color
+of `[0.2 0.1 0]` becomes `[0.384864753 0.284864753 0.184864753]`, giving
+`[98 73 47]` on the Cameo Thunder Wash 600 RGB’s 8-bit RGB channels.
+This rule covers one constant `:replace` white write with constant base color
+or individual constant RGB writes. Dynamic white, combined direct and logical
+RGB writes, color-dependent native layers and color-specific envelopes need
+a more detailed translation. Use the REPL candidate call to inspect the
+report and publish the chosen effect through ordinary authoring commands.
+Studio’s cross-rig translation view is tracked in [#883](https://github.com/tolgraven/tolglow/issues/883).
+
 ### Sample a gradient parameter
 
 A `:gradient` parameter holds ordered `{:position p :color [r g b]}` stops. An
