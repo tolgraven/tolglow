@@ -548,6 +548,7 @@
         (let [bundle (wire/decode (wire/encode (recorder/finish! capture)))
               track (signal-tracks/track bundle "control/push-3/ember/level@trace")]
           (is (= bundle (signal-tracks/validate-bundle bundle)))
+          (is (= #{"control/push-3/ember/level@trace"} (set (keys (get-in bundle [:recording :tracks])))))
           (is (empty? (:tracks (recorder/finish! ordinary))))
           (is (= [0.25 0.55 0.7 0.3] (mapv #(nth % 2) (:rows track))))
           (is (= [125.0 125.0 125.0 250.0] (mapv second (:rows track))))
