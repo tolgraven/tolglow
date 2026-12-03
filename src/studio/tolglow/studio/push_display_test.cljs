@@ -243,6 +243,50 @@
                                 :touched-parameters [{:instance-id "a" :param "level" :encoder 2}]))))
     (is (= 8 (count (:touched-parameters (display/normalize-view {:touched-parameters (repeat 20 {:param "x"})})))))))
 
+(deftest room-shows-current-readouts-and-expands-only-the-matching-encoders
+  (let [offset {:id "offset" :name "Motion offset" :value [0.6 -0.123456]
+                :schema {:type "vector" :size 2 :bounds [-1 1] :dmx-bits 16 :component-labels ["Pan" "Tilt"]}}
+        view {:display-mode "simulator" :room-parameter-overlay? true :instance-id "ember"
+              :scene {:camera "audience" :rig {:fixtures [:fixture]} :fixture-count 3}
+              :parameters [{:id "level" :name "Level" :value 0.9 :effective-value 0.123456
+                            :schema {:bounds [0 1] :dmx-bits 16}}
+                           (assoc offset :component 0) (assoc offset :component 1) nil
+                           {:id "tint" :name "Tint" :value [51 102 204] :component 0 :component-label "hue"
+                            :schema {:type "color" :bounds [0 255]}}
+                           {:id "period" :name "Period" :value (/ 4 3) :ratio-label "4/3"
+                            :schema {:type "number" :semantic/type "beat-ratio" :unit "beats"}}
+                           {:id "gate" :name "Gate" :value true :effective-value false :schema {:type "boolean"}}]
+              :touched-parameter {:instance-id "ember" :param "level" :encoder 0}
+              :touched-parameters [{:instance-id "ember" :param "offset" :component 1}
+                                   {:instance-id "prior-cue" :param "tint" :encoder 4}
+                                   {:instance-id "ember" :param "old-bank" :encoder 5}]}
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)]))]
+    (is (= [0 2] (mapv :index (filter :touched? (display/encoder-slots view true)))))
+    (is (= 8 (count (re-seq #"data-encoder=" html))))
+    (is (= 2 (count (re-seq #"push-room-parameter touched" html))))
+    (is (str/includes? html "Cue parameter overlay"))
+    (is (str/includes? html "push-scene-canvas"))
+    (is (str/includes? html "1 / 3 fixtures"))
+    (doseq [text ["Level" "0.12346" "Tilt" "-0.12346" "hue" "0.611" "4/3" "beats" "Off"]]
+      (is (str/includes? html (str ">" text "<")) text))
+    (is (str/includes? html "rgb(51,102,204)"))))
+
+(deftest room-overlay-is-optional-and-local-to-the-room
+  (let [view {:display-mode :simulator :room-parameter-overlay? true
+              :scene {:camera :panorama} :parameters [{:id :level :value 0.5}]}
+        html (fn [snapshot] (renderToStaticMarkup (r/as-element [display/display (display/normalize-view snapshot)])))]
+    (doseq [snapshot [(assoc view :room-parameter-overlay? false)
+                      (dissoc view :room-parameter-overlay?)
+                      (dissoc view :parameters)
+                      (assoc view :display-mode :rig)]]
+      (let [shown (html snapshot)]
+        (is (str/includes? shown "push-scene-canvas"))
+        (is (not (str/includes? shown "push-room-parameters")))))
+    (let [shown (html (assoc view :display-mode :parameters))]
+      (is (str/includes? shown "Eight encoder parameters"))
+      (is (not (str/includes? shown "push-room-parameters")))
+      (is (not (str/includes? shown "push-scene-canvas"))))))
+
 (deftest touched-compound-values-extend-only-into-free-adjacent-slots
   (let [color {:id "tint" :param "tint" :schema {:type "color"}}
         level {:id "level" :param "level" :schema {:type "number" :bounds [0 1]}}

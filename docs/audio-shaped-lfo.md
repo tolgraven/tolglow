@@ -155,9 +155,13 @@ encoder (`:knob/nudge`), a knob look recall, a stem level routed to the knob
     :links [{:id "band" :destination {:kind :audio-lfo :lfo-id :bass :field :band} :range [:sub :full]}
             {:id "morph" :destination {:kind :audio-lfo :lfo-id :bass :field :morph}
              :range [1 8] :quantize {:ratios :preferred}}]})
-@(show/submit! runtime :command {:op :knob/set :knob-id :sweep :value 0.2}) ; :bass, 4/3 beats
+@(show/submit! runtime :command {:op :knob/set :knob-id :sweep :value 0.2}) ; moves to :bass, 4/3 beats
 (:knobs (audio-lfo/lfo-view (:model @(:state runtime)) :bass))             ; the knobs that drive it
 ```
+
+Band links and quantized morph links use the normal stepped knob envelope.
+Add `:envelope {}` to a link to apply its step immediately, including while
+the transport is stopped.
 
 - **Band** is a stepped destination over `:sub :bass :low-mid :mid :high :full`
   (low to high, then unfiltered); a link's endpoints are two of them. Like any

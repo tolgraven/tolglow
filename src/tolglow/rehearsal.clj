@@ -63,13 +63,23 @@
         (on-chunk! round)
         {:status 200}))))
 
+(defn- take-tick! [rt status t]
+  (show/tick! rt t)
+  (when-let [error (get-in @(:state rt) [:status :error])]
+    (vswap! status
+            (fn [{:keys [error-count first-error-ms]}]
+              {:error error
+               :error-count (inc (or error-count 0))
+               :first-error-ms (or first-error-ms t)
+               :last-error-ms t}))))
+
 (defn- tick-until!
   "Tick the owner at time t until done? holds. The agent thread enqueues tool
   commands that the owner only applies on a tick; the logical time does not
   move while it waits."
-  [rt t done?]
+  [tick! t done?]
   (loop [n 0]
-    (show/tick! rt t)
+    (tick! t)
     (cond (done?) n
           (> n 20000) (throw (ex-info "The rehearsal agent did not finish" {}))
           :else (do (Thread/sleep 0 50000) (recur (inc n))))))
@@ -210,9 +220,10 @@
   transport stops as shared commands. Inputs between the previous frame and
   this one reach the owner on its next tick, as a capture block does.
   Returns [progress pending], where pending holds unresolved receipts for
-  settle!."
+  settle!. decide turns the recorded suggestion into the one delivered
+  (identity, or a retargeting)."
   [rt callbacks passage {:keys [prev-beat first? next-section in-flight onset-counts taken stopped pending-stops] :as progress}
-   t beat wait!]
+   t beat wait! decide]
   (let [sections (:sections passage)
         ;; The agent hears of a section line on the first frame at or past
         ;; the line plus its offset: a bar ahead by default, as a song map
@@ -222,7 +233,7 @@
                       (when (and (< next-section (count sections))
                                  (>= beat (+ (* passage/beats-per-bar (:start-bar (nth sections next-section)))
                                              (passage/agent-heard-offset passage))))
-                        (assoc (script/suggestion passage next-section beat)
+                        (assoc (decide (script/suggestion passage next-section beat))
                                :asked-beat beat
                                ;; The first round is the agent's plan before the downbeat (a
                                ;; Room rehearsal takes it before play starts); later replies
@@ -336,6 +347,7 @@
           (vswap! launches conj {:id (:instance-id ack) :cue-id (:cue-id command) :adapter :auto
                                  :session (get-in command [:source :session-id])
                                  :params (get-in command [:launch :params])
+                                 :time-ms (:time-ms command)
                                  :started-at-beat beat :seen-beat beat}))
         (when (seq order) (vreset! seen (peek order)))
         @launches))))
@@ -346,21 +358,40 @@
 (defn run-take
   "Play passage through a fresh show owner with captured output, ticking it
   in logical time. Returns the frames, the agent log, gesture and transport
-  receipts, and the scheduler's recent outcomes. Options: :frame-ms (default
-  125) and :max-frames."
+  receipts, and the scheduler's recent outcomes. A failed tick retains the
+  latest owner error, count and first/last logical times in :status. Options:
+  :frame-ms (default 125), :max-frames, and for a retargeted take
+  (tolglow.rehearsal.retarget) :model in place of the passage's own and :decide,
+  applied to each recorded agent suggestion before it is delivered. A
+  retargeted rehearsal can supply :recorded-auto-turns by decision identity.
+  :auto-turns includes the accepted launches of each committed decision,
+  including decisions that stayed dark."
   ([passage] (run-take passage {}))
-  ([passage {:keys [frame-ms max-frames] :or {frame-ms default-frame-ms max-frames 20000}}]
-   (let [model (passage/model (:bpm passage))
+  ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches recorded-auto-turns]
+             :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
+   (let [model (or model (passage/model (:bpm passage)))
          captured (atom nil)
-         rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil})
+         rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil
+                                  :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
+                                  :recorded-auto-turns recorded-auto-turns})
+         status (volatile! {})
+         turns (volatile! [])
+         tick! (fn [t]
+                 (let [before @(:state rt)]
+                   (take-tick! rt status t)
+                   (let [committed @(:state rt)]
+                     (when-not (identical? before committed)
+                       (vswap! turns into (:auto-turns committed))))))
+         observe! (launch-observer rt)
          meter (capacity/prepare (render/compile-patch (get-in model [:rig :fixtures])))
          categories (cue-categories model)
          end-beat (passage/length-beats passage)]
      (try
-       (show/tick! rt 0.0)
-       (route-stems! rt (:routes passage) #(show/tick! rt 0.0))
-       (let [callbacks (show/audio-callbacks rt)
-             observe! (launch-observer rt)]
+       (tick! 0.0)
+       (observe!)
+       (route-stems! rt (:routes passage) #(tick! 0.0))
+       (observe!)
+       (let [callbacks (show/audio-callbacks rt)]
          (loop [t 0.0 progress (initial-progress passage) frames [] n 0]
            (let [beat (get-in @(:state rt) [:model :transport :beat])]
              (if (or (>= beat end-beat) (>= n max-frames))
@@ -369,13 +400,15 @@
                         {:passage passage :frame-ms frame-ms :frames frames
                          ;; From receipts, so a launch ended in its own tick counts too.
                          :auto-launches (observe!)
+                         :auto-turns @turns
                          :agent (applied (:agent progress) (:recent schedule))
                          :schedule schedule
-                         :status (select-keys (:status @(:state rt)) [:error])}))
+                         :status @status}))
                (let [[progress pending] (deliver! rt callbacks passage progress t beat
-                                                  (fn [result] (tick-until! rt t #(realized? result)) (observe!)))
+                                                  (fn [result] (tick-until! tick! t #(realized? result)) (observe!))
+                                                  decide)
                      next-t (+ t frame-ms)
-                     _ (show/tick! rt next-t)
+                     _ (tick! next-t)
                      _ (observe!)
                      record (frame-record (:model @(:state rt)) meter @captured categories passage next-t)]
                  (recur next-t (settle progress pending (:beat record)) (conj frames record) (inc n)))))))
@@ -418,7 +451,7 @@
              (assoc (select-keys progress [:gestures :transport])
                     :agent (applied (:agent progress) (:recent (show/schedule runtime)))
                     :ended-at-beat beat :timed-out? (< beat end-beat))
-             (let [[progress pending] (deliver! runtime callbacks passage progress (now) beat wait!)
+             (let [[progress pending] (deliver! runtime callbacks passage progress (now) beat wait! identity)
                    progress (settle progress pending (get-in @(:state runtime) [:model :transport :beat]))]
                (Thread/sleep (long poll-ms))
                (recur progress)))))))))

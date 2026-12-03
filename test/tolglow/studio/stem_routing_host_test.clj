@@ -56,7 +56,8 @@
                                                     (let [model (:model @(:state runtime))
                                                           wash (some #(when (= :wash (:cue-id %)) %) (vals (:instances model)))]
                                                       (swap! levels conj [t (get-in model [:transport :playing?])
-                                                                          (get-in wash [:params :level])])))))))
+                                                                          (get-in wash [:params :level])
+                                                                          (get-in model [:audio-lfos :lfos :swell :config :band])])))))))
         runtime (show/create-runtime {:model (model) :workspace-options nil :audio-options {:open-source! open!}})]
     (reset! runtime-ref runtime)
     (try
@@ -167,7 +168,7 @@
       (finally (show/stop! runtime)))))
 
 (deftest a-guitar-level-turns-a-linked-knob-that-drives-its-links
-  ;; The knob's link drives the wash level; the patch turns the knob (#675).
+  ;; The patch turns one knob that drives the wash and the audio LFO (#675/#676).
   (let [rendered (fixtures/render {:bpm 120.0 :bars 4})
         stopped (atom false) played (atom false)
         transport! (fn [runtime t]
@@ -178,13 +179,17 @@
                        (reset! played true)
                        (show/submit! runtime :command {:op :transport/set :transport {:playing? true}})))
         route! (fn [runtime]
-                 (let [knob (show/submit! runtime :command
+                 (let [lfo (show/submit! runtime :command
+                                         {:op :audio-lfo/configure :lfo-id :swell :config {:band :sub}})
+                       knob (show/submit! runtime :command
                                           {:op :knob/create :knob-id :swell :name "Swell"
                                            :links [{:id "wash" :destination {:kind :param :cue-id :wash :param :level}
-                                                    :range [0.1 0.9]}]})
+                                                    :range [0.1 0.9]}
+                                                   {:id "band" :destination {:kind :audio-lfo :lfo-id :swell :field :band}
+                                                    :range [:sub :full] :envelope {}}]})
                        _ (show/tick! runtime 0.0)
                        {:keys [saved enabled]} (stems/route-knob! runtime :guitar :swell)]
-                   [knob saved enabled]))
+                   [lfo knob saved enabled]))
         {:keys [levels model view saved]} (run-stems! rendered transport! route!)
         knob-of (fn [m] (get-in m [:knobs :knobs :swell :value]))]
     (testing "the stem routes the knob, and the REPL view says so"
@@ -197,6 +202,11 @@
         (is (< 0.4 (reduce max during)))
         (is (every? #(<= 0.1 % 0.9) during) "the link maps the knob onto 0.1–0.9")
         (is (<= 0.0 (knob-of model) 1.0))))
+    (testing "the same routed turn commits the audio LFO band in the real owner"
+      (let [bands (set (keep (fn [[t _ _ band]] (when (< 600 t 2200) band)) levels))
+            held (set (keep (fn [[t playing? _ band]] (when (and (false? playing?) (< 2300 t 4200)) band)) levels))]
+        (is (some bands [:low-mid :mid :high :full]) (pr-str bands))
+        (is (= 1 (count held)) (pr-str held))))
     (testing "the knob-driven level holds through the stop and moves again after play"
       (let [held (keep (fn [[t playing? level]] (when (and (false? playing?) (< 2300 t 4200)) level)) levels)
             after (keep (fn [[t _ level]] (when (< 4300 t 5600) level)) levels)]

@@ -8,6 +8,7 @@
             [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.checkpoints :as checkpoints]
             [tolglow.studio.cue-pad-preview :as pad-preview]
+            [tolglow.studio.cue-staging :as cue-staging]
             [tolglow.studio.pad-breath :as pad-breath]
             [tolglow.studio.composition-layers :as layers]
             [tolglow.studio.variable-blocks :as variable-blocks]
@@ -28,6 +29,7 @@
             [tolglow.studio.knob-candidates :as knob-candidates]
             [tolglow.studio.knobs :as knobs]
             [tolglow.studio.knob-presets :as knob-presets]
+            [tolglow.studio.agent-goals :as agent-goals]
             [tolglow.studio.reactive-editor :as reactive-editor]
             [tolglow.studio.expressive-mapping :as expressive]
             [tolglow.studio.effect-group-mixer :as effect-group-mixer]
@@ -281,11 +283,29 @@
 (defn- ramp-target-label [to]
   (if (number? to) (numeric/number-label to) (str to)))
 
+(defn- held-destination-label [{:keys [target instance-id param variable]}]
+  (case (events/wire-id target)
+    "param" (str instance-id " " (events/wire-id param))
+    "opacity" (str instance-id " opacity")
+    "variable" (str "variable " (events/wire-id variable))
+    (str (events/wire-id target))))
+
+(defn- agent-present?
+  "Holds matter only while an agent works the show: this tab's chat has a
+  conversation, or an agent posted something the schedule lists."
+  [db {:keys [upcoming ramps recent]}]
+  (boolean (or (get-in db [:chat :conversation-id]) (get-in db [:chat :running?])
+               (some #(= "agent" (events/wire-id (get-in % [:source :adapter]))) (concat upcoming ramps recent)))))
+
 (defn scheduled-events
   "Beat-clock schedule from the shared :schedule projection (docs/scheduler.md):
-  pending scheduled events and running ramps, each cancellable by event ID."
+  pending scheduled events and running ramps, each cancellable by event ID,
+  and, while an agent works the show, the controls a performer holds against
+  agents (#854) in a collapsed list, each clearable."
   [db]
-  (let [{:keys [upcoming ramps]} (get-in db [:show :schedule])
+  (let [schedule (get-in db [:show :schedule])
+        {:keys [upcoming ramps]} schedule
+        holds (when (agent-present? db schedule) (:holds schedule))
         ;; Ramp progress follows the per-frame clock; only this list re-renders.
         show (clock/with-clock (:show db) (when (seq ramps) @(rf/subscribe [:studio/clock])))
         ms? (fn [ramp] (= "ms" (events/wire-id (:unit ramp))))
@@ -304,7 +324,7 @@
         scheduled (filterv #(= "scheduled" (events/wire-id (:origin %))) upcoming)
         connected? (get-in db [:connection :connected?])
         cancel! (fn [event-id] #(send! [:studio/command "schedule/cancel" {:event-ids [event-id]}]))]
-    (when (or (seq scheduled) (seq ramps))
+    (when (or (seq scheduled) (seq ramps) (seq holds))
       [:section.queued-launches.scheduled-events {:aria-label "Scheduled events"}
        [:strong "Scheduled"]
        [:ul
@@ -322,7 +342,27 @@
            [:span (str title " → " (ramp-target-label to) " " (ending ramp))]
            [:progress {:max 1 :value (progress ramp) :aria-label (str title " progress")}]
            [:button.text-button {:type "button" :aria-label (str "Stop ramp " title)
-                                 :disabled (not connected?) :on-click (cancel! event-id)} "Stop"]])]])))
+                                 :disabled (not connected?) :on-click (cancel! event-id)} "Stop"]])
+        ;; Agents stay off these until the performer lets go and the grace ends.
+        (when (seq holds)
+          [:li.agent-holds
+           [:details
+            [:summary (str "Held from agents (" (count holds) ")")]
+            [:ul
+             (for [{:keys [destination until-beat touched?]} holds
+                   :let [title (held-destination-label destination)]]
+               ^{:key (str "hold-" (pr-str destination))}
+               [:li.agent-hold {:data-held (events/wire-id (:target destination))}
+                [:span (str "Held from agents: " title
+                            (if (or touched? (not (number? until-beat)))
+                              " · while touched"
+                              (str " · until beat " (numeric/number-label until-beat))))]
+                [:button.text-button {:type "button" :aria-label (str "Clear hold on " title) :disabled (not connected?)
+                                      :on-click #(send! [:studio/command "holds/clear" {:destination destination}])}
+                 "Clear"]])]
+            [:button.text-button {:type "button" :aria-label "Clear every hold" :disabled (not connected?)
+                                  :on-click #(send! [:studio/command "holds/clear" {}])}
+             "Clear all"]]])]])))
 
 (defn- live-clock-driver
   "Feed the pad clock the committed transport with its per-frame beat. Only
@@ -336,6 +376,7 @@
   grid's slice equal."
   [[:ui :page-id] [:ui :typed-page-id] [:ui :edit?] [:ui :full-grid?] [:ui :launch-mode] [:ui :launch-grid]
    [:ui :view] [:ui :recent-page?]
+   [:chat :conversation-id] [:chat :running?]
    [:server-projection :view :pages] [:server-projection :view :recent-page] [:server-projection :view :cues]
    {:path [:server-projection :view :instances] :select [:id :cue-id :phase :launch-mode]}
    [:server-projection :view :pending-cue-launches] [:server-projection :view :runtime-id]
@@ -747,6 +788,12 @@
   ;; Its slice and how many launches run, not the instances themselves.
   (fn [db [_ paths]] (assoc (db-slice/slice db paths) ::running (count (get-in db [:show :instances])))))
 
+;; Staged cues (#477): show identity scopes the drafts and pending actions.
+(def ^:private cue-staging-paths
+  [[:show :staged-cues] [:show :revision] [:show :runtime-id] [:show :show-id] [:show :epoch]
+   [:ui :cue-staging] [:ui :launch-grid] [:connection :connected?] [:awaiting-full?]
+   [:server-projection :view :operator-history]])
+
 (def ^:private board-paths [[:show] [:ui :performance] [:server-projection :view :compositions]])
 
 (def ^:private knob-presets-paths
@@ -781,11 +828,13 @@
       {:class (when (and (not custom?) (get-in db [:ui :preview-expanded?])) "preview-expanded")}
       ;; Each panel subscribes to its own slice of app-db, so it re-renders
       ;; only when what it shows changes.
-      {:cues [:div.performance-launch [db-slice/view-as as cue-grid-paths cue-grid]]
+      {:cues [:div.performance-launch [db-slice/view-as as cue-grid-paths cue-grid]
+                                    [db-slice/view cue-staging-paths cue-staging/panel parameter-control]] ; staged cues (#477)
        :live [:div.performance-live [section-pattern-panel] [personality/panel]
               [db-slice/view board-paths performance/board parameter-control]
               [effect-group-mixer/panel] [knobs/panel] [db-slice/view knob-presets-paths knob-presets/panel] ; knob looks (#547)
               [db-slice/view knob-candidates-paths knob-candidates/panel]
+              [db-slice/view agent-goals/paths agent-goals/view]
               [autopilot/panel] [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]
        :room [:div.performance-room [room-panel as]]
        :tools [:div.performance-tools [db-slice/view auto-paths auto-panel] [db-slice/view response-paths response-panel]
@@ -987,6 +1036,11 @@
     [:section#view-rig.view {:hidden (not= :rig (get-in db [:ui :view]))}
      [heading "Rig & space"
       [button "save-rig" "Save rig" [:studio/rig-save] "button primary"]]
+     ;; A rig edit the show holds while it compiles the new rig (#811).
+     (when-let [{:keys [programs programs-ready patch-ready?]} (get-in db [:show :status :rig-edit-pending])]
+       [:p.small.muted.rig-edit-pending {:role "status"}
+        (str "Applying the rig edit: compiling " (if patch-ready? "programs" "the patch and programs")
+             ", " programs-ready " of " programs " ready.")])
      [rig-editor/panel db]
      (when (= :rig (get-in db [:ui :view])) [spatial/panel])
      (when (= :rig (get-in db [:ui :view])) [video-strips/panel])
@@ -1195,7 +1249,8 @@
 
 (defn- cue-actions [db]
   (when-let [cell (get-in db [:ui :action-cell])]
-    (let [cue (find-id (get-in db [:server-projection :view :cues]) (:typed-cue-id cell))
+    (let [projection (get-in db [:server-projection :view])
+          cue (find-id (:cues projection) (:typed-cue-id cell))
           occupied? (some? (:typed-cue-id cell))
           clipboard (get-in db [:ui :clipboard])
           assigned (or (get-in db [:ui :assign-cue]) (:id (first (get-in db [:show :cues]))))
@@ -1233,6 +1288,8 @@
                                       :disabled (if (= action :paste) (or (nil? clipboard) occupied?) (nil? cue))
                                       :on-click #(send! [:studio/cue-action action])} [:span icon] title])]
           (when occupied? [button "add-to-saved-macro" "Add to macro" [:studio/macro-picker-open]])
+          (when (and cue (not (some #{(:id cue)} (:held-blackout-cue-ids projection))))
+            [cue-staging/stage-button db (:id cue)])
           (when-let [error (:error cell)] [:p {:role "alert"} error])
           [:p.small.muted "These actions are also available with Shift + F10 on a focused cell."]])])))
 
@@ -1306,7 +1363,9 @@
 (def ^:private chat-paths
   [[:chat] [:ui :view] [:ui :provider-form] [:ui :chat-draft] [:show :rig :fixtures] [:show :cues]])
 
-(def ^:private connections-paths [[:show :cues] [:show :transport]])
+(def ^:private connections-paths
+  [[:show :cues] [:show :transport]
+   [:show :settings :output :presentation] [:show :settings :controllers :push-display]])
 
 (defn- expressive-panel [db] [expressive/panel (:show db)])
 

@@ -26,10 +26,11 @@
 
 (defn- state [model] (get-in model [:audio-lfos :lfos :bass]))
 
-(def ^:private band-link {:id "band" :destination {:kind :audio-lfo :lfo-id :bass :field :band} :range [:sub :full]})
+(def ^:private band-link {:id "band" :destination {:kind :audio-lfo :lfo-id :bass :field :band}
+                         :range [:sub :full] :envelope {}})
 
 (def ^:private morph-link {:id "morph" :destination {:kind :audio-lfo :lfo-id :bass :field :morph}
-                           :range [1 8] :quantize {:ratios :preferred}})
+                           :range [1 8] :quantize {:ratios :preferred} :envelope {}})
 
 (defn- refusal [model command]
   (try (knobs/apply-operation model command) nil
@@ -65,7 +66,11 @@
       (let [edited (:model (lfo/apply-operation model {:op :audio-lfo/configure :lfo-id :bass :config {:band :high}}))
             band (first (:links (knobs/knob-view edited :sweep)))]
         (is (true? (:diverged? band)))
-        (is (= "high" (get-in band [:current :text])))))))
+        (is (= "high" (get-in band [:current :text])))))
+    (testing "a near match still commits the exact quantized morph time"
+      (let [edited (lfo/configure model {:lfo-id :bass :config {:morph {:beats 1.0000000005}}})
+            turned (:model (turn edited :sweep 0.0))]
+        (is (= {:beats 1} (get-in (state turned) [:config :morph])))))))
 
 (deftest knob-links-on-an-audio-lfo-are-validated
   (let [model (:model (knobs/apply-operation (configured) {:op :knob/create :knob-id :k :name "K"}))
@@ -123,6 +128,38 @@
                                                     {:bass (extraction base [1.0 1.0 1.0 1.0 0.0 0.0 0.0 0.0] 2)})))))))))
 
 ;; Owner and capture --------------------------------------------------------------
+
+(deftest encoder-envelope-keeps-two-audio-lfos-independent
+  (let [model (-> (control/new-show {:show-id :audio-lfo-envelope :time-ms 0
+                                    :rig {:fixtures []}
+                                    :transport {:playing? true :beat 0.0 :bpm 120.0 :time-ms 0.0}})
+                  (lfo/configure {:lfo-id :bass :config {:band :sub}})
+                  (lfo/configure {:lfo-id :treble :config {:band :sub}}))
+        runtime (show/create-runtime {:model model :workspace-options nil})
+        bass-link (assoc band-link :range ["sub" "full"] :envelope {:attack {:beats 4}})
+        treble-link (-> bass-link (assoc :id "treble") (assoc-in [:destination :lfo-id] :treble))
+        send! (fn [ms command] (let [reply (show/submit! runtime :command command)]
+                                  (show/tick! runtime ms)
+                                  (deref reply 5000 ::timeout)))
+        links #(get-in (show/snapshot runtime) [:knobs :knobs 0 :links])
+        current #(mapv (fn [link] (get-in link [:current :value])) (links))]
+    (try
+      (is (= :accepted (:status (send! 0 {:op :knob/create :knob-id :sweep :name "Bands"
+                                         :links [bass-link treble-link]}))))
+      (is (= [:moving :moving] (mapv :status (:links (send! 10 (knobs/encoder-command :sweep 100 false))))))
+      (is (= [:sub :sub] (current)))
+      (show/tick! runtime 510)
+      (is (= [:bass :bass] (current)))
+      (is (= :accepted (:status (send! 520 {:op :audio-lfo/configure :lfo-id :bass :config {:band :high}}))))
+      (is (= [:high :bass] (current)))
+      (is (= [true nil] (mapv :diverged? (links))))
+      (show/tick! runtime 1010)
+      (is (= [:high :mid] (current)))
+      (is (= [false true] (mapv #(contains? % :moving) (links))))
+      (show/tick! runtime 2010)
+      (is (= [:high :full] (current)))
+      (is (= [true nil] (mapv :diverged? (links))))
+      (finally (show/stop! runtime)))))
 
 (defn- pcm-source [^bytes bytes chunk]
   (let [position (atom 0)]
