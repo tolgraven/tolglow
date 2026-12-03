@@ -543,3 +543,27 @@ test("adjacent Arrangement ranges use Live's timing precision", () => {
     if (expected === "rejected") assert.equal(receipt.error.code, "placement-overlap");
   }
 });
+
+test("a full triplet has independently rounded duration and Arrangement endpoints", () => {
+  const live = liveSet({tracks: [{name: "Tolglow run a", clip: true}]});
+  const track = live.song.tracks[0], source = track.slots[0].clip;
+  source.props.length = Math.fround(2 / 3);
+  const api = live.session.api;
+  live.session.api = selector => {
+    const object = api(selector);
+    if (object.id === track.id) {
+      const call = object.call;
+      object.call = (method, ...args) => {
+        const result = call(method, ...args);
+        if (method === "duplicate_clip_to_arrangement") {
+          live.entities[track.props.arrangement_clips.at(-1)].props.end_time = Math.fround(1 + 2 / 3);
+        }
+        return result;
+      };
+    }
+    return object;
+  };
+  const receipt = live.request("place-clip", {"track-id": "track:" + track.id, "clip-id": "clip:" + source.id,
+    "expected-name": track.props.name, "arrangement-beat": 1});
+  assert.equal(receipt.status, "executed");
+});

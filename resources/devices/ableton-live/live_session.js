@@ -66,17 +66,28 @@
   function integer(n, lo, hi) { return finite(n) && Math.floor(n) === n && n >= lo && n <= hi; }
   // LiveAPI uses binary32 beats. Legacy Max [js] uses ES5, so round here
   // with the float's spacing and use ties-to-even at the midpoint.
-  function liveBeatFloat(beat) {
-    var upper = Math.pow(2, 128);
-    if (!finite(beat) || beat < 0 || beat >= upper) return NaN;
+  function beatSpacing(beat) {
     var magnitude = Math.max(beat, Math.pow(2, -126));
     var scale = Math.pow(2, Math.floor(Math.log(magnitude) / Math.LN2));
     if (magnitude < scale) scale /= 2;
     else if (magnitude >= scale * 2) scale *= 2;
-    var spacing = scale / Math.pow(2, 23), units = beat / spacing, lower = Math.floor(units);
+    return scale / Math.pow(2, 23);
+  }
+  function liveBeatFloat(beat) {
+    var upper = Math.pow(2, 128);
+    if (!finite(beat) || beat < 0 || beat >= upper) return NaN;
+    var spacing = beatSpacing(beat), units = beat / spacing, lower = Math.floor(units);
     var fraction = units - lower;
     var rounded = (lower + (fraction > 0.5 || (fraction === 0.5 && lower % 2 !== 0) ? 1 : 0)) * spacing;
     return rounded < upper ? rounded : NaN;
+  }
+  // Length and end_time are separate LiveAPI floats. Account for the range
+  // of internal lengths that could have produced the observed source length.
+  function placementEnds(start, length) {
+    var center = liveBeatFloat(length), step = beatSpacing(center);
+    var below = center === step * Math.pow(2, 23) && center > Math.pow(2, -126) ? step / 2 : step;
+    return {first: liveBeatFloat(start + (center - below / 2)),
+      nominal: liveBeatFloat(start + length), last: liveBeatFloat(start + (center + step / 2))};
   }
   function scalar(value) { return Array.isArray(value) ? value[0] : value; }
   function ids(value) {
@@ -692,8 +703,8 @@
     var track = this.track(payload["track-id"], payload["expected-name"]), clip = this.clip(payload["clip-id"]), self = this;
     var beat = payload["arrangement-beat"], length = Number(this.read(clip, "length"));
     var roundedBeat = liveBeatFloat(beat);
-    var roundedEnd = liveBeatFloat(roundedBeat + length);
-    if (!finite(roundedBeat) || !finite(length) || length <= 0 || !finite(roundedEnd) || roundedEnd <= roundedBeat)
+    var ends = placementEnds(roundedBeat, length);
+    if (!finite(roundedBeat) || !finite(length) || length <= 0 || !finite(ends.last) || ends.nominal <= roundedBeat)
       fault("placement-range", "Use a nonnegative arrangement beat and a source clip of known length");
     var onTrack = ids(track.get("clip_slots")).some(function (id, i) {
       return !!self.read(self.object({id: id}), "has_clip") && Number(self.object(self.slotPath(track, i) + " clip").id) === Number(clip.id);
@@ -707,8 +718,10 @@
       // Compare half-open intervals at Live’s timing precision. Two adjacent
       // clips can otherwise appear to overlap after double-precision addition.
       var first = liveBeatFloat(Math.max(0, start)), last = liveBeatFloat(Math.max(0, end));
-      if (!finite(start) || !finite(end) || !finite(first) || !finite(last) || end < start || (first < roundedEnd && roundedBeat < last))
+      if (!finite(start) || !finite(end) || !finite(first) || !finite(last) || end < start || (first < ends.first && roundedBeat < last))
         fault("placement-overlap", "That range of the track's Arrangement already holds a clip");
+      if (first < ends.last && roundedBeat < last)
+        fault("placement-range", "Live timing precision cannot confirm clearance before the next clip");
     });
     var source = this.placementClipKey(clip);
     if (source === null) fault("placement-unavailable", "Source MIDI clip cannot be read back");
@@ -723,8 +736,10 @@
     var placed = this.object({id: added[0]});
     var start = this.read(placed, "start_time"), end = this.read(placed, "end_time");
     // LiveAPI's destination_time and start_time are 32-bit floats.
-    var fullDuration = finite(end) && end > start &&
-      (end === start + length || end === liveBeatFloat(start + length));
+    var endBeat = liveBeatFloat(end), copiedLength = this.read(placed, "length");
+    var fullDuration = finite(endBeat) && end > start &&
+      liveBeatFloat(copiedLength) === liveBeatFloat(length) &&
+      ends.first <= endBeat && endBeat <= ends.last;
     if (!this.read(placed, "is_midi_clip") || (start !== beat && start !== roundedBeat) ||
         !fullDuration || this.placementClipKey(placed) !== source)
       fault("placement-unconfirmed", unconfirmed);
