@@ -761,14 +761,18 @@ async function matchedFrameBudget() {
     await page.addInitScript(installCallbackMeter);
     await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
     await page.bringToFront();
+    const panel = page.locator('#timeline-panel');
+    const toggleTimeline = show => panel.getByRole('button', {name: show ? 'Show' : 'Hide', exact: true})
+      .evaluate(button => button.click());
+    await toggleTimeline(false);
     // The Room controls are available while its renderer starts. Apply the
     // fixed look before waiting for a frame from the software renderer.
     await page.locator('#fog-density').press('Home');
     const imageControls = page.locator('#preview-panel details.preview-film summary');
-    await imageControls.click();
+    await imageControls.evaluate(summary => summary.click());
     await page.getByLabel('Preview Bloom', {exact: true}).press('Home');
     await page.getByLabel('Preview Grain', {exact: true}).press('Home');
-    await imageControls.click();
+    await imageControls.evaluate(summary => summary.click());
     await page.getByLabel('Preview fixture updates', {exact: true}).selectOption('hold');
     await page.getByLabel('Preview camera', {exact: true}).selectOption('audience');
     await page.getByLabel('Room full lights', {exact: true}).selectOption('4');
@@ -781,7 +785,6 @@ async function matchedFrameBudget() {
       return preview.ready && t.quality === quality && t.lightingMode === 'hold' && t.fogAmount === 0 && t.activeLights > 0 &&
         t.lightBudget === 4 && t.film?.bloom === 0 && t.film?.grain === 0;
     }, quality, {timeout: 90000});
-    await waitForTimeline(page);
     await page.evaluate(installTimelineBudgetControls);
     const warmRenderer = () => page.locator('#preview').evaluate(async canvas => {
       let frame, targetHz, stableFrames = 0;
@@ -799,7 +802,6 @@ async function matchedFrameBudget() {
       throw new Error('Room presentation policy did not settle during warm-up');
     });
 
-    const panel = page.locator('#timeline-panel');
     const timelineReadout = () => panel.evaluate(element => {
       const layer = element.querySelector('.timeline-layer.interactive');
       if (!layer?.style.transform) return null;
@@ -813,9 +815,9 @@ async function matchedFrameBudget() {
       // Invoke the product's panel control while preserving DOM focus.
       // Document focus is qualified independently of the Room's activity.
       const show = name === 'open';
-      await panel.getByRole('button', {name: show ? 'Show' : 'Hide', exact: true}).evaluate(button => button.click());
+      if (name !== 'hidden-before') await toggleTimeline(show);
       await panel.locator('.timeline-viewport').waitFor({state: show ? 'visible' : 'detached'});
-      if (show) await panel.locator('.timeline-event').first().waitFor();
+      if (show) await waitForTimeline(page);
       if (name === 'hidden-before') await warmRenderer();
       await sleep(2000);
       const before = await transport();
