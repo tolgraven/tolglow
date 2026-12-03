@@ -7,3 +7,5 @@ The baseline is Tolglow 56048ae639311905f7555e1b7ef5758fd84eb5ae. The corrected 
 ## Release browser interaction
 
 The PNGs named zoom-* and report.json come from the optimized Studio browser route on the corrected commit, using dev/studio/timeline-browser-qa.mjs in zoom mode with a capture-only loopback show. The host served the local release bundle byte for byte. The check waits for the ruler geometry as well as the zoom text at each stop and opens a specific event from the crowded timeline. production.sha256 identifies the served JavaScript.
+
+The combined-phone folder records an independent 390 CSS pixel replay of #1073 and #1074 together on master dbdd2c2c. Prospective tree daa5fbe3b7d9fa9fa27e71f90027ad0a9fafe7de. The host accepted live loopback connections while the browser temporarily withheld reconnections. The test read the frozen and restored ruler, zoom and connection status. The three stills show consecutive states of that run.
