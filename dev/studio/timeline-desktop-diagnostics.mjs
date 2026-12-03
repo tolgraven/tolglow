@@ -56,9 +56,13 @@ function timelineSample(view, token) {
   field(view, 'subscriptions')?.forEach((entry, query) => {
     if (timelineQuery(query) && (!result || field(query[1], 'follow?') === true)) result = entry;
   });
+  if (!result) return null;
   const sample = field(result, 'value');
   const stale = field(result, 'stale');
-  if (!result) return null;
+  const sections = field(field(sample, 'sections'), 'items') || [];
+  const boundaries = (key, value) => sections
+    .filter(row => word(field(row, key)) === value)
+    .map(row => ({label: field(row, 'label'), beat: field(row, 'start-beat')}));
   return {
     token,
     runtimeId: field(view, 'runtime-id'),
@@ -70,9 +74,8 @@ function timelineSample(view, token) {
     beat: field(sample, 'beat'),
     timeMs: field(sample, 'time-ms'),
     playing: field(sample, 'playing?'),
-    causal: (field(field(sample, 'sections'), 'items') || [])
-      .filter(row => word(field(row, 'source')) === 'causal')
-      .map(row => ({label: field(row, 'label'), beat: field(row, 'start-beat')})),
+    causal: boundaries('source', 'causal'),
+    predicted: boundaries('state', 'predicted'),
     ticks: (field(field(sample, 'grid'), 'lines') || [])
       .map(row => ({kind: word(field(row, 'kind')), beat: field(row, 'beat')})),
   };
@@ -81,14 +84,20 @@ function timelineSample(view, token) {
 export function stateObserver(samples, faults) {
   let view;
   let token;
-  let pending;
+  const pending = new Map();
   return {
     received(payload) {
       try {
-        pending = read(payload);
+        const envelope = read(payload);
+        const received = field(envelope, 'token');
+        if (field(envelope, 'protocol') === protocol && typeof received === 'string') {
+          // A query subscription can trigger a new baseline before the
+          // browser acknowledges an earlier one on the same socket.
+          pending.set(received, envelope);
+          if (pending.size > 16) pending.delete(pending.keys().next().value);
+        }
       } catch (error) {
         faults.push(String(error));
-        pending = null;
       }
     },
     sent(payload) {
@@ -98,21 +107,20 @@ export function stateObserver(samples, faults) {
         if (op === 'resync') {
           view = null;
           token = null;
-          pending = null;
+          pending.clear();
         }
         if (op !== 'ack') return;
         const accepted = field(message, 'token');
         if (accepted === token) return;
-        if (field(pending, 'protocol') !== protocol || field(pending, 'token') !== accepted) {
-          throw new Error('A state ACK has no matching recorded envelope');
-        }
-        const kind = word(field(pending, 'kind'));
-        if (kind === 'full') view = field(pending, 'view');
-        else if (kind === 'patch' && view && field(pending, 'base-token') === token) {
-          for (const change of field(pending, 'changes')) view = applyChange(view, change);
+        const envelope = pending.get(accepted);
+        if (!envelope) throw new Error('A state ACK has no matching recorded envelope');
+        pending.delete(accepted);
+        const kind = word(field(envelope, 'kind'));
+        if (kind === 'full') view = field(envelope, 'view');
+        else if (kind === 'patch' && view && field(envelope, 'base-token') === token) {
+          for (const change of field(envelope, 'changes')) view = applyChange(view, change);
         } else throw new Error('A recorded state patch has no matching base');
         token = accepted;
-        pending = null;
         const sample = timelineSample(view, token);
         if (sample) {
           if (samples.length === 4096) samples.splice(0, 2048);
@@ -175,12 +183,12 @@ export const captureGeometry = page => page.evaluate(() => {
   const ticks = [...grid.querySelectorAll('.timeline-tick')].map(el => ({
     kind: el.dataset.kind, x: el.getBoundingClientRect().x,
   }));
-  const causal = [...document.querySelectorAll('#timeline-panel .timeline-section[data-source=causal]')].map(el => ({
+  const boundaries = selector => [...document.querySelectorAll('#timeline-panel .timeline-section' + selector)].map(el => ({
     label: el.querySelector('strong').textContent, x: el.getBoundingClientRect().x,
   }));
   return {at: performance.now(), viewport: {left: viewport.x, right: viewport.right, centre},
     grid: {x: grid.getBoundingClientRect().x, ppb: Number(grid.dataset.ppb), origin: Number(grid.dataset.origin)},
-    ticks, causal};
+    ticks, causal: boundaries('[data-source=causal]'), predicted: boundaries('[data-state=predicted]')};
 });
 
 export const captureMotion = (page, duration) => page.evaluate(duration => new Promise(resolve => {
@@ -205,33 +213,52 @@ export const captureMotion = (page, duration) => page.evaluate(duration => new P
 const usable = sample => Number.isFinite(sample?.at) && Number.isFinite(sample.beat) && !sample.error;
 const sameOwner = (a, b) => a.epoch === b.epoch && a.showId === b.showId && a.runtimeId === b.runtimeId;
 const geometryKey = sample => JSON.stringify([sample.causal, sample.ticks]);
+const sameRows = (actual, expected, match) => actual.length === expected.length &&
+  actual.every((row, index) => match(row, expected[index]));
 
 export function compareGeometry(probe, samples) {
   // An ACK precedes the UI's render. Use a stable source bracket rather than
   // attribute a DOM read to whichever network packet happened to arrive last.
   const bracket = samples.filter(sample => usable(sample) && sample.at >= probe.at - 120 && sample.at <= probe.at + 35);
   const first = bracket[0];
+  const {ppb, x, origin} = probe.grid;
+  const {left, right, centre} = probe.viewport;
+  // Both clipping halves share the ruler's coordinates.
+  const xForBeat = beat => x + (beat - origin) * ppb;
+  const future = x => x >= centre + 1 && x <= right - 1;
+  // The query prefetched beyond the viewport may gain or lose offscreen blocks.
+  const forecast = sample => sample.predicted.filter(row => future(xForBeat(row.beat)));
+  const predicted = first ? forecast(first) : [];
+  // Matched reference positions can move fractionally as the owner refits the lock.
+  const stableForecast = sample => sameRows(forecast(sample), predicted,
+    (row, anchor) => row.label === anchor.label && Math.abs(row.beat - anchor.beat) * ppb <= 0.5);
   if (!first || !bracket.some(sample => sample.at <= probe.at && !sample.stale) ||
       !bracket.some(sample => sample.at > probe.at && !sample.stale) ||
-      !bracket.every(sample => sameOwner(first, sample) && geometryKey(first) === geometryKey(sample))) {
+      !bracket.every(sample => sameOwner(first, sample) && geometryKey(first) === geometryKey(sample) && stableForecast(sample))) {
     return {status: 'unqualified', reason: 'No stable acknowledged geometry across the DOM read'};
   }
-  const xForBeat = beat => probe.grid.x + (beat - probe.grid.origin) * probe.grid.ppb;
-  const matches = (drawn, expected, identity) => drawn.length === expected.length &&
-    drawn.every((row, index) => row[identity] === expected[index][identity] &&
-      Math.abs(row.x - xForBeat(expected[index].beat)) <= 2);
-  if (!matches(probe.ticks, first.ticks, 'kind') || !matches(probe.causal, first.causal, 'label')) {
-    return {status: 'mismatch', ownerTokens: bracket.map(sample => sample.token)};
-  }
+  const matches = (drawn, expected, identity) => sameRows(drawn, expected, (row, source) =>
+    row[identity] === source[identity] && Math.abs(row.x - xForBeat(source.beat)) <= 2);
+  const ownerTokens = bracket.map(sample => sample.token);
+  const drawnForecast = probe.predicted.filter(row => future(row.x));
+  const checks = {ticks: matches(probe.ticks, first.ticks, 'kind'), causal: matches(probe.causal, first.causal, 'label'),
+    predicted: matches(drawnForecast, predicted, 'label')};
+  const mismatches = Object.keys(checks).filter(group => !checks[group]);
+  if (mismatches.length) return {status: 'mismatch', ownerTokens, mismatches};
+
+  const positions = (drawn, expected) => drawn.map((row, index) => {
+    const {beat, label} = expected[index];
+    const expectedX = xForBeat(beat);
+    return {label, beat, x: row.x, expectedX, errorPx: Math.abs(row.x - expectedX)};
+  });
   const phrase = probe.ticks.filter(tick => tick.kind === 'phrase').map(tick => tick.x);
-  const visible = probe.causal.flatMap((row, index) => row.x >= probe.viewport.left + 1 && row.x <= probe.viewport.centre
-    ? [{x: row.x, beat: first.causal[index].beat, phraseErrorPx: Math.min(...phrase.map(tick => Math.abs(tick - row.x)))}]
-    : []);
+  const visible = positions(probe.causal, first.causal)
+    .filter(row => row.expectedX >= left + 1 && row.expectedX <= centre)
+    .map(row => ({...row, phraseErrorPx: Math.min(...phrase.map(tick => Math.abs(tick - row.x)))}));
   if (visible.length === 0 || phrase.length === 0) return {status: 'unqualified', reason: 'No visible causal boundary or phrase tick'};
   return {
     status: visible.some(row => row.phraseErrorPx > 2) ? 'aligned-with-owner-off-phrase' : 'aligned-with-owner-on-phrase',
-    ownerTokens: bracket.map(sample => sample.token),
-    visible,
+    ownerTokens, visible, predictedVisible: positions(drawnForecast, predicted),
   };
 }
 
