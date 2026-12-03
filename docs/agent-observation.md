@@ -49,6 +49,11 @@ token store: the HTTP body is the canonical wire JSON of what
 `show/agent-observation` returns, and a session started at the REPL continues
 over HTTP.
 
+In Studio, **Debug → Agent observation** reads snapshots and deltas from
+these endpoints on demand. The view shows its session ID and the wire token,
+digest, and wake reasons for each read. See the
+[Studio Debug guide](studio-debug.md#agent-observation).
+
 ## Sessions and bases
 
 Each consumer names a `session` (a short identifier). A reader without one
@@ -444,5 +449,4 @@ Audio sections and feel, human holds and recent commands,
 `budgets.forecast` ([#830](https://github.com/tolgraven/tolglow/issues/830)),
 L2–L4 look layers, push cadence and the reserved wake reasons, the
 `translation` kind ([#888](https://github.com/tolgraven/tolglow/issues/888)),
-a catalogue limited per session to the cues that session may use, and a
-Studio view of the observation.
+and a catalogue limited per session to the cues that session may use.

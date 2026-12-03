@@ -7,7 +7,8 @@
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
-(def scenarios {"assistant-layout" "dev/studio/assistant-layout-qa.mjs"
+(def scenarios {"agent-observation" "dev/studio/agent-observation-browser-qa.mjs"
+                "assistant-layout" "dev/studio/assistant-layout-qa.mjs"
                 "audience-zones" "dev/studio/audience-zones-qa.mjs"
                 "event-feed-layout" "dev/studio/event-feed-layout-qa.mjs"
                 "keyframe-ceilings" "dev/studio/keyframe-browser-qa.mjs"

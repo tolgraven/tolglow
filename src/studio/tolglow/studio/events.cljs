@@ -174,10 +174,11 @@
 
 (defn http!
   "Fetch `path`. `on-success` gets the decoded response; `on-failure` gets an
-  error message. With `on-uncertain`, a definite refusal goes to
+  error message. With `json-text?`, a successful JSON response is returned
+  as its original text. With `on-uncertain`, a definite refusal goes to
   `on-rejection`, when given, as the whole acknowledgement (with its
   :details), and an uncertain outcome to `on-uncertain`."
-  [{:keys [path body typed? raw-response? on-success on-failure on-uncertain on-rejection timeout-ms]}]
+  [{:keys [path body typed? raw-response? json-text? on-success on-failure on-uncertain on-rejection timeout-ms]}]
   (let [controller (js/AbortController.)
         timeout (js/setTimeout #(.abort controller) (or timeout-ms 5000))]
     (-> (js/fetch path
@@ -192,10 +193,11 @@
                      (.then (fn [text]
                               (let [type (or (.get (.-headers response) "content-type") "")
                                     status (.-status response)
+                                    json? (str/includes? type "application/json")
                                     data (cond
                                            (str/includes? type "application/transit+json")
                                            (let [v (transit/decode text)] (if raw-response? v (projection/presentation v)))
-                                           (str/includes? type "application/json")
+                                           json?
                                            (js->clj (js/JSON.parse text) :keywordize-keys true)
                                            :else {:message text})
                                     rejected? (contains? #{:rejected "rejected"} (:status data))]
@@ -205,7 +207,7 @@
                                                     (cond-> {::definite-http-failure true}
                                                       rejected? (assoc ::rejection (assoc data :status :rejected))))
                                            (js/Error. (str (error-message data)))))
-                                  data)))))))
+                                  (if (and json? json-text?) text data))))))))
         (.then #(dispatch-result on-success %))
         (.catch (fn [error]
                   (let [{::keys [definite-http-failure rejection]} (ex-data error)]
