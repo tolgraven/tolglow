@@ -50,6 +50,15 @@
   (show/submit! runtime :command {:op :cue/launch :cue-id id :source source
                                  :launch {:mode :persistent}}))
 
+(defn- capture-runtime [model options packets events]
+  (show/create-runtime
+   (merge {:model model :recovery false :workspace-options nil :worker-timeout-ms 10000
+           :sink {:description {:type :capture :network false}
+                  :send! (fn [universes _]
+                           (swap! packets conj (update-vals universes #(mapv (fn [x] (bit-and 255 x)) %))))}
+           :event-admit (fn [m xs] (swap! events into xs) {:model m :deliveries []})}
+          options)))
+
 (defn- capture [model effect cue ids {:keys [guard? source solo? scene?]}]
   (let [packets (atom [])
         events (atom [])
@@ -57,13 +66,7 @@
         model (cond-> (-> model (add-cue blue {:id :ambient-blue :effect-id :ambient-blue :version 1})
                          (add-cue effect cue))
                 solo? (add-cue effect operator-cue))
-        runtime (show/create-runtime {:model model :flash-guard? guard? :recovery false :workspace-options nil
-                                      :worker-timeout-ms 10000
-                                      :sink {:description {:type :capture :network false}
-                                             :send! (fn [universes _]
-                                                      (swap! packets conj (update-vals universes
-                                                                                       #(mapv (fn [x] (bit-and 255 x)) %))))}
-                                      :event-admit (fn [m xs] (swap! events into xs) {:model m :deliveries []})})
+        runtime (capture-runtime model {:flash-guard? guard?} packets events)
         patch (render/compile-patch (get-in model [:rig :fixtures]))
         first-pixel (get-in patch [:by-id (first ids) :compiled-channels :red :coarse])
         ambient (mapv #(get-in patch [:by-id % :compiled-channels :blue :coarse]) ambient-ids)]
@@ -138,3 +141,94 @@
     (is (= 5 (peak-rises (:bytes on))))
     (is (= (:bytes off) (:bytes on)))
     (is (not-any? :limiting? (:reports on)))))
+
+(def ^:private head-ids (mapv :id heads))
+
+(defn- pulse [ms]
+  (fx/pulse {:period {:ms ms} :phase 0.5}))
+
+(defn- writer-capture [model launches options]
+  (let [packets (atom [])
+        model (reduce (fn [model [effect _ priority]]
+                        (add-cue model effect {:id (:id effect) :version 1
+                                              :effect-id (:id effect) :priority priority}))
+                      model launches)
+        patch (render/compile-patch (get-in model [:rig :fixtures]))
+        runtime (capture-runtime model options packets (atom []))]
+    (try
+      (let [acks (mapv (fn [[effect source _]] (start runtime (:id effect) source)) launches)
+            reports (mapv (fn [time]
+                            (show/tick! runtime time)
+                            (let [{:keys [status instances output]} (show/snapshot runtime)]
+                              (assert (and (nil? (:error status)) (not-any? :fault instances)) (pr-str status))
+                              (select-keys output [:flash-guard :lighting-budget])))
+                          (range 0 1200 frame-ms))]
+        (doseq [ack acks] (is (= :accepted (:status (deref ack 1000 {})))))
+        (is (= 48 (count @packets)))
+        {:packets @packets :reports reports :patch patch})
+      (finally (show/stop! runtime)))))
+
+(defn- bytes-at [{:keys [patch packets]} target attr]
+  (let [address (get-in patch [:by-id target :compiled-channels attr :coarse])]
+    (mapv #(get-in % address) packets)))
+
+(deftest neutral-max-does-not-attribute-human-pulses-to-an-agent
+  (let [model (assoc (control/new-show) :rig {:fixtures heads})
+        human (fx/effect :human-white {:targets head-ids}
+                (fx/color [1 1 1]) (fx/intensity (pulse 200)))
+        neutral (fx/effect :agent-max-zero {:targets head-ids}
+                  (fx/intensity 0 {:blend :max}))]
+    (doseq [options [{:batch? false} {:batch? true} {:batch? true :compute-backend :distributed}]]
+      (let [off (writer-capture model [[human operator 10]] options)
+            on (writer-capture model [[human operator 10] [neutral agent-source 20]]
+                               (assoc options :flash-guard? true))]
+        (is (= 5 (peak-rises (bytes-at off source-id :red))))
+        (is (= (:packets off) (:packets on)))
+        (is (not-any? #(get-in % [:flash-guard :limiting?]) (:reports on)))
+        (is (= #{0} (set (keep #(get-in % [:flash-guard :guarded-heads]) (:reports on)))))))))
+
+(deftest shared-parent-dimmer-pulses-are-guarded-on-the-visible-children
+  (let [fixtures (into [{:id :parent :universe 1 :address 25 :channels {:dimmer 1}}
+                        {:id :bystander :universe 2 :address 1 :channels {:red 1 :green 2 :blue 3}}]
+                       (map #(assoc % :fixture-id :parent) heads))
+        model (-> (control/new-show)
+                  (assoc :rig {:fixtures fixtures})
+                  (assoc-in [:settings :lighting-budget]
+                            {:enabled? true :global {:limit 1.0 :standby-level 0.1}}))
+        constant (fx/effect :operator-colour {:targets (conj head-ids :bystander)} (fx/color [1 1 1]))
+        driver (fx/effect :shared-parent-pulse {:targets [:parent]} (fx/intensity (pulse 200)))
+        launches [[constant operator 10] [driver agent-source 20]]
+        off (writer-capture model launches {})
+        on (writer-capture model launches {:flash-guard? true})
+        driver-off (bytes-at off :parent :dimmer)
+        driver-on (bytes-at on :parent :dimmer)
+        rgb-off (bytes-at off source-id :red)
+        rgb-on (bytes-at on source-id :red)
+        combined #(mapv (fn [parent red] (/ (* parent red) 255.0)) %1 %2)
+        held (first (keep-indexed (fn [i report] (when (get-in report [:flash-guard :held-heads]) i)) (:reports on)))]
+    (is (= 5 (peak-rises (combined driver-off rgb-off))))
+    (is (= 3 (peak-rises (combined driver-on rgb-on))))
+    (is (= driver-off driver-on))
+    (is (= (bytes-at off :bystander :red) (bytes-at on :bystander :red)))
+    (is (some? held))
+    (when (some? held)
+      (let [unheld (get-in off [:reports held :lighting-budget :global])
+            limited (get-in on [:reports held :lighting-budget :global])
+            child (nth (combined driver-on rgb-on) held)
+            expected (+ 1.0 (* (count head-ids) (/ child 255.0)))]
+        (is (= 8 (get-in on [:reports held :flash-guard :held-heads])))
+        (is (= 9.0 (:requested-watts unheld) (:requested-watts limited) (:used-watts unheld)))
+        (is (< (abs (- expected (:used-watts limited))) 1e-9))
+        (is (= 1 (:active-count limited)))
+        (is (= 8 (:shed-count limited)))))))
+
+(deftest repeated-rises-on-one-small-head-do-not-increase-its-area
+  (let [model (assoc (control/new-show) :rig {:fixtures heads})
+        fast (fx/effect :small-fast-pulse {:targets [source-id]}
+               (fx/color [1 1 1]) (fx/intensity (pulse 50)))
+        launches [[fast agent-source 20]]
+        off (writer-capture model launches {})
+        on (writer-capture model launches {:flash-guard? true})]
+    (is (> (peak-rises (bytes-at off source-id :red)) 3))
+    (is (= (:packets off) (:packets on)))
+    (is (not-any? #(get-in % [:flash-guard :limiting?]) (:reports on)))))

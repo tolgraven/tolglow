@@ -98,12 +98,21 @@ remains immutable; no scratch escapes to state or another worker.
 Pass `{:flash-guard? true}` to `tolglow.show/create-runtime` to opt the show
 owner into this mitigation for the lifetime of that runtime. Tolglow checks
 the emitted light after output response and the lighting budget. It uses
-the committed launch source and the actual emission writers after solo,
-mute and layer selection. It holds a rise from a directly agent-launched
-cue when a quarter of the modeled rig area would exceed three rises per
-second. A fixture shared with an agent writer has one combined light output.
+the committed launch source and emission ownership after solo, mute and
+layer selection. A parent dimmer counts toward the light it controls on its
+children. Sampled zero MAX and ADD writes and known deferred zeros contribute
+no light ownership.
+It holds a rise from a directly agent-launched cue when a quarter of the
+modeled rig area would exceed three rises per second. Each head contributes
+its area once within a concurrent crossing window.
 
 A guard hold attenuates the completed frame’s dimmer or emitter bytes.
+Budget usage is measured from those final bytes. A fixture shared with an
+agent writer has one combined light output. Attribution for nonzero
+competing blends and dynamic deferred compute fields follows the contribution
+structure. Scene overlap and physical light levels still require separate
+validation.
+
 Read `[:output :flash-guard]` in the running REPL snapshot or Studio's show
 projection. A `:lighting/flash-guard` event reports the start and end of
 limiting. The output scheduler presents these completed packets using the

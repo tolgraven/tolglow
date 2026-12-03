@@ -104,11 +104,11 @@
                           [id next crossed?]))
                       guarded)
         crossed (into [] (keep (fn [[id _ crossed?]] (when crossed? id))) entries)
-        crossing-area (reduce + 0.0 (map weights crossed))
         step-ms (when-let [before (:step-time history)] (- now before))
         times (expired-timestamps (:times history) now (if (and step-ms (< 0 step-ms 50)) step-ms nominal-frame-ms))
         recent (into [] (drop-while #(<= (first %) (- now concurrent-ms))) (:recent-crossings history))
-        flash? (and (pos? crossing-area) (>= (+ crossing-area (reduce + 0.0 (map second recent))) area))
+        flash? (and (seq crossed)
+                    (>= (transduce (comp (distinct) (map weights)) + 0.0 (concat (mapcat second recent) crossed)) area))
         hold? (and flash? (>= (count times) limit-hz))
         next-heads (into {} (map (fn [[id state]] [id state])) entries)
         gains (when hold?
@@ -124,7 +124,7 @@
                                next-heads crossed))
                      next-heads)
         times (cond-> times (and flash? (not hold?)) (conj now))
-        recent (cond hold? recent flash? [] (pos? crossing-area) (conj recent [now crossing-area]) :else recent)
+        recent (cond hold? recent flash? [] (seq crossed) (conj recent [now crossed]) :else recent)
         until (if hold? (+ now window-ms) (expiry history now))
         report (cond-> {:scope :direct-agent-launch :limit-hz limit-hz :area area
                         :rate-hz (count times) :limiting? (some? until) :guarded-heads (count guarded)}

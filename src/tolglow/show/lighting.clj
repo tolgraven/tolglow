@@ -106,7 +106,10 @@
                     {:state (flash-guard/idle history time-ms)}
                     (flash-guard/advance history model patch plan (when same-rig? (:output before))
                                          budgeted blocks time-ms)))
-        delivered (or (:frame guarded) budgeted)
+        guarded-frame (or (:frame guarded) budgeted)
+        delivered (if (and budget-context (not (identical? budgeted guarded-frame)))
+                    (budget/measure-delivery budget-context shaped-frame guarded-frame)
+                    guarded-frame)
         scoring? (get-in settings [:lighting-activity :enabled?])
         scored (when scoring?
                  (activity/advance-meter (:activity previous) patch plan delivered blocks time-ms))]
