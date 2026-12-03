@@ -15,6 +15,7 @@
             [tolglow.registry :as registry]
             [tolglow.aim-paths :as aim-paths]
             [tolglow.authoring.variation-control :as variations]
+            [tolglow.cue-staging :as cue-staging]
             [tolglow.cue-timing :as cue-timing]
             [tolglow.persistence.audio :as saved-audio]
             [tolglow.compiler :as compiler]
@@ -47,6 +48,7 @@
             [afterglow.runtime.keyframes.storage :as keyframe-storage]
             [tolglow.rig.pixel-storage :as pixel-storage]
             [tolglow.event-subscribers :as event-subscribers]
+            [tolglow.human-holds :as human-holds]
             [tolglow.integrations.live-sync :as live-sync]
             [tolglow.repl.sessions :as repl-manager]
             [tolglow.sensors :as sensors]
@@ -56,6 +58,7 @@
             [tolglow.knobs :as knobs]
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.knob-presets :as knob-presets]
+            [tolglow.agent-goals :as agent-goals]
             [tolglow.integrations.audio-return :as audio-return]
             [tolglow.integrations.section-patterns :as section-patterns]
             [tolglow.integrations.ableton :as ableton])
@@ -396,11 +399,19 @@
   (when (contains? (:extensions model) video-history/state-key)
     (check! (video-history/valid-saved-state? (get-in model [:extensions video-history/state-key]))
             [:extensions video-history/state-key] "Invalid video edit history"))
+  ;; Operator goals for the agent (#857). Structure only: a meter change must
+  ;; never make a show unsavable, so meter-dependent order is the command's check.
+  (when (contains? (:extensions model) agent-goals/state-key)
+    (check! (agent-goals/valid-saved-state? (get-in model agent-goals/state-path))
+            agent-goals/state-path "Invalid agent goals"))
   (check! (map? (:settings model {})) [:settings] "Settings must be an explicit portable map")
   (try (group-channels/validate-state! model)
        (catch clojure.lang.ExceptionInfo error
          (fail! (:path (ex-data error) [:settings :effect-group-channels]) (ex-message error))))
   (when-let [s (get-in model [:settings :fog-control])] (fog-control/settings s))
+  (when-let [s (get-in model [:settings human-holds/settings-scope])]
+    (try (human-holds/validate-settings! s)
+         (catch clojure.lang.ExceptionInfo error (fail! [:settings human-holds/settings-scope] (ex-message error)))))
   ;; Control surfaces and links (#705, #706): a malformed link would break every snapshot.
   (try (surface/validate-state! model)
        (when-let [s (get-in model [:settings :controllers])] (surface/validate-settings! s))
@@ -541,7 +552,9 @@
                (contains? document :model)
                (every? #{:schema-version :model :frame-output} (keys document)))
           [] "Expected a schema-2 show document")
-  (let [document (update document :model (comp validate-model restore-auto))]
+  ;; Loading repairs before validating: an older auto config is restored, and a
+  ;; saved goal that breaks a since-tightened rule is dropped and reported (#857).
+  (let [document (update document :model (comp validate-model agent-goals/restore restore-auto))]
     (when (contains? document :frame-output)
       (validate-frame-output (:model document) (:frame-output document)))
     document))
@@ -604,10 +617,13 @@
     ;; predictive windows. The restore path can regenerate them safely.
     ;; An unkept generated knob candidate (#667) is a draft, never saved.
     (cond-> {:schema-version schema-version
-             :model (validate-model (save-auto (prepare-edit-history (cue-timing/without-queue
-                                                                       (cond-> (dissoc model :knob-candidates)
-                                                                         ;; Version 1 when no knob needs version 2 (#667).
-                                                                         (:knobs model) (update :knobs knobs/saved-state))))))}
+             :model (-> (dissoc model :knob-candidates)
+                        (cond-> (:knobs model) (update :knobs knobs/saved-state))
+                        cue-timing/without-queue
+                        cue-staging/without-stages
+                        prepare-edit-history
+                        save-auto
+                        validate-model)}
       (and (some? frame-output) (not sampled?)) (assoc :frame-output (validate-frame-output model frame-output)))))
 
 (defn freeze
@@ -660,7 +676,7 @@
           [:current-model] "Current model needs valid epoch/revision")
   ;; Device sessions never survive a restore, so every surface loads detached.
   ;; Document validation also repairs an older saved auto config (restore-auto).
-  (let [saved (-> (:model (validate-document! document)) cue-timing/without-queue saved-audio/restore validate-model audio-return/disarm
+  (let [saved (-> (:model (validate-document! document)) cue-timing/without-queue cue-staging/without-stages saved-audio/restore validate-model audio-return/disarm
                   surface/detach-all)
         epoch (inc (max (:epoch current-model) (:epoch saved)))
         ordered (sort-by (juxt :order :id) (vals (:instances saved)))

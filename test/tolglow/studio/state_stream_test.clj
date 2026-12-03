@@ -24,7 +24,8 @@
             [tolglow.transit :as transit])
   (:import [java.io StringReader]
            [java.net URI]
-           [java.net.http HttpClient WebSocket WebSocket$Listener]
+           [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers
+            WebSocket WebSocket$Listener]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent CountDownLatch LinkedBlockingQueue TimeUnit]
@@ -114,6 +115,14 @@
     (let [result (get-in frame [:view :subscriptions query])]
       (and (contains? result :value) (not (:stale result)) (not (:error result))
            (matches? (:value result))))))
+
+(defn- subscribe-and-await-value! [client query value]
+  (let [cursor (atom nil)]
+    (await-stream-state! client cursor :reader-baseline #(= :full (:kind %)))
+    (send-control client {:op :queries :queries [query]})
+    (let [frame (await-stream-state! client cursor [:first-sample query]
+                                     (fresh-result? query #{value}))]
+      (is (= {:value value} (get-in frame [:view :subscriptions query]))))))
 
 (deftest queued-checkpoint-results-follow-the-actual-owner-commit
   (let [directory (.toFile (Files/createTempDirectory "tolglow-checkpoint-stream-" (make-array FileAttribute 0)))
@@ -227,6 +236,121 @@
                   (is (= 1 (get-in restart [:identity :epoch])))
                   (is (= [] (get-in restart [:view :history-command-outcomes]))))))
             (finally (.abort ^WebSocket (:socket client))))))
+      (finally (show/stop! runtime) (.stop server)))))
+
+(defn- post-staged-command [^HttpClient client port command]
+  (let [url (URI. (str "http://127.0.0.1:" port "/api/command"))
+        request (-> (HttpRequest/newBuilder url)
+                    (.header "Accept" "application/transit+json")
+                    (.header "Content-Type" "application/transit+json")
+                    (.POST (HttpRequest$BodyPublishers/ofString (transit/encode command)))
+                    (.build))]
+    (.sendAsync client request (HttpResponse$BodyHandlers/ofString))))
+
+(defn- await-queued-stage! [runtime command-id]
+  (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/SECONDS 5))
+        queue ^LinkedBlockingQueue (:queue runtime)]
+    (loop []
+      (if-let [message (some #(when (= command-id (get-in % [:payload :command-id])) %)
+                             (seq (.toArray queue)))]
+        message
+        (if (< (System/nanoTime) deadline)
+          (do (Thread/sleep 5) (recur))
+          (throw (ex-info "Expected a stage action in the owner queue" {:command-id command-id})))))))
+
+(deftest admitted-staged-actions-push-owner-replies-after-pending-http-or-client-abort
+  (let [runtime (show/create-runtime {:workers 1 :workspace-options nil})
+        raw (studio/handler runtime)
+        app (access/listener-handler raw {})
+        server (jetty/run-jetty app {:host "127.0.0.1" :port 0 :join? false})
+        port (.getLocalPort (first (.getConnectors server)))
+        http (HttpClient/newHttpClient)
+        scope {:runtime-id (:id runtime) :epoch 0 :source {:session-id "late-staging"}}
+        post #(post-staged-command http port (merge scope %))
+        pending-http {:status :pending :message "Command remains queued"}]
+    (try
+      (let [start (show/submit! runtime {:op :cue-stage/open :cue-id :ember :stage-id "warm"})]
+        (show/tick! runtime 0)
+        (is (= :accepted (:status @start))))
+      (let [client (connect server "late-staging")]
+        (try
+          (let [baseline (receive client)
+                cursor (atom baseline)
+                warm (first (get-in baseline [:view :staged-cues]))
+                open {:op :cue-stage/open :cue-id :ember :stage-id "later" :command-id "late-open"}
+                launch {:op :cue-stage/launch :stage-id "warm" :stage-sequence (:sequence warm)
+                        :expected-effect-version (dec (:effect-version warm)) :command-id "late-launch"}
+                safe-cancel {:op :cue-stage/cancel :stage-id "warm" :stage-sequence (:sequence warm)
+                             :command-id "aborted-cancel"}
+                requests [(post open) (post launch)]
+                _ (await-queued-stage! runtime "late-launch")
+                ;; Keep Cancel behind Launch so the latter observes the same opening.
+                cancelled (post safe-cancel)
+                _ (await-queued-stage! runtime "aborted-cancel")]
+            (is (nil? (get-in baseline [:view :staged-command-outcomes])))
+            (is (.cancel ^java.util.concurrent.CompletableFuture cancelled true))
+            (doseq [request requests]
+              (let [reply (.get ^java.util.concurrent.CompletableFuture request 12 TimeUnit/SECONDS)]
+                (is (= [200 pending-http] [(.statusCode reply) (transit/decode (.body reply))]))))
+            (show/tick! runtime 12)
+            (show/tick! runtime 13)
+            (acknowledge client baseline)
+            (let [next (await-stream-state! client cursor :late-staged-actions
+                                           #(= 3 (count (get-in % [:view :staged-command-outcomes]))))
+                  view (:view next)
+                  outcomes (into {} (map (juxt :command-id identity)) (:staged-command-outcomes view))]
+              (is (= [:cue-stage/open 0 "later" 1 :accepted]
+                     (mapv (get outcomes "late-open") [:op :epoch :stage-id :stage-sequence :status])))
+              (is (= [:cue-stage/launch 0 "warm" 0 :rejected :stage-revised]
+                     (mapv (get outcomes "late-launch") [:op :epoch :stage-id :stage-sequence :status :code])))
+              (is (= [:cue-stage/cancel 0 "warm" 0 :accepted]
+                     (mapv (get outcomes "aborted-cancel") [:op :epoch :stage-id :stage-sequence :status])))
+              (is (= ["later"] (mapv :stage-id (:staged-cues view))))
+              (is (empty? (:history-command-outcomes view)))
+              (is (nil? (:staged-command-outcomes (show/snapshot runtime))))
+              (is (every? #(not-any? % [:authority :operator-id :source :details]) (vals outcomes))))
+            (let [launch-later {:op :cue-stage/launch :stage-id "later" :stage-sequence 1
+                                :command-id "grid-launch" :grid {:bars 1}}
+                  scheduled (post launch-later)]
+              (await-queued-stage! runtime "grid-launch")
+              (show/tick! runtime 125)
+              (let [reply (.get scheduled 5 TimeUnit/SECONDS)]
+                (is (= 200 (.statusCode reply)))
+                (is (= {:status :pending :command-id "grid-launch"}
+                       (select-keys (transit/decode (.body reply)) [:status :command-id]))))
+              (send-control client {:op :resync})
+              (let [full (await-stream-state! client cursor :staged-resync
+                                             #(and (= :full (:kind %)) (= 4 (count (get-in % [:view :staged-command-outcomes])))))
+                    view (:view full)]
+                (is (= [:cue-stage/launch 1 :pending] (mapv (peek (:staged-command-outcomes view)) [:op :stage-sequence :status])))
+                (is (= ["grid-launch" :scheduled] (mapv (first (:staged-cues view)) [:launch-command-id :status]))))
+              (let [retry (post launch-later)]
+                (await-queued-stage! runtime "grid-launch")
+                (show/tick! runtime 126)
+                (.get retry 5 TimeUnit/SECONDS)
+                (is (= 4 (count (:staged-command-outcomes (studio/stream-view runtime @(:state runtime))))))))
+            (let [command (merge scope {:op :cue-stage/open :cue-id :ember :stage-id "raw" :command-id "raw-open"
+                                        :tolglow.cue-staging/stream-outcome? true})
+                  untrusted (future (raw {:request-method :post :uri "/api/command"
+                                         :headers {"host" "localhost" "accept" "application/transit+json"
+                                                   "content-type" "application/transit+json"}
+                                         :body (StringReader. (transit/encode command))}))]
+              (await-queued-stage! runtime "raw-open")
+              (show/tick! runtime 130)
+              (is (= :accepted (:status (transit/decode (:body (deref untrusted 2000 nil))))))
+              (is (= 4 (count (:staged-command-outcomes (studio/stream-view runtime @(:state runtime)))))))
+            (let [restart (show/submit! runtime {:op :show/restart})]
+              (show/tick! runtime 140)
+              (is (= :accepted (:status @restart)))
+              (let [reset (await-stream-state! client cursor :stage-restart #(= 1 (get-in % [:identity :epoch])))]
+                (is (nil? (get-in reset [:view :staged-command-outcomes])))))
+            (let [late-old (post (assoc open :command-id "old-epoch-open"))]
+              (await-queued-stage! runtime "old-epoch-open")
+              (show/tick! runtime 145)
+              (let [reply (.get late-old 5 TimeUnit/SECONDS)]
+                (is (= [422 :rejected] [(.statusCode reply) (:status (transit/decode (.body reply)))])))
+              (is (nil? (:staged-command-outcomes (studio/stream-view runtime @(:state runtime)))))))
+          (finally (.abort ^WebSocket (:socket client)))))
       (finally (show/stop! runtime) (.stop server)))))
 
 (deftest clients-get-the-latest-committed-show-at-their-own-pace
@@ -767,9 +891,7 @@
             healthy (connect server "healthy&view=queries")]
         (try
           (doseq [[client query] [[broken [::broken]] [healthy [::healthy]]]]
-            (acknowledge client (receive client))
-            (send-control client {:op :queries :queries [query]})
-            (is (= {:value :blue} (get-in (receive client) [:view :subscriptions query]))))
+            (subscribe-and-await-value! client query :blue))
           (is (= 2 (count (.getWatches observed))))
           (stream/close! hub)
           (doseq [client [broken healthy]]
@@ -799,9 +921,7 @@
       (stream/publish! hub {:model {:show-id :fixture-show :epoch 0}})
       (let [reader (connect server "reader&view=queries")]
         (try
-          (acknowledge reader (receive reader))
-          (send-control reader {:op :queries :queries [query]})
-          (is (= {:value :blue} (get-in (receive reader) [:view :subscriptions query])))
+          (subscribe-and-await-value! reader query :blue)
           (send-control reader {:op :queries :queries []})
           (is (.await closing 3 TimeUnit/SECONDS))
           (let [shutdown (future (stream/close! hub) :stopped)]
@@ -881,9 +1001,7 @@
       (stream/publish! hub {:model {:show-id :fixture-show :epoch 0}})
       (let [reader (connect server "invalid&view=queries")]
         (try
-          (acknowledge reader (receive reader))
-          (send-control reader {:op :queries :queries [query]})
-          (is (= {:value :blue} (get-in (receive reader) [:view :subscriptions query])))
+          (subscribe-and-await-value! reader query :blue)
           (send-control reader {:op :invalid})
           (is (.await closing 3 TimeUnit/SECONDS))
           (is (= [1008 "Invalid stream control"] (deref (:closed reader) 3000 nil)))
@@ -961,9 +1079,7 @@
             other-reader (connect server "scoped-healthy&view=queries")]
         (try
           (doseq [[client query] [[first-reader broken] [other-reader healthy]]]
-            (acknowledge client (receive client))
-            (send-control client {:op :queries :queries [query]})
-            (is (= {:value (second query)} (get-in (receive client) [:view :subscriptions query]))))
+            (subscribe-and-await-value! client query (second query)))
           (stream/close! hub)
           (doseq [client [first-reader other-reader]]
             (is (= [1001 "Studio stopped"] (deref (:closed client) 3000 nil))))
@@ -1633,17 +1749,25 @@
 (deftest grouped-and-capped-surfaces-leave-the-pool-to-the-others
   ;; Pad-like leases share a :sample-group: a blocked one holds one thread and
   ;; the rest queue behind it in pass order. An ungrouped surface holds at most
-  ;; four threads. A timeline-like surface still samples on time.
-  (let [release (promise) entered (AtomicInteger.) order (atom [])
+  ;; four threads. The timeline can finish while both other surfaces stay blocked.
+  (let [release (promise) release-timeline (promise) entered (AtomicInteger.) order (atom [])
+        active-pads (AtomicInteger.) peak-pads (atom 0)
         pads (fn [[_ i]] {:sample-group ::pad-service
                           :sample! (fn [committed]
-                                     (swap! order conj [i (frame-of committed)])
-                                     (when (and (zero? i) (= 1 (frame-of committed))) (deref release bound-ms nil))
-                                     {:pad i :frame (frame-of committed)})})
+                                     (swap! peak-pads max (.incrementAndGet active-pads))
+                                     (try
+                                       (swap! order conj [i (frame-of committed)])
+                                       (when (and (zero? i) (= 1 (frame-of committed))) (deref release bound-ms nil))
+                                       {:pad i :frame (frame-of committed)}
+                                       (finally (.decrementAndGet active-pads))))})
+        timeline (fn [committed]
+                   (let [frame (frame-of committed)]
+                     (when (= 1 frame) (deref release-timeline bound-ms nil))
+                     {:frame frame}))
         store (query-stream/create (constantly nil) (fn [])
                                    {::pads pads
                                     ::stuck (blocking-surface entered release)
-                                    ::timeline (fn [_] {:sample! (fn [committed] {:frame (frame-of committed)})})}
+                                    ::timeline (fn [_] {:sample! timeline})}
                                    {:sample-wait-ms 100})
         pad-queries (mapv #(vector ::pads %) (range 5))
         stuck-queries (mapv #(vector ::stuck %) (range 6))
@@ -1651,21 +1775,38 @@
         sources (mapv (fn [n] {:model {:frame-number n}}) (range 2))
         source #(nth sources %)
         leases (query-stream/reconcile! store (source 0) (set all))
-        pass! (fn [n] (let [entries (query-stream/sample! store leases (source n))
-                            served (atom {})]
-                        (query-stream/serve-when-sampled! store entries [[:all (vec (keys entries))]]
-                                                          (fn [_] (reset! served (into {} (map (fn [[q e]] [q (query-stream/result e)])) entries))))
-                        @served))]
+        sample! #(query-stream/sample! store leases (source %))
+        serve! (fn [entries]
+                 (let [served (atom nil)]
+                   (query-stream/serve-when-sampled!
+                    store entries [[:all (vec (keys entries))]]
+                    (fn [_] (reset! served (update-vals entries query-stream/result))))
+                   @served))]
     (try
-      (is (= {:frame 0} (:value (get (pass! 0) [::timeline])))
-          "Before anything blocks, the first pass samples pads and the timeline")
-      (eventually "four stuck samplers to enter" #(= 4 (.get entered)))
-      (let [results (pass! 1)
+      (let [entries (sample! 0)]
+        (eventually "the initial timeline and pad samples to complete"
+                    #(every? (fn [q] (= 0 (get-in (query-stream/result (get entries q)) [:value :frame])))
+                             (conj pad-queries [::timeline]))))
+      (eventually "four stuck samplers to enter" #(<= 4 (.get entered)))
+      (let [entries (sample! 1)
+            results (serve! entries)
             {:keys [threads queries]} (query-stream/sampling-status store)]
-        (is (= {:value {:frame 1}} (get results [::timeline])) "The timeline is never refused")
+        (is (contains? (query-stream/awaiting entries) [::timeline]) "The timeline sample was admitted and awaited")
+        (is (= 1 (get-in queries [[::timeline] :counts :late])) "This delivery reached its deadline")
+        (is (= {:value {:frame 0} :stale {:reason :late :frame-number 0}} (get results [::timeline]))
+            "The delivery deadline serves the last timeline sample while the next one waits")
+        (deliver release-timeline true)
+        (eventually "the same timeline sample to finish while the other surfaces are still blocked"
+                    #(= {:value {:frame 1}} (query-stream/result (get entries [::timeline]))))
+        (let [current (:queries (query-stream/sampling-status store))
+              sampling? #(get-in current [% :in-flight?])]
+          (is (sampling? [::pads 0]) "The grouped pad is still blocked")
+          (is (= 4 (count (filter sampling? stuck-queries))) "Four other workers are still blocked"))
         (is (= {:late 4 :busy 2} (frequencies (map #(get-in results [% :stale :reason]) stuck-queries)))
             "Only the surface's own queries past its four threads are refused")
-        (is (<= (:live threads) 6) "The stuck surface holds four threads and the pads one, plus the timeline's")
+        (is (= 4 (.get entered)) "Only four stuck queries enter a sampler")
+        ;; The executor retains idle workers after a sample completes.
+        (is (<= (:live threads) (:max threads) 8) "Allocated workers stay within the global pool budget")
         (is (not-any? #(= :busy (get-in results [% :stale :reason])) pad-queries) "No pad is refused")
         (is (= :late (get-in results [[::pads 0] :stale :reason])) "The blocked pad is late")
         (is (every? #(or (= {:pad (second %) :frame 1} (:value (get results %)))
@@ -1678,9 +1819,13 @@
                                                        pad-queries))
       (let [frames (mapv second @order)]
         (is (= frames (sort frames)) "The pad service sees frames in pass order"))
+      (is (= 1 @peak-pads) "Grouped pads sample one at a time")
       (finally
+        (deliver release-timeline true)
         (deliver release true)
-        (query-stream/close! store false)))))
+        (query-stream/close! store false)))
+    (eventually "the closed store's sampler workers to exit"
+                #(zero? (get-in (query-stream/sampling-status store) [:threads :live])))))
 
 (deftest a-waiting-client-is-served-when-its-own-samples-finish
   (let [release (promise)
@@ -1706,25 +1851,42 @@
       (finally (deliver release true) (query-stream/close! store false)))))
 
 (deftest a-late-lease-is-awaited-again-after-several-on-time-samples
-  (let [slow? (atom true)
+  (let [query [::s]
+        release-first (promise)
         store (query-stream/create (constantly nil) (fn [])
-                                   {::s (fn [_] {:sample! (fn [c] (when @slow? (Thread/sleep 80)) {:frame (frame-of c)})})}
+                                   {::s (fn [_] {:sample! (fn [c]
+                                                           (let [frame (frame-of c)]
+                                                             (when (zero? frame) (deref release-first bound-ms nil))
+                                                             {:frame frame}))})}
                                    {:sample-wait-ms 20})
+        ;; Keep the same store state and lease, with a separate budget for
+        ;; classifying recovery flights. Each completion wait is still bounded.
+        recovery-store (assoc store :sample-wait-ms 60000)
         source (fn [n] {:model {:frame-number n}})
-        lease (get (query-stream/reconcile! store (source 0) #{[::s]}) [::s])
-        pass! (fn [n] (let [src (source n)
-                            entries (query-stream/sample! store {[::s] lease} src)
-                            awaited? (:await? (get entries [::s]))]
-                        (query-stream/serve-when-sampled! store entries [[:x [[::s]]]] (fn [_]))
-                        (query-stream/read-result store lease src)
-                        awaited?))]
+        leases (query-stream/reconcile! store (source 0) #{query})
+        sample! (fn [sample-store n] (query-stream/sample! sample-store leases (source n)))
+        await-result! (fn [entries n]
+                        (eventually (str "the query sample for frame " n)
+                                    #(= {:value {:frame n}} (query-stream/result (get entries query)))))]
     (try
-      (is (true? (pass! 0)) "A new lease is awaited")
-      (reset! slow? false)
-      (is (= [false false false true] (mapv pass! [1 2 3 4]))
-          "After its overrun, three on-time samples pass before it is awaited again")
+      (let [entries (sample! store 0)]
+        (is (= #{query} (query-stream/awaiting entries)) "A new lease is awaited")
+        (query-stream/serve-when-sampled! store entries [[:reader [query]]] (fn [_]))
+        (is (= :late (get-in (query-stream/result (get entries query)) [:stale :reason]))
+            "The first flight is still blocked at the delivery deadline")
+        (deliver release-first true)
+        (await-result! entries 0))
+      (let [awaited? (mapv (fn [n]
+                             (let [entries (sample! recovery-store n)]
+                               (await-result! entries n)
+                               (contains? (query-stream/awaiting entries) query)))
+                           [1 2 3 4])]
+        (is (= [false false false true] awaited?)
+            "After its overrun, three on-time samples pass before it is awaited again"))
       (is (= 1 (get-in (query-stream/sampling-status store) [:totals :late])))
-      (finally (query-stream/close! store false)))))
+      (finally
+        (deliver release-first true)
+        (query-stream/close! store false)))))
 
 (deftest read-result-waits-behind-a-running-sample
   (let [release (promise)

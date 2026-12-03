@@ -190,13 +190,17 @@
            :centre centre :caption caption)))
 
 (defn ramp-box
-  "A ramp spans its start to its end, or to where it was stopped. It is never
-  narrower than a touch target."
+  "Keep the drawn span and elapsed curve on the beat axis, with a separate
+  minimum touch width for the button."
   [scale origin {:keys [start-beat end-beat stopped-beat state] :as ramp}]
-  (let [left (x scale origin start-beat)
-        end (if (and (= :cancelled state) (number? stopped-beat)) (min end-beat stopped-beat) end-beat)
-        span (- (x scale origin end) left)]
-    (assoc ramp :kind :ramp :left left :right (+ left (max target span)) :span (max 0 span))))
+  (when (and (js/Number.isFinite start-beat) (js/Number.isFinite end-beat))
+    (let [left (x scale origin start-beat)
+          stopped? (and (= :cancelled state) (js/Number.isFinite stopped-beat))
+          end (if stopped? (min end-beat stopped-beat) end-beat)
+          length (max 0 (- end start-beat))
+          span (* (:ppb scale) length)]
+      (assoc ramp :kind :ramp :left left :right (+ left (max target span)) :span span
+             :shape-progress (if (pos? length) (/ length (- end-beat start-beat)) 0)))))
 
 (defn- compact
   "An event without its caption: still a full touch target, a third the width."
@@ -281,16 +285,25 @@
          (concat other-rows)
          (sort-by (juxt :left :key)))))
 
-(defn curve-points
-  "SVG polyline points for a ramp's sampled easing in a box
-  (count shape - 1) wide and 1 high. A falling ramp is mirrored vertically.
-  Overshoot (a spring) is kept, clipped to a tenth beyond the box."
-  [shape falling?]
-  (when (and (vector? shape) (<= 2 (count shape)) (every? number? shape))
-    (str/join " " (map-indexed (fn [index value]
-                                 (let [level (max -0.1 (min 1.1 value))]
-                                   (str index "," (.toFixed (if falling? level (- 1 level)) 4))))
-                               shape))))
+(defn curve-path
+  "SVG polyline in the planned curve's sample coordinates, ending at elapsed
+  progress. Use the owner's stop level when present, or interpolate between
+  the adjacent samples. Mirror falling ramps and keep a little overshoot."
+  [shape falling? progress stopped-level]
+  (when (and (pos? progress) (vector? shape) (<= 2 (count shape)) (every? js/Number.isFinite shape))
+    (let [last-index (dec (count shape))
+          end-x (* last-index progress)
+          index (js/Math.floor end-x)
+          level (nth shape index)
+          end-level (if (js/Number.isFinite stopped-level)
+                      stopped-level
+                      (+ level (* (- end-x index) (- (nth shape (min last-index (inc index))) level))))
+          point (fn [x value]
+                  (let [level (max -0.1 (min 1.1 value))]
+                    (str x "," (.toFixed (if falling? level (- 1 level)) 4))))]
+      {:end-x end-x
+       :points (str/join " " (conj (mapv #(point % (nth shape %)) (range (js/Math.ceil end-x)))
+                                   (point end-x end-level)))})))
 
 (defn falling? [{:keys [from to]}]
   (and (number? from) (number? to) (< to from)))
@@ -304,17 +317,25 @@
   (let [left (x scale origin start-beat)]
     {:left left :width (max 2 (- (x scale origin (or end-beat to-beat)) left))}))
 
-(defn column-rect
-  "Screen rectangle [x width y height] of one captured-audio column
-  [start-beat end-beat min max ...], or nil when it is off the lane."
-  [column playhead {:keys [ppb centre width]} height]
-  (let [from (nth column 0) to (min (nth column 1) playhead)
-        low (nth column 2) high (nth column 3)
-        left (+ centre (* ppb (- from playhead)))
+(defn- wave-rect [from to low high playhead {:keys [ppb centre width]} height]
+  (let [left (+ centre (* ppb (- from playhead)))
         right (+ centre (* ppb (- to playhead)))
         mid (/ height 2) half (- mid 1)]
     (when (and (< left right) (> right 0) (< left width))
       [left (max 1 (- right left)) (- mid (* half high)) (max 1 (* half (- high low)))])))
+
+(defn column-rect
+  "Screen rectangle for a captured audio column, clipped at now."
+  [column playhead scale height]
+  (wave-rect (nth column 0) (min (nth column 1) playhead) (nth column 2) (nth column 3)
+             playhead scale height))
+
+(defn recording-rect
+  "Place a recording bin on the show's beat grid and clip its valid interval."
+  [index row {:keys [origin-beat beats-per-bin from-beat to-beat]} playhead scale height]
+  (let [start (+ origin-beat (* index beats-per-bin))]
+    (wave-rect (max from-beat playhead start) (min to-beat (+ start beats-per-bin))
+               (nth row 0) (nth row 1) playhead scale height)))
 
 ;; Text -------------------------------------------------------------------------------
 

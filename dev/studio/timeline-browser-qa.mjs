@@ -6,13 +6,21 @@
 // Uses the production Studio build and headless Chrome. It
 // asserts the layout and behaviour, writes stills, a recording (timeline.mp4,
 // through the system ffmpeg; FFMPEG_PATH overrides it) and report.json.
+// TIMELINE_QA_ONLY=budget measures summed main-thread rAF callback time and Room presentations.
+// Set TIMELINE_QA_HEADED=1 for a visible budget run on an available physical display.
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
+// TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
+// section geometry and raw display-frame motion without changing stock gates.
+// For TIMELINE_QA_ONLY=waveform,recording, create the waveform-study file in
+// the control directory before starting the fixture host.
 // Headless desktop Chrome is not evidence for a foreground display or iPad Safari.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {chromium} from 'playwright-core';
+import {measureRoom} from '../preview/room-cadence.mjs';
+import {installCallbackMeter, frameCostSummary} from './timeline-frame-cost.mjs';
 
 const [origin = 'http://127.0.0.1:4191', output = 'target/timeline-qa/out', control = 'target/timeline-qa/control'] = process.argv.slice(2);
 const only = process.env.TIMELINE_QA_ONLY;
@@ -20,6 +28,7 @@ const executablePath = process.env.CHROMIUM_PATH || '/Applications/Google Chrome
 const ffmpeg = process.env.FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg';
 mkdirSync(output, {recursive: true});
 mkdirSync(control, {recursive: true});
+const waveformStudy = existsSync(join(control, 'waveform-study'));
 const report = {origin, startedAt: new Date().toISOString(), checks: {}, measurements: {}};
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const flag = (name, on) => {
@@ -35,11 +44,11 @@ async function state() {
   return response.json();
 }
 
-async function launch(name, {width, height, touch = false, scale = 1}) {
+async function launch(name, {width, height, touch = false, scale = 1, headed = false}) {
   const profile = resolve(output, '..', 'chrome-profile-' + name + '-' + Date.now());
   const context = await chromium.launchPersistentContext(profile, {
-    executablePath, headless: true,
-    args: ['--headless=new', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
+    executablePath, headless: !headed,
+    args: [...(headed ? [] : ['--headless=new']), ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
            '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
            '--autoplay-policy=no-user-gesture-required'],
     viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: false,
@@ -63,10 +72,24 @@ const snapshot = page => page.evaluate(() => {
     const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     const half = Math.floor(canvas.width / 2) + 2;
     let left = 0, right = 0, firstX = canvas.width, lastX = 0;
+    let pastAlpha = 0, futureAlpha = 0, lastFutureX = null;
     for (let y = 0; y < canvas.height; y += 2) for (let x = 0; x < canvas.width; x++) {
-      if (data[(y * canvas.width + x) * 4 + 3] > 0) { if (x < half) left++; else right++; firstX = Math.min(firstX, x); lastX = Math.max(lastX, x); }
+      const alpha = data[(y * canvas.width + x) * 4 + 3];
+      if (alpha > 0) {
+        if (x < half) {
+          left++;
+          pastAlpha = Math.max(alpha, pastAlpha);
+        } else {
+          right++;
+          futureAlpha = Math.max(alpha, futureAlpha);
+          lastFutureX = Math.max(lastFutureX ?? 0, x);
+        }
+        firstX = Math.min(firstX, x);
+        lastX = Math.max(lastX, x);
+      }
     }
-    audio = {left, right, firstX: firstX / canvas.width, lastX: lastX / canvas.width, width: canvas.width, height: canvas.height};
+    audio = {left, right, pastAlpha, futureAlpha, firstX: firstX / canvas.width, lastX: lastX / canvas.width,
+      lastFutureX: lastFutureX === null ? null : lastFutureX / canvas.width, width: canvas.width, height: canvas.height};
   }
   return {
     width: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth,
@@ -82,7 +105,8 @@ const snapshot = page => page.evaluate(() => {
     fills: all('.timeline-past .timeline-ramp-fill').map(el => ({state: el.dataset.state, ...box(el)})),
     sections: all('.timeline-section').map(el => ({source: el.dataset.source, state: el.dataset.state, text: el.textContent, ...box(el),
       opacity: getComputedStyle(el).color})),
-    match: document.querySelector('#timeline-panel .timeline-match')?.textContent || null,
+    match: document.querySelector('#timeline-panel .timeline-sections .timeline-match')?.textContent || null,
+    waveMatch: document.querySelector('#timeline-panel .timeline-wave-match')?.textContent || null,
     ticks: all('.timeline-grid .timeline-tick').map(el => ({kind: el.dataset.kind, label: el.querySelector('span')?.textContent || null, x: el.getBoundingClientRect().x})),
     meters: all('[role=meter]').map(el => ({id: el.dataset.meter, now: Number(el.getAttribute('aria-valuenow')), text: el.getAttribute('aria-valuetext'),
       unavailable: el.classList.contains('unavailable'), targets: el.querySelectorAll('.timeline-meter-mark.target').length})),
@@ -244,7 +268,10 @@ function layoutChecks(name, shot) {
     else assert.ok(event.chip.cx <= shot.now.x + tolerance, `${name}: ${event.state} ${event.id} is left of now`);
   }
   assert.ok(shot.audio && shot.audio.left > 200, name + ': the waveform is drawn in the past half');
-  assert.equal(shot.audio.right, 0, name + ': no live audio is drawn right of now');
+  if (!waveformStudy) {
+    assert.equal(shot.audio.right, 0, name + ': no live audio is drawn right of now');
+    assert.equal(shot.waveMatch, null, name + ': an older profile has no waveform confidence');
+  }
   return {viewport: shot.viewport, now: shot.now.x, events: shot.events.length, ramps: shot.ramps.length, smallestTarget:
     shot.targets.reduce((least, t) => Math.min(least, t.w, t.h), Infinity)};
 }
@@ -448,6 +475,97 @@ async function phone() {
   } finally { await context.close(); }
 }
 
+async function waitForWaveform(page, condition) {
+  const deadline = Date.now() + 12000;
+  let shot;
+  do {
+    shot = await snapshot(page);
+    if (condition(shot)) return shot;
+    await sleep(100);
+  } while (Date.now() < deadline);
+  assert.fail(`waveform did not reach the expected state: ${JSON.stringify({audio: shot.audio, match: shot.waveMatch})}`);
+}
+
+async function openAudioTimeline(page) {
+  await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+  await page.locator('#timeline-panel canvas').waitFor({timeout: 30000});
+}
+
+const fullReference = ({audio, waveMatch}) => waveMatch && audio?.left > 200 && audio.right > 200 && audio.lastFutureX > 0.9;
+const liveOnly = ({audio, waveMatch}) => !waveMatch && audio?.left > 200 && audio.right === 0;
+
+function checkReference(name, shot) {
+  const confidence = Number(shot.waveMatch?.match(/\b(\d{1,3})\s*%/)?.[1]);
+  assert.ok(confidence > 0 && confidence <= 100, name + ': a valid reference confidence is shown');
+  assert.ok(shot.audio.left > 200 && shot.audio.right > 200, name + ': the past and forecast both paint');
+  assert.equal(shot.audio.pastAlpha, 255, name + ': the live waveform keeps its opacity');
+  assert.ok(shot.audio.futureAlpha > 0 && shot.audio.futureAlpha < 192, name + ': the forecast is visibly dimmer');
+  return {confidence, ...shot.audio};
+}
+
+async function waveform() {
+  assert.ok(waveformStudy, 'create waveform-study before starting the host');
+  const desktop = await launch('matched-waveform', {width: 1440, height: 900});
+  try {
+    await openAudioTimeline(desktop.page);
+    const full = await waitForWaveform(desktop.page, fullReference);
+    pass('matched waveform paints a dimmer upcoming half', checkReference('desktop', full));
+    await desktop.page.screenshot({path: join(output, 'waveform-matched-desktop.png')});
+
+    flag('match-boundary', true);
+    // The matcher gives eight seconds of 120 BPM recording, or 16 beats.
+    // At ±8 bars this fits the first half of the future lane while lock holds.
+    const limited = await waitForWaveform(desktop.page, ({audio, waveMatch}) =>
+      waveMatch && audio?.right > 200 && audio.lastFutureX <= 0.76);
+    pass('the known playback edge limits the painted forecast', checkReference('playback edge', limited));
+    await desktop.page.screenshot({path: join(output, 'waveform-boundary-desktop.png')});
+    const ended = await waitForWaveform(desktop.page, liveOnly);
+    pass('the hard edge clears the forecast while live audio continues', ended.audio);
+    flag('match-boundary', false);
+    await waitForWaveform(desktop.page, fullReference);
+
+    flag('match-off', true);
+    const lost = await waitForWaveform(desktop.page, liveOnly);
+    await desktop.page.screenshot({path: join(output, 'waveform-lock-lost-desktop.png')});
+    flag('match-off', false);
+    const returned = await waitForWaveform(desktop.page, fullReference);
+    pass('match loss clears the future half and confidence, then both return',
+      {lost: lost.audio, returned: checkReference('reacquired', returned)});
+    assert.deepEqual(desktop.problems, []);
+  } finally {
+    flag('match-boundary', false);
+    flag('match-off', false);
+    await desktop.context.close();
+  }
+
+  const small = await launch('matched-waveform-phone', {width: 390, height: 844, touch: true, scale: 3});
+  try {
+    await openAudioTimeline(small.page);
+    const shown = await waitForWaveform(small.page, fullReference);
+    layoutChecks('matched waveform on phone', shown);
+    await small.page.getByRole('button', {name: 'Hide audio lane'}).tap();
+    await small.page.locator('#timeline-panel canvas').waitFor({state: 'detached'});
+    await small.page.getByRole('button', {name: 'Show audio lane'}).tap();
+    const reopened = await waitForWaveform(small.page, fullReference);
+    pass('phone paints the dimmer forecast after reopening Audio by touch', checkReference('phone', reopened));
+    await small.page.screenshot({path: join(output, 'waveform-matched-phone.png')});
+    assert.deepEqual(small.problems, []);
+  } finally { await small.context.close(); }
+}
+
+async function waveformLegacy() {
+  assert.ok(!waveformStudy, 'start the host without waveform-study to test an older profile');
+  const {context, page, problems} = await launch('legacy-waveform-phone', {width: 390, height: 844, touch: true, scale: 3});
+  try {
+    await openAudioTimeline(page);
+    const shown = await waitForWaveform(page, shot => liveOnly(shot) && /^Matched recording/.test(shot.match));
+    layoutChecks('older matched profile on phone', shown);
+    pass('older matched profiles keep the live waveform and omit the forecast', shown.audio);
+    await page.screenshot({path: join(output, 'waveform-legacy-phone.png')});
+    assert.deepEqual(problems, []);
+  } finally { await context.close(); }
+}
+
 async function zoom() {
   const {context, page, problems, profile} = await launch('zoom', {width: 1440, height: 900});
   try {
@@ -546,49 +664,45 @@ async function zoom() {
   }
 }
 
-// Main-thread cost of the timeline with the Room rendering beside it: time in
-// every animation-frame callback (the Room, Reagent renders and the timeline
-// loop) with the panel open and hidden.
+// Compare elapsed time inside main-thread rAF callbacks, including the sampler,
+// with the Timeline open and hidden. The Room sampler measures presentations separately.
 async function frameBudget() {
   // The Room renders only while its canvas is in the viewport. At 1440 x 900
   // the open timeline pushes it below the fold, so the viewport is tall enough
   // for both, and each measurement first checks that the Room is rendering.
-  const {context, page, problems} = await launch('budget', {width: 1440, height: 1440});
+  const {context, page, problems} = await launch('budget', {width: 1440, height: 1440, headed: process.env.TIMELINE_QA_HEADED === '1'});
   try {
-    await page.addInitScript(() => {
-      window.__roomActive = null;
-      document.addEventListener('tolglow-preview-activity', event => { window.__roomActive = event.detail; }, true);
-    });
-    await page.addInitScript(() => {
-      const native = window.requestAnimationFrame.bind(window);
-      const stats = window.__frameCost = {frames: [], current: 0, scheduled: false};
-      window.requestAnimationFrame = callback => native(time => {
-        if (!stats.scheduled) { stats.scheduled = true; queueMicrotask(() => { stats.frames.push(stats.current); stats.current = 0; stats.scheduled = false; }); }
-        const started = performance.now();
-        try { callback(time); } finally { stats.current += performance.now() - started; }
-      });
-    });
+    await page.addInitScript(installCallbackMeter);
     await ready(page);
     await page.bringToFront();
-    assert.ok(await page.locator('#preview-panel canvas').count() >= 1, 'the Room is mounted beside the timeline');
+    const canvas = page.locator('#preview-panel #preview');
+    await canvas.waitFor({state: 'visible'});
+    await page.waitForFunction(() => document.querySelector('#preview')?.tolglowPreview?.ready,
+      null, {timeout: 90000});
     const measure = async ms => {
-      await page.waitForFunction(() => window.__roomActive === true, null, {timeout: 10000});
-      await page.evaluate(() => { window.__frameCost.frames.length = 0; });
-      const frames = motion(await page.evaluate(ms => new Promise(done => {
-        const out = []; const read = t => { out.push([t, -out.length]); if (t - out[0][0] < ms) requestAnimationFrame(read); else done(out); };
-        requestAnimationFrame(read);
-      }), ms));
-      const costs = (await page.evaluate(() => window.__frameCost.frames.slice())).sort((a, b) => a - b);
-      const at = q => costs[Math.min(costs.length - 1, Math.floor(costs.length * q))];
-      const roomRendering = await page.evaluate(() => window.__roomActive === true);
-      assert.ok(roomRendering, 'the Room kept rendering through the measurement');
-      return {frames: costs.length, roomRendering, callbackMs: {median: at(0.5), p95: at(0.95), max: costs.at(-1)}, frameIntervalMs: frames.frameMs};
+      const visible = await page.evaluate(() => ['#preview', '#timeline-panel'].every(selector => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+      }));
+      assert.ok(visible, 'the Room and Timeline panel are both in the viewport');
+      const {passDiagnostic, ...room} = await page.evaluate(measureRoom, ms);
+      assert.ok(room.presented.frames >= 2, 'the Room presented successive frames');
+      assert.equal(passDiagnostic.interrupted, false, 'the Room stayed active during the sample');
+      // A headless run can qualify the measurement but only a foreground run
+      // can measure physical-device presentation. Preserve this in the report.
+      assert.deepEqual(room.invalid.filter(reason => reason !== 'headless browser has no foreground display'), []);
+      const rows = passDiagnostic.rows;
+      return {frames: rows.length, callbacks: rows.reduce((sum, row) => sum + row.callbacks, 0),
+        roomRendering: true, callbackMs: frameCostSummary(rows),
+        frameIntervalMs: {median: room.windowRaf.p50Ms, p95: room.windowRaf.p95Ms}, room};
     };
     await sleep(2000);
     const open = await measure(8000);
+    await page.screenshot({path: join(output, 'timeline-room-open.png')});
     await page.locator('#timeline-panel').getByRole('button', {name: 'Hide', exact: true}).click();
     await sleep(1000);
     const hidden = await measure(8000);
+    await page.screenshot({path: join(output, 'timeline-room-hidden.png')});
     await page.locator('#timeline-panel').getByRole('button', {name: 'Show', exact: true}).click();
     report.measurements.frameBudget = {viewport: '1440x1440 @1x', roomRendering: true, timelineOpen: open, timelineHidden: hidden,
       addedMedianMs: open.callbackMs.median - hidden.callbackMs.median, addedP95Ms: open.callbackMs.p95 - hidden.callbackMs.p95};
@@ -607,7 +721,8 @@ async function recording() {
   const timings = [];
   let cdp = null;
   try {
-    await ready(page);
+    if (waveformStudy) await openAudioTimeline(page);
+    else await ready(page);
     await page.evaluate(() => document.querySelector('#timeline-panel').scrollIntoView({block: 'start'}));
     await sleep(1000);
     cdp = await context.newCDPSession(page);
@@ -618,21 +733,32 @@ async function recording() {
       cdp.send('Page.screencastFrameAck', {sessionId}).catch(() => {});
     });
     await cdp.send('Page.startScreencast', {format: 'jpeg', quality: 90, maxWidth: 1280, maxHeight: 720, everyNthFrame: 1});
-    await sleep(3000);
-    const first = await snapshot(page);
-    const target = first.events.filter(e => e.state === 'pending' && /-(spot|slow|period|accent|wash)$/.test(e.id) && e.chip.cx - first.now.x > 80)
-      .sort((a, b) => a.chip.cx - b.chip.cx)[0];
-    if (target) {
-      await press(page, `#timeline-panel .timeline-event[data-event-id="${target.id}"]`, false);
-      await sleep(1500);
-      await page.locator('#timeline-panel .timeline-detail').getByRole('button', {name: /^Cancel event /}).click();
-      await sleep(2500);
-      await page.locator('#timeline-panel .timeline-detail').getByRole('button', {name: 'Close'}).click();
+    if (waveformStudy) {
+      await waitForWaveform(page, fullReference);
+      await sleep(2200);
+      flag('match-off', true);
+      await waitForWaveform(page, liveOnly);
+      await sleep(1400);
+      flag('match-off', false);
+      await waitForWaveform(page, fullReference);
+      await sleep(2400);
+    } else {
+      await sleep(3000);
+      const first = await snapshot(page);
+      const target = first.events.filter(e => e.state === 'pending' && /-(spot|slow|period|accent|wash)$/.test(e.id) && e.chip.cx - first.now.x > 80)
+        .sort((a, b) => a.chip.cx - b.chip.cx)[0];
+      if (target) {
+        await press(page, `#timeline-panel .timeline-event[data-event-id="${target.id}"]`, false);
+        await sleep(1500);
+        await page.locator('#timeline-panel .timeline-detail').getByRole('button', {name: /^Cancel event /}).click();
+        await sleep(2500);
+        await page.locator('#timeline-panel .timeline-detail').getByRole('button', {name: 'Close'}).click();
+      }
+      await setTempo(page, 96);
+      await sleep(6000);
+      await setTempo(page, 120);
+      await sleep(3000);
     }
-    await setTempo(page, 96);
-    await sleep(6000);
-    await setTempo(page, 120);
-    await sleep(3000);
   } finally {
     if (cdp) await cdp.send('Page.stopScreencast').catch(() => {});
     await setTempo(page, 120).catch(() => {});
@@ -652,10 +778,66 @@ async function recording() {
   pass('recording written', {file: 'timeline.mp4', ...report.measurements.recording});
 }
 
+async function desktopDiagnostics() {
+  const {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion} =
+    await import('./timeline-desktop-diagnostics.mjs');
+  const {context, page, problems} = await launch('desktop-diagnostics', {width: 1440, height: 900, scale: 2});
+  try {
+    const observer = await observeState(page, context);
+    await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+    await page.locator('#timeline-panel .timeline-grid .timeline-layer').waitFor({state: 'attached', timeout: 30000});
+    await setTempo(page, 120);
+    // If the analyzer fails to produce a boundary, motion can still be
+    // measured. The geometry qualification below reports that absence.
+    try {
+      await page.locator('#timeline-panel .timeline-section[data-source=causal]').first().waitFor({timeout: 20000});
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+    }
+    await sleep(1500);
+    const probes = [];
+    for (let i = 0; i < 8; i++) {
+      probes.push(await captureGeometry(page));
+      await sleep(100);
+    }
+    const frames = await captureMotion(page, 3000);
+    const {samples, faults} = await observer.evidence();
+    const sources = samples.filter(sample => sample.at >= probes[0].at - 120 && sample.at <= frames.at(-1).at + 35);
+    const geometry = probes.map(probe => compareGeometry(probe, sources));
+    const movement = compareMotion(frames, sources);
+    report.measurements.desktopDiagnostics = {geometry, movement, faults,
+      // The stock phrase gate also checks predicted boundaries.
+      originalPhraseGate: 'unmeasured',
+      confirmedPhraseGate: geometry.some(row => row.status === 'aligned-with-owner-off-phrase') ? 'failed' :
+        geometry.some(row => row.status === 'aligned-with-owner-on-phrase') ? 'passed' : 'unqualified',
+      originalMovedFractionGate: movement.movedFraction === null ? 'unqualified' :
+        movement.movedFraction > 0.9 ? 'passed' : 'failed'};
+    // Preserve the data before assertions, including on the failing run.
+    writeFileSync(join(output, 'desktop-diagnostics-trace.json'),
+      JSON.stringify({probes, frames, sources, faults}, null, 2));
+    await page.screenshot({path: join(output, 'desktop-diagnostics.png')});
+    assert.deepEqual(faults, [], 'the observer reconstructed the acknowledged projections');
+    assert.ok(geometry.every(row => row.status !== 'mismatch'), 'causal sections and ruler match the owner beat coordinates');
+    assert.ok(geometry.some(row => row.status.startsWith('aligned-with-owner')), 'a stable owner view qualified the section comparison');
+    assert.equal(movement.invalidFrames, 0, 'display frames have finite positions and increasing timestamps');
+    assert.equal(movement.unpaired, 0, 'display intervals have comparable playing owner samples');
+    assert.equal(movement.beyondCommit + movement.backwards, 0, 'the ruler stays forward and behind the acknowledged beat');
+    assert.equal(movement.unsettled, 0, 'the ruler settles at the latest acknowledged beat when delivery stalls');
+    assert.ok(movement.intermediate > 0, 'fresh samples qualified at least one rendered interpolation step');
+    assert.deepEqual(problems, []);
+    pass('desktop diagnostics verified owner alignment and bounded interpolation', report.measurements.desktopDiagnostics);
+  } finally { await context.close(); }
+}
+
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, budget: frameBudget, recording};
+  phone, zoom, budget: frameBudget, waveform, 'waveform-legacy': waveformLegacy,
+  recording, 'desktop-diagnostics': desktopDiagnostics};
 try {
-  for (const [name, step] of Object.entries(steps)) if (!only || only.split(',').includes(name)) await step();
+  for (const [name, step] of Object.entries(steps)) {
+    const enabled = only ? only.split(',').includes(name) :
+      name !== 'desktop-diagnostics' && name !== 'waveform-legacy' && (name !== 'waveform' || waveformStudy);
+    if (enabled) await step();
+  }
   report.result = 'passed';
 } catch (error) {
   report.result = 'failed';
@@ -664,6 +846,7 @@ try {
   console.error(error);
 } finally {
   flag('match-off', false);
+  flag('match-boundary', false);
   flag('feel', false);
   report.finishedAt = new Date().toISOString();
   writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2));

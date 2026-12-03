@@ -6,7 +6,9 @@
   advanced, and no stateful signal is evaluated."
   (:require [afterglow.render.easing :as easing]
             [afterglow.time :as time]
-            [tolglow.event-subscribers :as subscribers]))
+            [tolglow.composition.handover :as handover]
+            [tolglow.event-subscribers :as subscribers]
+            [tolglow.timeline.reference-waveform :as reference-waveform]))
 
 (def version 1)
 
@@ -176,14 +178,33 @@
   [transport beat now-ms instant-ms]
   (+ beat (* (beats-per-ms transport) (- instant-ms now-ms))))
 
-(defn- ramp-span [transport beat now-ms {:keys [unit start end]}]
+(defn- ramp-span [transport beat now-ms state {:keys [unit start end at-beat time-ms stopped-bpm]}]
   (when (and (finite? start) (finite? end))
     (if (= :ms unit)
-      [(ms->beat transport beat now-ms start) (ms->beat transport beat now-ms end)]
+      (let [stopped? (and (= :cancelled state) (finite? at-beat) (finite? time-ms))
+            [anchor-beat anchor-ms] (if stopped? [at-beat time-ms] [beat now-ms])
+            transport (cond-> transport
+                        (and stopped? (finite? stopped-bpm)) (assoc :bpm stopped-bpm))]
+        [(ms->beat transport anchor-beat anchor-ms start) (ms->beat transport anchor-beat anchor-ms end)])
       [(double start) (double end)])))
 
+(defn- stopped-progress [{:keys [unit start end at-beat time-ms]}]
+  (let [clock (if (= :ms unit) time-ms at-beat)]
+    (when (and (finite? clock) (< start end))
+      (max 0.0 (min 1.0 (/ (- clock start) (- end start)))))))
+
+(defn- stopped-level [model {:keys [from to value curve] :as entry}]
+  (let [level (if (some? value)
+                (when (and (handover/movable? from to) (handover/movable? from value))
+                  (handover/fraction-of from to value))
+                (when-let [p (stopped-progress entry)]
+                  (if (contains? entry :handover)
+                    (subscribers/handover-level model entry p)
+                    (try (easing/sample curve p) (catch clojure.lang.ExceptionInfo _ nil)))))]
+    (when (finite? level) level)))
+
 (defn- ramp-bar [model transport beat now-ms state entry]
-  (when-let [[start-beat end-beat] (ramp-span transport beat now-ms entry)]
+  (when-let [[start-beat end-beat] (ramp-span transport beat now-ms state entry)]
     (let [curve (:curve entry :linear)]
       (cond-> (-> (select-keys entry [:event-id :label :source :destination :from :to :handover :handover-decay :over :unit
                                   :reason :by])
@@ -194,7 +215,10 @@
                          :start-beat start-beat :end-beat end-beat :curve curve
                          :shape (ramp-shape model (assoc entry :curve curve))
                          :cancellable? (= :running state)))
-        (= :cancelled state) (assoc :stopped-beat (:at-beat entry))
+        (= :cancelled state) (assoc :stopped-beat (:at-beat entry)
+                                   :stopped-level (stopped-level model (assoc entry :curve curve)))
+        (and (= :cancelled state) (some? (:value entry)))
+        (assoc :stopped-value (:value entry))
         ;; A millisecond ramp ends on the owner's clock, not on a beat.
         (and (= :running state) (= :ms (:unit entry)))
         (assoc :remaining-ms (round-to (max 0.0 (- (:end entry) now-ms)) 0))))))
@@ -215,8 +239,9 @@
                  :curve curve :shape (curve-shape curve)
                  :cancellable? (= :scheduled (:origin entry)))))))
 
-(defn- overlaps? [{:keys [from-beat to-beat]} {:keys [start-beat end-beat]}]
-  (and (<= start-beat to-beat) (>= end-beat from-beat)))
+(defn- overlaps? [{:keys [from-beat to-beat]} {:keys [start-beat end-beat stopped-beat]}]
+  (let [end (if (finite? stopped-beat) (max start-beat (min end-beat stopped-beat)) end-beat)]
+    (and (<= start-beat to-beat) (>= end from-beat))))
 
 (defn- events-and-ramps
   "Split the shared schedule projection into point events and ramp bars inside
@@ -321,7 +346,7 @@
 
 (defn- match-status [{:keys [profile lock]}]
   (when lock
-    (cond-> (select-keys lock [:status :reason :reference :confirmations :rate :lookahead-ms])
+    (cond-> (select-keys lock [:status :reason :reference :confirmations :score :rate :lookahead-ms])
       profile (assoc :profile-reference (:reference profile)))))
 
 ;; Audio ---------------------------------------------------------------------------
@@ -369,15 +394,11 @@
   "Measured capture columns keyed by a stable column number, each
   [start-beat end-beat min max rms low mid high]. A keyed map lets a state
   stream send only the columns that arrived or left."
-  [model beat window {:keys [bins beat-markers timing-valid? available?] :as waveform} reference-waveform]
+  [model beat window {:keys [bins beat-markers timing-valid? available?] :as waveform} reference]
   (let [transport (:transport model)
         base {:available? (boolean (and available? (seq bins)))
-              ;; Seam for the matched-recording look-ahead (#514). The track
-              ;; profile on this base carries sections and beats but no
-              ;; waveform summary, so there is nothing to draw ahead of now.
-              :reference (if reference-waveform
-                           {:available? false :reason :reference-waveform-not-implemented}
-                           {:available? false :reason :no-reference-waveform})}]
+              :reference (reference-waveform/project reference beat (:future-beats window)
+                                                       (beats-per-ms transport))}]
     (if-not (and (:available? base) timing-valid? (finite? beat))
       (assoc base :columns {} :timing-valid? (boolean timing-valid?))
       (let [anchors (tempo-anchors beat-markers transport (:time-ms model))
@@ -488,11 +509,10 @@
 (defn view
   "Project the timeline for {:model :output} of one committed frame. Optional
   inputs: :waveform (the capture manager's timeline history), :reference
-  {:profile :lock} from the section reference, :reference-waveform (unused
-  seam) and :feel (the active track-feel personality, shown as given).
+  {:profile :lock :waveform} from the section reference, and :feel (the active track-feel personality, shown as given).
   Options: {:bars n} or {:phrases n} either side of now."
   ([inputs] (view inputs {}))
-  ([{:keys [model output waveform reference reference-waveform feel]} request]
+  ([{:keys [model output waveform reference feel]} request]
    (let [request (options request)
          transport (:transport model)
          meter (time/normalize-meter (:meter transport))
@@ -513,6 +533,6 @@
                               (concat (causal-sections model beat window)
                                       (reference-sections model beat window reference)))
                  :match (match-status reference)}
-      :audio (audio-lane model beat window waveform reference-waveform)
+      :audio (audio-lane model beat window waveform reference)
       :meters (meters model output)
       :feel (feel-view feel)})))
