@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
+const { liveSet } = require("./live_set_fixture.js");
 const { createBridge, loopbackUrl } = require("../../../resources/devices/ableton-live/node_bridge.js");
 
 function post(port, body, headers = {}) {
@@ -56,6 +57,43 @@ test("timeout is indeterminate, duplicate is not retried, and late receipt can r
     assert.equal((await post(port, request)).body.status, "executed"); assert.equal(sent.length, 1);
   } finally { await bridge.stop(); }
 });
+
+for (const hostResult of ["no copy", "wrong beat"]) {
+  test(`place-clip reports an unconfirmed Arrangement write once when Live returns ${hostResult}`, async () => {
+    const live = liveSet({ tracks: [{ name: "Tolglow run a", clip: true }] });
+    const track = live.song.tracks[0];
+    const edited = track.slots[0].clip;
+    edited.props.name = "A run [r.1]";
+    edited.props.length = 5.375;
+    const api = live.session.api;
+    let copyCalls = 0;
+    live.session.api = where => {
+      const object = api(where);
+      if (object.id === track.id) {
+        const call = object.call;
+        object.call = (method, ...args) => {
+          if (method !== "duplicate_clip_to_arrangement") return call(method, ...args);
+          copyCalls++;
+          return hostResult === "no copy" ? null : call(method, args[0], args[1] + 1);
+        };
+      }
+      return object;
+    };
+    const bridge = testBridge({ sendToMax: (_, text) => bridge.receive(live.adapter.handle(JSON.parse(text))) });
+    const { port } = await startTestBridge(bridge);
+    try {
+      const request = scoped({ id: "place-edited-take", op: "place-clip", payload: {
+        "track-id": "track:" + track.id, "expected-name": "Tolglow run a",
+        "clip-id": "clip:" + edited.id, "arrangement-beat": 16.375
+      } });
+      const { body: receipt } = await post(port, request);
+      assert.equal(receipt.status, "indeterminate");
+      assert.equal(receipt.error.code, "placement-unconfirmed");
+      assert.deepEqual((await post(port, request)).body, receipt);
+      assert.equal(copyCalls, 1, "the bridge must not repeat a possibly applied write");
+    } finally { await bridge.stop(); }
+  });
+}
 
 test("loopback boundary rejects origins, wrong media types and oversized bodies", async () => {
   let sent = 0; const bridge = createBridge({ maxBody: 100, sendToMax: () => sent++ }); const { port } = await bridge.start({ port: 0 });
