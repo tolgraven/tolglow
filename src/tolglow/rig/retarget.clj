@@ -376,6 +376,7 @@
         selector (get-in event [:launch :selector])
         [placed _] (when cue-id (place ctx nil cue-id))]
     (cond
+      (some? (:instance-id event)) [nil [(assoc where :reason :instance-reference)]]
       (= :dropped placed) [nil [(assoc where :reason :cue-not-carried :cues [cue-id])]]
       (some? (get-in event [:launch :targets])) [nil [(assoc where :reason :named-fixtures)]]
       (= :dark placed)

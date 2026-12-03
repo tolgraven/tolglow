@@ -305,6 +305,28 @@
             [:slot-held-dark "e"] [:cue-not-carried "e"] [:cue-not-carried "g"] [:held-dark "g"]]
            (mapv (juxt :reason :call) report)))))
 
+(deftest scheduled-instance-addresses-do-not-cross-shows
+  (let [source (rr/source-model club)
+        ctx (retarget/prepare source :pars)
+        local-events [{:op "instance/end" :id "end" :instance-id "0:1"}
+                      {:op "param/set" :id "set" :instance-id "0:1" :param :level :value 0.3}
+                      {:op "param/ramp" :id "ramp" :instance-id "0:1" :cue-id :wash-color
+                       :param :level :to 0.8 :over {:beats 1}}]
+        portable {:op "param/set" :id "portable" :cue-id :wash-color :param :level :value 0.3}
+        schedule (fn [id events]
+                   {:id id :name "schedule_events"
+                    :arguments {:events (mapv #(assoc % :at {:beat 4}) events)}})
+        {:keys [decision report]}
+        (retarget/retarget-decision ctx source
+                                    {:id "decision" :calls [(schedule "mixed" (conj local-events portable))
+                                                            (schedule "all-local" local-events)]})]
+    (is (= [(schedule "mixed" [portable])] (:calls decision)))
+    (is (= [["mixed" "end"] ["mixed" "set"] ["mixed" "ramp"]
+            ["all-local" "end"] ["all-local" "set"] ["all-local" "ramp"]]
+           (mapv (juxt :call :event) (filter #(= :instance-reference (:reason %)) report))))
+    (is (= {:call "all-local" :reason :no-event-carried}
+           (select-keys (last report) [:call :reason])))))
+
 (deftest explicit-selectors-are-cleared-for-held-dark-launches
   (let [source (rr/source-model club)
         ctx (retarget/prepare source :pars)
