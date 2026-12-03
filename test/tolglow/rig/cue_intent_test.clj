@@ -4,6 +4,7 @@
             [clojure.edn :as edn]
             [clojure.test :refer [deftest is testing]]
             [tolglow.automation.red-show :as red-show]
+            [tolglow.effects.prefabs :as prefabs]
             [tolglow.registry :as registry]
             [tolglow.rig.cue-intent :as intent]
             [tolglow.rig.roles :as roles]
@@ -100,3 +101,50 @@
     (is (= {} (get-in rows [:rolling-volume :roles])))
     (is (= :no-fixture-writes (get-in rows [:colour-drift :selection])))
     (is (= #{} (get-in rows [:colour-drift :attributes])))))
+
+(deftest fixture-video-writes-fingerprint-the-pinned-shader
+  (let [shader {:glsl "void main() { fragColor = vec4(u_level, 0.0, 0.0, 1.0); }"
+                :size [32 1] :fps 30 :uniforms {:u_level {:type :float :value 0.4}}}
+        effect {:id :shader-fixture :version 1 :targets [:wash-1]
+                :shader shader :outputs {:color {:op :video :mapping :strip}}}
+        model (-> (red-show/model)
+                  (update :registry registry/publish :effects effect)
+                  (update :registry registry/publish :cues {:id :shader-fixture :effect-id :shader-fixture})
+                  (update :registry registry/publish :effects {:id :shader-direct :version 1 :shader shader})
+                  (update :registry registry/publish :cues {:id :shader-direct :effect-id :shader-direct}))
+        record (intent/analyze model)
+        changed (fn [path value]
+                  (update model :registry registry/publish :effects
+                          (-> effect (assoc :version 2) (assoc-in path value))))
+        new-source (changed [:shader :glsl] "void main() { fragColor = vec4(0.0, u_level, 0.0, 1.0); }")
+        new-uniform (changed [:shader :uniforms :u_level :value] 0.9)
+        directed (get (cue-rows record) :shader-direct)]
+    (is (= #{:color} (get-in (cue-rows record) [:shader-fixture :attributes])))
+    (is (= :no-fixture-writes (:selection directed)))
+    (is (nil? (:write-digest directed)))
+    (is (not= (:digest record) (:digest (intent/analyze new-source))))
+    (is (not= (:digest record) (:digest (intent/analyze new-uniform))))
+    (is (= record (intent/analyze (assoc-in new-source [:registry :cues :shader-fixture :effect-version] 1))))
+    (is (= record (intent/analyze (repatch model))))))
+
+(deftest materials-and-reactive-bindings-change-the-write-digest
+  (let [effect {:id :material-lamp :version 1 :targets [:wash-1] :outputs {:dimmer 1.0}
+                :blocks {[:outputs :dimmer] {:stages [{:block :tour/copper}]}}}
+        model (-> (red-show/model)
+                  (assoc-in [:settings :prefabs :definitions :tour/copper]
+                            {:name "Copper screen" :mode :multiply :inputs {:factor 0.8} :glsl "factor"})
+                  (update :registry registry/publish :effects effect)
+                  (update :registry registry/publish :cues {:id :material-lamp :effect-id :material-lamp})
+                  (update :registry registry/publish :effects
+                          {:id :reactive-lamp :version 1 :targets [:wash-1]
+                           :reactive {:inputs {:level [:source :input-a]}}
+                           :outputs {:dimmer {:op :reactive :key :level}}})
+                  (update :registry registry/publish :cues {:id :reactive-lamp :effect-id :reactive-lamp}))
+        record (intent/analyze model)
+        captured (prefabs/startup model)
+        material-path [:settings :prefabs :definitions :tour/copper :inputs :factor]
+        rebound (assoc-in model [:registry :effects :reactive-lamp :reactive :inputs :level] [:source :input-b])]
+    (is (= record (intent/analyze captured)))
+    (is (not= (:digest record) (:digest (intent/analyze (assoc-in model material-path 0.2)))))
+    (is (= record (intent/analyze (assoc-in captured material-path 0.2))))
+    (is (not= (:digest record) (:digest (intent/analyze rebound))))))

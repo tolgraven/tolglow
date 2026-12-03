@@ -2,6 +2,7 @@
   "Project the authored fixture writes of a saved cue registry into fixture roles."
   (:require [afterglow.runtime.engine :as engine]
             [afterglow.runtime.replay :as replay]
+            [tolglow.effects.prefabs :as prefabs]
             [tolglow.registry :as registry]
             [tolglow.rig.roles :as roles]
             [tolglow.spatial.targets :as targets]))
@@ -49,6 +50,12 @@
    (when (get-in effect [:spatial-volume :aim-at-volume?])
      [{:kind :volume-aim :entry {:attribute :aim} :heads default-heads}])))
 
+(defn- write-program [model effect]
+  (let [effect (if (contains? effect :imported-prefabs)
+                 effect
+                 (prefabs/capture (prefabs/catalog model) effect))]
+    (select-keys effect [:blocks :prefabs :imported-prefabs :envelope :keyframes :reactive :shader])))
+
 (defn- cue-intent [{:keys [model fixture-ids] :as context} cue]
   (if-let [effect (registry/cue-effect (:registry model) cue)]
     (let [{:keys [heads selection unbounded-volume?]} (selection model fixture-ids effect (:selector cue))
@@ -67,7 +74,7 @@
                                {:writes (mapv (fn [{:keys [kind entry heads]}] [kind entry (coverage context heads)]) writes)
                                 :parameters (registry/resolve-params (:params effect)
                                                                      (merge (:params cue) (:saved-params cue)))
-                                :program (select-keys effect [:blocks :envelope :keyframes])})})
+                                :program (write-program model effect)})})
              (coverage context (into #{} (mapcat :heads) writes))))
     {:cue-id (:id cue) :selection :missing-effect :attributes #{} :roles {}}))
 
@@ -79,7 +86,9 @@
   and heads without an assigned or proposed role are visible in the row.
 
   The digest covers this projection, including the authored write programs
-  and effective cue parameters via :write-digest. The exported fields are cue
+  and effective cue parameters via :write-digest. The write digest includes
+  local or captured materials, authored reactive bindings and shader source.
+  The exported fields include cue
   IDs, roles, attributes and classification. Fixture IDs, addresses, positions
   and the authored expression bodies are never copied into the record.
 
