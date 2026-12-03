@@ -151,8 +151,10 @@ same cue overlap. Source observations come from the show's committed inputs.
 `:attached-to` contains the ID and start/end beats of the take in
 `show/live-runs-record`. `finish!` can be retried if the instance is still
 active. `(tracks/cancel! capture)` releases a recorder you armed and decided
-to abandon. The same row and queue bounds apply. Arm just before the launch
-so queue refusals while waiting are visible in the recording's drop count.
+to abandon. The same row and queue bounds apply. The run record confirms
+completion even when its bounded history has already evicted the take. If the
+signal queue refuses the ending frame, the recording reports that drop and
+still excludes inputs that arrived after the take ended.
 
 For capture-only playback, give the stored bundle to `rehearsal/run-take`
 with the starting model and a passage that recreates the recorded launch,

@@ -267,11 +267,17 @@
                 (update-in [:free-lanes cue-id] (fnil conj (sorted-set)) lane)))))))
 
 (defn- end-take [record instance-id beat]
-  (let [take-id (get-in record [:open instance-id])]
-    (-> (release-take record take-id beat)
-        (assoc-in [:takes take-id :end-beat] beat)
-        (assoc-in [:takes take-id :phase] :ended)
-        (update :open dissoc instance-id))))
+  (let [take-id (get-in record [:open instance-id])
+        ended (-> (release-take record take-id beat)
+                  (assoc-in [:takes take-id :end-beat] beat)
+                  (assoc-in [:takes take-id :phase] :ended)
+                  (update :open dissoc instance-id))
+        take (get-in ended [:takes take-id])
+        watch-key ((juxt :epoch :command-id) take)]
+    (cond-> ended
+      (contains? (::watched-commands record) watch-key)
+      (assoc-in [::completed-takes watch-key]
+                (select-keys take [:take-id :cue-id :instance-id :start-beat :end-beat :interrupted])))))
 
 (defn- ended? [record take-id] (= :ended (get-in record [:takes take-id :phase])))
 
@@ -359,8 +365,9 @@
   finished takes stay for editing."
   [record epoch model-beat]
   (let [beat (snap (max (or (:last-beat record) 0) (or model-beat 0)))]
-    (-> (reduce (fn [r [instance-id take-id]] (-> (end-take r instance-id beat)
-                                                  (assoc-in [:takes take-id :interrupted] :epoch)))
+    (-> (reduce (fn [r [instance-id take-id]] (-> r
+                                                  (assoc-in [:takes take-id :interrupted] :epoch)
+                                                  (end-take instance-id beat)))
                 record (sort-by key (:open record)))
         (assoc :epoch epoch :open {} :lanes {} :suppressed #{} :playback {} :seen #{} :seen-order [])
         (as-> r (assoc r :free-lanes (free-lanes (:channels r)))))))
@@ -432,6 +439,14 @@
         (assoc :last-beat now)
         (update :suppressed #(into #{} (filter (fn [id] (contains? instances id))) %))
         (update :playback #(into {} (filter (fn [[id _]] (contains? instances id))) %)))))
+
+(defn observe-with-completions
+  "Fold the run record and return a small completion receipt for each watched
+  launch that ended in this model, even if the bounded record then evicted it."
+  [record model watched-commands]
+  (let [observed (observe-model (assoc record ::watched-commands watched-commands) model)]
+    {:record (dissoc observed ::watched-commands ::completed-takes)
+     :completed (::completed-takes observed)}))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading the record

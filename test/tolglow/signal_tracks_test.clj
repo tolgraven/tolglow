@@ -695,6 +695,42 @@
           (is (= bundle (recorder/finish! capture)) "a finished bundle outlives the bounded run record")))
       (finally (show/stop! rt)))))
 
+(deftest a-run-recorder-keeps-its-end-fence-when-the-writer-refuses-the-ending-frame
+  (let [rt (show/create-runtime {:model (pitch-route-model 120.0) :workers 1 :workspace-options nil
+                                 :background-observers true :live-runs {:record-id "bounded" :max-takes 1}})
+        entered (promise)
+        release (CountDownLatch. 1)
+        features! (:features! (show/audio-callbacks rt))
+        command! (fn [t payload]
+                   (let [reply (show/submit! rt :command payload)]
+                     (show/tick! rt t)
+                     (deref reply 3000 {:status :missing})))
+        launch {:op :cue/launch :cue-id :chorus-wash :launch {:mode :persistent}}]
+    (try
+      (show/tick! rt 0.0)
+      (let [capture (recorder/attach-run! rt {:id "bounded.captured" :launch-command-id "bounded-launch" :queue-capacity 1
+                                             :before-fold #(do (deliver entered true) (.await release))})
+            id (:instance-id (command! 125.0 (assoc launch :command-id "bounded-launch")))]
+        (is (deref entered 3000 false))
+        (features! {:time-ms 125.0 :bass-pitch-hz 60.0 :bass-pitch-confidence 0.76})
+        (show/tick! rt 250.0)
+        (let [end (show/submit! rt :command {:op :instance/end :instance-id id :force? true})
+              next (show/submit! rt :command launch)]
+          (show/tick! rt 375.0)
+          (is (= [:accepted :accepted] (mapv #(-> (deref % 3000 nil) :status) [end next]))))
+        (is (= 1 (:refused (recorder/progress capture))) "the full queue refuses the ending frame")
+        (.countDown release)
+        (is (recorder/settle! capture))
+        (features! {:time-ms 375.0 :bass-pitch-hz 90.0 :bass-pitch-confidence 0.9})
+        (show/tick! rt 500.0)
+        (is (nil? (get-in (show/live-runs-record rt) [:takes "bounded.1"])) "another launch on the ending frame evicts the take")
+        (let [bundle (recorder/finish! capture)
+              pitch (signal-tracks/track bundle "audio/bass-pitch-hz")]
+          (is (= ["bounded.1" 3/4] ((juxt :take-id :end-beat) (get-in bundle [:recording :attached-to]))))
+          (is (= [2 1 true] ((juxt :frames :frames-dropped :truncated?) (:recording bundle))))
+          (is (= [[60.0 0.76]] (mapv #(subvec % 2 4) (:rows pitch))) "no later pitch enters the ended take")))
+      (finally (.countDown release) (show/stop! rt)))))
+
 (deftest archived-audio-replay-keeps-feature-and-pitch-confidence
   (let [recording (:recording (version-one-fixture :ordered))
         tracks (into {} (map (fn [[sequence signal value confidence range]]
