@@ -11,7 +11,8 @@
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.state-socket :as socket]
             [tolglow.studio.timeline-model :as model]
-            [tolglow.studio.view-tabs :as view-tabs]))
+            [tolglow.studio.view-tabs :as view-tabs]
+            [tolglow.studio.visibility :as visibility]))
 
 (def query-id :timeline/view)
 
@@ -482,7 +483,8 @@
   (let [status @(:status store)
         [text compact] (case status
                          :error ["The timeline is unavailable for this show." "Unavailable"]
-                         :loading (when (nil? (part store :window))
+                         :loading (if (part store :window)
+                                    ["Waiting for the current timeline. Showing the previous sample." "Earlier sample"]
                                     ["Waiting for the timeline…" "Waiting for sample…"])
                          :stale [@(:stale store) (if (part store :window) "Earlier sample" "Waiting for sample…")]
                          nil)]
@@ -526,27 +528,38 @@
 
 (defn- selection [store selected]
   (when-let [item (selected-item store selected)]
-    [detail-panel item @(rf/subscribe [::connected?])]))
+    [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))]))
 
-(defn- body [store]
-  (r/with-let [viewport (observe-width store)
-               select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))
-               ;; A zoom change leases a new window. The lanes keep the previous
-               ;; one until the first sample of the new window arrives. The
-               ;; playhead comes from the same samples and never passes the
-               ;; newest one, so it holds still while the old events show.
-               feed (r/track! (fn []
-                                (let [request (window-request @(rf/subscribe [::settings]))
-                                      result @(rf/subscribe [:studio/remote-result [query-id request]])
-                                      ;; A :stale result holds the last completed sample
-                                      ;; while the show's sampler is behind (#906).
-                                      status (cond (socket/behind? result) :stale (:error result) :error
-                                                   (nil? result) :loading :else :ready)
-                                      note (socket/stale-note "The timeline" result)]
-                                  (when (not= note @(:stale store)) (reset! (:stale store) note))
-                                  (when (not= status @(:status store)) (reset! (:status store) status))
-                                  (install! store (:value result) (.now js/performance)))))
+(defn- track-window! [store]
+  ;; A zoom change leases a new window. The lanes keep the previous
+  ;; one until the first sample of the new window arrives. The
+  ;; playhead comes from the same samples and never passes the
+  ;; newest one, so it holds still while the old events show.
+  (r/track!
+   (fn []
+     (let [request (window-request @(rf/subscribe [::settings]))
+           result @(rf/subscribe [:studio/remote-result [query-id request] :fresh])
+           status (cond (socket/behind? result) :stale
+                        (:error result) :error
+                        (nil? result) :loading
+                        :else :ready)
+           note (socket/stale-note "The timeline" result)]
+       (when (not= note @(:stale store)) (reset! (:stale store) note))
+       (when (not= status @(:status store)) (reset! (:status store) status))
+       (install! store (:value result) (.now js/performance))))))
+
+(defn- live-feed [store]
+  (r/with-let [feed (track-window! store)
                _ (start-loop! store)]
+    nil
+    (finally
+      (stop-loop! store)
+      (r/dispose! feed)
+      (reset! (:status store) :loading))))
+
+(defn- body [store in-view?]
+  (r/with-let [viewport (observe-width store)
+               select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))]
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
        [:div.timeline-body
@@ -558,10 +571,8 @@
          [lane store collapsed :grid "Grid" [grid-lane store]]
          [:div.timeline-now-layer {:aria-hidden true} [:div.timeline-now [:span "NOW"]]]]
         [meters-panel store]]
-       [selection store selected]])
-    (finally
-      (stop-loop! store)
-      (r/dispose! feed))))
+       [selection store selected]
+       (when in-view? [live-feed store])])))
 
 (defn panel
   "The timeline panel. Hidden, or on another view, it holds no lease and runs
@@ -571,5 +582,8 @@
     (let [{:keys [open?] :as settings} @(rf/subscribe [::settings])
           visible? @(rf/subscribe [::visible?])]
       [:section#timeline-panel.timeline-panel.panel {:aria-label "Musical timeline" :data-open (boolean open?)}
-       [toolbar store settings]
-       (when (and open? visible?) [body store])])))
+       [visibility/watch-visibility
+        (fn [in-view?]
+          [:<>
+           [toolbar store settings]
+           (when (and open? visible?) [body store in-view?])])]])))
