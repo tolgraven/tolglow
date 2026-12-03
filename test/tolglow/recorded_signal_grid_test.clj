@@ -120,6 +120,19 @@
     (is (= 8 (:division groove)))
     (is (< (abs (- (:max-error-beats groove) 0.02)) 1e-8))
     (is (< (abs (+ (get-in groove [:cells 0 :onset-offset]) 0.02)) 1e-8))
-    (is (= [0.0 1.0 1.0 0.0 1.0] (levels groove [3.97 3.98 4.0 4.5 7.98])))
-    (is (= [0.0 1.0] (levels straight [3.98 4.0])))
-    (is (= [false true true false false true] (mapv levels-by-beat [382 383 384 432 766 767])))))
+    (is (= [0.0 0.0 1.0 1.0 0.0 1.0] (levels groove [0.0 3.97 3.98 4.0 4.5 7.98])))
+    (is (= [0.0 0.0 1.0] (levels straight [0.0 3.98 4.0])))
+    (is (= [false false true true true false false true]
+           (mapv levels-by-beat [1 382 383 384 385 432 766 767])))))
+
+(deftest a-sparse-loop-does-not-inherit-a-pickup-before-the-first-pass-plays-it
+  (let [bundle (record-kick [[0.0 0.0] [3.875 0.0] [3.98 1.0]])
+        passage (assoc-in (single-bar 124.0) [:sections 0 :bars] 2)
+        captured (rehearsal/run-take passage {:model (kick-model 124.0) :max-frames 400
+                                             :frame-ms (/ 60000.0 124.0 96.0) :signal-tracks bundle
+                                             :signal-grid {:track-id source :from 0.0 :to 4.0 :loop? true}})
+        frames (:frames captured)]
+    (is (= 8 (get-in captured [:signal-replay :grid :division])))
+    (is (= 400 (count frames)))
+    (is (every? (comp empty? :lit) (subvec frames 0 382)))
+    (is (every? (comp seq :lit) (subvec frames 382 400)))))

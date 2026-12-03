@@ -53,6 +53,16 @@
                  [peak (conj result point)]))
              [prior []] (range cell-count)))))
 
+(defn- cold-grid [rows prior {:keys [from to step-beats cell-count offsets loop?] :as plan}]
+  (when loop?
+    (let [local-rows (into [] (remove (fn [{:keys [beat]}]
+                                        (let [[index offset] (closest-cell beat from to step-beats cell-count loop?)]
+                                          (and (zero? index) (neg? offset))))) rows)]
+      (when (< (count local-rows) (count rows))
+        (let [plan (cond-> plan (neg? (get offsets 0 0.0)) (update :offsets dissoc 0))
+              points (cells local-rows prior plan)]
+          {:cells points :times (mapv :at-beat points)})))))
+
 (defn prepare
   "Build a bounded lane from an existing portable signal bundle. The window
   is [from,to) in beats. Pick the coarsest note division within the maximum
@@ -88,14 +98,15 @@
         (when-not (seq window)
           (fail! "The selected window has no recorded samples" {:track-id track-id :from from :to to}))
         (-> plan (dissoc :offsets)
-            (assoc :cells points :times (mapv :at-beat points) :initial initial :terminal (assoc (last window) :at-beat to) :address address
+            (assoc :cells points :times (mapv :at-beat points) :initial initial :terminal (assoc (last window) :at-beat to)
+                   :cold (cold-grid window initial plan) :address address
                    :truncated? (or (:truncated? track) (get-in bundle [:recording :truncated?]))))))))
 
 (defn- before-index [^List points beat]
   (let [index (Collections/binarySearch points (double (+ beat epsilon)))]
     (if (neg? index) (- -2 index) index)))
 
-(defn- lane-value [{:keys [from to loop? interpolation initial terminal times cells]} at]
+(defn- lane-value [{:keys [from to loop? interpolation initial terminal cold cells] :as lane} at]
   (cond
     (< at from) initial
     (and (not loop?) (>= (+ at epsilon) to)) terminal
@@ -103,15 +114,22 @@
     (let [length (- to from)
           offset (mod (- at from) length)
           phase (if (<= (- length offset) epsilon) from (+ from offset))
-          next-origin (when loop? (+ (:at-beat (first cells)) length))
+          first-cell (first cells)
+          next-origin (when loop? (+ (:at-beat first-cell) length))
+          ;; The first pass has no incoming loop tail before its pickup plays.
+          first-pass? (and loop? (< (+ at epsilon) (min to next-origin)))
+          playing (if (and first-pass? cold) cold lane)
           ;; An early pickup on the next downbeat plays at the end of this period.
           beat (cond (not loop?) at
                      (>= (+ phase epsilon) next-origin) (- phase length)
                      :else phase)
-          index (before-index times beat)
-          point (or (get cells index) (when loop? (update (peek cells) :at-beat - length)))
-          next (or (get cells (inc index))
-                   (if loop? (assoc (first cells) :at-beat next-origin) terminal))]
+          index (before-index (:times playing) beat)
+          points (:cells playing)
+          point (or (get points index)
+                    (cond first-pass? (assoc initial :at-beat from)
+                          loop? (update (peek cells) :at-beat - length)))
+          next (or (get points (inc index))
+                   (if loop? (assoc first-cell :at-beat next-origin) terminal))]
       (cond
         (nil? point) initial
         (or (= :hold interpolation) (contains? next :onset-offset) (>= (:at-beat point) (:at-beat next))) point
@@ -129,4 +147,4 @@
 (defn receipt
   "The chosen grid, measured error and per-cell values and timing."
   [lane]
-  (dissoc lane :times :initial :terminal :address))
+  (dissoc lane :times :initial :terminal :cold :address))
