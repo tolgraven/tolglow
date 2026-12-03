@@ -1,0 +1,56 @@
+{
+  "active": {
+    "writes": 6,
+    "paints": 6,
+    "height": 422,
+    "sameCanvas": true,
+    "clock": "bar 5 · beat 3 · 120.0 BPM",
+    "visible": true,
+    "transform": "translate3d(-135.38px, 0px, 0px)",
+    "zoom": "±4 bars"
+  },
+  "offscreenStart": {
+    "writes": 23,
+    "paints": 22,
+    "height": 422,
+    "sameCanvas": true,
+    "clock": "bar 6 · beat 0 · 120.0 BPM",
+    "visible": false,
+    "transform": "translate3d(-151.58px, 0px, 0px)",
+    "zoom": "±4 bars"
+  },
+  "offscreenEnd": {
+    "writes": 23,
+    "paints": 22,
+    "height": 422,
+    "sameCanvas": true,
+    "clock": "bar 6 · beat 0 · 120.0 BPM",
+    "visible": false,
+    "transform": "translate3d(-151.58px, 0px, 0px)",
+    "zoom": "±4 bars"
+  },
+  "offscreenLease": false,
+  "returned": {
+    "writes": 29,
+    "paints": 27,
+    "height": 422,
+    "sameCanvas": true,
+    "clock": "bar 7 · beat 2 · 120.0 BPM",
+    "visible": true,
+    "transform": "translate3d(-263.6px, 0px, 0px)",
+    "zoom": "±4 bars"
+  },
+  "queries": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    true,
+    true
+  ]
+}
