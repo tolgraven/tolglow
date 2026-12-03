@@ -176,13 +176,34 @@ and retained in a full inline backup with their original rows and hashes. [Versi
 The recovered writer's full saves put references at
 `[:extensions :tolglow.signal-tracks/recordings :recordings]` and write the
 bundles separately to `<save-path>.signal-tracks/<bundle-sha256>.edn`.
-This reader accepts the individual bundle data, including the original
-per-track digests. Automatic conversion of those reference-based checkpoints
-requires reading the named files, verifying each file against its reference
-and checking the whole import against the current store and backup bounds
-before adopting it. The sidecar store allowed 256 MiB by default. Bundles
-moved into the inline store must fit the current 8 MiB signal budget and
-16 MiB complete backup limit.
+Loading a named show from a local file resolves those references against
+its sibling directory. A working or previous-session checkpoint can use a
+persistent store selected in the host's `:recovery` options under
+`:legacy-signal-track-directory`. A REPL caller can choose that store for a
+local file explicitly.
+
+```clojure
+(require '[tolglow.show :as show])
+
+@(show/load-show! runtime "/path/to/old.show")
+@(show/load-show! runtime "/path/to/recovery.transit"
+                  {:legacy-signal-track-directory "/path/to/archived/store"})
+```
+
+The `:signal-track-recovery` receipt reports the recovered recording IDs or
+why the references were kept. Restore checks the recorded byte length,
+bundle digest, recording ID and per-track hashes off the lighting owner.
+Each sidecar has a 16 MiB read limit. The resulting inline store must fit
+64 recordings, 1,024 unique tracks, the 8 MiB signal budget and the 16 MiB
+complete backup limit. The owner adopts all recovered recordings with the
+show, then the next save carries their rows inline.
+
+A missing, damaged or oversized bundle leaves the show available with all
+its original references and any existing inline recordings. The references
+survive another save, and the archived files stay in place. Keep the archived
+store or original backup alongside those references until recovery succeeds. Source-only
+uploads can restore the show and summaries. The bundle bytes are required
+to recover the rows. [Executable archived checkpoint fixture](https://github.com/tolgraven/tolglow/tree/41ddfadd6389b5214731f4919b9bb924dab48706)
 
 ## Verification
 

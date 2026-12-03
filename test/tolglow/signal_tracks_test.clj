@@ -5,6 +5,7 @@
   writer never delays a frame, tracks are bounded, and full backups and
   sharing packages keep or leave them out."
   (:require [afterglow.runtime.executor :as executor]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [tolglow.demo :as demo]
@@ -972,3 +973,279 @@
     (is (= 2000.0 (signal-tracks/beat->time-ms recording 4.0)))
     (is (= 4000.0 (signal-tracks/beat->time-ms recording 8.0)))
     (is (= (+ 4000.0 (/ 60000.0 90.0)) (signal-tracks/beat->time-ms recording 9.0)))))
+
+(def ^:private archived-files
+  {"cross-track" "ca243d4da8d578b04406194a795c14852b969b3e9ca3cc23904cf9038c778901.edn"
+   "ordered-second" "00872417b64013e7bf4fc3c997486a09000e18d623a5f569c9d671ebb6131f0c.edn"})
+
+(def ^:private archived-reference-path [:extensions :tolglow.signal-tracks/recordings :recordings])
+
+(defn- archived-resource [name]
+  (io/resource (str "tolglow/signal_tracks/legacy-sidecars/" name)))
+
+(defn- copy-archived-resource! [name file]
+  (with-open [source (io/input-stream (archived-resource name))]
+    (io/copy source file)))
+
+(defn- with-archived-show [check!]
+  ;; The archived writer produced both the show and the sibling files at
+  ;; 03eb78d2. Its manual and working autosave documents were byte-identical.
+  ;; https://github.com/tolgraven/tolglow/tree/41ddfadd6389b5214731f4919b9bb924dab48706
+  (let [directory (.toFile (java.nio.file.Files/createTempDirectory
+                            "tolglow-archived-signals" (make-array java.nio.file.attribute.FileAttribute 0)))
+        file (io/file directory "manual.show")
+        store (io/file (str file ".signal-tracks"))]
+    (try
+      (copy-archived-resource! "manual.show" file)
+      (.mkdir store)
+      (doseq [name (vals archived-files)]
+        (copy-archived-resource! name (io/file store name)))
+      (check! directory file store)
+      (finally
+        (doseq [f (reverse (file-seq directory))] (io/delete-file f true))))))
+
+(defn- checkpoint-runtime [] (show/create-runtime {:workers 1 :workspace-options nil}))
+
+(defn- load-archived-show! [runtime file t]
+  (let [receipt (show/load-show! runtime (str file))]
+    (show/tick! runtime t)
+    (deref receipt 5000 nil)))
+
+(deftest archived-sidecars-are-restored-as-one-inline-backup
+  (with-archived-show
+    (fn [directory file store]
+      (let [rt (checkpoint-runtime) fresh (checkpoint-runtime)
+            saved (io/file directory "inline.show")
+            recorded (into {} (map (fn [[id name]] [id (edn/read-string (slurp (io/file store name)))])) archived-files)
+            content-hash signal-tracks/content-hash]
+        (try
+          (with-redefs [signal-tracks/content-hash (fn [track]
+                                                   (is (not (Thread/holdsLock (:lock rt))))
+                                                   (content-hash track))]
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (is (= {:status :recovered :recordings ["cross-track" "ordered-second"]}
+                     (:signal-track-recovery ack)))))
+          (let [model (:model @(:state rt))]
+            (is (nil? (get-in model archived-reference-path)))
+            (is (= 2 (count (:tracks (signal-tracks/stored model)))) "The references share the same two tracks"))
+          (show/save-show! rt (str saved))
+          (let [ack (load-archived-show! fresh saved 125.0)]
+            (is (= :accepted (:status ack)))
+            (is (nil? (:signal-track-recovery ack))))
+          (is (= recorded (into {} (map (fn [id] [id (recorder/bundle fresh id)])) (keys recorded))))
+          (finally (show/stop! fresh) (show/stop! rt)))))))
+
+(deftest incomplete-sidecar-restores-preserve-references-and-files-for-a-retry
+  (doseq [reason [:missing-file :hash-mismatch]]
+    (with-archived-show
+      (fn [_ file store]
+        (let [rt (checkpoint-runtime) id "cross-track"
+              name (archived-files id) missing (io/file store name)
+              other (io/file store (archived-files "ordered-second"))
+              unchanged (slurp other)
+              refs (get-in (persistence/read-string (slurp file)) (into [:model] archived-reference-path))]
+          (try
+            (case reason
+              :missing-file (io/delete-file missing)
+              :hash-mismatch (let [bytes (.length missing)]
+                               (spit missing (str "[" (subs (slurp missing) 1)))
+                               (is (= bytes (.length missing)))))
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (is (= {:status :not-recovered :problems [{:id id :reason reason}]} (:signal-track-recovery ack))))
+            (is (empty? (recorder/recordings rt)) "The valid companion file is also held out")
+            (show/save-show! rt (str file))
+            (is (= refs (get-in (persistence/read-string (slurp file)) (into [:model] archived-reference-path))))
+            (is (= unchanged (slurp other)))
+            (copy-archived-resource! name missing)
+            (is (= :recovered (get-in (load-archived-show! rt file 250.0) [:signal-track-recovery :status])))
+            (is (= 2 (count (recorder/recordings rt))))
+            (finally (show/stop! rt))))))))
+
+(deftest working-checkpoints-use-the-explicit-archived-store
+  (with-archived-show
+    (fn [directory file store]
+      (doseq [selected [nil store]]
+        (let [rt (checkpoint-runtime)
+              working (io/file (recovery/show-directory directory (get-in @(:state rt) [:model :show-id])) "recovery.transit")
+              options (recovery/options (cond-> {:enabled? false :directory directory}
+                                          selected (assoc :legacy-signal-track-directory selected)))]
+          (try
+            (io/make-parents working)
+            (io/copy file working)
+            (reset! (:recovery rt) (recovery/start! options false nil nil))
+            (let [receipt (show/load-latest-show! rt :recovery nil "recovery-result")]
+              (show/tick! rt 125.0)
+              (let [ack (deref receipt 5000 nil)
+                    result (:signal-track-recovery ack)]
+                (is (= :accepted (:status ack)))
+                (is (= (if selected :recovered :not-recovered) (:status result)))
+                (is (= (if selected 2 0) (count (recorder/recordings rt))))
+                (is (= result (get-in @(:state rt) [:checkpoint-results 0 :signal-track-recovery])))))
+            (finally (show/stop! rt))))))))
+
+(deftest an-upload-cannot-select-a-local-sidecar-store
+  (with-archived-show
+    (fn [_ file store]
+      (let [rt (checkpoint-runtime)]
+        (try
+          (let [receipt (show/submit! rt :import {:source (slurp file) :sidecar-directory (str store)})]
+            (show/tick! rt 125.0)
+            (let [ack (deref receipt 5000 nil)]
+              (is (= :accepted (:status ack)))
+              (is (= [:source-required :source-required]
+                     (mapv :reason (get-in ack [:signal-track-recovery :problems]))))
+              (is (empty? (recorder/recordings rt)))))
+          (finally (show/stop! rt)))))))
+
+(deftest stale-sidecar-preparation-cannot-adopt-its-show
+  (with-archived-show
+    (fn [_ file _]
+      (let [rt (checkpoint-runtime) source (show/export-show-source rt)
+            entered (promise) release (promise) content-hash signal-tracks/content-hash]
+        (try
+          (with-redefs [signal-tracks/content-hash (fn [track]
+                                                   (deliver entered true)
+                                                   (deref release 5000 nil)
+                                                   (content-hash track))]
+            (let [staged (future (show/load-show! rt (str file)))]
+              (is (true? (deref entered 5000 false)))
+              (let [replacement (show/submit! rt :import {:source source})]
+                (show/tick! rt 125.0)
+                (is (= :accepted (:status (deref replacement 5000 nil)))))
+              (deliver release true)
+              (is (= :rejected (:status (some-> (deref staged 5000 nil) (deref 5000 nil)))))
+              (is (empty? (recorder/recordings rt)))))
+          (finally (deliver release true) (show/stop! rt)))))))
+
+(deftest archived-sidecars-obey-current-admission-limits
+  (with-archived-show
+    (fn [_ file _]
+      (doseq [[limit value expected] [[#'signal-tracks/max-stored-recordings 1 :recording-limit]
+                                      [#'signal-tracks/max-stored-tracks 1 :track-limit]
+                                      [#'signal-tracks/max-stored-bytes 256 :signal-budget]]]
+        (let [rt (checkpoint-runtime)]
+          (try
+            (with-redefs-fn {limit value}
+              (fn []
+                (let [ack (load-archived-show! rt file 125.0)]
+                  (is (= :accepted (:status ack)))
+                  (is (= :not-recovered (get-in ack [:signal-track-recovery :status])))
+                  (is (= #{expected} (set (map :reason (get-in ack [:signal-track-recovery :problems]))))))))
+            (is (empty? (recorder/recordings rt)))
+            (is (= 2 (count (get-in (:model @(:state rt)) archived-reference-path))))
+            (finally (show/stop! rt))))))))
+
+(deftest archived-sidecars-must-fit-the-complete-encoded-backup
+  (with-archived-show
+    (fn [_ file _]
+      (let [rt (checkpoint-runtime) write-string persistence/write-string]
+        (try
+          (with-redefs [persistence/write-string
+                        (fn [model output]
+                          (let [source (write-string model output)
+                                bytes (alength (.getBytes ^String source java.nio.charset.StandardCharsets/UTF_8))]
+                            (is (= 2 (count (:recordings (signal-tracks/stored model)))))
+                            ;; The actual complete backup is one byte over the
+                            ;; test bound. Use the same writer and UTF-8 check.
+                            (with-redefs [persistence/max-document-characters (dec bytes)]
+                              (write-string model output))))]
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (is (= {:status :not-recovered :problems [{:reason :backup-limit}]}
+                     (:signal-track-recovery ack)))))
+          (is (empty? (recorder/recordings rt)))
+          (is (= 2 (count (get-in (:model @(:state rt)) archived-reference-path))))
+          (finally (show/stop! rt)))))))
+
+(deftest sidecar-restore-does-not-follow-a-linked-bundle
+  (with-archived-show
+    (fn [directory file store]
+      (let [rt (checkpoint-runtime) name (archived-files "cross-track")
+            moved (io/file directory name) expected (io/file store name)]
+        (try
+          (io/copy expected moved)
+          (io/delete-file expected)
+          (java.nio.file.Files/createSymbolicLink (.toPath expected) (.toPath moved)
+                                                  (make-array java.nio.file.attribute.FileAttribute 0))
+          (let [ack (load-archived-show! rt file 125.0)]
+            (is (= :accepted (:status ack)))
+            (is (= {:status :not-recovered :problems [{:id "cross-track" :reason :not-a-regular-file}]}
+                   (:signal-track-recovery ack))))
+          (is (empty? (recorder/recordings rt)))
+          (finally (show/stop! rt)))))))
+
+(deftest archived-sidecars-preserve-existing-inline-recordings
+  (doseq [matching? [true false]]
+    (with-archived-show
+      (fn [_ file store]
+        (let [rt (checkpoint-runtime) id "cross-track"
+              saved (persistence/read-string (slurp file))
+              archived (edn/read-string (slurp (io/file store (archived-files id))))
+              existing (if matching? archived (example-bundle id "inline/other" 1))
+              model (:model (signal-tracks/apply-operation (:model saved) {:op :put :bundle existing}))]
+          (try
+            (spit file (persistence/write-string model (:frame-output saved)))
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (if matching?
+                (is (= :recovered (get-in ack [:signal-track-recovery :status])))
+                (is (= {:status :not-recovered :problems [{:id id :reason :recording-conflict}]}
+                       (:signal-track-recovery ack)))))
+            (is (= existing (recorder/bundle rt id)))
+            (is (= matching? (some? (recorder/bundle rt "ordered-second"))))
+            (is (= (not matching?) (some? (get-in (:model @(:state rt)) archived-reference-path))))
+            (finally (show/stop! rt))))))))
+
+(deftest matching-inline-recordings-still-require-aggregate-admission
+  (with-archived-show
+    (fn [_ file store]
+      (let [rt (checkpoint-runtime)
+            saved (persistence/read-string (slurp file))
+            bundles (mapv #(edn/read-string (slurp (io/file store %))) (vals (into (sorted-map) archived-files)))
+            operations (mapv #(signal-tracks/prepare-operation {:op :put :bundle %}) bundles)
+            charge (fn [{:keys [recordings tracks]}]
+                     (+ 128 (reduce + (vals recordings)) (reduce + (vals tracks))))
+            single-limit (apply max (map (comp charge :sizes) operations))
+            model (reduce (fn [model operation] (:model (signal-tracks/apply-prepared-operation model operation)))
+                          (:model saved) operations)]
+        (try
+          (spit file (persistence/write-string model (:frame-output saved)))
+          (with-redefs [signal-tracks/max-stored-bytes single-limit]
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (is (= :not-recovered (get-in ack [:signal-track-recovery :status])))
+              (is (= [:signal-budget :signal-budget]
+                     (mapv :reason (get-in ack [:signal-track-recovery :problems]))))))
+          (is (= bundles (mapv #(recorder/bundle rt %) (sort (keys archived-files)))))
+          (is (= 2 (count (get-in (:model @(:state rt)) archived-reference-path))))
+          (finally (show/stop! rt)))))))
+
+(deftest backup-admission-includes-the-generated-restored-frame
+  (with-archived-show
+    (fn [directory file _]
+      (let [rt (checkpoint-runtime) control (checkpoint-runtime)
+            saved (persistence/read-string (slurp file))
+            without-output (persistence/write-string (:model saved))
+            plain (io/file directory "checkpoint-without-sidecars.show")
+            backup (io/file directory "reference-only.show")]
+        (try
+          (spit file without-output)
+          (spit plain without-output)
+          (is (nil? (:frame-output (persistence/read-string without-output))))
+          (is (= :accepted (:status (load-archived-show! control plain 125.0))))
+          (let [unchanged (show/export-show-source control)
+                bytes (alength (.getBytes ^String unchanged java.nio.charset.StandardCharsets/UTF_8))]
+            ;; Fit the existing model and the generated frame. The two inline
+            ;; recordings would make the actual first backup larger.
+            (with-redefs [persistence/max-document-characters (+ bytes 64)]
+              (let [ack (load-archived-show! rt file 125.0)]
+                (is (= :accepted (:status ack)))
+                (is (= {:status :not-recovered :problems [{:reason :backup-limit}]}
+                       (:signal-track-recovery ack))))
+              (show/save-show! rt (str backup))
+              (let [model (:model (persistence/read-string (slurp backup)))]
+                (is (= 2 (count (get-in model archived-reference-path))))
+                (is (empty? (:recordings (signal-tracks/stored model)))))))
+          (finally (show/stop! control) (show/stop! rt)))))))
