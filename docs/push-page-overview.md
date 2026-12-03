@@ -87,7 +87,8 @@ In MPE User Mode, use the captured `:zone`, `:mpe-note-cells` and fixed encoder
 and button addresses for that mode. The palette uses MPE Glide (per-note pitch
 bend) for fine hue and Slide (CC74) for HSL lightness. Each finger controls its
 picked stop until that pad lifts. Touch the same stop again to continue from its
-draft color. [Ableton Push 3 manual](https://www.ableton.com/en/push/manual/) ·
+draft color. In MPE mode, palette LEDs require the separate captured
+`:layout :pads` map. [Ableton Push 3 manual](https://www.ableton.com/en/push/manual/) ·
 [MIDI Polyphonic Expression](https://midi.org/midi-ci-profile-for-midi-polyphonic-expression)
 
 The software replay uses synthetic MIDI. Device motion direction, actual
