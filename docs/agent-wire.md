@@ -119,10 +119,10 @@ A reply passes, in order:
    relative due beats (a Link nudge). A change is reported with its event ID:
    `:removed` when an own event or ramp destination is cancelled, overridden,
    missed or rejected. A sibling ramp completing leaves the earlier withdrawal
-   visible. `:added` means the record did not know about the event, even if it
-   already finished. `:changed` covers an explicit timing move, a pending
-   event's changed action or a moved absolute due beat. The timing revision
-   follows an explicit move into the resulting outcome. An own event that is
+   visible. `:added` covers a new posting, including a reused event ID, even
+   if it already finished. `:changed` covers an explicit timing move, a pending
+   event's changed action or a moved absolute due beat. The outcome retains
+   the assigned absolute beat and timing revision. An own event that is
    gone with no outcome in the recent list is `:unknown`. For an event that
    was pending at request time, a ramp destination's completion alone gives
    an unknown result if the event outcome could have been evicted. The shared

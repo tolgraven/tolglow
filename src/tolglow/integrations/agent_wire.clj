@@ -548,16 +548,19 @@
   [entry]
   (cond-> entry (not= :absolute (:anchor entry)) (dissoc :due-beat)))
 
-(defn- ramp-key [{:keys [event-id destination]}] [event-id destination])
+(defn- posting-key [{:keys [event-id posting-id]}] [event-id posting-id])
+
+(defn- ramp-key [entry] (conj (posting-key entry) (:destination entry)))
 
 (defn- outcome-key [outcome] (conj (ramp-key outcome) (:status outcome)))
 
 (defn pending-plan
   "source's own plan in one committed model, read through the shared schedule
   projection, each part in event ID order: :upcoming holds a plan-entry per
-  pending event, :ramps the event ID and destination of each running ramp,
-  and :settled the ID, destination and status of each own outcome already in
-  the recent list, so a later outcome can be told apart from them."
+  pending event, :ramps the posting identity and destination of each running
+  ramp, and :settled the identity, destination and status of each own outcome
+  already in the recent list. Each new posting gets its own identity even if
+  it reuses an event ID."
   [model source]
   (let [view (subscribers/schedule-view model)]
     {:upcoming (vec (sort-by (comp str :event-id) (map plan-entry (own source (:upcoming view)))))
@@ -589,6 +592,11 @@
   (or (and (withdrawn status) (not (own-takeover? source own-ids outcome)))
       (and (= :param/ramp op) (seq yielded))))
 
+(defn- outcome-timing-changed? [{:keys [anchor due-beat timing-revision]} outcome]
+  (or (not= timing-revision (:timing-revision outcome))
+      (and (= :absolute anchor) (some? (:scheduled-due-beat outcome))
+           (not= due-beat (:scheduled-due-beat outcome)))))
+
 (defn plan-changes
   "How source's plan in model departs from a recorded pending-plan, ignoring
   the plan simply proceeding. requested-ms is the model time of the request.
@@ -599,14 +607,13 @@
     withdrawn (cancelled, overridden, missed, rejected, or a ramp yielding a
     target to a performer), even if another destination remains active or has
     completed. An own takeover still counts as progress.
-  - :added: an own pending event, running ramp or outcome whose ID the record
-    did not know: posted after the request, even if it already finished.
+  - :added: an own posting that started after the request, even if it already
+    finished or reused an earlier event ID.
   - :changed: a recorded event with an explicit timing move, a changed
     pending action or a moved absolute due beat.
-  - :unknown: a recorded event that is gone with no outcome in the recent list.
-    :reason :history-overflow when outcomes newer than the request may have
-    left that bounded, shared list (64 entries), :no-outcome otherwise. It is
-    never read as proceeding: the outcome cannot be inferred.
+  - :unknown: the recent outcomes cannot account for a recorded event or
+    destination. The reason is :history-overflow if outcomes newer than the
+    request may have left the shared 64-entry list, or :no-outcome otherwise.
 
   The plan proceeding is not a change: an event firing, a ramp starting or
   completing, an own takeover, and a relative due beat moving with a clock
@@ -616,41 +623,48 @@
   (let [view (subscribers/schedule-view model)
         recent (:recent view)
         mine (own source recent)
-        now (into {} (map (juxt :event-id plan-entry)) (own source (:upcoming view)))
+        now (into {} (map (juxt posting-key plan-entry)) (own source (:upcoming view)))
         running (into #{} (map ramp-key) (own source (:ramps view)))
-        running-ids (into #{} (map first) running)
-        latest (reduce (fn [m {:keys [status] :as entry}]
-                         (cond-> m (or (proceeding status) (withdrawn status)) (assoc-in (ramp-key entry) entry)))
+        posting-prefix (juxt first second)
+        running-posts (into #{} (map posting-prefix) running)
+        latest (reduce (fn [m {:keys [status destination] :as entry}]
+                         (cond-> m (or (proceeding status) (withdrawn status))
+                           (assoc-in [(posting-key entry) destination] entry)))
                        {} mine)
         settled (set (:settled recorded))
-        known (-> #{} (into (map :event-id) (:upcoming recorded)) (into (map first) (:ramps recorded)) (into (map first) settled))
-        own-ids (-> known (into (keys now)) (into running-ids) (into (map :event-id) mine))
+        known (-> #{}
+                  (into (map posting-key) (:upcoming recorded))
+                  (into (map posting-prefix) (:ramps recorded))
+                  (into (map posting-prefix) settled))
+        current-posts (into #{} (concat (keys now) running-posts (keys latest)))
+        own-ids (into #{} (map first) current-posts)
         overflow? (delay (history-overflow? recent requested-ms))
         withdrawn? (partial plan-withdrawn? source own-ids)
         unknown (fn [event-id] {:event-id event-id :change :unknown
                                 :reason (if @overflow? :history-overflow :no-outcome)})]
     (->> (concat
-          (for [{:keys [event-id timing-revision] :as entry} (:upcoming recorded)
-                :let [pending (now event-id)
-                      outcomes (get latest event-id)
+          (for [{:keys [event-id] :as entry} (:upcoming recorded)
+                :let [posting (posting-key entry)
+                      pending (now posting)
+                      outcomes (get latest posting)
                       event-outcome (get outcomes nil)]]
             (cond
               (and pending (not= (comparable entry) (comparable pending))) {:event-id event-id :change :changed}
               (some #(and (not (settled (outcome-key %))) (withdrawn? %)) (vals outcomes)) {:event-id event-id :change :removed}
-              (and event-outcome (not= timing-revision (:timing-revision event-outcome))) {:event-id event-id :change :changed}
+              (and event-outcome (outcome-timing-changed? entry event-outcome)) {:event-id event-id :change :changed}
               ;; A destination's completion cannot stand in for the missing
               ;; outcome of a ramp that still had every target pending.
               (and (= :param/ramp (:op entry)) (nil? pending) (nil? event-outcome) @overflow?) (unknown event-id)
-              (or pending (running-ids event-id) (seq outcomes)) nil
+              (or pending (running-posts posting) (seq outcomes)) nil
               :else (unknown event-id)))
-          (for [[event-id :as ramp] (:ramps recorded)
+          (for [[event-id _ destination :as ramp] (:ramps recorded)
                 :when (not (running ramp))
-                :let [outcome (get-in latest ramp)]]
+                :let [outcome (get-in latest [(posting-prefix ramp) destination])]]
             (cond
               (withdrawn? outcome) {:event-id event-id :change :removed}
               outcome nil
               :else (unknown event-id)))
-          (for [event-id (concat (keys now) running-ids (keys latest)) :when (not (known event-id))]
+          (for [[event-id :as posting] current-posts :when (not (known posting))]
             {:event-id event-id :change :added}))
          (remove nil?) distinct (sort-by (comp str :event-id)) vec)))
 

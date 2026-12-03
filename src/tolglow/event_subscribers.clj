@@ -775,7 +775,8 @@
                   :destination (:destination ramp) :at-beat (double (get-in model [:transport :beat] 0))
                   :time-ms now}
                  ;; The planned span and curve let the timeline draw a finished ramp (#646).
-                 (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms])
+                 (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms
+                                    :posting-id])
                  extra)
     ;; An outcome's instance or schema may disappear before it is drawn. Keep
     ;; only the inputs here so the owner never samples a timeline curve.
@@ -983,7 +984,7 @@
                    (let [ramp (cond-> (merge
                                        ;; What the handover adds goes in first: it can never replace a core field.
                                        (dissoc inherited :from)
-                                       {:event-id event-id :destination destination :from from :to to :base base
+                                       {:event-id event-id :posting-id (:id run) :destination destination :from from :to to :base base
                                         :curve (:curve action :linear) :unit unit :over (:over action)
                                         :start start :end (+ start over) :source (run-source run) :category :ramp
                                         ;; The frame time it started at never moves with a clock rebase,
@@ -1459,12 +1460,14 @@
   [model run status extra now]
   (let [action (get (:steps run) (:index run))
         scheduled (:scheduled run)]
-    (merge (cond-> {:event-id (run-event-id run) :op (:op action) :category (get categories (:op action))
+    (merge (cond-> {:event-id (run-event-id run) :posting-id (:id run) :op (:op action) :category (get categories (:op action))
                     :status status :due-beat (double (:due-beat run))
                     :at-beat (double (get-in model [:transport :beat] 0)) :time-ms now
                     :source (if scheduled (:source scheduled) (run-source run))}
              (:label scheduled) (assoc :label (:label scheduled))
              (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
+             ;; This absolute assignment stays fixed when the timeline rebases its history.
+             (= :absolute (:anchor run)) (assoc :scheduled-due-beat (double (:due-beat run)))
              (:late-beats scheduled) (assoc :late? true :late-beats (:late-beats scheduled))
              (:subscriber run) (assoc :subscriber-id (:subscriber run)))
            extra)))
@@ -2035,7 +2038,7 @@
   (let [action (get (:steps run) (:index run))
         scheduled (:scheduled run)]
     (merge (action-summary action)
-           (cond-> {:event-id (run-event-id run) :origin (if scheduled :scheduled :subscriber)
+           (cond-> {:event-id (run-event-id run) :posting-id (:id run) :origin (if scheduled :scheduled :subscriber)
                     :op (:op action) :category (get categories (:op action))
                     :due-beat (double (:due-beat run)) :anchor (or (:anchor run) :relative)
                     :step (:index run) :steps (count (:steps run))
@@ -2054,7 +2057,7 @@
         (sort-by (juxt :due-beat :id) (:runs (state model)))))
 
 (defn- ramp-view [ramp]
-  (-> (select-keys ramp [:event-id :label :source :category :destination :from :to :curve :handover :handover-decay
+  (-> (select-keys ramp [:event-id :posting-id :label :source :category :destination :from :to :curve :handover :handover-decay
                          :unit :over :started-ms])
       (assoc :start (double (:start ramp)) :end (double (:end ramp)))))
 

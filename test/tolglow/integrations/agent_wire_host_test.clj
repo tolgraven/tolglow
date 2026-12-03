@@ -6,9 +6,12 @@
   plan pending stays current while that plan proceeds. No provider is
   contacted."
   (:require [afterglow.control.model :as control]
+            [afterglow.sync :as sync]
+            [afterglow.sync.session :as sync-session]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [tolglow.clock :as clock]
+            [tolglow.connections :as connections]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.integrations.agent-wire :as wire]
             [tolglow.integrations.providers :as providers]
@@ -504,4 +507,59 @@
           (advance-to-beat! rt (+ 0.1 (due)))
           (is (= :fired (:status (last (:recent (show/schedule rt))))))
           (is (= [[:stale-basis "wait" :changed]] (changes request (model rt))))))
+      (finally (show/stop! rt)))))
+
+(deftest a-requantized-absolute-grid-event-stays-stale-after-firing
+  (doseq [seek-before-fire? [false true]]
+    (let [rt (runtime)
+          manager (connections/sync (:connections rt))
+          step! (fn [beat time-ms discontinuity?]
+                  (sync-session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms time-ms
+                                                         :beat beat :bpm 120 :playing? true :confidence 1
+                                                         :discontinuity? discontinuity?})
+                  (show/tick! rt time-ms))
+          due #(get-in (show/schedule rt) [:upcoming 0 :due-beat])]
+      (try
+        (sync/select-source! manager :midi-clock)
+        (step! 0.0 100 false)
+        (is (= :accepted (:status (submit-and-tick! rt
+                                    (show/post-events! rt [{:id "grid" :op :variable/set :variable :section
+                                                            :value "verse" :grid {:bars 1}}] {:source agent-source})))))
+        (let [request (record-now rt "absolute-grid")
+              expected (if seek-before-fire? [[:stale-basis "grid" :changed]] [])]
+          (is (= 4.0 (due)))
+          (when seek-before-fire?
+            (step! 5.0 2000 true)
+            (is (= 8.0 (due)))
+            (is (= expected (changes request (model rt)))))
+          (if seek-before-fire? (step! 8.0 3500 false) (step! 4.0 2100 false))
+          (is (= [["grid" :fired]] (mapv (juxt :event-id :status) (:recent (show/schedule rt)))))
+          (is (= expected (changes request (model rt))))
+          (when-not seek-before-fire?
+            (step! 6.0 2200 true)
+            (is (not= 4.0 (get-in (show/schedule rt) [:recent 0 :due-beat])))
+            (is (= [] (changes request (model rt))))))
+        (finally (show/stop! rt))))))
+
+(deftest a-reposted-id-is-new-work-after-its-old-outcome-is-evicted
+  (let [rt (runtime)
+        post! (fn [beat value]
+                (submit-and-tick! rt
+                  (show/post-events! rt [{:id "reusable" :op :variable/set :variable :section
+                                          :value value :at {:beat beat}}] {:source agent-source})))]
+    (try
+      (is (= :accepted (:status (post! 1.0 "one"))))
+      (advance-to-beat! rt 1.1)
+      (is (= [["reusable" :fired]] (mapv (juxt :event-id :status) (:recent (show/schedule rt)))))
+      (let [request (record-now rt "before-repost")
+            expected [[:stale-basis "reusable" :added]]]
+        (is (= [] (changes request (model rt))))
+        (evict-recent! rt)
+        (advance-to-beat! rt 2.0)
+        (is (not-any? #(= "reusable" (:event-id %)) (:recent (show/schedule rt))))
+        (is (= :accepted (:status (post! 8.0 "two"))))
+        (is (= expected (changes request (model rt))))
+        (advance-to-beat! rt 8.1)
+        (is (= [:fired] (mapv :status (filter #(= "reusable" (:event-id %)) (:recent (show/schedule rt))))))
+        (is (= expected (changes request (model rt)))))
       (finally (show/stop! rt)))))
