@@ -1,0 +1,62 @@
+{
+  "version": "156.0.8078.79",
+  "profiles": {
+    "desktop": {
+      "width": 1440,
+      "fits": true,
+      "minControlHeight": 44,
+      "cueControls": {
+        "wide": true,
+        "inline": true,
+        "stacked": false
+      },
+      "queryResponses": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "sockets": 1,
+      "fileReleasedOnClose": true
+    },
+    "tablet": {
+      "width": 820,
+      "fits": true,
+      "minControlHeight": 44,
+      "cueControls": {
+        "wide": true,
+        "inline": true,
+        "stacked": false
+      },
+      "queryResponses": [
+        200,
+        200,
+        200
+      ],
+      "sockets": 1,
+      "fileReleasedOnClose": true
+    },
+    "phone": {
+      "width": 390,
+      "fits": true,
+      "minControlHeight": 44,
+      "cueControls": {
+        "wide": false,
+        "inline": false,
+        "stacked": true
+      },
+      "queryResponses": [
+        200,
+        200,
+        200
+      ],
+      "sockets": 1,
+      "fileReleasedOnClose": true
+    }
+  }
+}
