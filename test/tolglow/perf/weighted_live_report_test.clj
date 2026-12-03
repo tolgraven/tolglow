@@ -21,6 +21,9 @@
                  :missed-wakes [{:slot 3 :deadline-ms 75 :start-at-ms 45 :started-at-ms 80}
                                 {:slot 4 :deadline-ms 100 :start-at-ms 70 :started-at-ms 156}]
                  :window-resources {:process-cpu-ms 73 :collector-time-ms 9}
+                 :frame-stage-receipts [{:frame {:slot 2} :spans [{:stage :resolve-frame :thread-id 13
+                                                                  :start-ns 1000 :end-ns 10001000
+                                                                  :thread-cpu-ns 8000000 :outcome :returned}]}]
                  :native-material-timing {:frames [{:slot 2 :spans [{:stage :native-await :start-ns 5000
                                                                    :end-ns 5005000 :outcome :returned}]}]}}
         {:keys [source-counts slowest] :as analysis} (report/analyze capture 3)
@@ -40,7 +43,8 @@
     (is (= [3 4] (mapv :slot (:missed-wakes analysis))))
     (is (= [{:slot 4 :deadline-ms 100 :started-at-ms 156 :wake-lag-ms 86}] (:missed-wakes slow)))
     (is (empty? (:missed-wakes fast)))
-    (is (= [{:stage :native-await :wall-ms 5.0 :thread-cpu-ms nil :outcome :returned}] (:stages fast)))
+    (is (= [{:stage :resolve-frame :thread-id 13 :wall-ms 10.0 :thread-cpu-ms 8.0 :outcome :returned}
+            {:stage :native-await :wall-ms 5.0 :thread-cpu-ms nil :outcome :returned}] (:stages fast)))
     (is (nil? (:source-counts unmatched)))
     (is (every? (comp nil? :source-deliveries) (:slowest unmatched)))
     (is (re-find #"Publisher current/held counts unknown" unmatched-printed))
