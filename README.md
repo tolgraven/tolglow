@@ -9,3 +9,5 @@ The running REPL and Studio returned `history-conflict` and the same message. Th
 ## Replay
 
 Run `./run.sh /path/to/tolglow /path/to/afterglow /path/to/release-assets.tgz` with JDK 21, the offline Leiningen dependencies, Chromium at `/usr/bin/chromium`, and Playwright Core on `NODE_PATH`. The launcher verifies the optimized bundle and serves it from a loopback host. MIDI and DMX use capture-only adapters. [Matching archived bundle](https://raw.githubusercontent.com/tolgraven/tolglow/1b1206454eb3a4ecd1de9e609fc7cb631ca1f317/release-assets.tgz)
+
+The 5.4-second clip records the actual Undo press and the WebSocket feedback shown while the HTTP reply is held. The same replay command also produces the GIF when FFmpeg is installed. [Live Studio clip](studio-history-conflict.gif) · [Clip receipt](clip-receipt.json)

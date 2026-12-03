@@ -7,6 +7,7 @@ import {writeFile} from 'node:fs/promises';
 const require = createRequire(import.meta.url);
 const {chromium} = require('playwright-core');
 const [origin, control, output] = process.argv.slice(2);
+const clipFrames = process.env.TOLGLOW_510_FRAMES;
 const feedbackText = 'A parameter changed after this edit was recorded. History kept the current value.';
 const revisions = Object.fromEntries(['TOLGLOW_510_SOURCE_SHA', 'TOLGLOW_510_AFTERGLOW_SHA', 'TOLGLOW_510_COMPILED_SHA']
   .map(key => [key, process.env[key]]));
@@ -99,6 +100,17 @@ try {
     if (new URL(socket.url()).pathname === '/api/state/stream') socket.on('framereceived', frame => frames.push(String(frame.payload)));
   });
   await open(streamPage);
+  const cdp = clipFrames && await streamPage.context().newCDPSession(streamPage);
+  const clipWrites = [];
+  if (cdp) {
+    cdp.on('Page.screencastFrame', ({data, sessionId}) => {
+      void cdp.send('Page.screencastFrameAck', {sessionId}).catch(() => {});
+      const file = String(clipWrites.length + 1).padStart(4, '0') + '.jpg';
+      clipWrites.push(writeFile(join(clipFrames, file), Buffer.from(data, 'base64')));
+    });
+    await cdp.send('Page.startScreencast', {format:'jpeg', quality:87, maxWidth:1160, maxHeight:760});
+    await streamPage.waitForTimeout(800);
+  }
   let releaseResponse;
   const deferHttp = new Promise(resolve => { releaseResponse = resolve; });
   let observeHttp;
@@ -128,6 +140,12 @@ try {
     await readFeedback(streamPage);
     assert.equal(deliveredToBrowser, false);
     await streamPage.screenshot({path:join(output, 'studio-history-conflict.png')});
+    if (cdp) {
+      await streamPage.waitForTimeout(850);
+      await cdp.send('Page.stopScreencast');
+      await Promise.all(clipWrites);
+      assert(clipWrites.length >= 5, 'Expected live Studio frames around the Undo press');
+    }
     const update = frames.find(frame => frame.includes(queuedHttp.id) && frame.includes(feedbackText));
     assert(update && update.includes('history-conflict'), `Expected the matching typed outcome across ${frames.length} WebSocket frames`);
     const after = await qa('state');

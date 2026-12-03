@@ -16,7 +16,9 @@ git -C "$tolglow" diff --exit-code "$TOLGLOW_510_COMPILED_SHA" "$TOLGLOW_510_SOU
 scratch=$(mktemp -d "${TOLGLOW_510_TMPDIR:-/dev/shm}/tolglow-510-conflict.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 export AFTERGLOW_ROOT="$scratch/afterglow" XDG_CACHE_HOME="$scratch/cache" TMPDIR="$scratch/tmp"
+export TOLGLOW_510_FRAMES="$scratch/frames"
 mkdir -p "$AFTERGLOW_ROOT" "$XDG_CACHE_HOME" "$TMPDIR" "$scratch/tolglow"
+mkdir "$TOLGLOW_510_FRAMES"
 git -C "$tolglow" archive "$TOLGLOW_510_SOURCE_SHA" src resources dev test project.clj | tar -xf - -C "$scratch/tolglow"
 git -C "$afterglow" archive "$TOLGLOW_510_AFTERGLOW_SHA" src resources project.clj | tar -xf - -C "$AFTERGLOW_ROOT"
 cd "$scratch/tolglow"
@@ -26,3 +28,6 @@ lein -o classpath "$scratch/classpath"
 java -Djava.io.tmpdir="$TMPDIR" -Djava.awt.headless=true -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 \
   -Xms96m -Xmx640m -cp "$(cat "$scratch/classpath")" clojure.main "$here/conflict-host.clj" \
   "$here/conflict-browser.mjs" "$here"
+ffmpeg -hide_banner -loglevel error -y -framerate 10 -i "$TOLGLOW_510_FRAMES/%04d.jpg" \
+  -vf 'scale=920:-2,tpad=stop_mode=clone:stop_duration=1.5,split[a][b];[a]palettegen[p];[b][p]paletteuse' \
+  -loop 0 "$here/studio-history-conflict.gif"
