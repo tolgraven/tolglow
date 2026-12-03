@@ -276,7 +276,7 @@
   launch or a connected surface. Elsewhere :source is request data, such as
   definition text or a video source. Goals (#857) join them, so a client
   cannot claim the REPL, an agent or automation as a goal's author."
-  #{:command :auto :settings :lighting-scene :agent-goal})
+  #{:command :auto :auto-plan :settings :lighting-scene :agent-goal})
 
 (defn listener-source
   "The source this listener assigns to a request: every HTTP client speaks as
@@ -589,8 +589,10 @@
    (post-actions "/api/sync/" sync! ok {"configure" :configure "start" :start "stop" :stop "source" :source "handoff" :handoff "arrange" :arrange
                                       "learn-parameter" :learn-parameter "forget-parameter" :forget-parameter})
    (post-actions "/api/section-reference/" section-reference! acknowledgement {"reconnect" :reconnect})
-   ;; A Room rehearsal (#670): the same tolglow.rehearsal.session operations as the REPL.
-   (post-actions "/api/rehearsal/" rehearsal! acknowledgement
+   ;; Studio uses the host's checkpoint store and returns without waiting for arming.
+   (post-actions "/api/rehearsal/"
+                 (when rehearsal! (fn [op request] (rehearsal! op (dissoc request :checkpoint-path :wait-ms))))
+                 acknowledgement
                  {"arm" :arm "start" :start "stop" :stop "review" :review "restore" :restore} "Rehearsal unavailable")
    ;; The browser receives the capture summary; the phrase itself stays on the host.
    (post-actions "/api/capture/" (when capture! (fn [op payload] (dissoc (capture! op payload) :phrase))) ok
