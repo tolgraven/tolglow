@@ -34,7 +34,8 @@
           names (into #{} (map #(.getName ^jdk.jfr.EventType %)) (.getEventTypes recorder))]
       (cond
         (not (every? names [pause-event loss-event])) :required-events-unavailable
-        (some #(= RecordingState/RUNNING (.getState ^Recording %)) (.getRecordings recorder)) :another-recording-active))))
+        (some #(#{RecordingState/DELAYED RecordingState/RUNNING} (.getState ^Recording %))
+              (.getRecordings recorder)) :another-recording-active))))
 
 (defn- mark! [^EventFactory factory clock-ns]
   (let [^Event event (.newEvent factory)
@@ -99,32 +100,69 @@
                        (sort-by #(.getStartTime ^RecordedEvent %) pauses))}
         (assoc (unavailable :clock-alignment) :offset-ns [low high])))))
 
+(defn- temporary-path []
+  (Files/createTempFile "tolglow-weighted-pauses-" ".jfr" (make-array FileAttribute 0)))
+
+(defn- anchor-factory []
+  (EventFactory/create [(AnnotationElement. Name anchor-event)]
+                       [(ValueDescriptor. Long/TYPE "beforeNs")
+                        (ValueDescriptor. Long/TYPE "afterNs")]))
+
+(defn- open-recording! [owned clock-ns]
+  (let [path (temporary-path)
+        _ (vswap! owned assoc :path path)
+        factory (anchor-factory)
+        _ (vswap! owned assoc :factory factory)
+        recording (Recording.)]
+    (vswap! owned assoc :recording recording)
+    (doseq [name [pause-event anchor-event loss-event]]
+      (doto (.enable recording ^String name)
+        (.withThreshold Duration/ZERO)
+        (.withoutStackTrace)))
+    (.start recording)
+    (mark! factory clock-ns)))
+
+(defn- finish-recording! [{:keys [^Recording recording ^Path path factory]} clock-ns]
+  (mark! factory clock-ns)
+  (.stop recording)
+  (.dump recording path)
+  (if (one-nanosecond-chunk? path)
+    (align (read-events path))
+    (unavailable :unsupported-recording-clock)))
+
+(defn- delete-file! [^Path path]
+  (Files/deleteIfExists path))
+
+(defn- cleanup! [{:keys [^Recording recording ^EventFactory factory path]}]
+  ;; Try all owned resources even if an earlier close failed. Cleanup cannot
+  ;; replace a producer exception with an instrumentation exception.
+  (every? true?
+          (mapv (fn [close!]
+                  (try (close!) true (catch Exception _ false)))
+                [#(when recording (.close recording))
+                 #(when factory (.unregister factory))
+                 #(when path (delete-file! path))])))
+
+(defn- capture-recorded [owned clock-ns capture!]
+  (let [cleaned? (volatile! false)
+        report (try
+                 (let [captured (capture!)
+                       pauses (try
+                                (finish-recording! @owned clock-ns)
+                                (catch Exception _ (unavailable :recording-finalization-failed)))]
+                   (assoc captured :gc-pauses pauses))
+                 (finally (vreset! cleaned? (cleanup! @owned))))]
+    (if @cleaned? report (assoc report :gc-pauses (unavailable :recording-cleanup-failed)))))
+
 (defn observe
   "Run capture! once with a private recording. clock-ns is the elapsed clock
-  used by its producer rows. A failed clock check leaves the capture usable."
+  used by its producer rows. JFR failures leave the ordinary capture usable."
   [clock-ns capture!]
-  (if-let [reason (unavailable-reason)]
+  (if-let [reason (try (unavailable-reason) (catch Exception _ :recording-setup-failed))]
     (assoc (capture!) :gc-pauses (unavailable reason))
-    (let [path (Files/createTempFile "tolglow-weighted-pauses-" ".jfr" (make-array FileAttribute 0))
-          factory (EventFactory/create [(AnnotationElement. Name anchor-event)]
-                                       [(ValueDescriptor. Long/TYPE "beforeNs")
-                                        (ValueDescriptor. Long/TYPE "afterNs")])]
-      (try
-        (with-open [recording (Recording.)]
-          (doseq [name [pause-event anchor-event loss-event]]
-            (doto (.enable recording ^String name)
-              (.withThreshold Duration/ZERO)
-              (.withoutStackTrace)))
-          (.start recording)
-          (mark! factory clock-ns)
-          (let [report (capture!)]
-            (mark! factory clock-ns)
-            (.stop recording)
-            (.dump recording path)
-            (assoc report :gc-pauses
-                   (if (one-nanosecond-chunk? path)
-                     (align (read-events path))
-                     (unavailable :unsupported-recording-clock)))))
-        (finally
-          (.unregister factory)
-          (Files/deleteIfExists path))))))
+    (let [owned (volatile! {})
+          started? (try (open-recording! owned clock-ns) true (catch Exception _ false))]
+      (if started?
+        (capture-recorded owned clock-ns capture!)
+        (do (cleanup! @owned)
+            (assoc (capture!) :gc-pauses (unavailable :recording-setup-failed)))))))

@@ -112,7 +112,7 @@ On HotSpot, capture with the regular JFR monotonic clock and no other Flight
 Recording active. The default capture skips this instrumentation.
 
 ```sh
-JVM_OPTS="${JVM_OPTS:-} -XX:+UnlockExperimentalVMOptions -XX:-UseFastUnorderedTimeStamps" \
+JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:+UnlockExperimentalVMOptions -XX:-UseFastUnorderedTimeStamps" \
   lein with-profile +benchmark run -m tolglow.perf.weighted-live \
   target/live-weighted-pauses.edn 20000 160 240 --gc-pauses
 lein with-profile +benchmark run -m tolglow.perf.weighted-live.report \
@@ -123,9 +123,10 @@ The capture records top-level `jdk.GCPhasePause` events from that JVM. It
 excludes nested pause phases, concurrent GC work, and whole-collection
 intervals. JFR clock markers bracket the run, and the saved clock record
 holds the overlap of their possible offsets and the covered time range. The
-join requires one complete JFR 2.x chunk at a nanosecond tick rate, matching
-clock brackets within one millisecond, and no recorded buffer loss. A failed
-check leaves the ordinary capture usable and prints an unknown reason.
+join requires the regular HotSpot monotonic clock, one complete JFR 2.x chunk
+at a 1 GHz tick rate, consistent clock brackets with an offset range at most
+one millisecond wide, and no recorded buffer loss. Unavailable instrumentation
+leaves the ordinary capture usable and reports the reason for unknown overlap.
 [JDK event definitions](https://github.com/openjdk/jdk21u/blob/master/src/hotspot/share/jfr/metadata/metadata.xml)
 
 The report intersects the union of possible pause intervals with each render's

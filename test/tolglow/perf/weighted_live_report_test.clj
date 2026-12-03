@@ -1,8 +1,11 @@
 (ns tolglow.perf.weighted-live-report-test
   (:require [clojure.test :refer [deftest is]]
-            [tolglow.perf.weighted-live.gc-pauses]
+            [tolglow.perf.weighted-live.gc-pauses :as gc]
             [tolglow.perf.weighted-live.report :as report])
-  (:import [java.util Locale Locale$Category]))
+  (:import [java.io IOException]
+           [java.nio.file Files LinkOption]
+           [java.nio.file.attribute FileAttribute]
+           [java.util Locale Locale$Category]))
 
 (deftest saved-capture-joins-by-target-and-by-delivered-source
   (let [delivery (fn [slot frame-id source-time-ms source]
@@ -76,3 +79,52 @@
     (is (= :clock-alignment (:reason (align {:anchors brackets}))))
     (is (= :missing-clock-anchors (:reason (align {:anchors (take 1 brackets)}))))
     (is (= :recording-data-loss (:reason (align {:anchors brackets :data-loss? true}))))))
+
+(deftest recorder-setup-failure-cleans-the-temp-file-before-running-the-capture
+  (let [path (Files/createTempFile "test-weighted-gc" ".jfr" (make-array FileAttribute 0))
+        calls (atom 0)
+        no-links (make-array LinkOption 0)]
+    (try
+      (let [capture (fn []
+                      (swap! calls inc)
+                      (is (not (Files/exists path no-links)))
+                      {:renders [:original]})
+            reported (with-redefs-fn {#'gc/unavailable-reason (constantly nil)
+                                      #'gc/temporary-path (constantly path)
+                                      #'gc/anchor-factory #(throw (IOException. "Injected factory failure"))}
+                       #(gc/observe (constantly 0) capture))]
+        (is (= 1 @calls))
+        (is (= {:renders [:original] :gc-pauses {:status :unavailable :reason :recording-setup-failed}} reported)))
+      (finally (Files/deleteIfExists path)))))
+
+(deftest recorder-finalization-or-cleanup-failure-preserves-the-capture
+  (let [path (Files/createTempFile "test-weighted-gc" ".jfr" (make-array FileAttribute 0))
+        calls (atom 0)
+        no-links (make-array LinkOption 0)
+        captured {:renders [:original]}
+        failure (IOException. "Injected recorder failure")
+        producer-failure (ex-info "Injected producer failure" {})
+        capture (fn [] (swap! calls inc) captured)
+        open (fn [owned _] (vswap! owned assoc :path path))]
+    (try
+      (with-redefs-fn {#'gc/unavailable-reason (constantly nil)
+                      #'gc/open-recording! open
+                      #'gc/finish-recording! (fn [& _] (throw failure))}
+        (fn []
+          (is (= (assoc captured :gc-pauses {:status :unavailable :reason :recording-finalization-failed})
+                 (gc/observe (constantly 0) capture)))
+          (is (= 1 @calls))
+          (is (not (Files/exists path no-links)))))
+      (with-redefs-fn {#'gc/unavailable-reason (constantly nil)
+                      #'gc/open-recording! open
+                      #'gc/finish-recording! (constantly {:status :aligned})
+                      #'gc/delete-file! (fn [_] (throw failure))}
+        (fn []
+          (is (= (assoc captured :gc-pauses {:status :unavailable :reason :recording-cleanup-failed})
+                 (gc/observe (constantly 0) capture)))
+          (let [thrown (try
+                         (gc/observe (constantly 0) (fn [] (swap! calls inc) (throw producer-failure)))
+                         (catch Exception error error))]
+            (is (identical? producer-failure thrown))
+            (is (= 3 @calls)))))
+      (finally (Files/deleteIfExists path)))))
