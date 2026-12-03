@@ -63,10 +63,10 @@
     (is (= {:error "From is a nonnegative number of bars"}
            (goals/draft->command (assoc (goals/new-draft) :text "Lift" :from "-1") 600)))))
 
-(deftest move-actions-stop-at-the-ends-and-name-the-shown-revision
-  (is (= [nil {:op :reorder :id "drop" :order 2 :expected-revision 3} {:op :remove :id "drop" :expected-revision 3}]
+(deftest move-actions-name-the-shown-revision-and-starting-position
+  (is (= [nil {:op :reorder :id "drop" :order 2 :expected-order 1 :expected-revision 3} {:op :remove :id "drop" :expected-revision 3}]
          (mapv last (goals/goal-actions (first active) 2))))
-  (is (= [{:op :reorder :id "g-2" :order 1 :expected-revision 1} nil] (mapv last (take 2 (goals/goal-actions (second active) 2))))))
+  (is (= [{:op :reorder :id "g-2" :order 1 :expected-order 2 :expected-revision 1} nil] (mapv last (take 2 (goals/goal-actions (second active) 2))))))
 
 (deftest the-panel-lists-goals-in-order-and-sends-the-owner-command
   (let [markup (html (db))]
@@ -80,9 +80,9 @@
     (is (str/includes? markup "aria-label=\"Palette, 2 keyframes\""))
     (is (str/includes? markup "aria-label=\"Energy curve, 2 points\"")))
   (testing "a move posts the shared command; the listener, not the client, names the source"
-    (let [[[effect request]] (:fx (run (db) [::goals/send {:op :reorder :id "g-2" :order 1 :expected-revision 1}]))]
+    (let [[[effect request]] (:fx (run (db) [::goals/send {:op :reorder :id "g-2" :order 1 :expected-order 2 :expected-revision 1}]))]
       (is (= :studio/http effect))
-      (is (= {:path "/api/agent-goal" :body {:op :reorder :id "g-2" :order 1 :expected-revision 1
+      (is (= {:path "/api/agent-goal" :body {:op :reorder :id "g-2" :order 1 :expected-order 2 :expected-revision 1
                                              :source {:session-id "browser-1"} :expected-epoch 4 :runtime-id "rt"}}
              (select-keys request [:path :body])))))
   (testing "saving a draft posts it; a bad draft shows the reason instead"
@@ -123,7 +123,7 @@
         (is (nil? (goals/editing (assoc-in acked [:show :agent-goals :active 1 :revision] 2))))))))
 
 (deftest a-late-reply-never-closes-a-newer-draft-or-goes-unseen
-  (let [moving (next-db (db) [::goals/send {:op :reorder :id "g-2" :order 1 :expected-revision 1}])
+  (let [moving (next-db (db) [::goals/send {:op :reorder :id "g-2" :order 1 :expected-order 2 :expected-revision 1}])
         token (get-in moving [:ui :agent-goals :pending])
         typed (-> moving (next-db [::goals/cancel]) (next-db [::goals/start-add]) (next-db [::goals/field :text "Half written"]))]
     (is (string? token))

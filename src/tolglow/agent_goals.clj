@@ -63,7 +63,7 @@
 (def ^:private command-keys
   {:put #{:goal :expected-revision}
    :edit #{:id :changes :expected-revision}
-   :reorder #{:id :order :expected-revision}
+   :reorder #{:id :order :expected-revision :expected-order}
    :remove #{:id :expected-revision}})
 
 (def ^:private human-adapters
@@ -423,6 +423,9 @@
   (let [id (goal-id id)
         current (existing! goals id)]
     (check-expected! command current)
+    (when (and (contains? command :expected-order) (not= (:expected-order command) (:order current)))
+      (refuse! :agent-goal/stale "That goal moved since it was shown. Check its position and retry"
+               {:id id :order (:order current) :revision (:revision current)}))
     [(assoc state :goals (move goals id (check-order! order (count goals)))) id]))
 
 (defn- remove-goal [{:keys [goals] :as state} {:keys [id] :as command}]

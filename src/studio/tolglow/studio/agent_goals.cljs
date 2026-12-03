@@ -139,11 +139,11 @@
 
 (defn goal-actions
   "Move and remove commands for the goal at position r of n. Each names the
-  revision shown, so a goal changed elsewhere is refused, not moved."
+  revision shown. A move also names its starting position."
   [goal n]
   (let [id (wire (:id goal)) r (:order goal) revision (:revision goal)]
-    [[:up "Move up" (when (> r 1) {:op :reorder :id id :order (dec r) :expected-revision revision})]
-     [:down "Move down" (when (< r n) {:op :reorder :id id :order (inc r) :expected-revision revision})]
+    [[:up "Move up" (when (> r 1) {:op :reorder :id id :order (dec r) :expected-order r :expected-revision revision})]
+     [:down "Move down" (when (< r n) {:op :reorder :id id :order (inc r) :expected-order r :expected-revision revision})]
      [:remove "Remove" {:op :remove :id id :expected-revision revision}]]))
 
 (defn acknowledged?

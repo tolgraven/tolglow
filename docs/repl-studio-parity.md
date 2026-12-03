@@ -1656,7 +1656,10 @@ a wide card on the standard slot grid (Detail slot size on every screen) with
 its scope, range, author, palette strip and energy curve. **Read** opens a
 long goal's full text below the grid. **Add goal**, **Edit**, **Move up**,
 **Move down** and **Remove** post the same message to `/api/agent-goal` with
-the shown `:revision` as `:expected-revision`. The draft stays open until the
+the shown `:revision` as `:expected-revision` for existing goals. Move buttons
+also send the displayed position as `:expected-order`. If another operator
+moves the goal first, the owner refuses the stale click. REPL callers can
+supply the same guard or request an absolute position. The draft stays open until the
 snapshot shows the acknowledged revision. Loading a show or switching
 runtimes clears the open draft and any pending feedback. A REPL edit
 reaches the panel on the next snapshot, and a Studio edit is the goal the

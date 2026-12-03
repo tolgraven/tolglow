@@ -127,6 +127,23 @@
           (is (= [nil (:energy set-goal) "Softer" {:phrase 16} 3] [(:palette g) (:energy g) (:text g) (:until g) (:revision g)]))))
       (finally (show/stop! rt)))))
 
+(deftest concurrent-goal-moves-respect-the-position-the-performer-saw
+  (let [rt (runtime)
+        up {:op :reorder :id "bridge" :order 1 :expected-order 2 :expected-revision 1
+            :source {:adapter :web}}]
+    (try
+      (doseq [id ["opening" "bridge" "finale"]]
+        (goal! rt {:op :put :goal {:id id :scope :set :text id}}))
+      (goal! rt {:op :reorder :id "finale" :order 1})
+      (let [before (goals/stored (model rt))
+            ack (goal! rt up)]
+        (is (= [:rejected :agent-goal/stale 3] [(:status ack) (:reason ack) (get-in ack [:details :order])]))
+        (is (= before (goals/stored (model rt)))))
+      (goal! rt {:op :edit :id "opening" :changes {:text "New opening"}})
+      (is (= ["finale" "bridge" "opening"]
+             (:goals (goal! rt (assoc up :expected-order 3 :order 2)))))
+      (finally (show/stop! rt)))))
+
 (deftest active-goals-follow-their-order-everywhere
   (let [rt (runtime)]
     (try
