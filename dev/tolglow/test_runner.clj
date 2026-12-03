@@ -3,12 +3,12 @@
 
 (def pure-tests
   '[tolglow.visualization.cue-pads-test tolglow.visualization.parameter-views-test tolglow.visualization.musical-grid-test
-    tolglow.visualization.vector-space-test
+    tolglow.visualization.vector-space-test tolglow.visualization.control-geometry-test tolglow.visualization.parameter-frames-test
     tolglow.visualization.waveform-shapes-test
-    tolglow.effects.sampling-quality-test tolglow.effects.selection-test tolglow.compute-test tolglow.fixtures.patch-test tolglow.application-test tolglow.desktop-test tolglow.build-manifest-test tolglow.utils.iters-test tolglow.registry-test tolglow.effects-test tolglow.signals-test tolglow.modulation-test tolglow.parameter-sources-test
+    tolglow.effects.sampling-quality-test tolglow.effects.selection-test tolglow.compute-test tolglow.fixtures.patch-test tolglow.application-test tolglow.desktop-test tolglow.native.resources-test tolglow.build-manifest-test tolglow.utils.iters-test tolglow.registry-test tolglow.effects-test tolglow.signals-test tolglow.modulation-test tolglow.parameter-sources-test
     tolglow.clock-test tolglow.transport-pause-test tolglow.observations-test tolglow.system-controls-test tolglow.aim-paths-test tolglow.studio.aim-paths-host-test tolglow.position-hold-test
     tolglow.studio.http-transit-test tolglow.transit-test tolglow.studio.state-stream-test tolglow.studio.debug-stream-test
-    tolglow.studio.output-isolation-test
+    tolglow.studio.output-isolation-test tolglow.studio.access-test tolglow.studio.origin-test
     tolglow.compiler-test tolglow.block-bindings-test tolglow.material-library-test tolglow.material-inputs-test
     tolglow.legacy-frame-oracle-test tolglow.worker-publication-oracle-test
     tolglow.effects.material-design-test tolglow.effects.variable-edit-test tolglow.effects.group-channels-test
@@ -18,6 +18,7 @@
     tolglow.perf.effect-samples-test
     tolglow.spatial.actions-test tolglow.spatial.sampling-test tolglow.spatial-cues-test tolglow.spatial-host-test tolglow.spatial-reload-test tolglow.authoring.output-patch-test
     tolglow.authoring.cue-variations-test tolglow.authoring.variation-control-test
+    tolglow.authoring.card-layout-test tolglow.authoring.parameter-controls-test tolglow.authoring.slot-grid-test
     tolglow.composition.tween-test tolglow.composition.envelope-test
     tolglow.composition.sequence-test tolglow.composition.macro-test
     tolglow.composition.sequence-edit-test
@@ -37,7 +38,7 @@
     tolglow.lighting-budget-test tolglow.mixed-stage-test tolglow.lighting-activity-test tolglow.output-response-test
     tolglow.autopilot.signal-test tolglow.autopilot.statistics-test tolglow.autopilot.actions-test
     tolglow.autopilot.controller-test tolglow.autopilot.target-response-test tolglow.autopilot-host-test tolglow.performance-controls-test
-    tolglow.integrations.analysis-test tolglow.integrations.sections-test
+    tolglow.integrations.analysis-test tolglow.integrations.sections-test tolglow.integrations.section-tempo-test
     tolglow.integrations.reference-position-test tolglow.integrations.track-profile-test tolglow.integrations.section-patterns-test
     tolglow.integrations.mpv-observations-test tolglow.integrations.mpv-player-test tolglow.studio.section-reference-host-test
     tolglow.integrations.gdtf-test
@@ -54,7 +55,7 @@
     tolglow.integrations.live-sync-test tolglow.integrations.phrase-capture-test tolglow.integrations.phrase-clip-test
     tolglow.integrations.live-connection-test tolglow.integrations.live-capture-roundtrip-test
     tolglow.integrations.live-companion-contract-test tolglow.integrations.phrase-capture-host-test
-    tolglow.integrations.live-runs-test
+    tolglow.integrations.live-runs-test tolglow.integrations.live-devices-test
     tolglow.integrations.live-launcher-test
     tolglow.studio.link-pause-test tolglow.studio.sync-host-test tolglow.studio.modulation-host-test
     tolglow.studio.display-test tolglow.integrations.patch-test tolglow.studio.routing-host-test tolglow.studio.stem-routing-host-test
@@ -79,7 +80,7 @@
     tolglow.preview.airplay-test
     tolglow.personalities-test tolglow.personalities.icon-test tolglow.personalities-host-test
     tolglow.showcase-test tolglow.showcase-cues-test tolglow.venues.gig-2023-test
-    tolglow.video-strips-test tolglow.studio.video-strips-host-test
+    tolglow.video-editing-test tolglow.video-strips-test tolglow.studio.video-strips-host-test
     tolglow.video-surfaces-test tolglow.studio.video-surfaces-host-test tolglow.video-shader-test])
 
 (def suites
