@@ -1,5 +1,5 @@
 (ns tolglow.studio.zoom-preferences
-  "Edit the saved zoom candidate order over Studio's typed show projection."
+  "Edit saved fixture fallback orders over Studio's typed show projection."
   (:require [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.rig.capability-rules :as rules]
@@ -8,10 +8,16 @@
 
 (def default-order (get-in rules/table [:rows :zoom]))
 
+(def ^:private fallback-labels {:zoom "Zoom" :aim "Aim"})
+
 (def ^:private candidate-text
   {:preserve-degrees ["Preserve beam angle" "Match the source angle within the target’s zoom range."]
    :preserve-footprint ["Preserve beam footprint" "Eligible with measured zoom on both heads, known throws and a constant, reachable target aim."]
-   :fixed-beam ["Keep the fixed beam" "Use the target’s fixed angle when it has no zoom channel."]})
+   :fixed-beam ["Keep the fixed beam" "Use the target’s fixed angle when it has no zoom channel."]
+   :travel-to-level ["Travel to level" "Follow the sweep with dimmer levels on the static fixtures."]
+   :travel-to-colour ["Travel to colour" "Planned fallback."]
+   :static ["Keep the role lit" "Use the cue’s steady colour and level."]
+   :drop ["Drop the cue" "Omit the translated cue and leave other cues playing."]})
 
 (def ^:private view-path [:server-projection :view])
 
@@ -27,7 +33,7 @@
 
 (defn- editor [db]
   (let [state (::editor db) identity (owner db)]
-    (if (= identity (:identity state)) state {:identity identity :pair [nil nil]})))
+    (if (= identity (:identity state)) state {:identity identity :pair [nil nil] :attribute :zoom})))
 
 (defn- saved-overrides [db]
   (get-in (view db) [:settings rules/settings-scope :overrides]))
@@ -54,18 +60,24 @@
 (defn model
   ([db] (model db (awaiting-revision? db)))
   ([db pending?]
-   (let [{:keys [identity pair draft request error]} (editor db)
+   (let [{:keys [identity attribute pair draft request error]} (editor db)
          options (type-options db)
          ids (into #{} (map :id) options)
-         saved (get-in (saved-overrides db) [pair :zoom])
-         base-order (or saved default-order)
+         saved (get-in (saved-overrides db) [pair attribute])
+         base-order (or saved (get-in rules/table [:rows attribute] default-order))
          draft (when-not (and request (not pending?)) draft)
          stale? (and draft (not= saved (:base draft)))
          order (if (and draft (not stale?)) (:order draft) base-order)]
-     {:identity identity :pair pair :options options :ready? (every? ids pair)
+     {:identity identity :attribute attribute :pair pair :options options :ready? (every? ids pair)
       :order order :saved saved :dirty? (not= order base-order) :stale? stale?
       :pending? pending? :error error
       :online? (and (:runtime-id identity) (true? (get-in db [:connection :connected?])))})))
+
+(defn select-attribute [db attribute]
+  (let [{current :attribute :as state} (editor db)]
+    (if (or (= attribute current) (not (contains? fallback-labels attribute)) (awaiting-revision? db))
+      db
+      (assoc db ::editor (-> state (assoc :attribute attribute) (dissoc :draft :error :request))))))
 
 (defn select-type [db index key]
   (let [{:keys [options pending?]} (model db)
@@ -87,12 +99,12 @@
       db)))
 
 (defn save [db action token]
-  (let [{:keys [identity pair order saved ready? pending? online? dirty?]} (model db)
+  (let [{:keys [identity attribute pair order saved ready? pending? online? dirty?]} (model db)
         clear? (= :clear action)]
     (when (and online? ready? (not pending?) (if clear? saved (and (= :save action) dirty?)))
       {:db (assoc db ::editor (-> (editor db) (assoc :request {:token token}) (dissoc :error)))
        :studio/http {:path "/api/settings" :typed? true :raw-response? true
-                     :body {:scope rules/settings-scope :values {:fixture-pair pair :attribute :zoom
+                     :body {:scope rules/settings-scope :values {:fixture-pair pair :attribute attribute
                                                                  :expected-order saved
                                                                  :order (when-not clear? order)}
                             :runtime-id (:runtime-id identity) :expected-epoch (:epoch identity)}
@@ -108,6 +120,8 @@
       db)))
 
 (rf/reg-event-db ::select (fn [db [_ index key]] (select-type db index key)))
+
+(rf/reg-event-db ::select-attribute (fn [db [_ attribute]] (select-attribute db attribute)))
 
 (rf/reg-event-db ::move (fn [db [_ candidate offset]] (move db candidate offset)))
 
@@ -129,8 +143,8 @@
     (for [{:keys [key label]} options]
       ^{:key key} [:option {:value key} label])]])
 
-(defn- order-list [order pending?]
-  [:ol.zoom-candidate-order {:aria-label "Zoom candidate order"}
+(defn- order-list [attribute order pending?]
+  [:ol.zoom-candidate-order {:aria-label (str (fallback-labels attribute) " candidate order")}
    (for [[index candidate] (map-indexed vector order)
          :let [[label description] (candidate-text candidate)]]
      ^{:key candidate}
@@ -144,15 +158,21 @@
 
 (defn- editor-fields [db]
   (let [pending? @(rf/subscribe [::awaiting-revision?])
-        {:keys [options pair ready? order online? saved dirty? stale? error]} (model db pending?)]
+        {:keys [attribute options pair ready? order online? saved dirty? stale? error]} (model db pending?)]
     [:div.zoom-preference-fields
      [:p.small.muted "Translation tries the candidates in order and uses the first one eligible for the cue and fixtures."]
+     [:label.zoom-preference-type
+      [:span "Fallback attribute"]
+      [:select {:value (name attribute) :disabled pending?
+                :on-change #(rf/dispatch-sync [::select-attribute (keyword (.. % -target -value))])}
+       [:option {:value "zoom"} "Zoom"]
+       [:option {:value "aim"} "Aim"]]]
      [:div.zoom-preference-types
       [type-picker "Source fixture type" 0 options (first pair) pending?]
       [type-picker "Target fixture type" 1 options (second pair) pending?]]
      (if ready?
        [:<>
-        [order-list order pending?]
+        [order-list attribute order pending?]
         [:div.zoom-preference-footer
          [:div.rig-editor-actions
           [:button.button.primary {:type "button" :disabled (or (not online?) pending? (not dirty?))
@@ -175,5 +195,5 @@
 (defn panel []
   (r/with-let [open? (r/atom false)]
     [:details.panel.zoom-preferences {:on-toggle #(reset! open? (.. % -currentTarget -open))}
-     [:summary "Zoom fallback order"]
+     [:summary "Fixture fallback order"]
      (when @open? [db-slice/view panel-paths editor-fields])]))

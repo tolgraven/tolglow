@@ -167,6 +167,53 @@ native layers and color-specific envelopes need a more detailed translation. Use
 report and publish the chosen effect through ordinary authoring commands.
 Studio’s cross-rig translation view is tracked in [#883](https://github.com/tolgraven/tolglow/issues/883).
 
+### Carry an aim sweep across static washes
+
+`linear-aim-sweep` authors a straight, elapsed-beat sweep along world X at
+fixed Y and Z. It holds its end position when the specified beats elapse.
+Pair it with a constant color and level on the source fixture. For example,
+the 2023 gig rig’s calibrated `:moving-mini-4` can sweep across three spots
+on the modeled stage receiver.
+
+```clojure
+(require '[tolglow.effects :as fx]
+         '[tolglow.rig.capability-substitution :as fallback]
+         '[tolglow.venues.gig-2023 :as gig])
+
+(def sweep
+  (fx/effect :stage-sweep {:targets [:moving-mini-4]}
+    (fx/color [1.0 0.25 0.0]) (fx/intensity 0.6)
+    (fallback/linear-aim-sweep 0.6 3.0 0.42 -2.0 2)))
+
+(fallback/candidates (gig/model)
+  {:attribute :aim
+   :source-head (some #(when (= :moving-mini-4 (:id %)) %) (gig/fixtures))
+   :target-ids [:wash-5 :wash-6 :wash-7]
+   :receiver-id :stage
+   :effect sweep
+   :cue {:id :stage-sweep :version 1 :effect-id :stage-sweep
+         :effect-version 1 :selector {:fixture-ids [:moving-mini-4]}}})
+```
+
+Travel to level multiplies the authored level by `clamp(1 - (offset /
+radius)^2, 0, 1)` for each wash. Offset is the distance along the sweep from
+the wash’s modeled spot center. Offset and radius use the same normalized
+room units. Each wash reaches the original cue level when the aim center
+passes it. Static applies the original color and level across the group.
+Drop returns `:operation :omit-cue` and previews a frame with no new launch.
+Each offered candidate has a standalone near-launch look keyed by fixture ID.
+
+Scope the effect, the cue or every output to one source fixture. Match static
+fixtures of one type with real dimmers and RGB emitters. The sweep and circular
+spot centers share one straight line on the named receiver, which must be the
+first surface each wash strikes. Travel admission checks a source with full pan and a level
+or half-turn yaw mount. Unreachable aim is reported at its authored point
+while static and drop remain available. Travel to colour is a planned row
+option. Publish the chosen effect and cue through ordinary authoring, using
+a fresh definition version or ID if you have already published the source.
+See [fixture fallback preferences](repl-studio-parity.md#prefer-a-fixture-fallback-order)
+and the [2023 venue patch](gig-2023-venue.md#patch).
+
 ### Sample a gradient parameter
 
 A `:gradient` parameter holds ordered `{:position p :color [r g b]}` stops. An

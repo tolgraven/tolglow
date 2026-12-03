@@ -1,5 +1,6 @@
 (ns tolglow.rig.capability-substitution-test
   (:require [afterglow.control.model :as control]
+            [afterglow.render.frame :as render]
             [afterglow.runtime.replay :as replay]
             [clojure.test :refer [deftest is testing]]
             [tolglow.compiler :as compiler]
@@ -72,6 +73,147 @@
   (into {} (map (fn [attribute]
                   [attribute (Math/round (* 255.0 (double (get-in look [:channels attribute]))))]))
         attributes))
+
+(def ^:private wash-ids [:wash-5 :wash-6 :wash-7])
+
+(def ^:private moving-id :moving-mini-4)
+
+(def ^:private motion-cue
+  {:id :travel :version 1 :effect-id :travel-motion :effect-version 1
+   :selector {:fixture-ids [moving-id]}})
+
+(defn- motion-effect [start-x end-x]
+  (fx/effect :travel-motion {:targets [moving-id]}
+             (fx/color [1.0 0.25 0.0]) (fx/intensity 0.6)
+             (substitution/linear-aim-sweep start-x end-x 0.42 -2.0 2)))
+
+(defn- motion-request [source definition]
+  {:source-head source :target-ids wash-ids :receiver-id :stage
+   :attribute :aim :effect definition :cue motion-cue})
+
+(defn- varied-tempo-capture [model bpm launches]
+  (let [packets (atom nil)
+        runtime (show/create-runtime {:model model :sink {:send! (fn [universes _] (reset! packets universes))}
+                                      :worker-timeout-ms 10000 :recovery false})]
+    (try
+      (accepted! runtime 0 :command {:op :transport/set :transport {:bpm bpm :playing? true}})
+      (doseq [[i {:keys [effect cue]}] (map-indexed vector launches)
+              [delta type payload] [[1 :definition {:kind :effects :definition effect}]
+                                    [2 :command {:op :cue/put :cue cue}]
+                                    [3 :command {:op :cue/launch :cue-id (:id cue)}]]]
+        (accepted! runtime (+ (* 10 i) delta) type payload))
+      (let [launched-at (+ (* 10 (dec (count launches))) 3)
+            samples (mapv #(+ launched-at (* % (/ 60000.0 bpm))) [0 1 2])]
+        (mapv (fn [ms]
+                (show/tick! runtime ms)
+                (let [snapshot (show/snapshot runtime)
+                      ^bytes universe (get @packets 1)
+                      output (get-in snapshot [:output :values])]
+                  {:packet (mapv #(bit-and 255 %) universe)
+                   :beat (get-in snapshot [:transport :beat])
+                   :aim (get-in output [moving-id :aim])
+                   :movement (mapv #(bit-and 255 (aget universe (dec %))) [142 143 144 145])
+                   :dimmers (mapv #(bit-and 255 (aget universe (dec %))) [329 336 343])
+                   :red (mapv #(bit-and 255 (aget universe (dec %))) [332 339 346])}))
+              samples))
+      (finally (show/stop! runtime)))))
+
+(deftest travel-to-level-preserves-the-gig-sweep-on-the-beat
+  (let [model (gig/model)
+        source (some #(when (= moving-id (:id %)) %) (get-in model [:rig :fixtures]))
+        definition (motion-effect 0.6 3.0)
+        request (motion-request source definition)
+        result (substitution/candidates model request)
+        [travel static drop] (:candidates result)
+        preceding {:effect (fx/effect :blue-look {:targets wash-ids} (fx/color [0 0 1]) (fx/intensity 0.1))
+                   :cue {:id :look :version 1 :effect-id :blue-look :effect-version 1
+                         :selector {:fixture-ids wash-ids}}}
+        expected [[153 143 113] [143 153 143] [113 143 153]]]
+    (is (= :travel-to-level (:default result)) (pr-str (dissoc result :candidates)))
+    (is (= [:travel-to-level :static :drop] (mapv :id (:candidates result))))
+    (is (= [{:reason :candidate-unavailable :id :travel-to-colour}] (:rejected result)))
+    (doseq [candidate [travel static drop]]
+      (is (= (set wash-ids) (set (keys (:predicted-look candidate))))))
+    (is (= [0.0 0.0 0.0] (get-in drop [:predicted-look :wash-5 :emitted-color])))
+    (is (= {:id :drop :operation :omit-cue} (dissoc drop :predicted-look)))
+    (when travel
+      (doseq [bpm [60 120]]
+        (testing (str bpm " BPM")
+          (let [source-samples (varied-tempo-capture model bpm [{:effect definition :cue motion-cue}])
+                travel-samples (varied-tempo-capture model bpm [travel])
+                static-samples (varied-tempo-capture model bpm [static])
+                untouched (varied-tempo-capture model bpm [preceding])
+                dropped (varied-tempo-capture model bpm (cond-> [preceding] (:cue drop) (conj drop)))]
+            (is (every? #(render/aim-reachable? source (:aim %)) source-samples))
+            (is (= 3 (count (distinct (map :movement source-samples)))))
+            (is (every? #(< (abs %) 1.0e-8)
+                        (map - [0.6 1.8 3.0] (map (comp first :aim) source-samples))))
+            (is (every? #{[0 0 0]} (map :red source-samples)))
+            (is (= expected (mapv :dimmers travel-samples)))
+            (is (every? #{[255 255 255]} (map :red travel-samples)))
+            (is (every? #{[153 153 153]} (map :dimmers static-samples)))
+            (is (= [26 26 26] (:dimmers (first untouched))))
+            (is (= (mapv :packet untouched) (mapv :packet dropped)))))))
+    (testing "A committed REPL preference is used by the same candidate entry point"
+      (let [runtime (show/create-runtime {:model model :recovery false})
+            pair [(:fixture-type-id source) :cameo-thunder-wash-600-rgbw]
+            row {:fixture-pair pair :attribute :aim :order [:static :travel-to-level :drop :travel-to-colour]}]
+        (try
+          (accepted! runtime 1 :settings {:scope rules/settings-scope :values row})
+          (let [committed (:model (show/export-show runtime))]
+            (is (= (:order row) (get-in committed [:settings rules/settings-scope :overrides pair :aim])))
+            (is (= :static (:default (substitution/candidates committed request))))
+            (is (= committed (:model (show/export-show runtime))))
+            (is (= :travel-to-level (:default (substitution/candidates model request)))))
+          (finally (show/stop! runtime)))))))
+
+(deftest unsupported-or-unreachable-motion-preserves-the-authored-aim
+  (let [model (gig/model)
+        source (some #(when (= moving-id (:id %)) %) (get-in model [:rig :fixtures]))
+        definition (motion-effect 0.6 3.0)
+        request (motion-request source definition)
+        narrow-tilt (assoc-in source [:calibration :tilt] {:min-deg 0 :max-deg 10})
+        extreme-tilt (-> source (assoc :position [1.8 0 -4])
+                         (assoc-in [:calibration :tilt] {:min-deg 0 :max-deg 11}))
+        rejected (substitution/candidates model (assoc request :source-head narrow-tilt))]
+    (is (= :static (:default rejected)))
+    (is (= {:id :travel-to-level :reason :source-aim-unreachable :aim-point [0.6 0.42 -2.0]}
+           (first (:rejected rejected))))
+    (is (= (substitution/linear-aim-sweep 0.6 3.0 0.42 -2.0 2) (last (:outputs definition))))
+    (is (every? #(render/aim-reachable? extreme-tilt %) [[0.6 0.42 -2.0] [3.0 0.42 -2.0]]))
+    (is (= {:id :travel-to-level :reason :source-aim-unreachable :aim-point [1.8 0.42 -2.0]}
+           (first (:rejected (substitution/candidates model (assoc request :source-head extreme-tilt))))))
+    (is (= :motion-needs-receiver-spots
+           (get-in (substitution/candidates model (assoc request :receiver-id :floor)) [:rejected 0 :reason])))
+    (is (= :incompatible-motion-targets
+           (:reason (substitution/candidates model (assoc request :target-ids [:wash-5 :moving-1])))))
+    (is (= :unsupported-motion-selector
+           (:reason (substitution/candidates model (assoc-in request [:cue :selector :fixture-ids] [:moving-mini-2])))))
+    (is (= :unsupported-aim-path
+           (:reason (substitution/candidates model (assoc-in request [:effect :outputs 2 :value]
+                                                             (:value (fx/aim [0.6 0.42 -2.0])))))))))
+
+(deftest implicit-role-scope-and-occluded-receivers-are-refused
+  (let [model (gig/model)
+        source (some #(when (= moving-id (:id %)) %) (get-in model [:rig :fixtures]))
+        definition (motion-effect 0.6 3.0)
+        broad-effect (dissoc definition :targets)
+        broad-cue (dissoc motion-cue :selector)
+        request (motion-request source definition)
+        broad-request (assoc request :effect broad-effect :cue broad-cue)
+        baffle {:id :first-surface :point [0 1.0 -2.0] :normal [0.0 1.0 0.0]
+                :u-axis [1.0 0.0 0.0] :size [12.0 2.0]}
+        occluded (update-in model [:rig :surfaces] (fnil conj []) baffle)
+        result (substitution/candidates occluded request)]
+    (is (every? #(= 255 (nth (:packet %) (dec 325)))
+                (varied-tempo-capture model 60 [{:effect broad-effect :cue broad-cue}])))
+    (is (= :motion-needs-single-source (:reason (substitution/candidates model broad-request))))
+    (is (= :travel-to-level
+           (:default (substitution/candidates model (assoc broad-request :cue motion-cue)))))
+    (is (= :static (:default result)))
+    (is (= [:static :drop] (mapv :id (:candidates result))))
+    (is (= {:id :travel-to-level :reason :motion-needs-receiver-spots}
+           (first (:rejected result))))))
 
 (deftest calibrated-zoom-translates-degrees-in-dmx-order
   (let [definition (effect 0.75)
