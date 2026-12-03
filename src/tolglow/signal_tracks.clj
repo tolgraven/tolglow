@@ -414,19 +414,27 @@
                 (comp first :position))]
     {:layout layout :tempo (:tempo recording) :pending (vec (sort-by order rows)) :delivered 0 :skipped 0}))
 
-(defn replay-start
-  "Start replay from the committed model before its first resolving frame."
-  [cursor model]
-  (assoc cursor :segment 0 :start (tempo-segment model)))
-
 (defn- skip-rows [cursor n]
   (-> cursor (update :pending subvec n) (update :skipped + n)))
 
-(defn- matching-segment? [start next previous recorded]
+(defn- same-segment-start? [live recorded]
   (and recorded
-       (= (= (:epoch start) (:epoch next)) (= (:epoch previous) (:epoch recorded)))
-       (= (:playing? next) (:playing? recorded))
-       (< (Math/abs (double (- (:beat next) (:beat recorded)))) epsilon)))
+       (= (:playing? live) (:playing? recorded))
+       (== (:bpm live) (:bpm recorded))
+       (< (Math/abs (double (- (:beat live) (:beat recorded)))) epsilon)))
+
+(defn replay-start
+  "Start replay before its first resolving frame. Ordered rows require a
+  matching initial beat, tempo and play state."
+  [{:keys [layout tempo pending] :as cursor} model]
+  (let [start (tempo-segment model)]
+    (cond-> (assoc cursor :segment 0 :start start)
+      (and (seq pending) (not= :beat layout) (not (same-segment-start? start (first tempo))))
+      (skip-rows (count pending)))))
+
+(defn- matching-segment? [start next previous recorded]
+  (and (same-segment-start? next recorded)
+       (= (= (:epoch start) (:epoch next)) (= (:epoch previous) (:epoch recorded)))))
 
 (defn replay-observe
   "Observe the committed model after a replay tick. For an ordered

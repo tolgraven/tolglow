@@ -115,11 +115,11 @@ lines, the agent, Push launches and ends, stops and stem routes stay. Each
 row is delivered for its resolving frame. Events enter the capture callbacks'
 event queue, port rows form one capture feature block, and controller rows
 become `:param/set` commands with their recorded sources and instances.
-Ordered recordings follow matching transport segments. A row left behind
-when replay crosses a segment boundary is counted as undelivered. A
-different transport transition leaves the remaining rows undelivered.
-The rehearsal must reproduce the transport transitions and instance IDs used
-by the recording. `:signal-replay` in the result lists what was delivered.
+Ordered recordings match the initial beat, BPM and play state, then follow
+those values and the epoch boundary at each recorded transport transition.
+A row left behind at a segment boundary is counted as undelivered. A
+different initial transport or transition leaves the remaining rows
+undelivered. The rehearsal must recreate the recorded instance IDs. `:signal-replay` in the result lists what was delivered.
 
 ## On a running show
 

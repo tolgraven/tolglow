@@ -449,6 +449,57 @@
               (finally (show/stop! replay))))))
       (finally (show/stop! restored) (show/stop! rt)))))
 
+(deftest archived-audio-replay-keeps-feature-and-pitch-confidence
+  (let [recording (:recording (version-one-fixture :ordered))
+        tracks (into {} (map (fn [[sequence signal value confidence range]]
+                               (let [track {:id (str "audio/" (name signal))
+                                            :source :port :kind :audio :unit :normalized :range range
+                                            :address {:signal signal :transport :audio}
+                                            :dropped 0 :truncated? false
+                                            :rows [[sequence 0 0.25 0.25 125.0 value confidence true]]}]
+                                 [(signal-tracks/content-hash track) track])))
+                     [[0 :rms 0.64 0.13 [0.0 1.0]]
+                      [1 :bass-pitch-hz 60.0 0.76 [20.0 180.0]]
+                      [2 :bass-pitch-confidence 0.76 0.13 [0.0 1.0]]])
+        bundle (signal-tracks/validate-bundle
+                {:recording (assoc recording :tracks (into {} (map (fn [[hash track]] [(:id track) hash])) tracks))
+                 :tracks tracks})
+        rt (show/create-runtime {:workers 1 :workspace-options nil})]
+    (try
+      (show/tick! rt 0.0)
+      (let [cursor (signal-tracks/replay-start (signal-tracks/replay-cursor bundle) (:model @(:state rt)))
+            [rows _] (signal-tracks/due cursor 125.0)
+            features (#'rehearsal/replay-features rows 0.0 "archived-audio" {})]
+        ((:features! (show/audio-callbacks rt)) features)
+        (show/tick! rt 125.0)
+        (let [ports (get-in @(:state rt) [:model :routing :ports])
+              observation #(select-keys (get ports %) [:value :confidence :gate?])]
+          (is (= {:value 0.64 :confidence 0.13 :gate? true} (observation "audio/rms")))
+          (is (= {:value 60.0 :confidence 0.76 :gate? true} (observation "audio/bass-pitch-hz")))
+          (is (= {:value 0.76 :confidence 0.13 :gate? true} (observation "audio/bass-pitch-confidence")))))
+      (finally (show/stop! rt)))))
+
+(deftest ordered-replay-fences-a-tempo-mismatch
+  (let [model (fn [t beat bpm] {:epoch 0 :time-ms t :transport {:beat beat :bpm bpm :playing? true}})
+        initial (model 0 0 120)
+        tempo-change (model 125 0.25 90)
+        resolved (assoc-in (model 625 1 90) [:routing :ports :rms]
+                           {:observed-at-ms 625 :value 0.4 :kind :audio :range [0 1]})
+        bundle (-> (reduce signal-tracks/observe
+                           (signal-tracks/start
+                            (signal-tracks/new-recording {:id "tempo" :attached-to {:kind :run-take}}) initial)
+                           [tempo-change resolved])
+                   signal-tracks/finish signal-tracks/validate-bundle)
+        unstarted (signal-tracks/replay-cursor bundle)
+        cursor (signal-tracks/replay-start unstarted initial)
+        wrong-start (signal-tracks/replay-start unstarted (model 0 0 100))
+        wrong-change (signal-tracks/replay-observe cursor (model 125 0.25 150))
+        correct-change (signal-tracks/replay-observe cursor tempo-change)
+        [rows _] (signal-tracks/due correct-change 625)]
+    (is (= [0 1] ((juxt (comp count :pending) :skipped) wrong-start)))
+    (is (= [0 1] ((juxt (comp count :pending) :skipped) wrong-change)))
+    (is (= [0.4] (mapv #(nth (:row %) 2) rows)))))
+
 (deftest sequenced-rows-stay-in-their-segments-through-a-stop-seek-and-epoch-change
   (let [model (fn [epoch t beat playing?]
                 {:epoch epoch :show-id :main :time-ms t :transport {:beat beat :bpm 120 :playing? playing?}})

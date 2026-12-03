@@ -236,11 +236,17 @@
   rows, as the capture worker would deliver it at host time t. Stem onset
   ports follow the onsets replayed so far."
   [rows t run-id onset-counts]
-  (let [ports (for [{:keys [source row track-data]} rows :when (= :port source)] [(:address track-data) row])
+  (let [ports (for [{:keys [source row track-data position]} rows :when (= :port source)]
+                [(:address track-data) row position])
         stems (into {} (for [[{:keys [signal stem]} [_ _ value]] ports :when (= :stem/level signal)]
                          [stem {:level value :onset-count (get onset-counts stem 0)}]))
-        audio (into {} (for [[{:keys [signal]} [_ _ value]] ports :when (some #{signal} routing/audio-keys)]
-                         [signal value]))]
+        audio (reduce (fn [features [{:keys [signal]} [_ _ value confidence] position]]
+                        (if (some #{signal} routing/audio-keys)
+                          (cond-> (assoc features signal value)
+                            (and position (not= :bass-pitch-hz signal)) (assoc :confidence confidence)
+                            (and position (= :bass-pitch-hz signal)) (update :bass-pitch-confidence #(or % confidence)))
+                          features))
+                      {} ports)]
     (when (or (seq stems) (seq audio))
       (cond-> (assoc audio :time-ms t :capture {:run-id run-id})
         (seq stems) (assoc :stems stems)))))
