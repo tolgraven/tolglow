@@ -933,6 +933,22 @@
                 (future-cancel call))))))
       (finally (show/stop! rt)))))
 
+(deftest tool-admission-checks-show-identity-before-resolving-references
+  (let [rt (runtime) clock (atom 0.0)]
+    (try
+      (show/tick! rt @clock)
+      (let [epoch (get-in @(:state rt) [:model :epoch])
+            missing {:cue-id "~000000000000"}]
+        (doseq [metadata [{:show-id :another-show} {:expected-epoch (inc epoch)}]]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"belongs to a previous show session"
+                                (show/dispatch-tool! rt "launch_cue" missing metadata))))
+        (is (= :unresolved-id (:code (show/dispatch-tool! rt "launch_cue" missing {}))))
+      (let [receipt (tool! rt clock "launch_cue"
+                           {:cue-id "spot" :launch {:mode "persistent"} :expected-revision 1000000})]
+        (is (= :accepted (:status receipt)) (pr-str receipt))
+        (is (= [:spot] (mapv :cue-id (:instances (show/snapshot rt))))))
+      (finally (show/stop! rt)))))
+
 (deftest a-stale-observed-id-is-told-from-one-never-observed
   (let [model (wide-id-model)
         store (ao/create-store)
