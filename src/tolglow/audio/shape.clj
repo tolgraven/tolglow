@@ -159,13 +159,14 @@
         out))))
 
 (defn- difference
-  "Squared difference of the last span samples against those lag earlier."
+  "Squared difference of the last span samples against those lag earlier.
+  The searches bound span and lag by the sample array."
   ^double [^doubles values ^long span ^long lag]
-  (let [end (alength values) start (- end span)]
+  (let [end (alength values) start (unchecked-subtract end span)]
     (loop [j start sum 0.0]
       (if (= j end) sum
-          (let [delta (- (aget values j) (aget values (- j lag)))]
-            (recur (inc j) (+ sum (* delta delta))))))))
+          (let [delta (- (aget values j) (aget values (unchecked-subtract j lag)))]
+            (recur (unchecked-inc j) (+ sum (* delta delta))))))))
 
 (def yin-threshold
   "A dip in the normalised difference below this picks the period; otherwise
