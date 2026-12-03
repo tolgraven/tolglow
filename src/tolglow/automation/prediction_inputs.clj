@@ -57,6 +57,9 @@
                 (mapv #(+ time-ms (time/estimate-ms (time/normalize-duration % meter) bpm)) offsets)
                 (catch clojure.lang.ExceptionInfo error
                   (throw (ex-info "Forecast offsets exceed the transport's time range"
+                                  {:code :invalid-forecast-offsets} error)))
+                (catch ArithmeticException error
+                  (throw (ex-info "Forecast offsets exceed the transport's time range"
                                   {:code :invalid-forecast-offsets} error))))]
     (when-not (and (every? time/finite-number? ticks) (apply < time-ms ticks))
       (throw (ex-info "Forecast offsets must increase strictly after the committed clock"

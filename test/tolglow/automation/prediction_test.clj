@@ -563,7 +563,7 @@
         (is (= "ok" (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [{:ms 125}]) {}) "status")))
         (is (identical? state @(:state runtime)))
         (is (= sent @packets))
-        (doseq [offset [{:beats 0} {:bars 1.0e308}]]
+        (doseq [offset [{:beats 0} {:bars 1.0e308} {:bars Long/MAX_VALUE}]]
           (is (= "invalid-forecast-offsets"
                  (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [offset]) {}) "reason"))))
         (let [forecast prediction/committed-frame]

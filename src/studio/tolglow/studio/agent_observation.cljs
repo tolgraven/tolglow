@@ -343,7 +343,7 @@
           [:details
            [:summary "Measured looks"]
            [:pre {:aria-label "Measured looks JSON" :tab-index 0}
-            (js/JSON.stringify (clj->js (select-keys preview ["baseline" "candidate"])) nil 2)]]])]))
+            (js/JSON.stringify (clj->js (select-keys preview ["baseline" "candidate"])) nil 2)]]])])))
 
 (defn- watch-page! [session]
   (let [page-active? (volatile! true)
