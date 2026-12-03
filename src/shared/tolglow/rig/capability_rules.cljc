@@ -8,7 +8,7 @@
   {:schema "xrig-rules/1"
    :rows {:zoom [:preserve-degrees :preserve-footprint :fixed-beam]
           :aim [:travel-to-level :travel-to-colour :static :drop]
-          :density [:blocks]
+          :density [:blocks :sample-point]
           :white [:white-to-rgb]}})
 
 (def max-overrides 128)
@@ -25,6 +25,11 @@
   (when-let [row (get-in table [:rows attribute])]
     (and (vector? order) (= (count row) (count order)) (= (set row) (set order)))))
 
+(defn- expand-saved-order [attribute order]
+  (if (and (= :density attribute) (= [:blocks] order))
+    [:blocks :sample-point]
+    order))
+
 (defn- refuse! [path message]
   (throw (ex-info message {:code :invalid-capability-rules :path path})))
 
@@ -39,27 +44,32 @@
       (when-not (and (map? overrides) (<= (count overrides) max-overrides))
         (refuse! [:settings settings-scope :overrides]
                  (str "Expected up to " max-overrides " fixture-type pairs")))
-      (doseq [[pair rows] overrides]
-        (when-not (and (fixture-pair? pair) (map? rows) (seq rows))
-          (refuse! [:settings settings-scope :overrides pair] "Expected a fixture-type pair and at least one capability row"))
-        (doseq [[attribute order] rows]
-          (when-not (order? attribute order)
-            (refuse! [:settings settings-scope :overrides pair attribute]
-                     "Place each candidate of a supported capability row exactly once"))))
-      value)))
+      (reduce-kv (fn [settings pair rows]
+                   (when-not (and (fixture-pair? pair) (map? rows) (seq rows))
+                     (refuse! [:settings settings-scope :overrides pair] "Expected a fixture-type pair and at least one capability row"))
+                   (let [rows (cond-> rows
+                                (contains? rows :density) (update :density #(expand-saved-order :density %)))]
+                     (doseq [[attribute order] rows]
+                       (when-not (order? attribute order)
+                         (refuse! [:settings settings-scope :overrides pair attribute]
+                                  "Place each candidate of a supported capability row exactly once")))
+                     (assoc-in settings [:overrides pair] rows)))
+                 value overrides))))
 
 (defn edit-settings
   "Reorder one fixture-pair row, or clear its preference with :order nil.
-  When supplied, :expected-order must match the saved row (nil for no override)."
+  When supplied, :expected-order must match the saved row (nil for no override).
+  The legacy density order is expanded for both saved rows and their guards."
   [current {:keys [fixture-pair attribute order expected-order] :as edit}]
   (when-not (and (= #{:fixture-pair :attribute :order} (disj (set (keys edit)) :expected-order))
                  (fixture-pair? fixture-pair))
     (refuse! [:fixture-pair] "Supply a source and target fixture type, attribute and candidate order"))
   (when-not (and (get-in table [:rows attribute]) (or (nil? order) (order? attribute order)))
     (refuse! [:order] "Place each candidate of a supported capability row exactly once or clear the row"))
-  (when (and (some? expected-order) (not (order? attribute expected-order)))
-    (refuse! [:expected-order] "Expected a complete saved order or nil"))
-  (let [current (settings current)
+  (let [expected-order (expand-saved-order attribute expected-order)
+        _ (when (and (some? expected-order) (not (order? attribute expected-order)))
+            (refuse! [:expected-order] "Expected a complete saved order or nil"))
+        current (settings current)
         rows (get-in current [:overrides fixture-pair])]
     (when (and (contains? edit :expected-order) (not= expected-order (get rows attribute)))
       (throw (ex-info "The saved order changed. Review the current order before editing."

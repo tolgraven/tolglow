@@ -539,22 +539,29 @@
          (= (set ids) (set (keys layouts)))
          (every? #(and (rgb-head? %) (nil? (:pixel-layout-id %))) source-heads))))
 
-(defn- pixel-blocks [rig source-ids layouts]
-  (let [specs (into {} (map (juxt :id identity)) (:pixel-layouts rig))
+(defn- layout-pixels [rig layout-ids]
+  (let [specs (group-by :id (:pixel-layouts rig))
         fixtures (group-by :pixel-layout-id (:fixtures rig))]
+    (into {} (keep (fn [id]
+                     (let [[spec :as layouts] (get specs id)
+                           pixels (get fixtures id)
+                           expected-count (when (= 1 (count layouts)) (pixel-layout/pixel-count spec))]
+                       (when (and expected-count (= expected-count (count pixels))
+                                  (= (set (range expected-count)) (set (map :pixel-index pixels)))
+                                  (= expected-count (count (set (map :id pixels))))
+                                  (every? rgb-head? pixels))
+                         [id (vec (sort-by :pixel-index pixels))]))))
+          layout-ids)))
+
+(defn- pixel-blocks [rig source-ids layouts]
+  (let [pixels (layout-pixels rig (vals layouts))]
     (mapv (fn [id]
-            (let [layout (get layouts id)
-                  spec (get specs layout)
-                  pixels (get fixtures layout)
-                  expected-count (when spec (pixel-layout/pixel-count spec))]
-              (when (and expected-count (= expected-count (count pixels))
-                         (= (set (range expected-count)) (set (map :pixel-index pixels)))
-                         (every? rgb-head? pixels))
-                {:source-id id :target-layout-id layout
-                 :target-ids (mapv :id (sort-by :pixel-index pixels))})))
+            (let [layout (get layouts id)]
+              (when-let [heads (get pixels layout)]
+                {:source-id id :target-layout-id layout :target-ids (mapv :id heads)})))
           source-ids)))
 
-(defn- block-outputs? [source-ids entries]
+(defn- density-outputs? [source-ids entries]
   (and (seq entries)
        (every? (fn [{:keys [attribute targets]}]
                  (and (#{:color :dimmer} attribute) (vector? targets) (seq targets)
@@ -568,7 +575,21 @@
          (not-any? #{:position :surface-uv}
                    (map first (mapcat :inputs outputs))))))
 
-(defn- density-candidates
+(defn- audition-density [model base id effect cue entries target-ids by-source report]
+  (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
+        outputs (into [] (keep (fn [output]
+                                 (let [targets (into [] (mapcat by-source) (distinct (:targets output)))]
+                                   (when (seq targets) (assoc output :targets targets))))) entries)
+        proposal {:id id :report report
+                  :effect (assoc effect :targets target-ids :outputs outputs)
+                  :cue (assoc cue :selector {:fixture-ids target-ids})}]
+    (candidate-results
+     (assoc base :target-ids target-ids)
+     [(assoc (audition-group model patch (budget/planning-context model patch)
+                             (mapv (:by-id patch) target-ids) proposal)
+             :id id)])))
+
+(defn- density-block-candidates
   [model {:keys [source-heads target-layouts effect cue]}]
   (let [base (dissoc (result-base :density nil) :target-id)
         fail #(assoc base :reason %)]
@@ -590,28 +611,80 @@
                 (and selector (or (not= #{:fixture-ids} (set (keys selector)))
                                   (not= id-set (set (:fixture-ids selector))))))
             (fail :unsupported-block-scope)
-            (not (block-outputs? id-set entries)) (fail :blocks-need-explicit-rgb-outputs)
+            (not (density-outputs? id-set entries)) (fail :blocks-need-explicit-rgb-outputs)
             (not (fixture-independent? effect)) (fail :blocks-need-fixture-independent-outputs)
             :else
             (let [rig (:rig model)
                   blocks (pixel-blocks rig ids target-layouts)]
               (if-not (every? some? blocks)
                 (fail :incompatible-pixel-layout)
-                (let [patch (render/compile-patch (:fixtures rig))
-                      by-source (into {} (map (juxt :source-id :target-ids)) blocks)
-                      target-ids (into [] (mapcat :target-ids) blocks)
-                      proposal {:id :blocks :report blocks
-                                :effect (assoc effect :targets target-ids
-                                               :outputs (mapv #(update % :targets
-                                                                      (fn [targets]
-                                                                        (into [] (mapcat by-source) (distinct targets))))
-                                                              entries))
-                                :cue (assoc cue :selector {:fixture-ids target-ids})}
-                      budget-context (budget/planning-context model patch)]
-                  (candidate-results
-                   (assoc base :target-ids target-ids)
-                   [(assoc (audition-group model patch budget-context (mapv (:by-id patch) target-ids) proposal)
-                           :id :blocks)]))))))
+                (audition-density model base :blocks effect cue entries
+                                  (into [] (mapcat :target-ids) blocks)
+                                  (into {} (map (juxt :source-id :target-ids)) blocks) blocks)))))
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error))))))
+
+(defn- pixel-sample? [point]
+  (and (map? point) (= #{:layout-id :pixel-index} (set (keys point)))
+       (rules/fixture-type-id? (:layout-id point))
+       (integer? (:pixel-index point)) (<= 0 (:pixel-index point))))
+
+(defn- point-sample-candidates
+  [model {:keys [source-rig source-samples target-layouts effect cue] :as request}]
+  (let [base (dissoc (result-base :density nil) :target-id)
+        fail #(assoc base :reason %)
+        targets (when (map? source-samples)
+                  (into [] (filter #(contains? source-samples (:id %))) (get-in model [:rig :fixtures])))
+        target-ids (mapv :id targets)]
+    (cond
+      (not (and (vector? (:fixtures source-rig)) (sequential? (:pixel-layouts source-rig))
+                (map? source-samples) (seq source-samples) (nil? target-layouts)
+                (every? pixel-sample? (vals source-samples))
+                (= (count target-ids) (count source-samples) (count (set target-ids)))
+                (or (not (contains? request :target-ids))
+                    (and (vector? (:target-ids request)) (= (count target-ids) (count (:target-ids request)))
+                         (= (set target-ids) (set (:target-ids request)))))
+                (every? #(and (rgb-head? %) (nil? (:pixel-layout-id %))) targets)))
+      (fail :invalid-point-sampling)
+      (some #(get effect %) [:reactive :layer :modulation :scene-owner])
+      (fail :unsupported-point-sample-effect)
+      :else
+      (try
+        (let [layout-ids (into #{} (map :layout-id) (vals source-samples))
+              pixels (layout-pixels source-rig layout-ids)
+              samples (mapv (fn [target-id]
+                              (let [{:keys [layout-id pixel-index]} (get source-samples target-id)
+                                    heads (get pixels layout-id)
+                                    source-id (when (< pixel-index (count heads)) (:id (get heads pixel-index)))]
+                                {:target-id target-id :source-layout-id layout-id
+                                 :pixel-index pixel-index :source-id source-id})) target-ids)
+              pixel-ids (mapcat #(map :id %) (vals pixels))
+              layout-scope (set pixel-ids)
+              selected (set (map :source-id samples))
+              selector (:selector cue)
+              entries (registry/output-entries (:outputs effect))
+              errors (registry/validate-definition :effects effect)
+              scope-error (when (empty? errors) (scope-problem (:source-id (first samples)) effect cue))]
+          (cond
+            (or (contains? selected nil) (not= (count pixel-ids) (count layout-scope)))
+            (fail :incompatible-source-point)
+            (seq errors) (assoc base :reason :invalid-effect :errors errors)
+            scope-error (merge base scope-error)
+            (let [effect-scope (set (or (:targets effect) layout-scope))
+                  cue-scope (set (or (:fixture-ids selector) layout-scope))]
+              (or (and selector (not= #{:fixture-ids} (set (keys selector))))
+                  (not-every? layout-scope effect-scope) (not-every? layout-scope cue-scope)
+                  (not-every? effect-scope selected) (not-every? cue-scope selected)))
+            (fail :unsupported-point-sample-scope)
+            (or (not (density-outputs? layout-scope entries))
+                (not-every? (set (mapcat :targets entries)) selected))
+            (fail :point-samples-need-explicit-rgb-outputs)
+            (not (fixture-independent? effect)) (fail :point-samples-need-fixture-independent-outputs)
+            :else
+            (audition-density model base :sample-point effect cue entries target-ids
+                              (reduce (fn [mapping {:keys [source-id target-id]}]
+                                        (update mapping source-id (fnil conj []) target-id)) {} samples)
+                              samples)))
         (catch clojure.lang.ExceptionInfo error
           (candidate-error base error))))))
 
@@ -624,12 +697,16 @@
   constant :color and :dimmer. Travel to level uses :receiver-id. Travel to
   colour uses :travel-gradient, a gradient parameter ID on the authored
   effect. A drop candidate omits the cue. :density expands explicit color and
-  dimmer writes from :source-heads into whole pixel layouts. :target-layouts
-  maps each source fixture ID to its pre-matched layout ID in the target rig."
+  dimmer writes from :source-heads into whole pixel layouts via :target-layouts
+  (source fixture ID to destination layout ID). The reverse uses :source-rig
+  and :source-samples (destination fixture ID to {:layout-id :pixel-index}),
+  where each zero-based pixel index names one explicit point in its layout."
   [model {:keys [attribute target-id] :as request}]
   (case attribute
     :zoom (zoom-candidates model request)
     (:white :color) (emitter-candidates model request)
     :aim (motion-candidates model request)
-    :density (density-candidates model request)
+    :density (if (contains? request :source-samples)
+               (point-sample-candidates model request)
+               (density-block-candidates model request))
     (assoc (result-base attribute target-id) :reason :unsupported-attribute)))
