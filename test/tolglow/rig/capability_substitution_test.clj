@@ -139,6 +139,14 @@
         (is (= :layer-uses-zoom (:reason result)))
         (is (empty? (:candidates result)))))))
 
+(deftest reactive-zoom-cannot-be-auditioned-without-live-dependencies
+  (let [definition (assoc (effect 0.75) :targets [:target]
+                          :reactive {:inputs {:signal [:source :live-signal]}})
+        result (propose (target-model target-mover) definition)]
+    (is (empty? (compiler/definition-errors :effects definition)))
+    (is (= :reactive-effect (:reason result)))
+    (is (empty? (:candidates result)))))
+
 (deftest audition-leaves-the-live-model-and-following-output-alone
   (let [head target-mover
         values (atom [])

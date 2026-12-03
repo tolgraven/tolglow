@@ -85,13 +85,22 @@
                       (:beam-angle target))]
         {:predicted-look (cond-> look (some? angle) (assoc :beam-angle-deg angle))}))))
 
+(defn- zoom-mismatch [proposal look]
+  (let [{:keys [dropped? target-deg]} (peek (:report proposal))
+        predicted-deg (:beam-angle-deg look)]
+    (when (and (not dropped?)
+               (or (not (contains? look :zoom)) (not (number? predicted-deg))
+                   (> (abs (- predicted-deg target-deg)) 1.0e-9)))
+      {:reason :zoom-prediction-mismatch :target-deg target-deg :predicted-deg predicted-deg})))
+
 (defn- audition [model patch budget-context target cue {:keys [effect] :as proposal}]
   (let [errors (compiler/definition-errors :effects effect {:publication? true})]
     (if (seq errors)
       {:reason :invalid-candidate :errors errors}
       (try
-        (let [{:keys [reason] :as result} (predict model patch budget-context target cue effect)]
-          (if reason result (merge proposal result {:cue cue})))
+        (let [{:keys [reason predicted-look] :as result} (predict model patch budget-context target cue effect)]
+          (if reason result
+              (or (zoom-mismatch proposal predicted-look) (merge proposal result {:cue cue}))))
         (catch clojure.lang.ExceptionInfo error
           (if-let [ack (:ack (ex-data error))]
             {:reason :launch-rejected :ack ack}
@@ -111,8 +120,8 @@
   Supply the target model (e.g. (:model (show/export-show runtime))) and
   {:source-head source-fixture :target-id head-id :effect definition :cue cue}.
   Effect targets must already use target IDs. Effects with direct output
-  block bindings or with layer transforms that read or write zoom are outside
-  this slice. Each returned effect and cue is
+  block bindings, reactive inputs or layer transforms that read or write zoom
+  are outside this slice. Each returned effect and cue is
   scoped to that head for standalone audition, retaining the supplied IDs and
   revisions. Only admitted candidates with a hypothetical look are offered.
   Lookup, publication and physical output remain the caller's responsibility."
@@ -134,6 +143,7 @@
       (not (addressed? target-id effect)) (fail :target-outside-effect)
       ;; A binding can replace the authored zoom or address another row after a drop.
       (output-bound? effect) (fail :output-block-bindings)
+      (:reactive effect) (fail :reactive-effect)
       (layer-uses-zoom? effect) (fail :layer-uses-zoom)
       :else
       (try
