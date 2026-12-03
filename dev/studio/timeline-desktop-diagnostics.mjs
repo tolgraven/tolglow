@@ -1,4 +1,5 @@
-// Opt-in observation of the existing Timeline browser fixture (#646).
+// Observation of the existing Timeline browser fixture (#646).
+import assert from 'node:assert/strict';
 import transit from 'transit-js';
 
 const protocol = 'tolglow-state/2';
@@ -209,6 +210,70 @@ export const captureMotion = (page, duration) => page.evaluate(duration => new P
   };
   requestAnimationFrame(read);
 }), duration);
+
+function motion(frames) {
+  const steps = frames.slice(1).map(({rafAt, x}, index) => ({
+    dt: rafAt - frames[index].rafAt, dx: x - frames[index].x,
+  }));
+  const moved = steps.filter(step => step.dx !== 0);
+  const sorted = moved.map(step => -step.dx).sort((a, b) => a - b);
+  // Speed per step, so a late display frame is not mistaken for a jump.
+  const speeds = steps.filter(step => step.dt > 0).map(step => -step.dx / step.dt * 1000).sort((a, b) => a - b);
+  const seconds = (frames.at(-1).rafAt - frames[0].rafAt) / 1000;
+  const intervals = steps.map(step => step.dt).sort((a, b) => a - b);
+  return {frames: frames.length, seconds, movedFraction: moved.length / steps.length,
+    forward: steps.every(step => step.dx <= 0.01),
+    pixelsPerSecond: -(frames.at(-1).x - frames[0].x) / seconds,
+    medianStep: sorted[Math.floor(sorted.length / 2)], maxStep: sorted.at(-1),
+    speed: {median: speeds[Math.floor(speeds.length / 2)], p95: speeds[Math.floor(speeds.length * 0.95)], max: speeds.at(-1)},
+    frameMs: {median: intervals[Math.floor(intervals.length / 2)], p95: intervals[Math.floor(intervals.length * 0.95)]}};
+}
+
+function fitBpm(frames, clock, pixelsPerBeat) {
+  const [first] = frames;
+  let timeSum = 0, xSum = 0, squaredTimeSum = 0, timeXSum = 0;
+  for (const frame of frames) {
+    const time = frame[clock] - first[clock];
+    const x = frame.x - first.x;
+    timeSum += time;
+    xSum += x;
+    squaredTimeSum += time * time;
+    timeXSum += time * x;
+  }
+  const count = frames.length;
+  const denominator = count * squaredTimeSum - timeSum * timeSum;
+  return denominator > 0
+    ? -(count * timeXSum - timeSum * xSum) / denominator / pixelsPerBeat * 60000
+    : null;
+}
+
+export function recordDesktopMotion(measurements, bpm, frames, pixelsPerBeat) {
+  const [first] = frames;
+  const last = frames.at(-1);
+  const timing = motion(frames);
+  const readSeconds = (last.at - first.at) / 1000;
+  const receipt = {bpm, pixelsPerBeat, frames, first, last, readSeconds, motion: timing,
+    endpointBpm: {raf: timing.pixelsPerSecond / pixelsPerBeat * 60,
+      read: readSeconds > 0 ? -(last.x - first.x) / readSeconds / pixelsPerBeat * 60 : null},
+    fittedBpm: {raf: fitBpm(frames, 'rafAt', pixelsPerBeat), read: fitBpm(frames, 'at', pixelsPerBeat)}};
+  // The report is saved even when a stock motion assertion below fails.
+  (measurements.desktopMotion ??= {})[bpm] = receipt;
+  return receipt;
+}
+
+export async function checkInitialDesktopMotion(measurements, frames, pixelsPerBeat, readTempo) {
+  const {motion: before, endpointBpm: {raf: measuredTempo}} =
+    recordDesktopMotion(measurements, 120, frames, pixelsPerBeat);
+  assert.ok(before.forward, 'the timeline only moves forward while playing');
+  assert.ok(before.movedFraction > 0.9, 'the playhead moves on display frames, not only on committed samples: ' + before.movedFraction);
+  assert.ok(before.speed.p95 < before.speed.median * 2.5 && before.speed.max < before.speed.median * 6,
+    'no jumps: speed in px/s ' + JSON.stringify(before.speed));
+  const tempoBefore = await readTempo();
+  assert.equal(tempoBefore, 120, 'the run starts at 120 BPM');
+  assert.ok(Math.abs(measuredTempo - tempoBefore) < tempoBefore * 0.03,
+    `scroll speed is the transport tempo: measured ${measuredTempo} BPM at ${pixelsPerBeat} px a beat, transport ${tempoBefore}`);
+  return {before, tempoBefore, measuredTempo};
+}
 
 const usable = sample => Number.isFinite(sample?.at) && Number.isFinite(sample.beat) && !sample.error;
 const sameOwner = (a, b) => a.epoch === b.epoch && a.showId === b.showId && a.runtimeId === b.runtimeId;

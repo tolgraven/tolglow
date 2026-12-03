@@ -30,7 +30,8 @@ import {chromium} from 'playwright-core';
 import {measureRoom} from '../preview/room-cadence.mjs';
 import {compareTimelineBudget, frameCostSummary, installCallbackMeter,
   installTimelineBudgetControls, timelineBudgetOrder} from './timeline-frame-cost.mjs';
-import {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion} from './timeline-desktop-diagnostics.mjs';
+import {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion,
+  checkInitialDesktopMotion, recordDesktopMotion} from './timeline-desktop-diagnostics.mjs';
 
 const [origin = 'http://127.0.0.1:4191', output = 'target/timeline-qa/out', control = 'target/timeline-qa/control'] = process.argv.slice(2);
 const only = process.env.TIMELINE_QA_ONLY;
@@ -132,27 +133,13 @@ const snapshot = page => page.evaluate(() => {
 const scroll = (page, ms) => page.evaluate(ms => new Promise(done => {
   const layer = document.querySelector('#timeline-panel .timeline-grid .timeline-layer');
   const frames = [];
-  const read = time => {
-    frames.push([time, new DOMMatrixReadOnly(getComputedStyle(layer).transform).m41]);
-    if (time - frames[0][0] < ms) requestAnimationFrame(read); else done(frames);
+  const read = rafAt => {
+    const x = new DOMMatrixReadOnly(getComputedStyle(layer).transform).m41;
+    frames.push({rafAt, x, at: performance.now()});
+    if (rafAt - frames[0].rafAt < ms) requestAnimationFrame(read); else done(frames);
   };
   requestAnimationFrame(read);
 }), ms);
-
-function motion(frames) {
-  const steps = frames.slice(1).map(([time, x], index) => ({dt: time - frames[index][0], dx: x - frames[index][1]}));
-  const moved = steps.filter(step => step.dx !== 0);
-  const sorted = moved.map(step => -step.dx).sort((a, b) => a - b);
-  // Speed per step, so a late display frame is not mistaken for a jump.
-  const speeds = steps.filter(step => step.dt > 0).map(step => -step.dx / step.dt * 1000).sort((a, b) => a - b);
-  const seconds = (frames.at(-1)[0] - frames[0][0]) / 1000;
-  const intervals = steps.map(step => step.dt).sort((a, b) => a - b);
-  return {frames: frames.length, seconds, movedFraction: moved.length / steps.length,
-    forward: steps.every(step => step.dx <= 0.01), pixelsPerSecond: -(frames.at(-1)[1] - frames[0][1]) / seconds,
-    medianStep: sorted[Math.floor(sorted.length / 2)], maxStep: sorted.at(-1),
-    speed: {median: speeds[Math.floor(speeds.length / 2)], p95: speeds[Math.floor(speeds.length * 0.95)], max: speeds.at(-1)},
-    frameMs: {median: intervals[Math.floor(intervals.length / 2)], p95: intervals[Math.floor(intervals.length * 0.95)]}};
-}
 
 // Timeline items move every frame, so Playwright never sees them as "stable".
 // Send a real pointer press at the item's current position instead, after
@@ -358,17 +345,10 @@ async function desktop() {
     assert.ok(shot.meters.length === 5 && shot.meters.slice(0, 3).every(m => !m.unavailable && m.now > 0), 'audio meters read a level');
 
     // Display-rate motion between committed samples.
-    const before = motion(await scroll(page, 3000));
-    assert.ok(before.forward, 'the timeline only moves forward while playing');
-    assert.ok(before.movedFraction > 0.9, 'the playhead moves on display frames, not only on committed samples: ' + before.movedFraction);
-    assert.ok(before.speed.p95 < before.speed.median * 2.5 && before.speed.max < before.speed.median * 6,
-      'no jumps: speed in px/s ' + JSON.stringify(before.speed));
     const pixelsPerBeat = shot.viewport.w / 64;
-    const tempoBefore = (await state()).transport.bpm;
-    assert.equal(tempoBefore, 120, 'the run starts at 120 BPM');
-    const measuredTempo = before.pixelsPerSecond / pixelsPerBeat * 60;
-    assert.ok(Math.abs(measuredTempo - tempoBefore) < tempoBefore * 0.03,
-      `scroll speed is the transport tempo: measured ${measuredTempo} BPM at ${pixelsPerBeat} px a beat, transport ${tempoBefore}`);
+    const {before, tempoBefore, measuredTempo} =
+      await checkInitialDesktopMotion(report.measurements, await scroll(page, 3000), pixelsPerBeat,
+        async () => (await state()).transport.bpm);
     pass('the playhead is interpolated at display rate', {...before, measuredTempo, transportTempo: tempoBefore, pixelsPerBeat});
 
     // Screen capture can delay presentation. Measure motion before taking the still.
@@ -385,7 +365,8 @@ async function desktop() {
     const spacing = shot => { const xs = shot.ticks.filter(t => t.kind !== 'beat').map(t => t.x); return xs[1] - xs[0]; };
     await setTempo(page, 96);
     await sleep(1200);
-    const after = motion(await scroll(page, 3000));
+    const {motion: after, endpointBpm: {raf: measuredAfter}} =
+      recordDesktopMotion(report.measurements, 96, await scroll(page, 3000), pixelsPerBeat);
     const gridAfter = await snapshot(page);
     // Positions are written to a hundredth of a pixel.
     assert.ok(Math.abs(spacing(gridAfter) - spacing(gridBefore)) < 0.05,
@@ -398,7 +379,6 @@ async function desktop() {
     const eventError = Math.max(...pendingAfter.map(e => Math.abs(nearest(barXs, e.chip.cx) - e.chip.cx)));
     assert.ok(pendingAfter.length && eventError <= 1.5, 'events posted at bars sit on bar lines: ' + eventError);
     layoutChecks('desktop after tempo change', gridAfter);
-    const measuredAfter = after.pixelsPerSecond / pixelsPerBeat * 60;
     assert.ok(Math.abs(measuredAfter - 96) < 96 * 0.03, 'scroll speed follows the new tempo: ' + measuredAfter);
     pass('grid, sections and events stay aligned to the transport across a tempo change',
       {bpm: [tempoBefore, (await state()).transport.bpm], measuredTempo: [measuredTempo, measuredAfter], barSpacingPx: [spacing(gridBefore), spacing(gridAfter)],
