@@ -4832,9 +4832,12 @@
                    (update :fixtures (partial fixture-service/admit-placements types)))]
     {:basis basis :rig (rig/prepare-edit basis proposed)}))
 
-(defn- ingress-queue [runtime type payload]
+(defn- ingress-queue [runtime type payload {::keys [push-source]}]
   (if (or (= type :cue-cancel)
-          (and (= type :command) (#{:cue/cancel-launch :cue-stage/cancel} (:op payload))))
+          (and (= type :command)
+               (or (= :cue/cancel-launch (:op payload))
+                   (and (= :cue-stage/cancel (:op payload)) push-source
+                        (= push-source (:source payload))))))
     (:cue-release-queue runtime)
     (:queue runtime)))
 
@@ -4912,7 +4915,7 @@
                                         :result (calibration-session/solve scan (calibration/resolve-fixture-ids before (:verified-axis-fixture-ids payload)))))
                                (dissoc payload :runtime-id :expected-epoch)))
                            (dissoc payload :runtime-id :expected-epoch)))
-               queue (ingress-queue runtime type payload)
+               queue (ingress-queue runtime type payload authority)
                accepted? (locking (:lock runtime)
                            (when (and (= :import type) authority) (require-import-device! runtime authority))
                            (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
@@ -5654,12 +5657,17 @@
                                                                            (#{:history/undo :history/redo} (:op command)))
                                                              staged-action? (and push-source (= push-source (:source command))
                                                                                  (push-staging/stage-operations (:op command)))
-                                                             reply (if (or gesture? history?)
+                                                             reply (cond
+                                                                     (or gesture? history?)
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
                                                                               {:operator-id operator-id
                                                                                (if x-touch? ::x-touch-source ::push-source) gesture-source})
-                                                                     (submit! runtime payload))
+
+                                                                     (and staged-action? (= :cue-stage/cancel (:op command)))
+                                                                     (submit! runtime :command payload {::push-source push-source})
+
+                                                                     :else (submit! runtime payload))
                                                              receipt (deref reply (if quantized? 0 device-command-wait-ms)
                                                                             (cond-> {:status :pending :command-id (:command-id command)}
                                                                               gesture? (assoc :completion reply)))]
