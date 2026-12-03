@@ -295,8 +295,14 @@ at 1920 × 1080 and 40 fps in headless Chrome using ANGLE Metal on the M4 Pro.
 
 | First light | After hours |
 | --- | --- |
-| ![First light blinder drop at bar 20.05](https://github.com/tolgraven/tolglow/blob/media/showcase-show-656/showcase-show-656/room-still-bar-20_05.jpg?raw=true) | ![After hours searchlights, floor cones and tube chase at bar 2.6](https://github.com/tolgraven/tolglow/blob/media/showcase-656/showcase-656-after-hours/after-hours-still-bar-2_6.png?raw=true) |
-| [18.8 s Room clip](https://github.com/tolgraven/tolglow/blob/media/showcase-show-656/showcase-show-656/room-bars-16-26.mp4?raw=true) · [Stills and render metadata](https://github.com/tolgraven/tolglow/tree/media/showcase-show-656/showcase-show-656) | [19.7 s Room clip](https://github.com/tolgraven/tolglow/blob/media/showcase-656/showcase-656-after-hours/after-hours-room.mp4?raw=true) · [Stills and render metadata](https://github.com/tolgraven/tolglow/tree/media/showcase-656/showcase-656-after-hours) |
+| ![First light drop at bar 21.5 with saturated tubes and ribbon](https://github.com/tolgraven/tolglow/blob/1b02fdcb9be17dca559620be92ffd1a12fa1741a/showcase-show-656/review/after-bar-21_5.jpg?raw=true) | ![After hours searchlights, floor cones and tube chase at bar 2.6](https://github.com/tolgraven/tolglow/blob/28c98855ab81bc01c6aa4d729b6e3f60680f75a3/showcase-656-after-hours/after-hours-still-bar-2_6.png?raw=true) |
+| [18.8 s Room clip](https://github.com/tolgraven/tolglow/blob/aed79f0df6f5eca80a7ca20767474fc9e454e4bf/showcase-show-656/room-bars-16-26.mp4?raw=true) · [Stills and render metadata](https://github.com/tolgraven/tolglow/tree/media/showcase-show-656/showcase-show-656) | [19.7 s Room clip](https://github.com/tolgraven/tolglow/blob/28c98855ab81bc01c6aa4d729b6e3f60680f75a3/showcase-656-after-hours/after-hours-room.mp4?raw=true) · [Stills and render metadata](https://github.com/tolgraven/tolglow/tree/media/showcase-656/showcase-656-after-hours) |
+
+The First light clip was rendered at `2c6f9172`. The still above shows the
+drop after the pixel-colour update at `67e03148`.
+[Before and after renders](https://github.com/tolgraven/tolglow/tree/media/showcase-show-656-review/showcase-show-656/review)
+are available on the review branch. The After hours clip and still were rendered
+at `4ed925ab`, before the transport-phase adjustments in [#787](https://github.com/tolgraven/tolglow/pull/787).
 
 ```
 lein run -m tolglow.qa.showcase-capture target/showcase-clip 16 26
