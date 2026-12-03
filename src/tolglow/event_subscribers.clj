@@ -127,7 +127,9 @@
     :variable/set :variable
     nil))
 
-(defn- instance-target? [action]
+(defn instance-target?
+  "Whether a canonical action addresses running instances."
+  [action]
   (boolean (or (instance-ops (:op action)) (#{:param :opacity} (destination-target action)))))
 
 (defn- curve! [curve]
