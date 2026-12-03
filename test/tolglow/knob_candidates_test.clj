@@ -279,8 +279,8 @@
              (:characters (view rt))))
       (finally (show/stop! rt)))))
 
-(defn- tool! [rt time tool arguments command-id]
-  (let [result (future (show/dispatch-tool! rt tool arguments {:command-id command-id :run-id "agent-run"}))]
+(defn- tool! [rt time tool arguments command-id & [metadata]]
+  (let [result (future (show/dispatch-tool! rt tool arguments (merge {:command-id command-id :run-id "agent-run"} metadata)))]
     (loop [t time]
       (show/tick! rt t)
       (if (realized? result) @result (do (Thread/sleep 2) (recur (+ t 5)))))))
@@ -293,9 +293,20 @@
       (is (empty? (agent/validate-arguments (:parameters declaration) {"op" "generate" "seed" 5 "character" "motion"})))
       (is (seq (agent/validate-arguments (:parameters declaration) {"op" "apply"})))
       (let [generated (tool! rt 100 "knob_candidate" {:op "generate" :seed 5 :character "motion"} "agent-1")
-            auditioned (tool! rt 200 "knob_candidate" {:op "audition" :value 0.6} "agent-2")
+            recorded-revision (:revision (model rt))
+            moved (submit! rt 150 {:op :transport/set :transport {:playing? false}})
+            current-revision (:revision (model rt))
+            stale (tool! rt 170 "knob_candidate" {:op "audition" :value 0.1 :expected-revision current-revision}
+                         "stale-audition" {:expected-revision recorded-revision})
+            draft-after-stale (show/scene-draft rt)
+            auditioned (tool! rt 200 "knob_candidate" {:op "audition" :value 0.6} "agent-2"
+                            {:expected-revision current-revision})
             kept (tool! rt 300 "knob_candidate" {:op "keep" :name "Agent motion"} "agent-3")]
         (is (= [:accepted :ready :motion] ((juxt :status :candidate-status :character) generated)))
+        (is (= :accepted (:status moved)))
+        (is (< recorded-revision current-revision))
+        (is (= [:rejected :stale-revision current-revision] ((juxt :status :code :revision) stale)))
+        (is (nil? draft-after-stale))
         (is (= [:accepted 0.6] ((juxt :status :value) auditioned)))
         (is (= :accepted (:status kept)))
         (is (= "Agent motion" (get-in (model rt) [:knobs :knobs (:knob-id kept) :name])))
