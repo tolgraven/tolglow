@@ -809,6 +809,7 @@
                     :output (render/resolve-frame patch [] {:include-values? (not batch?) :compact-values? batch?})
                     :status {}})
       :queue (LinkedBlockingQueue. 256) :cue-release-queue (LinkedBlockingQueue. 256)
+      :run-signal-session (atom nil)
       :signal-writes {:pending (atom #{}) :outcomes (atom [])
                       :executor (delay (Executors/newSingleThreadExecutor
                                         (reify ThreadFactory
@@ -5281,6 +5282,8 @@
                                       (finally
                                         (publish-observer-errors! runtime)
                                         (when (realized? executor) (.shutdown ^java.util.concurrent.ExecutorService @executor)))))
+                              #(when-let [watches (some-> (:live-runs runtime) deref :take-watches)]
+                                 (reset! watches {}))
                               #(when-let [writer (some-> (:live-runs runtime) deref :device-writer)]
                                  (when (realized? writer) (.shutdownNow ^java.util.concurrent.ExecutorService @writer)))
                               #(event-callbacks/close! (:event-callbacks runtime))
@@ -6510,22 +6513,24 @@
   in the bounded run record. Returns its epoch, completion promise and a
   release function. Register outside the owner lock before submitting the launch."
   [runtime launch-command-id]
-  (let [state (live-runs-state runtime :watch-take)
-        fresh (atom {})
-        watches (or (:take-watches @state) (:take-watches (swap! state update :take-watches #(or % fresh))))
-        epoch (get-in @(:state runtime) [:model :epoch])
-        watch-key [epoch launch-command-id]
-        watch {:completion (promise) :instance (volatile! nil)}
-        [before after] (swap-vals! watches (fn [entries]
-                                            (if (or (contains? entries watch-key)
-                                                    (>= (count entries) signal-tracks/max-stored-recordings))
-                                              entries
-                                              (assoc entries watch-key watch))))]
-    (when (identical? before after)
-      (throw (ex-info "A run take watch is already armed or the watch limit is full"
-                      {:signal-tracks/error :run-watch-unavailable :launch-command-id launch-command-id})))
-    {:epoch epoch :completion (:completion watch)
-     :release! (fn [] (swap! watches #(if (identical? watch (get % watch-key)) (dissoc % watch-key) %)))}))
+  (let [state (live-runs-state runtime :watch-take)]
+    (locking (:lock runtime)
+      (when-not @(:running runtime) (throw (ex-info "Show stopped" {})))
+      (let [fresh (atom {})
+            watches (or (:take-watches @state) (:take-watches (swap! state update :take-watches #(or % fresh))))
+            epoch (get-in @(:state runtime) [:model :epoch])
+            watch-key [epoch launch-command-id]
+            watch {:completion (promise) :instance (volatile! nil)}
+            [before after] (swap-vals! watches (fn [entries]
+                                                (if (or (contains? entries watch-key)
+                                                        (>= (count entries) signal-tracks/max-stored-recordings))
+                                                  entries
+                                                  (assoc entries watch-key watch))))]
+        (when (identical? before after)
+          (throw (ex-info "A run take watch is already armed or the watch limit is full"
+                          {:signal-tracks/error :run-watch-unavailable :launch-command-id launch-command-id})))
+        {:epoch epoch :completion (:completion watch)
+         :release! (fn [] (swap! watches #(if (identical? watch (get % watch-key)) (dissoc % watch-key) %)))}))))
 
 (declare sync-live-runs! live-parameter-devices)
 
