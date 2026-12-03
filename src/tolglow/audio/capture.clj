@@ -1,8 +1,9 @@
 (ns tolglow.audio.capture
-  "Explicit JavaSound capture boundary for the functional audio analyzer. One
+  "Explicit capture boundary for the functional audio analyzer. One
   bounded worker owns each manager's stream and analyzer state. Requiring this
   namespace, creating a manager and listing inputs never open a device."
-  (:require [tolglow.audio.pcm :as pcm]
+  (:require [clojure.string :as str]
+            [tolglow.audio.pcm :as pcm]
             [tolglow.audio.shape :as shape]
             [tolglow.audio.stems :as stems]
             [tolglow.audio.shape-worker :as shape-worker]
@@ -19,26 +20,34 @@
 (defn- monotonic-ms [] (/ (double (System/nanoTime)) 1000000.0))
 
 (defn list-inputs
-  "Enumerate capture-capable mixer metadata without opening lines. Mixer indices
-  describe this enumeration, not permanent device IDs; optional :mixer-name on
-  start! guards against a stale UI selection. The system default is selected
-  explicitly with {:default? true}."
-  []
-  (->> (AudioSystem/getMixerInfo)
-       (map-indexed (fn [index info]
-                      (let [mixer (AudioSystem/getMixer info)
-                            capture? (some #(.isAssignableFrom TargetDataLine (.getLineClass %))
-                                           (.getTargetLineInfo mixer))]
-                        (when capture?
-                          {:mixer-index index :name (.getName info) :vendor (.getVendor info)
-                           :description (.getDescription info) :version (.getVersion info)}))))
-       (remove nil?) vec))
+  "Enumerate capture-capable inputs without opening them. The default provider
+  lists Java Sound mixer indices, with optional :mixer-name guarding changes.
+  A provider may supply stable opaque :device-id values instead."
+  ([]
+   (->> (AudioSystem/getMixerInfo)
+        (keep-indexed (fn [index info]
+                        (let [mixer (AudioSystem/getMixer info)
+                              capture? (some #(.isAssignableFrom TargetDataLine (.getLineClass %))
+                                             (.getTargetLineInfo mixer))]
+                          (when capture?
+                            {:mixer-index index :name (.getName info) :vendor (.getVendor info)
+                             :description (.getDescription info) :version (.getVersion info)}))))
+        vec))
+  ([manager] ((get-in manager [:options :list-inputs!]))))
+
+(defn- valid-selection? [{:keys [device-id mixer-index default? file]}]
+  (and (= 1 (count (remove nil? [device-id mixer-index (when default? true) file])))
+       (or (nil? device-id) (and (string? device-id) (<= 1 (count device-id) 256) (not (str/blank? device-id))))
+       (or (nil? mixer-index) (and (integer? mixer-index) (<= 0 mixer-index Integer/MAX_VALUE)))
+       (or (not default?) (true? default?))
+       ;; A recorded file replays like an input (#675).
+       (or (nil? file) (and (string? file) (<= 1 (count file) 4096)))))
 
 (defn- settings [config]
   (when-not (map? config) (throw (failure :invalid-config "Audio configuration must be an object")))
   (let [opts (merge {:sample-rate 48000.0 :channels 1 :block-frames 480 :buffer-blocks 8
                     :big-endian? false :analyzer-options {}} config)
-        {:keys [channels input-channel mixer-index file]} opts]
+        {:keys [channels input-channel]} opts]
     (when-not (and (pcm/valid-layout? channels input-channel)
                    (or (nil? input-channel) (contains? config :channels)))
       (throw (failure :invalid-config "Use mono or stereo, or specify 1–64 PCM channels and an input channel within that range")))
@@ -46,16 +55,13 @@
                    (integer? (:block-frames opts)) (<= 1 (:block-frames opts) 16384)
                    (integer? (:buffer-blocks opts)) (<= 2 (:buffer-blocks opts) 64)
                    (boolean? (:big-endian? opts))
-                   (or (and (integer? mixer-index) (<= 0 mixer-index Integer/MAX_VALUE) (not (:default? opts)) (nil? file))
-                       (and (nil? mixer-index) (true? (:default? opts)) (nil? file))
-                       ;; A recorded file replays like an input (#675).
-                       (and (nil? mixer-index) (not (:default? opts)) (string? file) (<= 1 (count file) 4096)))
+                   (valid-selection? opts)
                    (or (nil? (:file-paced? opts)) (boolean? (:file-paced? opts)))
                    (or (nil? (:mixer-name opts)) (string? (:mixer-name opts))))
       (throw (failure :invalid-config "Choose an input and valid signed-16 PCM settings")))
     (analysis/new-analyzer (:analyzer-options opts))
     (cond-> (select-keys opts [:sample-rate :channels :block-frames :buffer-blocks :big-endian?
-                               :analyzer-options :mixer-index :mixer-name :default? :file :file-paced?])
+                               :analyzer-options :device-id :mixer-index :mixer-name :default? :file :file-paced?])
       (some? input-channel) (assoc :input-channel input-channel)
       (some? (:stems opts)) (assoc :stems (try (stems/validate-config (:stems opts) channels)
                                                (catch clojure.lang.ExceptionInfo error
@@ -148,9 +154,11 @@
   :possible-overflow? bool}. Report exact dropped frames only when known."
   ([config] (open-java-sound! config monotonic-ms))
   ([config now-ms]
-   (if (:file config)
-     (open-file! (settings config) now-ms)
-     (open-line! (settings config) now-ms))))
+   (let [config (settings config)]
+     (cond
+       (:device-id config) (throw (failure :unsupported-device-id "This capture provider cannot open a saved device ID"))
+       (:file config) (open-file! config now-ms)
+       :else (open-line! config now-ms)))))
 
 (defn- open-line! [config now-ms]
   (let [{:keys [sample-rate channels block-frames buffer-blocks big-endian? mixer-index mixer-name]} config
@@ -218,17 +226,18 @@
 
 (defn create-manager
   "Create an inactive manager. Optional :config exposes saved settings while
-  idle. Test seams: :open-source! receives validated
-  config and returns read!/close!; :now-ms supplies monotonic milliseconds.
+  idle. :list-inputs! enumerates capture metadata; :open-source! receives
+  validated config and returns read!/close!; :now-ms supplies monotonic time.
   No device/thread starts here. Call close! when the studio host shuts down."
   ([] (create-manager {}))
   ([options]
    (let [config (some-> (:config options) settings)
          now-ms (get options :now-ms monotonic-ms)
-         opener (get options :open-source! #(open-java-sound! % now-ms))]
-     (when-not (and (ifn? now-ms) (ifn? opener))
-       (throw (failure :invalid-options "Audio source and clock must be functions")))
-     {:lock (Object.) :options {:open-source! opener :now-ms now-ms}
+         opener (get options :open-source! #(open-java-sound! % now-ms))
+         inventory (get options :list-inputs! list-inputs)]
+     (when-not (and (ifn? now-ms) (ifn? opener) (ifn? inventory))
+       (throw (failure :invalid-options "Audio source, inventory and clock must be functions")))
+     {:lock (Object.) :options {:open-source! opener :list-inputs! inventory :now-ms now-ms}
       :state (atom {:closed? false :run nil :public (cond-> {:state :idle :running? false}
                                                       config (assoc :config config))})})))
 

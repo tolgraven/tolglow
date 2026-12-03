@@ -1882,6 +1882,26 @@
     (is (= "Replacement" (:mixer-name (connections/audio-payload (:db selected)))))
     (is (= "/api/audio/start" (get-in (transition default [:connections/audio-start]) [:fx 0 1 :path])))))
 
+(deftest stable-audio-input-survives-renaming-and-migrates-a-unique-legacy-name
+  (let [input {:device-id "coreaudio:loopback" :name "Loopback"}
+        no-choice (assoc base :connections {:visible? true :audio-form connections/audio-defaults :inputs [input]})
+        manual (:db (transition no-choice [:connections/select-audio-input "device:coreaudio:loopback"]))
+        config (connections/audio-payload manual)
+        restored (:db (transition (assoc-in no-choice [:show :connection-status :audio] {:state "idle" :config config})
+                                  [:connections/pushed]))
+        renamed (assoc-in restored [:connections :inputs] [(assoc input :name "New label")])
+        legacy (update-in no-choice [:connections :audio-form] assoc :input "7" :expected-name "Loopback")
+        duplicate (update-in legacy [:connections :inputs] conj (assoc input :device-id "coreaudio:other"))
+        ordinal (update-in legacy [:connections :audio-form] dissoc :expected-name)]
+    (is (= (:device-id input) (:device-id config)))
+    (is (not (contains? config :mixer-index)))
+    (is (= config (connections/audio-payload restored)))
+    (is (= {:device-id (:device-id input) :mixer-name "New label"}
+           (select-keys (connections/audio-payload renamed) [:device-id :mixer-name])))
+    (is (= config (connections/audio-payload legacy)))
+    (is (thrown? js/Error (connections/audio-payload duplicate)))
+    (is (thrown? js/Error (connections/audio-payload ordinal)))))
+
 (deftest selected-pcm-channel-is-explicit-and-restored-in-studio
   (let [db (assoc base :connections {:visible? true :audio-form (assoc connections/audio-defaults :input "system")})
         width (:db (transition db [:connections/select-audio-width "4"]))
