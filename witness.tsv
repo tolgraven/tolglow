@@ -1,0 +1,3 @@
+case	slot	start_ms	ready_ms	overlap_lo_ms	overlap_hi_ms	pauses_ms
+slowest	227	6738.018893	6888.466187	0.0	0.0	none
+strongest_overlap	259	7540.252424	7602.249037	13.09887	13.103242	7562.418433,7575.519489

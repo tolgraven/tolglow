@@ -1,0 +1,45 @@
+Tolglow 087234094baaffe77b20bbd2beb9debbf4754598 Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+91 completed producer renders (91 timed) over 240 nominal slots (6.000 s).
+Publisher slots with sink receipts  51 current, 189 held, 0 other.
+Missed producer wakes in measured target slots — none recorded
+Whole-window process CPU unknown and JVM collector time unknown
+
+Producer slot 227 — 6738.019 ms to 6888.466 ms on the capture clock, 150.447 ms wall elapsed
+  Target deadline 6780.788 ms and producer wake lag 0.130 ms
+  Publisher at target — slot 227 held frame 68 at 6781.915 ms
+  Deliveries of this producer source — none recorded
+  Missed wakes by target or wake time in this interval — none recorded
+  Per-render GC pause overlap [0.000 ms, 0.000 ms] from 0 possible JFR pause(s)
+  Per-render stage wall times and thread CPU unknown
+
+Producer slot 177 — 5486.011 ms to 5615.260 ms on the capture clock, 129.249 ms wall elapsed
+  Target deadline 5530.788 ms and producer wake lag 0.156 ms
+  Publisher at target — slot 177 held frame 52 at 5532.009 ms
+  Deliveries of this producer source — none recorded
+  Missed wakes by target or wake time in this interval — none recorded
+  Per-render GC pause overlap [0.000 ms, 0.000 ms] from 0 possible JFR pause(s)
+  Per-render stage wall times and thread CPU unknown
+
+Producer slot 235 — 6903.808 ms to 7030.587 ms on the capture clock, 126.779 ms wall elapsed
+  Target deadline 6980.788 ms and producer wake lag 5.024 ms
+  Publisher at target — slot 235 held frame 68 at 6982.104 ms
+  Deliveries of this producer source — none recorded
+  Missed wakes by target or wake time in this interval — none recorded
+  Per-render GC pause overlap [0.000 ms, 0.000 ms] from 0 possible JFR pause(s)
+  Per-render stage wall times and thread CPU unknown
+
+Producer slot 161 — 5065.450 ms to 5161.087 ms on the capture clock, 95.637 ms wall elapsed
+  Target deadline 5130.788 ms and producer wake lag 0.123 ms
+  Publisher at target — slot 161 held frame 45 at 5132.266 ms
+  Deliveries of this producer source — none recorded
+  Missed wakes by target or wake time in this interval — none recorded
+  Per-render GC pause overlap [0.000 ms, 0.000 ms] from 0 possible JFR pause(s)
+  Per-render stage wall times and thread CPU unknown
+
+Producer slot 186 — 5705.193 ms to 5797.087 ms on the capture clock, 91.895 ms wall elapsed
+  Target deadline 5755.788 ms and producer wake lag 0.146 ms
+  Publisher at target — slot 186 held frame 54 at 5765.919 ms
+  Deliveries of this producer source — none recorded
+  Missed wakes by target or wake time in this interval — none recorded
+  Per-render GC pause overlap [0.000 ms, 0.000 ms] from 0 possible JFR pause(s)
+  Per-render stage wall times and thread CPU unknown
