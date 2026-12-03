@@ -75,8 +75,8 @@
   and playback changes. Delivery latency never shifts the sample clock."
   [now-ms transport-fn]
   (fn [_config]
-    (let [origin (System/nanoTime)
-          started-at-ms (double (now-ms))
+    (let [started-at-ms (double (now-ms))
+          origin (System/nanoTime)
           frames (atom 0)
           noise (Random. 646)
           closed? (atom false)]
@@ -260,10 +260,11 @@
         profile (track-profile (.exists (File. directory "waveform-study")))
         runtime-ref (atom nil)
         running? (atom true)
+        open-source (paced-source #(show-time @runtime-ref)
+                                  #(get-in @(:state @runtime-ref) [:model :transport]))
         runtime (app/start! {:init {:components [:show] :modules [:web-server]}
                              :show {:model (demo/model) :workspace-options nil :recovery false
-                                    :audio-options {:open-source! (paced-source #(show-time @runtime-ref)
-                                                                               #(get-in @(:state @runtime-ref) [:model :transport]))}
+                                    :audio-options {:open-source! open-source}
                                     :section-patterns {:enabled? true :patterns [:qa/a :qa/b] :on :bar}
                                     :section-reference {:profile profile
                                                         :provenance {:source-id :qa/deck :session-id "qa-1"
