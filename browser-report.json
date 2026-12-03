@@ -1,0 +1,46 @@
+{
+  "optimizedAssetsMatched": true,
+  "viewportWidths": [
+    1440,
+    820,
+    390
+  ],
+  "fast": {
+    "initialFrame": 278,
+    "committedCueFrames": [
+      290,
+      292
+    ],
+    "barWakeFrame": 332
+  },
+  "delayedAck": {
+    "beforeAckEnvelopes": 1,
+    "beforeAckSentAcks": 0,
+    "base": "o-5512ddee2e632bab",
+    "catchUpFrame": 334
+  },
+  "independentSessions": true,
+  "httpObservationReadsDuringFollow": 0,
+  "explicitManualGetsAfterPause": 1,
+  "manualReadContinuedAsDelta": true,
+  "idle": {
+    "leases": 0,
+    "projectionsDuringIdle": 0,
+    "committedFramesWhileIdle": 91
+  },
+  "replContinuation": {
+    "base": "o-878c655a2317b4e6",
+    "frame": 451
+  },
+  "resumeToken": "o-878c655a2317b4e6",
+  "reconnectToken": "o-c4ea625d4de04324",
+  "profileSwitchSnapshot": "tick",
+  "replacementShowEpochs": [
+    0,
+    1
+  ],
+  "visibilitySuspended": true,
+  "pagehideReleased": true,
+  "browserExitReleased": true,
+  "finalLeases": 0
+}

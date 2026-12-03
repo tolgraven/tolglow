@@ -1,0 +1,10 @@
+Studio UI 6c49aeb47c4
+Backend overlay 450aa005084
+Paired Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+Overlay on disposable capture host
+resources/agent/observation.schema.json
+src/tolglow/agent_observation.clj
+src/tolglow/show.clj
+src/tolglow/studio.clj
+src/tolglow/studio/observation_stream.clj
+src/tolglow/studio/web.clj
