@@ -1,0 +1,3 @@
+a85d017b165a3a4e4b33f83d4e9f80869bf4b3e2166c9ad08d2bcba6d1ef9d1e  stock/baseline.json
+0168f9c3502b0562821ec09de7bfb53cb19a4f304ec09cffa49d8ef4228243bf  stock/candidate-repeat.json
+0023d1cf47cc4ada349242523aec223d92edc875cde6391c0fb2734479eac1f2  stock/candidate.json

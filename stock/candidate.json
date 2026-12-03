@@ -1,0 +1,1860 @@
+{
+  "origin": "http://127.0.0.1:44705",
+  "startedAt": "2026-12-03T23:05:20.636Z",
+  "checks": {
+    "past and future split at the centre line": {
+      "nowX": 728.5,
+      "lanesCentreX": 728.5
+    },
+    "events are icons coloured by category in stacked lines": {
+      "categories": [
+        "cue",
+        "param",
+        "variable",
+        "instance",
+        "master"
+      ],
+      "states": [
+        "fired",
+        "rejected",
+        "cancelled",
+        "pending"
+      ],
+      "lines": 6
+    },
+    "a ramp is a bar from start to end with its easing curve and a progress fill": {
+      "eventId": "b19-swell",
+      "drawnProgress": 0.07505025304530716,
+      "ownerSpanBeats": [
+        80.04913906920001,
+        92.04913906920001
+      ],
+      "curve": "ease-in-out"
+    },
+    "confirmed and predicted sections are positioned at their acknowledged owner beats": {
+      "confirmed": [
+        {
+          "label": "Bass change",
+          "beat": 64,
+          "x": 474.6499938964844,
+          "expectedX": 474.6499938964844,
+          "errorPx": 0,
+          "phraseErrorPx": 0
+        }
+      ],
+      "predicted": [
+        {
+          "label": "A",
+          "beat": 96.002829048,
+          "x": 950.1968994140625,
+          "expectedX": 950.1920317816093,
+          "errorPx": 0.00486763245316979
+        },
+        {
+          "label": "B",
+          "beat": 112.002829048,
+          "x": 1187.9468994140625,
+          "expectedX": 1187.9420317816093,
+          "errorPx": 0.00486763245316979
+        }
+      ],
+      "match": "Matched recording"
+    }
+  },
+  "measurements": {
+    "gpu": {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "desktop": {
+      "viewport": {
+        "x": 253,
+        "y": 221,
+        "w": 951,
+        "h": 468,
+        "cx": 728.5
+      },
+      "now": 728.5,
+      "events": 21,
+      "ramps": 10,
+      "smallestTarget": 44
+    },
+    "sectionPositions": {
+      "120": {
+        "attempt": 1,
+        "probe": {
+          "at": 7342.930000007153,
+          "viewport": {
+            "left": 253,
+            "right": 1204,
+            "centre": 728.5
+          },
+          "grid": {
+            "x": -0.850006103515625,
+            "ppb": 14.859375,
+            "origin": 32
+          },
+          "ticks": [
+            {
+              "kind": "bar",
+              "x": 177.44686889648438
+            },
+            {
+              "kind": "beat",
+              "x": 192.30624389648438
+            },
+            {
+              "kind": "beat",
+              "x": 207.16561889648438
+            },
+            {
+              "kind": "beat",
+              "x": 222.02499389648438
+            },
+            {
+              "kind": "phrase",
+              "x": 236.89999389648438
+            },
+            {
+              "kind": "beat",
+              "x": 251.75936889648438
+            },
+            {
+              "kind": "beat",
+              "x": 266.6187438964844
+            },
+            {
+              "kind": "beat",
+              "x": 281.4781188964844
+            },
+            {
+              "kind": "bar",
+              "x": 296.3374938964844
+            },
+            {
+              "kind": "beat",
+              "x": 311.1968688964844
+            },
+            {
+              "kind": "beat",
+              "x": 326.0562438964844
+            },
+            {
+              "kind": "beat",
+              "x": 340.9156188964844
+            },
+            {
+              "kind": "bar",
+              "x": 355.7749938964844
+            },
+            {
+              "kind": "beat",
+              "x": 370.6187438964844
+            },
+            {
+              "kind": "beat",
+              "x": 385.4781188964844
+            },
+            {
+              "kind": "beat",
+              "x": 400.3374938964844
+            },
+            {
+              "kind": "bar",
+              "x": 415.1968688964844
+            },
+            {
+              "kind": "beat",
+              "x": 430.0562438964844
+            },
+            {
+              "kind": "beat",
+              "x": 444.9156188964844
+            },
+            {
+              "kind": "beat",
+              "x": 459.7749938964844
+            },
+            {
+              "kind": "phrase",
+              "x": 474.6499938964844
+            },
+            {
+              "kind": "beat",
+              "x": 489.5093688964844
+            },
+            {
+              "kind": "beat",
+              "x": 504.3687438964844
+            },
+            {
+              "kind": "beat",
+              "x": 519.2281494140625
+            },
+            {
+              "kind": "bar",
+              "x": 534.0875244140625
+            },
+            {
+              "kind": "beat",
+              "x": 548.9468994140625
+            },
+            {
+              "kind": "beat",
+              "x": 563.8062744140625
+            },
+            {
+              "kind": "beat",
+              "x": 578.6656494140625
+            },
+            {
+              "kind": "bar",
+              "x": 593.5250244140625
+            },
+            {
+              "kind": "beat",
+              "x": 608.3687744140625
+            },
+            {
+              "kind": "beat",
+              "x": 623.2281494140625
+            },
+            {
+              "kind": "beat",
+              "x": 638.0875244140625
+            },
+            {
+              "kind": "bar",
+              "x": 652.9468994140625
+            },
+            {
+              "kind": "beat",
+              "x": 667.8062744140625
+            },
+            {
+              "kind": "beat",
+              "x": 682.6656494140625
+            },
+            {
+              "kind": "beat",
+              "x": 697.5250244140625
+            },
+            {
+              "kind": "phrase",
+              "x": 712.4000244140625
+            },
+            {
+              "kind": "beat",
+              "x": 727.2593994140625
+            },
+            {
+              "kind": "beat",
+              "x": 742.1187744140625
+            },
+            {
+              "kind": "beat",
+              "x": 756.9781494140625
+            },
+            {
+              "kind": "bar",
+              "x": 771.8375244140625
+            },
+            {
+              "kind": "beat",
+              "x": 786.6968994140625
+            },
+            {
+              "kind": "beat",
+              "x": 801.5562744140625
+            },
+            {
+              "kind": "beat",
+              "x": 816.4156494140625
+            },
+            {
+              "kind": "bar",
+              "x": 831.2750244140625
+            },
+            {
+              "kind": "beat",
+              "x": 846.1187744140625
+            },
+            {
+              "kind": "beat",
+              "x": 860.9781494140625
+            },
+            {
+              "kind": "beat",
+              "x": 875.8375244140625
+            },
+            {
+              "kind": "bar",
+              "x": 890.6968994140625
+            },
+            {
+              "kind": "beat",
+              "x": 905.5562744140625
+            },
+            {
+              "kind": "beat",
+              "x": 920.4156494140625
+            },
+            {
+              "kind": "beat",
+              "x": 935.2750244140625
+            },
+            {
+              "kind": "phrase",
+              "x": 950.1500244140625
+            },
+            {
+              "kind": "beat",
+              "x": 965.0093994140625
+            },
+            {
+              "kind": "beat",
+              "x": 979.8687744140625
+            },
+            {
+              "kind": "beat",
+              "x": 994.7281494140625
+            },
+            {
+              "kind": "bar",
+              "x": 1009.5875244140625
+            },
+            {
+              "kind": "beat",
+              "x": 1024.4468994140625
+            },
+            {
+              "kind": "beat",
+              "x": 1039.3062744140625
+            },
+            {
+              "kind": "beat",
+              "x": 1054.1656494140625
+            },
+            {
+              "kind": "bar",
+              "x": 1069.0250244140625
+            },
+            {
+              "kind": "beat",
+              "x": 1083.8687744140625
+            },
+            {
+              "kind": "beat",
+              "x": 1098.7281494140625
+            },
+            {
+              "kind": "beat",
+              "x": 1113.5875244140625
+            },
+            {
+              "kind": "bar",
+              "x": 1128.4468994140625
+            },
+            {
+              "kind": "beat",
+              "x": 1143.3062744140625
+            },
+            {
+              "kind": "beat",
+              "x": 1158.1656494140625
+            },
+            {
+              "kind": "beat",
+              "x": 1173.0250244140625
+            },
+            {
+              "kind": "phrase",
+              "x": 1187.9000244140625
+            },
+            {
+              "kind": "beat",
+              "x": 1202.7593994140625
+            },
+            {
+              "kind": "beat",
+              "x": 1217.6187744140625
+            },
+            {
+              "kind": "beat",
+              "x": 1232.4781494140625
+            },
+            {
+              "kind": "bar",
+              "x": 1247.3375244140625
+            },
+            {
+              "kind": "beat",
+              "x": 1262.1968994140625
+            },
+            {
+              "kind": "beat",
+              "x": 1277.0562744140625
+            },
+            {
+              "kind": "beat",
+              "x": 1291.9156494140625
+            },
+            {
+              "kind": "bar",
+              "x": 1306.7750244140625
+            }
+          ],
+          "causal": [
+            {
+              "label": "Bass change",
+              "x": -0.850006103515625
+            },
+            {
+              "label": "Bass change",
+              "x": 236.89999389648438
+            },
+            {
+              "label": "Bass change",
+              "x": 474.6499938964844
+            }
+          ],
+          "predicted": [
+            {
+              "label": "A",
+              "x": 950.1968994140625
+            },
+            {
+              "label": "B",
+              "x": 1187.9468994140625
+            }
+          ]
+        },
+        "bracket": [
+          {
+            "token": "392b6905-f7b9-4262-9e18-b79f896970cf",
+            "runtimeId": "c8cecec4-86e2-4898-ba9a-8039bc68b13d",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1548,
+            "stale": null,
+            "beat": 81.04913844320001,
+            "timeMs": 43664.569108,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 32
+              },
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              }
+            ],
+            "predicted": [
+              {
+                "label": "A",
+                "beat": 96.002829048
+              },
+              {
+                "label": "B",
+                "beat": 112.002829048
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 44
+              },
+              {
+                "kind": "beat",
+                "beat": 45
+              },
+              {
+                "kind": "beat",
+                "beat": 46
+              },
+              {
+                "kind": "beat",
+                "beat": 47
+              },
+              {
+                "kind": "phrase",
+                "beat": 48
+              },
+              {
+                "kind": "beat",
+                "beat": 49
+              },
+              {
+                "kind": "beat",
+                "beat": 50
+              },
+              {
+                "kind": "beat",
+                "beat": 51
+              },
+              {
+                "kind": "bar",
+                "beat": 52
+              },
+              {
+                "kind": "beat",
+                "beat": 53
+              },
+              {
+                "kind": "beat",
+                "beat": 54
+              },
+              {
+                "kind": "beat",
+                "beat": 55
+              },
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              },
+              {
+                "kind": "beat",
+                "beat": 117
+              },
+              {
+                "kind": "beat",
+                "beat": 118
+              },
+              {
+                "kind": "beat",
+                "beat": 119
+              },
+              {
+                "kind": "bar",
+                "beat": 120
+              }
+            ],
+            "at": 7256.010000005364
+          },
+          {
+            "token": "d11a3398-cbb1-42a9-95cd-4ffa02c5bb31",
+            "runtimeId": "c8cecec4-86e2-4898-ba9a-8039bc68b13d",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1550,
+            "stale": null,
+            "beat": 81.14913923319999,
+            "timeMs": 43714.56950299999,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 32
+              },
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              }
+            ],
+            "predicted": [
+              {
+                "label": "A",
+                "beat": 96.00341611599998
+              },
+              {
+                "label": "B",
+                "beat": 112.00341611599998
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 44
+              },
+              {
+                "kind": "beat",
+                "beat": 45
+              },
+              {
+                "kind": "beat",
+                "beat": 46
+              },
+              {
+                "kind": "beat",
+                "beat": 47
+              },
+              {
+                "kind": "phrase",
+                "beat": 48
+              },
+              {
+                "kind": "beat",
+                "beat": 49
+              },
+              {
+                "kind": "beat",
+                "beat": 50
+              },
+              {
+                "kind": "beat",
+                "beat": 51
+              },
+              {
+                "kind": "bar",
+                "beat": 52
+              },
+              {
+                "kind": "beat",
+                "beat": 53
+              },
+              {
+                "kind": "beat",
+                "beat": 54
+              },
+              {
+                "kind": "beat",
+                "beat": 55
+              },
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              },
+              {
+                "kind": "beat",
+                "beat": 117
+              },
+              {
+                "kind": "beat",
+                "beat": 118
+              },
+              {
+                "kind": "beat",
+                "beat": 119
+              },
+              {
+                "kind": "bar",
+                "beat": 120
+              }
+            ],
+            "at": 7309.75
+          },
+          {
+            "token": "fc63fbf0-aad2-4cfd-852c-6d3f48a7bb80",
+            "runtimeId": "c8cecec4-86e2-4898-ba9a-8039bc68b13d",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1551,
+            "stale": null,
+            "beat": 81.19913830120001,
+            "timeMs": 43739.569037,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 32
+              },
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              }
+            ],
+            "predicted": [
+              {
+                "label": "A",
+                "beat": 96.003415184
+              },
+              {
+                "label": "B",
+                "beat": 112.003415184
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 44
+              },
+              {
+                "kind": "beat",
+                "beat": 45
+              },
+              {
+                "kind": "beat",
+                "beat": 46
+              },
+              {
+                "kind": "beat",
+                "beat": 47
+              },
+              {
+                "kind": "phrase",
+                "beat": 48
+              },
+              {
+                "kind": "beat",
+                "beat": 49
+              },
+              {
+                "kind": "beat",
+                "beat": 50
+              },
+              {
+                "kind": "beat",
+                "beat": 51
+              },
+              {
+                "kind": "bar",
+                "beat": 52
+              },
+              {
+                "kind": "beat",
+                "beat": 53
+              },
+              {
+                "kind": "beat",
+                "beat": 54
+              },
+              {
+                "kind": "beat",
+                "beat": 55
+              },
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              },
+              {
+                "kind": "beat",
+                "beat": 117
+              },
+              {
+                "kind": "beat",
+                "beat": 118
+              },
+              {
+                "kind": "beat",
+                "beat": 119
+              },
+              {
+                "kind": "bar",
+                "beat": 120
+              }
+            ],
+            "at": 7341.490000009537
+          },
+          {
+            "token": "743935a1-5a0b-404e-8e68-09e3b587ab12",
+            "runtimeId": "c8cecec4-86e2-4898-ba9a-8039bc68b13d",
+            "showId": "main",
+            "epoch": 0,
+            "frame": 1553,
+            "stale": null,
+            "beat": 81.2991390012,
+            "timeMs": 43789.569386999996,
+            "playing": true,
+            "causal": [
+              {
+                "label": "Bass change",
+                "beat": 32
+              },
+              {
+                "label": "Bass change",
+                "beat": 48
+              },
+              {
+                "label": "Bass change",
+                "beat": 64
+              }
+            ],
+            "predicted": [
+              {
+                "label": "A",
+                "beat": 96.00389872000001
+              },
+              {
+                "label": "B",
+                "beat": 112.00389872000001
+              }
+            ],
+            "ticks": [
+              {
+                "kind": "bar",
+                "beat": 44
+              },
+              {
+                "kind": "beat",
+                "beat": 45
+              },
+              {
+                "kind": "beat",
+                "beat": 46
+              },
+              {
+                "kind": "beat",
+                "beat": 47
+              },
+              {
+                "kind": "phrase",
+                "beat": 48
+              },
+              {
+                "kind": "beat",
+                "beat": 49
+              },
+              {
+                "kind": "beat",
+                "beat": 50
+              },
+              {
+                "kind": "beat",
+                "beat": 51
+              },
+              {
+                "kind": "bar",
+                "beat": 52
+              },
+              {
+                "kind": "beat",
+                "beat": 53
+              },
+              {
+                "kind": "beat",
+                "beat": 54
+              },
+              {
+                "kind": "beat",
+                "beat": 55
+              },
+              {
+                "kind": "bar",
+                "beat": 56
+              },
+              {
+                "kind": "beat",
+                "beat": 57
+              },
+              {
+                "kind": "beat",
+                "beat": 58
+              },
+              {
+                "kind": "beat",
+                "beat": 59
+              },
+              {
+                "kind": "bar",
+                "beat": 60
+              },
+              {
+                "kind": "beat",
+                "beat": 61
+              },
+              {
+                "kind": "beat",
+                "beat": 62
+              },
+              {
+                "kind": "beat",
+                "beat": 63
+              },
+              {
+                "kind": "phrase",
+                "beat": 64
+              },
+              {
+                "kind": "beat",
+                "beat": 65
+              },
+              {
+                "kind": "beat",
+                "beat": 66
+              },
+              {
+                "kind": "beat",
+                "beat": 67
+              },
+              {
+                "kind": "bar",
+                "beat": 68
+              },
+              {
+                "kind": "beat",
+                "beat": 69
+              },
+              {
+                "kind": "beat",
+                "beat": 70
+              },
+              {
+                "kind": "beat",
+                "beat": 71
+              },
+              {
+                "kind": "bar",
+                "beat": 72
+              },
+              {
+                "kind": "beat",
+                "beat": 73
+              },
+              {
+                "kind": "beat",
+                "beat": 74
+              },
+              {
+                "kind": "beat",
+                "beat": 75
+              },
+              {
+                "kind": "bar",
+                "beat": 76
+              },
+              {
+                "kind": "beat",
+                "beat": 77
+              },
+              {
+                "kind": "beat",
+                "beat": 78
+              },
+              {
+                "kind": "beat",
+                "beat": 79
+              },
+              {
+                "kind": "phrase",
+                "beat": 80
+              },
+              {
+                "kind": "beat",
+                "beat": 81
+              },
+              {
+                "kind": "beat",
+                "beat": 82
+              },
+              {
+                "kind": "beat",
+                "beat": 83
+              },
+              {
+                "kind": "bar",
+                "beat": 84
+              },
+              {
+                "kind": "beat",
+                "beat": 85
+              },
+              {
+                "kind": "beat",
+                "beat": 86
+              },
+              {
+                "kind": "beat",
+                "beat": 87
+              },
+              {
+                "kind": "bar",
+                "beat": 88
+              },
+              {
+                "kind": "beat",
+                "beat": 89
+              },
+              {
+                "kind": "beat",
+                "beat": 90
+              },
+              {
+                "kind": "beat",
+                "beat": 91
+              },
+              {
+                "kind": "bar",
+                "beat": 92
+              },
+              {
+                "kind": "beat",
+                "beat": 93
+              },
+              {
+                "kind": "beat",
+                "beat": 94
+              },
+              {
+                "kind": "beat",
+                "beat": 95
+              },
+              {
+                "kind": "phrase",
+                "beat": 96
+              },
+              {
+                "kind": "beat",
+                "beat": 97
+              },
+              {
+                "kind": "beat",
+                "beat": 98
+              },
+              {
+                "kind": "beat",
+                "beat": 99
+              },
+              {
+                "kind": "bar",
+                "beat": 100
+              },
+              {
+                "kind": "beat",
+                "beat": 101
+              },
+              {
+                "kind": "beat",
+                "beat": 102
+              },
+              {
+                "kind": "beat",
+                "beat": 103
+              },
+              {
+                "kind": "bar",
+                "beat": 104
+              },
+              {
+                "kind": "beat",
+                "beat": 105
+              },
+              {
+                "kind": "beat",
+                "beat": 106
+              },
+              {
+                "kind": "beat",
+                "beat": 107
+              },
+              {
+                "kind": "bar",
+                "beat": 108
+              },
+              {
+                "kind": "beat",
+                "beat": 109
+              },
+              {
+                "kind": "beat",
+                "beat": 110
+              },
+              {
+                "kind": "beat",
+                "beat": 111
+              },
+              {
+                "kind": "phrase",
+                "beat": 112
+              },
+              {
+                "kind": "beat",
+                "beat": 113
+              },
+              {
+                "kind": "beat",
+                "beat": 114
+              },
+              {
+                "kind": "beat",
+                "beat": 115
+              },
+              {
+                "kind": "bar",
+                "beat": 116
+              },
+              {
+                "kind": "beat",
+                "beat": 117
+              },
+              {
+                "kind": "beat",
+                "beat": 118
+              },
+              {
+                "kind": "beat",
+                "beat": 119
+              },
+              {
+                "kind": "bar",
+                "beat": 120
+              }
+            ],
+            "at": 7375
+          }
+        ],
+        "geometry": {
+          "status": "aligned-with-owner-on-phrase",
+          "ownerTokens": [
+            "392b6905-f7b9-4262-9e18-b79f896970cf",
+            "d11a3398-cbb1-42a9-95cd-4ffa02c5bb31",
+            "fc63fbf0-aad2-4cfd-852c-6d3f48a7bb80",
+            "743935a1-5a0b-404e-8e68-09e3b587ab12"
+          ],
+          "visible": [
+            {
+              "label": "Bass change",
+              "beat": 64,
+              "x": 474.6499938964844,
+              "expectedX": 474.6499938964844,
+              "errorPx": 0,
+              "phraseErrorPx": 0
+            }
+          ],
+          "predictedVisible": [
+            {
+              "label": "A",
+              "beat": 96.002829048,
+              "x": 950.1968994140625,
+              "expectedX": 950.1920317816093,
+              "errorPx": 0.00486763245316979
+            },
+            {
+              "label": "B",
+              "beat": 112.002829048,
+              "x": 1187.9468994140625,
+              "expectedX": 1187.9420317816093,
+              "errorPx": 0.00486763245316979
+            }
+          ]
+        },
+        "faults": []
+      }
+    }
+  },
+  "result": "failed",
+  "error": "AssertionError [ERR_ASSERTION]: scroll speed is the transport tempo: measured 116.29479635316059 BPM at 14.859375 px a beat, transport 120\n    at desktop (file:///dev/shm/tolglow-646-scroll-rate.PfZpfw/recent/qa-candidate/dev/studio/timeline-browser-qa.mjs:370:12)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async file:///dev/shm/tolglow-646-scroll-rate.PfZpfw/recent/qa-candidate/dev/studio/timeline-browser-qa.mjs:1138:18",
+  "finishedAt": "2026-12-03T23:05:32.274Z"
+}

@@ -1,0 +1,15 @@
+ok past and future split at the centre line
+ok events are icons coloured by category in stacked lines
+ok a ramp is a bar from start to end with its easing curve and a progress fill
+ok confirmed and predicted sections are positioned at their acknowledged owner beats
+AssertionError [ERR_ASSERTION]: scroll speed is the transport tempo: measured 116.29479635316059 BPM at 14.859375 px a beat, transport 120
+    at desktop (file:///dev/shm/tolglow-646-scroll-rate.PfZpfw/recent/qa-candidate/dev/studio/timeline-browser-qa.mjs:370:12)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///dev/shm/tolglow-646-scroll-rate.PfZpfw/recent/qa-candidate/dev/studio/timeline-browser-qa.mjs:1138:18 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
