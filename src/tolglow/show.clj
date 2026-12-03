@@ -148,6 +148,7 @@
             [tolglow.integrations.live-parameters :as live-params]
             [tolglow.routing :as routing]
             [afterglow.reactive.clock :as reactive-clock]
+            [tolglow.agent-observation :as agent-observation]
             [tolglow.agents :as agents]
             [afterglow.control.devices.repl :as devices]
             [taoensso.timbre :as timbre]
@@ -398,6 +399,40 @@
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
+
+(defn- agent-observation-input [runtime state]
+  {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})
+
+(defn agent-observation
+  "What a show-control agent reads (#849): `tolglow-agent-obs/1` projected on
+  the calling thread from the latest committed state. Read-only: it never
+  advances or re-evaluates show state. The first call returns a snapshot;
+  pass the token you applied as :base to receive a delta. Each :session keeps
+  its own bases. Studio serves the same projection at /api/agent/observation.
+  See docs/agent-observation.md.
+
+    (def snap (show/agent-observation runtime {:profile :compact :session \"planner\"}))
+    (show/agent-observation runtime {:profile :compact :session \"planner\" :base (get snap \"token\")})
+
+  Options: :session, :profile (:tick, :compact or :full), :base, :have (block
+  digests already held, sent as the digest alone)."
+  ([runtime] (agent-observation runtime {}))
+  ([runtime options]
+   (agent-observation/observe (:agent-observations runtime)
+                              (agent-observation-input runtime @(:state runtime)) options)))
+
+(defn agent-observation-page
+  "Rows of one observation table past a page marked `more`. The page
+  identifies a fitted snapshot of the latest committed state. Pass the
+  observation token as :base with the same :session and :profile to
+  continue that observation or receive a stale-page refusal.
+
+    (show/agent-observation-page runtime [\"rig\" \"fixtures\"]
+      {:offset 25 :session \"planner\" :base (get snap \"token\")})"
+  ([runtime path] (agent-observation-page runtime path {}))
+  ([runtime path options]
+   (agent-observation/inspect (:agent-observations runtime)
+                              (agent-observation-input runtime @(:state runtime)) path options)))
 
 (defn operator-history
   "Read the same committed operator history shown in Studio."
@@ -781,6 +816,9 @@
       :clock clock :sink sink :pause-layer-cache (volatile! nil)
       :adaptive-keyframes (:adaptive-keyframes options) :cue-pad-previews (cue-pads/manager)
       :capture-effect-samples? (:capture-effect-samples? options)
+      :recorded-auto-launches (:recorded-auto-launches options)
+      :recorded-auto-turns (:recorded-auto-turns options)
+      :capture-auto-turns? (or (:capture-auto-turns? options) (some? (:recorded-auto-turns options)))
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
@@ -798,6 +836,7 @@
       :audio-returns (duplex/create) :open-audio-returns! (get options :open-audio-returns! duplex/open-java!)
       :variable-plan (volatile! nil) :scene-eligible (atom {}) :scene-plans (volatile! {})
       :personality-views (atom nil)
+      :agent-observations (agent-observation/create-store)
       :scene-draft (atom nil) :audition-options (:audition options)
       :audition-worker (delay (java.util.concurrent.Executors/newSingleThreadExecutor
                                 (reify java.util.concurrent.ThreadFactory
@@ -1536,14 +1575,16 @@
   "Install an auto request now: end the looks the previous session still
   owns, then start a new session named owner-id. Returns the model with the
   installed :config, :enabled? and :state."
-  [model request time-ms owner-id]
+  [model request time-ms owner-id replay-session]
   (let [{:keys [config enabled?]} (auto-request model request)
         old-state (get-in model [:auto :state])
         model (if old-state
                 (reduce (fn [m c] (:model (command m c time-ms))) model
                         (:commands (policy/stop-plan model old-state time-ms)))
                 model)
-        state (when enabled? (policy/initial-state (:seed request 0) time-ms owner-id))]
+        state (when enabled?
+                (cond-> (policy/initial-state (:seed request 0) time-ms owner-id)
+                  replay-session (assoc ::policy/replay-session replay-session)))]
     {:config config :enabled? enabled? :state state
      :model (assoc model :auto (cond-> {:enabled? enabled? :config config :state state}
                                  ;; Settings another build wrote travel with a kept plan.
@@ -1652,7 +1693,9 @@
     (let [fixtures (get-in model [:rig :fixtures])
           ;; An earlier queued rig edit may still be provisional. Validation
           ;; can reuse a matching cache without changing the output patch.
-          plans (when (and runtime (= fixtures (:fixtures @(:patch runtime)))) (auto-plans runtime fixtures))]
+          plans (if (and runtime (= fixtures (:fixtures @(:patch runtime))))
+                  (auto-plans runtime fixtures)
+                  (select-keys runtime [:recorded-auto-launches :recorded-auto-turns]))]
       (policy/advance (assoc model :fixtures fixtures) (get-in model [:auto :config]) (get-in model [:auto :state])
                       time-ms plans))))
 
@@ -1667,11 +1710,12 @@
   planner, is rejected and recorded in the schedule's recent outcomes,
   leaving auto mode and its looks as they were. The step's command ID names
   the new session, so a replay is deterministic."
-  [runtime model {:keys [request command-id time-ms]}]
+  [runtime model {:keys [request command-id time-ms ::subscribers/auto-post]}]
   (try
-    (let [{:keys [model enabled?]} (configure-auto model request time-ms command-id)
+    (let [replay-session (when auto-post [:schedule (:command-id auto-post) (:event-id auto-post)])
+          {:keys [model enabled?]} (configure-auto model request time-ms command-id replay-session)
           planned (trial-auto-plan runtime model time-ms)
-          model (if planned (advance-auto-plan model time-ms planned) model)]
+          model (if planned (advance-auto-plan runtime model time-ms planned) model)]
       {:model model :events [] :result {:enabled? enabled?}})
     (catch InterruptedException error
       (.interrupt (Thread/currentThread))
@@ -1683,7 +1727,8 @@
 (defn- scheduler-host
   "Host operations the beat scheduler applies through the show owner."
   [runtime]
-  {:auto/configure #(scheduled-auto-configure runtime %1 %2)})
+  {:auto/configure #(scheduled-auto-configure runtime %1 %2)
+   :capture-auto-turns? (:capture-auto-turns? runtime)})
 
 (def ^:private edit-history-ops
   #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select})
@@ -2175,7 +2220,9 @@
       (let [request (apply dissoc payload auto-envelope-keys)
             ;; The epoch and revision name the session: unique within a show
             ;; session and the same on replay.
-            {:keys [model enabled?]} (configure-auto model request time-ms (str "auto/" (:epoch model) "/" (:revision model)))
+            owner-id (str "auto/" (:epoch model) "/" (:revision model))
+            replay-session (when (:capture-auto-turns? runtime) [:configure (or (:command-id payload) owner-id)])
+            {:keys [model enabled?]} (configure-auto model request time-ms owner-id replay-session)
             ;; Stop auto means stop: a change still waiting on its line would start it again.
             {model :model withdrawn :event-ids} (if enabled? {:model model}
                                                   (subscribers/withdraw model #{:auto/configure} :auto-stopped
@@ -2301,27 +2348,33 @@
   (delay
     (let [patch (patch! runtime fixtures)]
       {:patch patch :meter (delay (capacity-plan! runtime patch))
-       :previous-budget (get-in @(:state runtime) [:lighting-history :budget])})))
+       :previous-budget (get-in @(:state runtime) [:lighting-history :budget])
+       :recorded-auto-launches (:recorded-auto-launches runtime)
+       :recorded-auto-turns (:recorded-auto-turns runtime)})))
 
-(defn- advance-auto-plan [model time-ms {:keys [state commands reasons]}]
+(defn- advance-auto-plan [runtime model time-ms {:keys [state commands reasons]}]
   (let [fixtures (get-in model [:rig :fixtures])
-        [model state rejected]
-        (reduce (fn [[m s rejected] c]
+        before (get-in model [:auto :state])
+        capture? (and (:capture-auto-turns? runtime) (not= (:tick before) (:tick state)))
+        [model state rejected launches]
+        (reduce (fn [[m s rejected launches] c]
                   (let [{:keys [model ack]} (command m c time-ms)
                         launch? (= :cue/launch (:op c))]
                     (cond
                       (and launch? (= :accepted (:status ack)) (:instance-id ack))
-                      [model (policy/record-launch s (:instance-id ack) (get-in model [:instances (:instance-id ack)])) rejected]
+                      [model (policy/record-launch s (:instance-id ack) (get-in model [:instances (:instance-id ack)])) rejected
+                       (cond-> launches capture? (conj {:cue-id (:cue-id c) :params (get-in c [:launch :params])}))]
                       ;; A launch the show refuses at dispatch is remembered too (#217).
                       (and launch? (= :rejected (:status ack)))
                       [model (policy/record-refusal s (assoc model :fixtures fixtures) (:cue-id c) ack (get-in c [:launch :params]))
-                       (conj rejected {:cue-id (:cue-id c) :code (:code ack) :message (:message ack)})]
-                      :else [model s rejected])))
-                [model state []] commands)
+                       (conj rejected {:cue-id (:cue-id c) :code (:code ack) :message (:message ack)}) launches]
+                      :else [model s rejected launches])))
+                [model state [] []] commands)
         reasons (cond-> reasons (seq rejected) (conj {:reason :launch-refused :refused rejected}))]
     ;; Keep the last decision's reasons visible between decisions.
     (cond-> (assoc-in model [:auto :state] state)
-      (seq reasons) (assoc-in [:auto :reasons] reasons))))
+      (seq reasons) (assoc-in [:auto :reasons] reasons)
+      capture? (update ::auto-turns (fnil conj []) {:key (policy/replay-turn-key before time-ms) :launches launches}))))
 
 (defn- stop-failed-auto
   "Switch auto mode off after a planner failure and end the looks it still
@@ -2353,7 +2406,7 @@
                          {:failed {:reason :planner-failed :message (or (.getMessage e) (.getName (class e)))}}))]
       (if-let [failure (:failed planned)]
         (stop-failed-auto model time-ms failure)
-        (advance-auto-plan model time-ms planned)))
+        (advance-auto-plan runtime model time-ms planned)))
     model))
 
 (defn- output-retirement [runtime {:keys [compiled retirement] :as context}]
@@ -4592,6 +4645,11 @@
                                    :transport-generation @(:presentation-clock runtime)
                                    :audio-clock-confidence (when-not (or restored? @restarted-generation) audio-clock-confidence))
                  next-state (cond-> next-state frame-reference (assoc :timeline-reference frame-reference))
+                 next-state (if (:capture-auto-turns? runtime)
+                              (-> next-state
+                                  (assoc :auto-turns (get-in next-state [:model ::auto-turns] []))
+                                  (update :model dissoc ::auto-turns))
+                              next-state)
                  fired-outcomes (cue-timing/fired-outcomes (:model next-state))
                  next-state (if (seq fired-outcomes) (update next-state :model cue-timing/clear-fired-outcomes) next-state)
                  next-state (advance-section-patterns runtime before next-state (or restored? @restarted-generation))
@@ -5078,18 +5136,14 @@
 (defn- agent-actor? [actor]
   (and (string? actor) (not (str/blank? actor)) (<= (count actor) 128)))
 
-(defn dispatch-tool!
+(defn- dispatch-resolved-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI."
-  [runtime tool arguments metadata]
-  (let [state @(:state runtime)
-        model (:model state)
-        _ (when (or (and (contains? metadata :show-id) (not= (:show-id metadata) (:show-id model)))
-                    (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model))))
-            (throw (ex-info "Agent run belongs to a previous show session" {})))
-        ;; The envelope below names the agent; a tool argument cannot.
+  [runtime {:keys [model] :as state} tool arguments metadata]
+  (let [;; The envelope below names the agent; a tool argument cannot.
+        ;; dispatch-tool! normalized and resolved the arguments already.
         arguments (apply dissoc (if (= "set_lighting_scene" tool)
                                   (venue-tools/scene-request model arguments)
-                                  (data/normalize-json arguments))
+                                  arguments)
                          [:source :command-id :epoch :show-id :expected-epoch :expected-revision])
         ;; An agent owns what its conversation posted, across runs (turns), so it
         ;; can cancel or stop a change it scheduled in an earlier turn (#767).
@@ -5139,6 +5193,62 @@
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       (deref (submit! runtime type payload) 5000 {:status :pending :message "Command remains queued"}))))
+
+(defn- unresolved-refusal
+  "An owner-style refusal for a tool call naming IDs that do not resolve: the
+  :status, :code and :message of an owner refusal, :details {:index} for an
+  event of a batch (as the schedule's own refusals give it), and every
+  error with its path."
+  [errors]
+  (let [[root index] (:path (first errors))
+        event? (and (= :events root) (integer? index))]
+    {:status :rejected :code :unresolved-id
+     :message (str (when event? (str "Event " index ": ")) (:message (first errors)))
+     :details (cond-> {:errors errors} event? (assoc :index index))
+     :errors errors}))
+
+(defn dispatch-tool!
+  "Agent and REPL tool boundary; all mutation uses the same owner queue as UI.
+  IDs an agent observation sent as `~` digests (#923) are first resolved to
+  the real cue, effect, instance, fixture, group, event and parameter IDs of
+  the committed show, and so are plain textual IDs (\"wash\" names the cue
+  :wash, including in an event's select.ids). A tool call naming an unknown
+  or ambiguous one is refused whole, with the path of each, before anything
+  is submitted."
+  [runtime tool arguments metadata]
+  (let [{:keys [model] :as state} @(:state runtime)
+        _ (when (or (and (contains? metadata :show-id) (not= (:show-id metadata) (:show-id model)))
+                    (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model))))
+            (throw (ex-info "Agent run belongs to a previous show session" {})))
+        ;; Resolve after the textual normalization, so a resolved string ID is
+        ;; not turned into a keyword of the same name afterwards. Venue tools
+        ;; translate their own arguments and get them as sent.
+        arguments (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
+        {:keys [value errors]} (agent-observation/resolve-tool model tool arguments)]
+    (if (seq errors)
+      (unresolved-refusal errors)
+      ;; The owner must use the epoch that supplied the references even if the
+      ;; caller did not pass a chat admission epoch (for example, in the REPL).
+      (dispatch-resolved-tool! runtime state tool value
+                               (assoc metadata :expected-epoch (get metadata :expected-epoch (:epoch model)))))))
+
+(defn resolve-observed-ids
+  "Resolve the show IDs in one tool call's arguments as dispatch-tool! does
+  (#923), without dispatching: `~` digests from an agent observation and
+  textual IDs, at the tool's declared reference paths, against the latest
+  committed show. With :session and :basis (a token that session observed),
+  an ID the basis showed and the show no longer has is :stale-id. #853's
+  decision lowering calls
+  agent-observation/resolve-decision.
+
+    (show/resolve-observed-ids runtime \"launch_cue\" {:cue-id \"~5e7cb0d6de07\"})
+    ;; => {:value {:cue-id <the real cue ID>} :errors []}"
+  ([runtime tool arguments] (resolve-observed-ids runtime tool arguments {}))
+  ([runtime tool arguments options]
+   (agent-observation/resolve-tool (:model @(:state runtime)) tool
+                                   (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
+                                   (assoc (select-keys options [:session :basis])
+                                          :store (:agent-observations runtime)))))
 
 (defn start-chat!
   "Start a chat on this show. The initial snapshot and tool calls are bound to

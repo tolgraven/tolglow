@@ -1866,6 +1866,53 @@ the blackout mask. Gap: Studio's compose presets use literal settings. To drive 
 settings from typed parameters, publish a recipe effect. The Definitions editor
 shows its `:layer` program as EDN only.
 
+## Read the show as an agent sees it
+
+The agent observation (`tolglow-agent-obs/1`, #849) is read-only. The REPL and
+the Studio server project the same committed state through the same function,
+`tolglow.agent-observation/observe`, with the same session store, so a session
+started on one side continues on the other. [Agent observation](agent-observation.md)
+
+```clojure
+(def snap (show/agent-observation runtime {:profile :compact :session "planner"}))
+(show/agent-observation runtime {:profile :compact :session "planner" :base (get snap "token")})
+(show/agent-observation-page runtime ["rig" "fixtures"]
+  {:offset 25 :profile :compact :session "planner" :base (get snap "token")})
+```
+
+From Studio's server: `GET /api/agent/observation?session=planner&profile=compact&base=…`
+and `GET /api/agent/observation/page?path=rig.fixtures&offset=25&session=planner&profile=compact&base=…`.
+Tests compare digests and sections for one committed state, then continue a
+REPL session over HTTP with a delta and a page. Both surfaces report the
+same stale-page refusal after a newer frame for dynamic tables. HTTP uses
+409 for a stale page and 400 for an invalid profile, session or path. The
+REPL raises an exception in both cases.
+
+**Tracked gap.** Studio has no view of the observation yet; the endpoint
+serves it as JSON only. Close it when an operator can open a debug view in
+Studio, pick a profile and see the snapshot, the latest delta and its wake
+reasons for the same token the REPL reads
+([issue #849](https://github.com/tolgraven/tolglow/issues/849)).
+
+Observed IDs act through one step (#923). An agent's tool call goes through
+`show/dispatch-tool!` whether it came from Studio's chat, the wire proposer
+(`agent-wire/post-proposal!`) or the REPL. That call resolves `~` digest IDs
+and textual IDs at each tool's declared reference paths
+(`tolglow.agent-observation/resolve-tool`) to the real cue, effect, instance,
+fixture, group, event and parameter. A call naming an unknown or ambiguous
+one is refused whole with the owner's refusal shape and each path. The REPL
+checks the same mapping without dispatching:
+
+```clojure
+(show/resolve-observed-ids runtime "launch_cue" {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis (get snap "token")})
+```
+
+Feedback goes both ways: Studio's chat shows the refused tool result with its
+errors, and the REPL gets the same map. **Tracked gap.** Studio has no form
+of its own that takes observation IDs (operators pick real cues), so only
+agent paths exercise it. `resolve-decision` is waiting for #853's
+`show/agent-decide!` ([issue #923](https://github.com/tolgraven/tolglow/issues/923)).
+
 ## Reviewing a show feature
 
 - **Find it from either side.** Name the view, control label and public REPL entry point. Include the shared command, input units, identifiers and scope so an operator who knows one surface can recognize the other.
