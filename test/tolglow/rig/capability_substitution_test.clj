@@ -94,7 +94,9 @@
       (let [{:keys [default candidates] :as result} (propose (/ byte 255.0))
             {:keys [effect cue report predicted-look]} (first candidates)]
         (is (= :dimmer-pulse default) (pr-str (dissoc result :candidates)))
-        (is (= [{:source-byte byte :rate-hz rate :target-ids [:rgb-par] :duty 0.5 :duty-approximated? true}]
+        (is (= [{:source-byte byte :source-attribute :strobe :requested-rate-hz rate
+                 :target-ids [:rgb-par] :pulse-rate-hz rate :pulse-duty 0.5 :duty-approximated? true
+                 :delivery {:status :unknown-frame-rate}}]
                report))
         (is (= #{:dimmer :color} (set (map :attribute (:outputs effect)))))
         (is (= {:fixture-ids [:rgb-par]} (:selector cue)))
@@ -102,6 +104,13 @@
         (is (= {:dimmer 153 :red 255 :green 64 :blue 0} (capture model effect cue)))))
     (doseq [byte [0 6 153 255]]
       (is (= :source-strobe-rate-unavailable (:reason (propose (/ byte 255.0))))))
+    (let [fast (substitution/candidates model (assoc request :target-frame-rate 40
+                                                    :effect (build (/ 250.0 255.0))))
+          rejected (first (:rejected fast))]
+      (is (nil? (:default fast)))
+      (is (= :insufficient-frame-rate (:reason rejected)))
+      (is (= {:status :insufficient-frame-rate :frame-rate 40 :max-distinct-pulses-hz 20.0}
+             (get-in rejected [:report 0 :delivery]))))
     (is (= :unsupported-strobe-write
            (:reason (propose (fx/pulse {:period {:beats 1}})))))
     (let [hypothetical-cameo (assoc-in target [:channels :strobe] 5)]

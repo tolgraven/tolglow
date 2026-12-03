@@ -1912,19 +1912,24 @@ source head and the destination RGB heads to the capability table.
 ```clojure
 (let [result (substitute/candidates target-model
                {:attribute :strobe :source-head source-head
+                :target-frame-rate (:frame-rate runtime)
                 :target-ids [:target-wash-1 :target-wash-2]
                 :effect authored-effect :cue authored-cue})]
   (select-keys (first (:candidates result)) [:id :report :predicted-look]))
 ```
 
-`:dimmer-pulse` preserves the documented endpoint frequency and gates the
-authored dimmer at 50% duty. The report names the source DMX byte, the rate
-in Hz and the duty approximation. This first slice accepts an ordinary
-periodic strobe band endpoint on one source and matched RGB heads of one
-type without shutter channels. Other shutter functions, interior bytes
-without an established rate, and effects with explicit flash-duration writes
-are refused. The hypothetical look represents one frame. The show owner's
-optional delivered-output guard applies when the translated cue is launched.
+`:dimmer-pulse` uses the documented endpoint as the nominal oscillator rate
+and gates the authored dimmer at 50% duty. Packet timing quantizes the pulse.
+The report names the source DMX byte, requested rate, nominal pulse and
+publication-rate status. The candidate is refused when the nominal rate
+requires more than the configured publication cadence can represent with
+separate bright and dark frames. An omitted cadence reports
+`:unknown-frame-rate`. This slice accepts an ordinary periodic band endpoint
+on one source and matched RGB heads of one type without shutter channels.
+Other shutter functions, interior bytes without an established rate, and
+explicit flash-duration writes are refused. The hypothetical look represents
+one frame. The show owner's optional guard applies at output when the
+translated cue is launched.
 
 ## Tell the agent what the night should feel like
 

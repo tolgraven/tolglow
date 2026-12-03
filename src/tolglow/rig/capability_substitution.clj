@@ -1034,17 +1034,25 @@
                    (= code start) low
                    (= code end) high))]
       (when (and (some? rate) (pos? rate) (Double/isFinite (/ 1000.0 rate)))
-        {:source-byte code :rate-hz (double rate)}))))
+        {:source-byte code :requested-rate-hz (double rate)}))))
 
-(defn- strobe-proposal [effect cue entries target-ids {:keys [rate-hz] :as rate}]
+(def ^:private strobe-fields #{:strobe :shutter})
+
+(defn- strobe-timing [requested-rate-hz frame-rate]
+  (if frame-rate
+    (let [maximum (/ (double frame-rate) 2.0)]
+      {:status (if (> requested-rate-hz maximum) :insufficient-frame-rate :frame-quantized)
+       :frame-rate frame-rate :max-distinct-pulses-hz maximum})
+    {:status :unknown-frame-rate}))
+
+(defn- strobe-proposal [effect cue entries target-ids {:keys [requested-rate-hz] :as report}]
   (let [dimmer (some #(when (= :dimmer (:attribute %)) %) entries)
-        duty 0.5
-        gate (fx/pulse {:period {:ms (/ 1000.0 rate-hz)} :duty duty})
+        gate (fx/pulse {:period {:ms (/ 1000.0 requested-rate-hz)} :duty 0.5})
         pulse (fx/intensity (fx/multiply (:value dimmer 1.0) gate) {:targets target-ids})
         outputs (into []
                       (keep (fn [{:keys [attribute] :as entry}]
                               (case attribute
-                                :strobe (when-not dimmer pulse)
+                                (:strobe :shutter) (when-not dimmer pulse)
                                 :dimmer pulse
                                 (assoc entry :targets target-ids))))
                       entries)]
@@ -1052,19 +1060,23 @@
      :effect (fx/effect (:id effect)
                         (-> effect (dissoc :capabilities) (assoc :outputs outputs :targets target-ids)))
      :cue (assoc cue :selector {:fixture-ids target-ids})
-     :report [(assoc rate :target-ids target-ids :duty duty :duty-approximated? true)]}))
+     :report [(assoc report :pulse-rate-hz requested-rate-hz :pulse-duty 0.5
+                     :duty-approximated? true)]}))
 
 (defn- strobe-candidates
-  [model {:keys [source-head target-id target-ids effect cue]}]
+  [model {:keys [source-head target-id target-ids target-frame-rate effect cue]}]
   (let [ids (or target-ids (when target-id [target-id]))
         base (assoc (result-base :strobe target-id) :target-ids ids)
         fail #(assoc base :reason %)
-        source-id (:id source-head)
-        source-channel (get-in source-head [:channels :strobe])]
+        source-id (:id source-head)]
     (cond
       (not (and (vector? ids) (seq ids) (= (count ids) (count (distinct ids)))))
       (fail :invalid-strobe-targets)
-      (not (and source-id (seq (:functions source-channel)))) (fail :source-strobe-profile-unavailable)
+      (and (some? target-frame-rate)
+           (not (and (registry/finite-number? target-frame-rate) (<= 1 target-frame-rate 120))))
+      (fail :invalid-target-frame-rate)
+      (not (and source-id (some #(seq (get-in source-head [:channels % :functions])) strobe-fields)))
+      (fail :source-strobe-profile-unavailable)
       (some #(get effect %) [:reactive :layer :modulation :scene-owner]) (fail :unsupported-strobe-effect)
       :else
       (try
@@ -1072,6 +1084,7 @@
               targets (mapv (:by-id patch) ids)
               entries (registry/output-entries (:outputs effect))
               attributes (set (map :attribute entries))
+              strobe-attribute (some attributes strobe-fields)
               scope-error (scope-problem source-id effect cue)]
           (cond
             scope-error (merge base scope-error)
@@ -1085,25 +1098,32 @@
                       (apply = (map :fixture-type-id targets))
                       (not-any? #(some (:channels %) [:strobe :shutter]) targets)))
             (fail :incompatible-strobe-targets)
-            (not (and (attributes :strobe) (attributes :color)
+            (not (and strobe-attribute (attributes :color)
+                      (= 1 (count (filter attributes strobe-fields)))
                       (= (count entries) (count attributes))
-                      (every? #{:strobe :dimmer :color} attributes)
+                      (every? #{:strobe :shutter :dimmer :color} attributes)
                       (every? #(= :replace (:blend % :replace)) entries)))
             (fail :unsupported-strobe-outputs)
+            (not (seq (get-in source-head [:channels strobe-attribute :functions])))
+            (fail :source-strobe-profile-unavailable)
             (not (fixture-independent? effect)) (fail :strobe-needs-fixture-independent-outputs)
             :else
-            (let [strobe (some #(when (= :strobe (:attribute %)) %) (:outputs (compiler/compile-plan effect)))
+            (let [strobe (some #(when (= strobe-attribute (:attribute %)) %) (:outputs (compiler/compile-plan effect)))
                   level (when (constant-output? strobe) ((:evaluate strobe) {}))
-                  channel (get-in (render/compile-patch [source-head]) [:by-id source-id :compiled-channels :strobe])
+                  channel (get-in (render/compile-patch [source-head]) [:by-id source-id :compiled-channels strobe-attribute])
                   rate (when (and (registry/finite-number? level) (<= 0 level 1))
                          (strobe-rate channel level))]
               (if rate
-                (let [budget-context (budget/planning-context model patch)]
+                (let [delivery (strobe-timing (:requested-rate-hz rate) target-frame-rate)
+                      report (assoc rate :source-attribute strobe-attribute :target-ids ids :delivery delivery)
+                      budget-context (budget/planning-context model patch)]
                   (candidate-results
                    base
                    (mapv (fn [id]
-                           (assoc (audition-group model patch budget-context targets
-                                                  (strobe-proposal effect cue entries ids rate))
+                           (assoc (if (= :insufficient-frame-rate (:status delivery))
+                                    {:reason :insufficient-frame-rate :report [report]}
+                                    (audition-group model patch budget-context targets
+                                                    (strobe-proposal effect cue entries ids report)))
                                   :id id))
                          (rules/candidate-order model :strobe source-head (first targets)))))
                 (fail (if (some? level) :source-strobe-rate-unavailable :unsupported-strobe-write))))))
@@ -1130,8 +1150,11 @@
   single varying axis onto an equal-count strip. An optional zero-based
   :sample-row chooses a matrix row. The unique middle row is used when omitted.
   :strobe converts a static regular strobe band endpoint with a documented Hz
-  rate into a dimmer pulse at that rate. Supply :source-head and one :target-id
-  or a vector of matched :target-ids of one RGB fixture type without shutters."
+  rate into a nominal dimmer pulse. Supply :source-head and one :target-id or
+  a vector of matched :target-ids of one RGB fixture type without shutters.
+  Supply the target owner's :target-frame-rate to check for at least two
+  publication frames per cycle. The report identifies quantized delivery or
+  an unknown publication rate."
   [model {:keys [attribute target-id] :as request}]
   (case attribute
     :zoom (zoom-candidates model request)
