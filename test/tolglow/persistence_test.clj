@@ -96,6 +96,42 @@
 
 (defn- history [model] (get-in model [:control :edit-history]))
 
+(deftest saved-compound-history-rekeys-and-keeps-achromatic-color-coordinates
+  (let [gray [0.68 0.68 0.68]
+        model (assoc-in (demo/model) [:registry :effects :ember :params :tint]
+                        {:type :color :default gray :bounds [0 1]})
+        {:keys [model ack]} (command model :launch {:op :cue/launch :cue-id :ember})
+        id (:instance-id ack)
+        hue (assoc (gesture id :hue) :param :tint :component 0)
+        saturation (assoc (gesture id :saturation) :param :tint :component 1 :control-id :encoder-2)
+        edited (commit-gesture model hue 0.25)
+        colored (commit-gesture edited saturation 0.5)
+        red [0.7 0 0]
+        whole (operator-edit colored "whole-color" {:op :history/set-vector :instance-id id :param :tint
+                                                    :control-id :studio :expected-value (get-in colored [:instances id :params :tint])
+                                                    :value red})
+        saved (files/freeze whole)
+        restored (files/thaw model saved)
+        new-id (first (keys (:instances restored)))
+        seek! (fn [model node]
+                (operator-edit model (str "seek-" node)
+                               {:op :history/select :expected-cursor (:cursor (history model))
+                                :expected-history-position (:position (history model)) :node-id node}))
+        redirected (seek! restored 2)
+        root (seek! redirected 0)
+        replayed (seek! root 3)
+        view #(get-in % [:instances new-id :params :tint])]
+    (is (= gray (get-in edited [:instances id :params :tint])))
+    (is (= [:instance-param new-id :tint 0] (get-in (history restored) [:nodes 1 :target])))
+    (is (= [:instance-param new-id :tint 1] (get-in (history restored) [:nodes 2 :target])))
+    (is (= (get-in colored [:instances id :params :tint]) (view redirected)))
+    (is (= gray (view root)))
+    (is (= red (view replayed)))
+    (let [with-color-cache (files/thaw model (files/freeze colored))
+          new-id (first (keys (:instances with-color-cache)))]
+      (is (= [0.25 0.5 0.68] (get-in (history with-color-cache)
+                                     [:colors [:instance-param new-id :tint] :coordinates]))))))
+
 (deftest open-gesture-is-sealed-in-the-saved-branch-only
   (let [{:keys [model ack]} (command (demo/model) "launch" {:op :cue/launch :cue-id :ember
                                                           :launch {:params {:level 0.2}}})

@@ -3,6 +3,7 @@
   One owner advances the model; workers return data; physical output is opt-in."
   (:require [clojure.string :as str]
             [afterglow.control.model :as control]
+            [afterglow.control.edit-history :as edit-history]
             [afterglow.control.instance-order :as instance-order]
             [afterglow.control.pages :as cue-pages]
             [tolglow.studio.parameter-precision :as precision]
@@ -1017,15 +1018,18 @@
                 :reason :manual-priority})
     result))
 
-(defn- hold-manual-params [model result {:keys [op source instance-id param control-id gesture-id] :as payload} authority]
+(defn- hold-manual-params [model result {:keys [op source instance-id param control-id gesture-id component] :as payload} authority]
   (let [result (hold-manual-priority model result payload)
         owner (when (#{:gesture/sample :gesture/end :gesture/cancel} op)
                 [(:operator-id authority) control-id gesture-id])]
     (cond
       (#{:gesture/end :gesture/cancel} op)
       (if (get-in result [:model :modulation])
-        (update-in result [:model :modulation] modulation/settle-gesture-hold instance-id param owner
-                   (= :gesture/end op))
+        (let [commit? (and (= :gesture/end op)
+                           (or (nil? component)
+                               (not= (edit-history/position (get-in model [:control :edit-history]))
+                                     (get-in result [:ack :history-position]))))]
+          (update-in result [:model :modulation] modulation/settle-gesture-hold instance-id param owner commit?))
         result)
 
       (or authority (and (not= :patch (:type source)) (not= :live-playback (:origin source))))
@@ -1370,8 +1374,9 @@
                       nil)]
          (and (:session-id source) (= source (:source payload))))))
 
-(defn- device-gesture-key [{:keys [control-id gesture-id edit-target] :as payload} {:keys [operator-id]}]
-  [(or edit-target (cue-staging/gesture-target payload)) operator-id control-id gesture-id])
+(defn- device-gesture-key [{:keys [control-id gesture-id edit-target stage-id] :as payload} {:keys [operator-id]}]
+  [(or edit-target (if stage-id (cue-staging/gesture-target payload) (edit-history/gesture-target payload)))
+   operator-id control-id gesture-id])
 
 (defn- open-device-gesture [model [target actor control-id gesture-id]]
   (let [gesture (get-in model [:control :edit-history :open target])]
