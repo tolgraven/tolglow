@@ -1,0 +1,627 @@
+{
+  "chrome": "156.0.8078.79",
+  "timeline": [
+    {
+      "step": "Five captured MIDI detents changed the live level during touch",
+      "seconds": 2.3,
+      "initial": 0.5,
+      "sampled": 0.7500000000000002,
+      "committedEdits": 0
+    },
+    {
+      "step": "Knob release grouped five samples into one Studio-visible edit",
+      "seconds": 4.2,
+      "node": {
+        "effect-label": "Ember",
+        "cue-label": "Ember",
+        "cue-id": "ember",
+        "after": 0.7500000000000002,
+        "id": 1,
+        "parent-id": 0,
+        "sequence": 1,
+        "effect-id": "ember",
+        "before": 0.5,
+        "parameter": "level",
+        "actor": "Push 2"
+      },
+      "dimmers": [
+        191,
+        255
+      ],
+      "observer": true
+    },
+    {
+      "step": "Second Push turn committed an independent edit",
+      "seconds": 9.9,
+      "node": {
+        "effect-label": "Ember",
+        "cue-label": "Ember",
+        "cue-id": "ember",
+        "after": 1,
+        "id": 2,
+        "parent-id": 1,
+        "sequence": 2,
+        "effect-id": "ember",
+        "before": 0.7500000000000002,
+        "parameter": "level",
+        "actor": "Push 2"
+      },
+      "dimmers": [
+        255,
+        255
+      ]
+    },
+    {
+      "step": "Undo restored the first turn",
+      "seconds": 12.5,
+      "cursor": 1,
+      "levels": [
+        0.7500000000000002,
+        null
+      ],
+      "dimmers": [
+        191,
+        255
+      ],
+      "observer": true
+    },
+    {
+      "step": "Redo restored the original second turn",
+      "seconds": 16.3,
+      "cursor": 2,
+      "levels": [
+        1,
+        null
+      ],
+      "dimmers": [
+        255,
+        255
+      ]
+    },
+    {
+      "step": "A new Push turn forked history and kept the original branch",
+      "seconds": 24.8,
+      "parents": [
+        null,
+        0,
+        1,
+        1
+      ],
+      "levels": [
+        0.39000000000000035,
+        null
+      ],
+      "dimmers": [
+        99,
+        255
+      ]
+    },
+    {
+      "step": "Cue filtering retained branch ancestors",
+      "seconds": 32.1,
+      "visible": [
+        0,
+        1,
+        3,
+        4
+      ]
+    },
+    {
+      "step": "Keyboard selected a read-only alternate preview",
+      "seconds": 34.2,
+      "navigation": [
+        [
+          "Home",
+          0
+        ],
+        [
+          "ArrowDown",
+          1
+        ],
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ],
+        [
+          "End",
+          4
+        ],
+        [
+          "ArrowUp",
+          3
+        ],
+        [
+          "ArrowUp",
+          2
+        ]
+      ],
+      "beforeAfter": [
+        "0.7500000000000002",
+        "1"
+      ],
+      "cursor": 4,
+      "levels": [
+        0.39000000000000035,
+        0.8199999999999998
+      ],
+      "dimmers": [
+        99,
+        209
+      ],
+      "unchangedPackets": 23,
+      "commands": 0
+    },
+    {
+      "step": "Apply traversed both sides of the fork and committed captured output",
+      "seconds": 39.5,
+      "cursor": 2,
+      "levels": [
+        1,
+        0.5
+      ],
+      "dimmers": [
+        255,
+        128
+      ],
+      "observer": true
+    },
+    {
+      "step": "Redo at the fork required choosing a child",
+      "seconds": 51,
+      "hintAfterUndo": true,
+      "selected": 3,
+      "dimmers": [
+        99,
+        128
+      ]
+    },
+    {
+      "step": "Escape closed the modal and restored launcher focus",
+      "seconds": 51.9
+    },
+    {
+      "step": "390px touch view kept the branch, preview and controls within the viewport",
+      "seconds": 63,
+      "viewport": [
+        390,
+        844
+      ],
+      "document": [
+        390,
+        390
+      ],
+      "dialog": {
+        "x": 14,
+        "y": 143.3125,
+        "width": 362,
+        "height": 557.375
+      },
+      "widths": [
+        [
+          360,
+          360
+        ],
+        [
+          360,
+          360
+        ],
+        [
+          360,
+          360
+        ]
+      ],
+      "controls": [
+        {
+          "x": 317,
+          "y": 156.921875,
+          "width": 44,
+          "height": 44
+        },
+        {
+          "x": 29,
+          "y": 220.84375,
+          "width": 54.296875,
+          "height": 44
+        },
+        {
+          "x": 90.296875,
+          "y": 220.84375,
+          "width": 54.296875,
+          "height": 44
+        },
+        {
+          "x": 254,
+          "y": 220.84375,
+          "width": 107,
+          "height": 44
+        },
+        {
+          "x": 23.390625,
+          "y": 278.4375,
+          "width": 343.21875,
+          "height": 48
+        },
+        {
+          "x": 23.390625,
+          "y": 326.4375,
+          "width": 343.21875,
+          "height": 51.15625
+        },
+        {
+          "x": 23.390625,
+          "y": 377.59375,
+          "width": 343.21875,
+          "height": 51.15625
+        },
+        {
+          "x": 23.390625,
+          "y": 428.75,
+          "width": 343.21875,
+          "height": 51.15625
+        },
+        {
+          "x": 23.390625,
+          "y": 479.90625,
+          "width": 343.21875,
+          "height": 51.15625
+        },
+        {
+          "x": 29,
+          "y": 643.796875,
+          "width": 102.890625,
+          "height": 44
+        },
+        {
+          "x": 138.890625,
+          "y": 643.796875,
+          "width": 111.71875,
+          "height": 44
+        }
+      ]
+    },
+    {
+      "step": "390px touch applied the alternate branch and closed the modal",
+      "seconds": 66.9
+    },
+    {
+      "step": "Unattended Ice write changed output without recording a history node",
+      "seconds": 72.8,
+      "cursor": 2,
+      "position": 11,
+      "levels": [
+        1,
+        0.23
+      ]
+    },
+    {
+      "step": "Undo refused a later same-target unattended write",
+      "seconds": 75.2,
+      "cursor": 2,
+      "levels": [
+        0.44,
+        0.23
+      ],
+      "status": 422,
+      "code": "history-conflict",
+      "feedback": "Edit history command rejected"
+    },
+    {
+      "step": "Reloaded show kept both branches and their read-only preview",
+      "seconds": 90.3,
+      "epoch": 1,
+      "parents": [
+        null,
+        0,
+        1,
+        1,
+        3
+      ],
+      "cursor": 2,
+      "levels": [
+        1,
+        0.23
+      ],
+      "dimmers": [
+        255,
+        59
+      ],
+      "unchangedPackets": 26,
+      "commands": 0
+    },
+    {
+      "step": "Applying a restored alternate branch preserved the unrelated unattended value",
+      "seconds": 95.2,
+      "cursor": 3,
+      "position": 12,
+      "levels": [
+        0.39000000000000035,
+        0.23
+      ],
+      "dimmers": [
+        99,
+        59
+      ]
+    },
+    {
+      "step": "Repeating the exact Studio command returned the original result",
+      "seconds": 97.8,
+      "cursor": 3,
+      "position": 12,
+      "status": "accepted"
+    }
+  ],
+  "movieStarted": 1796291879867,
+  "browserErrors": [],
+  "studioCommandPosts": 9,
+  "sourceRevisions": {
+    "tolglow": "53380b550a044f70187c98bc6c1502f643601fad",
+    "afterglow": "7cb560a92686aab8e034f15b3aa77c69efe76ddf",
+    "compiledStudio": "acf9719de10b776d0d7cfef9f30c8f7ca736425c"
+  },
+  "optimizedAsset": "/studio/js/main.js",
+  "optimizedAssetSha256": "29465f3b2e65f3eec2434e061e4fc59f4b11b5736a1e8a03e30acb1a12e9940d",
+  "stateSocket": [
+    "/api/state/stream",
+    "/api/state/stream",
+    "/api/state/stream"
+  ],
+  "transport": {
+    "midi": "simulated Push 2 with SysEx LED replies",
+    "dmx": "in-process capture sink"
+  },
+  "deviceErrors": [],
+  "retiredDeviceErrors": [
+    "Device belongs to a previous show epoch"
+  ],
+  "ledReplies": 13,
+  "frameCount": 179,
+  "capturedOutput": {
+    "packets": 3812,
+    "changes": [
+      {
+        "packet": 1,
+        "frame": 0,
+        "dimmers": [
+          0,
+          0
+        ]
+      },
+      {
+        "packet": 28,
+        "frame": 3,
+        "dimmers": [
+          255,
+          255
+        ]
+      },
+      {
+        "packet": 477,
+        "frame": 393,
+        "dimmers": [
+          128,
+          255
+        ]
+      },
+      {
+        "packet": 484,
+        "frame": 397,
+        "dimmers": [
+          140,
+          255
+        ]
+      },
+      {
+        "packet": 487,
+        "frame": 399,
+        "dimmers": [
+          153,
+          255
+        ]
+      },
+      {
+        "packet": 490,
+        "frame": 401,
+        "dimmers": [
+          166,
+          255
+        ]
+      },
+      {
+        "packet": 492,
+        "frame": 403,
+        "dimmers": [
+          179,
+          255
+        ]
+      },
+      {
+        "packet": 495,
+        "frame": 405,
+        "dimmers": [
+          191,
+          255
+        ]
+      },
+      {
+        "packet": 746,
+        "frame": 611,
+        "dimmers": [
+          217,
+          255
+        ]
+      },
+      {
+        "packet": 749,
+        "frame": 613,
+        "dimmers": [
+          242,
+          255
+        ]
+      },
+      {
+        "packet": 753,
+        "frame": 616,
+        "dimmers": [
+          255,
+          255
+        ]
+      },
+      {
+        "packet": 852,
+        "frame": 700,
+        "dimmers": [
+          191,
+          255
+        ]
+      },
+      {
+        "packet": 971,
+        "frame": 796,
+        "dimmers": [
+          255,
+          255
+        ]
+      },
+      {
+        "packet": 1247,
+        "frame": 1007,
+        "dimmers": [
+          191,
+          255
+        ]
+      },
+      {
+        "packet": 1269,
+        "frame": 1025,
+        "dimmers": [
+          168,
+          255
+        ]
+      },
+      {
+        "packet": 1273,
+        "frame": 1028,
+        "dimmers": [
+          122,
+          255
+        ]
+      },
+      {
+        "packet": 1276,
+        "frame": 1030,
+        "dimmers": [
+          99,
+          255
+        ]
+      },
+      {
+        "packet": 1359,
+        "frame": 1093,
+        "dimmers": [
+          99,
+          128
+        ]
+      },
+      {
+        "packet": 1364,
+        "frame": 1097,
+        "dimmers": [
+          99,
+          148
+        ]
+      },
+      {
+        "packet": 1366,
+        "frame": 1099,
+        "dimmers": [
+          99,
+          168
+        ]
+      },
+      {
+        "packet": 1370,
+        "frame": 1102,
+        "dimmers": [
+          99,
+          209
+        ]
+      },
+      {
+        "packet": 1817,
+        "frame": 1450,
+        "dimmers": [
+          255,
+          128
+        ]
+      },
+      {
+        "packet": 2058,
+        "frame": 1640,
+        "dimmers": [
+          191,
+          128
+        ]
+      },
+      {
+        "packet": 2259,
+        "frame": 1801,
+        "dimmers": [
+          99,
+          128
+        ]
+      },
+      {
+        "packet": 2795,
+        "frame": 2221,
+        "dimmers": [
+          255,
+          128
+        ]
+      },
+      {
+        "packet": 3011,
+        "frame": 2395,
+        "dimmers": [
+          255,
+          59
+        ]
+      },
+      {
+        "packet": 3019,
+        "frame": 2402,
+        "dimmers": [
+          112,
+          59
+        ]
+      },
+      {
+        "packet": 3217,
+        "frame": 0,
+        "dimmers": [
+          0,
+          0
+        ]
+      },
+      {
+        "packet": 3218,
+        "frame": 2562,
+        "dimmers": [
+          255,
+          59
+        ]
+      },
+      {
+        "packet": 3672,
+        "frame": 2922,
+        "dimmers": [
+          99,
+          59
+        ]
+      }
+    ]
+  }
+}
