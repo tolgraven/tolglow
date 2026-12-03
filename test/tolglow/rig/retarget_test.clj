@@ -7,6 +7,7 @@
   record carries no fixture ID, address or position."
   (:require [clojure.edn :as edn]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.automation.policy :as policy]
             [tolglow.event-subscribers :as events]
             [tolglow.registry :as registry]
             [tolglow.rehearsal :as rehearsal]
@@ -371,6 +372,70 @@
 
 (defn- captured-source-model [p rig]
   (assoc (reference/model rig) :transport (:transport (rr/source-model p))))
+
+(defn- eight-par-source [p]
+  (-> (captured-source-model p :pars-strip)
+      (update :rig dissoc :pixel-layouts)
+      (update-in [:rig :fixtures] #(filterv (complement roles/pixel-head?) %))
+      (update-in [:rig :roles :assignment] dissoc :back.pixel)
+      (with-global-wash :all)))
+
+(deftest captured-replay-distinguishes-auto-decisions-on-the-same-frame
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})
+        source (update (eight-par-source p) :registry registry/publish :effects
+                       {:id :unpublished-look :version 1 :outputs {:dimmer 0.1}})
+        target (assoc-in (captured-source-model p :pars) [:event-subscribers :next-run] 20)
+        config {:enabled? true :scope {:cue-ids [:global-wash]} :interval {:beats 1}
+                :launch {:mode :timed :duration {:beats 1} :params {:level 0.75}}}
+        event (fn [cap] {:op "auto/configure" :at {:bar 0} :request (assoc config :max-lit cap)})
+        ;; This effect has no portable cue. Its removal must not renumber the
+        ;; two source events that used scheduler-generated IDs.
+        uncarried {:op "effect/launch" :effect-id :unpublished-look :at {:bar 2}}
+        decide #(assoc % :calls [{:id "configure" :name "schedule_events"
+                                  :arguments {:events [uncarried (event 6) (event 8)]}}])
+        take (rr/run-captured-take p target {:model source :decide decide})
+        fired (fn [rig] (mapv :event-id (filter #(= :fired (:status %)) (get-in take [rig :schedule :recent]))))
+        at-zero (fn [rig] (filterv #(zero? (:time-ms %)) (get-in take [rig :auto-launches])))]
+    (is (= {} (get-in take [:source :status]) (get-in take [:target :status])))
+    (is (= (fired :source) (fired :target)))
+    (is (= ["1" "2"] (mapv #(str (last %)) (fired :source))))
+    (doseq [rig [:source :target]]
+      (is (= [:global-wash] (mapv :cue-id (at-zero rig)))))
+    (is (not= (mapv :session (at-zero :source)) (mapv :session (at-zero :target))))
+    (doseq [rig [:source :target]
+            :let [turns (filterv #(zero? (peek (:key %))) (get-in take [rig :auto-turns]))]]
+      (is (= [[] [{:cue-id :global-wash :params {:level 0.75}}]] (mapv :launches turns))))
+    (is (= (captured-choices (:source take)) (captured-choices (:target take))))))
+
+(deftest captured-replay-carries-startup-auto-before-agent-configuration
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})
+        config {:scope {:cue-ids [:global-wash]} :interval {:beats 16}
+                :launch {:mode :persistent :params {:level 0.75}}}
+        source (-> (eight-par-source p)
+                   (assoc :auto {:enabled? true :config config :state (policy/initial-state 7 0.0 "source-start")}))
+        target (-> (captured-source-model p :pars) (with-global-wash :all)
+                   (assoc :auto {:enabled? true :config (assoc config :max-lit 1)
+                                 :state (policy/initial-state 8 0.0 "target-start")}))
+        take (rr/run-captured-take p target {:model source :decide #(assoc % :calls [])})
+        launches (fn [rig] (mapv (juxt (comp double :time-ms) :cue-id #(get-in % [:params :level]))
+                                 (get-in take [rig :auto-launches])))]
+    (is (= {} (get-in take [:source :status]) (get-in take [:target :status])))
+    (is (= [[0.0 :global-wash 0.75]] (launches :source) (launches :target)))
+    (is (= 8 (captured-max-lit (get-in take [:source :frames]))))
+    (is (= 6 (captured-max-lit (get-in take [:target :frames]))))))
+
+(deftest captured-immediate-auto-decisions-ignore-destination-model-revision
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})
+        source (eight-par-source p)
+        target (assoc (captured-source-model p :pars) :revision 85)
+        config {:enabled? true :scope {:cue-ids [:global-wash]} :interval {:beats 16}
+                :launch {:mode :persistent :params {:level 0.6}}}
+        decide #(assoc % :calls [{:id "immediate" :name "configure_auto" :arguments {:configuration config}}])
+        take (rr/run-captured-take p target {:model source :decide decide})]
+    (is (= {} (get-in take [:source :status]) (get-in take [:target :status])))
+    (is (= 1 (count (get-in take [:source :auto-launches])) (count (get-in take [:target :auto-launches]))))
+    (is (not= (get-in take [:source :auto-launches 0 :session]) (get-in take [:target :auto-launches 0 :session])))
+    (is (= (get-in take [:source :auto-turns]) (get-in take [:target :auto-turns])))))
 
 (deftest captured-replay-launches-the-carried-cue-when-the-destination-name-is-taken
   (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})

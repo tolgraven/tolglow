@@ -454,7 +454,9 @@
                   (and converted? (seq kept)) (conj (assoc where :reason :scope-listed)))]
     [(when (seq kept) {:cue-ids kept}) reports (boolean (seq (of :carried)))]))
 
-(defn- configure-auto [ctx where {:keys [configuration] :as arguments}]
+(defn retarget-auto
+  "Retarget auto configuration arguments, returning [arguments reports]."
+  [ctx where {:keys [configuration] :as arguments}]
   (if (false? (:enabled? configuration))
     [arguments []]
     (let [cap (when-not (:captured-auto? ctx) (source-cap configuration))
@@ -620,7 +622,7 @@
     (cond
       (= :auto/configure op)
       (if (map? (:request event))
-        (let [[args reports] (configure-auto ctx where {:configuration (:request event)})]
+        (let [[args reports] (retarget-auto ctx where {:configuration (:request event)})]
           [(assoc event :request (:configuration args)) reports])
         [nil [(assoc where :reason :invalid-auto-request)]])
 
@@ -643,7 +645,7 @@
   (let [where {:kind :call :decision decision-id :call (or id name) :tool name}
         [arguments reports]
         (case name
-          "configure_auto" (configure-auto ctx where arguments)
+          "configure_auto" (retarget-auto ctx where arguments)
           "schedule_events" (let [results (mapv #(scheduled-event ctx where source %) (:events arguments))
                                   kept (into [] (keep first) results)
                                   reports (vec (mapcat second results))]

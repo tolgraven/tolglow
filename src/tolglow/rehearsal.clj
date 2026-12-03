@@ -363,24 +363,35 @@
   :frame-ms (default 125), :max-frames, and for a retargeted take
   (tolglow.rehearsal.retarget) :model in place of the passage's own and :decide,
   applied to each recorded agent suggestion before it is delivered. A
-  retargeted rehearsal can supply :recorded-auto-launches by logical time."
+  retargeted rehearsal can supply :recorded-auto-turns by decision identity.
+  :auto-turns includes the accepted launches of each committed decision,
+  including decisions that stayed dark."
   ([passage] (run-take passage {}))
-  ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches]
+  ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches recorded-auto-turns]
              :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
    (let [model (or model (passage/model (:bpm passage)))
          captured (atom nil)
          rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil
-                                  :recorded-auto-launches recorded-auto-launches})
+                                  :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
+                                  :recorded-auto-turns recorded-auto-turns})
          status (volatile! {})
-         tick! #(take-tick! rt status %)
+         turns (volatile! [])
+         tick! (fn [t]
+                 (let [before @(:state rt)]
+                   (take-tick! rt status t)
+                   (let [committed @(:state rt)]
+                     (when-not (identical? before committed)
+                       (vswap! turns into (:auto-turns committed))))))
+         observe! (launch-observer rt)
          meter (capacity/prepare (render/compile-patch (get-in model [:rig :fixtures])))
          categories (cue-categories model)
          end-beat (passage/length-beats passage)]
      (try
        (tick! 0.0)
+       (observe!)
        (route-stems! rt (:routes passage) #(tick! 0.0))
-       (let [callbacks (show/audio-callbacks rt)
-             observe! (launch-observer rt)]
+       (observe!)
+       (let [callbacks (show/audio-callbacks rt)]
          (loop [t 0.0 progress (initial-progress passage) frames [] n 0]
            (let [beat (get-in @(:state rt) [:model :transport :beat])]
              (if (or (>= beat end-beat) (>= n max-frames))
@@ -389,6 +400,7 @@
                         {:passage passage :frame-ms frame-ms :frames frames
                          ;; From receipts, so a launch ended in its own tick counts too.
                          :auto-launches (observe!)
+                         :auto-turns @turns
                          :agent (applied (:agent progress) (:recent schedule))
                          :schedule schedule
                          :status @status}))

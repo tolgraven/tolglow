@@ -52,40 +52,76 @@
                  params)})
     {:unavailable-cue-id cue-id}))
 
-(defn- replay-launches [ctx model launches]
+(defn- replay-turns [ctx model turns]
   (let [registry (:registry model)
         dark-ids (into #{} (map (comp :id :cue)) (vals (:dark ctx)))]
     (into {}
-          (map (fn [[time turn]]
-                 (when (> (count (set (map :session turn))) 1)
-                   (throw (ex-info "Multiple captured auto sessions launched on the same frame" {:time-ms time})))
-                 [(double time)
-                  (mapv #(destination-launch ctx registry dark-ids %) turn)]))
-          (group-by :time-ms launches))))
+          (map (fn [{:keys [key launches]}] [key (mapv #(destination-launch ctx registry dark-ids %) launches)]))
+          turns)))
+
+(defn- identify-scheduled-events [{:keys [run-id] :as suggestion}]
+  (update suggestion :calls
+          (fn [calls]
+            (mapv (fn [{:keys [id name] :as call}]
+                    (cond-> call
+                      (= "schedule_events" name)
+                      (update-in [:arguments :events]
+                                 (fn [events]
+                                   (mapv (fn [index event]
+                                           ;; Reserve the ordinary scheduler-generated ID before
+                                           ;; retargeting can drop earlier events in the same post.
+                                           (cond-> event
+                                             (and (map? event) (not (:id event)))
+                                             (assoc :id (str run-id "/" id "/" index))))
+                                         (range) events)))))
+                  calls))))
+
+(defn- require-portable-start! [model side]
+  (when (or (seq (get-in model [:auto :state :owned-instance-ids]))
+            (some #(= :auto (get-in % [:source :adapter])) (vals (:instances model))))
+    (throw (ex-info "Captured replay requires a startup auto session without existing auto instances"
+                    {:side side :reason :active-auto-ownership}))))
+
+(defn- startup-model [ctx source model]
+  (if-let [{:keys [enabled? config state]} (:auto source)]
+    (let [[{configuration :configuration} reports] (retarget/retarget-auto ctx {:kind :startup}
+                                                                           {:configuration (assoc config :enabled? true)})
+          _ (when (and enabled? (or (false? (:enabled? configuration)) (nil? state)
+                                    (and (some? (:epoch state)) (not= (:epoch state) (:epoch source)))))
+              (throw (ex-info "The source's startup auto session cannot be replayed" {:reason :startup-auto-unavailable
+                                                                                       :report reports})))
+          state (when enabled?
+                  (cond-> (dissoc state :refusals :owned-launches)
+                    (some? (:epoch state)) (assoc :epoch (:epoch model))))]
+      (assoc model :auto {:enabled? (true? enabled?) :config (dissoc configuration :enabled?) :state state}))
+    (dissoc model :auto)))
 
 (defn run-captured-take
-  "Capture the source owner's accepted auto choices and replay them in order
-  through the target owner at the same logical frame times. Returns both
+  "Capture the source owner's auto decisions, including dark turns, and replay
+  their accepted choices through the target owner at the same logical times. Returns both
   captures. :model and :decide can override the default source and suggestion.
   The supplied :decide runs once for each source suggestion."
   ([passage target] (run-captured-take passage target {}))
   ([passage target {:keys [model decide] :or {decide identity} :as options}]
    (let [source (or model (source-model passage))
+         _ (require-portable-start! source :source)
+         ctx (assoc (retarget/prepare source target) :captured-auto? true)
+         model (assoc (retarget/target-model ctx) :transport (:transport source))
+         _ (require-portable-start! model :target)
+         model (startup-model ctx source model)
          suggestions (volatile! {})
-         options (dissoc options :model :decide :recorded-auto-launches)
+         options (dissoc options :model :decide :recorded-auto-launches :recorded-auto-turns)
          source-take (rehearsal/run-take passage
                                         (assoc options :model source
                                                :decide (fn [suggestion]
-                                                         (let [chosen (decide suggestion)]
+                                                         (let [chosen (identify-scheduled-events (decide suggestion))]
                                                            (vswap! suggestions assoc (:run-id suggestion) chosen)
                                                            chosen))))
          _ (when (seq (:status source-take))
              (throw (ex-info "Source rehearsal did not complete cleanly" {:status (:status source-take)})))
-         ctx (assoc (retarget/prepare source target) :captured-auto? true)
-         model (assoc (retarget/target-model ctx) :transport (:transport source))
-         launches (replay-launches ctx model (:auto-launches source-take))
+         turns (replay-turns ctx model (:auto-turns source-take))
          target-take (rehearsal/run-take passage
-                                        (assoc options :model model :recorded-auto-launches launches
+                                        (assoc options :model model :recorded-auto-turns turns
                                                :decide (fn [suggestion]
                                                          (if-let [chosen (get @suggestions (:run-id suggestion))]
                                                            (retarget/retarget-suggestion ctx source chosen)

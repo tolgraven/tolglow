@@ -620,6 +620,13 @@
   (mapv (fn [i id] (command model state :instance/end (cond-> {:instance-id id} force? (assoc :force? true)) i time-ms))
         (range) ids))
 
+(defn replay-turn-key
+  "Identity of a decision in a captured rehearsal, independent of the model's
+  auto ownership and scheduler allocation. The initial session starts with
+  the model before any rehearsal command runs."
+  [state time-ms]
+  [(get state ::replay-session :initial) (:tick state) (double time-ms)])
+
 (defn advance
   "Select cues when the interval expires. Model supplies :registry, canonical
   patched :fixtures. Live :instances are evaluated for exact priority/lifecycle;
@@ -632,8 +639,9 @@
   accepted IDs to record-launch. A host can supply its :patch and :meter as
   values or delays and the :previous-budget from its last committed frame.
   Delayed plans are realized only when a selection is due. A rehearsal host
-  can provide :recorded-auto-launches, keyed by logical time, to replay ordered
-  source choices and params through the target patch's admission.
+  can provide :recorded-auto-turns, keyed by replay-turn-key, to replay ordered
+  source choices and params through the target patch's admission. The older
+  :recorded-auto-launches option is keyed by logical time alone.
 
   #217 settings: :randomize chooses launch parameters within each schema's
   domain (see tolglow.automation.launch-params); :categories filters cues by
@@ -703,8 +711,9 @@
                         (-> (update :owned-instance-ids #(filterv (complement (set cut-ids)) %))
                             (update :owned-launches #(filterv (fn [l] (not (some #{(:instance-id l)} cut-ids))) %))))
                 model (assoc model ::patch patch ::budget ctx ::meter meter)
-                recorded (:recorded-auto-launches plans)
-                captured (get recorded (double time-ms))
+                turns (:recorded-auto-turns plans)
+                recorded (or turns (:recorded-auto-launches plans))
+                captured (get recorded (if turns (replay-turn-key state time-ms) (double time-ms)))
                 pool (if recorded
                        (recorded-candidates model config state captured)
                        (candidates model config state))

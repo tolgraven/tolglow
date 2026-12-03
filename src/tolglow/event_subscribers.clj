@@ -1368,7 +1368,11 @@
         value (:value action)]
     (case (:op action)
       ;; The owner's handler commits it before the planner decides on this frame.
-      :auto/configure (apply-step model run base cmd-id {:op :auto/configure :request (:request action)} nil host)
+      :auto/configure (apply-step model run base cmd-id
+                                  (cond-> {:op :auto/configure :request (:request action)}
+                                    (:capture-auto-turns? host)
+                                    (assoc ::auto-post (select-keys (:scheduled run) [:command-id :event-id])))
+                                  nil host)
       :blackout/set (apply-step model run base cmd-id {:op :blackout/set :value value})
       ;; Macros run as owner commands with the poster's source in the receipt.
       ;; A macro stop or restart can release held instances: guarded stands an agent's down.
