@@ -3,6 +3,7 @@
   bounded worker owns each manager's stream and analyzer state. Requiring this
   namespace, creating a manager and listing inputs never open a device."
   (:require [clojure.string :as str]
+            [tolglow.audio.core-audio :as core-audio]
             [tolglow.audio.pcm :as pcm]
             [tolglow.audio.shape :as shape]
             [tolglow.audio.stems :as stems]
@@ -228,13 +229,17 @@
   "Create an inactive manager. Optional :config exposes saved settings while
   idle. :list-inputs! enumerates capture metadata; :open-source! receives
   validated config and returns read!/close!; :now-ms supplies monotonic time.
-  No device/thread starts here. Call close! when the studio host shuts down."
+  :core-audio-bridge or TOLGLOW_AUDIO_BRIDGE opts in to native macOS capture.
+  No device or thread starts here. Call close! when the studio host shuts down."
   ([] (create-manager {}))
   ([options]
    (let [config (some-> (:config options) settings)
          now-ms (get options :now-ms monotonic-ms)
-         opener (get options :open-source! #(open-java-sound! % now-ms))
-         inventory (get options :list-inputs! list-inputs)]
+         executable (get options :core-audio-bridge (System/getenv "TOLGLOW_AUDIO_BRIDGE"))
+         native (when (and (string? executable) (not (str/blank? executable)))
+                  (core-audio/provider executable now-ms open-file!))
+         opener (get options :open-source! (or (:open-source! native) #(open-java-sound! % now-ms)))
+         inventory (get options :list-inputs! (or (:list-inputs! native) list-inputs))]
      (when-not (and (ifn? now-ms) (ifn? opener) (ifn? inventory))
        (throw (failure :invalid-options "Audio source, inventory and clock must be functions")))
      {:lock (Object.) :options {:open-source! opener :list-inputs! inventory :now-ms now-ms}
@@ -264,6 +269,11 @@
   (swap! (:state manager) (fn [state]
                            (if (identical? run (:run state))
                              (update state :public #(apply f % args)) state))))
+
+(defn- request-stop! [manager run]
+  (reset! (:cancelled? run) true)
+  (update-public! manager run
+                  #(if (#{:starting :running} (:state %)) (assoc % :state :stopping) %)))
 
 (defn- error-data [error]
   {:code (or (:audio/error (ex-data error)) :capture-error)
@@ -369,7 +379,10 @@
                       (throw (failure :invalid-clock "Capture start time must be finite and nonnegative")))
                   frame-size (* 2 (:channels config)) buffer (byte-array (* frame-size (:block-frames config)))]
               (when @(:cancelled? run) (close-source! run))
-              (update-public! manager run merge {:state :running :running? true :source (:description source)})
+              (update-public! manager run
+                              #(if (= :starting (:state %))
+                                 (merge % {:state :running :running? true :source (:description source)})
+                                 %))
               (loop [cursor 0 state @last-analyzer timing-valid? true]
                 (if @(:cancelled? run)
                   {:status :stopped :analyzer-state state}
@@ -458,8 +471,9 @@
                           (when-let [subscriptions (:subscriptions callbacks)]
                             (let [published (analysis/publish! subscriptions events)]
                               (update-public! manager run update-in [:metrics :subscriber-errors] + (count (:errors published))))))
-                        (if (:eof? read) {:status :completed :analyzer-state state}
-                            (recur (+ cursor n) state timing-valid?)))))))))
+                        (if (:eof? read)
+                          {:status (if @(:cancelled? run) :stopped :completed) :analyzer-state state}
+                          (recur (+ cursor n) state timing-valid?)))))))))
           (catch Throwable error
             {:status (if @(:cancelled? run) :stopped :error)
              :error (when-not @(:cancelled? run) (error-data error)) :analyzer-state @last-analyzer}))]
@@ -517,8 +531,7 @@
                                               :possible-overflows 0 :dropped-events 0 :callback-errors 0 :subscriber-errors 0}})
                     run)))
           stop-run! (fn []
-                      (reset! (:cancelled? run) true)
-                      (update-public! manager run assoc :state :stopping)
+                      (request-stop! manager run)
                       (let [error (close-source! run)]
                         (.interrupt ^Thread @(:thread run))
                         (cond-> {:stopping? true :run-id (:run-id run)} error (assoc :close-error error))))]
@@ -537,8 +550,7 @@
    (if-let [run (let [run (:run @(:state manager))]
                  (when (or (= ::any expected-run-id) (= expected-run-id (:run-id run))) run))]
      (do
-       (reset! (:cancelled? run) true)
-       (update-public! manager run assoc :state :stopping)
+       (request-stop! manager run)
        (let [close-error (close-source! run) thread ^Thread @(:thread run)]
          (.interrupt thread)
          (when-not (identical? thread (Thread/currentThread))
