@@ -34,6 +34,8 @@
             [afterglow.control.devices.encoder-gesture :as gesture]
             [afterglow.control.devices.session :as session]
             [afterglow.control.devices.transports :as transports]
+            [afterglow.control.model :as control]
+            [tolglow.effects.group-channels :as groups]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.mixer :as mixer]))
 
@@ -109,16 +111,25 @@
   (and (= :param kind) (nil? component) (#{:number :integer} (:type schema))
        (= :running (get-in model [:instances instance-id :phase]))))
 
+(defn- gesture-target [model {:keys [kind channel-id] :as target}]
+  (case kind
+    :group-level {:edit-target (groups/level-edit-target channel-id)}
+    :master {:edit-target control/master-edit-target}
+    :param (when (live-scalar-param? model target) (select-keys target [:instance-id :param]))
+    nil))
+
 (defn- touch-fader [options state model envelope strip]
   (if (contains? (:touches state) strip)
     (changed state)
-    (let [row (get (:strips (view options model)) strip)
-          ;; A strip that changed since the last refresh is not captured.
-          target (when (and row (= (:key row) (get (:shown state) strip))) (:fader row))
+    (let [target (if (= strip master-strip)
+                   (mixer/master-target model)
+                   (let [row (get (:strips (view options model)) strip)]
+                     ;; A strip that changed since the last refresh is not captured.
+                     (when (and row (= (:key row) (get (:shown state) strip))) (:fader row))))
           state (assoc-in state [:touches strip] target)]
-      (if (and (:operator-gestures? options) (live-scalar-param? model target))
+      (if-let [selection (when (:operator-gestures? options) (gesture-target model target))]
         (gesture/start state (fader-control-id strip)
-                       (assoc (select-keys target [:instance-id :param]) :encoder strip) envelope false)
+                       (assoc selection :encoder strip) envelope false)
         (changed state)))))
 
 (defn- release-fader [state envelope strip]
@@ -133,17 +144,20 @@
                             (dissoc :pending)
                             (update :last-sequence max (::issued-sequence active 0)))
                         active)
-        {:keys [commands] :as result} (gesture/edit state position-edit write)]
-    (if-let [sequence (:sequence (first commands))]
-      (assoc-in result [:state :encoder-gestures control-id ::issued-sequence] sequence)
-      result)))
+        {:keys [commands] :as result} (gesture/edit state position-edit write)
+        sample (first commands)
+        sequence (:sequence sample)]
+    (cond-> result
+      sequence (assoc-in [:state :encoder-gestures control-id ::issued-sequence] sequence)
+      (and sequence (:edit-target active))
+      (assoc-in [:state :encoder-gestures control-id :final-sample] (select-keys sample [:sequence :value])))))
 
 (defn- move-fader [state model envelope strip value]
   (let [target (some->> (get-in state [:touches strip]) (mixer/hydrate model))
         position (when target (mixer/value-at target value))]
     (if (some? position)
       (let [write #(with-envelope envelope (changed state (mixer/write target position)))]
-        (if-let [active (when (live-scalar-param? model target) (gesture/active state (fader-control-id strip)))]
+        (if-let [active (when (gesture-target model target) (gesture/active state (fader-control-id strip)))]
           (sample-fader-position state active write)
           (write)))
       (changed state))))
@@ -241,12 +255,9 @@
         (if extender?
           (changed state)
           (case type
-            :touch (changed (assoc-in state [:touches master-strip] (mixer/master-target model)))
-            :release-touch (changed (-> state (update :touches dissoc master-strip) (update :sent dissoc [:fader master-strip])))
-            :move (if (contains? (:touches state) master-strip)
-                    (let [target (mixer/master-target model)]
-                      (with-envelope envelope (changed state (mixer/write target (mixer/value-at target value)))))
-                    (changed state))
+            :touch (touch-fader options state model envelope master-strip)
+            :release-touch (release-fader state envelope master-strip)
+            :move (move-fader state model envelope master-strip value)
             (changed state)))
 
         :encoders
@@ -426,7 +437,7 @@
     :placement             model -> tolglow.surface.link/strip-placement
     :external-transport?   model -> true while an external source owns play
                            and stop (default never)
-    :operator-gestures?    host authorizes cue fader gestures (default false)
+    :operator-gestures?    host authorizes fader gestures (default false)
     :color-match           :hue (default), :rgb or :off; :color-cutoff 0.19
     :meter-refresh-ms      200"
   [options]
@@ -443,6 +454,7 @@
      :unique-command-prefix? true
      :fence-captured-commands? true
      :operator-gestures? (:operator-gestures? options)
+     :gesture-end-limit (if (:extender? options) strip-count (inc strip-count))
      :initial-state (initial)
      :decode #(if (map? %) % (codec/decode %))
      :start (partial feedback options)

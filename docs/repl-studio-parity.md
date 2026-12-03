@@ -1291,6 +1291,14 @@ session box all commit `:control-surface/layout`:
 The session box's menu shows the mode that a button press on the unit
 selected, and its tooltip names the page, the selected strip and flip.
 
+An X-Touch group or master fader move while touched updates the committed
+level. Release creates one edit in `(show/operator-history runtime)` and
+Studio's **Operator history** panel. Undo and Redo use that same edit tree.
+The REPL and Studio can set the same levels through
+`:effect-groups/level-set` and `:master/set`. A later write to a level
+blocks history from overwriting it. The physical motor check remains on
+[#310](https://github.com/tolgraven/tolglow/issues/310).
+
 **Tracked gaps.** Studio has no form for up/down links, follow offsets other
 than one page, or a member's non-default viewport; the REPL accepts all three.
 Studio shows the selected strip only in the menu's tooltip and cannot select a

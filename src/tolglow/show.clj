@@ -120,6 +120,7 @@
             [tolglow.persistence :as persistence]
             [tolglow.personalities :as personalities]
             [tolglow.operator-history :as operator-history]
+            [tolglow.operator-levels :as operator-levels]
             [tolglow.operator-owned :as operator-owned]
             [tolglow.effects.post :as post-effects]
             [tolglow.connections :as connections]
@@ -1023,13 +1024,19 @@
 
 (def ^:private gesture-ops #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel})
 
+(defn- gesture-ramp-destination [{:keys [edit-target instance-id param]}]
+  (cond
+    (= control/master-edit-target edit-target) {:target :master}
+    instance-id {:target :param :instance-id instance-id :param param}))
+
 (defn- written-destinations
   "The destinations a committed command wrote, from its events: parameters,
   master, show variables and, for an opacity command, instance opacity. A
   :gesture/begin writes nothing but takes its parameter."
-  [result {:keys [op instance-id param action]}]
+  [result {:keys [op action] :as payload}]
   (let [;; A group action reports every system change; only its opacity actions write opacity.
-        system-op (if (= :group/apply op) (:op action) op)]
+        system-op (if (= :group/apply op) (:op action) op)
+        gesture-destination (when (= :gesture/begin op) (gesture-ramp-destination payload))]
     (cond-> (vec (keep (fn [{:keys [type] :as event}]
                          (case type
                            :param/changed {:target :param :instance-id (:instance-id event) :param (:param event)}
@@ -1040,7 +1047,7 @@
                              {:target :opacity :instance-id (:instance-id event)})
                            nil))
                        (:events result)))
-      (= :gesture/begin op) (conj {:target :param :instance-id instance-id :param param}))))
+      gesture-destination (conj gesture-destination))))
 
 (defn- human-write?
   "The human-override rule: a gesture, trusted operator authority or a human
@@ -1216,10 +1223,10 @@
          ;; A gesture takes over a ramped parameter from the ramp's current frame
          ;; value. Its begin writes nothing, so without this the parameter would
          ;; return to the ramp's start value until the first sample.
-         held (if (and (= :gesture/begin operation) (nil? previous)
+         destination (when (= :gesture/begin operation) (gesture-ramp-destination envelope))
+         held (if (and destination (nil? previous)
                        (seq (get-in model [:event-subscribers :ramps])))
-                (subscribers/hold model [{:target :param :instance-id (:instance-id envelope) :param (:param envelope)}]
-                                  time-ms)
+                (subscribers/hold model [destination] time-ms)
                 model)
          agent? (human-holds/agent-source? (:source envelope))
          hold (when (and agent? (nil? previous))
@@ -1351,8 +1358,8 @@
                       nil)]
          (and (:session-id source) (= source (:source payload))))))
 
-(defn- device-gesture-key [{:keys [control-id gesture-id] :as payload} {:keys [operator-id]}]
-  [(cue-staging/gesture-target payload) operator-id control-id gesture-id])
+(defn- device-gesture-key [{:keys [control-id gesture-id edit-target] :as payload} {:keys [operator-id]}]
+  [(or edit-target (cue-staging/gesture-target payload)) operator-id control-id gesture-id])
 
 (defn- open-device-gesture [model [target actor control-id gesture-id]]
   (let [gesture (get-in model [:control :edit-history :open target])]
@@ -1762,6 +1769,12 @@
 (def ^:private edit-history-ops
   #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select})
 
+(defn- trusted-mixer-gesture? [{:keys [op source edit-target temporary?] :as payload}
+                              {:keys [operator-id] ::keys [x-touch-source]}]
+  (and operator-id (= :x-touch (:adapter x-touch-source)) (:session-id x-touch-source)
+       (= source x-touch-source) (gesture-ops op) (operator-levels/target? edit-target)
+       (not temporary?) (not (contains? payload :stage-id))))
+
 (defn- admit-gesture
   "A gesture naming a staged cue (#477) goes through the stage's history
   target; any other through the ordinary reducer."
@@ -1770,16 +1783,34 @@
     (cue-staging/route (cue-staging/refresh model) payload #(command %1 %2 time-ms authority))
     (command model payload time-ms authority)))
 
+(defn- finish-device-gesture [model {:keys [final-sample command-id] :as payload} time-ms authority]
+  (let [key (device-gesture-key payload authority)
+        open (open-device-gesture model key)
+        ;; The terminal has an independent slot. If the ingress queue refused
+        ;; the last absolute position, validate it here before ending the edit.
+        prior (when (and open (trusted-mixer-gesture? payload authority)
+                         (pos-int? (:sequence final-sample))
+                         (> (:sequence final-sample) (:last-sequence open)))
+                (admit-gesture model (merge (dissoc payload :final-sample :last-sequence)
+                                            (select-keys final-sample [:sequence :value])
+                                            {:op :gesture/sample :command-id (str command-id "/final-sample")})
+                               time-ms authority))
+        model (or (:model prior) model)
+        sequence (or (:last-sequence (open-device-gesture model key))
+                     (get-in model [:control :history command-id :command :last-sequence]))
+        result (admit-gesture model (cond-> payload sequence (assoc :last-sequence sequence)) time-ms authority)]
+    (cond-> result (seq (:events prior)) (update :events #(into (vec (:events prior)) %)))))
+
 (defn- dispatch-owner-command [runtime model payload time-ms authority]
-  (let [;; History travel and gestures can reach staged cue parameters (#477).
-        authority (cond-> authority (edit-history-ops (:op payload)) cue-staging/with-edit-targets)]
+  (let [authority (cond-> authority
+                    (and (:operator-id authority) (edit-history-ops (:op payload)))
+                    (-> cue-staging/with-edit-targets (update ::control/edit-targets merge operator-levels/edit-targets)))]
    (cond
-    ;; Only the staging path builds a history :edit-target (#477); a caller names a stage.
-    (contains? payload :edit-target)
+    (and (contains? payload :edit-target) (not (trusted-mixer-gesture? payload authority)))
     {:model model :events []
      :ack (merge (select-keys model [:show-id :epoch :revision])
                  {:status :rejected :command-id (:command-id payload) :code :invalid-command
-                  :message "Address a staged cue with :stage-id, not :edit-target"})}
+                  :message "An explicit edit target requires a trusted mixer gesture"})}
 
     ;; Staged cue launches (#477): stage edits share the operator history.
     (cue-staging/operations (:op payload))
@@ -1820,8 +1851,7 @@
     (dispatch-push-pad-edit runtime model payload time-ms authority)
 
     (and (= :gesture/end (:op payload)) (device-gesture-terminal? payload authority))
-    (let [gesture (open-device-gesture model (device-gesture-key payload authority))]
-      (admit-gesture model (cond-> payload gesture (assoc :last-sequence (:last-sequence gesture))) time-ms authority))
+    (finish-device-gesture model payload time-ms authority)
 
     ;; After the Push terminal and ratio-pad branches, so a Push gesture on a stage (#871) keeps them.
     (cue-staging/routes? payload)
@@ -5740,7 +5770,14 @@
                                                                      :else (submit! runtime payload))
                                                              receipt (deref reply (if deferred? 0 device-command-wait-ms)
                                                                             (cond-> {:status :pending :command-id (:command-id command)}
-                                                                              gesture? (assoc :completion reply)))]
+                                                                              gesture? (assoc :completion reply)))
+                                                             group-address (when (and x-touch? gesture?)
+                                                                             (group-channels/level-edit-address (:edit-target command)))
+                                                             receipt (cond-> receipt
+                                                                       group-address (assoc :channel-id group-address)
+                                                                       (and group-address (= :gesture/sample (:op command))
+                                                                            (= :accepted (:status receipt)))
+                                                                       (assoc :level (double (:value command))))]
                                                          (cond
                                                            (and staged-action? (#{:pending :fired} (:status receipt))
                                                                 (some? (:due-beat receipt)))

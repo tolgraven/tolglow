@@ -25,6 +25,7 @@
             [tolglow.effects.prefabs :as prefabs]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.surface.link :as surface]
+            [tolglow.operator-levels :as operator-levels]
             [tolglow.modulation :as modulation]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.lighting-capacity :as capacity]
@@ -315,12 +316,13 @@
 (defn- saved-edit-target? [target epoch]
   (when (vector? target)
     (let [[kind id param archived-epoch] target]
-      (and (string? id) (not (empty? id)) (keyword? param)
-           (case kind
-             :instance-param (= 3 (count target))
-             :unavailable-instance-param (and (= 4 (count target)) (natural? archived-epoch)
-                                              (<= archived-epoch epoch))
-             false)))))
+      (or (operator-levels/target? target)
+          (and (string? id) (not (empty? id)) (keyword? param)
+               (case kind
+                 :instance-param (= 3 (count target))
+                 :unavailable-instance-param (and (= 4 (count target)) (natural? archived-epoch)
+                                                  (<= archived-epoch epoch))
+                 false))))))
 
 (defn- validate-edit-display! [display path]
   (check! (and (map? display) (seq display)
@@ -379,6 +381,8 @@
                        (or (and (registry/finite-number? before) (registry/finite-number? after))
                            (saved-compound-edit? target before after)))
                   node-path "Invalid saved edit labels or values")
+          (when (operator-levels/target? target)
+            (check! (and (<= 0 before 1) (<= 0 after 1)) node-path "Saved mixer levels must be in [0,1]"))
           (when (contains? node :target-display)
             (validate-edit-display! (:target-display node) (conj node-path :target-display))))))
     (check! (= (set (keys generations)) (into #{} (keep :target) (vals nodes)))
@@ -612,7 +616,7 @@
       (update-in [:frame-output :universes] unpack-universes))))
 
 (defn- prepare-control-history [model]
-  (let [history (control/edit-history-snapshot model)
+  (let [history (control/edit-history-snapshot (operator-levels/settle-for-save model))
         transient-ops (cond-> #{:timeline/zoom}
                         history (into #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}))
         receipts (get-in model [:control :history])
