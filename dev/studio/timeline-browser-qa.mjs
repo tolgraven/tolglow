@@ -6,7 +6,11 @@
 // Uses the production Studio build and headless Chrome. It
 // asserts the layout and behaviour, writes stills, a recording (timeline.mp4,
 // through the system ffmpeg; FFMPEG_PATH overrides it) and report.json.
+// TIMELINE_QA_ONLY=budget measures summed main-thread rAF callback time and Room presentations.
+// Set TIMELINE_QA_HEADED=1 for a visible budget run on an available physical display.
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
+// TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
+// section geometry and raw display-frame motion without changing stock gates.
 // For TIMELINE_QA_ONLY=waveform,recording, create the waveform-study file in
 // the control directory before starting the fixture host.
 // Headless desktop Chrome is not evidence for a foreground display or iPad Safari.
@@ -15,6 +19,8 @@ import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {chromium} from 'playwright-core';
+import {measureRoom} from '../preview/room-cadence.mjs';
+import {installCallbackMeter, frameCostSummary} from './timeline-frame-cost.mjs';
 
 const [origin = 'http://127.0.0.1:4191', output = 'target/timeline-qa/out', control = 'target/timeline-qa/control'] = process.argv.slice(2);
 const only = process.env.TIMELINE_QA_ONLY;
@@ -38,11 +44,11 @@ async function state() {
   return response.json();
 }
 
-async function launch(name, {width, height, touch = false, scale = 1}) {
+async function launch(name, {width, height, touch = false, scale = 1, headed = false}) {
   const profile = resolve(output, '..', 'chrome-profile-' + name + '-' + Date.now());
   const context = await chromium.launchPersistentContext(profile, {
-    executablePath, headless: true,
-    args: ['--headless=new', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
+    executablePath, headless: !headed,
+    args: [...(headed ? [] : ['--headless=new']), ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
            '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
            '--autoplay-policy=no-user-gesture-required'],
     viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: false,
@@ -658,49 +664,45 @@ async function zoom() {
   }
 }
 
-// Main-thread cost of the timeline with the Room rendering beside it: time in
-// every animation-frame callback (the Room, Reagent renders and the timeline
-// loop) with the panel open and hidden.
+// Compare elapsed time inside main-thread rAF callbacks, including the sampler,
+// with the Timeline open and hidden. The Room sampler measures presentations separately.
 async function frameBudget() {
   // The Room renders only while its canvas is in the viewport. At 1440 x 900
   // the open timeline pushes it below the fold, so the viewport is tall enough
   // for both, and each measurement first checks that the Room is rendering.
-  const {context, page, problems} = await launch('budget', {width: 1440, height: 1440});
+  const {context, page, problems} = await launch('budget', {width: 1440, height: 1440, headed: process.env.TIMELINE_QA_HEADED === '1'});
   try {
-    await page.addInitScript(() => {
-      window.__roomActive = null;
-      document.addEventListener('tolglow-preview-activity', event => { window.__roomActive = event.detail; }, true);
-    });
-    await page.addInitScript(() => {
-      const native = window.requestAnimationFrame.bind(window);
-      const stats = window.__frameCost = {frames: [], current: 0, scheduled: false};
-      window.requestAnimationFrame = callback => native(time => {
-        if (!stats.scheduled) { stats.scheduled = true; queueMicrotask(() => { stats.frames.push(stats.current); stats.current = 0; stats.scheduled = false; }); }
-        const started = performance.now();
-        try { callback(time); } finally { stats.current += performance.now() - started; }
-      });
-    });
+    await page.addInitScript(installCallbackMeter);
     await ready(page);
     await page.bringToFront();
-    assert.ok(await page.locator('#preview-panel canvas').count() >= 1, 'the Room is mounted beside the timeline');
+    const canvas = page.locator('#preview-panel #preview');
+    await canvas.waitFor({state: 'visible'});
+    await page.waitForFunction(() => document.querySelector('#preview')?.tolglowPreview?.ready,
+      null, {timeout: 90000});
     const measure = async ms => {
-      await page.waitForFunction(() => window.__roomActive === true, null, {timeout: 10000});
-      await page.evaluate(() => { window.__frameCost.frames.length = 0; });
-      const frames = motion(await page.evaluate(ms => new Promise(done => {
-        const out = []; const read = t => { out.push([t, -out.length]); if (t - out[0][0] < ms) requestAnimationFrame(read); else done(out); };
-        requestAnimationFrame(read);
-      }), ms));
-      const costs = (await page.evaluate(() => window.__frameCost.frames.slice())).sort((a, b) => a - b);
-      const at = q => costs[Math.min(costs.length - 1, Math.floor(costs.length * q))];
-      const roomRendering = await page.evaluate(() => window.__roomActive === true);
-      assert.ok(roomRendering, 'the Room kept rendering through the measurement');
-      return {frames: costs.length, roomRendering, callbackMs: {median: at(0.5), p95: at(0.95), max: costs.at(-1)}, frameIntervalMs: frames.frameMs};
+      const visible = await page.evaluate(() => ['#preview', '#timeline-panel'].every(selector => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+      }));
+      assert.ok(visible, 'the Room and Timeline panel are both in the viewport');
+      const {passDiagnostic, ...room} = await page.evaluate(measureRoom, ms);
+      assert.ok(room.presented.frames >= 2, 'the Room presented successive frames');
+      assert.equal(passDiagnostic.interrupted, false, 'the Room stayed active during the sample');
+      // A headless run can qualify the measurement but only a foreground run
+      // can measure physical-device presentation. Preserve this in the report.
+      assert.deepEqual(room.invalid.filter(reason => reason !== 'headless browser has no foreground display'), []);
+      const rows = passDiagnostic.rows;
+      return {frames: rows.length, callbacks: rows.reduce((sum, row) => sum + row.callbacks, 0),
+        roomRendering: true, callbackMs: frameCostSummary(rows),
+        frameIntervalMs: {median: room.windowRaf.p50Ms, p95: room.windowRaf.p95Ms}, room};
     };
     await sleep(2000);
     const open = await measure(8000);
+    await page.screenshot({path: join(output, 'timeline-room-open.png')});
     await page.locator('#timeline-panel').getByRole('button', {name: 'Hide', exact: true}).click();
     await sleep(1000);
     const hidden = await measure(8000);
+    await page.screenshot({path: join(output, 'timeline-room-hidden.png')});
     await page.locator('#timeline-panel').getByRole('button', {name: 'Show', exact: true}).click();
     report.measurements.frameBudget = {viewport: '1440x1440 @1x', roomRendering: true, timelineOpen: open, timelineHidden: hidden,
       addedMedianMs: open.callbackMs.median - hidden.callbackMs.median, addedP95Ms: open.callbackMs.p95 - hidden.callbackMs.p95};
@@ -776,11 +778,65 @@ async function recording() {
   pass('recording written', {file: 'timeline.mp4', ...report.measurements.recording});
 }
 
+async function desktopDiagnostics() {
+  const {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion} =
+    await import('./timeline-desktop-diagnostics.mjs');
+  const {context, page, problems} = await launch('desktop-diagnostics', {width: 1440, height: 900, scale: 2});
+  try {
+    const observer = await observeState(page, context);
+    await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+    await page.locator('#timeline-panel .timeline-grid .timeline-layer').waitFor({state: 'attached', timeout: 30000});
+    await setTempo(page, 120);
+    // If the analyzer fails to produce a boundary, motion can still be
+    // measured. The geometry qualification below reports that absence.
+    try {
+      await page.locator('#timeline-panel .timeline-section[data-source=causal]').first().waitFor({timeout: 20000});
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+    }
+    await sleep(1500);
+    const probes = [];
+    for (let i = 0; i < 8; i++) {
+      probes.push(await captureGeometry(page));
+      await sleep(100);
+    }
+    const frames = await captureMotion(page, 3000);
+    const {samples, faults} = await observer.evidence();
+    const sources = samples.filter(sample => sample.at >= probes[0].at - 120 && sample.at <= frames.at(-1).at + 35);
+    const geometry = probes.map(probe => compareGeometry(probe, sources));
+    const movement = compareMotion(frames, sources);
+    report.measurements.desktopDiagnostics = {geometry, movement, faults,
+      // The stock phrase gate also checks predicted boundaries.
+      originalPhraseGate: 'unmeasured',
+      confirmedPhraseGate: geometry.some(row => row.status === 'aligned-with-owner-off-phrase') ? 'failed' :
+        geometry.some(row => row.status === 'aligned-with-owner-on-phrase') ? 'passed' : 'unqualified',
+      originalMovedFractionGate: movement.movedFraction === null ? 'unqualified' :
+        movement.movedFraction > 0.9 ? 'passed' : 'failed'};
+    // Preserve the data before assertions, including on the failing run.
+    writeFileSync(join(output, 'desktop-diagnostics-trace.json'),
+      JSON.stringify({probes, frames, sources, faults}, null, 2));
+    await page.screenshot({path: join(output, 'desktop-diagnostics.png')});
+    assert.deepEqual(faults, [], 'the observer reconstructed the acknowledged projections');
+    assert.ok(geometry.every(row => row.status !== 'mismatch'), 'causal sections and ruler match the owner beat coordinates');
+    assert.ok(geometry.some(row => row.status.startsWith('aligned-with-owner')), 'a stable owner view qualified the section comparison');
+    assert.equal(movement.invalidFrames, 0, 'display frames have finite positions and increasing timestamps');
+    assert.equal(movement.unpaired, 0, 'display intervals have comparable playing owner samples');
+    assert.equal(movement.beyondCommit + movement.backwards, 0, 'the ruler stays forward and behind the acknowledged beat');
+    assert.equal(movement.unsettled, 0, 'the ruler settles at the latest acknowledged beat when delivery stalls');
+    assert.ok(movement.intermediate > 0, 'fresh samples qualified at least one rendered interpolation step');
+    assert.deepEqual(problems, []);
+    pass('desktop diagnostics verified owner alignment and bounded interpolation', report.measurements.desktopDiagnostics);
+  } finally { await context.close(); }
+}
+
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, budget: frameBudget, waveform, 'waveform-legacy': waveformLegacy, recording};
+  phone, zoom, budget: frameBudget, waveform, 'waveform-legacy': waveformLegacy,
+  recording, 'desktop-diagnostics': desktopDiagnostics};
 try {
   for (const [name, step] of Object.entries(steps)) {
-    if (only ? only.split(',').includes(name) : name !== 'waveform-legacy' && (name !== 'waveform' || waveformStudy)) await step();
+    const enabled = only ? only.split(',').includes(name) :
+      name !== 'desktop-diagnostics' && name !== 'waveform-legacy' && (name !== 'waveform' || waveformStudy);
+    if (enabled) await step();
   }
   report.result = 'passed';
 } catch (error) {

@@ -21,7 +21,7 @@
     tolglow.composition.tween-test tolglow.composition.envelope-test
     tolglow.composition.sequence-test tolglow.composition.macro-test
     tolglow.composition.sequence-edit-test
-    tolglow.composition.response-test tolglow.native-composition-test tolglow.typed-layers-host-test
+    tolglow.composition.response-test tolglow.native-composition-test tolglow.typed-layers-host-test tolglow.effects.post-test
     tolglow.composition.handover-test tolglow.ramp-handover-test
     tolglow.composition.follower-test tolglow.knob-follower-test
     tolglow.automation.random-test tolglow.automation.policy-test tolglow.automation.launch-params-test
