@@ -773,6 +773,64 @@
           (is (= {} (get-in (transit/decode (:body state)) [rules/settings-scope :overrides])))))
       (finally (show/stop! rt)))))
 
+(deftest a-restored-legacy-density-row-can-be-cleared-with-its-projected-order
+  (let [pair [:tube :wash]
+        other-pair [:profile-a :profile-b]
+        density-row [:settings rules/settings-scope :overrides pair :density]
+        legacy [:blocks]
+        expanded [:blocks :sample-point]
+        reordered [:sample-point :blocks]
+        model (assoc-in (target-model typed-target) [:settings rules/settings-scope]
+                        {:schema "xrig-rules/1" :overrides {pair {:density legacy}
+                                                          other-pair {:zoom footprint-order}}})]
+    (doseq [surface [:repl :studio]]
+      (testing (name surface)
+        (let [runtime (show/create-runtime {:model model :recovery false})
+              tick (atom 0)
+              submit! (fn [type payload]
+                        (let [reply (show/submit! runtime type payload)]
+                          (show/tick! runtime (swap! tick inc))
+                          reply))
+              app (web/app {:snapshot! (fn [_] (show/snapshot runtime))
+                            :heartbeat! (constantly nil) :submit! submit!})
+              uri "/api/settings"
+              headers {"host" "localhost" "accept" "application/transit+json"
+                       "content-type" "application/transit+json"}
+              current #(get-in (show/snapshot runtime) density-row)
+              edit! (fn [expected order]
+                      (let [payload (settings-message {:fixture-pair pair :attribute :density
+                                                       :expected-order expected :order order})]
+                        (if (= surface :studio)
+                          (let [body (transit/encode payload)
+                                response (app {:request-method :post :uri uri :headers headers
+                                               :body (ByteArrayInputStream. (.getBytes ^String body "UTF-8"))})]
+                            (transit/decode (:body response)))
+                          (deref (submit! :settings payload) 1000 {}))))]
+          (try
+            (let [checkpoint (show/export-show-source runtime)
+                  restored (deref (submit! :import {:source checkpoint}) 1000 {})
+                  projected (if (= surface :studio)
+                              (get-in (transit/decode (:body (app {:request-method :get :uri uri :headers headers})))
+                                      (rest density-row))
+                              (current))]
+              (is (= :accepted (:status restored)))
+              (is (= legacy projected))
+              (is (= :accepted (:status (edit! projected nil))))
+              (is (nil? (current))))
+            (let [ack (edit! nil legacy)]
+              (is (= :rejected (:status ack)))
+              (is (= [:order] (get-in ack [:details :path]))))
+            (is (= :accepted (:status (edit! nil reordered))))
+            (doseq [stale [expanded legacy]]
+              (let [ack (edit! stale nil)]
+                (is (= :rejected (:status ack)))
+                (is (= :stale-capability-rule (get-in ack [:details :code])))
+                (is (= reordered (current)))))
+            (is (= :accepted (:status (edit! reordered nil))))
+            (is (= {other-pair {:zoom footprint-order}}
+                   (get-in (show/snapshot runtime) [:settings rules/settings-scope :overrides])))
+            (finally (show/stop! runtime))))))))
+
 (defn- cameo-head [fixture-type]
   (first (filter #(= fixture-type (:fixture-type-id %)) (gig/fixtures))))
 
