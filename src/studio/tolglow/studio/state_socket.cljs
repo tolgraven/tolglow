@@ -113,16 +113,24 @@
 (rf/reg-sub-raw :studio/remote-result
   ;; Results arrive on the :remote frame lane, outside app-db, so a changing
   ;; result re-renders only its own readers.
-  (fn [_ [_ query]]
+  (fn [_ [_ query mode]]
     (let [active? (volatile! false)
+          cached-entry (volatile! nil)
           lane (frame-stream/published-ref :remote)]
       (ratom/make-reaction
         (fn []
-          (when-not @active?
-            (vreset! active? true)
-            (swap! demand update query (fnil inc 0))
-            (update-interest!))
-          (get-in @lane [:value :results query]))
+          (let [result (get-in @lane [:value :results query])]
+            (when-not @active?
+              (vreset! active? true)
+              ;; A new lease receives a full response even if the show is
+              ;; paused. Ignore the old entry, allowing an equal new entry.
+              (when (and (= :fresh mode) (not (contains? @demand query)))
+                (vreset! cached-entry result))
+              (swap! demand update query (fnil inc 0))
+              (update-interest!))
+            (when-not (identical? @cached-entry result)
+              (when (and @cached-entry result) (vreset! cached-entry nil))
+              result)))
         :on-dispose (fn [_] (when @active? (release! query)))))))
 
 (rf/reg-sub :studio/remote

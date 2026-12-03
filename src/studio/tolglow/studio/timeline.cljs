@@ -538,7 +538,7 @@
   (r/track!
    (fn []
      (let [request (window-request @(rf/subscribe [::settings]))
-           result @(rf/subscribe [:studio/remote-result [query-id request]])
+           result @(rf/subscribe [:studio/remote-result [query-id request] :fresh])
            status (cond (socket/behind? result) :stale
                         (:error result) :error
                         (nil? result) :loading
