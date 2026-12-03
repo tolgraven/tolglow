@@ -324,11 +324,11 @@
 
 (defn advance-shapes
   "The capture thread's share of audio-shaped LFOs (#676): feed one block to
-  the extractor bank for the requested specs ({lfo-id spec-with-:digest}; a
+  the extractor bank for the requested specs (with digest and generation; a
   spec that fails validation is skipped). Returns [bank jobs]. Window-end
   analysis is not done here; hand the jobs to a `shape-worker`."
   [bank specs block]
-  (let [specs (into {} (filter (fn [[_ spec]] (empty? (shape/validate-spec (dissoc spec :digest)))))
+  (let [specs (into {} (filter (fn [[_ spec]] (empty? (shape/validate-spec (dissoc spec :digest :extractor-generation)))))
                     (when (map? specs) specs))
         {:keys [bank jobs]} (shape/advance-bank (or bank (shape/new-bank (:sample-rate block))) specs block)]
     [bank jobs]))

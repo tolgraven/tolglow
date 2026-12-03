@@ -64,10 +64,11 @@ refused with the reason.
    0.88–1.0.
 
 The worker hands the newest extraction per LFO to the show through a mailbox
-that keeps only the latest per LFO, tagged with the capture run and the
-extractor spec it was measured under. The owner ignores an extraction for an
-LFO that no longer exists, for an older spec (a band changed since) or for a
-sequence it already committed.
+that keeps only the latest per LFO. Each result carries the capture run, the
+extractor spec's digest and the generation that opened its window. Changing
+extraction settings discards the open window. The owner rejects results from
+earlier generations, including after switching back to a previous band or
+removing and recreating an LFO. Morph-only edits leave the generation intact.
 
 ## How it morphs
 
