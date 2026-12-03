@@ -4,6 +4,7 @@
   re-frame events, undo checkpoints and requests. Geometry is the shared
   `tolglow.rig.placement`, the same functions the REPL uses."
   (:require [clojure.string :as str]
+            [cognitect.transit :as transit]
             [re-frame.core :as rf]
             [tolglow.rig.placement :as placement]
             [tolglow.studio.checkbox :as checkbox]
@@ -63,6 +64,15 @@
               (str (str/capitalize (name axis)) " minimum must be below its maximum."))))
         [:pan :tilt]))
 
+(defn set-motor-rate
+  "Edit one measured axis. An empty map overrides a fixture type's rates at the first rig save."
+  [fixture axis rate]
+  (let [path [:calibration :motor-rate-deg-per-sec]]
+    (cond
+      (some? rate) (assoc-in fixture (conj path axis) rate)
+      (contains? (get-in fixture path) axis) (update-in fixture path dissoc axis)
+      :else fixture)))
+
 (defn reverse-axis [fixture axis on?]
   (if (contains? (:channels fixture) axis)
     (update-in fixture [:channels axis] placement/reverse-channel on?) fixture))
@@ -118,9 +128,22 @@
                            (<= 0 home 1) (str "Home (0°) is at " (round (* 100 home) 1) " % of travel, DMX " (js/Math.round (* 255 home)) ".")
                            :else "Home (0°) is outside this travel range.")]]))
 
+(defn- motor-rate-fields [fixture error]
+  [:fieldset.rig-axis {:aria-label "Motor rates"}
+   [:legend "Motor rates"]
+   [:div.rig-vector-fields
+    (for [axis [:pan :tilt]
+          :let [rate (get-in fixture [:calibration :motor-rate-deg-per-sec axis])
+                value (if (or (transit/bigdec? rate) (transit/bigint? rate)) (aget rate "rep") rate)]]
+      ^{:key axis}
+      [fields/number-field (str (str/capitalize (name axis)) " motor rate · °/s") value [:rig-editor/motor-rate axis]
+       {:optional? true :step "any" :placeholder "Unmeasured"}])]
+   [:p.small.muted "Leave unmeasured axes blank. Arrive together uses both rates."]
+   (when error [:p.fixture-invalid {:role "alert"} error])])
+
 (defn mount-panel
   "Mounting and axis calibration of the selected fixture."
-  [fixture]
+  [fixture motor-rate-error]
   (let [kind (placement/mounting (:rotation-deg fixture [0 0 0]))]
     [:section.rig-path-form {:aria-label "Fixture mounting"}
      [:div.panel-top [:span.section-label "MOUNTING"] [:span.small.muted (name kind)]]
@@ -129,7 +152,8 @@
                          [:wall-left "Left wall"] [:wall-right "Right wall"] [:wall-front "Front wall"]]]
         ^{:key key} [:button.button {:on-click #(dispatch! [:rig-editor/mount key])} label])]
      [:p.small.muted "The orange line is the home beam (pan 0°, tilt 0°); the blue line is the mounting axis. With Aim home, drag a fixture to point its home beam. The rotation fields above give exact angles."]
-     (when (moving? fixture) [:<> [axis-fields fixture :pan] [axis-fields fixture :tilt]])
+     (when (moving? fixture) [:<> [motor-rate-fields fixture motor-rate-error]
+                             [axis-fields fixture :pan] [axis-fields fixture :tilt]])
      (when-let [axes (missing-calibration fixture)]
        [:p.fixture-invalid (str "Enter the documented " (str/join " and " axes) " range before saving.")])]))
 
