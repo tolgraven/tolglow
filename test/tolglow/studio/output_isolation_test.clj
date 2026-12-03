@@ -492,10 +492,10 @@
                 (is (= 2 @blocked) "Both writers stayed blocked across every frame")
                 (is (< epoch (get-in @(:state runtime) [:model :epoch])) "The import changed the show epoch")
                 (is (empty? @(:devices runtime)) "The epoch change retired both sessions")
-                (is (pos? (:pending (retirements runtime)))
-                    "The session whose writer holds its lock is still closing, off the render thread")
-                (is (contains? (:closing (retirements runtime)) "direct-push"))
-                (is (= 2 (+ (:pending (retirements runtime)) (:retired (retirements runtime)))))
+                (let [{:keys [pending retired closing]} (retirements runtime)]
+                  (is (pos? pending) "The session whose writer holds its lock is still closing, off the render thread")
+                  (is (contains? closing "direct-push"))
+                  (is (= 2 (+ pending retired))))
                 (testing "a session ID is not reused while its previous session is closing"
                   (reset! block? false)
                   (is (= {:session-id "direct-push" :code :device/closing}
