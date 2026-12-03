@@ -290,8 +290,34 @@ fully patched layout for each source head. In the REPL, pass the target’s
 exported show model to `fallback/candidates`. Studio’s **Rig & space → Fixture
 fallback order** edits the Aim and Zoom preferences. The Studio workflow for
 assigning target layouts belongs to [cross-rig translation #883](https://github.com/tolgraven/tolglow/issues/883).
-Reverse pixel sampling, spatial resampling and strip/matrix remapping are
-tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
+
+### Sample explicit pixel points onto single heads
+
+Use the reverse density candidate when each conventional head should carry
+the cue at one known pixel. Give each destination fixture a source layout and
+the zero-based index of the pixel in wire order. This example samples the fifth
+pixel of each showcase tube onto its matched 2023 gig wash. `pixel-chase` and
+`pixel-cue` are the authored effect and cue on those tubes.
+
+```clojure
+(fallback/candidates (gig/model)
+  {:attribute :density
+   :source-rig (:rig (showcase/model))
+   :source-samples {:wash-5 {:layout-id :tube-5 :pixel-index 4}
+                    :wash-6 {:layout-id :tube-6 :pixel-index 4}
+                    :wash-7 {:layout-id :tube-7 :pixel-index 4}}
+   :effect pixel-chase
+   :cue pixel-cue})
+```
+
+The `:sample-point` candidate reports each destination head, layout, pixel
+index and source pixel ID. It carries the selected pixels' explicitly targeted,
+fixture-independent color and dimmer expressions, including their beat timing.
+A write that only addresses another pixel in one of the matched layouts is
+omitted. A missing point, an unpatched destination or an output addressed
+outside the matched layouts causes a refusal. The REPL returns a portable cue
+and a predicted look for the destination heads. Block averaging, spatial
+resampling and strip/matrix remapping are tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
 
 ### Sample a gradient parameter
 

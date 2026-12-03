@@ -306,14 +306,17 @@
 
 (def ^:private tube-layout-ids [:tube-5 :tube-6 :tube-7])
 
+(defn- step-levels [ids]
+  (map-indexed (fn [i id]
+                 (fx/intensity (fx/pulse {:period {:beats 4} :duty 0.25
+                                          :phase (- (/ i 4.0)) :high 0.6})
+                               {:targets [id]}))
+               ids))
+
 (defn- head-step-effect []
   (apply fx/effect :wash-step-effect {:targets wash-ids}
          (fx/color [1.0 0.0 0.0] {:targets wash-ids})
-         (map-indexed (fn [i id]
-                        (fx/intensity (fx/pulse {:period {:beats 4} :duty 0.25
-                                                 :phase (- (/ i 4.0)) :high 0.6})
-                                      {:targets [id]}))
-                      wash-ids)))
+         (step-levels wash-ids)))
 
 (defn- blocks-case []
   (let [source (gig/model)
@@ -400,6 +403,78 @@
     (is (= :blocks (:default (pick-gradient (fx/saw {:period {:beats 4}})))))
     (is (= :blocks-need-fixture-independent-outputs
            (:reason (pick-gradient (fx/position :x)))))))
+
+(defn- point-sample-case []
+  (let [source (showcase-show/model)
+        destination (gig/model)
+        points (mapv #(nth (layout-heads source %) 4) tube-layout-ids)
+        neighbors (mapv #(nth (layout-heads source %) 5) tube-layout-ids)
+        scope (into points neighbors)]
+    {:source source :destination destination :points points :neighbors neighbors
+     :request {:attribute :density :source-rig (:rig source)
+               :source-samples (zipmap wash-ids (mapv #(hash-map :layout-id % :pixel-index 4) tube-layout-ids))
+               :effect (apply fx/effect :tube-step-effect {:targets scope}
+                              (fx/color [1.0 0.0 0.0] {:targets scope})
+                              (fx/intensity 0.8 {:targets neighbors}) (step-levels points))
+               :cue {:id :sampled-tube-steps :version 1 :effect-id :tube-step-effect :effect-version 1
+                     :selector {:fixture-ids scope}}}}))
+
+(deftest explicit-pixel-samples-carry-beat-steps-onto-single-heads
+  (let [{:keys [source destination points neighbors request]} (point-sample-case)
+        beats [0.25 1.25 2.25 3.25]
+        levels [[153 0 0] [0 153 0] [0 0 153] [0 0 0]]
+        ambient {:effect (fx/effect :bystander-look {:targets [:wash-4]}
+                                    (fx/color [0 0 1]) (fx/intensity 0.5))
+                 :cue {:id :bystander :version 1 :effect-id :bystander-look :effect-version 1}}
+        result (substitution/candidates destination request)]
+    (is (= :sample-point (:default result)) (pr-str (dissoc result :candidates)))
+    (when-let [{:keys [effect cue report predicted-look] :as proposal} (first (:candidates result))]
+      (is (= wash-ids (:targets effect) (get-in cue [:selector :fixture-ids])))
+      (is (= (set wash-ids) (set (keys predicted-look))))
+      (is (= (mapv (fn [head layout pixel] {:target-id head :source-layout-id layout
+                                            :pixel-index 4 :source-id pixel})
+                   wash-ids tube-layout-ids points) report))
+      (is (= (:outputs (head-step-effect)) (:outputs effect)))
+      (doseq [bpm [60 120]]
+        (testing (str bpm " BPM")
+          (let [source-samples (varied-tempo-capture source bpm [request] beats)
+                oracle (varied-tempo-capture destination bpm
+                                              [ambient {:effect (head-step-effect) :cue step-cue :launch-ms 3003}] beats)
+                actual (varied-tempo-capture destination bpm [ambient (assoc proposal :launch-ms 3003)] beats)]
+            (is (= levels (mapv #(mapv first %) (captured-rgb source points source-samples))))
+            (is (= (vec (repeat 4 (vec (repeat 3 [204 0 0]))))
+                   (captured-rgb source neighbors source-samples)))
+            (is (= levels (mapv :dimmers oracle) (mapv :dimmers actual)))
+            (is (= (mapv :packets oracle) (mapv :packets actual)))
+            (is (every? #{#{:bystander :sampled-tube-steps}} (map :instance-cues actual)))
+            (is (= (vec (repeat 4 [[0 0 255]])) (captured-rgb destination [:wash-4] actual)))))))))
+
+(deftest point-sampling-refuses-missing-points-and-outputs-outside-its-scope
+  (let [{:keys [destination points request]} (point-sample-case)
+        reason #(:reason (substitution/candidates destination %))]
+    (doseq [mapping ["tube-5" {}
+                     (assoc-in (:source-samples request) [:wash-5 :pixel-index] -1)
+                     (assoc (:source-samples request) :absent {:layout-id :tube-5 :pixel-index 4})]]
+      (is (= :invalid-point-sampling (reason (assoc request :source-samples mapping)))))
+    (is (= :invalid-point-sampling (reason (assoc request :target-ids [:wash-5 :wash-6 :wash-8]))))
+    (doseq [point [{:layout-id :tube-5 :pixel-index 10} {:layout-id :missing :pixel-index 4}]]
+      (is (= :incompatible-source-point (reason (assoc-in request [:source-samples :wash-5] point)))))
+    (is (= :incompatible-source-point
+           (reason (update-in request [:source-rig :fixtures] #(filterv (fn [fixture] (not= (first points) (:id fixture))) %)))))
+    (is (= :incompatible-source-point
+           (reason (update-in request [:source-rig :fixtures]
+                             #(mapv (fn [head] (cond-> head (= (first points) (:id head)) (assoc :pixel-index 3))) %)))))
+    (is (= :invalid-effect (reason (assoc-in request [:effect :targets] :all))))
+    (is (= :unsupported-point-sample-scope
+           (reason (assoc-in request [:cue :selector :fixture-ids] (subvec points 0 2)))))
+    (is (= :point-samples-need-explicit-rgb-outputs
+           (reason (assoc-in request [:effect :outputs 0 :targets] [:tube-4-head-5]))))
+    (is (= :point-samples-need-fixture-independent-outputs
+           (reason (assoc-in request [:effect :outputs 2 :value] (fx/position :x)))))))
+
+(deftest saved-block-order-predates-the-point-sample-candidate
+  (let [value {:schema "xrig-rules/1" :overrides {[:wash :tube] {:density [:blocks]}}}]
+    (is (= [:blocks :sample-point] (get-in (rules/settings value) [:overrides [:wash :tube] :density])))))
 
 (deftest calibrated-zoom-translates-degrees-in-dmx-order
   (let [definition (effect 0.75)
