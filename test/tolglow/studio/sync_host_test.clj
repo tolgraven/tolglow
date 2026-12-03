@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is]]
             [clojure.data.json :as json]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [ring.adapter.jetty :as jetty]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
@@ -211,6 +212,58 @@
       (if-let [ready (check)] ready
           (if (< (System/nanoTime) deadline) (do (Thread/sleep 15) (recur))
               (throw (ex-info "Timed out waiting for Live bridge" {})))))))
+
+(deftest legacy-repl-midi-clock-start-saves-the-actual-endpoints
+  (let [dir (.toFile (Files/createTempDirectory "tolglow-coremidi-restore-" (make-array FileAttribute 0)))
+        helper (io/file dir "midi-bridge")
+        catalog (io/file dir "ports")
+        opens (io/file dir "opened")]
+    (try
+      (spit helper (str "#!/bin/sh\n"
+                        "while read -r req op a b; do\n"
+                        "  case \"$op\" in\n"
+                        "    hello) printf '%s ok 1\\n' \"$req\" ;;\n"
+                        "    list) while IFS= read -r row; do printf '%s port %s\\n' \"$req\" \"$row\"; done < \"${0%/*}/ports\"; printf '%s ok\\n' \"$req\" ;;\n"
+                        "    open) printf '%s %s\\n' \"$a\" \"$b\" >> \"${0%/*}/opened\"; printf '%s ok\\n' \"$req\" ;;\n"
+                        "    close) printf '%s ok\\n' \"$req\" ;;\n"
+                        "  esac\n"
+                        "done\n"))
+      (spit catalog "0 input 10 436c6f636b\n1 output 30 466565646261636b\n")
+      (assert (.setExecutable helper true))
+      (let [runtime (show/create-runtime {:core-midi-bridge (.getPath helper) :workspace-options nil :recovery false})
+            sync! #(show/sync-action! runtime %1 %2)
+            start! #(do (sync! :start {})
+                        (is (session/flush! (connections/sync (:connections runtime)))))]
+        (try
+          (sync! :configure {:selected-source :midi-clock
+                             :midi {:enabled? true :input-index 0 :expected-input-name "Clock"
+                                    :output-index 1 :expected-output-name "Feedback"}})
+          (start!)
+          (is (= ["10 30"] (str/split-lines (slurp opens))))
+          (is (:stopped? (sync! :stop {})))
+          (let [saved (show/export-show runtime)
+                midi (get-in saved [:model :integrations :sync :config :midi])]
+            (is (= {:input-port-id "coremidi:10" :output-port-id "coremidi:30"}
+                   (select-keys midi [:input-port-id :output-port-id])))
+            (is (nil? (:input-index midi)))
+            (is (nil? (:output-index midi)))
+            (spit catalog (str "0 input 20 436c6f636b\n1 output 40 466565646261636b\n"
+                               "2 input 10 52656e616d6564\n3 output 30 52656e616d6564\n"))
+            (let [reply (show/submit! runtime :import {:source (pr-str saved)})]
+              (show/tick! runtime 0)
+              (is (= :accepted (:status (deref reply 3000 nil)))))
+            (start!)
+            (is (= ["10 30" "10 30"] (str/split-lines (slurp opens))))
+            (is (:stopped? (sync! :stop {})))
+            (spit catalog "0 input 20 436c6f636b\n1 output 40 466565646261636b\n2 output 30 52656e616d6564\n")
+            (sync! :start {})
+            (let [status (await-live #(let [state (sync! :status {})]
+                                        (when (#{:running :error} (:state state)) state)))]
+              (is (= :error (:state status)))
+              (is (re-find #"Selected CoreMIDI endpoint is unavailable" (get-in status [:last-error :message] "")))
+              (is (= ["10 30" "10 30"] (str/split-lines (slurp opens))))))
+          (finally (show/stop! runtime))))
+      (finally (doseq [file (reverse (file-seq dir))] (io/delete-file file true))))))
 
 (defn- with-fresh-live-peer! [callback port check!]
   (let [command ["node" "test/js/ableton-live/behavioral_host.js" callback (str port)]
