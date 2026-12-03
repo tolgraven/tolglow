@@ -529,3 +529,41 @@ test("pad hits on the launcher track are live input until a clip plays there, th
   live.play(0, 0);
   assert.equal(live.adapter.midi({ ...hit }).origin, "live-playback", "the recorded pad clip replaying");
 });
+
+test("adjacent Arrangement ranges use Live's timing precision", () => {
+  for (const [nextBeat, expected] of [[0.3, "executed"], [0.3 - 1 / 960, "rejected"]]) {
+    const live = liveSet({tracks: [{name: "Tolglow run a", clip: true}]});
+    const track = live.song.tracks[0], source = track.slots[0].clip;
+    source.props.length = 0.2;
+    const api = live.api({id: track.id});
+    api.call("duplicate_clip_to_arrangement", "id " + source.id, nextBeat);
+    const receipt = live.request("place-clip", {"track-id": "track:" + track.id,
+      "expected-name": track.props.name, "clip-id": "clip:" + source.id, "arrangement-beat": 0.1});
+    assert.equal(receipt.status, expected);
+    if (expected === "rejected") assert.equal(receipt.error.code, "placement-overlap");
+  }
+});
+
+test("a full triplet has independently rounded duration and Arrangement endpoints", () => {
+  const live = liveSet({tracks: [{name: "Tolglow run a", clip: true}]});
+  const track = live.song.tracks[0], source = track.slots[0].clip;
+  source.props.length = Math.fround(2 / 3);
+  const api = live.session.api;
+  live.session.api = selector => {
+    const object = api(selector);
+    if (object.id === track.id) {
+      const call = object.call;
+      object.call = (method, ...args) => {
+        const result = call(method, ...args);
+        if (method === "duplicate_clip_to_arrangement") {
+          live.entities[track.props.arrangement_clips.at(-1)].props.end_time = Math.fround(1 + 2 / 3);
+        }
+        return result;
+      };
+    }
+    return object;
+  };
+  const receipt = live.request("place-clip", {"track-id": "track:" + track.id, "clip-id": "clip:" + source.id,
+    "expected-name": track.props.name, "arrangement-beat": 1});
+  assert.equal(receipt.status, "executed");
+});

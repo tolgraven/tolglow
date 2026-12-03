@@ -2,6 +2,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
+const { liveSet } = require("./live_set_fixture.js");
 const { createBridge, loopbackUrl } = require("../../../resources/devices/ableton-live/node_bridge.js");
 
 function post(port, body, headers = {}) {
@@ -56,6 +59,89 @@ test("timeout is indeterminate, duplicate is not retried, and late receipt can r
     assert.equal((await post(port, request)).body.status, "executed"); assert.equal(sent.length, 1);
   } finally { await bridge.stop(); }
 });
+
+const fractionalBeat = 512 + 1 / 960;
+const legacyContext = { module: { exports: {} } };
+const sessionSource = readFileSync(require.resolve("../../../resources/devices/ableton-live/live_session.js"), "utf8");
+runInNewContext("Math.fround = undefined;\n" + sessionSource, legacyContext);
+const LegacySession = legacyContext.module.exports.Session;
+const placementCases = [
+  { label: "a missing copy", beat: 16.375, copy: () => {} },
+  { label: "a shortened copy", beat: 16.375, copy: (duplicate, source, beat) => duplicate(source, beat, 0.25) },
+  { label: "an extended copy", beat: 16.375, copy: (duplicate, source, beat) => duplicate(source, beat, 6.375) },
+  { label: "a neighboring MIDI tick", beat: fractionalBeat,
+    copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat + 1 / 960)) },
+  { label: "an unrelated copy with the same name and length", beat: 16.375,
+    copy: (duplicate, _source, beat, other) => duplicate(other, beat) },
+  { label: "two concurrent copies on the same track", beat: 16.375,
+    copy: (duplicate, source, beat, other) => { duplicate(source, beat); duplicate(other, beat + 8); } },
+  { label: "the requested copy with Live's float beat", beat: fractionalBeat, executed: true,
+    copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat)) },
+  { label: "a float tie that rounds down to the even value", beat: 512 + 1 / 32768, executed: true,
+    copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat)) },
+  { label: "a float tie that rounds up to the even value", beat: 512 + 3 / 32768, executed: true,
+    copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat)) }
+];
+
+for (const placement of placementCases) {
+  test(`place-clip checks ${placement.label} through loopback`, async () => {
+    const live = liveSet({ tracks: [{ name: "Tolglow run a", clip: true }, { name: "Another track", clip: true }] });
+    Object.setPrototypeOf(live.session, LegacySession.prototype);
+    const [track, otherTrack] = live.song.tracks;
+    const edited = track.slots[0].clip;
+    const other = otherTrack.slots[0].clip;
+    for (const clip of [edited, other]) {
+      clip.props.name = "A run [r.1]";
+      clip.props.length = 5.375;
+    }
+    edited.notes.push({ note_id: 1, pitch: 60, start_time: 1.25, duration: 0.75, velocity: 113, mute: 0 });
+    other.notes.push({ ...edited.notes[0], note_id: 2, pitch: 65 });
+    const api = live.session.api;
+    let copyCalls = 0;
+    live.session.api = where => {
+      const object = api(where);
+      if (object.id === track.id) {
+        const call = object.call;
+        object.call = (method, ...args) => {
+          if (method !== "duplicate_clip_to_arrangement") return call(method, ...args);
+          copyCalls++;
+          const duplicate = (clipId, beat, returnedLength) => {
+            const result = call(method, clipId, beat);
+            if (returnedLength !== undefined) {
+              const placed = live.entities[track.props.arrangement_clips.at(-1)];
+              placed.props.length = returnedLength;
+              placed.props.end_time = beat + returnedLength;
+            }
+            return result;
+          };
+          return placement.copy(duplicate, args[0], args[1], "id " + other.id);
+        };
+      }
+      return object;
+    };
+    const bridge = testBridge({ sendToMax: (_, text) => bridge.receive(live.adapter.handle(JSON.parse(text))) });
+    const { port } = await startTestBridge(bridge);
+    try {
+      const request = scoped({ id: "place-edited-take", op: "place-clip", payload: {
+        "track-id": "track:" + track.id, "expected-name": "Tolglow run a",
+        "clip-id": "clip:" + edited.id, "arrangement-beat": placement.beat
+      } });
+      const { body: receipt } = await post(port, request);
+      if (placement.executed) {
+        assert.equal(receipt.status, "executed");
+        assert.deepEqual(receipt.result, { "arrangement-beat": placement.beat });
+        const placed = live.entities[track.props.arrangement_clips[1]];
+        assert.equal(placed.props.start_time, Math.fround(placement.beat));
+        assert.notEqual(placed.notes[0].note_id, edited.notes[0].note_id);
+      } else {
+        assert.equal(receipt.status, "indeterminate");
+        assert.equal(receipt.error.code, "placement-unconfirmed");
+      }
+      assert.deepEqual((await post(port, request)).body, receipt);
+      assert.equal(copyCalls, 1, "the bridge must not repeat a possibly applied write");
+    } finally { await bridge.stop(); }
+  });
+}
 
 test("loopback boundary rejects origins, wrong media types and oversized bodies", async () => {
   let sent = 0; const bridge = createBridge({ maxBody: 100, sendToMax: () => sent++ }); const { port } = await bridge.start({ port: 0 });

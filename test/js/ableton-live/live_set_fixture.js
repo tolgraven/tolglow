@@ -157,7 +157,9 @@ function liveSet({ tracks = [], host = 0, canCapture = true, slots = 4, joinsGro
         if (o.kind === "song" && method === "create_scene") { for (const t of o.tracks) t.slots.push(add({ kind: "slot", clip: null })); return null; }
         if (o.kind === "track" && method === "duplicate_clip_to_arrangement") {
           const source = entities[Number(/^id (\d+)$/.exec(args[0])[1])];
-          const placed = add({ kind: "clip", props: { name: source.props.name, start_time: args[1], end_time: args[1] + source.props.length, length: source.props.length, is_midi_clip: 1 } });
+          const placed = makeClip(source.props.length);
+          Object.assign(placed.props, { name: source.props.name, start_time: args[1], end_time: args[1] + source.props.length });
+          placed.notes = source.notes.map(note => ({ ...note, note_id: ++next }));
           o.props.arrangement_clips = o.props.arrangement_clips.concat(["id", placed.id]);
           return null;
         }
