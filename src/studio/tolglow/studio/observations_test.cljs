@@ -69,7 +69,7 @@
           image (fn [epoch frame rgb]
                   #js {:canvas #js {:rgb rgb} :showId "show/club" :epoch epoch :showFrame frame})
           turn! #(js/Promise. (fn [resolve _] (js/setTimeout resolve 0)))]
-      (obs/register-sampler! ::image #(.-rgb %))
+      (obs/register-sampler! ::image #(aget % "rgb"))
       (present! 0 41)
       (is (empty? @calls) "A presentation without demand starts no capture")
       (obs/configure! control request)

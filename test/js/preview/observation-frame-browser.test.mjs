@@ -77,7 +77,7 @@ test('a real worker returns the exact observation image after an older page repo
       size: [1, 1], detached: true, darkFrame: 41, retired: true});
     assert.deepEqual(darkRgb, [0, 0, 0]);
     assert.ok(litRgb.every(channel => channel > 12), `frame 43 should show the lit room but returned ${litRgb}`);
-    t.diagnostic(`Frame 41 RGB ${darkRgb}; frame 43 RGB ${litRgb}`);
+    t.diagnostic(`Frame 41 RGB [${darkRgb}] and frame 43 RGB [${litRgb}]`);
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
