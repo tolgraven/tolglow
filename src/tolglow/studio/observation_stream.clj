@@ -24,11 +24,10 @@
 
 (defn committed!
   "Publish the completed frame together with the event stamps from events!.
-  With no leases only the latest frame reference is retained."
+  The slot is replaced even when idle so a new lease can sample immediately."
   [hub state]
-  (if (seq @(:clients hub))
-    (do (vreset! (:committed hub) [state @(:events hub)]) (wake! hub))
-    (vreset! (:committed hub) [state nil])))
+  (vreset! (:committed hub) [state @(:events hub)])
+  (when (seq @(:clients hub)) (wake! hub)))
 
 (defn events!
   "Enqueue only the latest committed stamp for each observed event type.
