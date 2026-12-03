@@ -11,7 +11,7 @@ def font(size, bold=False):
     return ImageFont.truetype(str(fonts / ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf")), size)
 
 def picture(tick):
-    im = Image.new("RGB", (946, 380), "#111920")
+    im = Image.new("RGB", (946, 414), "#111920")
     d = ImageDraw.Draw(im)
     d.text((25, 16), "Replaying an archived Push take", font=font(29, True), fill="#f3f5ef")
     d.text((26, 61), "Each column is one committed tick. Each tile is colored from its observation digest.",
@@ -35,6 +35,9 @@ def picture(tick):
     d.text((26, 294), f"Tick {tick}   ·   Ember level {values[0]['level']:g}   ·   {len(hashes)} distinct digest across four runs",
            font=font(20, True), fill="#eef5ef")
     d.text((26, 335), "Input at tick 1   ·   0.70 then 0.35 from two recorded Push sessions",
+           font=font(17), fill="#c2d2db")
+    active = values[0]["cues"]
+    d.text((26, 369), f"Running at this tick   ·   {active[0].title()} and {active[1].title()}   ·   0 recorded instance faults",
            font=font(17), fill="#c2d2db")
     return im
 
