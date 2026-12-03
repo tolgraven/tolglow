@@ -74,19 +74,35 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
 
     // Block the page thread outright. A worker that waits for the page to show
     // each bitmap stops after its bounded queue; one that owns the canvas goes on.
-    // Software rendering presents one frame about every 300-400 ms here, and CI
-    // presented exactly 4 in a 1.5 s block, so the block is 3 s for some margin.
-    // A worker held by its queue stays at that bound however long the block.
+    // Use the same ten-second window as the warm heartbeat. Messages from the
+    // worker arrive after the spin, so compare the canvas submission clocks.
     const starved = await page.evaluate(async () => {
-      const reports = [], listener = event => {if (event.data.type === 'frame') reports.push(event.data);};
-      engine.worker.addEventListener('message', listener);
-      const end = performance.now() + 3000; while (performance.now() < end);
-      await new Promise(resolve => setTimeout(resolve, 100));
-      engine.worker.removeEventListener('message', listener);
+      const now = () => performance.timeOrigin + performance.now();
+      const start = now();
+      let end = Infinity, presented = 0, carriedBitmap = false;
+      await new Promise((resolve, reject) => {
+        const listener = ({data}) => {
+          if (data.type !== 'frame') return;
+          if (data.bitmap) carriedBitmap = true;
+          if (!data.presented) return;
+          const submitted = data.telemetry.presentedAtMs;
+          if (submitted >= end) {
+            clearTimeout(timeout);
+            engine.worker.removeEventListener('message', listener);
+            resolve();
+          } else if (submitted >= start) presented++;
+        };
+        engine.worker.addEventListener('message', listener);
+        while (now() < start + 10000) { /* simulate synchronous page work */ }
+        end = now();
+        const timeout = setTimeout(() => {
+          engine.worker.removeEventListener('message', listener);
+          reject(new Error('Worker did not submit a frame after the page resumed'));
+        }, 10000);
+      });
       const copy = document.createElement('canvas'); copy.width = copy.height = 16;
       const context = copy.getContext('2d'); context.drawImage(engine.canvas, 0, 0, 16, 16);
-      return {surface: engine.surface, presentation: engine.getTelemetry().presentation, during: reports.length,
-        presented: reports.filter(frame => frame.presented).length, carriedBitmap: reports.some(frame => frame.bitmap),
+      return {surface: engine.surface, presentation: engine.getTelemetry().presentation, presented, carriedBitmap,
         lit: context.getImageData(0, 0, 16, 16).data.some((value, i) => i % 4 !== 3 && value > 0)};
     });
     assert.equal(starved.surface, true); assert.equal(starved.presentation, 'worker');
