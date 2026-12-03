@@ -23,11 +23,10 @@
   (assoc (select-keys inputs [::reactive/values])
          :resolved-variables (get inputs :resolved-variables (:variables model))))
 
-(defn validate-capture! [model cues {:keys [frame-inputs ramp-params priority-state] :as capture}]
+(defn validate-capture! [model cues {:keys [frame-inputs priority-state] :as capture}]
   (portable! cues [:cues])
-  (portable! (select-keys capture [:params :priorities]) [:overrides])
+  (portable! (select-keys capture [:params :priorities :ramp-params :waveform-params :spatial-params]) [:overrides])
   (portable! frame-inputs [:frame-inputs])
-  (portable! ramp-params [:ramp-params])
   (portable! priority-state [:parameter-samples :priorities])
   (doseq [key [:modulation :waveforms :audio-lfos :responses]]
     (portable! (get model key) [key])))
@@ -66,11 +65,21 @@
 (defn next-clock [{:keys [time-ms beat bpm] :as clock} next-ms]
   (assoc clock :time-ms next-ms :beat (+ beat (* (- next-ms time-ms) (/ bpm 60000.0)))))
 
-(defn advance [model clock ramp-params previous]
+(defn launch-modulation [model clock {:keys [params ramp-params waveform-params spatial-params]} launch?]
+  (if launch?
+    (let [reading (modulation/with-frame-params model ramp-params)
+          random (modulation/advance (:modulation model) reading clock)]
+      ;; New controllers can write at their launch beat. Keep the owner's
+      ;; already-resolved higher precedence inputs over the copied RNG layer.
+      {:model (assoc model :modulation (:state random))
+       :params (merge-with merge ramp-params (:overrides random) waveform-params spatial-params)})
+    {:model model :params params}))
+
+(defn advance [model clock {:keys [ramp-params spatial-params]} previous]
   (let [model (assoc model :transport clock)
         reading (modulation/with-frame-params model ramp-params nil)
         samples (parameter-sources/sample reading clock previous)
         random (modulation/advance (:modulation model) reading clock)]
     {:model (assoc model :modulation (:state random))
-     :params (merge-with merge ramp-params (:overrides random) (:overrides samples))
+     :params (merge-with merge ramp-params (:overrides random) (:overrides samples) spatial-params)
      :samples samples}))

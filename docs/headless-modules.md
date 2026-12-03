@@ -62,8 +62,10 @@ show at the committed tempo.
   {:offsets (conj (mapv (fn [i] {:beats (/ i 4)}) (range 1 16)) {:bars 1})})
 ```
 
-The launch frame uses the committed parameter overlays. Later ticks advance
-seeded modulation, registered waveforms and instance phase on the copy.
+The launch frame uses committed waveform and ramp values. The copy can apply
+a newly launched controller's first random draw at that same clock. Later
+ticks advance seeded modulation, registered waveforms and instance phase on
+the copy.
 Resolved variables, reactive values, ramp overlays and the sampled master stay
 at their committed values. Callers supply the tick schedule because a sampled
 phase or RNG catch-up can vary with cadence. Future ticks require a playing

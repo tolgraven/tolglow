@@ -113,7 +113,7 @@
       (some #(and (= :effect/failed (:type %)) (proposed (:cue-id %))) fault-events)
       (assoc ::failed? true))))
 
-(defn- timeline-frame [model patch cues {:keys [frame-inputs ramp-params priority-state] :as capture} offsets]
+(defn- timeline-frame [model patch cues {:keys [frame-inputs priority-state] :as capture} offsets]
   (let [clock (time/frame-clock model)
         ticks (prediction-inputs/sample-times clock offsets)
         _ (prediction-inputs/validate-capture! model cues capture)
@@ -127,11 +127,12 @@
                                        {:code :forecast-effect-failed :cue-id (:cue-id fault)})))
                      result))
         _ (prediction-inputs/validate-instances! initial frame-inputs)
-        first-frame (assoc (evaluate initial clock inputs)
+        launch (prediction-inputs/launch-modulation initial clock inputs (seq cues))
+        first-frame (assoc (evaluate (:model launch) clock (assoc inputs :params (:params launch)))
                            :samples {:priorities priority-state})]
     (:frame (reduce (fn [{:keys [model frame samples]} time-ms]
                       (let [clock (prediction-inputs/next-clock (:transport model) time-ms)
-                            {:keys [model params samples]} (prediction-inputs/advance model clock ramp-params samples)
+                            {:keys [model params samples]} (prediction-inputs/advance model clock inputs samples)
                             inputs (assoc inputs :output frame :params params
                                           :priorities (:priority-overrides samples))]
                         (assoc (evaluate model clock inputs) :samples samples)))
@@ -173,6 +174,8 @@
      (if (contains? options :offsets)
        (timeline-frame model patch cues
                        (assoc capture :frame-inputs owner-inputs :ramp-params ramp-params
+                              :waveform-params (:overrides parameter-samples)
+                              :spatial-params (:spatial-overrides parameter-samples)
                               :priority-state (:priorities parameter-samples))
                        (:offsets options))
        (sample-frame model patch cues (:time-ms model 0.0) nil

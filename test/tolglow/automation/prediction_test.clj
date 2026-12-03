@@ -184,6 +184,41 @@
     (is (= (mapv first (drop 2 (take 19 (iterate #(random/next-random (first %)) [7 nil]))))
            (mapv #(get-in % [:rng :seed]) samples)))))
 
+(deftest timeline-samples-a-candidate-owned-controller-at-launch
+  (doseq [[target dimmer-index] [[:prospective 4] [:current 0]]]
+    (let [packets (atom [])
+          external-target? (= target :current)
+          effect (assoc (definition :prospective) :modulation
+                        {:seed 31 :every {:beats 1} :params [:draw :wave]
+                         :ranges {:draw [0.7 0.7] :wave [0.7 0.7]}
+                         :select {:cue-ids [target]} :exclude-owner? external-target?})
+          runtime (virtual-show packets {:effects {:current (definition :current) :prospective effect}})
+          proposal [{:id :prospective}]
+          forecast #(forecast-packet (show/hypothetical-frame runtime proposal {:offsets %}))]
+      (try
+        (when external-target?
+          (let [id (:instance-id (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current}))]
+            (submit-at! runtime 1 :modulation-bind
+                        {:instance-id id :param :wave
+                         :binding {:type :lfo :waveform :saw :period {:beats 1}
+                                   :phase-reference :transport :from 0.4 :to 0.4}})))
+        (show/tick! runtime 100)
+        (let [snapshot @(:state runtime)
+              sent @packets
+              same-clock (forecast [])
+              one-bar (forecast [{:bars 1}])]
+          (is (= 179 (nth same-clock dimmer-index)))
+          (when external-target?
+            (is (= [51 102] (subvec (peek sent) 0 2)))
+            (is (= [179 102] (subvec same-clock 0 2)) "The captured waveform still wins over random"))
+          (is (identical? snapshot @(:state runtime)))
+          (is (= sent @packets))
+          (submit-at! runtime 100 :command {:op :cue/launch :cue-id :prospective})
+          (is (= same-clock (peek @packets)))
+          (show/tick! runtime 2100)
+          (is (= one-bar (peek @packets))))
+        (finally (show/stop! runtime))))))
+
 (deftest timeline-reuses-resolved-variables-and-refuses-executable-inputs
   (let [packets (atom [])
         effect (update (definition :current) :outputs conj

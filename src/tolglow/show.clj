@@ -4036,7 +4036,8 @@
         ;; Active modulation and waveform bindings take precedence over a ramp overlay.
         ;; A ramp does not follow a pending reload: its candidate reads only
         ;; the ramped parameters its schemas still accept.
-        input-overrides (merge-with merge (modulation/candidate-overrides (reading model) (:params ramp-frame))
+        ramp-params (modulation/candidate-overrides (reading model) (:params ramp-frame))
+        input-overrides (merge-with merge ramp-params
                                     (:overrides modulation-result) (:overrides parameter-samples)
                                     (:overrides spatial-fields))
         modulation-middleware (if last-good
@@ -4250,7 +4251,7 @@
      :output frame :variable-observation variables :video-latch video-latch
      ::prediction/frame-master frame-master
      ::prediction/owner-inputs (prediction-inputs/capture-frame-inputs frame-input model)
-     ::prediction/ramp-params (:params ramp-frame)
+     ::prediction/ramp-params (if last-good? (:params ramp-frame) ramp-params)
      ;; Only the authored transform is pure. Lease predicates and capture stay owner-only.
      ::prediction/authored-response (when active-responses? response)
      ;; The light gain the fixtures rendered with; projector outputs follow it (#673).
