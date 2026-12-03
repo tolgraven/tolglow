@@ -1,0 +1,28 @@
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/dev/shm/tolglow-885/java-home -Djava.io.tmpdir=/dev/shm/tolglow-885
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/dev/shm/tolglow-885/java-home -Djava.io.tmpdir=/dev/shm/tolglow-885
+
+lein test tolglow.signal-tracks-test
+
+lein test :only tolglow.signal-tracks-test/a-rehearsal-recording-replays-pitch-loss-and-reopening
+
+FAIL in (a-rehearsal-recording-replays-pitch-loss-and-reopening) (signal_tracks_test.clj:576)
+expected: (= #{1} (:closed-pitch-rows pitch))
+  actual: (not (= #{1} nil))
+
+lein test :only tolglow.signal-tracks-test/a-rehearsal-recording-replays-pitch-loss-and-reopening
+
+FAIL in (a-rehearsal-recording-replays-pitch-loss-and-reopening) (signal_tracks_test.clj:578)
+expected: (= [0.25 0.0 0.325] (mapv level (subvec (:frames playback) 1 4)))
+  actual: (not (= [0.25 0.0 0.325] [0.25 0.25 0.325]))
+
+lein test :only tolglow.signal-tracks-test/a-rehearsal-recording-replays-pitch-loss-and-reopening
+
+FAIL in (a-rehearsal-recording-replays-pitch-loss-and-reopening) (signal_tracks_test.clj:579)
+expected: (= (digests take) (digests playback))
+  actual: (not (= [2003242535 731902714 -90885790 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942] [2003242535 731902714 731902714 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942 2027747942]))
+
+Ran 1 tests containing 10 assertions.
+3 failures, 0 errors.
+Subprocess failed (exit code: 1)
+Error encountered performing task 'test' with profile(s): 'base,system,user,provided,dev,offline'
+Subprocess failed (exit code: 1)

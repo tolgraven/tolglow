@@ -1,0 +1,7 @@
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/dev/shm/tolglow-885/java-home -Djava.io.tmpdir=/dev/shm/tolglow-885
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/dev/shm/tolglow-885/java-home -Djava.io.tmpdir=/dev/shm/tolglow-885
+
+lein test tolglow.signal-tracks-test
+
+Ran 1 tests containing 16 assertions.
+0 failures, 0 errors.
