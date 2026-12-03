@@ -91,6 +91,19 @@ the simulator or **Shift + Layout** for the rig. **Mix** cycles through the came
 positions. In the rig view, **Page left/right** selects a fixture. **Device** returns
 to parameters. You can also set the initial view and lens in the show settings.
 
+In Studio, open **Connections → Frame delivery** and set **Push display view**
+to **Room preview**. The top strip mirrors the selected cue's current Parameters page.
+Touch an encoder to expand its visible parameter over the scene. Holding
+several encoders expands their values together. Release them to return to the compact strip.
+Clear **Show parameters over Room preview** for an unobstructed view. In show
+code, set `[:settings :controllers :push-display :room-parameter-overlay?]`
+to `false` for the same result. Existing shows default to the visible strip.
+
+Custom Push 3 User Mode layouts currently report touches by parameter ID.
+A remapped control highlights its parameter wherever it appears in the current
+bank. An off-bank control can still change its parameter. Physical alignment
+for custom encoder assignments is tracked in [Afterglow #177](https://github.com/tolgraven/afterglow/issues/177).
+
 ```clojure
 {:settings {:controllers {:push-display {:mode :rig
                                         :camera :fit
@@ -161,6 +174,34 @@ Choose the MIDI input and output of the device’s User port from the port list.
 
 The offscreen page renders the same CSS parameter widgets, waveform and history views, page grid, simulator and rig controls as Push 2. Bind captured buttons to `:display/parameters`, `:display/pages`, `:display/simulator`, `:display/rig` and `:display/camera` as needed. The bindable actions use the capture’s actual IDs. The display view follows the instance selected by a User Mode or MPE pad. Choosing a different lens or display does not launch a cue. A frame repeatedly sent to USB uses the last packed raster. Only the scheduled display worker asks the browser for new visuals.
 
+### XYZ pad chooser
+
+In Poly or Mono Aftertouch, enable `:cue-variation-pads? true` with a captured `:variation/cycle` button and a display configured with `:presentation-receipts? true`. Bind a captured encoder and its touch to an authored `:vector` parameter with `:size 3` and bounded XYZ components. Bounds can come from the whole vector or each `:component-schemas` entry. Component ranges are limited by the vector's bounds when both are declared. Use the pad chooser on encoders outside a configured `:vector-encoders` takeover.
+
+Touch the encoder to open the chooser once the grid is free. Columns set X, rows set Y, and turning the held encoder adjusts Z within its range. Pad presses apply to the draft after the display confirms the current frame. Lift the encoder to write the three coordinates as one operator-history edit and return to the cue grid. An external write to the vector or a change to the captured cue definition invalidates the draft. Studio's operator history can undo the edit in one step.
+
+### Display start and refresh rate
+
+Afterglow keeps one libusb context for the whole process. Creating it runs `libusb_init`, which scans every attached USB device. On the qualification Mac (M4 Pro, macOS, libusb 1.0.30) the scan stalled on unrelated hubs and drives and took 25.0 s. macOS cannot skip the scan. Once the context exists, later opens reuse it: listing took 0.81 ms and inspecting the Push took 0.90 ms. [Issue #704](https://github.com/tolgraven/tolglow/issues/704)
+
+Tolglow starts the scan early so the display open does not wait for it:
+
+- Building a libusb Push 3 display with `push-browser-display` starts the scan on a background thread, so it overlaps the browser start.
+- A host that always drives a tethered Push 3 can enable the `:push-3-display` startup module (`:push-3-display {:enabled true}` in its config). The scan then runs alongside the rest of startup. See [application startup](application-startup.md#built-in-modules).
+
+The scan runs at most once per process, and a display open that starts during it waits for the scan to finish. Startup never throws or waits because of it. Hosts that do not configure a Push 3, and displays built with an injected sink, never load libusb. `(tolglow.studio.display/push-3-usb-status)` reports the scan without waiting. It returns `{:status :preparing}` while the scan runs. When it ends, it returns the receipt: `{:status :ready :init-ms …}`, or `{:status :failed :error …}` when libusb is missing or will not start. After a failure the display open tries libusb again and reports its own error. Each open display handle also carries Afterglow's `:timing` and `refresh-receipt`.
+
+The sink resends the latest frame on a 30 Hz deadline grid, so transfer time no longer lowers the rate. It used to wait 33 ms after each transfer, which gave about 19.5 Hz. A 10 s test chart at Afterglow `13403f2d` (the reviewed head of tolgraven/afterglow#162) measured on the Push 3:
+
+| Measure | Result |
+| --- | --- |
+| Frames | 301 in 9,984.7 ms, 30.05 frames/s |
+| Late intervals | 0 (longer than 1.5 periods), no failed transfers |
+| Payload transfer | median 11.54 ms, p95 11.88 ms, max 13.86 ms |
+| Frame interval | median 32.79 ms, p95 41.89 ms, max 47.85 ms |
+
+These measurements come from Afterglow's qualification CLI. The background start from Tolglow has not been run against the physical Push.
+
 The replay uses the production screen encoder and 24 actual Studio simulator captures. Hardware qualification covers colour and edge orientation, Live handoff, continuous audio/MIDI and disconnect. See [Afterglow’s driver, receipts and on-device instructions](https://github.com/tolgraven/afterglow/blob/master/doc/architecture/push-3-display.md).
 
 ## Browse saved shows
@@ -192,3 +233,23 @@ This example uses Repeat to open or close the browser, Octave Up to go back, Pag
 The active show’s Working recovery and Latest named checkpoints appear when available. Additional files come from the optional trusted `:catalog-saves` vector. Open a row, choose a checkpoint, then press Confirm when the display asks to replace the running show. If the checkpoint changes after selection, go back and choose it again. After the owner commits, the initiating Push opens a fresh session and shows **Checkpoint restored**. Use Back to return to the live display. Restore retires the old controller holds and sessions. The initiating connection reopens automatically while it still owns its reconnect request.
 
 From the REPL use `tolglow.controllers.content-browser-host/project` to get the row and exact source, then `preview` with the page's runtime ID, row's selection and chosen source. Pass the returned `:confirmation` to `confirm-load!` and dereference its `:receipt` for the same committed import outcome used by Push. Studio's checkpoint restore uses the same show import owner. [Host functions](../src/tolglow/controllers/content_browser_host.clj) · [#552](https://github.com/tolgraven/tolglow/issues/552)
+
+### Browse registered effects and cues
+
+Bind the optional `:next-kind` action in `:catalog-controls` to a captured,
+unused button. In the catalog list it cycles through Saved shows, Registered
+effects and Registered cues. Page through the list and use its row buttons
+to preview the displayed version. Effect previews show categories and
+registered cue usage. Cue previews show the referenced effect version,
+categories and page usage. Both show the running instance count. Back returns
+to the same page with the row highlighted. These previews are read-only.
+
+The same catalog is available in the REPL. Use `:kind :cue` for the cue list.
+
+```clojure
+(require '[tolglow.controllers.content-browser-host :as catalog])
+
+(let [{:keys [runtime-id items]} (catalog/project runtime [] {:kind :effect :page 0})]
+  (when-let [{:keys [selection]} (first items)]
+    (catalog/preview runtime [] {:runtime-id runtime-id :selection selection})))
+```

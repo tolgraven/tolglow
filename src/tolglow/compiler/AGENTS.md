@@ -16,6 +16,16 @@ shared `tolglow.compiler/compile-plan`; do not duplicate authoring validation.
   exact-number and tween fallbacks and explain them through function metadata.
   Unsupported query/IR nodes must fail shared validation, never arbitrary eval.
 - New arrays are privately owned until step return and read-only thereafter.
+  Pure groups bind with `:shared-outputs? true`, so one evaluated array reaches
+  every instance of the compiled group and every later frame with the same
+  inputs (always, on a stopped transport). Never pass it to an in-place writer:
+  not Afterglow `fields/scale-field!`, not `aset`/`aset-double`, not
+  `System/arraycopy` into it. Write scaled or changed values to a new array, as
+  `finish-fields` does. `tolglow.shared-fields-host-test` checks this through
+  `show/tick!` against the scalar runtime. A binding keeps its last output
+  while its program is cached, so the show records each compiled program's
+  pure bindings and, after every frame, calls `reuse/clear!` on those of
+  programs that frame no longer ran: a released or replaced cue retains nothing.
   Use runtime/append-contributions to flush ordinary assignment tails before
   typed blocks. Kernel priority/order, not worker completion, determines merging.
 - Test actual model/engine/render transitions and byte output. Benchmark cached
@@ -44,5 +54,14 @@ integer precision. Check every use of an axis, including nested operations
 and operations with more than two arguments.
 
 Compile authored block bindings to the shared Afterglow IR before scalar or batch selection. Keep source variables and cue inputs available as dry values. Inspect a captured pure plan on demand. The effect deadline must never allocate a visual trace for every fixture. [Effect building blocks](../../../docs/effect-blocks.md)
+
+CPU groups capture flat `double[]` positions and UVs once, after the numeric
+contract has read the authored coordinates. Evaluation shares them read-only
+across frames. A CPU group evaluates once per distinct tuple of the coordinate
+axes it reads, compared by exact bits, when the tuples are at most half of its
+targets. It expands into fresh arrays over its own `:target-ids` vector.
+`{:coordinate-classes? false}` is a compiler test and benchmark switch. Check
+field bits against authored-vector `ir/evaluate-batch` and ArtDMX against the
+scalar compiler when changing it.
 
 Capture fixture `:surface-uv [u v]` in target order beside world positions. Uncharted heads use their individual world X/Y. Verify scalar, typed, deferred and target-local trace agreement whenever a material can read both spaces.

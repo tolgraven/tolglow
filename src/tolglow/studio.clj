@@ -2,9 +2,12 @@
   "Ring bindings for an existing Tolglow show. The web server and browser
   projections are acquired only when this adapter is attached."
   (:require [clojure.data.json :as json]
+            [clojure.string :as str]
             [ring.adapter.jetty :as jetty]
+            [tolglow.agent-observation :as agent-observation]
             [tolglow.studio.access :as access]
             [tolglow.show :as show]
+            [tolglow.signal-tracks.session :as run-signals]
             [tolglow.spatial.targets :as targets]
             [tolglow.effects.faults :as faults]
             [tolglow.effects.material-design :as materials]
@@ -19,6 +22,7 @@
             [tolglow.rig.photometry :as photometry]
             [tolglow.rig.fog-calibration :as fog-scan]
             [tolglow.studio.debug-stream :as debug-stream]
+            [tolglow.studio.observation-stream :as observation-stream]
             [tolglow.development :as development]
             [tolglow.development.workspace :as workspace]
             [tolglow.development.agents :as app-agents]
@@ -27,6 +31,7 @@
             [tolglow.studio.projection :as projection]
             [tolglow.sensors.osc :as sensor-osc]
             [tolglow.studio.state-stream :as state-stream]
+            [tolglow.timeline :as timeline]
             [tolglow.render.workers :as workers]
             [tolglow.observations :as observations]
             [tolglow.studio.web :as web])
@@ -37,13 +42,20 @@
   signals or membership separately through the state stream's query controls."
   [runtime state]
   (let [view (dissoc (show/project-snapshot runtime state) :spatial)
-        results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:checkpoint-results state))]
-    (cond-> view (seq results) (assoc :checkpoint-results results))))
+        results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:checkpoint-results state))
+        rig-results (filterv #(= (:show-id view) (get-in % [:identity :show-id])) (:rig-edit-results state))]
+    (cond-> view
+      (seq results) (assoc :checkpoint-results results)
+      (seq (:staged-command-outcomes state)) (assoc :staged-command-outcomes (:staged-command-outcomes state))
+      ;; Receipts of rig saves Studio was told are pending (#811).
+      (seq rig-results) (assoc :rig-edit-results rig-results))))
 
 (defn- bind! [runtime id]
   (show/attach-observer! runtime id
     (fn []
       (let [debug (debug-stream/create (:id runtime) #(deref (:state runtime)))
+            observations-feed (observation-stream/create #(deref (:state runtime))
+                                                         (partial show/agent-observation runtime))
             stream (state-stream/create #(stream-view runtime %) #(show/heartbeat! runtime %)
                      {:frame-rate (:frame-rate runtime) :runtime-id (:id runtime)
                       :get-graph #(show/reactions runtime)
@@ -60,11 +72,13 @@
                                  (fn [[_ id & extra]]
                                    (workspace/status-source (get-in runtime [:development :workspaces])
                                                             (when (empty? extra) id)))
-                                 cue-pads/query-id
-                                 (fn [query]
-                                   (let [lease (Object.) service (:cue-pad-previews runtime)]
-                                     {:sample! #(cue-pads/present! service lease % query)
-                                      :close! #(cue-pads/release! service lease)}))}
+                                 ;; Sampled on the stream worker from each committed state.
+                                 timeline/query-id
+                                 (fn [[_ request]]
+                                   (let [request (if (= timeline/follow-options request) request (timeline/options request))]
+                                     {:sample! #(show/timeline runtime % request)}))
+                                 cue-pads/query-id (cue-pads/studio-surface (:cue-pad-previews runtime))
+                                 run-signals/query-id (partial run-signals/studio-surface runtime)}
                       :client-fault! #(faults/offer! (:effect-logs runtime) [%])
                       :observe-status! #(connections/observe-status! (:connections runtime) %)
                       :capture-status (fn []
@@ -78,12 +92,21 @@
             projections (projection/create)
             receiver (airplay/create)]
         (state-stream/publish! stream @(:state runtime))
-        {:compute-stream compute :debug-stream debug :state-stream stream :browser-projections projections :airplay receiver
-         :frame! #(state-stream/publish! stream %)
-         :tracing? #(debug-stream/observing? debug)
-         :events! #(debug-stream/commit! debug %1 %2 %3 %4)
-         :close! (fn [] (workers/close! compute) (debug-stream/close! debug) (state-stream/close! stream)
-                   (projection/clear! projections) (airplay/close! receiver))}))))
+        ;; Lease after fallible setup. Studio projections read exact response
+        ;; inputs only while a client is connected.
+        (let [release-response-samples (show/lease-response-samples! runtime #(boolean (seq @(:clients stream))))]
+          {:compute-stream compute :debug-stream debug :state-stream stream :observation-stream observations-feed
+           :browser-projections projections :airplay receiver
+           :frame! (fn [state]
+                     (state-stream/publish! stream state)
+                     (observation-stream/committed! observations-feed state))
+           :tracing? #(debug-stream/observing? debug)
+           :events! (fn [time events matches trace]
+                      (debug-stream/commit! debug time events matches trace)
+                      (observation-stream/events! observations-feed events))
+           :close! (fn [] (release-response-samples) (workers/close! compute) (debug-stream/close! debug)
+                     (observation-stream/close! observations-feed)
+                     (state-stream/close! stream) (projection/clear! projections) (airplay/close! receiver))})))))
 
 (defn browser-snapshot
   "Bound preview values. Delta clients receive versioned, exact-base envelopes;
@@ -99,7 +122,7 @@
       (projection/project! (:browser-projections (bindings!)) view (get query "base"))
       partial?
       (assoc (select-keys view [:runtime-id :show-id :epoch :revision :time-ms :frame-number :transport
-                                :instances :groups :effect-group-channels :effect-selection
+                                :instances :groups :effect-group-channels :control-surfaces :effect-selection
                                 :output :status :auto :compositions :modulation :patch]) :partial? true)
       :else view))))
 
@@ -109,6 +132,16 @@
   (->> (vals @(:observers runtime))
        (keep #(get-in % [:state-stream :client-faults])) (mapcat deref)
        (sort-by :at) (take-last 64) vec))
+
+(defn query-sampling
+  "How each attached Studio server samples its query surfaces (timeline, pad
+  previews, development sources), one map per server: totals of completed, failed,
+  late, skipped and :busy samples, the sampler threads in use, and for each
+  leased surface its counts, whether a sample is in flight and the :stale
+  marker Studio shows while that query's sampling is behind.
+  (tolglow.studio/query-sampling runtime)"
+  [runtime]
+  (into [] (keep #(some-> (:state-stream %) state-stream/sampling-status)) (vals @(:observers runtime))))
 
 (def ^:private checkpoint-wait-ms 5000)
 
@@ -120,12 +153,14 @@
                      (assoc :show-id current-id))]
       (case action
         :status (select-keys (show/recovery-status runtime)
-                            [:runtime-id :show-id :epoch :checkpoints :enabled?])
+                            [:runtime-id :show-id :epoch :checkpoints :enabled? :folder])
         :restore
         (let [kind (case (:kind payload)
                      (:recovery "recovery") :recovery
                      (:named "named") :named
                      (:prior "prior") :prior
+                     (:legacy "legacy") :legacy
+                     (:legacy-prior "legacy-prior") :legacy-prior
                      (throw (ex-info "Unknown show checkpoint kind" {})))
               receipt-id (str (random-uuid))]
           (deref (show/load-latest-show! runtime kind identity receipt-id) checkpoint-wait-ms
@@ -133,9 +168,49 @@
         :discard-prior
         (if (show/discard-prior-recovery! runtime identity)
           {:status :accepted}
-          {:status :rejected :message "Previous session checkpoint is unavailable"})))
+          {:status :rejected :message "Previous session checkpoint is unavailable"})
+        :dismiss-legacy
+        (if (show/dismiss-legacy-recovery! runtime identity)
+          {:status :accepted}
+          {:status :rejected :message "The checkpoint from before the update is no longer offered"})))
+    (catch clojure.lang.ExceptionInfo error
+      (let [code (:code (ex-data error))]
+        (if (#{:legacy-busy :legacy-resolved :legacy-unavailable :show-stopped} code)
+          {:status :rejected :code code :message (ex-message error)}
+          (throw error))))
     (catch java.io.IOException error
       (throw (ex-info "Could not access the show checkpoint" {:code :checkpoint-io} error)))))
+
+(defn- bounded-param [query k pattern]
+  (let [v (get query k)]
+    (when (some? v)
+      (when-not (and (string? v) (<= (count v) 2048) (re-matches pattern v))
+        (throw (ex-info (str "Invalid " k) {:parameter k})))
+      v)))
+
+(defn- agent-observation-options [query]
+  {:session (bounded-param query "session" #"[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,63}")
+   :profile (bounded-param query "profile" #"tick|compact|full")
+   :base (bounded-param query "base" #"[A-Za-z0-9-]{1,64}")})
+
+(defn agent-observation-response
+  "Wire JSON for /api/agent/observation and its /page: the same projection as
+  show/agent-observation and show/agent-observation-page."
+  [runtime op query]
+  (let [options (agent-observation-options query)]
+    (case op
+      :observe
+      (let [have (some-> (bounded-param query "have" #"sha256:[0-9a-f]{16}(,sha256:[0-9a-f]{16}){0,7}") (str/split #","))]
+        (agent-observation/encode
+         (show/agent-observation runtime (assoc options :have have))))
+      :page
+      (let [path (or (bounded-param query "path" #"[a-z_]+(\.[a-z_]+)?") (throw (ex-info "Missing path" {})))
+            number #(some-> (bounded-param query % #"[0-9]{1,6}") parse-long)]
+        (agent-observation/canonical-json
+         (show/agent-observation-page runtime (str/split path #"\.")
+                                      (cond-> options
+                                        (number "offset") (assoc :offset (number "offset"))
+                                        (number "limit") (assoc :limit (number "limit")))))))))
 
 (defn handler
   "Create the portable Ring application for this explicitly owned runtime."
@@ -144,7 +219,8 @@
    (web/app {:snapshot! #(browser-snapshot runtime % (constantly bindings))
             :airplay-interfaces airplay/interfaces
             :airplay-media (partial airplay/studio-media (:airplay bindings))
-            :airplay-start! #(airplay/start! (:airplay bindings) (:address %))
+            :airplay-start! #(do (show/require-devices! runtime :airplay-start)
+                                 (airplay/start! (:airplay bindings) (:address %)))
             :airplay-stop! #(airplay/stop! (:airplay bindings) (:writer %))
             :airplay-publish! (fn [{:keys [path-params body]}]
                                 (airplay/publish! (:airplay bindings) (:writer path-params) (:file path-params) body))
@@ -163,8 +239,12 @@
                            (let [definitions (get-in @(:state runtime) [:model :registry kind])]
                              (or (get definitions id)
                                  (when (keyword? id) (get definitions (subs (str id) 1))))))
+            :agent-observation! (partial agent-observation-response runtime)
+            :agent-observation-stream! #(observation-stream/response (:observation-stream bindings) % agent-observation-options)
             :export! #(show/export-show-source runtime)
             :checkpoint! (partial checkpoint-action! runtime)
+            :show-identity! #(let [model (:model @(:state runtime))]
+                               {:runtime-id (:id runtime) :show-id (:show-id model) :epoch (:epoch model)})
             :fog-calibration! #(let [model (:model @(:state runtime))]
                                  {:runtime-id (:id runtime) :epoch (:epoch model)
                                   :fixtures (fog-scan/fixtures model)
@@ -184,8 +264,11 @@
                                          (-> scan (dissoc :observations :receipts :base-rig :original-rig)
                                              (assoc :observation-count (count (:observations scan))
                                                     :receipt-count (count (:receipts scan)))))})
-            :submit! #(show/submit! runtime %1 %2)
+            :submit! (fn [operation payload]
+                       (if (= :command operation) (run-signals/submit! runtime payload)
+                           (show/submit! runtime operation payload)))
             :submit-history! #(show/submit! runtime :command %1 %2)
+            :submit-staged-action! (fn [_ payload] (show/submit-staged-action! runtime payload))
             :heartbeat! #(show/heartbeat! runtime %)
             :provider-get! #(agents/public-config (show/agent-manager runtime))
             :provider-put! #(agents/configure! (show/agent-manager runtime) %)
@@ -194,6 +277,11 @@
             :fixture! #(show/fixture-action! runtime %1 %2)
             :rdm! #(show/rdm-action! runtime %1 %2)
             :sync! #(show/sync-action! runtime %1 %2)
+            :capture! #(show/capture-action! runtime %1 %2)
+            :live-runs! #(show/live-runs-action! runtime %1 %2)
+            :run-signals! (partial run-signals/action! runtime)
+            :parameter-frames! #(show/parameter-frames-action! runtime %1 %2)
+            :live-launcher! #(show/live-launcher-action! runtime %1 %2)
             :section-reference! (fn [op payload]
                                   (case op
                                     :status (show/section-reference-status runtime)
@@ -201,13 +289,21 @@
             :waveform! #(show/waveform-action! runtime %1 %2)
             :expressive! (partial show/expressive-preview runtime)
             :cue-variation-preview! (partial show/cue-variation-preview runtime)
+            :block-assignment-query! (partial show/block-assignment-query runtime)
             :patch! #(:patch (show/snapshot runtime))
             :repl! #(show/repl-action! runtime %1 %2)
             :repl-eval! #(show/repl-eval! runtime %1 %2 %3)
             :workspace! #(show/application-operation! runtime development/operation! %1 %2)
             :terminal! #(show/application-operation! runtime development/terminal-operation! %1 %2)
             :app-agent! #(show/application-operation! runtime development/app-agent-operation! %1 %2)
-            :audio! #(show/audio-action! runtime %1 %2)
+            ;; Studio has no recording picker: a :file replay (#675) names a
+            ;; path on this machine, so only the REPL may start one.
+            :audio! (fn [op payload]
+                      (when (and (= :start op) (map? payload) (or (contains? payload :file) (contains? payload "file")))
+                        (throw (ex-info "Replay a recording from the REPL (tolglow.stems/replay-file!), not from Studio"
+                                        {:audio/error :invalid-config})))
+                      (show/audio-action! runtime op payload))
+            :video! #(show/video-action! runtime %1 %2)
             :sensor! (fn [op payload]
                        (show/sensor-action! runtime op
                          (if (= op :sample) (sensor-osc/decode-json (json/write-str (web/json-data (dissoc payload :runtime-id :expected-epoch)))) payload)))

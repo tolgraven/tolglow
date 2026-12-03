@@ -8,3 +8,51 @@
 .stage-invitation-qr { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-block:12px; }
 .stage-invitation-qr img { background:white; image-rendering:pixelated; }
 .stage-invitation button, .stage-invitation select, .stage-invitation input { min-height:44px; }
+
+/* Cue launcher (#228): the page as Push's 64 Pads grid, top row first. */
+.launcher-pads { display:grid; gap:4px; margin:14px 0; }
+.launcher-row { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:4px; }
+.launcher-pad { aspect-ratio:1; min-width:0; display:flex; flex-direction:column; justify-content:space-between; padding:4px; border:2px solid var(--line); border-radius:5px; background:#121a0f; overflow:hidden; }
+.launcher-pad.empty { opacity:.45; border-width:1px; }
+.launcher-note { font-size:8px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.launcher-label { font-size:9px; line-height:1.2; overflow-wrap:anywhere; }
+@media(max-width:600px){ .launcher-pads,.launcher-row { gap:3px; } .launcher-pad { padding:2px; } .launcher-label { font-size:7px; } }
+
+/* Parameter devices on run tracks and their shared frame (#625). */
+.parameter-device-channels { margin:12px 0; padding-left:0; list-style:none; }
+.parameter-device-channels > li { min-width:0; overflow-wrap:anywhere; }
+.parameter-device-slots { margin:8px 0; padding-left:22px; columns:2 180px; column-gap:18px; }
+.parameter-device-slots li { break-inside:avoid; font-variant-numeric:tabular-nums; }
+.parameter-frame { margin:10px 0 4px; max-width:320px; }
+.parameter-frame img { display:block; width:100%; height:auto; aspect-ratio:5/1; border:1px solid var(--line); border-radius:5px; background:#121417; }
+
+/* Device sessions (#905, #907): counters, closing IDs and the last refused connect. Faces keep a gentle gradient in every skin; Ember adds radial depth and a warm glow. */
+.device-retirement .retirement-counts { display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:8px; margin:14px 0 16px; }
+.device-retirement .retirement-count { display:grid; gap:4px; padding:9px 11px; border:1px solid var(--line); border-radius:8px; background:linear-gradient(180deg,#232923,#1b201b); box-shadow:inset 0 1px 0 rgb(255 255 255/.03); min-width:0; }
+.device-retirement .retirement-count dt { font-size:9px; color:var(--muted); letter-spacing:.04em; }
+.device-retirement .retirement-count dd { margin:0; font-size:19px; font-variant-numeric:tabular-nums; }
+.device-retirement .retirement-count.problem dd { color:var(--danger); }
+.device-retirement .retirement-sessions { list-style:none; margin:0 0 14px; padding:0; display:grid; gap:7px; }
+.device-retirement .retirement-session { border:1px solid #6a4a3a; border-radius:8px; padding:8px 10px; background:linear-gradient(180deg,#2c2420,#1f1b19); box-shadow:inset 0 1px 0 rgb(255 255 255/.03); }
+.device-retirement .retirement-session-line { display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-height:32px; }
+.device-retirement .retirement-id { font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace; overflow-wrap:anywhere; min-width:0; }
+.device-retirement .retirement-state { font-size:9px; letter-spacing:.08em; text-transform:uppercase; color:#e6b48e; border:1px solid #7a5640; border-radius:99px; padding:2px 8px; }
+.device-retirement .retirement-refusal { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; margin:0 0 12px; font-size:11px; line-height:1.6; color:var(--danger); padding:7px 10px; border:1px solid #744e3f; border-radius:7px; background:linear-gradient(180deg,#6d332a24,#6d332a12); overflow-wrap:anywhere; }
+.device-retirement .retirement-refusal-text { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:7px; }
+.device-retirement .retirement-code { font:10px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace; color:#f0c3a8; background:linear-gradient(180deg,#33211b,#241713); border:1px solid #6a4334; border-radius:5px; padding:1px 6px; }
+.device-retirement[data-skin=ember] .retirement-count { background:radial-gradient(130% 120% at 28% 18%,rgb(50 56 52/.95),rgb(29 33 30/.94) 62%,rgb(23 26 24/.96)); box-shadow:0 0 0 1px rgb(18 20 18/.45),inset 0 1px 0 rgb(255 255 255/.04),inset 0 2px 8px rgb(0 0 0/.28); }
+.device-retirement[data-skin=ember] .retirement-count.problem { background:radial-gradient(130% 120% at 28% 18%,rgb(70 44 38/.95),rgb(36 26 24/.94) 62%,rgb(26 21 20/.96)); }
+.device-retirement[data-skin=ember] .retirement-session { background:linear-gradient(180deg,rgb(58 40 32/.92),rgb(32 26 23/.95)); box-shadow:inset 0 1px 0 rgb(255 255 255/.04),0 0 10px 0 rgb(150 70 60/.22); }
+.device-retirement[data-skin=ember] .retirement-state { background:radial-gradient(circle at 35% 30%,rgb(120 60 44/.55),rgb(60 32 26/.5)); box-shadow:0 0 6px rgb(150 70 60/.4); }
+.device-retirement[data-skin=ember] .retirement-refusal { background:linear-gradient(180deg,rgb(80 40 32/.28),rgb(50 26 22/.2)); }
+@media(max-width:600px){ .device-retirement .retirement-counts { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+.connection-metrics > .connection-clock-drift {
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+}
+
+.connection-metrics > .connection-clock-drift strong {
+  font-size: 13px;
+}

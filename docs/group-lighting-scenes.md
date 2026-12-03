@@ -60,7 +60,11 @@ In this example, up to four sources can run above standby, including up to two i
 - **What happens to the others?** `:standby-level` sets a fraction of emitter drive. The default `:standby-mode :shed` preserves the tint of sources reduced to standby and leaves unused heads dark. Choose `:standby-mode :all` for a low-priority standby look across the scope. Authored black, zero master and blackout still take effect. If the standby look alone would exceed the watt budget, its level falls too.
 - **What did the show actually use?** Read `(get-in (show/variables runtime) [:lighting/budget :global])` for the active and shed counts, requested watts and delivered watts. The same fields are available under `[:lighting/budget :groups group-id]`. A powered lamp behind a closed shutter consumes estimated watts and leaves its visible-source slot free.
 
-To steer the show toward a rolling brightness and activity target, enable the [energy autopilot](energy-autopilot.md).
+To operate the limit from a cue pad or device mapping, set its value to
+`{:cue-id :stage-energy :param :cap :default 1.0}`. The allocator reads the
+latest running instance of that cue and falls back to the supplied value on
+release. The same show-control cue can carry the [energy autopilot](energy-autopilot.md)
+brightness and activity targets.
 
 ## Shape visual activity
 
@@ -109,5 +113,101 @@ A subscriber can also use the event value as the target with `:event-path [:data
 ## Ask Studio chat for a different look
 
 Try **“Vary the front washes to a third of their brightness, then tell me what they reached.”** Chat discovers groups and checks measurements with `inspect_lighting`. It can choose a look with `set_lighting_scene`, limit simultaneous light with `set_lighting_budget`, or register a recurring audio-energy crossing with `configure_energy_scene`. **Something different** preserves a continuously bound target. Explicitly setting a new fixed target disconnects its variable binding.
+
+### What Chat may change
+
+Chat may tighten the lighting budget but not loosen it past your setting. It
+can lower a limit, an active-source count or a standby level, add a group rule,
+switch budgets on, or change the strategy and fixture order. It cannot raise a
+limit or count above yours, remove one of your rules, switch budgets off, add
+standby light or change the estimated watts of unrated fixtures. After
+lowering a limit, the same conversation may raise it again up to your value;
+another conversation cannot undo it. Your setting is whatever you or the REPL
+last applied. A refused change leaves the budget unchanged and returns
+`{:status :rejected :details {:code :agent-budget-loosening :loosened [{:path [:global :limit] :ceiling 0.8 :proposed 0.9}]}}`,
+which Chat reads in its tool result.
+
+If your limit is bound to a cue parameter, a fixed limit from Chat caps the
+binding instead of replacing it. The limit becomes
+`{:op :min :args [<your binding> 0.5]}`, so it follows your binding and never
+rises above Chat's value. The **Output budget** panel reads it as
+*cue · parameter, at most 50%*.
+
+Chat also cannot change which fixtures a group your budget rule covers. A
+`set_lighting_scene` look whose `:fixture-ids` differ from the group's current
+fixtures, or a release that hands the group back to a different patch group,
+from Chat or from an event Chat scheduled, is refused the same way, with the
+path `[:groups <group> :members]`. Fewer fixtures would escape your rule; more,
+even dark ones, would raise its watt cap for the lit ones. This holds for a
+rule you keep while budgets are off. A look over the group's current fixtures
+is fine.
+
+Chat also cannot raise a bound limit through the cue parameter it reads
+([#901](https://github.com/tolgraven/tolglow/issues/901)). With your limit
+bound to `{:cue-id :limit-cue :param :level :default 0.9}`, these are refused
+when they would let more light through:
+
+- `set_parameter`, or a scheduled `param/set`, on any running instance of that
+  cue, including an older one that a newer instance hides for now, and one
+  read under Chat's own lower cap or under an operator `{:op :min ...}` of two
+  bindings;
+- a scheduled `param/ramp` whose target is higher. Values a ramp passes
+  through on its way are not committed, so a curve that overshoots does not
+  count;
+- a write that cuts short your own ramp of the parameter and leaves it above
+  that ramp's target;
+- `launch_cue` with a higher level, or a scheduled launch;
+- `stop_instance` on your instance, now or scheduled, when the limit would then
+  fall back to a higher `:default` or an older instance. This holds even while a
+  lower launch of Chat's own sits on top of yours;
+- `put_cue` or `publish_effect` that would give a later launch of the cue a
+  higher level;
+- a knob turn whose link writes the parameter higher;
+- a macro or sequence that launches the cue, whatever its level, because its
+  members launch as the macro rather than as Chat;
+- applying a staged Room draft that does any of the above, now or on the grid.
+  A refused grid apply's outcome is `:rejected`.
+
+The check compares each reading a bound limit can take, before and after
+each write, at the point the show owner commits it. A scheduled step is
+therefore refused when it fires and appears as `:rejected` in the schedule's
+recent outcomes. Lowering is allowed, and the same conversation may raise its
+own lowering back up to your value. Another conversation's unrelated write
+does not take that away. The refusal is `:code :agent-budget-loosening`, with
+`:loosened [{:path [:instances "0:1" :level] :probe :instance :ceiling 0.5 :proposed 0.8}]`.
+`:probe` says which reading rose:
+
+- `:limit`: the limit as its rule resolves it;
+- `:current`: the cue parameter now;
+- `:latent`: the parameter once Chat's own launches end;
+- `:launch`: the parameter on a later launch of the cue;
+- `:instance`: one running instance's parameter;
+- `:ramp`: your ramp's target;
+- `:macro`: a macro with a bound member.
+
+Auto, the energy autopilot and energy scenes that Chat configures launch cues
+as themselves later, so they are not yet held to this rule.
+
+Studio's **Output budget** panel and REPL changes are not restricted. Studio
+always counts as the web operator surface, so a request cannot claim to be an
+agent, or anything else, to change which rule applies.
+
+```clojure
+@(show/submit! runtime :settings {:scope :lighting-budget :values {:enabled? true :global {:limit 0.8}}})
+;; Bind it to a cue parameter instead; Chat may then lower that parameter but not raise it:
+@(show/submit! runtime :settings {:scope :lighting-budget
+                                  :values {:global {:limit {:cue-id :limit-cue :param :level :default 0.9}}}})
+;; An agent run through the same tool boundary Chat uses:
+(show/dispatch-tool! runtime "set_lighting_budget" {:limit 0.9} {:conversation-id "try" :run-id "try"})
+;; => {:status :rejected ... :details {:code :agent-budget-loosening ...}}
+(show/dispatch-tool! runtime "set_lighting_budget" {:limit 0.5} {:conversation-id "try" :run-id "try"})
+;; => {:status :accepted ...}
+```
+
+The rule, for the settings and for bound limits alike, is
+`tolglow.lighting-budget.agent-policy/policy`: `:tighten-only` by default, or
+`:unrestricted` to admit agent changes like yours. Change the
+default there, or for one running process with
+`(alter-var-root #'tolglow.lighting-budget.agent-policy/policy (constantly :unrestricted))`.
 
 With `:lighting-capacity` enabled, read rig-wide utilization at `[:lighting/rig :actual]` in the show variables. The corresponding scene-group reading lives under `[:lighting/groups group-id]`. These readings and the activity score can be used from the REPL or mapped to another effect. [Rig capacity](lighting-capacity.md) · [Headless configuration](headless-modules.md) · [Performance measurements](performance/lighting-controls.md)

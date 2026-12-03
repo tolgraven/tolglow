@@ -38,12 +38,24 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Starting a show](application-startup.md) | Config module order, headless and Studio entry points, REPL and shutdown |
 | [Fog machine and venue controls](studio-atmosphere.md) | Configure rated fog output, DMX response, nozzle direction, ventilation and decay |
 | [Spatial cue actions](spatial-show.md) | Select live fixture targets, observe volume contacts and run owned cues |
+| [Video on LED strips](video-strips.md) | Receive Syphon video, map strips over it in 2D and run it as an ordinary cue |
+| [Shader cues](shader-cues.md) | Run a GLSL shader as a cue with live uniforms, its own video rate, a 200 × 1 strip target and a borderless projector page; measured cost |
+| [Video on 3D surfaces](video-surfaces.md) | Project a source onto a plane, wavy sheet or sphere in the room and light the heads in contact |
+| [Track-feel personalities](personalities.md) | Choose or blend a palette, concurrency, shape vocabulary and motion character, read its icon and projection, and let a volume cue follow it |
 | [Headless show modules](headless-modules.md) | Use the show APIs from code and controllers |
 | [Feature parity inventory](feature-parity-inventory.md) | Source-linked operator and authoring behaviors from Afterglow, Tolglow effects and tolglow-web, with acceptance cases |
 | [Studio control layouts](studio-control-layouts.md) | Mix running instances with compact controls, live scopes and declarative parameter layouts |
 | [Studio Debug](studio-debug.md) | Live event and DMX inspection, subscriber editing and musical action sequences |
 | [Event subscribers and musical actions](event-subscribers.md) | Filter registered cues, launch effects on audio or transport events, sequence musical delays and save custom callbacks |
+| [Beat-clock scheduling and ramps](scheduler.md) | Post events ahead on the beat clock, ramp parameters to a target over musical time, cancel, and read the shared schedule projection |
+| [Showcase show](showcase-show.md) | Run, replay and change the showcase venue, its ported and new cues, its recorded 32-bar scheduler timeline and the 16-bar after-hours timeline |
+| [Fixture roles and reference rigs](fixture-roles.md) | Declare what job each fixture does (`back.beam`), the canonical reference rigs and rig.sig, and retarget agent decisions onto them with a report of what cannot map |
+| [2023 gig rig](gig-2023-venue.md) | Load the last real-venue rig: Cameo Thunder Wash 600 RGB/RGBW and 60 W beam types with sources, the corrected patch and its legacy parity check |
+| [Musical timeline](timeline.md) | See fired and upcoming events, ramps, captured audio, sections, the beat grid and level meters around now, in Studio and from the REPL |
+| [Linked knobs](linked-knobs.md) | Map one normalized knob to several typed destinations with per-link range, curve, direction and exact beat-ratio steps; override, conflict and dangling-target rules |
+| [Generated knobs](generated-knobs.md) | Generate, audition in the Room, reroll, edit and keep a playable knob mapping from the running cues, deterministic under a seed and repeatable from its saved recipe |
 | [Event and DMX inspection](studio-event-stream.md) | Committed typed events, actual handler delivery and raw channel data for a selected universe |
+| [Agent observation](agent-observation.md) | What a show-control agent reads: `tolglow-agent-obs/1` snapshots, deltas, profiles and token caps |
 | [Studio state stream](state-stream.md) | Typed show snapshots, acknowledged deltas, backpressure and reconnect |
 | [Codebase survey](codebase-survey.md) | Historical entry points, behavior and coupling |
 | [Branch compatibility](branch-compatibility.md) | Original fork audit and current merged source baseline |
@@ -54,10 +66,13 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Functional runtime](architecture/functional-runtime.md) | State, concurrency, lifecycle, reload and migration |
 | [Effect error recovery](effect-fault-isolation.md) | Per-effect isolation, last-good reloads, Retry, reactive events and asynchronous logs |
 | [Musical effect keyframes](effect-keyframes.md) | Project effect output, shape transitions and inspect a head while a cue runs |
+| [Colour modifiers on 2,048 pixels](performance/pixel-modifiers.md) | What a keyhole, guard, shading or sparkle modifier adds to a show tick, typed against general native layers |
 | [Distributed rendering](performance/distributed-compute.md) | Enable browser GPU workers and reproduce the two-universe output measurements |
 | [Rendering implementation](rendering-progress.md) | Working typed/batch pipeline, projection and measured limits |
 | [Rendering](architecture/rendering.md) | CPU rendering, Afterglow GPU ownership and remaining acceleration work |
 | [Benchmark evidence](benchmarks/README.md) | Retained CPU and software WebGL reports with provenance |
+| [Spatial level of detail for LED rigs](research/led-spatial-lod.md) | Research: where a mixed-rig frame goes at 1,000 to 40,000 pixels, chunk-head prototypes with error and shimmer, and the recommendation |
+| [WebGL preview versus Unity or Unreal WASM](research/webgl-vs-unity-wasm.md) | Room render costs, versioned Unity and Unreal browser support, M4 measurements and criteria for an engine comparison |
 | [Original stage baseline](benchmark-baseline.md) | Legacy assignment/packing measurement and exclusions |
 | [GPU experiment](gpu-experiment.md) | Executed WebGL2 shaders/readback, tolerances and limits |
 | [Controls and web](architecture/control-and-web.md) | Shared semantics, devices, touch UI and editors |
@@ -72,6 +87,11 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Scene contract](architecture/preview-scene-contract.md) | Shared fixture/rig optics and active visual acceptance |
 | [Live audio sends and returns](live-audio-returns.md) | Single-track and Drum Rack routing, processed return cues, patch sources and retained echo voices |
 | [3D rig editor](rig-editor.md) | Draft fixture/truss placement, direct musical aim paths, explicit cue creation and saved-path editing |
+| [Auto show](auto-show.md) | Seeded cue selection on the beat: typed parameter domains and palettes, musical section plans, quiet and strobe contrast, and handing looks to a performer |
+| [Rehearsal with the agent](rehearsal.md) | Recorded club and Push-led concert passages played by one agent through the real show, reviewed for phrasing, repetition, contrast, stops, anchors kept and what varied between takes; a Room-only real-time path |
+| [Signal tracks](signal-tracks.md) | Stem, audio feature, sensor and controller values recorded beside a performance as bounded, content-hashed, beat-addressed tracks with tempo segments; a rehearsal take replays from them alone; kept in full backups, shared only when selected |
+| [Agent decision log](agent-log.md) | One bounded `tolglow-agent-log/1` record per agent decision, written off the caller's thread with content-addressed blobs and scrubbed secrets, and decision replay that reproduces the commands on the same show epoch without a model |
+| [Agent wire form](agent-wire.md) | Normative schemas a model emits, the static structured-output limit count, and the path from a recorded reply through validation and lowering to the show owner |
 | [Energy autopilot](energy-autopilot.md) | Steer brightness and visual activity over musical time, admit and retire cues, and overdrive or whiten nearby fixtures |
 | [Group lighting scenes](group-lighting-scenes.md) | Match unequal fixtures to a common brightness and cap the number and wattage of active sources |
 | [Output response](output-response.md) | Set attack and release for fixture light and for the conductor’s changing targets |
@@ -88,11 +108,14 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Modulation](modulation.md) | Seeded typed modulation, targeting and holds |
 | [Compound cues and native layers](native-composition.md) | Ordered color, aim and musical transforms, reusable modifier effects and layer opacity |
 | [Effect recipes](effect-recipes.md) | Declarative musical/spatial construction helpers |
+| [Post-effects](post-effects.md) | Colour guard, shading bloom, darkening sparkle and held group blackout |
 | [Shared variable chains](global-variable-blocks.md) | Authoring and tracing global material chains in Studio, the REPL and Ring |
 | [Effect building blocks](effect-blocks.md) | Shader materials, parameter and variable bindings, stage inspection |
 | [Registered signals](signals.md) | Waveform versions, selectors and derivative units |
 | [Push page overview](push-page-overview.md) | Browse cue layouts, authored swatches and type colors |
 | [Live waveform projections](waveform-projections.md) | Current signal parameters, captured PCM history and bounded Push data |
+| [Audio-shaped LFOs](audio-shaped-lfo.md) | A band of the captured input shaped once per window into a live registered waveform that morphs slowly; REPL, Studio and two-tempo measurements |
+| [Instrument stems](stems.md) | Named channels of a multichannel input or recording: per-stem levels and tempo-gated onsets that launch cues and drive parameters through event subscribers and the signal patch |
 | [Dependency upgrades](dependency-upgrades.md) | Registry-verified versions, migrations and updated build/test evidence |
 | [X-Touch](xtouch.md) | Verified MCU/extender protocol, adapter and color research |
 | [Sync](sync-progress.md) | Selected clock and explicit MIDI, Pro DJ Link and Live bridge sessions |
@@ -103,6 +126,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Show authoring](product/show-authoring.md) | Definitions, sequences, envelopes, randomization and auto show |
 | [Integrations](product/integrations.md) | Live, audio, agents, fixture sources, simulator and robotics |
 | [Local model lab](model-lab/README.md) | Prepared show, Clojure and GLSL corpora, model choices, tokenizer audit, hardware scenarios and release gates |
+| [Native show-control agent research](research/native-agent/README.md) | Proposed model strategy, observation and action interface with wire schemas, orchestration, learning loop and cross-rig translation for #821 and #861: architecture, phased plan with gates, issue map, operator decisions and engineering defaults (research only) |
 | [Roadmap](roadmap.md) | Completed v1 milestones and remaining dependency order |
 | [GitHub Issues](https://github.com/tolgraven/tolglow/issues) | Open work, completed changes, acceptance criteria and verification |
 | [Work log](work-log.md) | Dated evidence and decisions |

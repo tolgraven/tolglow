@@ -4,7 +4,9 @@
             [tolglow.application :as app]
             [tolglow.agents :as agents]
             [tolglow.modules :as modules]
-            [tolglow.show :as show])
+            [tolglow.show :as show]
+            [tolglow.studio.display :as display]
+            [afterglow.control.devices.push-3.usb :as push-3-usb])
   (:import [java.nio.file Files]))
 
 (defn setup-extension [context options]
@@ -37,6 +39,32 @@
     (reset! log [])
     (is (thrown? Exception (modules/start! registry (assoc-in config [:init :post] [:unknown]))))
     (is (empty? @log))))
+
+(deftest a-failing-module-stop-reports-every-failure-without-reflection
+  ;; The compiled host has no reflection metadata for Throwable.addSuppressed,
+  ;; so these calls must be type-hinted (the iPad host's stop failed on this).
+  (let [setup (fn [_ {:keys [label]}] {:value label :stop! #(throw (ex-info (str label " broke") {}))})
+        registry (-> {} (modules/register :one setup) (modules/register :two setup))
+        result (modules/start! registry {:init {:components [] :modules [:one :two] :post []}
+                                         :one {:label "one"} :two {:label "two"}})
+        failure (try ((:stop! result)) nil (catch clojure.lang.ExceptionInfo e e))]
+    (is (= "Module shutdown failed" (ex-message failure)))
+    (is (= 2 (:failures (ex-data failure))))
+    (is (= #{"one broke" "two broke"} (set (:messages (ex-data failure)))))
+    (is (= #{"one broke" "two broke"} (set (map ex-message (.getSuppressed ^Throwable failure)))))))
+
+(deftest stop-path-namespaces-compile-without-reflection
+  ;; The JVM resolves reflective calls at run time, so only the compiler's
+  ;; warnings show what the compiled host would fail on during startup
+  ;; (folder claim and recovery) and shutdown.
+  (doseq [ns '[tolglow.modules tolglow.studio.query-stream tolglow.studio.web
+               tolglow.show.recovery tolglow.desktop.launch]]
+    ;; Load dependencies first so only this namespace's own warnings count.
+    (require ns)
+    (let [warnings (java.io.StringWriter.)]
+      (binding [*warn-on-reflection* true *err* warnings]
+        (require ns :reload))
+      (is (= "" (str warnings)) (str ns)))))
 
 (deftest cli-config-starts-a-headless-show-and-restores-its-transit-state
   (let [dir (.toFile (Files/createTempDirectory "tolglow-app-" (make-array java.nio.file.attribute.FileAttribute 0)))
@@ -225,3 +253,24 @@
       (is (= [:show :prefabs :variable-blocks] (get-in runtime [:application :loaded-components])))
       (is (= 0.4 (:transmission (show/variables runtime))))
       (finally (app/stop! runtime)))))
+
+(deftest push-3-display-module-warms-libusb-only-when-configured-and-never-blocks
+  (let [warm-ups @#'display/push-3-usb-warmups saved @warm-ups
+        calls (atom []) scan (promise)
+        config {:init {:components [] :modules [:push-3-display]}}]
+    (reset! warm-ups {})
+    (try
+      (with-redefs [push-3-usb/prepare-in-background! (fn [options] (swap! calls conj options) scan)]
+        (is (= [{:id :push-3-display :enabled? false}]
+               (->> (modules/plan app/registry (app/default-config))
+                    (filter #(= :push-3-display (:id %))) (map #(select-keys % [:id :enabled?])))))
+        (is (= [] (:loaded-components (modules/start! app/registry (assoc config :push-3-display false)))))
+        (is (empty? @calls))
+        ;; The scan never finishes here, yet startup completes with it pending.
+        (let [app (modules/start! app/registry (assoc config :push-3-display {:library "/opt/test/libusb-1.0.dylib"}))]
+          (is (= [:push-3-display] (:loaded-components app)))
+          (is (identical? scan (get-in app [:modules :push-3-display])))
+          (is (= [{:library "/opt/test/libusb-1.0.dylib"}] @calls))
+          (is (= {:status :preparing} (display/push-3-usb-status {:library "/opt/test/libusb-1.0.dylib"})))
+          ((:stop! app))))
+      (finally (reset! warm-ups saved)))))

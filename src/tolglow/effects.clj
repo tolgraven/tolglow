@@ -47,27 +47,49 @@
 
 (defn rgb [r g b] (xyz r g b))
 
+(defn gradient
+  "Sample gradient parameter `key` at a scalar `position`, giving linear RGB.
+  Positions outside the stops hold the end colours; pass {:extend :repeat} to
+  wrap the position or {:extend :mirror} to reflect it. Colours interpolate
+  component by component between stops, as Studio's ramp draws them."
+  ([key position] (gradient key position {}))
+  ([key position {:keys [extend] :as options}]
+   (when-not (keyword? key) (fail! [:key] "Gradient references need keyword IDs"))
+   (when-not (and (map? options) (every? #{:extend} (keys options)))
+     (fail! [] "Gradient options take only :extend"))
+   (cond-> {:op :gradient :key key :args [(expression position)]}
+     extend (assoc :extend extend))))
+
 (defn position [axis]
   (when-not (#{:x :y :z} axis) (fail! [:axis] "Position axis must be :x, :y or :z"))
   {:op :position :axis axis})
 
 (defn parameter
   "Infer a parameter schema from a default and optional schema metadata. Numbers
-  default to normalized :number bounds [0,1]; RGB vectors infer :color. Explicit
-  :type supports integer/vector/range, and :values selects enum."
+  default to normalized :number bounds [0,1]; RGB vectors infer :color and a
+  vector of {:position :color} stops infers :gradient. Explicit :type supports
+  integer/vector/range, and :values selects enum."
   ([default] (parameter default {}))
   ([default options]
    (when-not (map? options) (fail! [:parameter] "Parameter options must be a map"))
    (let [type (or (:type options)
                   (cond (:values options) :enum (number? default) :number
                         (boolean? default) :boolean
+                        (and (vector? default) (seq default) (every? map? default)) :gradient
                         (and (vector? default) (= 3 (count default))) :color
                         (vector? default) :vector))
          floating? (#{:number :color :vector :range} type)
-         default (if floating?
+         default (cond
+                   floating?
                    (cond (registry/finite-number? default) (double default)
                          (and (vector? default) (every? registry/finite-number? default)) (mapv double default)
-                         :else default) default)
+                         :else default)
+                   ;; Gradient stops use doubles like other helper literals.
+                   (and (= :gradient type) (vector? default)
+                        (every? #(and (map? %) (registry/finite-number? (:position %))
+                                      (vector? (:color %)) (every? registry/finite-number? (:color %))) default))
+                   (mapv #(-> % (update :position double) (update :color (partial mapv double))) default)
+                   :else default)
          schema (merge (cond-> {:type type}
                          (= :number type) (assoc :bounds [0.0 1.0])
                          (= :vector type) (assoc :size (count default)))
@@ -134,6 +156,28 @@
 (defn- options! [options allowed]
   (when-not (and (map? options) (every? allowed (keys options)))
     (fail! [] (str "Unknown or invalid options; expected " (pr-str (sort allowed))))) options)
+
+(defn phase-accumulator
+  "Cycles of a cue-local phase that advances each frame by the cue's elapsed
+  beats since the last frame divided by `period`. Unlike `cycles`, `period`
+  may be an expression of parameters: an edit changes the rate from the phase
+  already reached instead of jumping to elapsed / new period. It holds while
+  the transport is stopped or the period is not positive, and is kept in the
+  instance's state under `id`, a keyword unique within the effect. Options:
+  :unit :beats (default), :bars or :phrases for the period, and
+  :phase-reference :launch (default, starts at zero on launch) or :transport
+  (starts at transport beat / period, so a cue launched off the beat still
+  steps on it)."
+  ([id period] (phase-accumulator id period {}))
+  ([id period {:keys [unit] :as options}]
+   (options! options #{:unit :phase-reference})
+   (when-not (keyword? id) (fail! [:id] "A phase accumulator needs a keyword ID"))
+   (when-not (or (nil? unit) (#{:beats :bars :phrases} unit)) (fail! [:unit] "Unit must be :beats, :bars or :phrases"))
+   (when-not (or (nil? (:phase-reference options)) (#{:launch :transport} (:phase-reference options)))
+     (fail! [:phase-reference] "Choose :launch or :transport"))
+   (cond-> {:op :phase-accumulator :id id :period (expression period)}
+     unit (assoc :unit unit)
+     (:phase-reference options) (assoc :phase-reference (:phase-reference options)))))
 
 (defn- wave-range [options value] (mix (:low options 0.0) (:high options 1.0) value))
 

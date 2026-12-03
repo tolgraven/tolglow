@@ -3,7 +3,9 @@
             [goog.dom :as dom]
             [re-frame.core :as rf]
             [reagent.core :as r]
+            [tolglow.studio.agent-observation :as observation]
             [tolglow.studio.debug-socket]
+            [tolglow.studio.pretty :as pretty]
             [tolglow.studio.subscriber-editor :as editor]))
 
 (def retention 320)
@@ -107,10 +109,14 @@
 (rf/reg-sub :debug/universes (fn [db _] (get-in db [:show :output :universes])))
 (def filter-fields [[:type "Event type"] [:category "Category"] [:emitter "Emitter"] [:subscribers "Subscriber"]])
 
+(defn- emitter-label [id]
+  ;; EDN keeps keyword and string IDs distinct in the select's string values.
+  (when (some? id) (pr-str id)))
+
 (defn- field-values [row k]
   (case k
     :subscribers (map label (:subscribers row))
-    :emitter (keep #(when (some? %) (label %)) [(get-in row [:emitter :id])])
+    :emitter (keep emitter-label [(get-in row [:emitter :id])])
     [(label (get row k))]))
 
 (defn matches? [filters row]
@@ -122,6 +128,11 @@
       (str (part (.getHours stamp)) ":" (part (.getMinutes stamp)) ":" (part (.getSeconds stamp))
            "." (.padStart (str (.getMilliseconds stamp)) 3 "0"))) "—"))
 
+(defn- filter-choice-label [field choice]
+  (if (= field :emitter)
+    (str choice (if (str/starts-with? choice ":") " (keyword)" " (text)"))
+    choice))
+
 (defn- filters [rows selections]
   [:div.debug-filters
    (for [[k title] filter-fields
@@ -130,7 +141,8 @@
      ^{:key k} [:label title
                 [:select {:id (str "debug-filter-" (name k)) :aria-label title :value selected :on-change #(emit! [:debug/filter k (value %)])}
                  [:option {:value ""} "All"]
-                 (for [choice (sort options)] ^{:key choice} [:option {:value choice} choice])]])])
+                 (for [choice (sort options)]
+                   ^{:key choice} [:option {:value choice} (filter-choice-label k choice)])]])])
 
 (defn- subscribers-label [v]
   (cond (nil? v) "Unobserved" (empty? v) "None" :else (str/join ", " (map label v))))
@@ -174,7 +186,7 @@
                           ["Beat" (get-in selected [:time :beat])] ["Frame" (get-in selected [:time :frame-number])]
                           ["Epoch" (get-in selected [:time :epoch])]]]
                ^{:key k} [:div [:dt k] [:dd (str (or v "—"))]])]
-        [:pre (pr-str (:data selected))]])
+        [:pre (pretty/edn (:data selected))]])
      (if (seq visible)
        [:div.debug-event-list
         [:div.debug-table-head
@@ -184,7 +196,8 @@
           ^{:key id} [:button.debug-row {:id (row-id id) :type "button" :data-category (label category) :aria-pressed (= (:id selected) id)
                                          :on-click #(emit! [:debug/select-row (when (not= id (:id selected)) id)])}
                       [:time {:date-time (when (instance? js/Date timestamp) (.toISOString timestamp))} (format-clock timestamp)]
-                      [:span.debug-event-name [:strong (label type)] [:small (str (label category) " · " (label (:id emitter)))]]
+                      [:span.debug-event-name [:strong (label type)]
+                       [:small (str (label category) " · " (or (emitter-label (:id emitter)) "—"))]]
                       [:span.debug-recipients {:title (str "Subscribers · " (subscribers-label subscribers))}
                        (subscribers-label subscribers)]])]
        [:p.debug-empty (if (seq rows) "No events match these filters." "Waiting for emitted events.")])
@@ -223,9 +236,14 @@
        [:header.debug-heading [:h1 "Debug"] [:span.debug-status {:data-state (name (or (:status debug) :connecting))}
                                            (case (:status debug) :connected "Connected" :reconnecting "Reconnecting" "Connecting")]]
        [:div.debug-tabs {:aria-label "Debug views"}
-        (for [[k title] [[:events "Event feed"] [:subscribers "Subscribers"] [:dmx "DMX output"]]]
+        (for [[k title] [[:events "Event feed"] [:subscribers "Subscribers"] [:dmx "DMX output"]
+                         [:observation "Agent observation"]]]
           ^{:key k} [:button {:type "button" :aria-pressed (= k (:tab debug))
                               :on-click #(emit! [:debug/tab k])} title])]
        (when (:error debug) [:p.debug-gap {:role "status"} (:error debug)])
-       (case (:tab debug) :subscribers [editor/panel] :dmx [dmx debug] [event-list debug])])
+       (case (:tab debug)
+         :subscribers [editor/panel]
+         :dmx [dmx debug]
+         :observation [observation/panel]
+         [event-list debug])])
     (finally (emit! [:debug/close handle]))))

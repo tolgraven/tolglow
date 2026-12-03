@@ -1,0 +1,746 @@
+(ns tolglow.studio.knobs
+  "Linked knobs panel (#666). Reads the shared :knobs projection and sends the
+  same :knob/* owner commands as the REPL and Push. See docs/linked-knobs.md."
+  (:require [clojure.string :as str]
+            [cognitect.transit :as wire]
+            [re-frame.core :as rf]
+            [reagent.core :as r]
+            [tolglow.studio.db-slice :as db-slice]
+            [tolglow.studio.events :as events]
+            [tolglow.studio.projection :as projection]
+            [tolglow.transit :as transit]))
+
+(def ^:private ui-path [:ui :knobs])
+
+(def curves [[:linear "Linear"] [:ease-in "Ease in"] [:ease-out "Ease out"] [:ease-in-out "Ease in-out"]
+             [:smoothstep "Smoothstep"] [:sine "Sine"]])
+
+(def quantize-choices [["" "Continuous"] ["integer" "Whole numbers"] ["preferred" "Preferred beat ratios"]
+                       ["free" "Free beat ratios"]])
+
+(def ^:private numeric-types #{:number :integer})
+
+(def linkable-types
+  "Destination types a knob link can drive (#666, #667): numbers, integers,
+  colours, vectors, enums (choices) and booleans (switches)."
+  #{:number :integer :color :vector :enum :boolean})
+
+(def type-labels {:number "number" :integer "integer" :color "colour" :vector "vector" :enum "choice" :boolean "switch"})
+
+(defn type-of [schema] (some-> (:type schema) events/wire-id keyword))
+
+(defn- enum-values [schema] (vec (or (:values schema) (:options schema))))
+
+(defn value-text
+  "Readable text for a link endpoint or value of any destination type."
+  [x]
+  (cond (keyword? x) (name x)
+        (boolean? x) (if x "on" "off")
+        (vector? x) (str/join " " (map value-text x))
+        (and (number? x) (not (integer? x))) (str/replace (.toFixed (js/Number x) 3) #"\.?0+$" "")
+        :else (str x)))
+
+(defn- choice-key [destination]
+  (pr-str (into (sorted-map) (update-vals destination #(if (keyword? %) (events/wire-id %) %)))))
+
+(defn- owner-of [instance]
+  (if-let [cue (:cue-id instance)] {:cue-id cue} {:instance-id (:id instance)}))
+
+(defn- owner-label [instance] (events/wire-id (or (:cue-id instance) (:id instance))))
+
+(def ^:private period-schema {:type :number :bounds [0.125 8] :unit :beats :semantic/type :beat-ratio})
+
+(defn destination-choices
+  "Destinations on running launches that a knob can drive: effect parameters
+  of every linkable type, the fields of bound waveforms and their registered
+  inputs. A cue is addressed by cue ID, so the link follows relaunches; a
+  launch without a cue by its instance ID."
+  [show]
+  (let [waveforms (into {} (map (juxt :id identity)) (:parameter-waveforms show))
+        instances (->> (:instances show) (filter #(= "running" (events/wire-id (:phase % "running"))))
+                       (sort-by :order))
+        seen (volatile! #{})]
+    (vec
+     (for [instance instances
+           :let [params (get-in instance [:definition :params])]
+           choice (concat
+                   (for [[param schema] (sort-by (comp str key) params)
+                         :when (linkable-types (type-of schema))]
+                     {:destination (merge {:kind :param :param param} (owner-of instance))
+                      :schema schema :label (str (owner-label instance) " · " (name param))})
+                   (for [[param {:keys [sources]}] (sort-by (comp str key) (:parameter-sources instance))
+                         source sources
+                         :when (= "lfo" (events/wire-id (:type source)))
+                         :let [schema (get params param)
+                               waveform (get waveforms (get-in source [:binding :waveform]))
+                               base (merge {:kind :lfo :param param} (owner-of instance))
+                               label (str (owner-label instance) " · " (name param) " LFO ")]
+                         entry (concat
+                                (when (numeric-types (type-of schema))
+                                  [{:destination (assoc base :field :from) :schema schema :label (str label "low")}
+                                   {:destination (assoc base :field :to) :schema schema :label (str label "gain (high)")}])
+                                [{:destination (assoc base :field :period) :schema period-schema :label (str label "period")}]
+                                (for [[input input-schema] (sort-by (comp str key) (:params waveform))
+                                      :when (linkable-types (type-of input-schema))]
+                                  {:destination (assoc base :input input) :schema input-schema
+                                   :label (str label (name input))}))]
+                     entry))
+           :let [key (choice-key (:destination choice))]
+           :when (not (@seen key))]
+       (do (vswap! seen conj key) (assoc choice :key key))))))
+
+(defn- parse-number [text]
+  (let [text (str/trim (str text))]
+    (cond
+      (re-matches #"-?\d+/\d+" text) (let [[n d] (map js/parseInt (str/split text #"/"))]
+                                       (when (and (js/isFinite n) (pos? d)) (/ n d)))
+      (re-matches #"-?(\d+\.?\d*|\.\d+)" text) (js/parseFloat text)
+      :else nil)))
+
+(defn- parse-components
+  "Numbers separated by spaces or commas, n of them when n is given, or nil."
+  [text n]
+  (let [parts (remove str/blank? (str/split (str/trim (str text)) #"[\s,]+"))
+        values (map parse-number parts)]
+    (when (and (seq parts) (every? number? values) (or (nil? n) (= n (count values))))
+      (vec values))))
+
+(def ^:private stepped-envelope-beats
+  "Studio's default attack and release for a stepped destination, in beats:
+  the same one beat for the whole range as `tolglow.knobs/stepped-envelope`."
+  "1")
+
+(defn step-choices
+  "Step choices the form offers for a destination schema."
+  [schema]
+  (let [type (type-of schema)
+        grid (when (number? (:step schema)) [["step" (str "Grid of " (value-text (:step schema)))]])]
+    (case type
+      (:enum :boolean :color) []
+      :vector (into [["" "Continuous"]] grid)
+      (into quantize-choices grid))))
+
+(defn default-form
+  "Starting endpoints for a destination: its bounds, two to half a beat for a
+  period, a choice's first and last values, off to on for a switch, or a
+  vector's default towards its upper bound. Stepped types start with an
+  envelope (attack and release in beats for the whole range), so a brief
+  spike or noisy input does not change the step."
+  [{:keys [schema destination]}]
+  (let [type (type-of schema)
+        [low high] (or (:bounds schema) [0 1])
+        period? (= :period (:field destination))
+        common {:direction "up" :curve "linear" :quantize "" :input-low "0" :input-high "1" :attack "" :release ""
+                :accelerate ""}
+        smoothed #(assoc % :attack stepped-envelope-beats :release stepped-envelope-beats)]
+    (case type
+      :enum (smoothed (assoc common :from "0" :to (str (dec (count (enum-values schema))))))
+      :boolean (smoothed (assoc common :from "false" :to "true"))
+      :color (let [d (vec (or (:default schema) [0 0 0]))]
+               (assoc common :from (value-text d) :to (value-text (mapv #(- 1 %) d))))
+      :vector (let [n (or (:size schema) (count (:default schema)) 3)
+                    d (vec (or (:default schema) (repeat n low)))
+                    grid? (number? (:step schema))]
+                (cond-> (assoc common :from (value-text d) :to (value-text (vec (repeat n high))))
+                  grid? (-> (assoc :quantize "step") smoothed)))
+      ;; Stepped as the show decides it (`tolglow.knobs/stepped?`): integers,
+      ;; beat-ratio periods and numbers on a declared :step grid.
+      (let [grid? (number? (:step schema))]
+        (cond-> (assoc common :from (str (if period? 2 low)) :to (str (if period? 0.5 high))
+                       :quantize (cond period? "preferred" grid? "step" :else ""))
+          (or period? grid? (= :integer type)) smoothed)))))
+
+(defn- endpoint
+  "Parse one endpoint for a schema type, or nil."
+  [schema text]
+  (case (type-of schema)
+    :enum (let [values (enum-values schema) i (js/parseInt text 10)]
+            (when (and (js/isFinite i) (< -1 i (count values))) (nth values i)))
+    :boolean (case (str text) "true" true "false" false nil)
+    :color (parse-components text 3)
+    :vector (parse-components text (:size schema))
+    (parse-number text)))
+
+(defn- endpoint-error [schema]
+  (case (type-of schema)
+    :enum "Choose a value for From and To."
+    :boolean "Choose off or on for From and To."
+    :color "Enter three numbers from 0 to 1 for each colour, such as 1 0.5 0."
+    :vector (str "Enter " (or (:size schema) "the") " numbers for From and To, separated by spaces.")
+    "Enter numbers for From and To, such as 0.25 or 1/2."))
+
+(defn- stepped-form?
+  "Whether the form's destination steps, as the show decides it
+  (`tolglow.knobs/stepped?`): choices, switches, integers, grids and links with
+  whole-number or beat-ratio steps."
+  [schema quantize]
+  (boolean (or (#{:enum :boolean :integer} (type-of schema)) (some? quantize))))
+
+(defn form-quantize
+  "The link :quantize the form's Steps choice means for a destination schema,
+  or nil for continuous."
+  [schema form]
+  (case (:quantize form)
+    "integer" :integer "preferred" {:ratios :preferred} "free" {:ratios :free}
+    "step" (when (number? (:step schema)) {:step (:step schema)})
+    nil))
+
+(defn accelerate-offered?
+  "Whether Accelerate applies to the destination and current Steps choice."
+  [schema form]
+  (not (stepped-form? schema (form-quantize schema form))))
+
+(def ^:private envelope-stages [[:attack "Attack"] [:release "Release"] [:accelerate "Accelerate"]])
+
+(def ^:private invalid-envelope
+  "Attack, release and acceleration are beats from 0 to 64, such as 1 or 1/2, or blank for none.")
+
+(defn- parse-stage [text unit exact?]
+  (let [text (str/trim (str text))
+        [_ numerator denominator] (re-matches #"(\d{1,128})/(\d{1,128})" text)
+        n (or (parse-number text)
+              (when (and exact? (re-matches #"-?(\d+\.?\d*|\.\d+)[eE][+-]?\d+" text))
+                (js/Number text)))]
+    (cond
+      (empty? text) nil
+      (or (not (and (number? n) (<= 0 n 64)))
+          (and exact? (str/includes? text "/") (not denominator))) ::invalid
+      (zero? n) nil
+      (and exact? denominator) {unit (transit/->BeatFraction numerator (str/replace denominator #"^0+" ""))}
+      :else {unit n})))
+
+(defn- tagged-duration-text [n]
+  ;; Standard Transit numeric tags retain the JVM's decimal and integer strings.
+  (when (or (wire/bigdec? n) (wire/bigint? n)) (.-rep ^js n)))
+
+(defn- positive-duration? [duration]
+  (when-let [[_ n] (first duration)]
+    (pos? (if-let [text (tagged-duration-text n)] (js/Number text) (transit/fraction-value n)))))
+
+(defn- envelope-error [stages invalid-message]
+  (cond
+    (some #{::invalid} (vals stages)) invalid-message
+    (and (positive-duration? (:accelerate stages))
+         (not (some #(positive-duration? (get stages %)) [:attack :release])))
+    "Acceleration needs an attack or release: it is the time the level takes to reach their speed."))
+
+(defn envelope-warning
+  "A note when only one of attack and release is set: moves the other way are
+  not smoothed and jump at once, also out of an accelerating follower."
+  [form]
+  (let [set? (fn [k] (let [duration (parse-stage (get form k) :beats true)]
+                       (and (map? duration) (positive-duration? duration))))]
+    (cond
+      (and (set? :attack) (not (set? :release))) "Only attack is set: falling moves jump at once."
+      (and (set? :release) (not (set? :attack))) "Only release is set: rising moves jump at once.")))
+
+(defn link-payload
+  "Build a :knob/link link from the add form, or {:error message}. The form's
+  endpoints are read for the destination's type. A stepped link ignores the
+  draft acceleration, which remains available if Steps returns to Continuous."
+  [{:keys [choice form variable link-id]}]
+  (let [schema (when (map? choice) (:schema choice))
+        quantize (form-quantize schema form)
+        stepped? (stepped-form? schema quantize)
+        from (endpoint schema (:from form)) to (endpoint schema (:to form))
+        low (parse-number (:input-low form "0")) high (parse-number (:input-high form "1"))
+        stages (into {} (keep (fn [[stage _]]
+                                (when-let [duration (parse-stage (get form stage) :beats false)] [stage duration])))
+                     (if stepped? (pop envelope-stages) envelope-stages))
+        error (envelope-error stages invalid-envelope)
+        destination (if (= "variable" choice)
+                      {:kind :variable :variable (keyword (str/trim (str variable)))}
+                      (:destination choice))]
+    (cond
+      (and (= "variable" choice) (str/blank? (str variable))) {:error "Name the show variable."}
+      (nil? destination) {:error "Choose a destination."}
+      (or (nil? from) (nil? to)) {:error (endpoint-error schema)}
+      (not (and (number? low) (number? high) (<= 0 low) (< low high) (<= high 1)))
+      {:error "The knob window needs Start below End, both between 0 and 1."}
+      error {:error error}
+      :else
+      {:link (cond-> {:id link-id :destination destination :range [from to]
+                      :direction (keyword (:direction form "up")) :curve (keyword (:curve form "linear"))
+                      :input [low high]}
+               quantize (assoc :quantize quantize)
+               ;; Send an envelope only when the operator set one. Blank fields on a stepped
+               ;; destination mean no smoothing ({}), not the show's stepped default.
+               (or (seq stages) stepped?) (assoc :envelope stages))})))
+
+(defn edited-link
+  "A typed projected link with one field changed, ready to send as :knob/link."
+  [link path value]
+  ;; A link without an envelope keeps none: an edit sends {} so the show does not
+  ;; add the stepped default to a link restored from an older backup.
+  (-> (select-keys link [:id :destination :range :direction :curve :input :quantize :envelope])
+      (assoc-in path value)
+      (update :envelope #(or % {}))
+      (cond-> (nil? (:quantize link)) (dissoc :quantize))))
+
+(defn- duration-value-text [n]
+  (if (transit/fraction? n)
+    (str (:numerator n) "/" (:denominator n))
+    (or (tagged-duration-text n) (str n))))
+
+(defn- stage-unit [envelope stage]
+  (or (ffirst (get envelope stage)) :beats))
+
+(defn- envelope-form [envelope]
+  (into {} (map (fn [[stage _]]
+                  [stage (if-let [[_ n] (first (get envelope stage))] (duration-value-text n) "")]))
+        envelope-stages))
+
+(defn- saved-accelerate-offered? [{:keys [schema quantize]}]
+  (and schema (not (stepped-form? schema quantize))))
+
+(defn- envelope-edit [link draft]
+  (let [saved (:envelope link)
+        changes (into {} (map (fn [[stage text]] [stage (parse-stage text (stage-unit saved stage) true)])) draft)
+        stages (merge saved changes)]
+    (cond
+      (and (contains? draft :accelerate) (not (saved-accelerate-offered? link)))
+      {:error "Acceleration is available for continuous destinations."}
+      :else
+      (if-let [error (envelope-error stages "Enter timings from 0 to 64 in the units shown. Use a number such as 1 or 1/2, or leave it blank for an immediate stage.")]
+        {:error error}
+        {:changes changes}))))
+
+(defn envelope-text
+  "Readable attack and release of a link's envelope, with the time it takes to
+  reach full speed when it follows with bounded acceleration, or nil."
+  [{:keys [envelope]}]
+  (let [beats (fn [d] (when-let [[unit n] (first d)] (str (duration-value-text n) " " (name unit))))]
+    (when (seq envelope)
+      (str "smooths " (or (beats (:attack envelope)) "0") " up · " (or (beats (:release envelope)) "0") " down"
+           (when-let [a (beats (:accelerate envelope))] (str " · full speed in " a))))))
+
+(defn- next-link-id [knob]
+  (let [ids (set (map (comp events/wire-id :id) (:links knob)))]
+    (first (remove ids (map #(str "link-" %) (iterate inc (inc (count ids))))))))
+
+;; Events
+
+(defn- send [db op fields]
+  (let [knob (events/wire-id (:knob-id fields))
+        [effect request] (events/command db op fields nil nil)]
+    {:db (update-in db ui-path dissoc :error)
+     :fx [[effect (assoc request :on-failure [::failed knob])]]}))
+
+(rf/reg-event-db ::failed
+  (fn [db [_ _ message]] (assoc-in db (conj ui-path :error) (str message))))
+
+(rf/reg-event-db ::edit (fn [db [_ path value]] (assoc-in db (into ui-path path) value)))
+
+(rf/reg-event-fx ::create
+  (fn [{:keys [db]} _]
+    (let [name (str/trim (str (get-in db (conj ui-path :new-name))))
+          existing (set (map (comp events/wire-id :id) (get-in db [:show :knobs :knobs])))
+          id (first (remove existing (map #(str "knob-" %) (iterate inc 1))))]
+      (if (str/blank? name)
+        {:db (assoc-in db (conj ui-path :error) "Name the knob first.")}
+        (-> (send db :knob/create {:knob-id id :name name})
+            (assoc-in [:db :ui :knobs :new-name] ""))))))
+
+;; Slider turns: at most one :knob/set per knob is in flight, so the owner
+;; admits them in the order they were made and the last position wins. Turns
+;; made while one is in flight collapse into the latest value, sent when the
+;; receipt arrives. The draft stays on screen until a snapshot at or past the
+;; receipt's revision arrives; afterwards the projection wins, including
+;; values set from the REPL or Push.
+
+(defn- send-value [db knob-id value]
+  (let [key (events/wire-id knob-id)
+        [effect request] (events/command db :knob/set {:knob-id knob-id :value value} [::value-acked knob-id value] nil)]
+    {:db (-> db (update-in ui-path dissoc :error) (assoc-in (into ui-path [:in-flight key]) value))
+     :fx [[effect (assoc request :on-failure [::value-failed knob-id value])]]}))
+
+(defn- after-value-receipt
+  "Send the newest unsent turn of a knob, if any, after a receipt for sent."
+  [db knob-id sent]
+  (let [key (events/wire-id knob-id)
+        db (update-in db (conj ui-path :in-flight) dissoc key)
+        draft (get-in db (into ui-path [:drafts key]))]
+    (if (and draft (not= sent (:value draft)))
+      (send-value db knob-id (:value draft))
+      {:db db})))
+
+(defn draft-value
+  "The slider position to show for a knob: an unconfirmed local turn, or nil
+  once the projection has caught up with it."
+  [db knob]
+  (let [{:keys [value revision epoch runtime-id]} (get-in db (into ui-path [:drafts (events/wire-id (:id knob))]))
+        show (:show db)]
+    (when (and (number? value) (= epoch (:epoch show)) (= runtime-id (:runtime-id show))
+               (or (nil? revision) (< (:revision show 0) revision)))
+      value)))
+
+(rf/reg-event-fx ::set-value
+  (fn [{:keys [db]} [_ knob-id value]]
+    (when (and (number? value) (<= 0 value 1))
+      (let [key (events/wire-id knob-id)
+            db (assoc-in db (into ui-path [:drafts key])
+                         {:value value :epoch (get-in db [:show :epoch]) :runtime-id (get-in db [:show :runtime-id])})]
+        (if (contains? (get-in db (conj ui-path :in-flight)) key)
+          {:db db}
+          (send-value db knob-id value))))))
+
+(rf/reg-event-fx ::value-acked
+  (fn [{:keys [db]} [_ knob-id value ack]]
+    (let [key (events/wire-id knob-id)
+          db (cond-> db
+               (= value (get-in db (into ui-path [:drafts key :value])))
+               (assoc-in (into ui-path [:drafts key :revision]) (:revision ack)))]
+      (after-value-receipt db knob-id value))))
+
+(rf/reg-event-fx ::value-failed
+  (fn [{:keys [db]} [_ knob-id value message]]
+    (let [key (events/wire-id knob-id)
+          db (cond-> (assoc-in db (conj ui-path :error) (str message))
+               (= value (get-in db (into ui-path [:drafts key :value])))
+               (update-in (conj ui-path :drafts) dissoc key))
+          next-step (after-value-receipt db knob-id value)]
+      ;; A newer turn that is sent keeps the refusal visible until its own receipt.
+      (update next-step :db assoc-in (conj ui-path :error) (str message)))))
+
+(rf/reg-event-fx ::add-link
+  ;; target is {:form-key :op :fields :link-id :error-path :on-failure}: a kept
+  ;; knob sends :knob/link, the generated candidate :knob-candidate/link.
+  (fn [{:keys [db]} [_ {:keys [form-key op fields link-id error-path on-failure]}]]
+    (let [{:keys [choice-key form variable]} (get-in db (into ui-path [:forms form-key]))
+          choice (if (= "variable" choice-key) "variable"
+                     (some #(when (= choice-key (:key %)) %) (destination-choices (:show db))))
+          result (link-payload {:choice choice :form form :variable variable :link-id link-id})]
+      (if-let [error (:error result)]
+        {:db (assoc-in db error-path error)}
+        (let [[effect request] (events/command db op (assoc fields :link (:link result)) nil nil)]
+          {:db (-> db (update-in (pop error-path) dissoc (peek error-path)) (update-in (conj ui-path :forms) dissoc form-key))
+           :fx [[effect (assoc request :on-failure on-failure)]]})))))
+
+(defn knob-link-target
+  "The ::add-link target for a kept knob."
+  [knob]
+  (let [key (events/wire-id (:id knob))]
+    {:form-key key :op :knob/link :fields {:knob-id (:id knob)} :link-id (next-link-id knob)
+     :error-path (conj ui-path :error) :on-failure [::failed key]}))
+
+(defn- saved-link [db [knob-id link-id]]
+  (let [knob (some #(when (= knob-id (:id %)) %) (get-in db [:server-projection :view :knobs :knobs]))]
+    (some #(when (= link-id (:id %)) %) (:links knob))))
+
+(rf/reg-event-fx ::edit-link
+  (fn [{:keys [db]} [_ knob-id link-id path value]]
+    (if-let [link (saved-link db [knob-id link-id])]
+      (send db :knob/link {:knob-id knob-id :link (edited-link link path value)})
+      {:db (assoc-in db (conj ui-path :error) "The knob link is no longer available.")})))
+
+(def ^:private envelope-editor-path (conj ui-path :envelope-editor))
+
+(defn- envelope-editor [db row]
+  (let [{:keys [owner revision] :as editor} (get-in db envelope-editor-path)
+        show (:show db)]
+    (when (and (= row (:row editor)) (= owner (projection/identity-of show)))
+      (cond-> editor
+        (and (some? revision) (<= revision (:revision show 0)))
+        (dissoc :basis :draft :request :revision)))))
+
+(defn- envelope-basis [link]
+  (select-keys link [:destination :envelope]))
+
+(defn- stale-envelope? [editor link]
+  (and (:basis editor) (not (:request editor)) (not= (:basis editor) (envelope-basis link))))
+
+(rf/reg-event-db ::toggle-envelope
+  (fn [db [_ row]]
+    (let [{:keys [open? request] :as editor} (envelope-editor db row)]
+      (if open?
+        (if request
+          (assoc-in db envelope-editor-path (assoc editor :open? false))
+          (update-in db ui-path dissoc :envelope-editor))
+        (if (saved-link db row)
+          (assoc-in db envelope-editor-path
+                    (assoc (or editor {:row row :owner (projection/identity-of (:show db))}) :open? true))
+          db)))))
+
+(rf/reg-event-db ::use-current-envelope
+  (fn [db [_ row]]
+    (let [editor (envelope-editor db row)]
+      (if (and (:open? editor) (not (:request editor)))
+        (assoc-in db envelope-editor-path (dissoc editor :basis :draft :error))
+        db))))
+
+(rf/reg-event-db ::draft-envelope
+  (fn [db [_ row stage text]]
+    (let [editor (envelope-editor db row)
+          link (saved-link db row)]
+      (if (and link (:open? editor) (not (:request editor)) (not (stale-envelope? editor link))
+               (get-in db [:connection :connected?]))
+        (let [draft (if (= text (get (envelope-form (:envelope link)) stage))
+                      (dissoc (:draft editor) stage)
+                      (assoc (:draft editor) stage text))]
+          (assoc-in db envelope-editor-path
+                    (cond-> (dissoc editor :error :basis :draft)
+                      (seq draft) (assoc :basis (envelope-basis link) :draft draft))))
+        db))))
+
+(rf/reg-event-fx ::save-envelope
+  (fn [{:keys [db]} [_ [knob-id :as row]]]
+    (let [editor (envelope-editor db row)
+          link (saved-link db row)]
+      (when (and link (:open? editor) (seq (:draft editor)) (not (:request editor))
+                 (not (stale-envelope? editor link)) (get-in db [:connection :connected?]))
+        (let [{:keys [changes error]} (envelope-edit link (:draft editor))]
+          (if error
+            {:db (assoc-in db envelope-editor-path (assoc editor :error error))}
+            (let [id (str (random-uuid))
+                  fields {:knob-id knob-id :link (select-keys link [:id :destination])
+                          :expected-envelope (:envelope link) :envelope-changes changes}
+                  [effect request] (events/command db :knob/link fields [::envelope-acked row id])]
+              {:db (assoc-in db envelope-editor-path (assoc (dissoc editor :error) :request id))
+               :fx [[effect (assoc request :typed? true :on-failure [::envelope-failed row id])]]})))))))
+
+(rf/reg-event-db ::envelope-failed
+  (fn [db [_ row id message]]
+    (let [{:keys [request open?] :as editor} (envelope-editor db row)]
+      (if (= request id)
+        (if open?
+          (assoc-in db envelope-editor-path (assoc (dissoc editor :request) :error (str message)))
+          (update-in db ui-path dissoc :envelope-editor))
+        db))))
+
+(rf/reg-event-fx ::envelope-acked
+  (fn [{:keys [db]} [_ row id ack]]
+    (when-let [{:keys [request] :as editor} (envelope-editor db row)]
+      (when (= id request)
+        (if-let [revision (:revision ack)]
+          {:db (assoc-in db envelope-editor-path (assoc editor :revision revision))}
+          {:dispatch [::envelope-failed row id "The show has not confirmed the save. Reopen the envelope to check its current timings."]})))))
+
+(rf/reg-event-fx ::unlink
+  (fn [{:keys [db]} [_ knob-id link-id]] (send db :knob/unlink {:knob-id knob-id :link-id link-id})))
+
+(rf/reg-event-fx ::remove
+  (fn [{:keys [db]} [_ knob-id]] (send db :knob/remove {:knob-id knob-id})))
+
+;; Views
+
+(defn- input-value [event] (.. event -target -value))
+
+(defn- status-text [{:keys [status reason message diverged? shared-with]}]
+  (str/join " · " (remove nil? [(when-not (= "ok" (events/wire-id status))
+                                   (str (events/wire-id status) (when reason (str " (" (events/wire-id reason) ")"))))
+                                 (when (and message (not= "ok" (events/wire-id status))) message)
+                                 (when diverged? "differs from the knob until it moves")
+                                 (when (seq shared-with) (str "shared with " (str/join ", " (map events/wire-id shared-with))))])))
+
+(defn- range-input [knob-id link-id link index]
+  (let [value (get-in link [:range index])]
+    [:input.knob-range-input
+     {:type "text" :inputMode "decimal" :default-value (str value) :key (str value)
+      :aria-label (str (:label link) (if (zero? index) " from" " to"))
+      :on-blur #(when-let [n (parse-number (input-value %))]
+                  (when (not= n value)
+                    (rf/dispatch [::edit-link knob-id link-id [:range index] n])))
+      :on-key-down #(when (= "Enter" (.-key %)) (.blur (.-target %)))}]))
+
+(defn- envelope-fields [form envelope accelerate? disabled? edit!]
+  [:<>
+   (for [[stage label] (if accelerate? envelope-stages (pop envelope-stages))]
+     ^{:key stage}
+     [:label (str label " (" (name (stage-unit envelope stage)) ")")
+      [:input {:type "text" :aria-label label :placeholder "none" :disabled disabled?
+               :value (get form stage "") :on-change (edit! stage)}]])
+   (when-let [warning (envelope-warning form)] [:p.small.muted {:role "note"} warning])])
+
+(defn- reveal-envelope-input! [^js form]
+  (let [document (.-ownerDocument form)
+        window (.-defaultView document)
+        input (.-activeElement document)]
+    (when (and (.contains form input) (= "INPUT" (.-tagName input))
+               (.-matches (.matchMedia window "(max-width: 600px)")))
+      (let [viewport (.-visualViewport window)
+            top (if viewport (.-offsetTop viewport) 0)
+            bottom (if viewport (+ top (.-height viewport)) (.-innerHeight window))
+            nav (some-> (.querySelector document ".sidebar") .getBoundingClientRect)
+            bottom (if (and nav (pos? (.-height nav)) (< top (.-top nav) bottom)) (.-top nav) bottom)
+            offset (+ 8 (- (.-bottom (.getBoundingClientRect input)) bottom))]
+        (when (pos? offset) (.scrollBy window #js {:top (js/Math.ceil offset) :behavior "instant"}))))))
+
+(defn- envelope-viewport-ref []
+  (let [detach! (volatile! nil)]
+    (fn [^js form]
+      (when-let [f @detach!] (f))
+      (vreset! detach!
+               (when form
+                 (let [window (.. form -ownerDocument -defaultView)
+                       viewport (or (.-visualViewport window) window)
+                       reveal! (fn [_] (reveal-envelope-input! form))]
+                   (.addEventListener viewport "resize" reveal!)
+                   (fn [] (.removeEventListener viewport "resize" reveal!)))))
+      nil)))
+
+(defn- saved-envelope-form [row link editor connected?]
+  (r/with-let [viewport-ref (envelope-viewport-ref)]
+    (let [stale? (stale-envelope? editor link)
+          pending? (some? (:request editor))
+          disabled? (or (not connected?) stale? pending?)
+          envelope (:envelope (or (:basis editor) link))
+          form (merge (envelope-form envelope) (:draft editor))]
+      [:form.knob-envelope-form
+       {:ref viewport-ref
+        :on-focus (fn [^js event] (reveal-envelope-input! (.-currentTarget event)))
+        :on-submit #(do (.preventDefault %) (rf/dispatch [::save-envelope row]))}
+       [:div.knob-add-grid
+        [envelope-fields form envelope (saved-accelerate-offered? link) disabled?
+         (fn [stage] #(rf/dispatch [::draft-envelope row stage (input-value %)]))]]
+       (when-let [error (:error editor)]
+         [:p.knob-error {:role "alert"} error])
+       (when stale?
+         [:p.small.muted {:role "status"} "The show has new timings for this link."])
+       [:div.knob-envelope-actions
+        [:button.button {:type "submit" :disabled (or disabled? (empty? (:draft editor)))}
+         (if pending? "Saving envelope…" "Save envelope")]
+        (when stale?
+          [:button.text-button {:type "button" :on-click #(rf/dispatch [::use-current-envelope row])}
+           "Use current envelope"])]])))
+
+(defn- link-row [db knob typed-link connected?]
+  (let [knob-id (:id knob) link-id (:id typed-link)
+        row [knob-id link-id]
+        editor (envelope-editor db row)
+        open? (boolean (:open? editor))
+        link (projection/presentation typed-link)
+        id (events/wire-id link-id)
+        numeric? (every? number? (:range link))]
+    [:li.knob-link {:data-link-id id :data-status (events/wire-id (:status link))}
+     [:div.knob-link-head
+      [:span.knob-link-label (:label link)]
+      [:output.knob-link-value {:aria-label (str (:label link) " resolved value")}
+       (or (get-in link [:resolved :text]) "—")]]
+     (when-let [current (get-in link [:current :text])]
+       (when (:diverged? link) [:span.small.muted (str "now " current)]))
+     (let [status (status-text link)]
+       (when (seq status) [:p.knob-link-status.small status]))
+     [:div.knob-link-controls
+      (if numeric?
+        [:<> [range-input knob-id link-id link 0] [:span.small.muted "→"] [range-input knob-id link-id link 1]]
+        [:span.small.muted (str (value-text (first (:range link))) " → " (value-text (second (:range link))))])
+      (when-let [text (envelope-text typed-link)]
+        [:span.knob-envelope-summary.small.muted {:title "Time the smoothed knob takes to cross the whole range, rising and falling"} text])
+      [:select {:value (events/wire-id (:direction link "up")) :disabled (not connected?)
+                :aria-label (str (:label link) " direction")
+                :on-change #(rf/dispatch [::edit-link knob-id link-id [:direction] (keyword (input-value %))])}
+       [:option {:value "up"} "Up"] [:option {:value "down"} "Down"]]
+      ;; A choice or switch steps through equal knob zones; a curve would only move the boundaries.
+      (when-not (#{:enum :boolean} (type-of (:schema link)))
+        [:select {:value (events/wire-id (:curve link :linear)) :disabled (not connected?)
+                  :aria-label (str (:label link) " curve")
+                  :on-change #(rf/dispatch [::edit-link knob-id link-id [:curve] (keyword (input-value %))])}
+         (for [[curve title] curves] ^{:key curve} [:option {:value (name curve)} title])])
+      [:button.text-button {:type "button" :aria-expanded open?
+                            :on-click #(rf/dispatch [::toggle-envelope row])} "Envelope"]
+      [:button.text-button {:type "button" :disabled (not connected?) :aria-label (str "Remove link " (:label link))
+                            :on-click #(rf/dispatch [::unlink knob-id link-id])} "Remove"]]
+     (when open? [saved-envelope-form row typed-link editor connected?])]))
+
+(defn- endpoint-input
+  "From or To for the chosen destination's type: a value list for a choice,
+  off/on for a switch, text for numbers, colours and vectors."
+  [schema label value on-change]
+  (case (type-of schema)
+    :enum [:select {:aria-label label :value value :on-change on-change}
+           (for [[i v] (map-indexed vector (enum-values schema))] ^{:key i} [:option {:value (str i)} (value-text v)])]
+    :boolean [:select {:aria-label label :value value :on-change on-change}
+              [:option {:value "false"} "Off"] [:option {:value "true"} "On"]]
+    [:input {:type "text" :inputMode (if (#{:color :vector} (type-of schema)) "text" "decimal") :aria-label label
+             :value value :on-change on-change
+             :placeholder (case (type-of schema) :color "r g b" :vector "x y z" nil)}]))
+
+(defn add-link-form
+  "Typed destination picker. target is the ::add-link target (`knob-link-target`
+  or the candidate's); summary names the action."
+  [db {:keys [form-key] :as target} connected? summary]
+  (let [{:keys [choice-key form variable]} (get-in db (into ui-path [:forms form-key]))
+        choices (destination-choices (:show db))
+        choice (some #(when (= choice-key (:key %)) %) choices)
+        schema (:schema choice)
+        form (or form (when choice (default-form choice)) (default-form {}))
+        steps (if choice (step-choices schema) quantize-choices)
+        edit! (fn [field] #(rf/dispatch [::edit [:forms form-key :form field] (input-value %)]))]
+    [:details.knob-add-link
+     [:summary summary]
+     [:div.knob-add-grid
+      [:label "Destination"
+       [:select {:value (or choice-key "") :aria-label "Knob destination"
+                 :on-change #(let [k (input-value %)
+                                   c (some (fn [c] (when (= k (:key c)) c)) choices)]
+                               (rf/dispatch [::edit [:forms form-key] {:choice-key k :form (default-form (or c {}))}]))}
+        [:option {:value ""} "Choose…"]
+        (for [{:keys [key label schema]} choices]
+          ^{:key key} [:option {:value key} (str label " (" (type-labels (type-of schema)) ")")])
+        [:option {:value "variable"} "Show variable…"]]]
+      (when (= "variable" choice-key)
+        [:label "Variable" [:input {:type "text" :aria-label "Variable" :value (or variable "") :placeholder "look/energy"
+                                    :on-change #(rf/dispatch [::edit [:forms form-key :variable] (input-value %)])}]])
+      [:label "From" [endpoint-input schema "From" (:from form) (edit! :from)]]
+      [:label "To" [endpoint-input schema "To" (:to form) (edit! :to)]]
+      [:label "Direction" [:select {:aria-label "Direction" :value (:direction form) :on-change (edit! :direction)}
+                           [:option {:value "up"} "Up"] [:option {:value "down"} "Down"]]]
+      (when-not (#{:enum :boolean} (type-of schema))
+        [:label "Curve" [:select {:aria-label "Curve" :value (:curve form) :on-change (edit! :curve)}
+                         (for [[curve title] curves] ^{:key curve} [:option {:value (name curve)} title])]])
+      (when (seq steps)
+        [:label "Steps" [:select {:aria-label "Steps" :value (:quantize form) :on-change (edit! :quantize)}
+                         (for [[value title] steps] ^{:key value} [:option {:value value} title])]])
+      [envelope-fields form nil (accelerate-offered? schema form) false edit!]
+      [:label "Knob start" [:input {:type "text" :inputMode "decimal" :aria-label "Knob start" :value (:input-low form) :on-change (edit! :input-low)}]]
+      [:label "Knob end" [:input {:type "text" :inputMode "decimal" :aria-label "Knob end" :value (:input-high form) :on-change (edit! :input-high)}]]]
+     [:button.button {:type "button" :disabled (or (not connected?) (str/blank? (str choice-key)))
+                      :on-click #(do (when-not (get-in db (into ui-path [:forms form-key :form]))
+                                       (rf/dispatch-sync [::edit [:forms form-key :form] form]))
+                                     (rf/dispatch [::add-link target]))}
+      "Link"]]))
+
+(defn- knob-card [db knob connected?]
+  (let [key (events/wire-id (:id knob))
+        value (or (draft-value db knob) (projection/presentation (:value knob)))]
+    [:article.knob-card {:data-knob-id key}
+     [:div.knob-head
+      [:strong (:name knob)]
+      [:output.knob-value {:aria-label (str (:name knob) " value")} (.toFixed (js/Number value) 3)]
+      [:button.text-button {:type "button" :disabled (not connected?) :aria-label (str "Remove knob " (:name knob))
+                            :on-click #(rf/dispatch [::remove (:id knob)])} "Remove"]]
+     [:input.knob-slider {:type "range" :min 0 :max 1 :step 0.001 :value value :disabled (not connected?)
+                          :aria-label (str (:name knob) " knob")
+                          :on-change #(rf/dispatch [::set-value (:id knob) (js/parseFloat (input-value %))])}]
+     (if (seq (:links knob))
+       [:ul.knob-links (for [link (:links knob)] ^{:key (events/wire-id (:id link))} [link-row db knob link connected?])]
+       [:p.small.muted "No destinations yet. Add one below."])
+     [add-link-form db (knob-link-target knob) connected? "Add destination"]]))
+
+(def ^:private card-paths
+  ;; Destination choices follow the running launches, and a draft is checked
+  ;; against the show's identity and revision.
+  [[:show] [:ui :knobs :drafts] [:ui :knobs :forms] envelope-editor-path])
+
+(def ^:private panel-paths
+  [[:server-projection :view :knobs :knobs] [:connection :connected?] [:ui :knobs :error] [:ui :knobs :new-name]])
+
+(defn panel
+  "Perform panel listing every knob with its resolved destinations. It and
+  each knob card subscribe to their own slice of app-db."
+  []
+  (let [db (db-slice/subscribe panel-paths)
+        knobs (get-in db [:server-projection :view :knobs :knobs])
+        connected? (get-in db [:connection :connected?])
+        error (get-in db (conj ui-path :error))]
+    [:section.knobs-panel.panel {:aria-label "Linked knobs"}
+     [:div.panel-top [:strong "Knobs"] [:span.small.muted "One knob, several destinations"]]
+     [:div.knobs-body
+      (for [knob knobs] ^{:key (pr-str (:id knob))} [db-slice/view card-paths knob-card knob connected?])
+      [:div.knob-create
+       [:input {:type "text" :placeholder "New knob name" :aria-label "New knob name"
+                :value (or (get-in db (conj ui-path :new-name)) "")
+                :on-change #(rf/dispatch [::edit [:new-name] (input-value %)])
+                :on-key-down #(when (= "Enter" (.-key %)) (rf/dispatch [::create]))}]
+       [:button.button {:type "button" :disabled (not connected?) :on-click #(rf/dispatch [::create])} "Create knob"]]
+      (when error [:p.knob-error {:role "alert"} error])]]))

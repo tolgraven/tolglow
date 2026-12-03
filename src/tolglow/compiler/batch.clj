@@ -4,9 +4,12 @@
   (:require [afterglow.render.ir :as ir]
             [afterglow.runtime :as runtime]
             [afterglow.runtime.keyframes :as keyframes]
+            [afterglow.runtime.reuse :as reuse]
             [afterglow.time :as time]
             [tolglow.compiler :as compiler]
             [tolglow.compiler.blocks :as blocks]
+            [tolglow.compiler.capability :as capability]
+            [tolglow.compiler.gradient :as gradient]
             [tolglow.lighting-match :as matching]
             [tolglow.registry :as registry]))
 
@@ -25,15 +28,110 @@
                  (= (count fixtures) (count (set (map :id fixtures)))))
     (fail! [:fixtures] "Batch compiler needs distinct fixture IDs, finite xyz positions and optional finite [u v] pairs")))
 
-(defn- select-targets [fixtures selected {:keys [targets] :as output}]
+(defn- select-targets [fixtures selected {:keys [targets attribute] :as output}]
+  ;; A head without the output's attribute is skipped, never faulted (#688).
   (let [targets (when (some? targets) (set targets))
         fixtures (filterv #(and (or (nil? selected) (contains? selected (:id %)))
-                                (or (nil? targets) (contains? targets (:id %)))) fixtures)]
+                                (or (nil? targets) (contains? targets (:id %)))
+                                (capability/capable? % attribute)) fixtures)]
     (when (seq fixtures)
       (cond-> (assoc output :target-ids (mapv :id fixtures) :positions (mapv #(:position % [0 0 0]) fixtures))
         (some :surface-uv fixtures) (assoc :surface-uvs (mapv :surface-uv fixtures))))))
 
-(defn- output-groups [outputs prepare-group bind-pure]
+(defn- flat-positions
+  "Ordered world positions as one flat double[] of xyz triples. ir/evaluate-batch
+  converts each coordinate with `double` on the vector path, so the values are
+  the same doubles it would load from the authored vectors."
+  ^doubles [positions]
+  (let [n (count positions), flat (double-array (* 3 n))]
+    (dotimes [i n]
+      (let [point (nth positions i)]
+        (dotimes [axis 3] (aset flat (+ (* 3 i) axis) (double (nth point axis))))))
+    flat))
+
+(defn- flat-surface-uvs
+  "Ordered surface UVs as one flat double[] of pairs. An uncharted head takes its
+  world x/y, as ir/evaluate-batch does for a nil entry."
+  ^doubles [surface-uvs positions]
+  (let [n (count surface-uvs), flat (double-array (* 2 n))]
+    (dotimes [i n]
+      (let [point (or (nth surface-uvs i) (nth positions i))]
+        (dotimes [axis 2] (aset flat (+ (* 2 i) axis) (double (nth point axis))))))
+    flat))
+
+(def ^:private coordinate-slots
+  ;; ir/evaluate-batch input slots: xyz at 0–2, then u and v at 3–4.
+  {:position {:x 0 :y 1 :z 2} :surface-uv {:u 3 :v 4}})
+
+(defn- coordinate-axes
+  "Sorted input slots of the coordinates that a group's expressions read."
+  [expressions]
+  (into (sorted-set)
+        (comp (mapcat #(tree-seq (fn [node] (and (map? node) (vector? (:args node)))) :args %))
+              (keep #(get-in coordinate-slots [(:op %) (:axis %)])))
+        (vals expressions)))
+
+(defn- coordinate-classes
+  "Group targets by the exact bits of the coordinates in `axes`, in order of
+  first appearance. A field reads nothing else that differs between targets,
+  so every member of a class evaluates to the same bits as its first member.
+  Return nil when more than half of the targets are distinct: then sampling
+  saves little and the indirection costs more than it removes."
+  [axes ^doubles positions ^doubles uvs]
+  (let [n (quot (alength positions) 3)
+        limit (quot n 2)
+        readers (mapv (fn [slot]
+                        (cond (< slot 3) [positions 3 slot]
+                              uvs [uvs 2 (- slot 3)]
+                              :else [positions 3 (- slot 3)]))
+                      axes)
+        bits (fn [[^doubles values width offset] i]
+               (Double/doubleToRawLongBits (aget values (+ (* (long width) (long i)) (long offset)))))
+        ;; The common single-axis case keys on the bits alone (one boxed Long).
+        tuple (if (= 1 (count readers))
+                (let [reader (first readers)] (fn [i] (bits reader i)))
+                (fn [i] (mapv #(bits % i) readers)))
+        index (java.util.HashMap.)
+        classes (int-array n)]
+    (loop [i 0, firsts (transient [])]
+      (cond
+        (> (count firsts) limit) nil
+        (< i n) (let [key (tuple i), known (.get index key)]
+                  (if known
+                    (do (aset classes i (int known)) (recur (inc i) firsts))
+                    (let [class (count firsts)]
+                      (.put index key (int class))
+                      (aset classes i (int class))
+                      (recur (inc i) (conj! firsts i)))))
+        :else
+        (let [firsts (persistent! firsts)
+              k (count firsts)
+              sample-positions (double-array (* 3 k))
+              sample-uvs (when uvs (double-array (* 2 k)))]
+          (dotimes [j k]
+            (let [i (long (nth firsts j))]
+              (System/arraycopy positions (* 3 i) sample-positions (* 3 j) 3)
+              (when uvs (System/arraycopy uvs (* 2 i) sample-uvs (* 2 j) 2))))
+          {:classes classes :positions sample-positions :surface-uvs sample-uvs :samples k})))))
+
+(defn- expand-field
+  "A fresh array over every target, copied from its class's sample."
+  ^doubles [^doubles samples ^ints classes components]
+  (let [n (alength classes), k (long components), out (double-array (* n k))]
+    (dotimes [i n]
+      (let [from (* k (aget classes i)), to (* k i)]
+        (dotimes [c k] (aset out (+ to c) (aget samples (+ from c))))))
+    out))
+
+(defn- evaluate-classes
+  "Evaluate once per coordinate class and expand to the group's own targets."
+  [plan env {:keys [^ints classes positions surface-uvs]}]
+  (let [sampled (ir/evaluate-batch plan env positions surface-uvs)]
+    {:count (alength classes)
+     :outputs (update-vals (:outputs sampled)
+                           #(assoc % :values (expand-field (:values %) classes (:components %))))}))
+
+(defn- output-groups [outputs {:keys [prepare-group bind-pure coordinate-classes?]}]
   ;; Group only consecutive, independent fields. Duplicate attributes force a
   ;; new layer, so replace/add/max order remains the scalar compiler's order.
   (let [groups (reduce (fn [groups {:keys [target-ids positions surface-uvs] :as output}]
@@ -48,36 +146,55 @@
                        [] outputs)]
     (mapv (fn [{:keys [expressions positions surface-uvs] :as group}]
             (let [plan (ir/compile-batch expressions)
-                  uvs (when (:surface-uv? plan) surface-uvs)
-                  evaluate (fn [env] (ir/evaluate-batch plan env positions uvs))]
+                  uvs (when (:surface-uv? plan) surface-uvs)]
               (if prepare-group
                 (assoc group :prepared (if uvs (prepare-group expressions positions plan uvs)
                                          (prepare-group expressions positions plan)))
-                (let [inputs (into [] (comp (mapcat ir/input-paths)
+                (let [;; The numeric contract has already read the authored coordinates.
+                      flat-uvs (when uvs (flat-surface-uvs uvs positions))
+                      flat-xyz (flat-positions positions)
+                      components (reduce + (map :components (:outputs plan)))
+                      ;; Let the evaluator report its usual error above the component limit.
+                      classes (when (and coordinate-classes? (<= (* (count positions) components) 4000000))
+                                (when-let [axes (seq (coordinate-axes expressions))]
+                                  (coordinate-classes axes flat-xyz flat-uvs)))
+                      evaluate (if classes
+                                 (fn [env] (evaluate-classes plan env classes))
+                                 (fn [env] (ir/evaluate-batch plan env flat-xyz flat-uvs)))
+                      inputs (into [] (comp (mapcat ir/input-paths)
                                             (remove #{[:position] [:surface-uv]}) (distinct)) (vals expressions))]
-                  (assoc group :evaluate (if bind-pure
-                                           (bind-pure {:pure? true :inputs inputs} evaluate)
-                                           evaluate))))))
+                  ;; finish-fields never writes to evaluated arrays, so the
+                  ;; binding may retain and return them without a copy.
+                  (assoc (dissoc group :positions :surface-uvs)
+                         :samples (:samples classes)
+                         :evaluate (if bind-pure
+                                     (bind-pure {:pure? true :inputs inputs :shared-outputs? true} evaluate)
+                                     evaluate))))))
           groups)))
 
-(defn- finish-fields!
-  "Validate and optionally scale exclusively owned IR results before publication."
+(defn- finish-fields
+  "Validate IR results before publication and scale envelope attributes.
+  Evaluated arrays are read-only: a pure binding may retain them and return
+  them again on a later frame or to another worker. A scaled attribute gets a
+  new array that this frame owns; unscaled attributes keep the evaluated one."
   [outputs envelope-result envelope-attributes hdr?]
-  (doseq [[attribute {:keys [values]}] outputs]
-    (let [^doubles values values
-          geometric? (contains? compiler/geometry-attributes attribute)
-          emission-hdr? (and hdr? (compiler/hdr-attribute? attribute))
-          scale (double (if (and envelope-result (contains? envelope-attributes attribute))
-                          (:value envelope-result) 1.0))
-          scale? (not (== 1.0 scale))]
-      (dotimes [index (alength values)]
-        (let [value (* scale (aget values index))]
-          (when-not (and (Double/isFinite value) (or geometric? (and (<= 0.0 value) (or emission-hdr? (<= value 1.0)))))
-            (fail! [:outputs attribute :value]
-                   (if geometric? "World coordinates must be finite"
-                       "Computed fixture output must be finite and within [0,1]")))
-          (when scale? (aset-double values index value))))))
-  outputs)
+  (reduce-kv
+   (fn [finished attribute {:keys [values] :as field}]
+     (let [^doubles values values
+           geometric? (contains? compiler/geometry-attributes attribute)
+           emission-hdr? (and hdr? (compiler/hdr-attribute? attribute))
+           scale (double (if (and envelope-result (contains? envelope-attributes attribute))
+                           (:value envelope-result) 1.0))
+           ^doubles scaled (when-not (== 1.0 scale) (double-array (alength values)))]
+       (dotimes [index (alength values)]
+         (let [value (* scale (aget values index))]
+           (when-not (and (Double/isFinite value) (or geometric? (and (<= 0.0 value) (or emission-hdr? (<= value 1.0)))))
+             (fail! [:outputs attribute :value]
+                    (if geometric? "World coordinates must be finite"
+                        "Computed fixture output must be finite and within [0,1]")))
+           (when scaled (aset scaled index value))))
+       (if scaled (assoc finished attribute (assoc field :values scaled)) finished)))
+   outputs outputs))
 
 (defn- contribution [{:keys [target-ids evaluate blend prepared expressions]} env envelope-result envelope-attributes hdr?]
   (let [batch {:target-ids target-ids :blend blend}]
@@ -90,8 +207,8 @@
                          (into {} (for [attribute (keys expressions) :when (envelope-attributes attribute)]
                                     [attribute (:value envelope-result)])))})
        (let [result (evaluate env)]
-         (finish-fields! (:outputs result) envelope-result envelope-attributes hdr?)
-         (merge result batch)))}))
+         (merge (assoc result :outputs (finish-fields (:outputs result) envelope-result envelope-attributes hdr?))
+                batch)))}))
 
 (defn- floating-value? [value]
   (if (vector? value) (every? floating-value? value)
@@ -167,30 +284,45 @@
   are never executed as arbitrary code. Function metadata reports :backend and
   :fallback-reasons. Recompile when the rig or definition changes.
 
+  CPU groups evaluate on flat coordinate arrays captured at compile time. A
+  CPU group whose fields read at most half as many distinct coordinate tuples
+  as it has targets evaluates once per tuple and copies the exact result to
+  each target; metadata :coordinate-samples reports the tuple count per group.
+  {:coordinate-classes? false} evaluates every target. It is a compiler test
+  and benchmark switch (the plain oracle in one JVM), not a show option: the
+  show compiles with the default.
+
   Responses work unchanged: (comp (compile-effect definition fixtures)
   response-middleware). The canonical model's parameters are not modified."
   ([definition fixtures] (build-effect definition fixtures {}))
-  ([definition fixtures {:keys [enabled? prepare-group bind-pure] :or {enabled? true}}]
+  ([definition fixtures {:keys [enabled? prepare-group bind-pure coordinate-classes?]
+                         :or {enabled? true coordinate-classes? true}}]
    (validate-rig! fixtures)
    (when-not (instance? Boolean enabled?) (fail! [:enabled?] "Batch selection must be boolean"))
+   (when-not (instance? Boolean coordinate-classes?)
+     (fail! [:coordinate-classes?] "Coordinate class selection must be boolean"))
    (let [definition (or (when (and enabled? (matching/active? definition))
                           (matching/static-definition definition fixtures (registry/output-entries (:outputs definition))))
                         definition)
-         {:keys [schemas defaults outputs selected block-plan envelope-fn envelope-attributes]} (compiler/compile-plan definition)
+         {:keys [schemas defaults gradients outputs selected block-plan envelope-fn envelope-attributes] :as plan} (compiler/compile-plan definition)
          selected-outputs (into [] (keep (partial select-targets fixtures selected)) outputs)
          numeric (numeric-contract selected-outputs)
          reasons (cond-> (:reasons numeric)
                    (matching/active? definition) (conj :matched-chroma)
                    (not enabled?) (conj :disabled)
-                   (some :frame-only? outputs) (conj :tween))]
+                   (some :frame-only? outputs) (conj :tween)
+                   (some :video outputs) (conj :video)
+                   (:shader plan) (conj :shader))]
      (if (seq reasons)
        (vary-meta (compiler/compile-effect definition bind-pure
                     (when (matching/active? definition) (matching/prepare fixtures selected))
                     (when enabled? fixtures))
          merge {:backend :ordinary :fallback-reasons reasons})
-       (let [groups (output-groups selected-outputs prepare-group bind-pure)
+       (let [groups (output-groups selected-outputs {:prepare-group prepare-group :bind-pure bind-pure
+                                                            :coordinate-classes? coordinate-classes?})
              fixture-index (when block-plan (blocks/fixture-index fixtures))
              scalar-step (compiler/compile-effect definition bind-pure nil fixtures)
+             expand-gradients (gradient/expander gradients)
              envelope-attributes (set envelope-attributes)]
          (with-meta
            (fn [{:keys [frame instance state] :as context}]
@@ -200,7 +332,7 @@
              (let [now (:time-ms frame), start (:started-at-ms instance 0)
                    _ (when-not (and (registry/finite-number? now) (registry/finite-number? start))
                        (fail! [:frame :time-ms] "Effect frame/start time must be finite milliseconds"))
-                   params (registry/resolve-params schemas (merge defaults (:params instance)))
+                   params (expand-gradients (registry/resolve-accepted-params schemas defaults (:params instance)))
                    params (if block-plan (blocks/with-variables block-plan params frame) params)
                    releasing? (= :releasing (:phase instance))
                    clock (time/frame-clock frame)
@@ -225,12 +357,15 @@
                (if exact? (scalar-step context)
                    (-> context
                        (blocks/observed block-plan env frame fixture-index)
-                       (assoc :state state :done? done?)
+                       (assoc :state (if done? state (blocks/with-phases state env)) :done? done?)
                        (runtime/append-contributions blocks)
                        (update :intents #(or % []))))))
            (blocks/step-info {:backend (if prepare-group :deferred :batch)
                               :fallback-reasons [] :dynamic-fallbacks [:exact-parameters :exact-clock]
-                              :groups (count groups)} block-plan)))))))
+                              :groups (count groups)
+                              ;; Per group: distinct coordinate samples evaluated
+                              ;; each frame, or nil when every target is.
+                              :coordinate-samples (mapv :samples groups)} block-plan)))))))
 
 (defn- normalized-literal? [value]
   (and (instance? Double value)
@@ -252,6 +387,42 @@
                    false))
                outputs)))
 
+(defn pure-bindings
+  "Return the program's binding state, or nil. The lazy predictive CPU
+  sampler can add bindings to this reference on its first evaluation."
+  [step]
+  (::pure-bindings (meta step)))
+
+(defn activate-pure-bindings!
+  "Allow a cached program that has returned to the frame to retain fields."
+  [program]
+  (when (:retired? @program)
+    (locking program (swap! program assoc :retired? false))))
+
+(defn- clear-bindings! [bindings]
+  (doseq [binding bindings] (reuse/clear! binding)))
+
+(defn retire-pure-bindings!
+  "Drop a program's retained fields and mark any in-flight samples as retired."
+  [program]
+  (locking program
+    (clear-bindings! (:bindings (swap! program assoc :retired? true)))))
+
+(defn- clear-retired-sample! [program]
+  ;; A timed-out worker may return from a miss after retirement cleared the cache.
+  (when (and program (:retired? @program))
+    (locking program
+      (let [{:keys [retired? bindings]} @program]
+        (when retired? (clear-bindings! bindings))))))
+
+(defn- with-retirement [program step]
+  (if program
+    (with-meta (fn [ctx]
+                 (try (step ctx)
+                      (finally (clear-retired-sample! program))))
+      (meta step))
+    step))
+
 (defn compile-effect
   "Compile the live backend. Future keyframes retain owned numeric samples. A
   deferred GPU rig uses its equivalent CPU field evaluator for predictive
@@ -262,15 +433,32 @@
    (if (:reactive definition)
      (vary-meta (compiler/compile-effect definition nil nil fixtures)
                 assoc :backend :ordinary :fallback-reasons [:reactive-inputs])
-     (let [step (build-effect definition fixtures options)
-           backend (:backend (meta step))]
-       (cond
-         (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)
-         (not (compiler/predictable-outputs? definition)) step
-         (= :deferred backend)
-         (let [cpu (delay (build-effect definition fixtures (dissoc options :prepare-group)))]
-           (keyframes/predictable step (fn [ctx] (@cpu ctx))))
-         :else (keyframes/predictable step))))))
+     (let [bind-pure (:bind-pure options)
+           program (when bind-pure (atom {:bindings [] :retired? false}))
+           ;; Both the initial build and the lazy CPU sampler close over the
+           ;; same program's collector, wherever their compilation runs.
+           options (cond-> options program
+                     (assoc :bind-pure (fn [declaration calculate]
+                                         (let [bound (bind-pure declaration calculate)]
+                                           (swap! program update :bindings conj bound)
+                                           bound))))
+           built (build-effect definition fixtures options)
+           eager-bindings? (and program (seq (:bindings @program)))
+           step (if eager-bindings? (with-retirement program built) built)
+           backend (:backend (meta step))
+           compiled (cond
+                      (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)
+                      (not (compiler/predictable-outputs? definition)) step
+                      (= :deferred backend)
+                      (let [cpu (delay (build-effect definition fixtures (dissoc options :prepare-group)))]
+                        (keyframes/predictable step (with-retirement program (fn [ctx] (@cpu ctx)))))
+                      :else (keyframes/predictable step))]
+       ;; Empty eager programs have no fields to retire. Only a deferred
+       ;; sampler can still add bindings after compilation has returned.
+       (cond-> compiled
+         (and program (or eager-bindings?
+                          (and (= :deferred backend) (keyframes/predictable? compiled))))
+         (vary-meta assoc ::pure-bindings program))))))
 
 (defn compiler-for-rig
   "Return definition -> step, suitable for engine/advance and a shell-owned cache.

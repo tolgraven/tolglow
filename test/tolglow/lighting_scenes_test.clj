@@ -1,5 +1,7 @@
 (ns tolglow.lighting-scenes-test
-  (:require [afterglow.render.frame :as frame]
+  (:require [afterglow.output.scheduler :as scheduler]
+            [afterglow.render.frame :as frame]
+            [clojure.data.json :as json]
             [clojure.test :refer [deftest is]]
             [tolglow.demo :as demo]
             [tolglow.compiler.batch :as batch]
@@ -9,7 +11,8 @@
             [afterglow.runtime.events :as staging]
             [tolglow.persistence :as persistence]
             [tolglow.integrations.analysis :as analysis]
-            [tolglow.show :as show]))
+            [tolglow.show :as show]
+            [tolglow.studio :as studio]))
 
 (def fixtures
   [{:id :left :groups [:wash] :universe 1 :address 1 :max-watts 200 :channels {:red 1 :green 2 :blue 3}}
@@ -304,6 +307,47 @@
         (is (= :rejected (:status (edit {:brightness-reference :wrong}))))
         (finally (show/stop! rt))))))
 
+(deftest global-scene-matches-fixtures-with-different-color-corrections
+  (doseq [batch? [false true]]
+    (let [rig {:fixtures [{:id :strong :groups [:pair] :universe 1 :address 1
+                           :channels {:red 1 :green 2 :blue 3} :measured-relative-brightness 2.0}
+                          {:id :weak :groups [:pair] :universe 1 :address 4
+                           :channels {:red 1 :green 2 :blue 3 :white 4} :rgbw-policy :extract-min
+                           :measured-relative-brightness 1.0}]}
+          model (assoc-in (assoc (demo/model) :rig rig) [:registry :effects :lit-pair]
+                          {:id :lit-pair :version 1 :params {} :outputs {:color (demo/constant [1.0 0.5 0.25])}})
+          clock (atom 0)
+          captured (atom nil)
+          rt (show/create-runtime {:model model :batch? batch? :independent-output? true
+                                   :physical-now-ms #(deref clock)
+                                   :sink {:send! (fn [universes _] (reset! captured (vec (get universes 1))))}})
+          corrected (-> rig
+                        (assoc-in [:fixtures 0 :color-correction] {:red 0.5})
+                        (assoc-in [:fixtures 1 :color-correction] {:green 0.75 :white 0.5}))]
+      (try
+        (doseq [trims [{:red 1.2} {:green -0.1} {:white 0.5} {:dimmer 0.5}]
+                :let [fixture (if (= {:white 0.5} trims) 0 1)]]
+          (is (= :rejected (:status (issue! rt clock :rig (assoc-in rig [:fixtures fixture :color-correction] trims))))
+              (str "invalid trim " trims)))
+        (is (= :accepted (:status (issue! rt clock :rig corrected))))
+        (is (= :accepted (:status (issue! rt clock :lighting-scene
+                                    {:op :apply :group-id :pair :effect-ids [:lit-pair]
+                                     :brightness-reference :global :target 0.12}))))
+        (ticks! rt clock 5)
+        (scheduler/publish! (:publisher rt))
+        (is (= [32 32 16 168 42 0 28] (mapv #(bit-and 255 %) (take 7 @captured))))
+        (let [group (group! rt :pair)
+              sources (mapv :global-brightness (:sources group))
+              response ((studio/handler rt) {:request-method :get :uri "/api/state"})
+              state (json/read-str (:body response) :key-fn keyword)]
+          (is (= :at-target (:status group)))
+          (is (every? #(< (abs (- 0.12 %)) 0.003) sources))
+          (is (= 200 (:status response)))
+          (is (= sources (mapv :global-brightness (get-in state [:lighting-scenes :groups 0 :sources]))))
+          (is (= corrected (get-in (persistence/read-string (persistence/write-string (:model @(:state rt))))
+                                   [:model :rig]))))
+        (finally (show/stop! rt))))))
+
 (deftest scene-variation-picks-a-source-that-fits-the-concurrent-budget
   (let [lamps (mapv (fn [id address watts]
                       {:id id :universe 1 :address address :channels {:dimmer 1} :max-watts watts :groups [:pair]})
@@ -353,4 +397,25 @@
         (is (= 24 (count (:sources group))))
         (is (every? false? (map :limited? (:sources group))))
         (is (= :limited (:status group))))
+      (finally (show/stop! rt)))))
+
+(deftest a-scene-borrows-only-looks-whose-copied-outputs-compile
+  ;; A scene copies a source's outputs and parameters, not its reactive inputs.
+  ;; It published a revision the backup refused (#703); now the source is
+  ;; skipped and the group falls back to a generated look.
+  (let [rt (local false) clock (atom 0) issue #(issue! rt clock %1 %2)
+        reactive {:id :settling :version 1 :name "Settling" :targets [:right]
+                  :reactive {:inputs {:level [:subscription [:wash/level 2/3]]} :transition {:beats 1/2}}
+                  :outputs {:dimmer {:op :reactive :key :level}}}]
+    (try
+      (is (= :accepted (:status (issue :command {:op :registry/publish :kind :effects :definition reactive}))))
+      (is (= :accepted (:status (issue :lighting-scene {:op :apply :group-id :wash :target 0.5 :effect-ids [:settling]}))))
+      (let [model (:model @(:state rt))
+            scene (get-in model [:registry :effects "Lighting scene :wash"])]
+        (is (nil? (:source-effect-id (group! rt :wash))))
+        (is (not-any? #(= :reactive (get-in % [:value :op])) (:outputs scene)) (pr-str scene))
+        (is (map? (persistence/freeze model)) "the show still backs up"))
+      (is (= :rejected (:status (issue :lighting-scene {:op :apply :group-id :wash :target 0.5 :effect-ids [:settling]
+                                                         :allow-generated? false})))
+          "without a generated fallback there is no permitted look")
       (finally (show/stop! rt)))))

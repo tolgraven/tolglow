@@ -8,6 +8,7 @@
             [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.spatial.cues :as spatial]
+            [tolglow.surface.link :as surface]
             [tolglow.studio :as studio]
             [tolglow.studio.web :as web]
             [tolglow.transit :as transit])
@@ -152,10 +153,13 @@
         submit! show/submit!
         input! (fn [bytes]
                  (with-redefs [show/now-ms (constantly @time)
-                               show/submit! (fn [owner command]
-                                              (let [receipt (submit! owner :command command nil)]
-                                                (show/tick! owner (swap! time inc))
-                                                receipt))]
+                               show/submit! (fn submit-and-tick!
+                                              ([owner command] (submit-and-tick! owner :command command nil))
+                                              ([owner type command] (submit-and-tick! owner type command nil))
+                                              ([owner type command authority]
+                                               (let [receipt (submit! owner type command authority)]
+                                                 (show/tick! owner (swap! time inc))
+                                                 receipt)))]
                    (@receiver bytes)))
         mixer #(show/effect-group-channels runtime)
         motors #(filterv (fn [bytes] (= % (first bytes))) @sent)
@@ -165,13 +169,14 @@
       (let [device (show/connect-device! runtime :x-touch
                                          {:session-id "group-mcu" :effect-group-view :manual :schedule! nil
                                           :transport transport :channels [{:cue-id :first}]})
-            bank #(get-in (device-session/snapshot device) [:local :bank])
+            ;; The bank is the surface's committed window (#705).
+            bank #(surface/strip-offset (committed-model runtime) "group-mcu")
             ack #(:last-ack (device-session/snapshot device))
             first-id (launch! runtime (swap! time inc) :first)
             last-id (launch! runtime (swap! time inc) :last)]
         (is (some #{[224 127 127]} @sent))
         (device-session/refresh! device)
-        (is (some #{[144 25 127]} @sent) "Nested group member lights its strip")
+        (is (some #{[208 28]} @sent) "Nested group member drives its strip's meter (#706 slice 2)")
         (is (= 191 (dmx runtime)))
         (input! [225 0 0])
         (is (= 1.0 (get-in (mixer) [:manual 0 :groups 0 :level])))
@@ -210,10 +215,14 @@
         (is (empty? (motors 224)))
         (input! [128 104 0])
         (is (= [[224 0 64]] (motors 224)))
+        (accepted! runtime (swap! time inc) (level [:manual :accent] 1.0))
+        (device-session/refresh! device)
+        (is (= 6 (first (get-in (device-session/snapshot device) [:local :meters 1])))
+            "The accent strip's member plays at mix 0.5 x accent 1.0: 6 of 12")
         (accepted! runtime (swap! time inc) {:op :instance/end :instance-id last-id :force? true})
         (reset! sent [])
         (device-session/refresh! device)
-        (is (some #{[144 25 0]} @sent))
+        (is (= [[208 16]] (motors 208)) "The accent strip's meter drops to zero when its member ends")
         (is (= [:manual :accent] (get-in (mixer) [:manual 0 :groups 0 :id])))
         (input! [144 104 127])
         (device-session/suspend! device)

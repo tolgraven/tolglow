@@ -42,8 +42,11 @@ engine retires them.
 Auto mode is a disclosure beneath the inspector. It configures cue interval,
 count, page/all scope, launch mode and duration through `/api/auto`; the server's
 policy supplies cue selection and emission dependencies. Persistent mode leaves
-instances active until explicitly released. This is a policy-driven local mode,
-not an LLM that autonomously invents new definitions.
+instances active until explicitly released. **Vary marked parameters within
+their ranges** randomizes launch values inside each schema's domain, and **Keep
+the section plan** retains a plan saved from the REPL; a status line names the
+current section and last decision. This is a policy-driven local mode, not an
+LLM that autonomously invents new definitions. [Auto show](auto-show.md)
 
 Response envelopes have a separate disclosure. An attack/release gate multiplies
 named numeric parameters globally, across the selected effect type, or on the
@@ -72,7 +75,10 @@ current editor. Publication feedback appears beside the editor settings.
 On a phone the registry scrolls horizontally and leaves the code below it
 available for editing. The text editor and the Bruvbox Neovim editor share the
 same publication action. EDN source is loaded from the server, validated,
-compiled and published. The visual builder
+compiled and published. The server prints a loaded definition as pretty-printed
+EDN, and **Generate EDN** uses the same layout
+([shared printer](repl-studio-parity.md#read-a-definition-as-studio-shows-it)).
+The visual builder
 creates RGB constant color effects with an adjustable intensity parameter,
 duration and attack/release envelope, optionally with a matching cue. This is a
 small working code-free subset; it is not yet a general visual expression graph.
@@ -98,6 +104,33 @@ This option is explicit and off when loading another definition. Arbitrary
 Clojure source is not evaluated by the definition endpoint. Validation runs at
 publish time; the textarea itself does not claim a live Clojure linter.
 
+The definition status follows the text, not the edit history. Studio keeps the
+published baseline: the source last loaded from or accepted by the running show.
+Text equal to it shows that baseline's status (`ember · v2` or Published); any
+other text shows Unpublished changes. A publication reply marks Published only
+when the editor still holds the text that was sent, so an edit (or a late Neovim
+delivery) that arrives while the request is in flight stays unpublished and, with
+Publish valid edits on, is published next. A refused publication follows the same
+rule: Publication failed describes the text Studio still holds, while newer text
+stays Unpublished changes (the result names the refusal of the earlier text) and,
+with Publish valid edits on, goes out after the usual 850 ms quiet time. If the
+editor was taken back to the published text meanwhile, a refusal leaves that
+text's baseline status, with nothing queued. Switching from Neovim to the text
+editor is an edit too. **Generate EDN** takes its status from the baseline the
+same way, but only produces text: it never queues Publish valid edits. Neovim
+echoes of the text Studio already holds change nothing.
+
+Every controlled checkbox in Studio uses one component
+(`tolglow.studio.checkbox/input`). React restores a controlled checkbox to its
+rendered state when the change event ends, before Reagent's next frame renders
+the new state; the component renders pending updates first. That keeps the new
+state only when the handler has already changed what the box renders from, so
+every checkbox handler that changes app-db or a local atom does it
+synchronously (`rf/dispatch-sync`, `swap!`), including optimistic pending
+state such as a submitted lighting policy or an audience inclusion. The few
+that only send a request and keep no pending state (spatial settings, follow
+selection, fog control) show the committed state until the reply arrives.
+
 The default editor is a labeled accessible textarea with Tab indentation and
 Ctrl/Cmd+Enter publication. Selecting Neovim loads the actual pinned WASM runtime
 reused from Tolgraven. Its Worker owns the editable buffer; the UI consumes
@@ -115,19 +148,51 @@ host checkout or lighting registry. See
 [`vendor/neovim/README.md`](../resources/studio/vendor/neovim/README.md) for provenance
 and bundled licenses.
 
+A code-cue editor can construct the engine with `pinBuffer: true` (#311; no Studio
+view uses it yet). It pins the buffer current at start and keeps reading, writing
+and diagnosing that buffer when the user opens another file in the window. Each
+`onChange` carries a draft `{sessionId, bufferId, changedtick, sourceSha256,
+source}`. `setDraftDiagnostics(draft, findings)` applies findings (zero-based line,
+UTF-8 byte column) only while session, buffer, changedtick and digest still match,
+and resolves `false` for an earlier draft, a closed buffer, a stopped editor or a
+Neovim that has exited (`:qa!`). Any edit clears the findings. They show their message at the end of the line, also in
+insert mode. `:edit!` and reopening after `:bdelete` keep the observer and report
+the buffer's new text as a change; while the buffer is unloaded the engine reports
+one close through `onError`. The caller still fences replies against its own show
+epoch, cue and definition version, and converts host positions to byte columns.
+The host's definition API reports data paths, not source positions.
+
 ### Assigning and inspecting effect blocks
 
 In **Library**, open an effect in the EDN editor and select **Assign blocks**.
 Choose a parameter or output under **Block binding**, pick a material or waveform,
 then select **Add stage**. The catalog includes the effect’s own prefab definitions.
 Choose **Inputs** to change a constant, reference another parameter, or use the
-beat, bar, phrase or time clock. **Coordinates** selects world XYZ or surface UV.
-The arrow buttons change stage order. **Wet amount** controls how much of that
+beat, bar, phrase or time clock. A parameter or private varying input lists only
+what the input can read. A scalar input reads numbers. A colour input reads
+colours and numbers, because a number spreads across all three components.
+A private varying has the type of its base, so a varying whose base reads a
+colour parameter is a colour. A gradient parameter is never a plain parameter
+input, and **Block binding** does not list it. A colour input instead offers **Gradient sample** when the
+definition has a gradient. Choose the gradient (its stops draw as the parameter
+row's ramp), the extension (clamp, repeat or mirror) and the position. The
+position is a scalar input with its own modes: a constant, **Fixture position**
+on an axis, a number parameter, a clock, **Musical period** or a scalar private varying.
+That varying can carry an oscillator block such as **Sine**. **Write stages to EDN** writes
+`{:op :gradient :key k :args [position]}`, adding `:extend` unless it is clamp.
+**Coordinates** selects world XYZ or surface UV.
+The arrow buttons change stage order. Each control addresses its stage by a
+stable ID (metadata on the stage map, never written to the EDN), not by the
+index it was rendered at, so edits that land before the next render, such as two
+quick taps on Remove, reach the stage they were made for. **Wet amount** controls how much of that
 stage reaches the next one. **Add private or variable binding** accepts a private
 varying name or a space-separated show variable path such as `weather density`.
 
 **Write stages to EDN** updates the block map in the current draft and preserves
-surrounding source and comments. **Validate & publish** sends that definition to
+surrounding source and comments. In a pretty-printed definition the block map
+gets the lines a fresh print would give it, after `:blocks` or on the next line
+as its size needs; a block map written on one line among other entries stays on
+one line. **Validate & publish** sends that definition to
 the show. With **Publish valid edits** enabled the normal live-edit policy applies.
 In the visual RGB builder, use **Assign blocks** before **Generate EDN**.
 
@@ -168,32 +233,418 @@ moving-axis calibration. Unmapped channels or invalid physical mappings block
 patching. Existing unsaved rig edits must be saved before adding an instance.
 The UI supports these three import families, not every fixture format.
 
-The preview consumes `output.values[fixture-id].emitted-color`, positions and
-pan/tilt values. It never invents light from an active cue indicator; blackout and
-master therefore affect the preview through resolved output. A single WebGL2
-fragment shader ray marches a finite room with floor/wall/ceiling surfaces,
-fixture bodies, cone illumination, attenuation and volumetric scattering. Colors
-are tone mapped for display, not photometrically calibrated fixture predictions.
+Room displays committed fixture output. Emitted colour, position and pan/tilt
+drive the scene, so dimming or blacking out the show also changes its preview.
+The renderer draws the venue and fixture meshes, updates shadows as needed,
+and combines their colour and depth with beams and fog. Glass and display
+effects such as bloom and tone mapping follow. The image is a visual aid for
+operating the rig. [Render path and measurements](research/webgl-vs-unity-wasm.md)
 
-A persistent CPU 32×16×32 density field starts with uneven low haze and accepts
-shaped plumes. Bounded drift, diffusion and decay evolve it independently of
-effect frames; a 3D texture supplies the ray marcher. Reducing atmosphere to zero
-removes visible volume while surfaces still receive light. The “Atmosphere” and
-“+ Plume” controls affect local preview fog only; they never trigger a physical fog
-machine. This is a coarse visual approximation, not fluid simulation.
+Quality settings budget the scene raster, fog and shadows separately. The light
+budget gives prominent fixtures full lighting and represents other emitting
+fixtures with cheaper beams and footprints. When the show supplies no atmosphere, the manual controls
+let you adjust haze and inject a plume. The Room follows its display clock and suspends normal
+drawing when hidden or out of view. [Device measurements](performance/browser-room-device.md)
 
-The first sixteen fixtures and eight trusses are rendered, with a visible notice
-above those limits. Trusses are yaw-oriented metal box beams with analytic ray
-intersections. They stop fog integration at the nearest beam and obscure fixture
-bodies behind them; they are not detailed lattice meshes or a general shadow map.
-There are 40 ray steps on phone widths and 64 otherwise, bounded device-pixel
-ratios, one RAF loop capped at 30 fps, and a 10 Hz fog update. Hidden tabs/views pause graphics
-work. Drag or arrow keys orbit, wheel/pinch/+/- zoom, and Home or reset restores
-the camera. Graphics context loss has a visible recovery state. The preview
-currently lacks comprehensive light/shadow occlusion between scene objects,
-realistic gobos, fixture-specific optics, reflections, detailed truss meshes, architectural imports,
-Gaussian splats and accurate fog fluid dynamics. Those remain renderer work,
-not hidden simulated functionality.
+In the focused Room, WASD, HJKL and the arrow keys move the camera. Two-finger
+swipes also move it. Drag to look around in Explore or rotate around the target in
+Orbit. Escape returns to Orbit and Home restores the camera. Context loss and
+recovery are reported in the view. [Room navigation](preview-navigation.md)
+
+### Room in its own window
+
+**Pop out** moves the Perform Room into a separate window so the cue grid
+keeps the main window; **Move to display** sends that window to another display
+(and pops it out first when the Room is docked). **Redock**, or closing the
+window, brings the Room back; reloading or navigating that window closes it
+and redocks too, and reloading or closing Studio closes it. `room_window.cljs` owns the state
+(`[:ui :room-window]`: docked, popping, popped, redocking) and the window
+handle.
+
+The window is an empty same-origin `window.open` page. Studio portals its own
+Room panel into it, so the panel reads the same app-db, the same state socket
+and the same commands; a cue changed in Studio reaches the Room on the next
+render. The window loads its own copy of the preview module
+(`engine-loader.js`), so the single preview engine, its worker when supported, observers,
+display clock and pixel ratio belong to the window that shows the canvas. The
+docked engine is disposed in the React commit that mounts the popped-out one,
+and the reverse happens on redock. The visible Room owns one preview and WebGL
+context. Show output continues independently. Each document makes
+a fresh canvas; no canvas moves between documents. The engine restarts on each
+move, so the Room shows "Preparing preview" for its first frame again.
+
+While popped out the Room renders whenever its window is visible, although
+Studio has keyboard focus (the canvas announces an external `room-window`
+owner, as PiP and sharing do). If the Studio window itself is hidden, the Room
+window flushes pending Reagent renders from its own animation frames.
+
+Why not the alternatives: Document Picture-in-Picture is Chromium-only, stays
+small and always on top, and cannot be placed on or fill another display. A
+second Studio route subscribed as another viewer would open a second socket
+and app instance and needs its own renderer lifecycle coordination; the portal
+keeps one of each.
+
+Move to display uses the Window Management API (`getScreenDetails`, with its
+permission prompt) to pick a display other than Studio's, cycling through
+three or more, and moves and resizes the window to that display's available
+area. Press Fullscreen there to fill it. A single display (`screen.isExtended`
+false) is reported without a prompt. A denied permission, a browser without
+the API, or a browser that silently ignores the move each leave the window
+usable with an explanation of manual placement. Removing the Room's display is
+announced, and reconnecting one offers Move to display again. With display
+access granted, the Room remembers the display it was placed on (label and
+rectangle), so losing that display is announced even when two or more remain;
+Move to display then uses another free one. In the packaged Mac app, moving a
+fullscreen Room window first leaves fullscreen and places it once that
+animation ends, and the Room window closes if Studio's web content process
+ends. PiP and sharing
+controls move with the Room; their capture belongs to the panel, so popping
+out or redocking ends an active PiP or share instead of leaving an encoder on
+a canvas that no longer exists. Start it again from the new location.
+
+`dev/studio/room-pop-out-qa.mjs` exercises this in headless Chrome against a
+production build with emulated displays (CDP `Emulation.addScreen`) and a
+granted or denied permission. It also loses the Room's own display among three,
+emulates a hidden Studio (document hidden, Studio animation frames held) and
+checks that the Room keeps following the show, and shares video from the
+popped-out Room with the real encoder while the script answers the receiver
+endpoints: Stop sharing, moving the window while sharing (one session) and
+redocking (session stopped, no further uploads). That is not evidence for
+physical displays, hot-plugging, a really hidden or minimised window, Safari,
+the packaged Mac app, a LAN receiver or real AirPlay receivers.
+
+### Arranging the Perform panels
+
+**Edit layout** in the Perform heading enters an explicit layout edit mode for
+the Cues, Live, Room and Tools panels and any added panels (#668). Outside it
+nothing changes: pads, sliders and touch gestures behave as always. In edit
+mode every panel's content is inert and dimmed and a frame shows the grid.
+Drag a panel's title onto another panel to move it there (onto a later panel
+lands after it, onto an earlier one before it); the panel under the pointer is
+marked as the drop target. Drag the corner to resize it in grid columns and
+20 px rows, with the size shown while dragging. Holding a drag near the top or
+bottom of the visible area scrolls the page, so a panel can be dropped onto
+one that started off screen; it stops at the end of the page as it was when the
+drag began. Every move and resize also works without
+dragging: the title and corner are buttons that take arrow keys (Home and End
+move to the ends; Shift steps the corner by four), and each frame has Earlier,
+Later, Narrower, Wider, Shorter and Taller buttons whose accessible names start
+with those words. A screen reader hears the new position and size from a live
+region that stays mounted. Escape cancels a drag in progress, and otherwise
+cancels editing. Panels flow in their list order without dense packing, so the
+visual order is the keyboard and screen reader order; a gap can remain where a
+wide panel does not fit beside the one before it. A save is confirmed only
+after local storage accepted it; if the browser refuses (private mode, full
+storage), Studio says so and the layout stays in use until reload.
+
+**Named layouts.** Each screen size class keeps any number of named layouts
+and remembers the active one; the menu beside Edit layout switches between
+them and the built-in layout. While editing, **Name** renames the layout,
+**Done** saves it (a new layout gets a free name such as "Layout 2"; a name
+another layout already has gets a number), **Save as new** keeps the original
+and saves the edits under a new name, **Delete layout** (confirmed in a second
+step) removes it, **Cancel** discards the edits, and **Reset to default** switches
+this screen to the built-in responsive layout without deleting saved layouts.
+
+**Added panels.** **+ Parameter tile** adds a tile showing one cue parameter,
+picked from a menu (running cues first) on the tile or in its edit frame.
+**+ Visualization** adds one panel that plots the running effects' numeric,
+vector and colour parameters. Added panels have **Remove** in their frame. A
+tile binds to a cue ID and a parameter name, not to an instance, so it follows
+the cue's latest launch, says when the cue is not running and survives
+reloads. Tiles write through the same `:studio/param-set` command and shared
+widgets as the Live cards.
+
+**Content follows the tile size.** A tile's tier comes from its share of the
+grid: *full* (the shared control and a history, colour or 3D visualization),
+*compact* (a numeric readout and the compact control; the Live cards drop
+their plots) and *single*, the 1×1 tile (one reading; the Room keeps only its
+3D view). A tile is single at up to a sixth of the columns (two on desktop,
+one on tablet or phone) or at most 8 rows, and compact at up to a third of the
+columns or at most 14 rows. Growing a tile back restores its full controls and
+keeps its chosen parameter. A tile's **Source** opens the source editor inside
+the tile, with its own element IDs and keyboard focus in that window, not in the Live card (which may be in another
+window).
+
+**Any panel in its own window.** Every frame has **Detach**/**Redock**. The Room
+uses its pop-out window above. Other panels use `tolglow.studio.panel-window`,
+which generalises the same mechanism and reuses its window state machine: the
+panel's own Reagent content is portalled into one same-origin `window.open`
+window that receives Studio's stylesheets. It reads the same app-db and sends
+the same events over Studio's single socket; nothing is duplicated and no
+cue is relaunched. While a panel is detached its tile shows a placeholder with
+Show window and Redock, and its content exists in that window only. Closing
+the window, pressing Redock, closing Studio, or switching to a layout without
+that panel (including the layout of another screen size class) brings it back.
+Plots in a panel window follow that window's visibility, not Studio's, so they
+keep drawing while Studio is hidden, and the cue pad previews in a Cues window
+follow that window's focus. Content in a window takes its tier from the window,
+not from the tile it left: the full width of the window's size class and its
+height in rows (single up to 179 px, compact up to 299 px, else full), for the
+Room as for other panels. Removing a detached tile in edit mode closes its
+window at once; Cancel brings the tile back docked.
+
+Layouts are kept per screen size class, matching the built-in breakpoints:
+phone (up to 600 px, 2 columns), tablet (601–1199 px, 6 columns) and desktop
+(1200 px and wider, 12 columns). They are device preferences, so they live in
+this browser's local storage (`tolglow.studio.panel-layouts`, version 2; the
+single-layout version 1 becomes "Layout 1"), not in the show document, a
+backup or the portable settings API; another device or browser keeps its own.
+In the packaged Mac app the loopback port, and with it the page's storage,
+changes on every launch. When the app's window binding (#669,
+`window.tolglowStudioWindow`) carries a `layouts` copy, Studio uses whichever
+of that copy and local storage was saved last (each records `savedAt`), and
+every save also posts `{type: "layouts", layouts, request}` to the app's
+`tolglowStudioWindow` message handler so the app can keep it per show folder.
+The app answers with a `tolglow-studio-window` event whose detail is
+`{type: "layouts", request, kept}`; it refuses a copy over 64 KB. Inside the app
+a save is confirmed only once the app says it kept its copy, because only that
+copy survives a relaunch; a refusal, or no answer within 3 s, warns that the
+layout will be gone after the app relaunches. An answer to a newer save settles
+older pending ones, so an older save's timeout cannot warn after a newer save was
+kept. In a browser local storage
+decides, as above.
+Editing a new layout starts from a measurement of the built-in layout on
+screen. A saved layout is repaired on load: unknown panels are dropped, missing
+Perform panels come back at a default size, invalid tile bindings are cleared
+and sizes are clamped to the grid. If the window changes size class while
+editing, editing ends without saving. On a phone a saved layout replaces the
+Cues/Live/Room section tabs with the arranged stack. The Room's 3D view fills
+its tile and the controls under it scroll when the tile is small.
+
+Panels are keyed children of one CSS grid. Moving one moves its DOM node and
+resizing changes its grid span, and switching between layouts keeps every
+panel both layouts share, so no panel is remounted: a running cue's controls,
+the Room's preview engine and worker, and the single state socket are the same
+objects before and after. Detaching a panel does remount its content, in the
+new window. Detached windows are not reopened on reload, because a browser
+only opens windows from a user gesture.
+
+`dev/studio/panel-layout-qa.mjs` drags, resizes, cancels, saves, reloads,
+detaches, repairs and resets at 1440×900, 1024×768 and 390×844 in headless
+Chrome, with CDP touch events at the two touch sizes. It also names, switches
+and deletes layouts, adds a tile, picks its parameter, shrinks it to 1×1 and
+grows it back, adds the visualization panel, and (desktop and tablet) detaches
+the Live panel and a tile, acts in the Live window, then redocks by closing
+the window and by Redock. It shrinks the Room and Live windows and checks
+that their content turns compact, opens the tile's own source editor in the
+tile window, removes a detached tile in edit mode, holds a second finger on
+another handle during a tablet auto-scroll and lifts it, and (desktop) checks
+that a Cues window samples its pads while Studio lacks focus (Studio's focus is
+faked; headless Chrome reports focus for every page). Throughout it checks that
+the running cue keeps its instance ID, that the card and Room canvas stay the
+same DOM nodes where no panel was detached, and that there is one socket and
+one preview worker. It simulates the Mac app's bindings with stand-in message
+handlers: the layouts answer (kept, refused, none) and the window host's
+identify and close messages. It is not evidence for iPad Safari, a physical
+touch screen or the packaged Mac app.
+
+In the packaged Mac app `native/macOS/RoomWindows.swift` hosts every blank
+same-origin `window.open` from Studio's main frame in its own native window,
+cascaded and titled from the page's `document.title`. The app reads each
+window's role and panel from the name Studio gives it in `window.open`
+(`tolglow-room-<token>-<n>`, `tolglow-panel-<id>-<token>-<n>`). Studio also
+identifies each window right after opening it (`{action: "identify", role:
+"room" | "panel", id}` on the `tolglowRoomWindow` handler, posted from the new
+window's own document when it has the handler, else from Studio's, which names
+the window opened last); that only fills in a window whose name gave nothing. Only the Room's window is placed on another display. Closing a
+window sends `{status: "closed", role, id}` on the `tolglow-room-window` event,
+so the Room and each panel redock only for their own window.
+`native/Tests/RoomWindows` checks the window names, roles, close replies, display
+choice and the layouts reply;
+the window lifetime itself has not been exercised in the running app.
+
+`dev/studio/definition-controls-qa.mjs` uses Playwright `check()` and `uncheck()`
+on Publish valid edits, Create matching cue, Evaluate when inputs change, the
+auto-launch visual activity box, a parameter motion target and a video strip's
+direction; holds a refused publication while a newer edit
+is typed and checks the follow-up; checks the status after Generate EDN; and
+taps one stage's Remove twice in one task. Headless Chrome only.
+
+## Windows and tabs
+
+A window is one show; tabs are views of that show (#669).
+
+**Tabs.** The strip under the top bar holds one tab per open view (Perform, Rig
+& space, Compose, …). **+** opens a tab on the current view, the sidebar and
+the number shortcuts change the active tab's view, **×** closes a tab and
+**Reopen** brings back the last closed view. In the tab list, arrow keys,
+Home and End move between tabs and Delete closes the focused one. The tablist
+holds only its tabs: a tab's × is a pointer shortcut hidden from assistive
+technology, and the **Close tab** button after the list closes the active tab.
+`<main>` is the active tab's `tabpanel`, labelled by that tab. Choosing a
+tab navigates to its view, so the address and browser history follow the active
+tab. A deep link to a view that a restored tab already shows selects that tab.
+
+Tabs live in one page. They share its single state connection, its preview
+engine and its Room window, and opening, closing or switching a tab starts
+nothing: no socket, worker, device, command or output. A view keeps its own
+resources as before (the Rig editor runs its preview only while Rig is shown).
+`view_tabs.cljs` owns the model (`:view-tabs` in app-db). Tabs belong to the
+device: a browser keeps them in local storage (`tolglow.studio.view-tabs`) and
+repairs damaged entries on load; restored tabs choose the opening view before
+the show's saved view preference. The document title is the active view and
+the show, which is what a browser tab and the Mac window show.
+
+**A view in its own window.** The **↗** button after the tabs opens the active
+view in its own window. It is offered for Perform, Rig & space and Compose, the
+views the layout QA detaches; Develop keeps its single Neovim engine in
+Studio's window and the other views are not checked there yet
+(`view-tabs/detachable`). Focus moves to the placeholder's heading after ↗ and
+to the returned view after Redock. The window is opened
+by the same owner that detaches Perform panels (`panel_window.cljs`, see
+[Arranging the Perform panels](#arranging-the-perform-panels)): the view's
+content is portalled from this page's Reagent tree, so it reads the same app-db
+and every command goes over this page's one socket. A view exists in exactly
+one document: while it is detached the main page renders a placeholder where it
+was (**Show window** and **Redock**) and its tab is marked ↗. The window first
+loads the engine loader, so a Room or Rig preview inside the view binds its
+engine to that window, as the Room's own window does; the socket keeps the
+scene query while only that window is visible. Slot grids and the macro board
+re-pack when the window resizes, because they observe the window that holds
+them, and the Perform layout follows that window's own media queries. Redock,
+closing the window or leaving the page closes it and docks the view; a late
+event from a closed window changes nothing. Views are detached per page, not
+per tab, and are not reopened on reload. Keyboard shortcuts (Space, the view
+numbers) and the sidebar stay in the main page and do not reach a view window,
+as for detached panels. `dev/studio/card-grid-checks.mjs` (`checkDetachedView`, in the
+layout QA's cards-only run) detaches Perform, checks the placeholder, resizes
+the window from 2400 to 700 px and requires the macro board and a strip bank to
+re-pack, sends Arrange moves from the window, redocks, then detaches Rig and
+closes its window.
+
+**Windows.** The Mac app opens one window per show (**File › New Window**,
+⌘N), and each window runs its show in its own process on its own loopback port,
+as before. One Clojure runtime cannot hold two shows: user namespaces such as
+`show` are global and the compiled host's isolate owns one show. So the app
+keeps the processes apart (`native/macOS/ShowRegistry.swift`):
+
+- A folder runs in one window. Opening it again selects that window, because
+  two processes would autosave and restore the same show.
+- The first running show owns devices and physical output. A show opened while
+  another owns them is preview-only (`TOLGLOW_DESKTOP_DEVICES=none`, see
+  `tolglow.desktop.launch/device-free`). It starts without `:ola`/`:artnet`
+  output and with the Push 3 display, RDM, OSC, sensor OSC, clock sync and
+  audio modules off. While it runs, its show owner (`show/require-devices!`)
+  refuses with code `preview-only` (HTTP 409 from Studio's routes) every action
+  that would open RDM (`/api/rdm/connect`, the `:rdm` module), audio input or
+  audio returns, MIDI clock or Link (`/api/sync/start`), the sensor OSC listener
+  or audience stage, AirPlay sharing, a REPL `connect-device!`, the Push 3
+  display module, or arm output for rig calibration, photometry or fog
+  calibration. Because the refusal is in the owner, a configured custom module
+  or a startup action that goes through these functions is refused too, and a
+  show configured to start one of these modules fails to start with that code.
+  Studio greys those controls and shows the reason. Code that opens a device
+  some other way (a custom module calling a transport, MIDI or Java API
+  directly) is not covered. Devices go to the next show started after the owner
+  stops; a running preview-only show stays preview-only.
+- Each folder autosaves to its own recovery directory. Every new show model has
+  the show ID `:main` and recovery files are keyed by show ID, so two folders
+  would otherwise restore each other's working checkpoint. The directory is
+  named by a UUID kept in the folder's `.tolglow-folder-id`, written on first
+  open, so renaming or moving the folder keeps its recovery. A process holds a
+  lock on its folder's directory while it runs, and the directory records the
+  folder that last claimed it. A copied folder (a Finder duplicate, a backup, a
+  clone of a repository that tracks the identity file) therefore gets a fresh
+  identity, whether it is opened beside its original or after it; a moved or
+  renamed folder keeps its identity. A folder that cannot be written
+  keeps the shared directory. This applies only to Mac windows
+  (`TOLGLOW_DESKTOP_WINDOW`), JVM and compiled; the iOS on-device host keeps
+  the shared directory.
+- On a folder's first open, and when a copy was given a new identity, Studio
+  shows a note above the view: what `.tolglow-folder-id` is, that copies are
+  detected and keep separate recovery, and, for a copy, which folder it was
+  copied from. **OK** closes it. The same text stays in **Restore show** under
+  **Show folder**, which the Mac app also opens from **File › Show Folder and
+  Checkpoints…**. The REPL reads the same map from `(:folder
+  (show/recovery-status runtime))`; Studio reads it from `:show-folder` in the
+  show state.
+- **The checkpoint from before the update.** Before per-folder recovery, every
+  desktop window autosaved to the shared directory, which `lein run` and other
+  hosts still use. The first time any Mac folder claims its own recovery, the
+  shared directory's working and prior checkpoints are copied once, with their
+  saved times, into `before-folders/` beside them, which nothing autosaves to
+  (`recovery/freeze-shared!`; a lock makes the copy happen once even when two
+  windows start together). A later `lein run` session therefore never appears
+  under this label. Every Mac show folder offers the frozen files in **Restore
+  show** as **Checkpoint from before the update** and **Previous session from
+  before the update**, beside its own checkpoints, and a note above the view
+  says one is waiting and when each was saved (**Review checkpoint** opens the
+  dialog, **Later** hides the note).
+
+  Nothing applies them on their own, including a folder whose `:show-state`
+  restores at startup: startup restore reads only the folder's own
+  `:recovery`, `:named` or `:prior` checkpoint. **Restore** loads one into this
+  folder through the ordinary show restore, after a confirmation; **Dismiss**
+  drops both without loading either. While one window restores or dismisses
+  them it holds a lock in the frozen directory, so another window's attempt is
+  refused ("Another show window is restoring or dismissing …"). When the restore
+  is accepted, or on dismissal, `legacy-resolution.edn` records which folder
+  took which file and the SHA-256 of the restored bytes (or of each dismissed
+  file), and no folder offers them again; a refused restore releases them,
+  still offered. If that record cannot be written, Studio says so after the
+  restore. No file is moved or deleted. From the REPL, see
+  [show files](show-files.md#the-checkpoint-from-before-per-folder-recovery).
+
+  The frozen checkpoints are found for the show's current show ID, normally
+  `:main`; after an import changes the show ID, the note follows by the next
+  autosave. If an earlier build already copied the shared checkpoint into one
+  folder (the one-time copy of #739, which left `offered-to-folder` beside it),
+  the freeze records it as applied to that folder, so no folder offers it again.
+
+**`.tolglow-folder-id` in git.** The file holds a random UUID and nothing else.
+Copies are safe whether or not it is committed. We suggest adding it to the
+show repository's `.gitignore`: the recovery it names lives only on this Mac,
+and a second checkout of a repository that commits it, opened on the same Mac
+while the first exists, is given a new identity and rewrites the file, which
+then shows as a change. Ignoring it has one cost: removing ignored files
+(`git clean -x`) or cloning afresh gives the folder a new identity, so its
+earlier recovery is no longer offered there. Those files stay in
+`~/Library/Application Support/Tolglow/Recovery/folders/<old id>/`, and
+`show/load-show!` can load one by path.
+- Before loading Studio, the window reads its show's runtime ID from
+  `GET /api/identity` and binds the page to it
+  (`window.tolglowStudioWindow`, `show_window.cljs`). A bound page sends that
+  runtime ID with every command, which any other runtime refuses, and refuses to
+  install another runtime's state. An ordinary browser tab is unbound and
+  follows its server as before.
+
+The views of one show are Studio tabs, not native window tabs: a native tab
+would be another web view with its own state connection and preview engine.
+The app turns off automatic window tabbing, and its menus drive Studio's tabs:
+**New Tab** ⌘T, **Reopen Closed Tab** ⇧⌘T, **Close Tab** ⌥⌘W (⌘W still closes
+the window and stops its show), **Show Next/Previous Tab** ⌃Tab/⌃⇧Tab. Because
+the loopback port, and with it the page's storage, changes on every launch, the
+app keeps each folder's tabs itself and passes them back to the page
+(`FolderStore.swift`, at most 4 KB per folder). It keeps the Perform panel
+layouts of #668 the same way: it passes the folder's saved `layouts` string in
+`window.tolglowStudioWindow` and stores each `{type: "layouts", layouts}`
+message the page posts on save (at most 64 KB per folder). The Room's quality
+tier and full-light budget follow the Mac's GPU rather than the show, so the app
+keeps one copy for the machine (`MachineStore` in `FolderStore.swift`, at most
+1 KB), passes it as `roomView` and stores each `{type: "room-view", room-view}`
+message. A show folder copied to another Mac does not carry them. The binding
+script is fixed when the window opens, so tabs, layouts and the Room view each
+carry a `savedAt` stamp in both copies and the page restores the newer one: a
+reload keeps a save made since the window opened, and a new launch, whose page
+storage is empty, restores the app's copy.
+
+`dev/studio/view-tabs-qa.mjs` exercises tabs and two bound windows in headless
+Chrome against two runtimes from a production build; the Mac menus and binding
+are simulated with the same event and global the app uses.
+`test/tolglow/desktop_test.clj` runs two desktop shows through
+`tolglow.desktop/run-show!` and checks that each refuses the other's runtime
+ID, that a failed second launch leaves the others running and that closing one
+releases only its listener; it also checks every preview-only refusal, the
+folder identity and lock, and that the checkpoint from before the update is
+frozen once, offered, never restored at startup, and applied or dismissed
+only on request by exactly one folder
+(also through Studio's routes and the show's own REPL session).
+`lein run -m tolglow.qa.show-folder target/show-folder` checks the folder note,
+the dialog, a Studio restore read back in the REPL and a REPL dismissal seen in
+an open Studio, in headless Chrome against three folder shows started the way a
+Mac window starts them (`npm run studio:build` first). `native/Tests/ShowWindows` checks the registry. The
+packaged app with two windows has been built but not run.
 
 ## API and lifecycle
 
@@ -383,7 +834,9 @@ Opening or restoring a session never evaluates source.
 Evaluation uses the direct SSE endpoint and preserves session/runtime/epoch/run
 identity on every callback. The transcript bounds history to 100 requests and
 300 events per request; the JVM separately bounds source, printed values and
-stdout. Persisted history restores source and final result/error. The current
+stdout. A data result (map, vector, set or sequence) and error data print over
+several lines with the [shared printer](repl-studio-parity.md#read-a-definition-as-studio-shows-it)
+inside those bounds; strings and other values print on one line as before. Persisted history restores source and final result/error. The current
 window also retains streamed output when later history polls arrive. Closing the
 drawer detaches its stream and polling; interruption is a separate explicit
 cooperative request, not a hard-kill guarantee.

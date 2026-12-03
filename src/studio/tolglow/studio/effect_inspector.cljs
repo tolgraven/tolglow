@@ -4,10 +4,12 @@
             [reagent.core :as r]
             [tolglow.authoring.output-patch :as patch]
             [tolglow.studio.block-inspector :as block-inspector]
+            [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.fixture-picker :as picker]
             [tolglow.studio.events :as events]
             [tolglow.studio.keyframe-editor :as keyframes]
-            [tolglow.studio.parameter-widgets :as widgets]))
+            [tolglow.studio.parameter-widgets :as widgets]
+            [tolglow.studio.pretty :as pretty]))
 
 (defn- wire [id] (events/wire-id id))
 
@@ -149,8 +151,8 @@
           (for [[i label] (map-indexed vector (if (= :color (:attribute row)) ["R" "G" "B"] ["X" "Y" "Z"]))]
             ^{:key i} [choice (str label " source") (options 1) (get xyz i) #(swap! draft assoc-in [:xyz i] %)]))
         [number-field "Scale" draft :scale] [number-field "Offset" draft :offset]
-        [:label.cue-patch-clamp [:input {:type "checkbox" :checked clamp?
-                                          :on-change #(swap! draft assoc :clamp? (.. % -target -checked))}] "Clamp"]
+        [:label.cue-patch-clamp [checkbox/input {:checked clamp?
+                                                  :on-change #(swap! draft assoc :clamp? (.. % -target -checked))}] "Clamp"]
         (when clamp? [:<> [number-field "Minimum" draft :low] [number-field "Maximum" draft :high]])
         [:button.button {:type "button" :disabled (or busy? stale? (some nil? selected))
                          :on-click (fn []
@@ -172,7 +174,7 @@
    (when (some? (:time-ms fault)) [:span (str "Show time " (:time-ms fault) " ms")])
    (for [[i cause] (map-indexed vector (:causes fault))]
      ^{:key i} [:div [:strong (:class cause)] [:p (:message cause)]
-                (when (seq (:location cause)) [:pre (pr-str (:location cause))])
+                (when (seq (:location cause)) [:pre (pretty/edn (:location cause))])
                 (when (seq (:trace cause))
                   [:pre (str/join "\n" (map #(str (:class %) "/" (:method %) "  " (:file %) ":" (:line %)) (:trace cause)))])])
    (when-let [trace (or (:stacktrace fault) (:stack fault))]

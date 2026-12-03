@@ -1,5 +1,6 @@
 (ns tolglow.studio.modulation-test
   (:require [cljs.test :refer-macros [deftest is]]
+            [tolglow.studio.frame-stream :as frame-stream]
             [re-frame.db :as rf-db]
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
@@ -62,7 +63,10 @@
         form (modulation/widget-form modulation/defaults "4:1" :level schema)
         config (modulation/widget-config form "4:1" :level schema "owned")
         started (transition base [:modulation/widget-start "4:1" :level schema])
+        ;; The current beat is a per-frame clock field, read from its lane.
+        _ (frame-stream/install! :clock {:token "t" :value {:beat 10}})
         hold (transition base [:modulation/hold "4:1" :level "1/2"])
+        _ (frame-stream/reset-all!)
         resume (transition base [:modulation/resume "4:1" :level])]
     (is (= {"level" [0.2 0.8]} (:ranges config)))
     (is (= {:instance-ids ["4:1"]} (:select config)))
@@ -97,3 +101,16 @@
     (is (= [0.2 0.8] (:domain (first (filter #(= "level" (:id %)) params)))))
     (is (modulation/held? held "4:1" :level))
     (is (not (modulation/held? (assoc-in held [:transport :beat] 12) "4:1" :level)))))
+
+(deftest a-range-checkbox-sets-its-bounds-and-state-in-one-event
+  ;; One synchronous event, so the controlled checkbox keeps its new state (tolglow.studio.checkbox).
+  (let [on (:db (transition base [:modulation/range-enabled :level "0.2" "0.8" true]))
+        off (:db (transition on [:modulation/range-enabled :level "0.2" "0.8" false]))]
+    (is (= {:low "0.2" :high "0.8" :enabled? true} (get-in on [:ui :modulation :ranges "level"])))
+    (is (= {:low "0.2" :high "0.8" :enabled? false} (get-in off [:ui :modulation :ranges "level"])))
+    (is (= (get-in (:db (transition (:db (transition (:db (transition base [:modulation/range :level :low "0.2"]))
+                                                       [:modulation/range :level :high "0.8"]))
+                                    [:modulation/range :level :enabled? true]))
+                   [:ui :modulation :ranges])
+           (get-in on [:ui :modulation :ranges]))
+        "the same as the three separate edits it replaces")))

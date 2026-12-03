@@ -1,40 +1,83 @@
 // Run from the built Tolglow checkout. This command owns its show and tab.
 import {spawn, execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
-import {createWriteStream} from 'node:fs';
+import {createWriteStream, rmSync} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {measureRoom} from './room-cadence.mjs';
-import {beginPassSample} from './room-pass-analysis.mjs';
+import {beginPassSample, compareBrackets, heldMediumInvalid, stationarityOf} from './room-pass-analysis.mjs';
+import {parseRoomOptions} from './room-options.mjs';
+import {readDesktopSession, watchDesktopSession} from './desktop-session.mjs';
 
 const [cdp = 'http://127.0.0.1:9223', output = 'target/room-device'] = process.argv.slice(2);
-const quality = process.env.ROOM_QUALITY || 'auto';
-if (!['auto', 'mobile', 'desktop'].includes(quality)) throw new Error('ROOM_QUALITY must be auto, mobile or desktop.');
-const passes = process.env.ROOM_PASSES?.split(',').map(s => s.trim());
-const allowedPasses = ['full', 'cached-shadows', 'skip-fog-raymarch', 'present-cached-frame'];
-if (passes && (quality === 'auto' || passes.some(p => !allowedPasses.includes(p)))) {
-  throw new Error('ROOM_PASSES requires a fixed quality and one or more of '+allowedPasses.join(', '));
-}
-const scene = process.env.ROOM_SCENE || 'both';
-if (!['both','dense','fixed'].includes(scene)) throw new Error('ROOM_SCENE must be both, dense or fixed.');
+const options = parseRoomOptions(process.env);
+const {quality, workLight, lightingMode, minimumWarmupMs, passes, frozenAuto, comparison, scene,
+  plumeScene, fogField, keepPage, pageTitle, bracketTolerance, stationarity} = options;
+const nullComparison = comparison === 'null', loopComparison = comparison === 'loop';
+const timerComparison = comparison === 'timer', compositeComparison = comparison === 'composite';
+const attributionComparison = comparison === 'attribution';
+const controlledComparison = Boolean(comparison);
+const requestTimerExtension = !compositeComparison && !attributionComparison;
+const plume = {position: [-1, .25, .4], direction: [1, .5, -.25], duration: 1.5, strength: 4};
 const endpoint = new URL(cdp);
 if (endpoint.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname)) {
   throw new Error('Pass the local Chrome CDP endpoint.');
 }
 const outputDir = resolve(output), source = process.cwd();
-const temp = await mkdtemp(join(tmpdir(), 'tolglow-room-device-'));
 await mkdir(outputDir, {recursive: true});
+const desktopPreflight = await readDesktopSession();
+if (desktopPreflight.status !== 'unlocked') {
+  const error = 'Desktop session must be verified unlocked before benchmarking: '+desktopPreflight.reason;
+  await writeFile(join(outputDir, 'room-error.json'), JSON.stringify({error, platform: process.platform,
+    qualified: false, cadenceQualified: false, desktopSession: {preflight: desktopPreflight}}, null, 2));
+  console.error(error); process.exit(2);
+}
+// The temporary directory is removed on every exit path, including failures
+// before the browser starts and an interrupt before the host is running.
+let temp = null, ownedShutdown = null;
+process.once('exit', () => {if (temp) rmSync(temp, {recursive: true, force: true});});
+process.once('SIGINT', async () => {await ownedShutdown?.(); process.exit(130);});
+process.once('SIGTERM', async () => {await ownedShutdown?.(); process.exit(143);});
+temp = await mkdtemp(join(tmpdir(), 'tolglow-room-device-'));
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const gitHead = dir => execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
 const fork = resolve(process.env.AFTERGLOW_ROOT || '../afterglow');
 const ui = await readFile(join(source, 'resources/studio/js/main.js'));
 const shader = await readFile(join(source, 'resources/studio/preview-worker.js'));
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const metadata = {tolglow: gitHead(source), afterglow: gitHead(fork), mainJsSha256: hash(ui),
+// The Node-side harness decides validity, so name exactly what ran, and
+// whether it differs from the recorded commit.
+const harnessFiles = ['measure-room.mjs', 'room-options.mjs', 'room-cadence.mjs', 'room-pass-analysis.mjs',
+  'room-pass-worker.mjs', 'desktop-session.mjs'];
+const harness = {sha256: Object.fromEntries(await Promise.all(harnessFiles.map(async name =>
+  [name, hash(await readFile(new URL('./' + name, import.meta.url)))]))),
+  uncommittedChanges: execFileSync('git', ['-C', source, 'status', '--porcelain', '--', 'dev/preview', 'js/preview'],
+    {encoding: 'utf8'}).trim().split('\n').filter(Boolean)};
+const metadata = {tolglow: gitHead(source), afterglow: gitHead(fork), harness, mainJsSha256: hash(ui),
   workerJsSha256: hash(shader), platform: process.platform, architecture: process.arch,
-  output: 'preview only', quality, warmup: {minimumSeconds: 8, minimumDrawnFrames: 4}, scenarios: []};
+  output: 'preview only', quality, workLight, lightingMode, fogField, invalid: [],
+  desktopSession: {preflight: desktopPreflight, checks: [], samples: [],
+    scope: 'macOS root lock flag plus one active console session; other platforms are unverified and rejected',
+    polling: 'one asynchronous ioreg read at a time, 750 ms timeout, next read 1000 ms after completion; at most 32 receipts and 25 s parent sample timeout; readMs records cost'},
+  warmup: {minimumSeconds: minimumWarmupMs / 1000, minimumDrawnFrames: 4}, scenarios: []};
+if (passes) metadata.diagnostic = {passes, comparison, productionCadenceAcceptance: false, frozenAuto,
+  bracketTolerance, stationarity, fogField: fogField === 'hold'
+    ? 'held: captured once after warmup and source dispersal (and haze dispersal in controlled comparisons); restored after every simulation step, before its upload'
+    : 'decaying: the manual field evolves and decays across the sequence',
+  timerExtensionRequested: requestTimerExtension,
+  readinessTiming: 'readyForFrameMs describes the previous frame through its acknowledgement; rafDeliveryMs and workerFrameMs describe the current frame',
+  scope: nullComparison ? 'null control: three identical full renders; calibrates bracket and middle-sample noise'
+    : loopComparison ? 'adaptive traversal versus fixed loop, both fog materials; all graphics stages retained'
+    : timerComparison ? 'timer queries on/off/on; full shaders and all graphics stages retained'
+    : compositeComparison ? 'composite depth-edge raymarch omitted only in middle pass; changes affected pixels and is not a production fix'
+    : attributionComparison ? 'full controls bracket cached display blit, omitted fog volume/depth composite, and omitted shadow-map refresh; diagnostic only'
+    : 'graphics pass attribution'};
+async function checkDesktop(stage) {
+  const check = await readDesktopSession(); metadata.desktopSession.checks.push({stage, ...check});
+  if (check.status !== 'unlocked') throw new Error('Desktop session qualification failed: '+check.reason);
+}
 const config = join(temp, 'room.edn');
 await writeFile(config, '{:init {:components [:show] :modules [:web-server]} :show {:workspace-options nil} :web-server {:host "127.0.0.1" :port 0}}');
 const leinPrefix = [];
@@ -42,7 +85,8 @@ if (passes) {
   const {build} = await import('esbuild');
   const entry = new URL('./room-pass-worker.mjs', import.meta.url).pathname;
   const result = await build({entryPoints:[entry], bundle:true, format:'esm',
-    platform:'browser', target:['es2022'], minify:true, write:false});
+    platform:'browser', target:['es2022'], minify:true, write:false,
+    define: {ROOM_GPU_TIMERS: String(requestTimerExtension)}});
   const overlay = join(temp, 'private-assets');
   await mkdir(join(overlay, 'studio'), {recursive: true});
   const bytes = result.outputFiles[0].contents;
@@ -53,12 +97,17 @@ if (passes) {
   leinPrefix.push('update-in', ':resource-paths', 'seq', '--',
     'update-in', ':resource-paths', 'conj', JSON.stringify(overlay), '--');
 }
+try {await checkDesktop('before-server');} catch (error) {
+  metadata.error = error.message; metadata.qualified = metadata.cadenceQualified = false;
+  await writeFile(join(outputDir, 'room-error.json'), JSON.stringify(metadata, null, 2));
+  console.error(error.message); process.exit(2);
+}
 const server = spawn(process.env.LEIN || 'lein', [...leinPrefix, 'run', '-m', 'tolglow.application',
   '--config', config, '--output', 'preview', '--port', '0', '--host', '127.0.0.1'],
 {cwd: source, env: {...process.env, AFTERGLOW_ROOT: fork}, detached: true, stdio: ['ignore', 'pipe', 'pipe']});
 const log = createWriteStream(join(outputDir, 'host.log'));
 server.stderr.pipe(log, {end: false}); server.stdout.pipe(log, {end: false});
-let page, closing, probeWorker;
+let page, closing, probeWorker, frozenPolicy, comparisonView, completed = false;
 function stopServer() {
   if (server.pid && server.exitCode == null) {
     try {process.kill(-server.pid, 'SIGTERM');} catch (error) {if (error.code !== 'ESRCH') throw error;}
@@ -67,13 +116,27 @@ function stopServer() {
 const onExit = () => { stopServer(); };
 process.once('exit', onExit);
 async function shutdown() {
+  stopServer();
   if (!closing) closing = (async () => {
-    try { await page?.close(); } finally {stopServer(); log.end();}
+    let cleanupTimeout;
+    try {
+      await Promise.race([(async () => {
+        if (keepPage && completed && page && !page.isClosed()) {
+        // Keep only the owned tab, with no live Studio/worker/GPU resources or
+        // fetch loop against the stopped host. ROOM_PAGE_TITLE can reuse it.
+        await page.goto('about:blank', {timeout: 2000});
+        await page.setContent('<title>Tolglow GPU diagnostic (paused)</title><p>Diagnostic complete. This owned tab is retained for the next comparison.</p>', {timeout: 2000});
+        metadata.retainedPage = {title: await page.title(), url: page.url()};
+        await writeFile(join(outputDir, 'room.json'), JSON.stringify(metadata, null, 2));
+        } else await page?.close({runBeforeUnload: false});
+      })(), new Promise(resolve => {cleanupTimeout = setTimeout(() => {
+        metadata.cleanupTimedOut = true; resolve();
+      }, 2500);})]);
+    } finally {clearTimeout(cleanupTimeout); log.end();}
   })();
   return closing;
 }
-process.once('SIGINT', async () => {await shutdown(); process.exit(130);});
-process.once('SIGTERM', async () => {await shutdown(); process.exit(143);});
+ownedShutdown = shutdown;
 try {
   const origin = await new Promise((ok, fail) => {
     let lines = '';
@@ -87,8 +150,18 @@ try {
       if (url) done(ok)(url[1]);
     });
   });
+  await checkDesktop('before-browser');
   const browser = await chromium.connectOverCDP(endpoint.href);
-  page = await browser.contexts()[0].newPage();
+  const reuseTitle = pageTitle;
+  if (reuseTitle) {
+    const matches = [];
+    for (const candidate of browser.contexts()[0].pages()) if (await candidate.title() === reuseTitle) matches.push(candidate);
+    if (matches.length !== 1) throw new Error('Expected exactly one owned benchmark page with ROOM_PAGE_TITLE.');
+    page = matches[0];
+    await page.evaluate(() => window.crossing?.dispose());
+    const session = await page.context().newCDPSession(page);
+    await session.send('Emulation.clearDeviceMetricsOverride'); await session.detach();
+  } else page = await browser.contexts()[0].newPage();
   if (passes) {
     const response = await fetch(origin + '/studio/preview-worker.js');
     const received = hash(new Uint8Array(await response.arrayBuffer()));
@@ -104,12 +177,18 @@ try {
   page.on('worker', w => {note('worker',new URL(w.url()).pathname); w.on('close', () => note('worker-closed',new URL(w.url()).pathname));});
   await page.bringToFront();
   await page.goto(origin);
+  await page.evaluate(title => {document.title = title;}, attributionComparison ? 'Tolglow graphics stage diagnostic'
+    : compositeComparison ? 'Tolglow composite fallback diagnostic'
+    : timerComparison ? 'Tolglow timer query diagnostic'
+    : loopComparison ? 'Tolglow adaptive loop diagnostic'
+    : nullComparison ? 'Tolglow null comparison diagnostic' : 'Tolglow benchmark — measuring preview');
   await page.locator('#preview').scrollIntoViewIfNeeded();
   await page.waitForFunction(() => document.querySelector('#preview')?.tolglowPreview?.ready, null, {timeout: 90000});
   // Use ordinary controls and the actual device viewport and DPR.
   const expand = page.getByRole('button', {name: 'Expand', exact: true});
   if (await expand.count()) await expand.click();
   await page.getByLabel('Preview quality', {exact: true}).selectOption(quality);
+  await page.getByLabel('Preview fixture updates', {exact: true}).selectOption(lightingMode);
   await page.locator('#preview').scrollIntoViewIfNeeded();
   if (passes) {
     probeWorker = page.workers().find(w => new URL(w.url()).pathname === '/studio/preview-worker.js');
@@ -131,11 +210,19 @@ try {
       element.dispatchEvent(new Event('input', {bubbles: true}));
     }, value);
   }
-  async function scenario(name, fog, moving, pass = null) {
-    // Restore the full moving scene before selecting a different ablation, so
-    // a cached-frame sample captures the current lit scenario.
-    if (pass) await probeWorker.evaluate(() => self.setRoomPassMode('full'));
-    await slider('Preview work light', .22); await slider('Preview fog density', fog);
+  function viewChanged(before, after) {
+    return ['camera', 'target'].some(key => {
+      const a = before[key], b = after[key];
+      return !Array.isArray(a) || !Array.isArray(b) || a.length !== 3 || b.length !== 3 ||
+        a.some((value, i) => !Number.isFinite(value) || !Number.isFinite(b[i]) || Math.abs(value - b[i]) > 1e-6);
+    });
+  }
+  async function scenario(name, fog, moving, pass = null, emitPlumes = false) {
+    await checkDesktop('before-scenario-'+name+'-'+(pass || 'production'));
+    // Restore full rendering before graphics ablations. Timer-only controls
+    // switch at the safe next draw boundary before their entire warmup.
+    if (pass) await probeWorker.evaluate(choice => self.setRoomPassMode(choice), timerComparison ? pass : 'full');
+    await slider('Preview work light', workLight); await slider('Preview fog density', fog);
     await page.locator('#preview').scrollIntoViewIfNeeded();
     await page.waitForFunction(fog => {
       const t = document.querySelector('#preview').tolglowPreview.getTelemetry();
@@ -145,34 +232,166 @@ try {
     // including when Safari or a laptop is still compiling a cold program.
     await page.waitForFunction(q => q === 'auto' || document.querySelector('#preview').tolglowPreview.getTelemetry().quality === q,
       quality, {timeout: 90000});
+    if (emitPlumes) await page.evaluate(options => {
+      const preview = document.querySelector('#preview').tolglowPreview;
+      const receipt = window.roomPlumeSample = {accepted: 0, rejected: 0};
+      const burst = () => receipt[preview.burst(options) ? 'accepted' : 'rejected']++;
+      burst(); receipt.timer = setInterval(burst, 4000);
+    }, plume);
     const warmStarted = Date.now();
     const initialFrames = await page.evaluate(() => document.querySelector('#preview').tolglowPreview.getTelemetry().frames);
-    await Promise.all([delay(8000), page.waitForFunction(n => document.querySelector('#preview').tolglowPreview.getTelemetry().frames >= n + 4,
+    await Promise.all([delay(minimumWarmupMs), page.waitForFunction(n => document.querySelector('#preview').tolglowPreview.getTelemetry().frames >= n + 4,
       initialFrames, {timeout: 150000})]);
+    if (frozenAuto && !frozenPolicy) {
+      frozenPolicy = await probeWorker.evaluate(() => self.freezeRoomPassQuality());
+      metadata.diagnostic.frozenPolicy = frozenPolicy;
+      console.log('Auto frozen after settling', JSON.stringify(frozenPolicy));
+    }
+    if (controlledComparison) {
+      // The constructor's startup burst must disperse before either variant is
+      // measured. Below .25 no cell enables local adaptive plume subdivision.
+      await page.waitForFunction(() => {
+        const telemetry = document.querySelector('#preview').tolglowPreview.getTelemetry(), fog = telemetry.fog;
+        return fog.maximumDensity < .24 && fog.activeSources === 0 && !fog.atmosphere && telemetry.passProbe?.detailActive === false;
+      }, null, {timeout: 120000});
+    }
+    if (fogField === 'hold' && !metadata.diagnostic.fogHoldCapture) {
+      // A held active source would keep injecting after production stops it.
+      await page.waitForFunction(() => {
+        const fog = document.querySelector('#preview').tolglowPreview.getTelemetry().fog;
+        return fog.activeSources === 0 && !fog.atmosphere;
+      }, null, {timeout: 120000});
+      metadata.diagnostic.fogHoldCapture = await probeWorker.evaluate(() => self.holdRoomFog());
+      console.log('Fog field held', JSON.stringify(metadata.diagnostic.fogHoldCapture));
+    }
+    if (controlledComparison) {
+      if (loopComparison && !metadata.diagnostic.pixelComparison) {
+        metadata.diagnostic.pixelComparison = await probeWorker.evaluate(() => self.compareRoomPassPixels());
+        console.log('Frozen loop pixel comparison', JSON.stringify(metadata.diagnostic.pixelComparison));
+        if (Object.values(metadata.diagnostic.pixelComparison.differences).some(d => d.nonFinite || d.maximum > .002))
+          throw new Error('Fixed-loop diagnostic changed frozen haze pixels beyond half-float rounding tolerance.');
+      }
+      if (compositeComparison && !metadata.diagnostic.fallbackMask) {
+        metadata.diagnostic.fallbackMask = await probeWorker.evaluate(() => self.readRoomFallbackMask());
+        console.log('Frozen composite fallback occupancy', JSON.stringify(metadata.diagnostic.fallbackMask));
+        if (metadata.diagnostic.fallbackMask.invalidPixels || metadata.diagnostic.fallbackMask.timerExtensionRequested ||
+            JSON.stringify(metadata.diagnostic.fallbackMask.targetSize) !== JSON.stringify(frozenPolicy.scene))
+          throw new Error('Composite fallback mask or disabled-extension evidence was invalid.');
+      }
+    }
     if (pass) {
-      await probeWorker.evaluate(choice => self.setRoomPassMode(choice), pass);
+      if (!timerComparison) await probeWorker.evaluate(choice => self.setRoomPassMode(choice), pass);
       await page.waitForFunction(choice => {
         const p = document.querySelector('#preview').tolglowPreview.getTelemetry()?.passProbe;
         return p?.mode === choice && (choice !== 'present-cached-frame' || 'replay' in p.submitMs);
       }, pass, {timeout:90000});
       await delay(2500);
-      await page.evaluate(beginPassSample, pass);
+      await page.evaluate(beginPassSample, {mode: pass, defer: true});
     }
+    const diagnosticBefore = pass ? await probeWorker.evaluate(() => self.getRoomPassState()) : null;
     const state = async () => (await (await fetch(origin + '/api/state')).json()).output?.values?.['head-1'];
     const warmupMs = Date.now() - warmStarted;
+    const settings = () => page.evaluate(() => {
+      const preview = document.querySelector('#preview').tolglowPreview, t = preview.getTelemetry();
+      return {quality: document.querySelector('[aria-label="Preview quality"]').value,
+        lightingMode: t.lightingMode, workLight: t.workLight, fog: t.fogAmount};
+    });
+    const settingsBefore = await settings();
     const before = await state();
-    const [measured, middle] = await Promise.all([page.evaluate(measureRoom, 20000), delay(7100).then(state)]);
+    const plumeWarmup = emitPlumes ? await page.evaluate(() => {
+      const receipt = window.roomPlumeSample, warmup = {accepted: receipt.accepted, rejected: receipt.rejected};
+      receipt.accepted = 0; receipt.rejected = 0; return warmup;
+    }) : null;
+    await checkDesktop('before-sample-'+name+'-'+(pass || 'production'));
+    const sessionWatch = watchDesktopSession();
+    const sessionReceipt = {name, pass, checks: sessionWatch.checks};
+    metadata.desktopSession.samples.push(sessionReceipt);
+    let measured, middle, sampleTimeout;
+    try {
+      [measured, middle] = await Promise.race([
+        Promise.all([page.evaluate(measureRoom, 20000), delay(7100).then(state)]),
+        sessionWatch.failed.then(() => {throw new Error('Desktop session became locked or unknown during sample');}),
+        new Promise((_, reject) => {sampleTimeout = setTimeout(() => reject(new Error('Room sample exceeded 25 s deadline')), 25000);})
+      ]);
+    } finally {
+      clearTimeout(sampleTimeout);
+      await sessionWatch.stop();
+      sessionReceipt.invalid = Boolean(sessionWatch.failure);
+      if (sessionWatch.failure) sessionReceipt.failure = sessionWatch.failure;
+    }
+    if (sessionWatch.failure) throw new Error('Desktop session qualification failed at sample completion');
     const after = await state();
+    const settingsAfter = await settings();
+    measured.controls = {before: settingsBefore, after: settingsAfter};
+    if (emitPlumes) {
+      measured.plumes = await page.evaluate(() => {
+        const {timer, ...receipt} = window.roomPlumeSample;
+        clearInterval(timer); delete window.roomPlumeSample; return receipt;
+      });
+      Object.assign(measured.plumes, {options: plume, intervalMs: 4000, warmup: plumeWarmup});
+      if (measured.plumes.rejected || measured.plumes.accepted < 5)
+        measured.invalid.push('the production preview did not accept repeated local plumes');
+      if (!measured.policySamples.some(s => s.fogMaximumDensity > .35))
+        measured.invalid.push('the plume sample did not exercise dense local fog');
+    }
+    if ([settingsBefore, settingsAfter].some(s => s.quality !== quality || s.lightingMode !== lightingMode || s.workLight !== workLight || s.fog !== fog))
+      measured.invalid.push('preview controls differ from the requested benchmark settings');
+    if (viewChanged(measured.start, measured.end))
+      measured.invalid.push('camera changed during the controlled sample');
+    if (controlledComparison) {
+      comparisonView ??= measured.start;
+      if (viewChanged(comparisonView, measured.start))
+        measured.invalid.push('camera differs from the first comparison sample');
+    }
     if (pass) {
       measured.pass = pass;
-      const {timings, accepted, raymarched} = await page.evaluate(() => window.finishRoomPassSample());
+      if (!measured.passDiagnostic) throw new Error('Browser sample did not return its prepared diagnostic collector');
+      const {timings, accepted, raymarched, traversal, queryFrames, medium} = measured.passDiagnostic;
+      delete measured.passDiagnostic;
       measured.passTimingsMs = timings;
-      measured.passEvidence = {accepted, raymarched};
+      measured.passEvidence = {accepted, raymarched, traversal, medium};
+      if (fogField === 'hold' && heldMediumInvalid(medium, metadata.diagnostic.fogHoldCapture, accepted))
+        measured.invalid.push('fog field was not held at its captured state in every frame');
+      measured.stationarity = stationarityOf(queryFrames.map(q => q.workerFrameMs), measured.frameOffsetsMs,
+        measured.durationMs, stationarity);
+      if (!measured.stationarity.stationary)
+        measured.invalid.push('worker frame time was not stationary within the sample: '+measured.stationarity.reason);
+      measured.queryFrames = queryFrames;
+      if (accepted !== measured.presented.frames) measured.invalid.push('diagnostic and cadence frame boundaries differ');
       if (pass !== 'present-cached-frame' && timings.fogSubmitMs?.samples !== accepted)
         measured.invalid.push('fog renderer instrumented for only part of the sample');
-      if (((pass === 'full' || pass === 'cached-shadows') && !raymarched) || (pass === 'skip-fog-raymarch' && raymarched))
+      const expectedRaymarch = !['skip-fog-raymarch', 'present-cached-frame'].includes(pass);
+      if (raymarched !== (expectedRaymarch ? accepted : 0))
         measured.invalid.push('actual fog volume draws differ from selected diagnostic mode');
+      if (pass === 'present-cached-frame' && (timings.replaySubmitMs?.samples !== accepted ||
+          ['opaqueSubmitMs', 'fogSubmitMs', 'postSubmitMs'].some(key => timings[key]?.samples)))
+        measured.invalid.push('cached display control included ordinary rendering work');
       if (!measured.passTimingsMs.domSubmitMs?.samples) measured.invalid.push('no diagnostic presentations');
+      measured.diagnosticBoundaries = {before: diagnosticBefore,
+        after: await probeWorker.evaluate(() => self.getRoomPassState())};
+      // Restore count and time so far, read at the end of each sample.
+      if (measured.diagnosticBoundaries.after.fogHold) metadata.diagnostic.fogHoldEnd = measured.diagnosticBoundaries.after.fogHold;
+      if (frozenAuto) {
+        const same = p => JSON.stringify(p) === JSON.stringify(frozenPolicy);
+        if (!Object.values(measured.diagnosticBoundaries).every(s => same(s.policy) && same(s.frozenPolicy)) ||
+            traversal.missingPolicyFrames || !traversal.policies.every(same) ||
+            measured.qualities.some(q => q !== frozenPolicy.tier) || measured.scales.some(k => k !== frozenPolicy.scale) ||
+            measured.sceneSizes.some(size => JSON.stringify(size) !== JSON.stringify(frozenPolicy.scene)))
+          measured.invalid.push('frozen Auto policy or raster changed during the diagnostic');
+      }
+      if (controlledComparison && (traversal.detailedFrames || !Number.isFinite(traversal.maximumDensity) || traversal.maximumDensity >= .25 ||
+          measured.policySamples.some(s => s.fogMaximumDensity >= .25 || s.fogActiveSources !== 0) ||
+          Object.values(measured.diagnosticBoundaries).some(s => s.maximumDensity >= .25 || s.detailActive)))
+        measured.invalid.push('controlled comparison was not confined to dispersed local haze');
+      if (timerComparison && (queryFrames.length !== accepted || queryFrames.some(q => !q.supported ||
+          !Number.isFinite(q.readyForFrameMs) || !Number.isFinite(q.rafDeliveryMs) ||
+          (pass === 'full-no-timers' ? q.enabled || q.started !== 0 || q.apiCalls !== 0 : !q.enabled || q.apiCalls < 1)) ||
+          (pass !== 'full-no-timers' && !queryFrames.some(q => q.started > 0))))
+        measured.invalid.push('timer query control or frame-readiness evidence was incomplete');
+      if (!requestTimerExtension && (queryFrames.length !== accepted || queryFrames.some(q =>
+          q.extensionRequested !== false || q.enabled || q.supported || q.started !== 0 || q.apiCalls !== 0)))
+        measured.invalid.push('controlled comparison enabled diagnostic timer queries');
+      measured.scenario = name;
       name += '-' + String(metadata.scenarios.length+1).padStart(2,'0') + '-' + pass;
     }
     await page.screenshot({path: join(outputDir, name + '.png')});
@@ -182,6 +401,8 @@ try {
     if (quality !== 'auto' && (measured.qualities.some(q => q !== quality) || measured.scales.some(k => k !== 1))) {
       measured.invalid.push('manual tier or resolution scale changed during the sample');
     }
+    if (quality !== 'auto' && measured.sceneSizes.length > 1)
+      measured.invalid.push('internal scene raster changed during a fixed-quality sample');
     measured.head1 = {before, middle, after};
     if (measured.end.fixtureCount !== 8 || measured.end.activeLights < 1) measured.invalid.push('demo heads or emission missing');
     if (moving && new Set([before?.pan, middle?.pan, after?.pan]).size < 2) measured.invalid.push('no pan change observed at sample boundaries');
@@ -194,24 +415,42 @@ try {
   if (scene !== 'fixed') {
     await cue('sweep');
     for (const pass of passes || [null]) await scenario('moving-heads-dense-fog', .7, true, pass);
+    if (plumeScene) await scenario('moving-heads-active-plumes', .7, true, null, true);
   }
-  metadata.qualified = metadata.scenarios.every(s => !s.invalid.length && !s.end.softwareRenderer);
+  if (passes) {
+    metadata.diagnostic.comparisons = compareBrackets(metadata.scenarios, bracketTolerance);
+    for (const c of metadata.diagnostic.comparisons) {
+      console.log('Bracket comparison', JSON.stringify(c));
+      if (!c.bracketsAgree) metadata.invalid.push('first and last full samples of '+c.scenario+' do not agree: '+
+        [...c.disagreements, ...(c.bracketStationary.includes(false) ? ['a bracket is not stationary'] : [])].join(', '));
+    }
+  }
+  metadata.qualified = !metadata.invalid.length && metadata.scenarios.every(s => !s.invalid.length && !s.end.softwareRenderer);
+  metadata.cadenceQualified = metadata.qualified && !passes &&
+    metadata.scenarios.every(s => s.cadence.withinFivePercentOfConfigured === true);
   await writeFile(join(outputDir, 'room.json'), JSON.stringify(metadata, null, 2));
+  completed = true;
   if (!metadata.qualified) process.exitCode = 2;
 } catch (error) {
+  stopServer();
+  metadata.qualified = metadata.cadenceQualified = false;
   metadata.error = String(error);
-  if (page && !page.isClosed()) {
+  if (page && !page.isClosed() && !metadata.desktopSession.samples.some(s => s.invalid) &&
+      !metadata.desktopSession.checks.some(s => s.status !== 'unlocked')) {
+    let telemetryTimeout;
     try {
-      metadata.startupTelemetry = await page.evaluate(() => {
+      metadata.startupTelemetry = await Promise.race([page.evaluate(() => {
         const t = document.querySelector('#preview')?.tolglowPreview?.getTelemetry();
         return t ? {thread:t.thread, fallback:t.fallbackReason, failed:t.failed, ready:t.ready, quality:t.quality} : null;
-      });
-    } catch {}
+      }), new Promise(resolve => {telemetryTimeout = setTimeout(() => resolve(null), 1000);})]);
+    } catch {} finally {clearTimeout(telemetryTimeout);}
   }
   await writeFile(join(outputDir, 'room-error.json'), JSON.stringify(metadata, null, 2));
   console.error(error, metadata.startupTelemetry || '', metadata.browserStartup || ''); process.exitCode = 1;
 } finally {
   await shutdown();
+  if (metadata.cleanupTimedOut) await writeFile(join(outputDir, 'room-cleanup.json'), JSON.stringify({
+    checkedAt: new Date().toISOString(), ownedBrowserCleanupTimedOut: true, ownedHostStopRequested: true}, null, 2));
   // Closing this process disconnects CDP. Never issue Browser.close or close
   // the shared default context; the operator's other Chrome tabs stay open.
   process.exit(process.exitCode || 0);

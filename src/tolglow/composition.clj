@@ -6,6 +6,7 @@
             [afterglow.render.layers :as layers]
             [afterglow.time :as time]
             [clojure.string :as str]
+            [tolglow.authoring.card-layout :as card-layout]
             [tolglow.registry :as registry]
             [tolglow.composition.sequence :as sequence]
             [tolglow.composition.macro :as macro]))
@@ -24,13 +25,13 @@
          {:steps (:slots definition) :timebase (:timebase definition :beats)
           :mode (:loop definition :once) :seed (:seed definition 0)}))
 
-(defn- validate-slot! [model index slot]
+(defn- validate-cue-slot! [model index slot]
   (let [cue (get-in model [:registry :cues (:cue-id slot)])
         effect (registry/cue-effect (:registry model) cue)
         launch (:launch slot {})
         mode (:mode launch :persistent)]
-    (when-not (and (map? slot) (identifier? (:id slot)) cue effect)
-      (fail! [:slots index] "Slot needs an ID and a registered cue/effect reference"))
+    (when-not (and cue effect)
+      (fail! [:slots index] "Cue slot needs a registered cue/effect reference"))
     (when-not (and (map? (:params slot)) (map? launch)
                    (map? (:params launch {})) (#{:persistent :held :timed :one-shot} mode))
       (fail! [:slots index :launch] "Slot needs parameter maps and a supported launch mode"))
@@ -61,11 +62,68 @@
         (throw (ex-info "Invalid slot parameter values"
                         {:errors (mapv #(update % :path (fn [path] (into [:slots index] path))) errors)}))))))
 
+(defn- validate-slot! [model mode index slot]
+  (when-not (and (map? slot) (identifier? (:id slot)))
+    (fail! [:slots index :id] "Slot needs a stable ID"))
+  (let [empty? (= :empty (:kind slot))]
+    (when (and (= :macro mode) (or empty? (:muted? slot)))
+      (fail! [:slots index] "Empty and muted steps require a sequence"))
+    (when-not empty?
+      (validate-cue-slot! model index slot))))
+
+(defn- assign-slot-ids
+  "Keep authored slot IDs. Give each unidentified slot the first free
+  \"slot-N\" from its index, so adding after a deletion cannot collide.
+  Taken IDs compare by name, matching the JSON boundary's keyword IDs."
+  [slots]
+  (let [taken (set (map sequence/step-key (keep :id slots)))]
+    (first
+     (reduce (fn [[result taken] [i slot]]
+               (if (contains? slot :id)
+                 [(conj result slot) taken]
+                 (let [id (first (remove taken (map #(str "slot-" %) (iterate inc i))))]
+                   [(conj result (assoc slot :id id)) (conj taken id)])))
+             [[] taken] (map-indexed vector slots)))))
+
+(defn- canonical-cards
+  "Cards naming each slot by the slot's own ID, so a keyword ID from the JSON
+  boundary and the stored string ID stay one value. Invalid entries are left
+  for validation to report."
+  [cards slots]
+  (let [ids (into {} (map (juxt (comp card-layout/slot-key :id) :id)) slots)]
+    (if (vector? cards)
+      (mapv (fn [card]
+              (if-let [id (and (map? card) (ids (card-layout/slot-key (:slot-id card))))]
+                (assoc card :slot-id id)
+                card))
+            (card-layout/normalize cards))
+      cards)))
+
+(defn- slot-params
+  "A function from a macro slot to the parameter IDs its cue's effect
+  declares, nil when the slot names no registered cue (slot validation reports
+  that)."
+  [model]
+  (fn [slot]
+    (when-let [effect (registry/cue-effect (:registry model) (get-in model [:registry :cues (:cue-id slot)]))]
+      (set (keys (:params effect))))))
+
+(def projection-keys
+  "Keys the compositions projection adds for views; a definition read back
+  from a snapshot and saved again drops them."
+  [:running? :playback :layer-id :member-slots])
+
 (defn save
   "Validate and save a macro or sequence. New sequences default to one-beat slots.
   :duration maps support beats, bars, phrases and explicit milliseconds. Slot overrides and
-  cue references validate before a new model is returned. Running executions
-  retain their captured definition; restart explicitly to use an edited one."
+  cue references validate before a new model is returned. A macro's optional
+  :cards arrange its member cards (`tolglow.authoring.card-layout`): a save
+  that omits :cards keeps the saved cards whose slot still names the same cue,
+  and an explicit `:cards nil` clears them. A card's :pins are named as its
+  member's effect names its parameters, and pins whose parameter that effect
+  no longer declares are dropped, so a stale pin never refuses a save or a
+  load. Running executions retain their captured definition; restart
+  explicitly to use an edited one."
   [model definition]
   (when-not (and (map? definition) (registry/data? definition)
                  (identifier? (:id definition)) (#{:macro :sequence} (:mode definition))
@@ -76,21 +134,122 @@
   (let [opacity (get definition :opacity 1)]
     (when-not (and (registry/finite-number? opacity) (<= 0 opacity 1))
       (fail! [:opacity] "Layer opacity must be between zero and one")))
-  (let [timebase (:timebase (sequence/normalize-spec {:steps (:slots definition)
+  (when (and (contains? definition :cards) (not= :macro (:mode definition)))
+    (fail! [:cards] "Only a macro arranges its cards; other effects keep standard slots"))
+  (let [definition (apply dissoc definition projection-keys)
+        timebase (:timebase (sequence/normalize-spec {:steps (:slots definition)
                                                         :timebase (:timebase definition)}))
         duration {:duration (if (= :beats timebase) {:beats 1} {:ms 1000})}
         slots (mapv (fn [i slot]
-                      (merge {:id (str "slot-" i) :params {}}
+                      (merge {:params {}}
                              (when (and (= :sequence (:mode definition))
                                         (not-any? #(contains? slot %) [:duration :duration-ms :duration-beats])) duration) slot))
-                    (range) (:slots definition))
-        definition (assoc definition :timebase timebase :slots slots)]
-    (doseq [[i slot] (map-indexed vector slots)] (validate-slot! model i slot))
+                    (range) (assign-slot-ids (:slots definition)))
+        saved (get-in model [:compositions (:id definition)])
+        cards (card-layout/prune-pins
+               slots
+               (if (contains? definition :cards)
+                 (canonical-cards (:cards definition) slots)
+                 (when (= :macro (:mode definition))
+                   (card-layout/carry (:slots saved) (:cards saved) slots)))
+               (slot-params model))
+        definition (cond-> (-> definition (assoc :timebase timebase :slots slots) (dissoc :cards))
+                     (and (some? cards) (not (and (sequential? cards) (empty? cards)))) (assoc :cards cards))]
+    (when-let [errors (card-layout/errors (:mode definition) slots (:cards definition))]
+      (throw (ex-info "Invalid macro cards" {:errors errors})))
+    (doseq [[i slot] (map-indexed vector slots)] (validate-slot! model (:mode definition) i slot))
     (if (= :sequence (:mode definition))
       (let [errors (sequence/validate-sequence (sequence-spec definition))]
         (when (seq errors) (throw (ex-info "Invalid sequence" {:errors errors}))))
       (macro/launch-plan (:id definition) slots))
     (-> model (assoc-in [:compositions (:id definition)] definition) (update :revision inc))))
+
+(defn append-macro-cue
+  "Append a cue slot to an existing saved macro in the current model. Running
+  executions keep the definition they captured at launch."
+  [model macro-id cue-id]
+  (let [definition (get-in model [:compositions macro-id])
+        slots (:slots definition)]
+    (when-not (= :macro (:mode definition))
+      (fail! [:macro-id] "Choose an existing saved macro"))
+    (let [used-ids (into #{} (map :id) slots)
+          slot-id (first (remove used-ids (map #(str "slot-" %) (iterate inc (count slots)))))]
+      (save model (update definition :slots conj {:id slot-id :cue-id cue-id})))))
+
+(def card-changes
+  "The forms of a :composition-cards change; a command sends exactly one."
+  [:cards :resize :move :pin :pins])
+
+(defn set-cards
+  "Change a saved macro's card arrangement (#795). The change is one of
+  `{:cards [{:slot-id :size :pins} ...]}` (the whole arrangement in card
+  order, or nil to return every member card to the default size in slot
+  order), `{:resize {:slot-id :size}}`, `{:move {:slot-id :offset}}`,
+  `{:pin {:slot-id :parameter :pinned?}}` (pin one parameter on a member's
+  small card after its current pins, or unpin it with `:pinned? false`) or
+  `{:pins {:slot-id :pins [...]}}` (replace that member's pins; nil or empty
+  clears them). A resize, move or pin applies to the arrangement the show
+  holds now, so edits from Studio, the REPL and a controller never overwrite
+  each other with a stale copy. Validated like a save. A pin the command
+  introduces must name a parameter of its member's effect, while pins the
+  effect has since dropped are pruned from the other cards, so they never
+  block an edit; running executions keep launching their slots in slot
+  order."
+  [model macro-id change]
+  (let [definition (get-in model [:compositions macro-id])
+        {:keys [slots]} definition
+        params-of (slot-params model)
+        ;; Pins whose parameter the member's effect has since dropped are
+        ;; pruned, not refused: they never block an edit of any card.
+        cards (card-layout/prune-pins slots (:cards definition) params-of)
+        forms (filter #(contains? change %) card-changes)
+        form (first forms)]
+    (when-not (= :macro (:mode definition))
+      (fail! [:id] "Choose an existing saved macro"))
+    (when-not (= 1 (count forms))
+      (fail! [] "Send exactly one of :cards, :resize, :move, :pin or :pins"))
+    (when-not (or (= :cards form) (map? (get change form)))
+      (fail! [form] "Name the card's :slot-id and the change"))
+    (let [{:keys [slot-id size offset parameter pins]} (when-not (= :cards form) (get change form))
+          pinned? (get-in change [:pin :pinned?] true)]
+      (when (and (not= :cards form)
+                 (not-any? #(= (card-layout/slot-key slot-id) (card-layout/slot-key (:id %))) slots))
+        (fail! [form :slot-id] "A card names a slot of this macro"))
+      ;; Only the pins this command introduces must name a parameter of the
+      ;; member's effect.
+      (let [own (some->> (some #(when (= (card-layout/slot-key slot-id) (card-layout/slot-key (:id %))) %) slots)
+                         params-of (keep card-layout/pin-key) set)
+            unknown? #(and own (not (contains? own (card-layout/pin-key %))))]
+        (when (and (= :pin form) pinned? (some? (card-layout/pin-key parameter)) (unknown? parameter))
+          (fail! [:pin :parameter] "A pin names a parameter of this member's effect"))
+        (when (and (= :pins form) (vector? pins))
+          (when-let [j (first (keep-indexed #(when (unknown? %2) %1) pins))]
+            (fail! [:pins :pins j] "A pin names a parameter of this member's effect"))))
+      (let [next (case form
+                   :cards (:cards change)
+                   :resize (if-let [size (card-layout/size size)]
+                             (card-layout/resize slots cards slot-id size)
+                             (fail! [:resize :size] "A card size is :small, :medium or :large"))
+                   :move (if (integer? offset)
+                           (card-layout/move slots cards slot-id offset)
+                           (fail! [:move :offset] "A move needs a whole number of places"))
+                   :pin (cond
+                          (nil? (card-layout/pin-key parameter))
+                          (fail! [:pin :parameter] "A pin names a parameter of this member's effect")
+                          (not (boolean? pinned?))
+                          (fail! [:pin :pinned?] "Pinned is true or false")
+                          :else (card-layout/pin slots cards slot-id parameter pinned?))
+                   :pins (if (or (nil? pins) (vector? pins))
+                           (card-layout/set-pins slots cards slot-id pins)
+                           (fail! [:pins :pins] "Pins are a vector of the member's parameter IDs")))
+            next (canonical-cards next slots)]
+        ;; An explicit :cards replace refuses a pin its member's effect does
+        ;; not declare; the other forms checked theirs above, and a save
+        ;; checks shape and prunes stale pins.
+        (when (= :cards form)
+          (when-let [errors (card-layout/errors :macro slots next {:params-of params-of})]
+            (throw (ex-info "Invalid macro cards" {:errors errors}))))
+        (save model (assoc definition :cards next))))))
 
 (defn- time! [time-ms]
   (when-not (and (registry/finite-number? time-ms) (not (neg? time-ms)))
@@ -107,12 +266,18 @@
       (update :composition-tokens #(apply dissoc % (owned-tokens model execution)))
       (update :composition-runs dissoc id)))
 
-(defn- perform [model time-ms definition intent]
+(def max-faults
+  "Recent refused composition launches kept in :composition-faults."
+  32)
+
+(defn- perform [model time-ms definition requester intent]
   (let [token (:token intent) id (get-in model [:composition-tokens token])
         launch? (= :composition/launch (:op intent))
         command (cond-> {:op (if launch? :cue/launch :instance/end)
                          :command-id (str "composition:" (pr-str token) ":" (name (:op intent)))
-                         :source {:adapter :composition :session-id (:owner-id intent)}
+                         ;; The run's requester decides whether an operator-owned slot may launch (#479).
+                         :source (cond-> {:adapter :composition :session-id (:owner-id intent)}
+                                   (map? requester) (assoc :requested-by requester))
                          :show-id (:show-id model) :epoch (:epoch model) :time-ms time-ms}
                   launch? (assoc :cue-id (:cue-id intent) :launch (:launch intent))
                   launch? (assoc-in [:source :native-layer]
@@ -123,9 +288,20 @@
     (if (and (not launch?) (not (get-in model [:instances id])))
       (update model :composition-tokens dissoc token)
       (let [{:keys [model ack]} (spatial/apply-command model command)]
-        (when (= :rejected (:status ack)) (throw (ex-info "Composition command rejected" {:ack ack})))
-        (if launch? (assoc-in model [:composition-tokens token] (:instance-id ack))
-            (update model :composition-tokens dissoc token))))))
+        (cond
+          ;; A refused slot launch is a recorded fault; the run keeps playing.
+          (and launch? (= :rejected (:status ack)))
+          (update model :composition-faults
+                  (fn [faults] (vec (take-last max-faults
+                                               (conj (vec faults)
+                                                     (merge (select-keys ack [:code :message])
+                                                            {:type :composition/launch-refused :owner-id (:owner-id intent)
+                                                             :member (:member intent) :cue-id (:cue-id intent)
+                                                             :epoch (:epoch model) :time-ms time-ms}))))))
+
+          (= :rejected (:status ack)) (throw (ex-info "Composition command rejected" {:ack ack}))
+          launch? (assoc-in model [:composition-tokens token] (:instance-id ack))
+          :else (update model :composition-tokens dissoc token))))))
 
 (defn stop
   "Release only this execution's captured instance IDs, then discard its tokens.
@@ -137,7 +313,7 @@
           intents (when-not stale?
                     (mapv #(hash-map :op :composition/release :token % :owner-id (:owner-id execution))
                           (owned-tokens model execution)))
-          stopped (reduce #(perform %1 time-ms (:definition execution) %2) model intents)]
+          stopped (reduce #(perform %1 time-ms (:definition execution) (:requested-by execution) %2) model intents)]
       (-> (discard-execution stopped id execution) (update :revision inc)))
     model))
 
@@ -148,12 +324,16 @@
 (defn start
   "Start a saved definition, replacing only its previous owned execution.
   Macro slots launch immediately. Sequences launch on advance; starting while
-  paused waits for transport play. Beat sequences require host transport beat."
-  [model id time-ms]
+  paused waits for transport play. Beat sequences require host transport beat.
+  `requester` is the source that started the run: slot launches carry it, so an
+  automated run cannot launch an operator-owned cue (#479)."
+  ([model id time-ms] (start model id time-ms nil))
+  ([model id time-ms requester]
   (time! time-ms)
   (let [definition (get-in model [:compositions id])]
     (when-not definition (fail! [:id] "Composition does not exist"))
-    (doseq [[i slot] (map-indexed vector (:slots definition))] (validate-slot! model i slot))
+    (doseq [[i slot] (map-indexed vector (:slots definition))]
+      (validate-slot! model (:mode definition) i slot))
     (let [model (stop model id time-ms)
           owner (str (:epoch model) ":" (:revision model) ":" (pr-str id))
           spec (sequence-spec definition)
@@ -162,15 +342,16 @@
           clock (if (= :beats (:timebase spec)) (transport-clock model time-ms) time-ms)
           initial (when sequence? (sequence/initial-state spec clock owner))
           plan (when-not sequence? (macro/launch-plan owner (:slots definition)))
-          model (if plan (reduce #(perform %1 time-ms definition %2) model (:intents plan)) model)
+          model (if plan (reduce #(perform %1 time-ms definition requester %2) model (:intents plan)) model)
           run (cond-> {:owner-id owner :epoch (:epoch model) :definition definition :started-at-ms time-ms
                         :playback {:kind (:mode definition) :playing? (if sequence? playing? true)
                                    :started? (not sequence?) :slot-count (count (:slots definition))}}
                 sequence? (assoc :spec spec :state initial
-                                 :clock {:last-time-ms time-ms :logical-time-ms time-ms :playing? playing?}))]
+                                 :clock {:last-time-ms time-ms :logical-time-ms time-ms :playing? playing?})
+                (map? requester) (assoc :requested-by requester))]
       (-> model
           (assoc-in [:composition-runs id] run)
-          (update :revision inc)))))
+          (update :revision inc))))))
 
 (defn- advance-clock [model execution time-ms]
   (let [previous (:clock execution)
@@ -208,14 +389,16 @@
              waiting? (and (not (:playing? clock)) (not (get-in execution [:playback :started?])))
              intents (if waiting? [] intents)
              state (if waiting? (:state execution) state)
-             model (reduce #(perform %1 time-ms (:definition execution) %2) model intents)]
+             model (reduce #(perform %1 time-ms (:definition execution) (:requested-by execution) %2) model intents)]
          (if done? (discard-execution model id execution)
              (assoc-in model [:composition-runs id]
                        (assoc execution :state state :clock clock
                               :playback {:kind :sequence :timebase (:timebase spec :ms)
                                          :playing? (:playing? clock) :started? (not waiting?)
                                          :slot-count (count (:steps spec)) :index (:step-index state)
-                                         :slot-id (:id step) :cue-id (:cue-id step) :phase (some-> phase double)
+                                         :slot-id (:id step) :cue-id (:cue-id step)
+                                         :step-kind (when step (:kind step :cue)) :muted? (boolean (:muted? step))
+                                         :phase (some-> phase double)
                                          :remaining-ms (when (:playing? clock) (some-> remaining-ms double))
                                          :remaining-beats (some-> remaining-beats double) :done? done?}))))
 

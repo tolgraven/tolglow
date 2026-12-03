@@ -138,7 +138,7 @@
       (is (= :pending (get-in (send-held "later") [1 :status])))
       (is (= :stale-epoch (get-in (studio-command studio "application/json"
                                                (assoc (release "later") :epoch -1)) [1 :reason])))
-      (is (= [{:command-id "later" :cue-id :ember :mode :held :due-beat 1.0 :source source}]
+      (is (= [{:command-id "later" :cue-id :ember :mode :held :due-beat 1.0 :source {:adapter :web :session-id "ipad"}}]
              (mapv #(dissoc % :requested-at) (:pending-cue-launches (show/snapshot runtime)))))
       (is (= 422 (first (studio-command studio "application/json"
                                        (assoc-in (release "later") [:source :session-id] "other")))))
@@ -237,6 +237,49 @@
       (is (empty? (:instances (model runtime))))
       (finally (show/stop! runtime)))))
 
+(deftest a-phase-nudge-keeps-a-pending-grid-launch-and-a-backward-seek-misses-it
+  ;; #936: a backward correction of at most 1/4 beat from the same source still
+  ;; rebases and fences presentation, but grid launches keep their boundary.
+  (let [runtime (show/create-runtime {:workspace-options nil})
+        manager (connections/sync (:connections runtime))
+        clock! (fn [position at & [epoch?]]
+                 (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms at
+                                                    :beat position :bpm 120 :playing? true :confidence 1
+                                                    :discontinuity? (boolean epoch?)})
+                 (show/tick! runtime at))
+        launches (fn [] (count (filter #(= :ember (:cue-id %)) (vals (:instances (model runtime))))))]
+    (try
+      (sync/select-source! manager :midi-clock)
+      (clock! 4.03 100)
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "next-bar" :ember {:bars 1}) 100))))
+      (is (= 8 (:due-beat (show/quantized-cue-status runtime "next-bar"))))
+      (let [generation @(:presentation-clock runtime)]
+        (clock! 3.78 130)
+        (is (= 3.78 (get-in (model runtime) [:transport :beat])))
+        (is (= (inc generation) @(:presentation-clock runtime)) "output presentation is still fenced"))
+      (is (= :pending (:status (show/quantized-cue-status runtime "next-bar")))
+          "a nudge back across bar 1 keeps the launch on bar 2")
+      (clock! 4.1 160)
+      (clock! 7.9 200)
+      (is (zero? (launches)))
+      (clock! 8.02 230)
+      (is (= [:fired 1] [(:status (show/quantized-cue-status runtime "next-bar")) (launches)]))
+      (clock! 7.96 260)
+      (clock! 8.1 290)
+      (is (= 1 (launches)) "re-crossing the boundary after a nudge does not launch twice")
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "seek" :ember {:bars 1}) 290))))
+      (clock! 7.8 320)
+      (is (= :missed (:status (show/quantized-cue-status runtime "seek")))
+          "a backward seek beyond 1/4 beat misses the boundary, as before")
+      (is (= :clock-changed (:reason (show/quantized-cue-status runtime "seek"))))
+      (clock! 12.1 400)
+      (is (= 1 (launches)))
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "epoch-seek" :ember {:bars 1}) 400))))
+      (clock! 12.0 430 true)
+      (is (= [:missed :clock-changed]
+             ((juxt :status :reason) (show/quantized-cue-status runtime "epoch-seek"))))
+      (finally (show/stop! runtime)))))
+
 (deftest one-clock-fence-projects-every-pending-miss-in-order
   (let [runtime (show/create-runtime {:workspace-options nil})
         manager (connections/sync (:connections runtime))
@@ -278,3 +321,49 @@
         (is (= [1 1] (mapv #(get-in % [0 :cue-timing :due-beat]) @recorded)))
         (is (= [500 500] (mapv #(get-in % [0 :cue-timing :admitted-at :time-ms]) @recorded))))
       (finally (show/stop! runtime)))))
+
+(deftest midi-only-push-3-reaches-its-hold-deadline-without-a-host-schedule
+  ;; #694: no :display and no :schedule!, through the show host on the wall
+  ;; clock. Demo cues are expressive, so the gesture modifier makes the pad wait.
+  ;; The session stamps input and deadline checks with the show's device clock,
+  ;; the later of the committed frame time and the live clock. A frame is
+  ;; committed at its output deadline, so this clock can lead wall time by up to
+  ;; one output period, and the lead differs between press and refresh. The hold
+  ;; is 100 ms on that clock, which is what the bounds below compare.
+  (let [runtime (show/start! {:workspace-options nil :workers 1 :frame-rate 40 :model (demo/model)}
+                             (constantly nil))
+        receive (atom nil) launched (promise) ended (promise)
+        live-ms @#'show/now-ms
+        device-ms #(max (get-in @(:state runtime) [:model :time-ms] 0) (live-ms runtime))
+        submit! show/submit!]
+    (with-redefs [show/submit! (fn [runtime & [command :as args]]
+                                 (when (map? command)
+                                   (case (:op command)
+                                     :cue/launch (deliver launched command)
+                                     :instance/end (deliver ended command)
+                                     nil))
+                                 (apply submit! runtime args))]
+      (try
+        (let [device (show/connect-device! runtime :push-3
+                       {:session-id "midi-only-push-3" :user-mode? true :expression-mode :poly-aftertouch
+                        :cue-gestures? true :hold-ms 100
+                        :layout {:pads {[0 0] {:channel 3 :note 12}}
+                                 :buttons {:choose {:channel 5 :controller 42}}}
+                        :button-bindings {:choose :choose-cue} :gesture-modifier :choose-cue
+                        :midi {:open! (fn [callback] (reset! receive callback) :capture)
+                               :send! (fn [_ _]) :close! (fn [_])}})]
+          (is (some? (:schedule @(:resources device))) "the session owns its refresh cadence")
+          (@receive [0xb5 42 127])
+          ;; Both clocks only move forward, so reading before the note-on gives
+          ;; a time no later than the session's own press stamp.
+          (let [pressed (device-ms)]
+            (@receive [0x93 12 96])
+            (let [launch (deref launched 2000 ::timeout)]
+              (is (map? launch) "a held pad becomes a hold without further input")
+              (when (map? launch)
+                (is (= [:ember :held] [(:cue-id launch) (get-in launch [:launch :mode])]))
+                (is (<= (+ pressed 100) (:time-ms launch) (+ pressed 1000))))))
+          (@receive [0x83 12 0])
+          (is (= :instance/end (:op (deref ended 2000 ::timeout))))
+          (@receive [0xb5 42 0]))
+        (finally (show/disconnect-device! runtime "midi-only-push-3") (show/stop! runtime))))))

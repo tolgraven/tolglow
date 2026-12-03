@@ -2,7 +2,9 @@
   "Streaming agent chat and runtime-only provider settings through Ring APIs."
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.checkbox :as checkbox]
+            [tolglow.studio.events :as events]
+            [tolglow.studio.pretty :as pretty]))
 
 (defonce stream (atom nil))
 
@@ -227,8 +229,8 @@
         [:summary "Custom endpoint"] [provider-endpoint form false]])
      (when saved-key?
        [:label.checkbox-label.provider-clear
-        [:input {:type "checkbox" :checked (boolean (:clear-credential? form))
-                 :on-change #(input! [:provider-form :clear-credential?] (.. % -target -checked))}]
+        [checkbox/input {:checked (boolean (:clear-credential? form))
+                         :on-change #(input! [:provider-form :clear-credential?] (.. % -target -checked))}]
         "Clear saved key"])
      (when-let [error (get-in db [:chat :provider-error])]
        [:p.chat-error {:role "alert"} error])
@@ -252,7 +254,7 @@
   [:details.chat-tool
    [:summary [:span (if (= :running (:status tool)) "◌" "✓")] [:span (str/replace (:name tool "Tool") "_" " ")]
     [:span.small.muted (if (= :running (:status tool)) "running" "completed")]]
-   [:pre (js/JSON.stringify (clj->js (or (:result tool) (:arguments tool))) nil 2)]])
+   [:pre (pretty/json (or (:result tool) (:arguments tool)))]])
 
 (defn- conversation [db]
   (let [chat (:chat db)

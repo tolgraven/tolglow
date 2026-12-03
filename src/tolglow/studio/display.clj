@@ -5,7 +5,9 @@
             [clojure.java.io :as io]
             [afterglow.control.display :as presentation]
             [afterglow.control.devices.push-3.display :as push-3]
-            [afterglow.control.devices.transports :as transports])
+            [afterglow.control.devices.push-3.usb :as push-3-usb]
+            [afterglow.control.devices.transports :as transports]
+            [tolglow.surface.push-2-display :as push-2-display])
   (:import [java.awt.image BufferedImage]
            [java.lang ProcessHandle]
            [java.io BufferedReader BufferedWriter ByteArrayInputStream File InputStreamReader OutputStreamWriter]
@@ -50,7 +52,7 @@
 (defn- remove-script! [{:keys [^File script-file temporary-script?]}]
   (when temporary-script? (Files/deleteIfExists (.toPath script-file))))
 
-(defn- worker-file! [worker-script]
+(defn- worker-file! [worker-script extraction-directory]
   (let [resource (when-not worker-script (io/resource "devices/push-display/worker.cjs"))]
     (if (or worker-script (= "file" (some-> resource .getProtocol)))
       (let [file (io/file (or worker-script resource))]
@@ -59,8 +61,10 @@
         {:script-file (.getAbsoluteFile file) :temporary-script? false})
       (do
         (when-not resource (throw (ex-info "Packaged display worker script is unavailable" {})))
-        (let [file (.toFile (Files/createTempFile "tolglow-display-" ".cjs"
-                                                (make-array java.nio.file.attribute.FileAttribute 0)))]
+        (let [attributes (make-array java.nio.file.attribute.FileAttribute 0)
+              file (.toFile (if extraction-directory
+                              (Files/createTempFile (.toPath (io/file extraction-directory)) "tolglow-display-" ".cjs" attributes)
+                              (Files/createTempFile "tolglow-display-" ".cjs" attributes)))]
           (try
             (with-open [input (io/input-stream resource) output (io/output-stream file)]
               (io/copy input output))
@@ -112,12 +116,13 @@
 (defn process-capture
   "Construct an inert Node/Chromium capture backend. :browser-executable is
   required. :url defaults to the studio's loopback /push-display page. The bundled
-  worker is extracted lazily when inside a JAR and removed with its process.
+  worker is extracted lazily when inside a JAR and removed with its process; it
+  goes to the system temporary directory unless :extraction-directory names one.
   :worker-script overrides the resource without transferring file ownership.
   Configure :node-executable and optionally an installed :playwright-module.
   For authenticated Studio, :auth-token-env names its operator token variable.
   No resource lookup, extraction, browser download or process occurs before :open!."
-  [{:keys [url browser-executable node-executable worker-script playwright-module no-sandbox? auth-token-env
+  [{:keys [url browser-executable node-executable worker-script extraction-directory playwright-module no-sandbox? auth-token-env
            startup-timeout-ms capture-timeout-ms scene-startup-timeout-ms scene-capture-timeout-ms shutdown-timeout-ms]
     :or {url "http://127.0.0.1:8500/push-display" node-executable "node"
          startup-timeout-ms 10000 capture-timeout-ms 2000 scene-startup-timeout-ms 45000
@@ -136,7 +141,7 @@
                  auth-token-env (assoc :authTokenEnv auth-token-env))]
     {:open!
      (fn []
-       (let [owned (atom (merge (worker-file! worker-script)
+       (let [owned (atom (merge (worker-file! worker-script extraction-directory)
                                {:lock (Object.) :request-lock (Object.) :closed? (atom false)
                                 :ipc-thread (atom nil) :scene-mode? (volatile! false) :opened-at (System/nanoTime)
                                 :shutdown-timeout-ms shutdown-timeout-ms}))]
@@ -320,25 +325,58 @@
 
 (defn native-display
   "Build the asynchronous Push 2 display. Wayang renders the projected view
-  directly into its owned image on the display worker."
+  directly into its owned image on the display worker; linked knobs are
+  drawn by tolglow.surface.push-2-display."
   [options]
   (assoc (transport (assoc options
                            :capture {:open! (constantly nil) :close! (constantly nil)
                                      :capture! (fn [_ view] view)}
-                           :sink (transports/wayang-display)))
+                           :sink (transports/wayang-display {:renderer! (push-2-display/renderer)})))
          :device :push-2 :input :view
          :display-capabilities presentation/parameter-only-capabilities))
+
+(defonce ^:private push-3-usb-warmups (atom {}))
+
+(defn warm-push-3-usb!
+  "Start Afterglow's shared libusb context for the tethered Push 3 display on a
+  daemon thread, at most once per :library in this process, and return the
+  promise of its receipt: {:library :init-ms :reused?}, or {:library :failed?
+  true :error} when libusb is missing or cannot start. Never throws or blocks.
+  On macOS the first libusb_init scans every USB device (about 25 s on the
+  qualification Mac), so a host that starts this early lets the display open
+  reuse the context. A display open during the scan waits for it to finish.
+  Nothing is opened or claimed. A failed warm-up is not retried here; the
+  display open then tries libusb itself and reports its own error."
+  ([] (warm-push-3-usb! {}))
+  ([{:keys [library] :as options}]
+   (let [started (delay (push-3-usb/prepare-in-background! (select-keys options [:library])))]
+     (force (get (swap! push-3-usb-warmups #(if (contains? % library) % (assoc % library started)))
+                 library)))))
+
+(defn push-3-usb-status
+  "Report the Push 3 libusb warm-up for :library without waiting: nil when
+  none was started, {:status :preparing} during the scan, otherwise its receipt
+  with :status :ready or :failed."
+  ([] (push-3-usb-status {}))
+  ([{:keys [library]}]
+   (when-let [warmup (get @push-3-usb-warmups library)]
+     (let [receipt (force warmup)]
+       (cond (not (realized? receipt)) {:status :preparing}
+             (:failed? @receipt) (assoc @receipt :status :failed)
+             :else (assoc @receipt :status :ready))))))
 
 (defn browser-display
   "Create an offscreen re-frame display for a tethered Push. Push 2 uses Wayang.
   For Push 3, pass :device :push-3 and :usb {:bus b :address a} from enumeration.
-  Both routes accept an injected image sink for capture and replay."
+  Both routes accept an injected image sink for capture and replay. Building
+  the libusb Push 3 sink starts warm-push-3-usb!, so the device scan overlaps
+  the browser start; an injected sink never touches libusb."
   [{:keys [device sink usb] :or {device :push-2} :as options}]
   (when-not (#{:push-2 :push-3} device)
     (throw (ex-info "Unknown Push display device" {:device device})))
   (let [sink (or sink (case device
                         :push-2 (transports/wayang-display {:renderer! blit!})
-                        :push-3 (push-3/sink usb)))]
+                        :push-3 (do (warm-push-3-usb! usb) (push-3/sink usb))))]
     (when (and (:device sink) (not= device (:device sink)))
       (throw (ex-info "Display and sink select different devices" {:device device :sink (:device sink)})))
     (assoc (transport (assoc options :capture (process-capture options) :sink sink)) :device device :input :view)))

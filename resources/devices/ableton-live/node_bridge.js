@@ -125,7 +125,7 @@ function createBridge({ sendToMax, log = () => {}, timeoutMs = 3000, maxBody = 6
   function forward(event) {
     if (!server && event && event.kind === "status") return Promise.resolve({ "not-forwarded": "bridge-stopped" });
     if (!server) return Promise.reject(new Error("Start the bridge before forwarding Live input"));
-    if (!event || !["midi", "status", "handoff", "parameter", "parameter-error"].includes(event.kind)) return Promise.reject(new Error("Unknown Live callback kind"));
+    if (!event || !["midi", "run-clip", "parameter-device", "status", "handoff", "parameter", "parameter-error"].includes(event.kind)) return Promise.reject(new Error("Unknown Live callback kind"));
     if (!syncSessionId && event.kind === "status") return Promise.resolve({ "not-forwarded": "awaiting-sync-handshake" });
     if (!syncSessionId) return Promise.reject(new Error("A successful inspect sync handshake is required before forwarding Live input"));
     // Capture ownership now. Queued callbacks are never rebound to a newer run.
@@ -145,6 +145,17 @@ function createBridge({ sendToMax, log = () => {}, timeoutMs = 3000, maxBody = 6
         last.resolve({coalesced: true});
         return;
       }
+      // A newer value of the same parameter-device slot replaces one still
+      // waiting (#625): Studio needs the latest value, not every intermediate.
+      if (event.kind === "parameter-device" && last && last.body.kind === "parameter-device" &&
+          last.body["sync-session-id"] === syncSessionId && last.body.event && body.event &&
+          last.body.event["parameter-layout-id"] === body.event["parameter-layout-id"] &&
+          last.body.event["track-id"] === body.event["track-id"] && last.body.event.slot === body.event.slot &&
+          last.body.event["automation-state"] === body.event["automation-state"]) {
+        events[events.length - 1] = {body, resolve, reject};
+        last.resolve({coalesced: true});
+        return;
+      }
       if (events.length >= 128) return reject(new Error("Studio event queue is full; reconnect and release held lighting instances"));
       events.push({ body, resolve, reject }); pump();
     });
@@ -158,7 +169,8 @@ function createBridge({ sendToMax, log = () => {}, timeoutMs = 3000, maxBody = 6
       clearTimeout(pending.timer);
       const result = { id, "protocol-version": 1, status: "indeterminate", error: { code: "bridge-stopped", message: "Bridge stopped before execution acknowledgement" } };
       remember(id, pending.body, result, pending.handshake);
-      for (const response of pending.responses) reply(response, 503, result);
+      // 504, not 503: the request already reached Max, so this is not a refusal.
+      for (const response of pending.responses) reply(response, 504, result);
     }
     requests.clear();
     if (current) await new Promise(resolve => current.close(resolve));

@@ -22,6 +22,94 @@
   (is (= [:params :unknown] (:path (first (registry/validate-params (:params effect) {:unknown 3})))))
   (is (thrown? clojure.lang.ExceptionInfo (registry/resolve-params (:params effect) {:level 2}))))
 
+(defn- outcome [resolve]
+  (try (let [values (resolve)] {:values values :order (seq values)})
+       (catch clojure.lang.ExceptionInfo error {:message (ex-message error) :data (ex-data error)})))
+
+(deftest accepted-schemas-resolve-like-a-full-resolution-over-their-defaults
+  (let [red {:position 0 :color [1 0 0]}
+        blue {:position 1 :color [0 0 1]}
+        narrow {:level {:type :number :default 0.5 :bounds [0 1]}
+                :step {:type :integer :default 2 :bounds [1 4]}
+                :mode {:type :enum :default :a :values [:a :b]}}
+        wide (into narrow (for [i (range 9)] [(keyword (str "p" i)) {:type :number :default (/ i 10.0) :bounds [0 1]}]))
+        rich (assoc narrow :tint {:type :color :default [1 0 0]} :span {:type :range :default [0 1] :bounds [0 10]}
+                    :pair {:type :vector :size 2 :default [0 0]} :flag {:type :boolean :default false}
+                    :ramp {:type :gradient :default [red blue]})]
+    (doseq [schemas [{} narrow wide rich]
+            :let [defaults (registry/resolve-params schemas {})]
+            overrides [nil {} {:level 0.9} {:mode :b :level 0.25} {:level 2} {:level ##NaN} {:unknown 3}
+                       {:step 2.5 :unknown 1 :level -1} {:p8 0.3 :p0 0.7 :level 1}
+                       {:tint [0.1 0.2 1] :span [5 2] :pair [1 2 3] :flag 0}
+                       {:ramp [blue red]} {:ramp [red {:position 0.5 :color [0 1 0]} blue]}]]
+      (is (= (outcome #(registry/resolve-params schemas (merge defaults overrides)))
+             (outcome #(registry/resolve-accepted-params schemas defaults overrides)))
+          (pr-str [(keys schemas) overrides])))))
+
+(deftest gradients-publish-and-resolve-with-ordered-typed-stops
+  (let [red {:position 0 :color [1 0 0]}
+        blue {:position 1 :color [0 0 1]}
+        schema {:type :gradient :default [red blue]}
+        effect (assoc-in effect [:params :gradient] schema)
+        published (registry/publish {} :effects effect)]
+    (is (= [red blue] (:gradient (registry/resolve-params
+                                   (get-in published [:effects :red :params]) {}))))
+    (is (= [blue] (:gradient (registry/resolve-params
+                               (get-in published [:effects :red :params]) {:gradient [blue]}))))
+    (doseq [invalid [[] [1] [blue red] [red red] [(assoc blue :color [0 -1 1])]]]
+      (is (seq (registry/validate-parameter (assoc schema :default invalid)))))
+    (is (= [red] (:gradient (registry/resolve-params {:gradient (assoc schema :default [red])} {})))
+        "a single stop is a solid color")))
+
+(deftest gradient-diagnostics-name-the-authored-stop
+  (let [red {:position 0 :color [1 0 0]}
+        blue {:position 1 :color [0 0 1]}
+        schema {:type :gradient :default [red blue]}
+        paths (fn [default] (mapv :path (registry/validate-parameter (assoc schema :default default)
+                                                                     [:params :wash])))]
+    (is (= [[:params :wash :default]] (paths [])))
+    (is (= [[:params :wash :default]] (paths {:position 0 :color [1 0 0]})))
+    (is (= [[:params :wash :default 1 :position]] (paths [blue red])))
+    (is (= [[:params :wash :default 1 :position]] (paths [red red])))
+    (is (= [[:params :wash :default 1 :position]] (paths [red (assoc blue :position 1.5)])))
+    (is (= [[:params :wash :default 0 :color]] (paths [(assoc red :color [1 0]) blue])))
+    (is (= [[:params :wash :default 1 :color]] (paths [red (assoc blue :color [0 -1 1])])))
+    (is (= [[:params :wash :default 0]] (paths [(assoc red :alpha 1) blue])))
+    (is (re-find #"strictly increase"
+                 (:message (first (registry/validate-parameter (assoc schema :default [red red]))))))
+    (is (= [[:params :gradient 0 :position]]
+           (mapv :path (registry/validate-params {:gradient schema}
+                                                 {:gradient [(assoc red :position -0.1) blue]})))
+        "override values report the same stop path as authored defaults")
+    (is (= [[:params :wash :default 0]] (paths [[1]])))
+    (is (= [[:params :wash :default 1]] (paths [red [1] blue]))
+        "a non-map stop names its index")
+    (is (= [[:params :wash :default 1]] (paths [red (assoc red :alpha 1)]))
+        "a malformed stop does not also produce an ordering error")
+    (is (= [[:params :gradient 1 :position]]
+           (mapv :path (registry/validate-params {:gradient schema}
+                                                 {:gradient [red (assoc blue :position ##NaN)]}))))
+    (is (= [[:params :wash :default 1 :position] [:params :wash]]
+           (paths [red (assoc blue :position ##NaN)]))
+        "a NaN default names its stop and is also nonportable schema data")
+    (is (= [[:params :wash :default 1 :position]] (paths [red (assoc blue :position 4/3)])))
+    (is (empty? (paths [red (assoc blue :position 1/2)])) "ratio positions within [0,1] are valid")))
+
+(deftest gradient-schemas-reject-numeric-metadata-and-randomization
+  (let [schema {:type :gradient :default [{:position 0 :color [1 0 0]} {:position 1 :color [0 0 1]}]}
+        paths #(mapv :path (registry/validate-parameter % [:params :wash]))]
+    (is (empty? (paths schema)))
+    (is (= [[:params :wash :size]] (paths (assoc schema :size 2))))
+    (is (= [[:params :wash :bounds]] (paths (assoc schema :bounds [0 1]))))
+    (is (= [[:params :wash :recommended]] (paths (assoc schema :recommended [0 1]))))
+    (is (= [[:params :wash :random :enabled?]] (paths (assoc schema :random {:enabled? true}))))
+    (is (empty? (paths (assoc schema :random {:enabled? false}))))
+    (is (= [[:params :level :size]]
+           (mapv :path (registry/validate-parameter {:type :number :default 0 :size 1} [:params :level])))
+        "only vectors declare a size")
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (registry/publish {} :effects (assoc-in effect [:params :wash] (assoc schema :size 2)))))))
+
 (deftest malformed-schemas-have-diagnostics
   (doseq [schema [nil [] {:type :enum :values 5 :default :a}
                   {:type :number :default 0 :bounds [5 1]}

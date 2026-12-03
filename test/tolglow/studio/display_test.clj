@@ -7,6 +7,7 @@
             [afterglow.control.pages :as cue-pages]
             [tolglow.controllers.page-overview :as pages]
             [tolglow.studio.display :as display]
+            [afterglow.control.devices.push-3.usb :as push-3-usb]
             [afterglow.control.devices.transports :as transports])
   (:import [java.awt.image BufferedImage]
            [java.io ByteArrayOutputStream File]
@@ -39,9 +40,17 @@
                  (if (> (System/nanoTime) end) false
                      (do (Thread/sleep 10) (recur)))))))
 
-(defn- temp-workers []
-  (set (filter #(re-matches #"tolglow-display-.*\.cjs" (.getName ^File %))
-               (.listFiles (io/file (System/getProperty "java.io.tmpdir"))))))
+(defn- with-extraction-directory
+  "Call f with a fresh directory for the packaged worker. Each test owns its own, so
+  parallel test runs on one machine never see each other's extracted workers."
+  [f]
+  (let [directory (.toFile (java.nio.file.Files/createTempDirectory
+                            "tolglow-display-test-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+    (try (f directory)
+         (finally (doseq [^File file (reverse (file-seq directory))] (.delete file))))))
+
+(defn- extracted-workers [^File directory]
+  (set (map #(.getName ^File %) (.listFiles directory))))
 
 (defn- with-playwright-peer [mode f]
   ;; Only the external browser is replaced. The real packaged Node worker,
@@ -99,57 +108,69 @@
     (with-packaged-worker source
       #(with-playwright-peer :ready
          (fn [options]
-           (let [capture (display/process-capture (assoc options :browser-executable "/browser-peer"))
-                 handle ((:open! capture))
-                 file (:script-file handle)]
-             (try
-               (is (:temporary-script? handle))
-               (is (= source (slurp file)))
-               (is (= 960 (.getWidth ^BufferedImage ((:capture! capture) handle {:title "Packaged display"}))))
-               (finally ((:close! capture) handle)))
-             (is (not (.exists ^File file)))
-             (is (false? (.isAlive ^Process (:process handle))))
-             ((:close! capture) handle)))))))
+           (with-extraction-directory
+            (fn [directory]
+              (let [capture (display/process-capture (assoc options :browser-executable "/browser-peer"
+                                                            :extraction-directory directory))
+                    handle ((:open! capture))
+                    file (:script-file handle)]
+                (try
+                  (is (:temporary-script? handle))
+                  (is (= directory (.getParentFile ^File file)))
+                  (is (= source (slurp file)))
+                  (is (= 960 (.getWidth ^BufferedImage ((:capture! capture) handle {:title "Packaged display"}))))
+                  (finally ((:close! capture) handle)))
+                (is (not (.exists ^File file)))
+                (is (= #{} (extracted-workers directory)))
+                (is (false? (.isAlive ^Process (:process handle))))
+                ((:close! capture) handle)))))))))
 
 (deftest packaged-worker-startup-failures-clean-every-owned-resource
   (let [source (slurp (io/resource "devices/push-display/worker.cjs"))]
     (with-packaged-worker source
       #(do
-         (let [before (temp-workers)
-               capture (display/process-capture {:browser-executable "/browser-peer"
-                                                 :node-executable "/missing/tolglow-node"})]
-           (is (thrown? java.io.IOException ((:open! capture))))
-           (is (= before (temp-workers))))
+         (with-extraction-directory
+           (fn [directory]
+             (let [capture (display/process-capture {:browser-executable "/browser-peer"
+                                                     :node-executable "/missing/tolglow-node"
+                                                     :extraction-directory directory})]
+               (is (thrown? java.io.IOException ((:open! capture))))
+               (is (= #{} (extracted-workers directory))))))
          (with-playwright-peer :failed
            (fn [options]
-             (let [before (temp-workers)
-                   capture (display/process-capture (assoc options :browser-executable "/browser-peer"))]
-               (let [error (try ((:open! capture)) nil (catch clojure.lang.ExceptionInfo error error))]
-                 (is (re-find #"did not become ready" (.getMessage ^Throwable error)))
-                 (is (= :startup (:stage (ex-data error))))
-                 (is (pos? (:process-id (ex-data error)))))
-               (is (= before (temp-workers))))))))))
+             (with-extraction-directory
+               (fn [directory]
+                 (let [capture (display/process-capture (assoc options :browser-executable "/browser-peer"
+                                                               :extraction-directory directory))]
+                   (let [error (try ((:open! capture)) nil (catch clojure.lang.ExceptionInfo error error))]
+                     (is (re-find #"did not become ready" (.getMessage ^Throwable error)))
+                     (is (= :startup (:stage (ex-data error))))
+                     (is (pos? (:process-id (ex-data error)))))
+                   (is (= #{} (extracted-workers directory))))))))))))
 
 (deftest cancelling-packaged-worker-startup-cleans-process-and-extraction
   (let [source (slurp (io/resource "devices/push-display/worker.cjs"))]
     (with-packaged-worker source
       #(with-playwright-peer :blocked
          (fn [{:keys [observed] :as options}]
-           (let [before (temp-workers)
-                 capture (display/process-capture (assoc options :browser-executable "/browser-peer"))
-                 result (promise)
-                 worker (Thread. (fn [] (try ((:open! capture)) (deliver result :unexpected-ready)
-                                             (catch Throwable error (deliver result error)))))]
-             (.start worker)
-             (try
-               (is (eventually (fn [] (pos? (.length ^File observed)))))
-               (.interrupt worker)
-               (is (instance? InterruptedException (deref result 5000 :timeout)))
-               (is (= before (temp-workers)))
-               (let [observation (clojure.data.json/read-str (slurp observed) :key-fn keyword)
-                     process (java.lang.ProcessHandle/of (long (:pid observation)))]
-                 (is (or (not (.isPresent process)) (not (.isAlive ^java.lang.ProcessHandle (.get process))))))
-               (finally (.interrupt worker) (.join worker 5000)))))))))
+           (with-extraction-directory
+            (fn [directory]
+              (let [capture (display/process-capture (assoc options :browser-executable "/browser-peer"
+                                                            :extraction-directory directory))
+                    result (promise)
+                    worker (Thread. (fn [] (try ((:open! capture)) (deliver result :unexpected-ready)
+                                                (catch Throwable error (deliver result error)))))]
+                (.start worker)
+                (try
+                  (is (eventually (fn [] (pos? (.length ^File observed)))))
+                  (is (= 1 (count (extracted-workers directory))))
+                  (.interrupt worker)
+                  (is (instance? InterruptedException (deref result 5000 :timeout)))
+                  (is (= #{} (extracted-workers directory)))
+                  (let [observation (clojure.data.json/read-str (slurp observed) :key-fn keyword)
+                        process (java.lang.ProcessHandle/of (long (:pid observation)))]
+                    (is (or (not (.isPresent process)) (not (.isAlive ^java.lang.ProcessHandle (.get process))))))
+                  (finally (.interrupt worker) (.join worker 5000)))))))))))
 
 (deftest latest-view-mailbox-never-runs-capture-or-sink-on-calling-thread
   (let [entered (CountDownLatch. 1) release (CountDownLatch. 1) complete (CountDownLatch. 2)
@@ -348,3 +369,57 @@
         (is (= [:rig :browser-closed :usb-closed] @calls)))
       (is (thrown? Exception (display/browser-display {:device :push-2 :sink sink})))
       (is (thrown? Exception (display/browser-display {:device :unknown :sink sink}))))))
+
+(defn with-fresh-push-3-warm-ups
+  "Run f with no Push 3 libusb warm-up recorded, restoring the process record after."
+  [f]
+  (let [warm-ups @#'display/push-3-usb-warmups saved @warm-ups]
+    (reset! warm-ups {})
+    (try (f) (finally (reset! warm-ups saved)))))
+
+(deftest push-three-usb-warm-up-starts-once-per-library-and-reports-without-waiting
+  (with-fresh-push-3-warm-ups
+    (fn []
+      (let [calls (atom []) scan (promise) other (promise)]
+        (with-redefs [push-3-usb/prepare-in-background! (fn [options]
+                                                          (swap! calls conj options)
+                                                          (if (:library options) other scan))]
+          (is (nil? (display/push-3-usb-status)))
+          (is (identical? scan (display/warm-push-3-usb! {:bus 1 :address 12})))
+          (is (identical? scan (display/warm-push-3-usb!)))
+          (is (= {:status :preparing} (display/push-3-usb-status)))
+          (deliver scan {:library "usb-1.0" :init-ms 25016.8 :reused? false})
+          (is (= {:status :ready :library "usb-1.0" :init-ms 25016.8 :reused? false}
+                 (display/push-3-usb-status)))
+          (is (identical? other (display/warm-push-3-usb! {:library "/opt/test/libusb-1.0.dylib"})))
+          (is (= {:status :preparing} (display/push-3-usb-status {:library "/opt/test/libusb-1.0.dylib"})))
+          (is (= [{} {:library "/opt/test/libusb-1.0.dylib"}] @calls)))))))
+
+(deftest push-three-usb-warm-up-reports-a-missing-libusb-without-throwing
+  ;; The real Afterglow warm-up, pointed at a library that cannot load, fails
+  ;; before any USB device is enumerated.
+  (with-fresh-push-3-warm-ups
+    (fn []
+      (let [library (.getPath (io/file (System/getProperty "java.io.tmpdir") "tolglow-missing" "libusb-1.0.dylib"))
+            receipt (display/warm-push-3-usb! {:library library})]
+        (is (= {:library library :failed? true} (select-keys (deref receipt 10000 :timeout) [:library :failed?])))
+        (is (string? (:error @receipt)))
+        (is (= :failed (:status (display/push-3-usb-status {:library library}))))
+        (is (identical? receipt (display/warm-push-3-usb! {:library library})))))))
+
+(deftest only-a-libusb-push-three-display-warms-libusb
+  (with-fresh-push-3-warm-ups
+    (fn []
+      (let [calls (atom [])
+            sink {:device :push-3 :open! (constantly :usb) :render! (fn [_ _]) :close! (fn [_])}]
+        (with-redefs [push-3-usb/prepare-in-background! (fn [options] (swap! calls conj options) (promise))
+                      transports/wayang-display (fn [_] (throw (Exception. "Unexpected Push 2 display")))]
+          (display/browser-display {:device :push-3 :sink sink :browser-executable "/bin/false"})
+          (display/browser-display {:device :push-2 :sink (assoc sink :device :push-2) :browser-executable "/bin/false"})
+          (is (empty? @calls))
+          (let [transport (display/browser-display {:device :push-3 :usb {:bus 1 :address 12}
+                                                    :browser-executable "/bin/false"})]
+            (is (= :push-3 (:device transport)))
+            (display/browser-display {:device :push-3 :usb {:bus 1 :address 12} :browser-executable "/bin/false"})
+            (is (= [{}] @calls))
+            (is (= {:status :preparing} (display/push-3-usb-status)))))))))

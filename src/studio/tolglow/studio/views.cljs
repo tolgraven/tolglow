@@ -5,19 +5,32 @@
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.chat :as chat]
+            [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.checkpoints :as checkpoints]
             [tolglow.studio.cue-pad-preview :as pad-preview]
+            [tolglow.studio.cue-staging :as cue-staging]
+            [tolglow.studio.pad-breath :as pad-breath]
             [tolglow.studio.composition-layers :as layers]
             [tolglow.studio.variable-blocks :as variable-blocks]
             [tolglow.studio.debug :as debug]
             [tolglow.studio.camera-controls :as camera-controls]
             [tolglow.studio.preview-playback :as playback]
             [tolglow.studio.airplay :as airplay]
+            [tolglow.studio.room-window :as room-window]
+            [tolglow.studio.view-tabs :as view-tabs]
+            [tolglow.studio.panel-layout :as panel-layout]
+            [tolglow.studio.panel-tiles :as panel-tiles]
             [tolglow.studio.block-builder :as block-builder]
             [tolglow.studio.material-designer :as materials]
             [tolglow.studio.connections :as connections]
+            [tolglow.studio.run-signals :as run-signals]
+            [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]
             [tolglow.studio.keyframe-editor :as keyframes]
+            [tolglow.studio.knob-candidates :as knob-candidates]
+            [tolglow.studio.knobs :as knobs]
+            [tolglow.studio.knob-presets :as knob-presets]
+            [tolglow.studio.agent-goals :as agent-goals]
             [tolglow.studio.reactive-editor :as reactive-editor]
             [tolglow.studio.expressive-mapping :as expressive]
             [tolglow.studio.effect-group-mixer :as effect-group-mixer]
@@ -25,23 +38,31 @@
             [tolglow.studio.fog-fields :as fog-fields]
             [tolglow.studio.rdm :as rdm]
             [tolglow.studio.interop :as interop]
+            [tolglow.studio.clock :as clock]
             [tolglow.studio.rig-editor :as rig-editor]
             [tolglow.studio.spatial :as spatial]
             [tolglow.studio.spatial-preview :as spatial-preview]
+            [tolglow.studio.video-strips :as video-strips]
+            [tolglow.studio.shader-cues :as shader-cues]
+            [tolglow.studio.video-surfaces :as video-surfaces]
             [tolglow.studio.modulation :as modulation]
             [tolglow.studio.navigation :as nav]
             [tolglow.studio.operator-history :as history]
             [tolglow.studio.page-routes :as pages]
             [tolglow.studio.parameter-widgets :as widgets]
+            [tolglow.authoring.parameter-controls :as controls]
             [tolglow.studio.numeric-display :as numeric]
             [tolglow.studio.parameter-source :as sources]
-            [tolglow.studio.parameter-visualization :as visualization]
+            [tolglow.studio.param-visualization :as visualization]
+            [tolglow.studio.projection :as projection]
             [tolglow.studio.waveform :as waveform]
             [tolglow.studio.repl :as repl]
             [tolglow.studio.performance :as performance]
             [tolglow.studio.lighting-scenes :as lighting-scenes]
             [tolglow.studio.lighting-policy :as lighting-policy]
+            [tolglow.studio.personality :as personality]
             [tolglow.studio.autopilot :as autopilot]
+            [tolglow.studio.timeline :as timeline]
             [tolglow.studio.workspace :as workspace]))
 
 (defn- send! [event] (rf/dispatch event))
@@ -102,6 +123,8 @@
    [:span.nav-short {:aria-hidden true} (or short-label label)]
    [:span.nav-key {:aria-hidden true} shortcut]])
 
+(def ^:private sidebar-paths [[:ui :view] [:connection :connected?] [:show :status :output :type]])
+
 (defn- sidebar [db]
   (let [{:keys [ui connection]} db]
     [:aside.sidebar
@@ -116,6 +139,8 @@
       [:div#output-status.muted.small
        (if (= "art-net" (get-in db [:show :status :output :type])) "Art-Net output enabled" "Local studio · preview")]
       [file-actions false]]]))
+
+(def ^:private topbar-paths [[:ui :view] [:show :transport] [:show :master] [:show :blackout?] [:show :rig :name]])
 
 (defn- topbar [db]
   (let [show (:show db) ui (:ui db) playing? (get-in show [:transport :playing?] true)
@@ -167,60 +192,87 @@
       [4 "beats"]))
 
 (defn- cue-cell [db page x y colors]
-  (let [show (:show db) ui (:ui db)
-        recent? (events/recent-page? db (:id page))
-        cue-id (:cue-id (some #(when (and (= x (:x %)) (= y (:y %))) %) (:cells page)))
-        cue (find-id (:cues show) cue-id)
-        preview (or (get colors cue-id) (when (string? cue-id) (get colors (keyword cue-id))))
-        active (filter #(= cue-id (:cue-id %)) (:instances show))
-        queued? (and cue (some #(= cue-id (:cue-id %)) (:pending-cue-launches show)))
-        cell {:cue-id cue-id :x x :y y :page-id (:id page)}
-        down (fn [event]
-               (when (and (or cue (not recent?))
-                          (or (= 0 (.-button event)) (= "touch" (.-pointerType event))))
-                 (.setPointerCapture (.-currentTarget event) (.-pointerId event))
-                 (send! [:studio/gesture-down (merge cell {:pointer-id (.-pointerId event)
-                                                          :client-x (.-clientX event) :client-y (.-clientY event)})])))]
-    [:button.cue-cell
-     {:class (str (when-not cue "empty ") (when (seq active) "active ")
-                  (when (some #(= "releasing" (:phase %)) active) "releasing ")
-                  (when queued? "queued ")
-                  (when (and (:edit? ui) (not recent?)) "editing"))
-      :style (when cue (if preview {"--cue-color" (widgets/color-css preview)} (color-style cue)))
-      :data-preview (when preview "live") :data-x x :data-y y :data-cue-id (or cue-id "")
-      :disabled (not (get-in db [:connection :connected?]))
-      :aria-label (str (if cue (display-name cue) "Empty cell") ", column " (inc x) ", row " (inc y)
-                       (when queued? ", queued"))
-      :aria-pressed (boolean (seq active)) :on-pointer-down down
-      :on-pointer-move #(send! [:studio/gesture-move {:pointer-id (.-pointerId %) :client-x (.-clientX %) :client-y (.-clientY %)}])
-      :on-pointer-up #(send! [:studio/gesture-up (.-pointerId %)])
-      :on-pointer-cancel #(send! [:studio/gesture-cancel (.-pointerId %)])
-      :on-lost-pointer-capture #(send! [:studio/gesture-cancel (.-pointerId %)])
-      :on-context-menu (fn [event] (.preventDefault event)
-                         (send! [:studio/gesture-cancel (.-pointerId event)])
-                         (when-not recent? (send! [:studio/open-actions cell])))
-      :on-key-down (fn [event]
-                     (cond
-                       (contains? #{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown"} (.-key event))
-                       (let [[dx dy] (get {"ArrowLeft" [-1 0] "ArrowRight" [1 0]
-                                          "ArrowUp" [0 -1] "ArrowDown" [0 1]} (.-key event))
-                             selector (str "[data-x=\"" (max 0 (min 7 (+ x dx)))
-                                           "\"][data-y=\"" (max 0 (min 7 (+ y dy))) "\"]")]
-                         (.preventDefault event)
-                         (when-let [target (.querySelector (.closest (.-currentTarget event) "#cue-grid") selector)]
-                           (.focus target)))
-                       (or (= "ContextMenu" (.-key event)) (and (= "F10" (.-key event)) (.-shiftKey event)))
-                       (do (.preventDefault event) (when-not recent? (send! [:studio/open-actions cell])))
-                       (and (#{" " "Enter"} (.-key event)) (not (.-repeat event)))
-                       (do (.preventDefault event)
-                           (send! [:studio/gesture-down (merge cell {:pointer-id "keyboard" :client-x 0 :client-y 0})]))))
-      :on-key-up (fn [event] (when (#{" " "Enter"} (.-key event))
-                                (.preventDefault event) (send! [:studio/gesture-up "keyboard"])))
-      :on-blur #(send! [:studio/gesture-cancel "keyboard"])}
-     (if cue
-       [:<> [:span.cue-index (str (inc y) "." (inc x))] [:span.cue-dot]
-        [:span.cue-name (display-name cue)] [:span.cue-category (if queued? "Queued" (or (:category cue) "CUE"))]]
-       (when-not recent? "+"))]))
+  (r/with-let [pressed (volatile! #{})
+               finish! (fn [action id]
+                         (vswap! pressed disj id)
+                         (send! [action id]))]
+    (let [show (get-in db [:server-projection :view]) ui (:ui db)
+          page-id (when page (projection/presentation (:id page)))
+          recent? (events/recent-page? db page-id)
+          typed-cue-id (:cue-id (some #(when (and (= x (:x %)) (= y (:y %))) %) (:cells page)))
+          cue-id (when typed-cue-id (events/wire-id typed-cue-id))
+          cue (find-id (:cues show) typed-cue-id)
+          cue-name (when cue (events/wire-id (display-name cue)))
+          preview (or (get colors typed-cue-id) (get colors cue-id))
+          active (filter #(= typed-cue-id (:cue-id %)) (:instances show))
+          queued? (and cue (some #(= typed-cue-id (:cue-id %)) (:pending-cue-launches show)))
+          state (pad-breath/pad-state active queued?)
+          cell {:cue-id cue-id :typed-cue-id typed-cue-id :cue-name cue-name
+                :x x :y y :page-id page-id :typed-page-id (:id page)
+                :owner (select-keys show [:runtime-id :epoch])}
+          start! (fn [id x y]
+                   (vswap! pressed conj id)
+                   (send! [:studio/gesture-down (assoc cell :pointer-id id :client-x x :client-y y)]))
+          down (fn [event]
+                 (when (and (or cue (not recent?))
+                            (or (= 0 (.-button event)) (= "touch" (.-pointerType event))))
+                   (.setPointerCapture (.-currentTarget event) (.-pointerId event))
+                   (start! (.-pointerId event) (.-clientX event) (.-clientY event))))]
+      [:button.cue-cell
+       {:class (str (when-not cue "empty ") (pad-breath/pad-classes state)
+                    (when (and (:edit? ui) (not recent?)) "editing"))
+        :style (when cue (if preview {"--cue-color" (widgets/color-css preview)} (color-style cue)))
+        :data-preview (when preview "live") :data-x x :data-y y :data-cue-id (or cue-id "")
+        :disabled (not (get-in db [:connection :connected?]))
+        :aria-label (str (or cue-name "Empty cell") ", column " (inc x) ", row " (inc y)
+                         (cond (:held state) ", held" (:running state) ", running"
+                               (:releasing state) ", releasing")
+                         (when queued? ", queued"))
+        :aria-pressed (boolean (seq active)) :on-pointer-down down
+        :on-pointer-move #(send! [:studio/gesture-move {:pointer-id (.-pointerId %) :client-x (.-clientX %) :client-y (.-clientY %)}])
+        :on-pointer-up #(finish! :studio/gesture-up (.-pointerId %))
+        :on-pointer-cancel #(finish! :studio/gesture-cancel (.-pointerId %))
+        :on-lost-pointer-capture #(finish! :studio/gesture-cancel (.-pointerId %))
+        :on-context-menu (fn [event] (.preventDefault event)
+                           (finish! :studio/gesture-cancel (.-pointerId event))
+                           (when-not recent? (send! [:studio/open-actions cell])))
+        :on-key-down (fn [event]
+                       (cond
+                         (contains? #{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown"} (.-key event))
+                         (let [[dx dy] (get {"ArrowLeft" [-1 0] "ArrowRight" [1 0]
+                                            "ArrowUp" [0 -1] "ArrowDown" [0 1]} (.-key event))
+                               selector (str "[data-x=\"" (max 0 (min 7 (+ x dx)))
+                                             "\"][data-y=\"" (max 0 (min 7 (+ y dy))) "\"]")]
+                           (.preventDefault event)
+                           (when-let [target (.querySelector (.closest (.-currentTarget event) "#cue-grid") selector)]
+                             (.focus target)))
+                         (or (= "ContextMenu" (.-key event)) (and (= "F10" (.-key event)) (.-shiftKey event)))
+                         (do (.preventDefault event) (when-not recent? (send! [:studio/open-actions cell])))
+                         (and (#{" " "Enter"} (.-key event)) (not (.-repeat event)))
+                         (do (.preventDefault event)
+                             (start! "keyboard" 0 0))))
+        :on-key-up (fn [event] (when (#{" " "Enter"} (.-key event))
+                                  (.preventDefault event) (finish! :studio/gesture-up "keyboard")))
+        :on-blur #(finish! :studio/gesture-cancel "keyboard")}
+       (if cue
+         [:<> [:span.cue-index (str (inc y) "." (inc x))] [:span.cue-dot]
+          [:span.cue-name cue-name]
+          [:span.cue-category (if queued? "Queued" (or (some-> (:category cue) events/wire-id) "CUE"))]]
+         (when-not recent? "+"))])
+    (finally
+      ;; The browser can send loss of pointer capture to the document after removal.
+      (doseq [id @pressed] (send! [:studio/gesture-cancel id])))))
+
+(defn- pad-breath-wanted?
+  "Whether any pad on this page breathes, blinks or flashes, so the shared
+  clock only runs while something on screen needs it."
+  [db page]
+  (let [show (get-in db [:server-projection :view])
+        cue-ids (set (keep :cue-id (:cells page)))]
+    (boolean (or (some #(and (contains? cue-ids (:cue-id %))
+                             (contains? #{"running" "releasing"} (some-> (:phase %) events/wire-id)))
+                       (:instances show))
+                 (some #(contains? cue-ids (:cue-id %)) (:pending-cue-launches show))))))
 
 (defn queued-cues [db]
   (let [{:keys [cues pending-cue-launches]} (:show db)]
@@ -238,20 +290,127 @@
                                    :disabled (not (get-in db [:connection :connected?]))
                                    :on-click #(send! [:studio/cancel-queued-cue command-id])} "Cancel"])])]])))
 
+(defn- ramp-target-label [to]
+  (if (number? to) (numeric/number-label to) (str to)))
+
+(defn- held-destination-label [{:keys [target instance-id param variable]}]
+  (case (events/wire-id target)
+    "param" (str instance-id " " (events/wire-id param))
+    "opacity" (str instance-id " opacity")
+    "variable" (str "variable " (events/wire-id variable))
+    (str (events/wire-id target))))
+
+(defn- agent-present?
+  "Holds matter only while an agent works the show: this tab's chat has a
+  conversation, or an agent posted something the schedule lists."
+  [db {:keys [upcoming ramps recent]}]
+  (boolean (or (get-in db [:chat :conversation-id]) (get-in db [:chat :running?])
+               (some #(= "agent" (events/wire-id (get-in % [:source :adapter]))) (concat upcoming ramps recent)))))
+
+(defn scheduled-events
+  "Beat-clock schedule from the shared :schedule projection (docs/scheduler.md):
+  pending scheduled events and running ramps, each cancellable by event ID,
+  and, while an agent works the show, the controls a performer holds against
+  agents (#854) in a collapsed list, each clearable."
+  [db]
+  (let [schedule (get-in db [:show :schedule])
+        {:keys [upcoming ramps]} schedule
+        holds (when (agent-present? db schedule) (:holds schedule))
+        ;; Ramp progress follows the per-frame clock; only this list re-renders.
+        show (clock/with-clock (:show db) (when (seq ramps) @(rf/subscribe [:studio/clock])))
+        ms? (fn [ramp] (= "ms" (events/wire-id (:unit ramp))))
+        ;; The projection is stable; live progress comes from the transport clock.
+        progress (fn [{:keys [start end] :as ramp}]
+                   (let [now (if (ms? ramp) (:time-ms show) (get-in show [:transport :beat]))]
+                     (if (and (number? now) (number? start) (number? end) (< start end))
+                       (max 0 (min 1 (/ (- now start) (- end start)))) 0)))
+        ;; An :ms ramp ends on the owner's millisecond clock, not on a beat.
+        ending (fn [{:keys [end] :as ramp}]
+                 (cond
+                   (not (ms? ramp)) (str "by beat " (numeric/number-label end))
+                   (and (number? end) (number? (:time-ms show)))
+                   (str "in " (numeric/number-label (/ (max 0 (- end (:time-ms show))) 1000)) " s")
+                   :else "on the millisecond clock"))
+        scheduled (filterv #(= "scheduled" (events/wire-id (:origin %))) upcoming)
+        connected? (get-in db [:connection :connected?])
+        cancel! (fn [event-id] #(send! [:studio/command "schedule/cancel" {:event-ids [event-id]}]))]
+    (when (or (seq scheduled) (seq ramps) (seq holds))
+      [:section.queued-launches.scheduled-events {:aria-label "Scheduled events"}
+       [:strong "Scheduled"]
+       [:ul
+        (for [{:keys [event-id label op due-beat category]} scheduled
+              :let [title (or label (events/wire-id op))]]
+          ^{:key (str "event-" event-id)}
+          [:li {:data-event-id event-id :data-category (events/wire-id category)}
+           [:span (str title " · beat " (numeric/number-label due-beat))]
+           [:button.text-button {:type "button" :aria-label (str "Cancel scheduled " title)
+                                 :disabled (not connected?) :on-click (cancel! event-id)} "Cancel"]])
+        (for [{:keys [event-id label to destination] :as ramp} ramps
+              :let [title (or label event-id)]]
+          ^{:key (str "ramp-" event-id "-" (pr-str destination))}
+          [:li {:data-ramp-id event-id}
+           [:span (str title " → " (ramp-target-label to) " " (ending ramp))]
+           [:progress {:max 1 :value (progress ramp) :aria-label (str title " progress")}]
+           [:button.text-button {:type "button" :aria-label (str "Stop ramp " title)
+                                 :disabled (not connected?) :on-click (cancel! event-id)} "Stop"]])
+        ;; Agents stay off these until the performer lets go and the grace ends.
+        (when (seq holds)
+          [:li.agent-holds
+           [:details
+            [:summary (str "Held from agents (" (count holds) ")")]
+            [:ul
+             (for [{:keys [destination until-beat touched?]} holds
+                   :let [title (held-destination-label destination)]]
+               ^{:key (str "hold-" (pr-str destination))}
+               [:li.agent-hold {:data-held (events/wire-id (:target destination))}
+                [:span (str "Held from agents: " title
+                            (if (or touched? (not (number? until-beat)))
+                              " · while touched"
+                              (str " · until beat " (numeric/number-label until-beat))))]
+                [:button.text-button {:type "button" :aria-label (str "Clear hold on " title) :disabled (not connected?)
+                                      :on-click #(send! [:studio/command "holds/clear" {:destination destination}])}
+                 "Clear"]])]
+            [:button.text-button {:type "button" :aria-label "Clear every hold" :disabled (not connected?)
+                                  :on-click #(send! [:studio/command "holds/clear" {}])}
+             "Clear all"]]])]])))
+
+(defn- live-clock-driver
+  "Feed the pad clock the committed transport with its per-frame beat. Only
+  this invisible component follows each frame."
+  [generation animate?]
+  [pad-breath/clock-driver @(rf/subscribe [:studio/transport]) generation animate?])
+
+(def ^:private cue-grid-paths
+  "What the cue grid, its cells, queued launches and scheduled events read.
+  Instances keep only the fields a pad shows, so a parameter edit leaves the
+  grid's slice equal."
+  [[:ui :page-id] [:ui :typed-page-id] [:ui :edit?] [:ui :full-grid?] [:ui :launch-mode] [:ui :launch-grid]
+   [:ui :view] [:ui :recent-page?]
+   [:chat :conversation-id] [:chat :running?]
+   [:server-projection :view :pages] [:server-projection :view :recent-page] [:server-projection :view :cues]
+   {:path [:server-projection :view :instances] :select [:id :cue-id :phase :launch-mode]}
+   [:server-projection :view :pending-cue-launches] [:server-projection :view :runtime-id]
+   [:server-projection :view :epoch]
+   [:show :recent-page] [:show :cues] [:show :pending-cue-launches] [:show :schedule] [:show :transport-generation]
+   [:show :status :response-sample-faults]
+   [:connection :connected?] [:session]])
+
 (defn- cue-grid [db]
-  (let [show (:show db) ui (:ui db)
-        authored-pages (:pages show)
-        recent-page (:recent-page show)
+  (let [view (get-in db [:server-projection :view]) ui (:ui db)
+        authored-pages (:pages view)
+        recent-page (:recent-page view)
         pages (cond-> (vec authored-pages) recent-page (conj recent-page))
-        selected-recent (events/selected-recent-page db)
-        page (or selected-recent (find-id authored-pages (:page-id ui)) (first authored-pages))
+        selected-recent (when (events/selected-recent-page db) recent-page)
+        matching (filter #(= (events/wire-id (:id %)) (:page-id ui)) authored-pages)
+        page (or selected-recent (find-id matching (:typed-page-id ui)) (first matching) (first authored-pages))
         rows (performance/visible-cue-rows page (or selected-recent (:edit? ui) (:full-grid? ui)))]
     [:section.cue-panel.panel {:aria-label "Cue performance grid"}
      [:div.panel-top
       [:div#page-tabs.page-tabs {:aria-label "Cue pages"}
        (for [item pages]
          ^{:key (pr-str (:id item))} [:button.page-tab {:class (when (= (:id item) (:id page)) "selected")
-                                             :on-click #(send! [:studio/set-page (:id item)])} (display-name item)])]
+                                                       :on-click #(send! [:studio/set-page (projection/presentation (:id item)) (:id item)])}
+                                     (events/wire-id (display-name item))])]
       [:button#add-page.icon-button {:title "Create cue page" :aria-label "Create cue page" :on-click #(send! [:studio/add-page])} "+"]]
      [:div.grid-toolbar [:span#cue-count.muted.small (str (count (:cells page)) " cues / 64 slots")]
       [:div#launch-modes.segmented {:role "group" :aria-label "Cue launch behavior"}
@@ -269,8 +428,11 @@
      [:div.cue-grid-scroll
       [pad-preview/grid (:id page) rows (and (not selected-recent) (= :perform (:view ui))
                                              (get-in db [:connection :connected?]))
-       cue-cell db page]]
+       cue-cell db page]
+      [live-clock-driver (get-in db [:show :transport-generation])
+       (and (= :perform (:view ui)) (pad-breath-wanted? db page))]]
      [queued-cues db]
+     [scheduled-events db]
      [:div.grid-footer [:span#gesture-hint (cond (and (:edit? ui) (not selected-recent)) "Choose a cell to edit its actions."
                                                (and (= "held" (:launch-mode ui)) (not= "off" (:launch-grid ui)))
                                                "Hold through the grid boundary to play. Release to cancel or fade out."
@@ -286,24 +448,51 @@
 (defn- parameter-control [instance parameter schema & [handlers options]]
   (let [value (get-in instance [:params parameter] (:default schema))
         choices (:choices schema)
-        type (cond (waveform/waveform-schema? schema) "waveform" (seq choices) "choice" :else (:type schema "number"))
+        ;; The shared control projection names the control family, as the
+        ;; Live parameter device reads it (#625).
+        type (name (controls/control-type schema @(rf/subscribe [:waveform/catalog])))
+        shapes (when (= "shape" type) (waveform/shape-choices schema))
         change! (or (:change handlers) #(input! [:studio/param-set (:id instance) parameter %]))
         component! (or (:component handlers) #(input! [:studio/param-component (:id instance) parameter %1 %2]))
         source (when-not handlers (sources/reading instance parameter))
         overlay (if (and source (some? (:effective-value source))) (:effective-value source)
                   (when-not handlers @(rf/subscribe [:performance/parameter-overlay (:id instance) parameter])))
-        bounds (:bounds schema) title (or (:name schema) (label parameter))
-        fader? (and (:strip? options) (#{:fader "fader"} (:ui/widget schema)))]
-    [:div.param-row {:data-param (name parameter) :class (when (:strip? options) "strip-control")}
-     [:label [:span title] [:output (if (vector? value) (str/join ", " (map #(numeric/number-label schema %) value)) (widgets/value-label schema value))]]
+        bounds (:bounds schema) title (controls/title parameter schema)
+        ;; The shared description chooses the widget (#655): a declared fader
+        ;; is vertical in the strip and in detail.
+        fader? (= :fader (controls/widget schema))
+        skin @(rf/subscribe [:ui/knob-skin])
+        ;; A driven parameter shows its plot below the control. On a slot
+        ;; grid (#795) the bank draws plots below the grid instead, so a card
+        ;; never grows when a source starts driving it.
+        visual? (and (not (:slot-grid? options)) (sources/driven? instance parameter) (not (:strip? options))
+                     (#{"number" "integer" "vector" "color" "range"} type)
+                     (or (not (:compact? options)) (visualization/spatial-kind schema)))
+        ;; Every card of one widget type takes the same standard slot (#795).
+        description (controls/control parameter schema @(rf/subscribe [:waveform/catalog]))]
+    [:div.param-row (merge {:data-param (name parameter) :class (when (:strip? options) "strip-control")
+                            :data-control (name (or (:widget description) (:type description)))
+                            :data-slot (name (:slot description))}
+                           (:slot-attrs options))
+     [:label [:span title] [:output (cond (= "gradient" type) (str (count value) (if (= 1 (count value)) " stop" " stops"))
+                                          (vector? value) (str/join ", " (map #(numeric/number-label schema %) value))
+                                          :else (widgets/value-label schema value))]]
      (case type
+       ;; Stops are edited from the REPL, definitions or the scheduler (#529);
+       ;; the row shows the ramp and says when outputs sample fewer stops (#689).
+       "gradient" [:div.param-gradient
+                   [widgets/color-view value {:schema schema}]
+                   (when-let [{:keys [from to]} (get-in instance [:gradient-reductions parameter])]
+                     [:span.gradient-reduced {:role "status"}
+                      (str "Outputs sample " to " evenly spaced stops of " from)])]
        "waveform" [waveform/picker (:id instance) parameter schema value change!
                    {:params (:params instance) :live? (nil? handlers)}]
+       "shape" [widgets/shape-picker title shapes value change!]
        "choice" (let [selected (or (first (keep-indexed #(when (= value (:value %2)) %1) choices)) 0)]
                   [:select {:aria-label title :value selected :on-change #(change! (:value (get choices (js/parseInt (input-value %) 10))))}
                    (for [[index choice] (map-indexed vector choices)]
                      ^{:key index} [:option {:value index} (or (:label choice) (label (:id choice)) (str (:value choice)))])])
-       "boolean" [:input {:type "checkbox" :aria-label title :checked (boolean value) :on-change #(change! (checked? %))}]
+       "boolean" [checkbox/input {:aria-label title :checked (boolean value) :on-change #(change! (checked? %))}]
        "enum" (let [choices (vec (or (:values schema) (:options schema)))
                     selected (or (first (keep-indexed #(when (= value %2) %1) choices)) 0)]
                 [:select {:aria-label title :value selected :on-change #(change! (get choices (js/parseInt (input-value %) 10)))}
@@ -311,7 +500,17 @@
        "color" [:input {:type "color" :aria-label title :value (hex-color (widgets/color-components value))
                          :on-change #(change! (cond-> (color-components (input-value %))
                                                (and (vector? value) (= 4 (count value))) (conj (nth value 3))))}]
-       "vector" [widgets/vector-control title schema value component!]
+       "vector" (if (#{:xy :xyz :rings} (controls/compound-widget schema))
+                  [widgets/vector-compound
+                   {:title title :schema schema :values (if (sequential? overlay) overlay value) :base value :skin skin
+                    :set-component! component!
+                    :set! (if handlers
+                            #(doseq [[index n] %] (component! index n))
+                            #(input! [:studio/param-components (:id instance) parameter % value]))
+                    :key! (if handlers
+                            (:component-key handlers)
+                            #(input! [:studio/param-component-key (:id instance) parameter %2 %1 %3 value]))}]
+                  [widgets/vector-control title schema value component!])
        "range"
        [:div.param-vector
         (for [index (range (or (:size schema) (count value)))]
@@ -321,29 +520,28 @@
                                  :on-change #(when-let [n (number-value %)]
                                                (component! index n))}])]
        (if (widgets/numeric-range schema)
-         [:div.parameter-number-layout {:data-widget (when (:strip? options) (if fader? "fader" "rotary"))}
-          [widgets/rotary-control schema (or value 0) change!
-           {:name (str title " rotary") :base-value value :effective-value overlay
-            :strip? (:strip? options)
-            :key-change (or (:key-change handlers) #(input! [:studio/param-key (:id instance) parameter schema %]))}]
+         [:div.parameter-number-layout {:data-widget (if fader? "fader" "rotary")}
+          (let [key-change (or (:key-change handlers) #(input! [:studio/param-key (:id instance) parameter schema %]))]
+            (if fader?
+              [widgets/vertical-fader schema (or value 0) change!
+               {:name title :base-value value :effective-value overlay :key-change key-change :skin skin}]
+              [widgets/rotary-control schema (or value 0) change!
+               {:name (str title " rotary") :base-value value :effective-value overlay
+                :strip? (:strip? options) :skin skin :key-change key-change}]))
           [:div.parameter-number-fields
-           [numeric/number-input {:type "range" :aria-label title :value (or value 0)
-                          :min (first bounds) :max (second bounds)
-                          :step (if (= "integer" type) 1 (or (numeric/channel-step schema) (/ (- (second bounds) (first bounds)) 1000)))
-                          :on-change #(when-let [n (number-value %)] (change! n))}]
-           (when fader?
-             [:span.strip-fader-bounds
-              [:span (widgets/number-label (first bounds))]
-              [:span (widgets/number-label (second bounds))]])
+           (when-not fader?
+             [numeric/number-input {:type "range" :aria-label title :value (or value 0)
+                            :min (first bounds) :max (second bounds)
+                            :step (controls/input-step schema)
+                            :on-change #(when-let [n (number-value %)] (change! n))}])
            (when-not (:compact? options)
              [numeric/number-input {:class "numeric-exact" :display-schema schema :type "number" :aria-label (str title " exact value") :value (or value 0)
                             :min (first bounds) :max (second bounds) :step (if (= "integer" type) 1 "any")
                             :on-change #(when-let [n (number-value %)] (change! n))}])]]
          [numeric/number-input {:display-schema schema :type "number" :aria-label title :value (or value 0) :step (if (= "integer" type) 1 "any")
                         :on-change #(when-let [n (number-value %)] (change! n))}]))
-     (when (and (nil? handlers) (:id instance)) [sources/trigger (:id instance) parameter title source])
-     (when (and (sources/driven? instance parameter) (not (:strip? options)) (#{"number" "integer" "vector" "color" "range"} type)
-                (or (not (:compact? options)) (visualization/spatial-kind schema)))
+     (when (and (nil? handlers) (:id instance)) [sources/trigger (:id instance) parameter title source nil (:source-mount options)])
+     (when visual?
        [sources/result-visual visualization/studio instance parameter schema])]))
 
 (defn- preview-film-controls [settings]
@@ -358,20 +556,67 @@
                :aria-label (str "Preview " label)
                :on-change #(when-let [v (number-value %)] (input! [:studio/preview-setting key v]))}]])])
 
+(defn- scene-draft-banner [db]
+  (when-let [{:keys [id revision operations status pending? connected? preview] :as control} (events/scene-draft-control db)]
+    (let [busy? (or pending? (not connected?))
+          scheduled? (= :scheduled status)]
+      (if preview
+        ;; A generated knob candidate (#667) auditions here; it is kept or discarded from its panel.
+        [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
+         [:div [:strong "Knob candidate"]
+          [:span.small.muted (str " · " (:name preview) " at " (.toFixed (js/Number (:value preview)) 2)
+                                  (events/scene-draft-note control))]
+          [:p.small.muted "The Room shows the candidate. Keep or discard it in Generate a knob; live output is unchanged."]]
+         [:div.button-row
+          [:button.text-button {:type "button" :disabled busy?
+                                :on-click #(send! [:studio/scene-draft-discard])} "Stop audition"]]]
+      [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
+       [:div [:strong "Draft audition"]
+        [:span.small.muted (str " · " id " · revision " revision " · " operations " staged"
+                                (events/scene-draft-note control))]
+        [:p.small.muted (if (#{:stale :error} status)
+                          "The Room shows the live show. Live output is unchanged."
+                          "The Room shows this draft. Live output is unchanged until you apply it.")]]
+       [:div.button-row
+        [:button.button.primary {:type "button" :disabled (or busy? scheduled? (#{:stale :error} status))
+                                 :on-click #(send! [:studio/scene-draft-apply nil])} "Apply"]
+        [:button.button {:type "button" :disabled (or busy? scheduled? (#{:stale :error} status))
+                         :on-click #(send! [:studio/scene-draft-apply {:bars 1}])} "Apply on next bar"]
+        [:button.text-button {:type "button" :disabled busy?
+                              :on-click #(send! [:studio/scene-draft-discard])} "Discard"]]]))))
+
+(def ^:private room-paths
+  [[:ui :view] [:ui :preview-expanded?] [:ui :room-window] [:ui :panel-layout] [:ui :fullscreen-preview-controls?]
+   [:ui :preview-controls?] [:ui :preview-settings] [:ui :preview-lights] [:ui :fog] [:ui :window-tiers] [:show :rig :fixtures] [:show :output :atmosphere] [:server-projection :view :scene-draft]
+   [:scene-draft-request] [:connection :connected?]])
+
+(rf/reg-sub ::room-input (fn [db _] (interop/room-input (events/room-show db))))
+
+(rf/reg-sub ::spatial-settings (fn [db _] (get-in db [:server-projection :view :settings :spatial])))
+
+(defn- room-scene
+  "The Perform Room. Its structural input changes with each show revision, so
+  only this component, not the panel's controls, follows it."
+  []
+  [spatial-preview/scene @(rf/subscribe [::room-input]) @(rf/subscribe [::spatial-settings]) :perform])
+
 (defn- preview-panel [db]
   [:section#preview-panel.preview-panel.panel {:aria-label "Live fixture preview"
                                               :class (when (get-in db [:ui :preview-expanded?]) "expanded")}
    [:div.panel-top [:div [:span.section-label "THE ROOM"] [:span#fixture-count.muted.small (str (count (get-in db [:show :rig :fixtures])) " fixtures")]]
     [:div.preview-size-controls
-     (when (= :perform (get-in db [:ui :view])) [:<> [playback/control "preview"] [airplay/control "preview"]])
+     (when (or (= :perform (get-in db [:ui :view])) (room-window/popped? db))
+       [:<> [room-window/controls db] [playback/control "preview"] [airplay/control "preview"]])
      [:button.text-button.preview-fullscreen-tools
       {:type "button" :aria-pressed (boolean (get-in db [:ui :fullscreen-preview-controls?]))
        :on-click #(set-ui! [:fullscreen-preview-controls?] (not (get-in db [:ui :fullscreen-preview-controls?])))} "Controls"]
-     [:button.text-button.preview-expand-control {:type "button" :aria-pressed (boolean (get-in db [:ui :preview-expanded?]))
-                            :on-click #(send! [:studio/preview-expand])} (if (get-in db [:ui :preview-expanded?]) "Compact" "Expand")]
+     (when-not (or (room-window/popped? db) (panel-layout/active-layout db))
+       [:button.text-button.preview-expand-control {:type "button" :aria-pressed (boolean (get-in db [:ui :preview-expanded?]))
+                              :on-click #(send! [:studio/preview-expand])} (if (get-in db [:ui :preview-expanded?]) "Compact" "Expand")])
      [:button.icon-button {:type "button" :aria-label "Fullscreen preview" :title "Fullscreen preview"
                             :on-click #(input! [:studio/preview-fullscreen])} "⛶"]]]
-   [spatial-preview/scene (or (:server-presentation db) (:show db)) (get-in db [:server-projection :view :settings :spatial]) :perform]
+   [scene-draft-banner db]
+   [room-scene]
    [camera-controls/controls]
    (when (get-in db [:ui :preview-controls?])
      [:div.preview-settings
@@ -383,6 +628,12 @@
                  :on-change #(input! [:studio/preview-setting :quality (input-value %)])}
        [:option {:value "auto"} "Auto quality"] [:option {:value "mobile"} "Mobile"]
        [:option {:value "desktop"} "Desktop"] [:option {:value "high"} "High"]]
+      [:select {:aria-label "Room full lights" :title "Full lights (real spotlight and raymarched beam); the rest are faked beams. Under Auto quality a lower tier can lower the choice."
+                :value (get-in db [:ui :preview-settings :light-budget] "auto")
+                :on-change #(input! [:studio/preview-setting :light-budget (input-value %)])}
+       (let [chosen (get-in db [:ui :preview-settings :light-budget] "auto") effective (events/effective-lights db)]
+         (for [choice events/light-budgets]
+           ^{:key choice} [:option {:value choice} (events/light-budget-label choice (= choice chosen) effective)]))]
       [:label "Fixture updates"
        [:select {:aria-label "Preview fixture updates" :value (get-in db [:ui :preview-settings :lighting-mode]
                                                         (:lighting-mode events/default-preview-settings))
@@ -407,6 +658,11 @@
     [:button#reset-camera.icon-button {:aria-label "Reset preview camera" :title "Reset preview camera"
                                        :on-click #(send! [:studio/preview-reset])} "⟳"]]])
 
+(defn- room-panel [as]
+  [db-slice/view-as as room-paths room-window/room preview-panel])
+
+(def ^:private auto-paths [[:ui :auto-form] [:show :auto] [:show :transport :meter]])
+
 (defn- auto-panel [db]
   (let [form (get-in db [:ui :auto-form])
         {:keys [enabled? target]} (events/auto-activity db)
@@ -428,7 +684,7 @@
       [duration-control "auto-duration" "Cue duration" (:duration-value form 4) (:duration-unit form "beats")
        (fn [value unit] (when (some? value) (set-ui! [:auto-form :duration-value] value))
          (when unit (set-ui! [:auto-form :duration-unit] unit)))]
-      [:label.policy-toggle [:input {:type "checkbox" :checked enabled?
+      [:label.policy-toggle [checkbox/input {:checked enabled?
                                     :on-change #(set-ui! [:auto-form :target-activity?] (checked? %))}]
        "Choose cues by visual activity"]
       (when enabled?
@@ -437,11 +693,42 @@
          [:input {:type "range" :min 0 :max 100 :step 1 :value percent
                   :aria-label "Target visual activity" :aria-valuetext (str percent "%")
                   :on-change #(set-ui! [:auto-form :activity-target] (/ (js/Number (input-value %)) 100))}]])
+      [:label.policy-toggle [checkbox/input {:id "auto-randomize" :checked (events/auto-varies? db)
+                                             :on-change #(set-ui! [:auto-form :randomize?] (checked? %))}]
+       "Vary marked parameters within their ranges"]
+      (when-let [plan (events/auto-plan db)]
+        [:label.policy-toggle [checkbox/input {:id "auto-keep-plan" :checked (events/auto-keeps-plan? db)
+                                               :on-change #(set-ui! [:auto-form :keep-plan?] (checked? %))}]
+         (str "Keep the section plan"
+              (when-let [sections (seq (:sections plan))]
+                (str " (" (str/join ", " (map (comp events/wire-id :id) sections)) ")")))])
+      (let [section? (some? (get-in db [:show :auto :section-end-beat]))]
+        [:label "Start or stop" [:select#auto-applies {:value (:applies form "now") :on-change #(set-ui! [:auto-form :applies] (input-value %))}
+                                 (for [[value label] events/auto-lines]
+                                   ^{:key value} [:option {:value value :disabled (and (= "next-section" value) (not section?))} label])]])
       [:div.button-row [button "auto-start" "Start auto" [:studio/auto-start] "button primary"] [button "auto-stop" "Stop auto" [:studio/auto-stop]]]
-      [:p.small.muted "Persistent cues remain active until released. You can keep playing the grid while auto mode runs."]]]))
+      (let [summary (events/auto-summary db)]
+        (when-not (str/blank? summary) [:p#auto-reason.small {:role "status"} summary]))
+      (when-let [pending (seq (get-in db [:show :auto :pending]))]
+        [:ul#auto-pending.small {:aria-label "Auto changes waiting on their line"}
+         (for [[i {:keys [event-id]} text] (map vector (range) pending (events/auto-pending-text db))]
+           ^{:key event-id} [:li {:data-event-id event-id} text " "
+                             [button (str "auto-pending-cancel-" i) "Cancel"
+                              [:studio/command "schedule/cancel" {:event-ids [event-id]}] "text-button"]])])
+      [:p.small.muted "Persistent cues remain active until released. You can keep playing the grid while auto mode runs. A look you change is handed to you and auto mode leaves it running."]]]))
+
+(defn- response-duration-label [envelope stage]
+  (if-let [[unit value] (or (first (get envelope stage))
+                           (when-let [value (get envelope (keyword (str (name stage) "-ms")))]
+                             [:ms value]))]
+    (str (numeric/number-label value) " " (name unit))
+    "0"))
+
+(def ^:private response-paths [[:ui :response-form] [:server-projection :view :responses]])
 
 (defn- response-panel [db]
-  (let [form (get-in db [:ui :response-form]) responses (get-in db [:show :responses])]
+  (let [form (get-in db [:ui :response-form])
+        responses (get-in db [:server-projection :view :responses])]
     [:details.panel.auto-panel.response-panel
      [:summary [:span.section-label "SHAPE THE RESPONSE"] [:span.muted.small (str (count responses) " envelopes")]]
      [:div.form-body
@@ -460,22 +747,38 @@
       [duration-control "response-attack" "Attack" (:attack-value form) (:unit form)
        (fn [value unit] (when (some? value) (set-ui! [:response-form :attack-value] value))
          (when unit (set-ui! [:response-form :unit] unit))) true]
+      [duration-control "response-decay" "Decay" (:decay-value form 0) (:unit form)
+       (fn [value unit] (when (some? value) (set-ui! [:response-form :decay-value] value))
+         (when unit (set-ui! [:response-form :unit] unit))) true]
+      [:label "Sustain level (0–1)"
+       [numeric/number-input {:id "response-sustain" :type "number" :min 0 :max 1 :step "any"
+                             :value (:sustain form 1)
+                             :on-change #(when-let [n (number-value %)] (set-ui! [:response-form :sustain] n))}]]
       [duration-control "response-release" "Release" (:release-value form) (:unit form)
        (fn [value unit] (when (some? value) (set-ui! [:response-form :release-value] value))
          (when unit (set-ui! [:response-form :unit] unit))) true]
       [:div.button-row [button "response-start" "Start / retrigger" [:studio/response-start] "button primary"]]
-      (for [response responses]
-        ^{:key (:id response)}
-        [:div.list-card {:data-response-id (:id response)}
-         [:div [:strong (label (:id response))]
-          [:p.small.muted (if (or (get-in response [:state :released-at-beat]) (get-in response [:state :released-at-ms]))
-                           "Releasing / held at zero" "Attack / sustain")]]
-         [:div.button-row [button nil "Release" [:studio/response-action :release (:id response)]]
-          [button nil "Remove" [:studio/response-action :delete (:id response)] "text-button"]]])
-      [:p.small.muted "Attack and release share one unit. Release fades to zero and holds there; remove the envelope to restore the unaffected parameters."]]]))
+      (for [{:keys [id envelope state enabled?]} responses
+            :let [envelope (projection/presentation envelope)]]
+        ^{:key (pr-str id)}
+        [:div.list-card {:data-response-id (events/wire-id id)}
+         [:div [:strong (pr-str id)]
+          [:p.small.muted (cond
+                           (false? enabled?) "Inactive"
+                           (or (:released-at-beat state) (:released-at-ms state)) "Releasing / held at zero"
+                           :else "Gate held")]
+          [:p.small.muted (str "Attack " (response-duration-label envelope :attack)
+                              " · Decay " (response-duration-label envelope :decay)
+                              " · Sustain " (numeric/number-label (:sustain envelope 1))
+                              " · Release " (response-duration-label envelope :release))]]
+         [:div.button-row [button nil "Release" [:studio/response-action :release id]]
+          [button nil "Remove" [:studio/response-action :delete id] "text-button"]]])
+      [:p.small.muted "Attack, decay and release share one unit. Release fades to zero and holds there. Remove the envelope to restore the original parameters."]]]))
 
-(defn- section-pattern-panel [db]
-  (when-let [{:keys [override? pending? connected?]} (events/section-pattern-control db)]
+(rf/reg-sub ::section-patterns (fn [db _] (events/section-pattern-control db)))
+
+(defn- section-pattern-panel []
+  (when-let [{:keys [override? pending? connected?]} @(rf/subscribe [::section-patterns])]
     [:section.panel {:aria-label "Section patterns"}
      [:div.panel-top
       [:div [:span.section-label "SECTION PATTERNS"]
@@ -485,24 +788,71 @@
                        :on-click #(send! [:studio/section-pattern-override (not override?)])}
        (cond pending? "Applying…" override? "Resume" :else "Suspend")]]]))
 
-(defn- perform-view [db]
-  (let [section (get-in db [:ui :performance-section] "cues")
-        count-active (count (get-in db [:show :instances]))]
+(def ^:private perform-paths
+  ;; Perform's heading, layout and panel windows.
+  ;; The edit chrome offers Detach or Redock for the Room from [:ui :room-window].
+  [[:ui :view] [:ui :performance-section] [:ui :preview-expanded?] [:ui :panel-layout] [:ui :panel-windows]
+   [:ui :room-window] [:ui :window-tiers]])
+
+(rf/reg-sub ::perform
+  ;; Its slice and how many launches run, not the instances themselves.
+  (fn [db [_ paths]] (assoc (db-slice/slice db paths) ::running (count (get-in db [:show :instances])))))
+
+;; Staged cues (#477): show identity scopes the drafts and pending actions.
+(def ^:private cue-staging-paths
+  [[:show :staged-cues] [:show :revision] [:show :runtime-id] [:show :show-id] [:show :epoch]
+   [:ui :cue-staging] [:ui :launch-grid] [:connection :connected?] [:awaiting-full?]
+   [:server-projection :view :operator-history]])
+
+(def ^:private board-paths [[:show] [:ui :performance] [:server-projection :view :compositions]])
+
+(def ^:private knob-presets-paths
+  [[:show :knob-presets :slots] [:show :knobs :knobs] [:connection :connected?] [:ui :knob-presets :error]])
+
+(def ^:private knob-candidates-paths
+  [[:show :knob-candidates] [:show :knobs :knobs] {:path [:show :instances] :select [:cue-id :phase :order]}
+   [:connection :connected?] [:ui :knob-candidates]])
+
+(declare with-db)
+
+(defn- perform-view
+  "Perform, as the current view `as` names ({[:ui :view] view}): the main
+  page's, or :perform in its own window. Its panels that read the current
+  view receive the same override."
+  [as]
+  (let [db (db-slice/guard (db-slice/with-overrides @(rf/subscribe [::perform (db-slice/without-overridden perform-paths as)]) as) perform-paths)
+        section (get-in db [:ui :performance-section] "cues")
+        count-active (::running db)
+        custom? (some? (panel-layout/active-layout db))]
     [:section#view-perform.view {:hidden (not= :perform (get-in db [:ui :view]))
-                                :data-section section}
+                                :data-section section :data-layout (if custom? "custom" "built-in")}
      [:div.perform-heading [:h1 "Perform"]
       [:span.small.muted (str count-active " running")]
       [:div.perform-section-tabs {:role "group" :aria-label "Performance sections"}
        (for [[id title] [["cues" "Cues"] ["live" (str "Live · " count-active)] ["room" "Room"]]]
          ^{:key id} [:button {:type "button" :aria-pressed (= id section)
-                              :on-click #(set-ui! [:performance-section] id)} title])]]
-     [:div.performance-layout {:class (when (get-in db [:ui :preview-expanded?]) "preview-expanded")}
-      [:div.performance-launch [cue-grid db]]
-      [:div.performance-live [section-pattern-panel db] [performance/board db parameter-control]
-       [effect-group-mixer/panel]
-       [autopilot/panel] [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]
-      [:div.performance-room [preview-panel db]]
-      [:div.performance-tools [auto-panel db] [response-panel db] [modulation/panel db]]]]))
+                              :on-click #(set-ui! [:performance-section] id)} title])]
+      [panel-layout/toolbar db]]
+     [timeline/panel]
+     [run-signals/panel (= :perform (get-in db [:ui :view]))]
+     [panel-layout/arrangement db
+      {:class (when (and (not custom?) (get-in db [:ui :preview-expanded?])) "preview-expanded")}
+      ;; Each panel subscribes to its own slice of app-db, so it re-renders
+      ;; only when what it shows changes.
+      {:cues [:div.performance-launch [db-slice/view-as as cue-grid-paths cue-grid]
+                                    [db-slice/view cue-staging-paths cue-staging/panel parameter-control]] ; staged cues (#477)
+       :live [:div.performance-live [section-pattern-panel] [personality/panel]
+              [db-slice/view board-paths performance/board parameter-control]
+              [effect-group-mixer/panel] [knobs/panel] [db-slice/view knob-presets-paths knob-presets/panel] ; knob looks (#547)
+              [db-slice/view knob-candidates-paths knob-candidates/panel]
+              [db-slice/view agent-goals/paths agent-goals/view]
+              [autopilot/panel] [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]
+       :room [:div.performance-room [room-panel as]]
+       :tools [:div.performance-tools [db-slice/view auto-paths auto-panel] [db-slice/view response-paths response-panel]
+               [modulation/panel nil]]}
+      ;; Added tiles of a saved layout still read the whole db.
+      {:render (fn [entry tier] [with-db panel-tiles/render parameter-control entry tier])
+       :chrome (fn [entry] [with-db panel-tiles/chrome entry])}]]))
 
 (defn- slot-parameter-editor [db index slot]
   (let [cue (find-id (get-in db [:show :cues]) (:cue-id slot))
@@ -517,7 +867,9 @@
           [parameter-control instance parameter (assoc schema :name (str "Step " (inc index) " · " (or (:name schema) (label parameter))))
            {:change #(input! [:studio/slot-param index parameter %])
             :key-change #(input! [:studio/slot-param-key index parameter schema %])
-            :component #(input! [:studio/slot-param-component index parameter %1 %2])}])
+            :component #(input! [:studio/slot-param-component index parameter %1 %2])
+            ;; Compound widgets step a component against app-db, so presses accumulate.
+            :component-key #(input! [:studio/slot-param-component-key index parameter %2 %1 %3])}])
         [button nil "Reset to cue defaults" [:studio/slot-params-reset index] "text-button"]]
        [:p.small.muted "This cue has no adjustable parameters."])]))
 
@@ -531,13 +883,26 @@
          [:p (str (label (:mode item)) " · " (count (:slots item)) " slots" (when (:running? item) " · playing"))]]
         [button nil "Open" [:studio/composition-open item]]])]))
 
+(defn empty-slot?
+  "Sequence steps authored with :kind :empty occupy time without a cue."
+  [slot]
+  (= "empty" (some-> (:kind slot) name)))
+
+(defn sequence-only-steps?
+  "Empty and muted steps only have meaning in a step sequence."
+  [slots]
+  (boolean (some #(or (empty-slot? %) (:muted? %)) slots)))
+
 (defn- composition-settings [composition macro?]
   [:div.compose-settings
    [:label "Name" [:input#composition-name {:value (:name composition "") :max-length 80
                                             :on-change #(set-ui! [:composition :name] (input-value %))}]]
    [:label "Identifier" [:input#composition-id {:value (:id composition "") :on-change #(set-ui! [:composition :id] (input-value %))}]]
    [:label "Behavior" [:select#composition-mode {:value (:mode composition "sequence") :on-change #(set-ui! [:composition :mode] (input-value %))}
-                       [:option {:value "sequence"} "Step sequence"] [:option {:value "macro"} "Macro · together"]]]
+                       [:option {:value "sequence"} "Step sequence"] (let [blocked? (sequence-only-steps? (:slots composition))]
+                         [:option {:value "macro" :disabled blocked?
+                                   :title (when blocked? "Remove empty and muted steps to play these cues together")}
+                          (if blocked? "Macro · needs no empty or muted steps" "Macro · together")])]]
    (when-not macro?
      [:label "Playback" [:select#composition-loop {:value (:loop composition "once") :on-change #(set-ui! [:composition :loop] (input-value %))}
                          [:option {:value "once"} "Once"] [:option {:value "loop"} "Loop"] [:option {:value "ping-pong"} "Back and forth"] [:option {:value "random"} "Random"]]])
@@ -551,16 +916,23 @@
                                           :on-click #(send! (if (zero? offset) [:studio/composition-remove index]
                                                              [:studio/composition-move index offset]))} caption])])
 
+(defn slot-title
+  "Name a step from the saved program, including empty and muted steps."
+  [cues slot]
+  (str (if (empty-slot? slot) "Empty step" (display-name (find-id cues (:cue-id slot))))
+       (when (:muted? slot) " · muted")))
+
 (defn- composition-slot [db index slot macro? last?]
   (let [[duration-value duration-unit] (slot-duration slot)]
     [:li.composition-slot {:class (when macro? "macro-slot")}
      [:span.slot-number (inc index)]
-     [:strong.slot-title (display-name (find-id (get-in db [:show :cues]) (:cue-id slot)))]
+     [:strong.slot-title (slot-title (get-in db [:show :cues]) slot)]
      (when-not macro?
        [duration-control (str "slot-duration-" index) (str "Step " (inc index) " duration") duration-value duration-unit
         (fn [value unit] (input! [:studio/slot-duration index value unit]))])
      [slot-actions index last?]
-     [:div.slot-editors [slot-parameter-editor db index slot] [layers/slot-controls index slot]]]))
+     (when-not (empty-slot? slot)
+       [:div.slot-editors [slot-parameter-editor db index slot] [layers/slot-controls index slot]])]))
 
 (defn- composition-view [db]
   (let [show (:show db) composition (get-in db [:ui :composition]) slots (:slots composition [])
@@ -675,8 +1047,16 @@
     [:section#view-rig.view {:hidden (not= :rig (get-in db [:ui :view]))}
      [heading "Rig & space"
       [button "save-rig" "Save rig" [:studio/rig-save] "button primary"]]
+     ;; A rig edit the show holds while it compiles the new rig (#811).
+     (when-let [{:keys [programs programs-ready patch-ready?]} (get-in db [:show :status :rig-edit-pending])]
+       [:p.small.muted.rig-edit-pending {:role "status"}
+        (str "Applying the rig edit: compiling " (if patch-ready? "programs" "the patch and programs")
+             ", " programs-ready " of " programs " ready.")])
      [rig-editor/panel db]
      (when (= :rig (get-in db [:ui :view])) [spatial/panel])
+     (when (= :rig (get-in db [:ui :view])) [video-strips/panel])
+     (when (= :rig (get-in db [:ui :view])) [shader-cues/panel])
+     (when (= :rig (get-in db [:ui :view])) [video-surfaces/panel])
      [:details.rig-plan-alternative [:summary "Top-down placement alternative"] [rig-plan rig]]
      [:div.rig-layout
       [:section.panel [:div.panel-top [:span.section-label "ROOM & FIXTURES"] [button "add-fixture" "Add RGBW head +" [:studio/rig-add] "text-button"]]
@@ -761,10 +1141,10 @@
               (when unit (set-ui! [:builder :release-unit] unit))) true]
            [keyframes/editor (:keyframes builder) [:level] #(set-ui! [:builder :keyframes] %)]
            (when (and (= :library (get-in db [:ui :view])) (= :form (get-in db [:ui :definition :mode])))
-             [block-builder/field {:id (some-> builder :id not-empty keyword) :params {:level {}}
+             [block-builder/field {:id (some-> builder :id not-empty keyword) :params {:level {:type :number}}
                                    :outputs {:color nil :dimmer nil}}
-              (or (:blocks builder) {}) #(set-ui! [:builder :blocks] %)])])
-        [:label.checkbox-label [:input#builder-cue {:type "checkbox" :checked (boolean (:cue? builder)) :on-change #(set-ui! [:builder :cue?] (checked? %))}]
+              (or (:blocks builder) {}) (fn [f] (input! [:studio/ui-update [:builder :blocks] #(f (or % {}))]))])])
+        [:label.checkbox-label [checkbox/input {:id "builder-cue" :checked (boolean (:cue? builder)) :on-change #(set-ui! [:builder :cue?] (checked? %))}]
          "Create matching cue"]])
      [button "builder-preview" "Generate EDN ↗" [:studio/builder-generate]]]))
 
@@ -787,7 +1167,8 @@
      [:div.registry-toolbar
       [:label.search-label [:input#definition-search {:type "search" :placeholder "Search registry" :aria-label "Search definitions"
                                                      :value search :on-change #(set-ui! [:definition-search] (input-value %))}]]
-      [:button#new-definition.text-button {:aria-label "New definition" :on-click #(send! [:studio/definition-new])} "New"]]
+      ;; Replace the source before the next input event, which would otherwise be overwritten.
+      [:button#new-definition.text-button {:aria-label "New definition" :on-click #(input! [:studio/definition-new])} "New"]]
      [:div#definition-list.definition-list
       (if (seq results)
         (for [[kind item] results]
@@ -811,8 +1192,8 @@
     [:label "Editor" [:select#editor-engine {:value (name (:engine definition :textarea)) :disabled (= :form (:mode definition))
                                              :on-change #(send! [:studio/editor-engine (keyword (input-value %))])}
                       [:option {:value "textarea"} "Text editor"] [:option {:value "neovim"} "Neovim · WASM"]]]
-    [:label.auto-publish [:input#auto-publish {:type "checkbox" :checked (boolean (:auto? definition))
-                                                             :on-change #(set-ui! [:definition :auto?] (checked? %))}]
+    [:label.auto-publish [checkbox/input {:id "auto-publish" :checked (boolean (:auto? definition))
+                                          :on-change #(set-ui! [:definition :auto?] (checked? %))}]
      "Publish valid edits"]]
    [:div.definition-feedback
     [:span#definition-status.small.muted (:status definition "Ready to create")]
@@ -843,42 +1224,90 @@
                                                             (.preventDefault event) (send! [:studio/definition-publish])))}]])
          [:p#source-help.muted.small "EDN is data. Publishing validates the definition and compiles its effect expressions; arbitrary Clojure is not evaluated."]]
         (when (and (= :library (:view ui)) (= :source (:mode definition)) (= "effects" (:kind definition)))
-          [block-builder/source-field (:source definition) #(send! [:studio/apply-block-source (:source definition) %])])
+          [block-builder/source-field (:source definition) #(input! [:studio/apply-block-source (:source definition) %])])
         [visual-builder db]]]]]))
 
 (defn- dialog [attrs & children]
   (into [:dialog (assoc attrs :ref (fn [node] (when (and node (not (.-open node))) (.showModal node))))] children))
 
+(defn- cancel-macro-picker! []
+  (input! [:studio/macro-picker-back])
+  (r/after-render #(some-> (.getElementById js/document "add-to-saved-macro") .focus)))
+
+(defn- cue-macro-picker [db {:keys [macro-id request error] :as picker}]
+  (let [macros (events/saved-macros db)
+        ids (into {} (map (juxt (comp pr-str :id) :id)) macros)
+        selected? (contains? ids (pr-str macro-id))]
+    [:form {:aria-busy (boolean request)
+            :on-submit (fn [event] (.preventDefault event) (send! [:studio/macro-picker-submit]))}
+     (if (seq macros)
+       [:div.form-row
+        [:label {:html-for "cue-saved-macro"} "Saved macro"
+         [:select#cue-saved-macro {:auto-focus true :disabled (boolean request)
+                                 :value (if selected? (pr-str macro-id) "")
+                                 :on-change #(set-ui! [:macro-picker] (assoc picker :macro-id (get ids (input-value %)) :error nil))}
+          [:option {:value ""} "Choose a macro"]
+          (for [macro macros :let [id (pr-str (:id macro))]]
+            ^{:key id} [:option {:value id} (display-name macro)])]]]
+       [:p "No saved macros. Save a macro in Compose to add cues here."])
+     (when error [:p {:role "alert"} error])
+     [:div.button-row
+      [:button.button {:type "button" :auto-focus (empty? macros) :disabled (boolean request)
+                       :on-click cancel-macro-picker!} "Cancel"]
+      [:button.button.primary {:type "submit"
+                               :disabled (or (boolean request) (not selected?) (not (get-in db [:connection :connected?])))}
+       (cond request "Adding…" (events/macro-picker-retry? db picker) "Retry append" :else "Add cue")]]]))
+
 (defn- cue-actions [db]
   (when-let [cell (get-in db [:ui :action-cell])]
-    (let [cue (find-id (get-in db [:show :cues]) (:cue-id cell))
+    (let [projection (get-in db [:server-projection :view])
+          cue (find-id (:cues projection) (:typed-cue-id cell))
+          occupied? (some? (:typed-cue-id cell))
           clipboard (get-in db [:ui :clipboard])
-          assigned (or (get-in db [:ui :assign-cue]) (:id (first (get-in db [:show :cues]))))]
-      [dialog {:id "cue-actions" :class "action-dialog" :aria-labelledby "action-cue-name"
-               :on-cancel (fn [event] (.preventDefault event) (send! [:studio/close-actions]))}
-       [:div.dialog-header [:div [:span.eyebrow "CUE ACTIONS"] [:h2#action-cue-name (if cue (display-name cue) "An open space")]]
-        [:button.icon-button {:aria-label "Close actions" :on-click #(send! [:studio/close-actions])} "×"]]
-       (when-not cue
-         [:div#assign-cue-row.form-row.add-slot
-          [:select#assign-cue {:aria-label "Choose a cue for this empty cell" :value (or assigned "")
-                              :on-change #(set-ui! [:assign-cue] (input-value %))}
-           (for [item (get-in db [:show :cues])] ^{:key (:id item)} [:option {:value (:id item)} (display-name item)])]
-          [:button#assign-cue-button.button.primary {:disabled (nil? assigned)
-                                                     :on-click #(send! [:studio/cue-action :assign])} "Place cue"]])
-       (when cue [spatial/cue-target-picker (:id cue)])
-       [:div.radial-actions
-        (for [[action icon title] (cond-> [[:launch "▷" "One-shot"]]
-                                   (not= "off" (get-in db [:ui :launch-grid])) (conj [:launch-now "▷" "One-shot now"])
-                                   true (into [[:inspect "⌁" "Inspect"] [:copy "⧉" "Copy cue"]
-                                               [:paste "↙" "Paste here"] [:compose "+" "Add to composition"]
-                                               [:edit "⌘" "Edit definition"] [:remove "−" "Clear cell"]]))]
-          ^{:key action} [:button {:data-cue-action (name action)
-                                    :disabled (if (= action :paste) (or (nil? clipboard) (some? cue)) (nil? cue))
-                                    :on-click #(send! [:studio/cue-action action])} [:span icon] title])]
-       [:p.small.muted "These actions are also available with Shift + F10 on a focused cell."]])))
+          assigned (or (get-in db [:ui :assign-cue]) (:id (first (get-in db [:show :cues]))))
+          picker (get-in db [:ui :macro-picker])]
+      [dialog {:id "cue-actions" :class (if picker "action-dialog cue-macro-dialog" "action-dialog")
+               :aria-labelledby "action-cue-name"
+               :on-cancel (fn [event]
+                            (.preventDefault event)
+                            (when-not (:request picker)
+                              (if picker (cancel-macro-picker!) (send! [:studio/close-actions]))))}
+       [:div.dialog-header
+        [:div (when-not picker [:span.eyebrow "CUE ACTIONS"])
+         [:h2#action-cue-name (if picker (str "Add " (:cue-name picker) " to macro")
+                                  (or (:cue-name cell) "An open space"))]]
+        [:button.icon-button {:aria-label "Close actions" :disabled (boolean (:request picker))
+                              :on-click #(send! [:studio/close-actions])} "×"]]
+       (if picker
+         [cue-macro-picker db picker]
+         [:<>
+          (when-not occupied?
+            [:div#assign-cue-row.form-row.add-slot
+             [:select#assign-cue {:aria-label "Choose a cue for this empty cell" :value (or assigned "")
+                                 :on-change #(set-ui! [:assign-cue] (input-value %))}
+              (for [item (get-in db [:show :cues])] ^{:key (:id item)} [:option {:value (:id item)} (display-name item)])]
+             [:button#assign-cue-button.button.primary {:disabled (nil? assigned)
+                                                        :on-click #(send! [:studio/cue-action :assign])} "Place cue"]])
+          (when cue [spatial/cue-target-picker (:id cue)])
+          [:div.radial-actions
+           (for [[action icon title] (cond-> [[:launch "▷" "One-shot"]]
+                                      (not= "off" (get-in db [:ui :launch-grid])) (conj [:launch-now "▷" "One-shot now"])
+                                      true (into [[:inspect "⌁" "Inspect"] [:copy "⧉" "Copy cue"]
+                                                  [:paste "↙" "Paste here"] [:compose "+" "Add to composition"]
+                                                  [:edit "⌘" "Edit definition"] [:remove "−" "Clear cell"]]))]
+             ^{:key action} [:button {:data-cue-action (name action)
+                                      :disabled (if (= action :paste) (or (nil? clipboard) occupied?) (nil? cue))
+                                      :on-click #(send! [:studio/cue-action action])} [:span icon] title])]
+          (when occupied? [button "add-to-saved-macro" "Add to macro" [:studio/macro-picker-open]])
+          (when (and cue (not (some #{(:id cue)} (:held-blackout-cue-ids projection))))
+            [cue-staging/stage-button db (:id cue)])
+          (when-let [error (:error cell)] [:p {:role "alert"} error])
+          [:p.small.muted "These actions are also available with Shift + F10 on a focused cell."]])])))
 
-(defn- prompt-dialog [db]
-  (when-let [prompt (get-in db [:ui :prompt])]
+(rf/reg-sub ::prompt (fn [db _] (get-in db [:ui :prompt])))
+
+(defn- prompt-dialog []
+  (when-let [prompt @(rf/subscribe [::prompt])]
     [dialog {:id "text-prompt" :class "prompt-dialog" :aria-labelledby "text-prompt-title"
              :on-cancel (fn [event] (.preventDefault event) (send! [:studio/prompt-cancel]))}
      [:form#text-prompt-form {:on-submit (fn [event] (.preventDefault event) (send! [:studio/prompt-submit]))}
@@ -889,10 +1318,14 @@
       [:div.button-row [button "text-prompt-cancel" "Cancel" [:studio/prompt-cancel]]
        [:button.button.primary {:type "submit"} "Create"]]]]))
 
-(defn- footer [db]
+(rf/reg-sub ::session-meta
+  (fn [db _]
+    (str (count (get-in db [:show :rig :fixtures])) " fixtures · " (count (get-in db [:show :cues])) " cues · revision " (get-in db [:show :revision] 0))))
+
+(defn- footer []
   [:footer.workspace-footer
    [:span "TOLGLOW STUDIO " [:span.muted "/"] " "
-    [:span#session-meta (str (count (get-in db [:show :rig :fixtures])) " fixtures · " (count (get-in db [:show :cues])) " cues · revision " (get-in db [:show :revision] 0))]]
+    [:span#session-meta @(rf/subscribe [::session-meta])]]
    [:span.mobile-file-actions [file-actions true]]
    [:span#shortcut-hint "B blackout · Space transport · 1–8 views"]])
 
@@ -907,28 +1340,110 @@
                           (send! [:operator-history/close])
                           (some-> (.getElementById js/document "open-operator-history") .focus)))])))
 
+(defn- with-db
+  "Render (panel db & args) from the whole app-db. Only for panels that are
+  shown rarely (an open dialog, the Develop view, a saved layout's added
+  tiles); every other panel subscribes to its own slice."
+  [panel & args]
+  (into [panel @(rf/subscribe [:studio/db])] args))
+
+(def ^:private view-tabs-paths [[:view-tabs] [:ui :view] [:ui :panel-windows] [:window :show] [:show :rig :name]])
+
+(def ^:private main-paths
+  ;; Detached views (#669): which views have a window (panel-window/detached?),
+  ;; the placeholder's and each window's phase.
+  [[:ui :view] [:ui :panel-windows] [:view-tabs :active] [:show :status :error :message] [:connection]])
+
+(def ^:private folder-notice-paths [[:show :show-folder] [:ui :show-folder-notices]])
+
+(defn- folder-notice [db] [checkpoints/folder-notice (checkpoints/notice-props db)])
+
+(def ^:private composition-paths
+  [[:ui :view] [:ui :composition] [:ui :slot-cue] [:show :cues] [:show :effects] [:show :compositions]])
+
+(def ^:private rig-paths
+  ;; The rig editor's Room reads the show's spatial settings, which the rig
+  ;; view's props did not carry before slices.
+  [[:ui :view] [:ui :rig-draft] [:ui :rig-dirty?] [:ui :rig-editor] [:ui :preview-settings] [:ui :page-id]
+   [:ui :fixture-library] [:show] [:server-presentation] [:session] [:server-projection :view :settings :spatial]])
+
+(def ^:private definition-paths
+  [[:ui :view] [:ui :definition] [:ui :definition-search] [:ui :builder]
+   [:show :effects] [:show :cues] [:show :pages] [:show :runtime-id] [:show :show-id] [:show :epoch]])
+
+(def ^:private chat-paths
+  [[:chat] [:ui :view] [:ui :provider-form] [:ui :chat-draft] [:show :rig :fixtures] [:show :cues]])
+
+(def ^:private connections-paths
+  [[:show :cues] [:show :transport]
+   [:show :settings :output :presentation] [:show :settings :controllers :push-display]])
+
+(defn- expressive-panel [db] [expressive/panel (:show db)])
+
+(def ^:private kept-mounted
+  "Views that stay mounted, hidden, while another view shows."
+  #{:perform :library :assistant})
+
+(defn- view-content
+  "One view's content for `db`, whose current view is `view`. The main page
+  and a detached view's window (#669) render the same content. Each panel
+  reads its own slice of app-db, with `db`'s current view in place of the
+  main page's: a view in its own window is the current view there. A view
+  reads the current view only to compare it with itself, so a hidden view
+  sees one constant and navigating between other views leaves it alone."
+  [db view]
+  (let [as {[:ui :view] (if (= view (get-in db [:ui :view])) view ::elsewhere)}]
+    (case view
+      :perform [perform-view as]
+      :compose [db-slice/view-as as composition-paths composition-view]
+      :rig [db-slice/view-as as rig-paths rig-view]
+      :library [db-slice/view-as as definition-paths definition-view]
+      :assistant [db-slice/view-as as chat-paths chat/panel]
+      :connections [:<> [db-slice/view connections-paths connections/panel]
+                    [db-slice/view [[:show]] expressive-panel]]
+      :develop [with-db workspace/panel]
+      :debug [debug/panel]
+      nil)))
+
+(defn- main-area [db]
+  (let [error (or (get-in db [:show :status :error :message]) (get-in db [:connection :error]))
+        connected? (get-in db [:connection :connected?])
+        current (get-in db [:ui :view])
+        detached (set (view-tabs/detached-views db))]
+    [:main#main (merge {:tab-index -1} (view-tabs/panel-attributes db))
+     (when (or error (not connected?))
+       [:div#connection-banner.connection-banner {:role "status"}
+        (or error "Connecting to the studio. Cue controls become available when the show is ready.")])
+     [db-slice/view folder-notice-paths folder-notice]
+     ;; A detached view renders only in its own window, never here as well.
+     ;; Views in navigation order, from the one route table.
+     (for [view (view-tabs/views)
+           :when (and (not (detached view)) (or (kept-mounted view) (= view current)))]
+       (with-meta (view-content db view) {:key view}))
+     (when (detached current) [view-tabs/placeholder db current])
+     [view-tabs/windows db view-content]
+     [footer]]))
+
+(rf/reg-sub ::checkpoint-props (fn [db _] (checkpoints/view-props db)))
+
+(defn- checkpoint-panel [] [checkpoints/panel @(rf/subscribe [::checkpoint-props])])
+
+(rf/reg-sub ::action-cell (fn [db _] (get-in db [:ui :action-cell])))
+
+(defn- cue-actions-dialog
+  "The cue actions dialog reads the whole db, but only while it is open."
+  []
+  (when @(rf/subscribe [::action-cell]) [with-db cue-actions]))
+
+(rf/reg-sub ::toast (fn [db _] (get-in db [:ui :toast])))
+
 (defn studio []
-  (let [db @(rf/subscribe [:studio/db])
-        error (or (get-in db [:show :status :error :message]) (get-in db [:connection :error]))
-        connected? (get-in db [:connection :connected?])]
+  (let [toast @(rf/subscribe [::toast])]
     [:<>
      [:a.skip {:href "#main"} "Skip to show controls"]
-     [sidebar db]
-     [:div.workspace [topbar db]
-      [:main#main {:tab-index -1}
-       (when (or error (not connected?))
-         [:div#connection-banner.connection-banner {:role "status"}
-          (or error "Connecting to the studio. Cue controls become available when the show is ready.")])
-       [perform-view db]
-       (when (= :compose (get-in db [:ui :view])) [composition-view {:ui (:ui db) :show (select-keys (:show db) [:cues :effects :compositions])}])
-       (when (= :rig (get-in db [:ui :view])) [rig-view (select-keys db [:ui :show :server-presentation :session])])
-       [definition-view {:ui (:ui db) :show (select-keys (:show db) [:effects :cues :pages :runtime-id :show-id :epoch])}]
-       [chat/panel db]
-       (when (= :connections (get-in db [:ui :view])) [:<> [connections/panel {:show (select-keys (:show db) [:cues :transport])}]
-              [expressive/panel (:show db)]])
-       (when (= :develop (get-in db [:ui :view])) [workspace/panel db])
-       (when (= :debug (get-in db [:ui :view])) [debug/panel])
-       [footer db]]]
-     [cue-actions db] [prompt-dialog db] [checkpoints/panel (checkpoints/view-props db)] [operator-history] [repl/console-view]
-     (when-let [toast (get-in db [:ui :toast])]
+     [db-slice/view sidebar-paths sidebar]
+     [:div.workspace [db-slice/view topbar-paths topbar] [db-slice/view view-tabs-paths view-tabs/strip]
+      [db-slice/view main-paths main-area]]
+     [cue-actions-dialog] [prompt-dialog] [checkpoint-panel] [operator-history] [repl/console-view]
+     (when toast
        [:div#toast.toast {:class (when (:error? toast) "error") :role "status" :aria-live "polite"} (:message toast)])]))

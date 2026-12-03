@@ -4,6 +4,7 @@
             [afterglow.render.frame :as render]
             [afterglow.render.photometry :as photometry]
             [tolglow.automation.prediction :as prediction]
+            [tolglow.autopilot.signal :as signal]
             [tolglow.lighting-budget.allocation :as allocation]
             [tolglow.lighting-capacity :as capacity]))
 
@@ -42,10 +43,20 @@
   (every? (fn [id] (= (get-in previous [:members id]) (get-in groups [id :fixture-ids])))
           (keys (:groups config))))
 
+(defn- resolve-limits [model config]
+  (let [resolve-rule (fn [rule]
+                       (let [limit (:limit rule)]
+                         (if (map? limit)
+                           (assoc rule :limit (-> (signal/value model limit) (min 1.0) (max 0.0)))
+                           rule)))]
+    (cond-> config
+      (:global config) (update :global resolve-rule)
+      (seq (:groups config)) (update :groups update-vals resolve-rule))))
+
 (defn prepare-frame-context
   "Reuse the immutable patch, rule and group compilation while a show runs."
   [previous model patch meter-plan]
-  (let [config (get-in model [:settings :lighting-budget])
+  (let [config (resolve-limits model (get-in model [:settings :lighting-budget]))
         groups (get-in model [:extensions :tolglow.lighting-scenes/control :groups])]
     (if (and (identical? patch (:patch previous)) (identical? meter-plan (:meter previous))
              (= config (:config previous)) (same-group-members? previous config groups))
@@ -85,6 +96,16 @@
 (defn- visible-levels [ctx frame]
   (when (:check-visible? ctx)
     (capacity/local-brightnesses (:meter ctx) (:universes frame))))
+
+(defn measure-delivery
+  "Refresh budget telemetry after a later stage attenuates the packed frame.
+  Keep the original request as the basis for used and shed comparisons."
+  [{:keys [scopes meter watts] :as ctx} requested delivered]
+  (assoc delivered :lighting-budget
+         (allocation/report scopes watts
+                            (capacity/emitter-drives meter (:universes requested))
+                            (capacity/emitter-drives meter (:universes delivered))
+                            (visible-levels ctx requested) (visible-levels ctx delivered))))
 
 (defn apply-frame
   "Apply caps after ordinary effects, response and master. The reported watts

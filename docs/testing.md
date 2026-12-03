@@ -38,6 +38,11 @@ runner source in each repository lists the namespaces actually selected.
 “Pure” names the lane: it includes bounded executor and loopback HTTP tests in
 addition to pure functions. It does not mean every test is free of local IO.
 No real OLA service, lights, MIDI ports or controller hardware is activated.
+Inside a clojure.test run, `recovery/default-directory` is a temporary
+directory of the test JVM, so a test that starts a show without a recovery
+directory never reads or rewrites the operator's own recovery files. QA
+harnesses under `dev/` start their shows with `:recovery false` or a temporary
+directory.
 
 ## Observed checkpoints
 
@@ -162,11 +167,16 @@ See [compatibility repairs](compatibility-progress.md) and the historical/curren
   transport cleanup. Native Wayang/MIDI/OSC activation remains opt-in and was
   not performed in tests. Tethered Push 3 display routing also has a libusb
   recording backend and native-size raster replay. See [physical qualification](push-display-packaging.md#tethered-push-3).
+  The early libusb start is tested with Afterglow's background start replaced, and
+  with the real one pointed at a missing library. Tests never scan USB.
 - **Authoring/integration:** deterministic definitions/compilation/composition,
   constrained seeded policy, schema-aware mappings, provider stream parsing,
   actual local HTTP cancellation/timeout and scripted tool calls against the
-  real reducer. Full Live-side clips, audio devices and external providers are
-  not exercised by a protocol or loopback test.
+  real reducer. Agent wire replies are checked statically against Claude's
+  structured-output limits and run from recorded provider replies into the owner
+  ([agent wire form](agent-wire.md)); one live compile per provider remains a
+  manual check at #862. Full Live-side clips, audio devices and external
+  providers are not exercised by a protocol or loopback test.
 
 The current re-frame app has actual browser evidence for cue/parameter control,
 multitouch and cancellation, keyboard/long-press menus, real Neovim WASM edits and
@@ -174,6 +184,19 @@ publish, musical pause/resume, typed macro slots, fixture create/import/patch,
 rig drag/keyboard edits and saved truss properties reaching WebGL uniforms.
 Desktop, iPad-size and phone-size viewports were exercised. Viewport emulation
 is not a physical iPad Safari test. A new Connections view is a subsequent gate.
+
+Two manual Neovim gates need a production build (`npm run studio:build`) and a
+capture-only host. `STUDIO_URL=<origin> node test/studio/bruvbox_browser.cjs`
+checks the theme, the pinned cue buffer, versioned findings, reload/close/reopen,
+remount and bounded state. `node dev/studio/code-cue-recovery-qa.mjs <origin>
+<capture-dir>` edits a running cue invalidly in Neovim, through the pinned engine
+with the host as validator and through the Definitions editor, and checks that the
+running instance keeps its last good version until a valid edit replaces it. In the
+Definitions editor it also checks the status at each step: selecting Neovim leaves it
+clean, a publication reply survives the later delivery of the published text, and a
+different edit marks the definition unpublished. Both
+take `CHROMIUM_PATH`. Headless Chromium is not the packaged app's WKWebView,
+Safari or a terminal Neovim.
 
 The [GPU experiment](gpu-experiment.md) passed eight oracle cases/992 compared
 components and nine lifecycle groups in Chromium 156 with **software SwiftShader**.

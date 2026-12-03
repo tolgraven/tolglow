@@ -12,7 +12,8 @@ Configure the start view under `[:settings :controllers :push-display]` in the s
 
 Connect Push 2 with `:cue-variations? true` to use the overlay for the
 selected running cue. Press **Note** to cycle through full states, parameter
-rows and the regular pads. The generated pads are amber. Parameter rows follow
+rows, [knob looks](linked-knobs.md#knob-looks) and the regular pads. With no
+cue selected, **Note** opens knob looks directly. The generated pads are amber. Parameter rows follow
 the authored parameter order and Page Left and Right move through extra rows.
 Press a generated pad to apply its prospective authored state to the selected
 instance in one command.
@@ -45,8 +46,8 @@ buttons in your captured `:layout`.
 
 | Action | Control |
 | --- | --- |
-| `:variation/cycle` | Cycle full states, parameter rows and regular cues. |
-| `:variation/record` | Hold while pressing Cycle to append, or while pressing a saved pad to overwrite. |
+| `:variation/cycle` | Cycle full states, parameter rows, [knob looks](linked-knobs.md#knob-looks) and regular cues. |
+| `:variation/record` | Hold while pressing Cycle to append, or while pressing a saved pad (cue state or knob look) to overwrite. |
 | `:variation/ratio-mode` | Toggle Preferred and Free. |
 | `:variation/previous-page`, `:variation/next-page` | Move through extra parameter rows. |
 
@@ -55,11 +56,43 @@ choices from saved states. Choose a pad once the corresponding frame arrives.
 A cue pad held before entering the overlay keeps its release binding. This
 route was exercised with injected MIDI and USB transfers.
 
+With those options, touch an encoder bound to the selected cue's beat-ratio
+parameter while the cue grid is open. The chooser names the cue captured at
+touch and shows exact ratios in the top two captured pad rows. Preferred keeps
+the common grid positions. Free fills available pads with additional exact
+ratios and includes the current exact ratio when there is room. Both modes
+honor the parameter bounds and ratio component limits. Tap a shown pad to choose it.
+Several changes from the pads or turns of that encoder share one Undo step
+when you lift. Lifting returns to the cue grid. Accent-touch retains its
+temporary audition behavior, and a second encoder keeps its own control.
+Push 2 uses the ratio encoder and Cue variations controls above. In touch
+Studio, open the running cue's **Detail → Cue variations** and enter the
+numerator and denominator.
+
+Touch an encoder bound to a color or gradient on the selected running cue
+to open its swatches. The columns vary hue and the rows vary lightness. The
+bottom row gives neutral shades from black to white when the schema allows
+the full range. Tap a swatch after the palette appears. A color uses the last
+choice. For a gradient, the first tap starts a new ramp and each distinct pad
+adds a stop in press order. The screen numbers the stops and shows the draft.
+One stop gives a solid color. Multiple stops are spaced evenly across the ramp.
+
+Lift the encoder to apply the draft as one Studio Undo step and return to the
+cue grid. Pads that were held through the transition must lift before they can
+trigger cues again. The palette uses fixed swatches in Poly and Mono
+Aftertouch. The screen shows the swatch colors. Pad LED messages use the closest
+color in the connection's `:pad-leds :palette`. Per-pad MPE Glide and Slide and
+physical pad, LED and on-device display verification for these palettes remain
+open in [#529](https://github.com/tolgraven/tolglow/issues/529).
+
 ```clojure
 (let [options {:instance-id instance-id :layout :full :seed 0}
       preview (show/cue-variation-preview runtime options)
       selection (select-keys preview [:basis :layout :seed :row-page :instance-id])]
   (show/submit! runtime (assoc selection :op :cue-variation/apply :position [0 1])))
+
+(show/submit! runtime {:op :cue-variation/ratio-set :instance-id instance-id
+                       :param :period :numerator 4 :denominator 3})
 ```
 
 The REPL, Studio and Push use the same cue projection and commands. A projection

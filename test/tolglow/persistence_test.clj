@@ -52,11 +52,14 @@
                           :held {36 {:instance-id id :command-id "pending"}}
                           :clip-links {:ember {:track-id "lighting" :clip-id "verse"}}
                           :recorded #{[:main 0 "old"]} :record-order [[:main 0 "old"]]))
-        auto (assoc (policy/initial-state 12345 4000 "auto-before")
+        auto (assoc (policy/record-launch (policy/initial-state 12345 4000 "auto-before") id (get-in model [:instances id]))
                     :tick 7 :epoch 0 :owned-instance-ids [id "0:ended"]
+                    :section {:id :verse :index 2 :run 1
+                              :timer (time/start {:bars 4} {:beat 8 :time-ms 4000 :meter time/default-meter})}
                     :interval-timer (time/start {:bars 2} {:beat 8 :time-ms 4000 :meter time/default-meter}))]
     (assoc (:model held)
-           :auto {:enabled? true :config {:interval {:bars 2} :count 1 :scope :all} :state auto}
+           :auto {:enabled? true :config {:interval {:bars 2} :count 1 :scope :all
+                                          :sections [{:id :verse :length {:bars 4}}]} :state auto}
            :integrations {:ableton bridge :audio {:input-gain 0.8} :extensions {:vendor/mapping {:version 3}}}
            :responses [{:id :response :select {:instance-ids [id]} :params [:level]
                         :envelope {:attack {:beats 1}} :state {:started-at-ms 4000 :started-at-beat 8}}]
@@ -398,6 +401,9 @@
     (is (= {:adapter :restore :epoch 10} (:source held)))
     (is (= :held (:launch-mode held)))
     (is (= (get-in model [:auto :state :interval-timer]) (:interval-timer auto-state)))
+    (is (= (get-in model [:auto :state :section]) (:section auto-state)))
+    (is (every? ids (map :instance-id (:owned-launches auto-state))) "launch records follow the rekeyed instance")
+    (is (= 1 (count (:commands (policy/stop-plan result auto-state 4000)))))
     (is (every? ids (map :instance-id (:commands (policy/stop-plan result auto-state 4000)))))))
 
 (deftest ableton-links-and-configuration-roundtrip-with-fresh-live-session
@@ -426,6 +432,24 @@
     (is (not= old-id new-id))
     (is (clojure.string/starts-with? new-id "10:"))
     (is (= :releasing (get-in next-model [:instances old-id :phase])))))
+
+(deftest restored-sequence-resumes-from-an-empty-step-without-a-launch-token
+  (let [definition {:id :steps :mode :sequence
+                    :slots [{:id :rest :kind :empty :duration {:beats 1/2}}
+                            {:id :muted :cue-id :ice :duration {:beats 1/2} :muted? true}
+                            {:id :cue :cue-id :sage}]}
+        running (-> (demo/model) (composition/save definition)
+                    (composition/start :steps 0) (composition/advance 0))
+        model (restored running)
+        muted (-> model (assoc-in [:transport :beat] 1/2) (composition/advance 250))
+        audible (-> muted (assoc-in [:transport :beat] 1) (composition/advance 500))
+        instance-id (first (vals (:composition-tokens audible)))]
+    (is (= :rest (get-in model [:composition-runs :steps :playback :slot-id])))
+    (is (= {:beats 1/2} (get-in model [:compositions :steps :slots 0 :duration])))
+    (is (empty? (:composition-tokens model)))
+    (is (true? (get-in muted [:composition-runs :steps :playback :muted?])))
+    (is (empty? (:composition-tokens muted)))
+    (is (= :sage (get-in audible [:instances instance-id :cue-id])))))
 
 (deftest restoring-a-paused-transport-does-not-fast-forward-musical-timers
   (let [model (-> (rich-model) (assoc-in [:transport :playing?] false))
@@ -675,3 +699,174 @@
         instance (first (vals (:instances result)))]
     (is (= (:ui/layout effect) (get-in instance [:definition :ui/layout])))
     (is (= (:ui/layout cue) (get-in result [:registry :cues :breathe :ui/layout])))))
+
+(deftest gradient-definitions-survive-a-show-roundtrip
+  (let [base (demo/model)
+        wash [{:position 0 :color [1 0 0]} {:position 1/2 :color [0 1 0]} {:position 1.0 :color [0 0 1]}]
+        effect (-> (get-in base [:registry :effects :breathe])
+                   (assoc :version 2)
+                   (assoc-in [:params :wash] {:type :gradient :default wash}))
+        published (:model (command base :effect {:op :registry/publish :kind :effects :definition effect}))
+        running (command published :launch {:op :cue/launch :cue-id :breathe
+                                            :launch {:params {:wash [(first wash)]}}})
+        result (files/thaw base (files/read-string (files/write-string (:model running))))
+        instance (first (vals (:instances result)))]
+    (is (= (:params effect) (get-in result [:registry :effects :breathe :params])))
+    (is (= wash (get-in result [:registry :effects :breathe :params :wash :default])))
+    (is (= [(first wash)] (get-in instance [:params :wash])))
+    (let [document (-> (files/freeze published)
+                       (assoc-in [:model :registry :effects :breathe :params :wash :default] [(last wash) (first wash)])
+                       (assoc-in [:model :registry :versions [:effects :breathe 2] :params :wash :default]
+                                 [(last wash) (first wash)]))]
+      (is (thrown? clojure.lang.ExceptionInfo (files/thaw base document))
+          "an out-of-order saved gradient is rejected on open"))))
+
+(def ^:private dangling-v1
+  "An effect whose dimmer reads parameter :p (#703)."
+  {:id :dangling :version 1 :name "Dangling"
+   :params {:p {:type :number :default 0.5 :bounds [0 1]}}
+   :outputs {:color {:op :const :value [1 0.5 0.2]} :dimmer {:op :param :key :p}}})
+
+(def ^:private dangling-v2
+  "A revision that drops :p while the dimmer still reads it."
+  (assoc dangling-v1 :version 2 :params {:q {:type :number :default 0.1 :bounds [0 1]}}))
+
+(def ^:private dangling-reference
+  {:path [:outputs 1 :value :key] :message "Expression references an unknown parameter"})
+
+(deftest owner-refuses-a-revision-that-drops-a-referenced-parameter
+  (let [runtime (show/create-runtime {:workers 1 :workspace-options nil})
+        model #(:model @(:state runtime))
+        request (fn [time type payload]
+                  (let [receipt (show/submit! runtime type payload)]
+                    (show/tick! runtime time)
+                    (deref receipt 1000 ::missing)))]
+    (try
+      (is (= :accepted (:status (request 0 :command {:op :registry/publish :kind :effects
+                                                     :definition dangling-v1}))))
+      (testing "a raw owner command (REPL, subscribers, compositions) is refused with the dangling path"
+        (let [ack (request 20 :command {:op :registry/publish :kind :effects :definition dangling-v2})]
+          (is (= :rejected (:status ack)) (pr-str ack))
+          (is (= :invalid-definition (:code ack)))
+          (is (= "Expression references an unknown parameter" (:message ack)))
+          (is (= [dangling-reference] (get-in ack [:details :errors])))))
+      (testing "the Studio editor and agent publish_effect route is refused the same way"
+        (let [ack (request 40 :definition {:kind :effects :definition dangling-v2})]
+          (is (= :rejected (:status ack)) (pr-str ack))
+          (is (= [dangling-reference] (get-in ack [:details :errors])))))
+      (is (= dangling-v1 (dissoc (get-in (model) [:registry :effects :dangling]) :imported-prefabs)))
+      (is (nil? (get-in (model) [:registry :versions [:effects :dangling 2]])))
+      (testing "the show still backs up and restores"
+        (let [restored (files/thaw (model) (files/freeze (model)))]
+          (is (= 1 (get-in restored [:registry :effects :dangling :version])))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-show-already-holding-a-dangling-revision-names-it-and-recovers
+  ;; Older owners admitted the revision through Afterglow's publish alone. The
+  ;; control model below takes that same route to recreate such a show.
+  (let [base (:model (command (demo/model) :v1 {:op :registry/publish :kind :effects :definition dangling-v1}))
+        broken (:model (command base :v2 {:op :registry/publish :kind :effects :definition dangling-v2}))]
+    (testing "the backup names the broken definition and the dangling reference"
+      (let [error (try (files/freeze broken) nil (catch clojure.lang.ExceptionInfo e e))]
+        (is (some? error))
+        (is (= :invalid-show (:persistence/error (ex-data error))))
+        (is (= [(update dangling-reference :path (partial into [:registry :effects :dangling]))]
+               (:errors (ex-data error))))))
+    (testing "publishing a corrected revision makes the show back up again, history intact"
+      (let [fixed (assoc dangling-v1 :version 3)
+            repaired (:model (command broken :v3 {:op :registry/publish :kind :effects :definition fixed}))
+            document (files/freeze repaired)
+            restored (files/thaw base document)]
+        (is (= dangling-v2 (get-in document [:model :registry :versions [:effects :dangling 2]]))
+            "the superseded revision is kept verbatim")
+        (is (= fixed (get-in restored [:registry :effects :dangling])))
+        (is (= dangling-v2 (get-in restored [:registry :versions [:effects :dangling 2]])))
+        (testing "a cue pinned to the broken revision could launch it, so the backup names that revision"
+          (let [cue {:id :pinned :version 1 :effect-id :dangling :effect-version 2 :params {}}
+                pinned (:model (command repaired :pin {:op :cue/put :cue cue}))
+                error (try (files/freeze pinned) nil (catch clojure.lang.ExceptionInfo e e))]
+            (is (= [(update dangling-reference :path (partial into [:registry :versions [:effects :dangling 2]]))]
+                   (:errors (ex-data error))))))))))
+
+(deftest owner-refuses-a-cue-or-revision-the-backup-would-refuse
+  ;; The backup now keeps a superseded revision that does not compile (#703).
+  ;; The owner must not let a later command make the show unsaveable again.
+  (let [base (:model (command (demo/model) :v1 {:op :registry/publish :kind :effects :definition dangling-v1}))
+        legacy (-> (:model (command base :v2 {:op :registry/publish :kind :effects :definition dangling-v2}))
+                   (command :v3 {:op :registry/publish :kind :effects :definition (assoc dangling-v1 :version 3)})
+                   :model)
+        runtime (show/create-runtime {:workers 1 :workspace-options nil})
+        model #(:model @(:state runtime))
+        request (fn [time type payload]
+                  (let [receipt (show/submit! runtime type payload)]
+                    (show/tick! runtime time)
+                    (deref receipt 1000 ::missing)))]
+    (try
+      (is (= :accepted (:status (request 0 :import {:source (pr-str (files/freeze legacy))}))))
+      (is (= dangling-v2 (get-in (model) [:registry :versions [:effects :dangling 2]])))
+      (testing "a cue may not pin the superseded revision that does not compile"
+        (let [ack (request 20 :command {:op :cue/put :cue {:id :pinned :effect-id :dangling :effect-version 2 :params {}}})]
+          (is (= [:rejected :invalid-definition] [(:status ack) (:code ack)]) (pr-str ack))
+          (is (= [[:effect-version]] (map :path (get-in ack [:details :errors]))))
+          (is (= [dangling-reference] (get-in ack [:details :errors 0 :effect-errors]))))
+        (let [ack (request 40 :command {:op :registry/publish :kind :cues
+                                        :definition {:id :pinned :version 1 :effect-id :dangling :effect-version 2 :params {}}})]
+          (is (= :invalid-definition (:code ack)) (pr-str ack))))
+      (testing "a cue/put the backup would refuse is refused with its path"
+        (let [ack (request 60 :command {:op :cue/put :cue {:id :aimed :effect-id :dangling :params {} :targets "nope"}})]
+          (is (= :invalid-definition (:code ack)) (pr-str ack))
+          (is (= [[:targets]] (map :path (get-in ack [:details :errors]))))))
+      (testing "an expression the compiler cannot read is an :invalid-definition, not a stray exception"
+        (let [ack (request 80 :command {:op :registry/publish :kind :effects
+                                        :definition (assoc dangling-v1 :version 4 :outputs {:dimmer {:op :add :args 0}})})]
+          (is (= :invalid-definition (:code ack)) (pr-str ack))
+          (is (= [[]] (map :path (get-in ack [:details :errors]))))))
+      (testing "pinning a revision that compiles still works"
+        (is (= :accepted (:status (request 100 :command {:op :cue/put :cue {:id :pinned :effect-id :dangling
+                                                                            :effect-version 1 :params {}}})))))
+      (is (nil? (get-in (model) [:registry :cues :aimed])))
+      (is (= 1 (get-in (model) [:registry :cues :pinned :effect-version])))
+      (is (= 3 (get-in (files/thaw base (files/freeze (model))) [:registry :effects :dangling :version]))
+          "every command the owner accepted leaves a show that saves and restores")
+      (finally (show/stop! runtime)))))
+
+(deftest shows-saved-before-strict-auto-configs-still-load
+  ;; Master stored the auto request verbatim, so a REPL or agent call could save
+  ;; settings this planner does not know (#217). Such a show restores: unknown
+  ;; settings are set aside verbatim and written back on the next save, and a
+  ;; config that still cannot run restores switched off with its ownership kept.
+  (let [model (rich-model)
+        legacy (fn [config]
+                 (-> (files/freeze model)
+                     (assoc-in [:model :auto :config] config)
+                     (update-in [:model :auto :state] dissoc :base-seed :owned-launches :section)))
+        current (assoc (demo/model) :epoch 9 :revision 200 :time-ms 9000)
+        saved-config {:interval {:bars 2} :count 1 :scope :all :note "from an agent" :mood :calm
+                      ;; Looks like instance references; restore must not rekey it.
+                      :linked {:instance-ids ["0:1" "zz"] :instance-id "0:1" :owner-id "auto-before"}
+                      :sections [{:id :verse :length {:bars 4} :config {:count 1 :newer-setting [1 2]}}]}
+        extra (files/thaw current (legacy saved-config))
+        broken (files/thaw current (legacy {:interval {:bars 2} :count 1 :scope :all :intent :bright}))]
+    (is (true? (get-in extra [:auto :enabled?])))
+    (is (= {:interval {:bars 2} :count 1 :scope :all :sections [{:id :verse :length {:bars 4} :config {:count 1}}]}
+           (get-in extra [:auto :config])))
+    (is (= {:config {:note "from an agent" :mood :calm
+                     :linked {:instance-ids ["0:1" "zz"] :instance-id "0:1" :owner-id "auto-before"}}
+            :sections {:verse {:newer-setting [1 2]}}}
+           (get-in extra [:auto :unrecognized])))
+    (is (some #(= :restored-without-settings (:reason %)) (get-in extra [:auto :reasons])))
+    (testing "the next save writes the set-aside settings back, verbatim"
+      (let [document (files/freeze extra)]
+        (is (= saved-config (get-in document [:model :auto :config])))
+        (is (not (contains? (get-in document [:model :auto]) :unrecognized)))
+        (is (= (get-in extra [:auto :config]) (get-in (files/thaw current document) [:auto :config])))))
+    (testing "a config that cannot run restores off, still owning its looks"
+      (is (false? (get-in broken [:auto :enabled?])))
+      (is (some #(= :restored-disabled (:reason %)) (get-in broken [:auto :reasons])))
+      (let [state (get-in broken [:auto :state])
+            ids (set (keys (:instances broken)))]
+        (is (= 1 (count (:owned-instance-ids state))))
+        (is (every? ids (:owned-instance-ids state)))
+        (is (= (:owner-id state) (get-in broken [:instances (first (:owned-instance-ids state)) :source :session-id]))
+            "the restored look still names the auto session")
+        (is (= 1 (count (:commands (policy/stop-plan broken state 9000)))) "Stop can end it")))))

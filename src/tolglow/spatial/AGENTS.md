@@ -10,3 +10,20 @@ registry, launch and restore operations. Afterglow resolves per-head optical
 weights and blends native groups. The host supplies immutable previous-frame
 observations and keeps the optical reader out of saved state. A faulty shape
 affects only its own cue. [Volume cue regressions](../../../test/tolglow/spatial_cues_test.clj)
+Read and commit the revision each instance runs. A pending hot reload's
+fields are frame inputs and masks only, selected by the engine's
+`:reload-inputs`; never shape leases or bodies from a revision the engine has
+not accepted. [Reload regressions](../../../test/tolglow/spatial_reload_test.clj)
+
+A static sphere or rounded-box cue may declare a `:personality` input. Resolve
+it from the frame's model with `tolglow.personalities/input-choice` and keep
+the authored shape when it returns nil. The draw uses the cue ID, never an
+instance ID, so a restored show renders the same bytes.
+[Personality input regressions](../../../test/tolglow/personalities_host_test.clj)
+
+`sampling.clj` owns the show's field-sampling workers. It slices a large patch
+into contiguous ranges, runs Afterglow's public samplers on each range and
+replays the hits in the serial insertion order. Keep per-head arithmetic in
+Afterglow. Every task finishes before `sample` returns, and a failure is
+rethrown as the worker threw it. Compare any change with the serial sampler
+for entries and iteration order. [Sampler regressions](../../../test/tolglow/spatial/sampling_test.clj)

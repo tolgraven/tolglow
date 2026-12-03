@@ -12,19 +12,39 @@ advances an oscillator, opens a device, or creates synthetic readings.
 | Numeric min/max/current/unit | Shared SVG rotary, endpoints, units, exact-value field and accessible range | Bounds, bipolar zero, integer steps, rapid keyboard repeats and real pointer operations pass |
 | Base versus modulated value | Optional base/effective markers from actual modulation projection | No invented ghost values; Push needs the corresponding host metadata |
 | Choice and enum | Selected label, adjacent options and selection position | Numeric choice storage preserved; optimized passive display checked |
+| Waveform shape choice | Registered waveform glyphs: a radio group in Studio, the selected shape over a glyph strip on Push | Glyphs sampled from the registered definitions on the server and matched by one shared function (#655); other enums stay text |
 | Boolean | Explicit switch and On/Off label | Rendering verified; physical controller behavior has its own lane |
-| Color/vector/range | Swatch, bounded component tracks and range endpoints | Push shows the component controlled by its encoder; richer web component pickers remain open |
+| Color/vector/range | Colour swatch with component gradient tracks, bounded vector component tracks and range endpoints | Push marks the hue, saturation or brightness component its encoder turns; a colour never opens the 3D vector widget (#655); richer web component pickers remain open |
 | Generated waveform | Always-visible compact result plus slope, angular velocity, jagginess, cycles and sample detail | Actual Ring preview changes when another live parameter changes; 513-sample detail and selector verified |
+| Musical grid | Beat, bar and phrase lines behind signal previews, the waveform picker and history plots, in units chosen by the signal period | One shared projection from the period, the meter and the transport origins (#655); a plot without supplied meter draws none |
 | Push generated waveform | Shared sparkline consumes supplied `:preview-samples` | Actual JVM helper → Node → Chromium → PNG capture changes the pulse shape after a live parameter command |
 | Captured audio | Actual peak windows, fixed amplitude, low/mid/high energy colors and supplied beat/bar markers | Timed signed-16 PCM source exercised the production capture/analyzer pipeline, web scope and Push layout |
 | Push audio mode | Full-width audio scope with eight compact encoder value columns | Actual 960×160 browser screenshot; capture data supplied from the real audio endpoint |
 | Push navigation | Parameter-bank range, active-effect position/dots, fine mode, touched encoder and selected component | Bounded projection and optimized passive rendering verified; no device commands originate in the view |
 | Multiple effects | Independent cards/parameters/system actions, compact/full grid with all coordinates | Six real instances exercised; desktop, iPad-width and phone-width checks pass |
 
-The historical pre-migration waveform widget mentioned by the user has not been
-identified in the available historical web sources. These checks audit the
-preceding implementation in this workspace. Historical interaction parity still
-requires its source or a reliable capture before that broader requirement closes.
+## Historical waveform comparison
+
+- The [Afterglow cue visualizer](https://github.com/tolgraven/afterglow/blob/2b89cfa1/src/afterglow/controllers/ableton_push_2.clj#L1533)
+  sampled the cue around a fixed center marker with distinct beat, bar and phrase
+  marks. [Tolglow effects](https://github.com/tolgraven/tolglow/blob/01146ece7731ec06aa1ee6409342373096c8e0dc/tolglow/cue.clj#L169)
+  supplied the visualizer with current cue variables. Its `multi-lfo` helper and
+  active visualizer were separate source behaviors.
+- The pinned [tolglow-web widgets](https://github.com/tolgraven/tolglow-web/blob/2b588435a37812628fa48617f3d57d60acb15bce/src/cljs/tolglow_web/views/ui_component.cljs#L269)
+  cover color and text editing. The pinned frontend has no generated waveform
+  renderer. Its Three.js visualizer displays fixture state.
+- The Studio compact graph follows a registered selector when the captured
+  effect output has a single identifiable musical phase expression. The host
+  samples the selected registry shape one bar either side of the committed
+  beat, including supplied discontinuities. A flat part of that window keeps
+  following the beat so the next change can move back into view. When the
+  effect has no identifiable musical phase, the picker shows the cycle plot. The full
+  derivative view remains cycle-based. The timing marks have separate styles
+  and a fixed center marker, and samples from another clock source or source
+  epoch are hidden.
+- The native and passive Push graphs still show supplied static cycle samples.
+  A moving Push graph and the behavior of any other historical widget outside
+  the pinned sources remain open for #438.
 
 ## Data and lifecycle
 

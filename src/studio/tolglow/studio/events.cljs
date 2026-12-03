@@ -4,14 +4,19 @@
             [re-frame.core :as rf]
             [tolglow.studio.checkpoints :as checkpoints]
             [tolglow.studio.fog-fields :as fog]
+            [tolglow.studio.frame-stream :as frame-stream]
             [tolglow.studio.operator-history :as history]
             [tolglow.studio.projection :as projection]
             [tolglow.studio.page-routes :as pages]
+            [tolglow.studio.pretty :as pretty]
             [tolglow.studio.reactive-editor :as reactive-editor]
             [tolglow.studio.state-socket]
             [tolglow.studio.spatial-drafts :as spatial-drafts]
+            [tolglow.studio.show-window :as show-window]
+            [tolglow.studio.view-tabs :as view-tabs]
             [tolglow.transit :as transit]
-            [tolglow.studio.parameter-widgets :as widgets]))
+            [tolglow.studio.parameter-widgets :as widgets]
+            [tolglow.visualization.control-geometry :as control-geometry]))
 
 (def initial-source
   "{:id :after-hours\n :version 1\n :name \"After hours\"\n :swatch \"#b981a3\"\n :duration {:beats 4}\n :envelope {:attack {:beats 0.125} :release {:beats 1}}\n :params {:level {:type :number :default 0.7 :bounds [0.0 1.0]}}\n :outputs {:color {:op :const :value [0.725 0.506 0.639]}\n           :dimmer {:op :param :key :level}}}")
@@ -24,7 +29,88 @@
   (some (fn [[choice _ grid]] (when (= choice (get-in db [:ui :launch-grid])) grid)) launch-grids))
 
 (def default-preview-settings
-  {:worklight 0.12 :quality "auto" :camera "audience" :lighting-mode "interpolate"})
+  {:worklight 0.12 :quality "auto" :light-budget "auto" :camera "audience" :lighting-mode "interpolate"})
+
+(def light-budgets
+  "Room full-light budget choices: Auto keeps the quality tier's default."
+  ["auto" "4" "8" "12" "16"])
+
+(defn preview-setting-valid? [key value]
+  (case key
+    :worklight (and (number? value) (js/Number.isFinite value) (<= 0 value 1))
+    :bloom (and (number? value) (<= 0 value 2))
+    :grain (and (number? value) (<= 0 value 0.08))
+    :exposure (and (number? value) (<= 0 value 3))
+    :quality (contains? #{"auto" "mobile" "desktop" "high"} value)
+    :light-budget (contains? (set light-budgets) value)
+    :lighting-mode (contains? #{"hold" "interpolate"} value)
+    :camera (contains? #{"audience" "overview"} value)
+    false))
+
+;; Quality and the full-light budget follow this viewer's GPU, so this browser
+;; keeps them. The Mac app's loopback origin changes on every launch, so it
+;; keeps one copy per machine (not per show folder, which travels between
+;; machines) and hands it back in `window.tolglowStudioWindow.roomView`.
+;; Other Room settings last for the page.
+(def room-view-keys [:quality :light-budget])
+
+(def room-view-storage-key "tolglow.studio.room-view")
+
+(defn restore-room-view
+  "Install this viewer's saved Room quality and light budget, dropping invalid values."
+  [db saved]
+  (reduce (fn [db key]
+            (let [value (get saved key)]
+              (cond-> db (preview-setting-valid? key value) (assoc-in [:ui :preview-settings key] value))))
+          db room-view-keys))
+
+(defn- room-view-storage []
+  (try (.-localStorage js/window) (catch :default _ nil)))
+
+(defn decode-room-view
+  "Saved Room view settings from their JSON text, or nil unless it is an object."
+  [text]
+  (try (let [value (some-> text js/JSON.parse (js->clj :keywordize-keys true))]
+         (when (map? value) value))
+       (catch :default _ nil)))
+
+(rf/reg-cofx :studio/room-view-saved
+  (fn [cofx _]
+    (assoc cofx :studio/room-view-saved
+           (decode-room-view
+            (show-window/newest-text (try (:room-view (show-window/host-config)) (catch :default _ nil))
+                                     (try (some-> (room-view-storage) (.getItem room-view-storage-key))
+                                          (catch :default _ nil)))))))
+
+(rf/reg-fx :studio/room-view-store
+  (fn [settings]
+    ;; Both copies carry `savedAt`, so a reload prefers the newer one.
+    (let [text (js/JSON.stringify (clj->js (assoc settings :savedAt (.now js/Date))))]
+      (try (some-> (room-view-storage) (.setItem room-view-storage-key text)) (catch :default _ nil))
+      (show-window/post! {:type "room-view" :room-view text}))))
+
+(defn effective-lights
+  "The full-light budget a Room engine reports (Perform first), or nil before one does."
+  [db]
+  (let [reported (get-in db [:ui :preview-lights])]
+    (or (get reported :perform) (some val reported))))
+
+(defn light-budget-label
+  "Option text. The chosen option names the engine's effective budget, short
+  enough for the narrow Room panel: \"Auto (8)\", \"16 (8 now)\"."
+  [choice chosen? effective]
+  (let [base (if (= "auto" choice) "Auto full lights" (str choice " full lights"))]
+    (cond
+      (not (and chosen? (number? effective))) base
+      (= "auto" choice) (str "Auto (" effective ")")
+      (not= effective (js/parseInt choice 10)) (str choice " (" effective " now)")
+      :else base)))
+
+(rf/reg-event-db :studio/preview-lights
+  (fn [db [_ owner budget]]
+    (if (and (int? budget) (<= 0 budget 16))
+      (assoc-in db [:ui :preview-lights owner] budget)
+      (cond-> db (contains? (get-in db [:ui :preview-lights]) owner) (update-in [:ui :preview-lights] dissoc owner)))))
 
 (def default-builder
   {:id "after-hours" :name "After hours" :color "#b981a3" :level 0.7
@@ -41,7 +127,8 @@
                      :auto? false :status "Ready to create" :result "" :error? false}
         :builder default-builder
         :response-form {:id "performance-envelope" :params "level" :scope "all"
-                        :attack-value 0.5 :release-value 1 :unit "beats" :curve "smoothstep"}
+                        :attack-value 0.5 :decay-value 0 :sustain 1 :release-value 1
+                        :unit "beats" :curve "smoothstep"}
         :auto-form {:interval-value 8 :interval-unit "beats" :count 1 :scope "page" :mode "timed" :duration-value 4 :duration-unit "beats"}
         :rig-draft nil :rig-dirty? false}})
 
@@ -52,7 +139,7 @@
 (defn- dispatch-result [event result] (when event (rf/dispatch (conj event result))))
 
 (def guarded-paths
-  #{"/api/definition" "/api/materials" "/api/rig" "/api/composition" "/api/composition/run"
+  #{"/api/definition" "/api/materials" "/api/rig" "/api/composition" "/api/composition/append" "/api/composition/cards" "/api/composition/run"
     "/api/composition/stop" "/api/import" "/api/auto" "/api/response"
     "/api/response/release" "/api/response/delete" "/api/page/generate" "/api/settings"
     "/api/fixtures/publish" "/api/fixtures/patch"
@@ -61,13 +148,16 @@
     "/api/sensors/stage/start" "/api/sensors/stage/stop"
     "/api/sensors/audience-zone" "/api/sensors/pair" "/api/sensors/configure" "/api/sensors/arm" "/api/sensors/calibrate" "/api/sensors/osc/start" "/api/sensors/osc/stop"
     "/api/repl/eval" "/api/repl/interrupt" "/api/repl/scratch" "/api/repl/session"
-    "/api/patch/save" "/api/patch/enabled"
-    "/api/modulation/start" "/api/modulation/stop" "/api/modulation/hold" "/api/modulation/resume" "/api/modulation/cue"})
+    "/api/patch/save" "/api/patch/enabled" "/api/video/shader/save"
+    "/api/video/shader/edit" "/api/video/shader/undo" "/api/video/shader/redo"
+    "/api/modulation/start" "/api/modulation/stop" "/api/modulation/hold" "/api/modulation/resume" "/api/modulation/cue"
+    "/api/agent-goal"})
 
 (defn guard-request [db request]
   (if (and (:body request) (guarded-paths (:path request)))
     (update request :body #(merge {:expected-epoch (get-in db [:show :epoch])}
-                                  (when-let [runtime (get-in db [:show :runtime-id])] {:runtime-id runtime}) %))
+                                  (when-let [runtime (or (get-in db [:show :runtime-id]) (show-window/runtime-id db))]
+                                    {:runtime-id runtime}) %))
     request))
 (rf/reg-global-interceptor
   (rf/->interceptor
@@ -82,7 +172,13 @@
                      (:fx effects) (update :fx #(mapv (fn [[kind value]]
                                                         [kind (if (= kind :studio/http) (guard-request db value) value)]) %)))))))))
 
-(defn http! [{:keys [path body typed? raw-response? on-success on-failure on-uncertain timeout-ms]}]
+(defn http!
+  "Fetch `path`. `on-success` gets the decoded response; `on-failure` gets an
+  error message. With `json-text?`, a successful JSON response is returned
+  as its original text. With `on-uncertain`, a definite refusal goes to
+  `on-rejection`, when given, as the whole acknowledgement (with its
+  :details), and an uncertain outcome to `on-uncertain`."
+  [{:keys [path body typed? raw-response? json-text? on-success on-failure on-uncertain on-rejection timeout-ms]}]
   (let [controller (js/AbortController.)
         timeout (js/setTimeout #(.abort controller) (or timeout-ms 5000))]
     (-> (js/fetch path
@@ -97,28 +193,33 @@
                      (.then (fn [text]
                               (let [type (or (.get (.-headers response) "content-type") "")
                                     status (.-status response)
+                                    json? (str/includes? type "application/json")
                                     data (cond
                                            (str/includes? type "application/transit+json")
                                            (let [v (transit/decode text)] (if raw-response? v (projection/presentation v)))
-                                           (str/includes? type "application/json")
+                                           json?
                                            (js->clj (js/JSON.parse text) :keywordize-keys true)
                                            :else {:message text})
                                     rejected? (contains? #{:rejected "rejected"} (:status data))]
                                 (if (or (not (.-ok response)) rejected? (:error data))
                                   (throw (if (and on-uncertain (or rejected? (and (<= 400 status 499) (not= 408 status))))
-                                           (ex-info (str (error-message data)) {::definite-http-failure true})
+                                           (ex-info (str (error-message data))
+                                                    (cond-> {::definite-http-failure true}
+                                                      rejected? (assoc ::rejection (assoc data :status :rejected))))
                                            (js/Error. (str (error-message data)))))
-                                  data)))))))
+                                  (if (and json? json-text?) text data))))))))
         (.then #(dispatch-result on-success %))
         (.catch (fn [error]
-                  (if (and on-uncertain (not (::definite-http-failure (ex-data error))))
-                    (rf/dispatch on-uncertain)
-                    (dispatch-result (or on-failure [:studio/failure]) (error-message error)))))
+                  (let [{::keys [definite-http-failure rejection]} (ex-data error)]
+                    (cond
+                      (and on-uncertain (not definite-http-failure)) (rf/dispatch on-uncertain)
+                      (and on-rejection rejection) (rf/dispatch (conj on-rejection rejection))
+                      :else (dispatch-result (or on-failure [:studio/failure]) (error-message error))))))
         (.finally #(js/clearTimeout timeout)))))
 (rf/reg-fx :studio/http http!)
 (rf/reg-fx :studio/scroll-top (fn [_] (.scrollTo js/window #js {:top 0 :behavior "auto"})))
 (rf/reg-fx :studio/send-command
-  (fn [{:keys [op fields epoch session runtime-id on-success on-failure on-uncertain timeout-ms beacon?]}]
+  (fn [{:keys [op fields epoch session runtime-id on-success on-failure on-uncertain timeout-ms beacon? typed?]}]
     (let [payload (merge {:op op :epoch epoch :command-id (str (random-uuid))
                           :source {:adapter "web" :session-id session}} fields
                          (when runtime-id {:runtime-id runtime-id}))]
@@ -126,7 +227,7 @@
         (.sendBeacon js/navigator "/api/command"
                      (js/Blob. #js [(js/JSON.stringify (clj->js payload))] #js {:type "application/json"}))
         (http! {:path "/api/command" :body payload :on-success on-success :on-failure on-failure
-                :on-uncertain on-uncertain :timeout-ms timeout-ms})))))
+                :on-uncertain on-uncertain :timeout-ms timeout-ms :typed? typed?})))))
 (rf/reg-fx :studio/download
   (fn [_]
     (-> (js/fetch "/api/export")
@@ -168,7 +269,9 @@
 
 (defn command [db op fields & [on-success epoch beacon? runtime-id]]
   [:studio/send-command {:op op :fields fields :epoch (or epoch (get-in db [:show :epoch]))
-                        :session (:session db) :runtime-id (or runtime-id (get-in db [:show :runtime-id]))
+                        :session (:session db)
+                        ;; A window bound to its show names that runtime even before the first frame (#669).
+                        :runtime-id (or runtime-id (get-in db [:show :runtime-id]) (show-window/runtime-id db))
                         :on-success on-success :beacon? beacon?}])
 
 (defn notice [message] [:dispatch [:studio/toast message]])
@@ -176,8 +279,6 @@
 (defn slug [value]
   (let [s (-> value str/lower-case str/trim (str/replace #"[^a-z0-9._/-]+" "-") (str/replace #"^-+|-+$" ""))]
     (if (seq s) s "untitled")))
-
-(defn snapshot-order [show] (mapv #(get show % 0) [:epoch :revision :frame-number]))
 
 (defn outstanding-drafts [drafts show]
   (into {} (filter (fn [[_ draft]]
@@ -311,7 +412,10 @@
       db)))
 
 (rf/reg-event-fx :studio/initialize
-  (fn [_ [_ session]] {:db (initial-db session) :studio/open-stream session}))
+  [(rf/inject-cofx :show-window/host) (rf/inject-cofx :view-tabs/saved) (rf/inject-cofx :studio/room-view-saved)]
+  (fn [{host :show-window/host saved :view-tabs/saved room-view :studio/room-view-saved} [_ session]]
+    (let [db (-> (initial-db session) (show-window/install host) (view-tabs/install saved) (restore-room-view room-view))]
+      {:db db :studio/open-stream session :fx [[:view-tabs/listen true] (view-tabs/store-fx db)]})))
 
 (defn- settle-connection-drafts [db old-presentation old-typed]
   (let [show (:show db) owner ((juxt :runtime-id :epoch) show)
@@ -353,12 +457,37 @@
                            (str (count launches) " scheduled launches missed"))
                          (when cause (str " because " cause)) ".")))))
 
+(defn prune-plot-views
+  "Plot view choices (`:plot-views`, keyed [launch-id control]) for launches
+  still in the show; a launch that left takes its choices with it."
+  [views instances]
+  (let [ids (into #{} (map (comp wire-id :id)) instances)]
+    (into {} (filter (fn [[[id] _]] (contains? ids id))) views)))
+
+(declare settle-rig-pending)
+
+(defn settle-agent-goal-draft
+  "Retire a saved draft when the show projection reaches its acknowledged revision."
+  [db]
+  (let [saved-at (get-in db [:ui :agent-goals :awaiting])
+        shown-at (get-in db [:show :revision])]
+    (if (and (some? saved-at) (some? shown-at) (<= saved-at shown-at))
+      (update-in db [:ui :agent-goals] dissoc :draft :awaiting)
+      db)))
+
+(defn- staged-requests-changed? [db show]
+  (and (or (seq (get-in db [:ui :cue-staging :requests])) (get-in db [:ui :cue-staging :error-ref]))
+       (let [before (:show db)]
+         (or (not= (projection/identity-of before) (projection/identity-of show))
+             (not (identical? (:history-command-outcomes before) (:history-command-outcomes show)))
+             (not (identical? (:staged-command-outcomes before) (:staged-command-outcomes show)))
+             (not (identical? (:staged-cues before) (:staged-cues show)))))))
+
 (defn- install-show [db server]
   (let [presentation (projection/presentation (:view server)
                                               (get-in db [:server-projection :view]) (:server-presentation db))
         runtime-changed? (and (:show db) (not= (:runtime-id presentation) (get-in db [:show :runtime-id])))
         drafts (if runtime-changed? {} (outstanding-drafts (:drafts db) presentation))
-        order (snapshot-order presentation)
         show (apply-drafts presentation drafts)
         previous (when (= (projection/identity-of show) (projection/identity-of (:server-presentation db)))
                    (:server-presentation db))
@@ -366,23 +495,29 @@
         page-id (get-in db [:ui :page-id])
         selected (get-in db [:ui :selected-instance])
         epoch-changed? (or runtime-changed? (and (:show db) (not= (get-in db [:show :epoch]) (:epoch show))))
+        reconnecting? (or (:awaiting-full? db) (not (get-in db [:connection :connected?])))
         checkpoint-view-changed? (and (:show-checkpoints db)
                                       (or (not (get-in db [:connection :connected?]))
                                           (not= (projection/identity-of (:view server))
                                                 (projection/identity-of (get-in db [:server-projection :view])))))
-        updated (-> db (assoc :show show :snapshot-order order :drafts drafts :connection {:connected? true}
+        updated (-> db (assoc :show show :drafts drafts :connection {:connected? true}
                              :server-projection server :server-presentation presentation)
                     settle-history
                     spatial-drafts/settle
+                    settle-agent-goal-draft
                     (assoc-in [:ui :page-id] (if (some #(= page-id (:id %)) (:pages show)) page-id (:id (first (:pages show))))))
         updated (settle-connection-drafts updated (:server-presentation db) (get-in db [:server-projection :view]))
         updated (cond-> updated
+                  (seq (:plot-views updated)) (update :plot-views prune-plot-views (:instances show))
                   (checkpoints/replaces-rig-draft? db (:view server)) (assoc-in [:ui :rig-dirty?] false)
                   epoch-changed? (dissoc :ending-holds :section-pattern-request)
                   epoch-changed? (update-in [:ui :definition] dissoc :publishing? :publication)
+                  epoch-changed? (update :ui dissoc :macro-append-intents :typed-page-id :agent-goals)
+                  (and epoch-changed? (get-in db [:ui :macro-picker])) (update :ui dissoc :macro-picker :action-cell)
                   epoch-changed? (update-in [:ui :auto-form] dissoc :target-activity? :activity-target))
         updated (if (some #(= selected (:id %)) (:instances show)) updated
                   (assoc-in updated [:ui :selected-instance] (:id (last (:instances show)))))
+        [updated rig-toast] (settle-rig-pending updated show)
         updated (if (get-in updated [:ui :rig-dirty?])
                   (let [previous (get-in db [:show :rig :room :measured-fog])
                         current (get-in show [:rig :room :measured-fog])]
@@ -394,6 +529,7 @@
                   (assoc-in updated [:ui :rig-draft] (:rig show)))]
     {:db (checkpoints/carry-restore-draft db updated)
      :fx (cond-> []
+           rig-toast (conj [:dispatch (into [:studio/toast] rig-toast)])
            (and (or (:recover-held? updated) (and epoch-changed? (seq (:pointers db))))
                 (or (:awaiting-full? db) epoch-changed? (not= (:revision show) (get-in db [:show :revision]))
                     (not= (:pending-cue-launches show) (get-in db [:show :pending-cue-launches]))))
@@ -404,6 +540,8 @@
            checkpoint-view-changed? (conj [:dispatch [:checkpoints/show-changed]])
            (and (not checkpoint-view-changed?) (checkpoints/queued-result updated))
            (conj [:dispatch [:checkpoints/receipt-pushed]])
+           (and (get-in db [:ui :cue-staging]) (or reconnecting? (staged-requests-changed? db show)))
+           (conj [:dispatch [:tolglow.studio.cue-staging/receipts-pushed reconnecting?]])
            (and (get-in db [:connections :visible?])
                 (or epoch-changed?
                     (not (identical? (:connection-status presentation)
@@ -427,23 +565,56 @@
 (defn- current-stream? [db session id]
   (and (= session (:session db)) (some? id) (= id (:stream-id db))))
 
+(defn- lane-installs
+  "Split an accepted projection into the app-db projection and one whole frame
+  per high-rate lane at the accepted token. view-token names the message that
+  last changed the app-db view."
+  [{:keys [token view] :as state} view-token]
+  (let [[app-view lanes] (frame-stream/split-view view)]
+    [(assoc state :view app-view)
+     (into {} (map (fn [[lane parts]] [lane (frame-stream/frame token view-token view parts)])) lanes)]))
+
 (rf/reg-event-fx :studio/stream-frame
-  (fn [{:keys [db]} [_ session id envelope]]
+  [(rf/inject-cofx :studio/frame-baselines)]
+  (fn [{:keys [db frame-baselines]} [_ session id envelope]]
     (when (current-stream? db session id)
-      (let [current (:server-projection db)
+      (let [current (frame-stream/join-view (:server-projection db) frame-baselines)
             received (if (and (:awaiting-full? db) (not= :full (:kind envelope)))
                        {:status :resync}
                        (projection/receive current envelope))]
-        (case (:status received)
-          :accepted (-> (install-show db (:state received))
-                        (update :db dissoc :awaiting-full?)
-                        (assoc :studio/stream-reply [id {:op :ack :token (:token envelope)}]))
+        (case (if (and (= :accepted (:status received))
+                       (show-window/refuses? db (get-in received [:state :view :runtime-id])))
+                :foreign (:status received))
+          ;; Another show answered on this window's address: never install or acknowledge it.
+          :foreign {:db (assoc db :awaiting-full? true
+                               :connection {:connected? false :error (show-window/refusal-message db)})}
+          ;; High-rate lanes install outside app-db at the same token. The ACK
+          ;; follows both installations; lane consumers hear of the frame only
+          ;; after it, so their work never holds back the next server frame.
+          ;; A patch inside lane-owned subtrees only (clocks, scheduler
+          ;; status, fixture values) leaves app-db untouched: no db write, no
+          ;; subscription recompute, no Reagent render beyond lane readers.
+          :accepted (let [state (:state received)
+                          lanes-only? (and (= :patch (:kind envelope)) (:token current)
+                                           (frame-stream/lane-only? (:changes envelope)))
+                          view-token (if lanes-only? (get-in db [:server-projection :token]) (:token state))
+                          [app-state installs] (lane-installs state view-token)
+                          lane-fx [[:studio/frame-install installs]
+                                   [:studio/stream-reply [id {:op :ack :token (:token envelope)}]]
+                                   [:studio/frame-notify (vec (keys installs))]]]
+                      (if lanes-only?
+                        {:fx lane-fx}
+                        (-> (install-show db app-state)
+                            (update :db dissoc :awaiting-full?)
+                            (update :fx (fnil into []) lane-fx))))
           :duplicate (cond-> {:db (-> db (dissoc :awaiting-full?) (assoc :connection {:connected? true}))
                               :studio/stream-reply [id {:op :ack :token (:token envelope)}]}
                        (and (:awaiting-full? db) (:recover-held? db))
                        (update :fx (fnil conj []) [:dispatch [:studio/reconcile-held]])
                        (and (:awaiting-full? db) (:show-checkpoints db))
                        (update :fx (fnil conj []) [:dispatch [:checkpoints/show-changed]])
+                       (and (:awaiting-full? db) (get-in db [:ui :cue-staging]))
+                       (update :fx (fnil conj []) [:dispatch [:tolglow.studio.cue-staging/receipts-pushed true]])
                        (and (:awaiting-full? db) (get-in db [:connections :visible?]))
                        (assoc :dispatch [:connections/pushed]))
           {:db (assoc db :awaiting-full? true)
@@ -465,6 +636,9 @@
   (fn [db [_ message]] (if (= message (get-in db [:ui :toast :message])) (assoc-in db [:ui :toast] nil) db)))
 (rf/reg-event-fx :studio/failure (fn [_ [_ error]] {:dispatch [:studio/toast (str error) true]}))
 (rf/reg-event-db :studio/ui-set (fn [db [_ path value]] (assoc-in db (into [:ui] path) value)))
+
+(rf/reg-event-db :studio/ui-update (fn [db [_ path f]] (update-in db (into [:ui] path) f)))
+
 (rf/reg-event-db :studio/numeric-edit
   (fn [db [_ field-id text]] (assoc-in db [:ui :numeric-edits field-id] text)))
 (rf/reg-event-db :studio/numeric-blur
@@ -474,11 +648,13 @@
 (rf/reg-event-db :studio/settings-unavailable (fn [db _] (assoc db :settings-supported? false)))
 (defn apply-ui-preferences [db settings]
   (let [prefs (:ui settings) raw-view (:view prefs)
-        view (when (or (string? raw-view) (keyword? raw-view)) (keyword raw-view))]
+        ;; This device's restored tabs choose the opening view before the show's preference.
+        view (or (view-tabs/restored-view db) (when (or (string? raw-view) (keyword? raw-view)) (keyword raw-view)))]
     (cond-> (assoc db :settings-loaded? true :settings-supported? true)
       (and (contains? #{nil :home} (:route-name db)) (pages/views view)) (assoc-in [:ui :view] view)
       (string? (:page-id prefs)) (assoc-in [:ui :page-id] (:page-id prefs))
-      (contains? #{"toggle" "held" "one-shot"} (:launch-mode prefs)) (assoc-in [:ui :launch-mode] (:launch-mode prefs)))))
+      (contains? #{"toggle" "held" "one-shot"} (:launch-mode prefs)) (assoc-in [:ui :launch-mode] (:launch-mode prefs))
+      (contains? prefs :knob-skin) (assoc-in [:ui :knob-skin] (control-geometry/knob-skin (:knob-skin prefs))))))
 (rf/reg-event-fx :studio/settings-received
   (fn [{:keys [db]} [_ settings]]
     (let [updated (apply-ui-preferences db settings)]
@@ -490,7 +666,14 @@
       {:studio/http {:path "/api/settings"
                      :body {:scope "ui" :values {:view (name (get-in db [:ui :view]))
                                                 :page-id (get-in db [:ui :page-id])
-                                                :launch-mode (get-in db [:ui :launch-mode])}}}})))
+                                                :launch-mode (get-in db [:ui :launch-mode])
+                                                :knob-skin (name (control-geometry/knob-skin (get-in db [:ui :knob-skin])))}}}})))
+
+(rf/reg-sub :ui/knob-skin (fn [db _] (control-geometry/knob-skin (get-in db [:ui :knob-skin]))))
+
+(rf/reg-event-fx :studio/set-knob-skin
+  (fn [{:keys [db]} [_ skin]]
+    {:db (assoc-in db [:ui :knob-skin] (control-geometry/knob-skin skin)) :fx [[:dispatch [:studio/persist-ui]]]}))
 (rf/reg-event-fx :studio/set-view
   (fn [_ [_ view]]
     (when (pages/views view) {:studio/navigate [:push view]})))
@@ -503,19 +686,22 @@
         (:settings-loaded? db) (assoc :studio/navigate [:replace (get-in db [:ui :view])]))
 
       (and (pages/views page) (not= page (:route-name db)))
-      {:db (-> db (assoc :route-name page) (assoc-in [:ui :view] page) (assoc-in [:ui :rig-drag] nil))
-       :fx (cond-> [[:dispatch [:studio/release-pointers]] [:studio/scroll-top true]]
-             ;; Initial deep links and the home preference restore are read-only.
-             (pages/views (:route-name db)) (conj [:dispatch [:studio/persist-ui]])
-             (and (= page :assistant) (not (get-in db [:chat :provider]))) (conj [:dispatch [:chat/load]]))
-       :dispatch-later (when (= page :perform) [{:ms 30 :dispatch [:studio/preview-resize]}])})))
+      (let [updated (-> db (assoc :route-name page) (assoc-in [:ui :view] page) (assoc-in [:ui :rig-drag] nil)
+                        (view-tabs/follow-route page (not (pages/views (:route-name db)))))]
+        {:db updated
+         :fx (cond-> [[:dispatch [:studio/release-pointers]] [:studio/scroll-top true]]
+               (:view-tabs updated) (conj (view-tabs/store-fx updated))
+               ;; Initial deep links and the home preference restore are read-only.
+               (pages/views (:route-name db)) (conj [:dispatch [:studio/persist-ui]])
+               (and (= page :assistant) (not (get-in db [:chat :provider]))) (conj [:dispatch [:chat/load]]))
+         :dispatch-later (when (= page :perform) [{:ms 30 :dispatch [:studio/preview-resize]}])}))))
 
 (rf/reg-event-fx :studio/set-page
-  (fn [{:keys [db]} [_ id]]
+  (fn [{:keys [db]} [_ id typed-id]]
     (let [recent? (recent-page? db id)]
       {:db (cond-> (assoc-in db [:ui :recent-page?] recent?)
-             recent? (assoc-in [:ui :action-cell] nil)
-             (not recent?) (assoc-in [:ui :page-id] id))
+             recent? (update :ui dissoc :action-cell :macro-picker)
+             (not recent?) (update :ui assoc :page-id id :typed-page-id typed-id))
        :fx (cond-> [[:dispatch [:studio/release-pointers]]]
              (not recent?) (conj [:dispatch [:studio/persist-ui]]))})))
 (rf/reg-event-fx :studio/set-launch
@@ -567,13 +753,18 @@
        :dispatch [:studio/failure (str "Section pattern override: " message)]})))
 
 (defn launch-fx [db cue-id mode on-success & [{:keys [grid command-id gesture-id]}]]
-  (let [cue (cue db cue-id)]
+  (let [cue (cue db cue-id)
+        {:keys [identity capture]} (:run-signals db)
+        armed? (and (= :armed (:phase capture)) (current-show? (:show db) identity)
+                    (= (:session db) (:session-id capture))
+                    (= (wire-id cue-id) (wire-id (:cue-id capture))))]
     (command db "cue/launch"
              (cond-> {:cue-id cue-id
                       :launch (cond-> {:mode (if (= mode "toggle") "persistent" mode)}
                                 (and (= mode "one-shot") (:duration cue)) (assoc :duration (:duration cue))
                                 (and (= mode "one-shot") (not (:duration cue))) (assoc :duration-ms (or (:duration-ms cue) 1000)))}
                grid (assoc :grid grid :command-id command-id)
+               armed? (assoc :signal-capture-id (:id capture))
                gesture-id (assoc :gesture-id gesture-id))
              on-success)))
 (rf/reg-event-fx :studio/launch [(rf/inject-cofx :studio/unique)]
@@ -590,6 +781,88 @@
   (fn [{:keys [db]} [_ owner {:keys [instance-id]}]]
     (when (and instance-id (current-show? (:show db) owner))
       {:db (assoc-in db [:ui :selected-instance] instance-id)})))
+
+(defn scene-draft-control
+  "The staged Room draft as Studio shows it, or nil. :stale is the refusal an
+  apply would get. :missed is the last scheduled apply of this draft revision
+  that did not land, as `show/scene-draft` reports it under :last-outcome."
+  [db]
+  (when-let [{:keys [draft status pending-apply stale last-outcome]} (get-in db [:server-projection :view :scene-draft])]
+    (when draft
+      (cond-> {:id (:id draft) :revision (:revision draft) :operations (count (:operations draft))
+               :status (keyword status) :due-beat (:due-beat pending-apply)
+               :stale (some-> stale keyword)
+               :missed (when (and (= :missed (keyword (:status last-outcome)))
+                                  (= [(:id draft) (:revision draft)]
+                                     [(:draft-id last-outcome) (:draft-revision last-outcome)]))
+                         {:due-beat (:due-beat last-outcome) :code (some-> (:code last-outcome) keyword)})
+               :pending? (= (:id draft) (get-in db [:scene-draft-request :draft-id]))
+               :connected? (true? (get-in db [:connection :connected?]))}
+        ;; An audition-only draft, such as a generated knob candidate (#667).
+        (:preview draft) (assoc :preview (:preview draft))))))
+
+(def ^:private scene-draft-reasons
+  {:stale-patch "the rig changed" :stale-registry "a cue or effect changed"
+   :stale-prefabs "the material library changed"
+   :clock-changed "the clock source changed" :clock-moved-back "the beat moved back"})
+
+(defn scene-draft-note
+  "The banner's status text for a draft control: when it applies, why it is
+  stale, and a scheduled apply that missed its boundary."
+  [{:keys [status due-beat stale missed]}]
+  (let [reason #(get scene-draft-reasons % (some-> % name))]
+    (str (case status
+           :scheduled (str " · applies at beat " due-beat)
+           :stale (str " · stale: " (reason (or stale :stale-patch)) ". Stage it again")
+           :error " · audition failed"
+           "")
+         (when (and missed (not= :scheduled status))
+           (str " · the apply at beat " (:due-beat missed) " was missed"
+                (when-let [why (reason (:code missed))] (str ": " why)))))))
+
+(defn room-show
+  "The show the Perform Room renders. Live fixture values and a staged draft's
+  audition values both arrive on the :room frame lane; only this Room shows
+  the audition, so every other preview keeps the live frame."
+  [db]
+  (or (:server-presentation db) (:show db)))
+
+(defn- scene-draft-fx [db unique op fields]
+  (let [{:keys [id revision]} (scene-draft-control db)]
+    (when id
+      {:db (assoc db :scene-draft-request {:id unique :draft-id id})
+       :fx [(-> (command db op (merge {:draft-id id :expected-draft-revision revision} fields)
+                         [:studio/scene-draft-result unique])
+                (assoc-in [1 :fields :command-id] unique)
+                (assoc-in [1 :on-failure] [:studio/scene-draft-failed unique]))]})))
+
+(rf/reg-event-fx :studio/scene-draft-apply [(rf/inject-cofx :studio/unique)]
+  (fn [{:keys [db unique]} [_ grid]]
+    (scene-draft-fx db unique "scene-draft/apply" (when grid {:grid grid}))))
+
+(rf/reg-event-fx :studio/scene-draft-discard [(rf/inject-cofx :studio/unique)]
+  (fn [{:keys [db unique]} _]
+    (scene-draft-fx db unique "scene-draft/discard" nil)))
+
+(rf/reg-event-fx :studio/scene-draft-result
+  (fn [{:keys [db]} [_ id {:keys [status due-beat discarded? message]}]]
+    (when (= id (get-in db [:scene-draft-request :id]))
+      {:db (dissoc db :scene-draft-request)
+       :dispatch (cond
+                   ;; A reply such as "pending" confirms nothing; the banner shows what the show did.
+                   (not (#{:accepted "accepted" :scheduled "scheduled"} status))
+                   [:studio/failure (str "Room draft: " (or message "The show has not confirmed this")
+                                         ". Check the banner before trying again.")]
+                   discarded? [:studio/toast "Room draft discarded."]
+                   (#{:scheduled "scheduled"} status) [:studio/toast (str "Room draft applies at beat " due-beat ".")]
+                   :else [:studio/toast "Room draft applied to the show."])})))
+
+(rf/reg-event-fx :studio/scene-draft-failed
+  (fn [{:keys [db]} [_ id message]]
+    (when (= id (get-in db [:scene-draft-request :id]))
+      {:db (dissoc db :scene-draft-request)
+       :dispatch [:studio/failure (str "Room draft: " message)]})))
+
 (rf/reg-event-fx :studio/end-all
   (fn [{:keys [db]} _] {:fx (mapv #(command db "instance/end" {:instance-id (:id %)}) (get-in db [:show :instances]))}))
 
@@ -600,11 +873,23 @@
                         {:grid grid :command-id press-id :gesture-id press-id})
               [1 :on-failure] (if grid [:studio/failure] [:studio/held-failed]))))
 
+(defn authored-held? [cue]
+  (or (= "held" (some-> (:launch-mode cue) wire-id)) (true? (:held cue))))
+
+(defn press-mode
+  "An authored held cue or a blackout identified by the show owner follows the
+  press and release of its pad. Other cues use Studio's selected launch mode."
+  [db cue-id]
+  (let [blackouts (get-in db [:server-projection :view :held-blackout-cue-ids])]
+    (if (or (authored-held? (cue db cue-id)) (some #(= cue-id (wire-id %)) blackouts))
+      "held"
+      (get-in db [:ui :launch-mode]))))
+
 (rf/reg-event-fx :studio/gesture-down [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ {:keys [pointer-id cue-id page-id] :as input}]]
     (let [recent? (recent-page? db page-id)]
       (when-not (or (get-in db [:pointers pointer-id]) (and recent? (nil? cue-id)))
-        (let [mode (get-in db [:ui :launch-mode])
+        (let [mode (press-mode db cue-id)
               held? (and cue-id (= mode "held") (or recent? (not (get-in db [:ui :edit?]))))
               pointer (merge input (select-keys (:show db) [:epoch :runtime-id])
                              {:press-id unique :mode mode :held? held? :recent-page? recent?
@@ -624,12 +909,15 @@
     (if-let [pointer (get-in db [:pointers pointer-id])]
       (if (> (js/Math.hypot (- client-x (:client-x pointer)) (- client-y (:client-y pointer))) 12)
         (assoc-in db [:pointers pointer-id :moved?] true) db) db)))
+
+(def ^:private action-cell-keys [:page-id :cue-id :typed-page-id :typed-cue-id :cue-name :owner :x :y])
+
 (rf/reg-event-fx :studio/gesture-long
   (fn [{:keys [db]} [_ id press-id]]
     (let [pointer (get-in db [:pointers id])]
       (when (and press-id (= press-id (:press-id pointer)) (not-any? pointer [:moved? :recent-page?]))
         {:db (assoc-in db [:pointers id :long?] true)
-         :dispatch [:studio/open-actions (select-keys pointer [:page-id :cue-id :x :y])]}))))
+         :dispatch [:studio/open-actions (select-keys pointer action-cell-keys)]}))))
 
 (defn- end-held [db {:keys [press-id epoch runtime-id] :as owner} id beacon?]
   (let [fields (cond-> {:instance-id id} press-id (assoc :command-id (str press-id "-end")))]
@@ -726,7 +1014,7 @@
         (and pointer (current-show? (:show db) pointer) (not-any? pointer [:held? :moved? :long?]))
         (assoc :dispatch (if (and (not (:recent-page? pointer))
                                   (or (get-in db [:ui :edit?]) (nil? (:cue-id pointer))))
-                           [:studio/open-actions (select-keys pointer [:cue-id :x :y])]
+                           [:studio/open-actions (select-keys pointer action-cell-keys)]
                            [:studio/launch (:cue-id pointer) (:mode pointer)
                             {:grid (:grid pointer) :owner (select-keys pointer [:epoch :runtime-id])}]))))))
 (rf/reg-event-fx :studio/gesture-cancel
@@ -758,6 +1046,36 @@
     (let [instance (some #(when (= (:id %) instance-id) %) (get-in db [:show :instances]))
           current (get-in instance [:params param] [])]
       (set-param-fx cofx [:studio/param-set instance-id param (assoc (vec current) index value)]))))
+(defn- vector-value [db instance-id param fallback]
+  (let [instance (some #(when (= (:id %) instance-id) %) (get-in db [:show :instances]))]
+    (vec (or (get-in instance [:params param]) fallback))))
+
+;; A compound widget (#655) sets components against the current value in
+;; app-db, so a pad gesture and a Z fader moved together, or repeated key
+;; presses inside one frame, never overwrite each other with a stale vector.
+(rf/reg-event-fx :studio/param-components
+  (fn [{:keys [db] :as cofx} [_ instance-id param changes fallback]]
+    (let [current (vector-value db instance-id param fallback)
+          next (when (every? #(< -1 % (count current)) (keys changes)) (reduce-kv assoc current changes))]
+      ;; param/set carries the whole vector (docs/repl-studio-parity.md), so
+      ;; a gesture that changes nothing sends nothing.
+      (when (and next (not= next current))
+        (set-param-fx cofx [:studio/param-set instance-id param next])))))
+(rf/reg-event-fx :studio/param-set-if-changed
+  ;; Grouped X/Y/Z axes are separate parameters. A pad gesture sends an axis
+  ;; only when it differs from the latest value in app-db, so two pointer
+  ;; events inside one frame cannot suppress a real change.
+  (fn [{:keys [db] :as cofx} [_ instance-id param value fallback]]
+    (let [params (:params (some #(when (= (:id %) instance-id) %) (get-in db [:show :instances])))
+          current (some #(when (contains? params %) (get params %)) [param (keyword (wire-id param)) (wire-id param)])]
+      (when (not= value (if (some? current) current fallback))
+        (set-param-fx cofx [:studio/param-set instance-id param value])))))
+(rf/reg-event-fx :studio/param-component-key
+  (fn [{:keys [db] :as cofx} [_ instance-id param schema index key fallback]]
+    (let [current (vector-value db instance-id param fallback)]
+      (when-let [next (and (< -1 index (count current)) (number? (get current index))
+                           (widgets/keyboard-value schema (get current index) key))]
+        (set-param-fx cofx [:studio/param-set instance-id param (assoc current index next)])))))
 (rf/reg-event-fx :studio/queue-param
   (fn [{:keys [db]} [_ key op fields]]
     {:db (assoc-in db [:pending-params key] {:op op :fields fields :epoch (get-in db [:show :epoch]) :runtime-id (get-in db [:show :runtime-id])})
@@ -784,9 +1102,91 @@
   (fn [db [_ cell]]
     (let [page-id (or (:page-id cell) (:id (selected-recent-page db)) (get-in db [:ui :page-id]))]
       (if (recent-page? db page-id) db
-        (-> db (assoc-in [:ui :action-cell] (assoc cell :page-id page-id))
+        (-> db (update :ui dissoc :macro-picker)
+            (assoc-in [:ui :action-cell] (assoc cell :page-id page-id
+                                                :owner (or (:owner cell) (select-keys (:show db) [:runtime-id :epoch]))))
             (assoc-in [:ui :assign-cue] (:id (first (get-in db [:show :cues])))))))))
-(rf/reg-event-db :studio/close-actions (fn [db _] (assoc-in db [:ui :action-cell] nil)))
+
+(defn- close-actions [db] (update db :ui dissoc :action-cell :macro-picker))
+(rf/reg-event-db :studio/close-actions (fn [db _] (close-actions db)))
+
+(defn saved-macros [db]
+  (filterv #(= :macro (:mode %)) (get-in db [:server-projection :view :compositions])))
+
+(def ^:private changed-cue-cell "The cue cell changed. Open its actions again.")
+
+(defn- typed-action-cue [db {:keys [typed-page-id typed-cue-id x y]}]
+  (let [show (get-in db [:server-projection :view])
+        page (some #(when (= typed-page-id (:id %)) %) (:pages show))]
+    (when (some #(and (= [x y] [(:x %) (:y %)]) (= typed-cue-id (:cue-id %))) (:cells page))
+      (some #(when (= typed-cue-id (:id %)) %) (:cues show)))))
+
+(defn macro-picker-retry? [db {:keys [cue-id macro-id]}]
+  (contains? (get-in db [:ui :macro-append-intents]) [cue-id macro-id]))
+
+(rf/reg-event-fx :studio/macro-picker-open
+  (fn [{:keys [db]} _]
+    (when-let [{:keys [owner] :as cell} (get-in db [:ui :action-cell])]
+      (let [cue (when (current-show? (:show db) owner) (typed-action-cue db cell))]
+        (if cue
+          {:db (assoc-in db [:ui :macro-picker] {:cue-id (:id cue) :cue-name (or (:name cue) (:cue-name cell)) :owner owner})}
+          {:db (assoc-in db [:ui :action-cell :error] changed-cue-cell)})))))
+
+(rf/reg-event-db :studio/macro-picker-back
+  (fn [db _] (update db :ui dissoc :macro-picker)))
+
+(rf/reg-event-fx :studio/macro-picker-submit [(rf/inject-cofx :studio/unique)]
+  (fn [{:keys [db unique]} _]
+    (let [{:keys [cue-id macro-id owner request]} (get-in db [:ui :macro-picker])
+          {:keys [typed-page-id x y] :as cell} (get-in db [:ui :action-cell])
+          path [:ui :macro-append-intents [cue-id macro-id]]
+          prior (get-in db path)]
+      (when (and cue-id macro-id (not request) (current-show? (:show db) owner)
+                 (get-in db [:connection :connected?]) (some #(= macro-id (:id %)) (saved-macros db)))
+        (if (or prior (= cue-id (:id (typed-action-cue db cell))))
+          (let [body (or prior {:macro-id macro-id :cue-id cue-id :command-id unique
+                                :base-revision (get-in db [:show :revision])
+                                :cell {:page-id typed-page-id :x x :y y}})]
+            {:db (-> db (assoc-in path body) (update-in [:ui :macro-picker] assoc :request unique :error nil))
+             :studio/http {:path "/api/composition/append" :typed? true :raw-response? true :timeout-ms 7000
+                           :body body
+                           :on-success [:studio/macro-picker-reply owner unique body]
+                           :on-failure [:studio/macro-picker-failed owner unique body]
+                           :on-uncertain [:studio/macro-picker-uncertain owner unique]}})
+          {:db (assoc-in db [:ui :macro-picker :error] changed-cue-cell)})))))
+
+(rf/reg-event-fx :studio/macro-picker-reply
+  (fn [{:keys [db]} [_ owner request {:keys [cue-id macro-id command-id]} receipt]]
+    (when (and (current-show? (:show db) owner) (= request (get-in db [:ui :macro-picker :request])))
+      (if (and (= :accepted (:status receipt)) (= macro-id (:macro-id receipt)) (= command-id (:command-id receipt)))
+        (let [macro (some #(when (= macro-id (:id %)) %) (saved-macros db))]
+          {:db (-> db close-actions (update-in [:ui :macro-append-intents] dissoc [cue-id macro-id]))
+           :fx [(notice (str "Added to " (or (:name macro) (wire-id macro-id)) "."))]})
+        {:db (update-in db [:ui :macro-picker] assoc :request nil
+                        :error (if (= :pending (:status receipt)) "Macro update is still processing."
+                                   "The show did not confirm the macro update."))}))))
+
+(defn- current-macro-request? [db owner request]
+  (and (current-show? (:show db) owner) (= request (get-in db [:ui :macro-picker :request]))))
+
+;; A definite rejection did not change the show. Forget its command so the next
+;; attempt validates the current cell instead of replaying a refused intent.
+(rf/reg-event-db :studio/macro-picker-failed
+  (fn [db [_ owner request {:keys [cue-id macro-id] :as body} error]]
+    (if (current-macro-request? db owner request)
+      (cond-> (update-in db [:ui :macro-picker] assoc :request nil :error error)
+        (= body (get-in db [:ui :macro-append-intents [cue-id macro-id]]))
+        (update-in [:ui :macro-append-intents] dissoc [cue-id macro-id]))
+      db)))
+
+;; No reply leaves the outcome unknown. Keep the command for an exact retry.
+(rf/reg-event-db :studio/macro-picker-uncertain
+  (fn [db [_ owner request]]
+    (if (current-macro-request? db owner request)
+      (update-in db [:ui :macro-picker] assoc :request nil
+                 :error "The show did not reply. Retry append to confirm the same change.")
+      db)))
+
 (defn put-cell [db {:keys [page-id x y]} cue-id]
   (let [page (some #(when (= page-id (:id %)) %) (get-in db [:show :pages]))
         cells (filterv #(not (and (= x (:x %)) (= y (:y %)))) (:cells page))
@@ -865,6 +1265,13 @@
   (fn [db [_ index parameter component value]]
     (assoc-in db [:ui :composition :slots index :params parameter]
               (assoc (vec (get (slot-parameters db index) parameter)) component value))))
+(rf/reg-event-db :studio/slot-param-component-key
+  (fn [db [_ index parameter schema component key]]
+    (let [current (vec (get (slot-parameters db index) parameter))]
+      (if-let [next (and (< -1 component (count current)) (number? (get current component))
+                         (widgets/keyboard-value schema (get current component) key))]
+        (assoc-in db [:ui :composition :slots index :params parameter] (assoc current component next))
+        db))))
 (rf/reg-event-db :studio/slot-params-reset
   (fn [db [_ index]] (assoc-in db [:ui :composition :slots index :params] {})))
 (rf/reg-event-db :studio/composition-remove
@@ -885,12 +1292,13 @@
                           (some? (get-in typed [:slots i :transforms]))
                           (assoc :transforms (get-in typed [:slots i :transforms]))))
                       (range) (:slots composition))]
-      (assoc-in db [:ui :composition] (assoc (dissoc composition :running? :playback) :slots slots)))))
+      (assoc-in db [:ui :composition] (assoc (dissoc composition :running? :playback :layer-id :member-slots) :slots slots)))))
 (rf/reg-event-db :studio/composition-new [(rf/inject-cofx :studio/unique)]
   (fn [db _] (assoc-in db [:ui :composition] {:id "new-composition" :name "New composition" :mode "sequence" :loop "once" :slots []})))
 (rf/reg-event-fx :studio/composition-save
   (fn [{:keys [db]} [_ run?]]
-    (let [composition (get-in db [:ui :composition])]
+    ;; The show keeps a macro's card arrangement when a save omits it (#795).
+    (let [composition (dissoc (get-in db [:ui :composition]) :cards)]
       (if (seq (:slots composition))
         {:studio/http {:path "/api/composition" :body composition :on-success [:studio/composition-saved (:id composition) run?]}}
         {:dispatch [:studio/failure "Add at least one cue to the composition."]}))))
@@ -959,25 +1367,72 @@
                    :universe universe :address address :channels {:dimmer 1 :red 2 :green 3 :blue 4 :white 5 :pan [6 7] :tilt [8 9] :focus 10 :zoom 11 :strobe 12}
                    :rgbw-policy "extract-min" :capabilities ["color" "dimmer" "movement" "focus" "strobe"]}]
       {:db (-> db (update-in [:ui :rig-draft :fixtures] conj fixture) (assoc-in [:ui :rig-dirty?] true))})))
-(rf/reg-event-fx :studio/rig-save
-  (fn [{:keys [db]} _]
+(rf/reg-event-fx :studio/rig-save [(rf/inject-cofx :studio/unique)]
+  (fn [{:keys [db unique]} _]
     (let [rig (get-in db [:ui :rig-draft])
           path [:room :measured-fog]
           typed (get-in db (into [:server-projection :view :rig] path))
           ;; Preserve the phone's typed method and metadata on unrelated layout edits.
           body (cond-> (projection/rig-request rig (get-in db [:server-projection :view :rig]))
-                 (and typed (= (get-in rig path) (projection/presentation typed))) (assoc-in path typed))]
+                 (and typed (= (get-in rig path) (projection/presentation typed))) (assoc-in path typed)
+                 ;; The show reports this edit's outcome under this receipt (#811).
+                 true (assoc :receipt-id unique))]
       (if-let [message (fog/room-error (:room rig))]
         {:dispatch [:studio/toast message true]}
         {:studio/http {:path "/api/rig" :body body
                        :on-success [:studio/rig-saved rig (get-in db [:show :epoch]) (get-in db [:show :runtime-id])]}}))))
+(defn- rig-saved-message [unchanged?]
+  (if unchanged? "Rig saved. Preview and output use this layout." "Rig saved. Your newer edits remain unsaved."))
+
+(defn pending-ack?
+  "True for an acknowledgement the server sent while the command still
+  waits in the show's queue, such as a rig edit whose compiles are not done
+  (#811)."
+  [ack]
+  (= "pending" (some-> (:status ack) name)))
+
 (rf/reg-event-fx :studio/rig-saved
-  (fn [{:keys [db]} [_ rig epoch runtime-id _]]
+  (fn [{:keys [db]} [_ rig epoch runtime-id ack]]
     (when (and (= epoch (get-in db [:show :epoch])) (= runtime-id (get-in db [:show :runtime-id])))
-      (let [unchanged? (= rig (get-in db [:ui :rig-draft]))]
-        {:db (assoc-in db [:ui :rig-dirty?] (not unchanged?))
-         :dispatch [:studio/toast (if unchanged? "Rig saved. Preview and output use this layout."
-                                    "Rig saved. Your newer edits remain unsaved.")]}))))
+      (if (pending-ack? ack)
+        ;; Still waiting: the draft stays dirty until the show applies or
+        ;; refuses the edit (see `settle-rig-pending`).
+        {:db (assoc-in db [:ui :rig-pending] {:rig rig :basis (get-in db [:show :rig]) :epoch epoch :runtime-id runtime-id
+                                              :receipt-id (:receipt-id ack)})
+         :dispatch [:studio/toast "The show is compiling the new rig. It applies when ready." false]}
+        (let [unchanged? (= rig (get-in db [:ui :rig-draft]))]
+          {:db (-> db (assoc-in [:ui :rig-dirty?] (not unchanged?)) (update :ui dissoc :rig-pending))
+           :dispatch [:studio/toast (rig-saved-message unchanged?)]})))))
+
+(defn settle-rig-pending
+  "Settle a rig save the server acknowledged as pending (#811) against the
+  newly installed `show`, by the receipt the show publishes for it under
+  :rig-edit-results: accepted saves the draft, rejected keeps it unsaved
+  with the show's message. A reply without a receipt (an older server)
+  falls back to watching the rig: applied once it differs from the rig the
+  save was made against, refused once no rig edit is pending and the rig is
+  unchanged. Returns [db toast-or-nil]."
+  [db show]
+  (let [{:keys [rig basis epoch runtime-id receipt-id] :as pending} (get-in db [:ui :rig-pending])
+        receipt (when receipt-id (some #(when (= receipt-id (:id %)) %)
+                                       (get-in db [:server-projection :view :rig-edit-results])))
+        saved (fn [db]
+                (let [unchanged? (= rig (get-in db [:ui :rig-draft]))]
+                  [(-> db (assoc-in [:ui :rig-dirty?] (not unchanged?)) (update :ui dissoc :rig-pending))
+                   [(rig-saved-message unchanged?) false]]))
+        refused (fn [db message]
+                  [(update db :ui dissoc :rig-pending)
+                   [(str "The show did not apply the rig edit" (when message (str ": " message)) ". Your draft is still unsaved.") true]])]
+    (cond
+      (nil? pending) [db nil]
+      (or (not= epoch (:epoch show)) (not= runtime-id (:runtime-id show))) [(update db :ui dissoc :rig-pending) nil]
+      receipt-id (cond
+                   (nil? receipt) [db nil]
+                   (= "accepted" (some-> (:status receipt) name)) (saved db)
+                   :else (refused db (:message receipt)))
+      (not= basis (:rig show)) (saved db)
+      (nil? (get-in show [:status :rig-edit-pending])) (refused db nil)
+      :else [db nil])))
 
 (defn- definition-owner [db]
   (select-keys (:show db) [:runtime-id :epoch]))
@@ -1000,6 +1455,7 @@
                                                           :loaded-owner (dissoc token :id)
                                                           :mode :source :auto? false :status (str id " · v" version)
                                                           :result "Loaded from the running show." :error? false
+                                                          :baseline {:source source :status (str id " · v" version)}
                                                           :publication nil :publishing? false :load-token nil})
                (or typed (get-in db [:ui :builder :reactive :base])) (assoc-in [:ui :builder] default-builder)
                typed (update-in [:ui :builder] merge {:id id :name (or (:name typed) id) :cue? false
@@ -1010,21 +1466,43 @@
     {:db (cond-> (update-in db [:ui :definition] merge {:kind "effects" :source initial-source :loaded-id nil :version 1
                                                        :loaded-owner nil
                                                        :auto? false :status "New definition" :result "" :error? false
-                                                       :publication nil :publishing? false :load-token nil})
+                                                       :baseline nil :publication nil :publishing? false :load-token nil})
            (get-in db [:ui :builder :reactive]) (assoc-in [:ui :builder] default-builder))
      :studio/nvim-source initial-source}))
-(defn- edit-definition-source [db source]
-  (let [revision (inc (get-in db [:ui :definition :edit-revision] 0))]
-    {:db (update-in db [:ui :definition] merge {:source source :status "Unpublished changes" :edit-revision revision
-                                               :error? false :result ""})
-     :dispatch-later (when (get-in db [:ui :definition :auto?]) [{:ms 850 :dispatch [:studio/auto-publish revision]}])}))
+(def ^:private auto-publish-delay-ms
+  "Quiet time after the latest edit before Publish valid edits sends it."
+  850)
+
+(defn- published-source? [definition source]
+  (= source (get-in definition [:baseline :source])))
+
+(defn- edit-definition-source
+  "Install an edited source. The status follows the source rather than the edit:
+  text equal to the published baseline (the text last loaded from or accepted by
+  the running show) reads as that baseline's status, anything else as unpublished."
+  [db source]
+  (let [definition (get-in db [:ui :definition])
+        revision (inc (:edit-revision definition 0))
+        published? (published-source? definition source)]
+    {:db (update-in db [:ui :definition] merge {:source source :edit-revision revision :error? false :result ""
+                                               :status (if published? (get-in definition [:baseline :status])
+                                                         "Unpublished changes")})
+     :dispatch-later (when (and (:auto? definition) (not published?))
+                       [{:ms auto-publish-delay-ms :dispatch [:studio/auto-publish revision]}])}))
 
 (rf/reg-event-fx :studio/definition-source
-  (fn [{:keys [db]} [_ source]] (edit-definition-source db source)))
+  ;; Neovim echoes text it was given (the initial load) and delivers its last edit up to
+  ;; 200 ms late, possibly after that text was published. Neither is a new edit, so keep
+  ;; the status, result and pending auto-publish of the text Studio already holds.
+  (fn [{:keys [db]} [_ source]]
+    (when (not= source (get-in db [:ui :definition :source]))
+      (edit-definition-source db source))))
 (rf/reg-event-fx :studio/auto-publish
   (fn [{:keys [db]} [_ revision]]
-    (when (and (get-in db [:ui :definition :auto?]) (= revision (get-in db [:ui :definition :edit-revision])))
-      {:dispatch [:studio/definition-publish true]})))
+    (let [definition (get-in db [:ui :definition])]
+      (when (and (:auto? definition) (= revision (:edit-revision definition))
+                 (not (published-source? definition (:source definition))))
+        {:dispatch [:studio/definition-publish true]}))))
 (rf/reg-event-fx :studio/editor-engine
   (fn [{:keys [db]} [_ engine]]
     (cond
@@ -1033,8 +1511,13 @@
       (and (= engine :neovim) (not (and (.-crossOriginIsolated js/window) (exists? js/SharedArrayBuffer))))
       {:dispatch [:studio/editor-error "Neovim requires localhost or HTTPS with COOP/COEP. The accessible editor remains available."]}
       :else {:db (assoc-in db [:ui :definition :engine] engine)})))
-(rf/reg-event-db :studio/editor-to-text
-  (fn [db [_ source]] (update-in db [:ui :definition] merge {:source source :engine :textarea})))
+;; Neovim may hold an edit it has not delivered yet; reading it is that delivery.
+(rf/reg-event-fx :studio/editor-to-text
+  (fn [{:keys [db]} [_ source]]
+    (let [db (assoc-in db [:ui :definition :engine] :textarea)]
+      (if (= source (get-in db [:ui :definition :source]))
+        {:db db}
+        (edit-definition-source db source)))))
 (rf/reg-event-db :studio/editor-status
   (fn [db [_ status]] (assoc-in db [:ui :definition :editor-status] status)))
 (rf/reg-event-db :studio/editor-error
@@ -1086,7 +1569,7 @@
           fixtures (into #{} (map :id) (get-in db [:server-projection :view :rig :fixtures]))]
       (when (and (:reactive definition) (not (every? fixtures (:targets definition))))
         (throw (js/Error. "Choose targets from the current rig.")))
-      (pr-str definition))))
+      (pretty/edn definition))))
 
 (rf/reg-event-db :studio/builder-reactive
   (fn [db [_ edit]]
@@ -1104,18 +1587,50 @@
   (fn [{:keys [db]} _]
     (try
       (let [source (builder-source db)]
-        {:db (update-in db [:ui :definition] merge {:source source :kind "effects" :mode :source :status "Generated EDN"})
-         :studio/nvim-source source})
+        ;; Generated text takes its status from the published baseline, like an edit,
+        ;; but Generate only produces text: it never queues Publish valid edits.
+        (-> (edit-definition-source db source)
+            (dissoc :dispatch-later)
+            (update :db update-in [:ui :definition] merge {:kind "effects" :mode :source
+                                                           :result "Generated EDN from the builder."})
+            (assoc :studio/nvim-source source)))
       (catch :default error {:dispatch [:studio/editor-error (error-message error)]}))))
 (defn- publication-current? [db token]
   (and (some? token) (= token (get-in db [:ui :definition :publication]))
        (= (:epoch token) (get-in db [:show :epoch])) (= (:runtime-id token) (get-in db [:show :runtime-id]))))
 
+(defn- publication-failed
+  "The show refused the text that was sent, or it could not be sent. An edit made
+  while the request was in flight was never sent: like a reply to a publication
+  (:studio/published), the failure leaves it unpublished and, with auto-publish
+  on, queues it after the usual quiet time, because its own debounce fired during
+  the request and was dropped. `sent` is nil when nothing was sent."
+  [db token sent error]
+  (when (publication-current? db token)
+    (let [definition (get-in db [:ui :definition])
+          newer? (and (some? sent) (not= sent (:source definition)))
+          ;; Edited back to the text the show runs: nothing is unpublished.
+          clean? (and newer? (published-source? definition (:source definition)))]
+      (cond-> {:db (update-in db [:ui :definition] merge
+                              (cond
+                                clean? {:publishing? false :error? false
+                                        :status (get-in definition [:baseline :status])
+                                        :result (str "The text sent earlier was not published: " (error-message error)
+                                                     " The editor holds the text the show runs.")}
+                                newer? {:publishing? false :error? true :status "Unpublished changes"
+                                        :result (str "The text sent earlier was not published: " (error-message error)
+                                                     " Your newer edits are not published yet.")}
+                                :else {:publishing? false :error? true :status "Publication failed"
+                                       :result (error-message error)}))}
+        (and newer? (not clean?) (:auto? definition))
+        (assoc :dispatch-later [{:ms auto-publish-delay-ms
+                                 :dispatch [:studio/auto-publish (:edit-revision definition)]}])))))
+
 (rf/reg-event-fx :studio/publication-error
-  (fn [{:keys [db]} [_ token error]]
-    (when (publication-current? db token)
-      {:db (update-in db [:ui :definition] merge {:publishing? false :error? true :status "Publication failed"
-                                                  :result (error-message error)})})))
+  (fn [{:keys [db]} [_ token error]] (publication-failed db token nil error)))
+
+(rf/reg-event-fx :studio/publication-refused
+  (fn [{:keys [db]} [_ token sent error]] (publication-failed db token sent error)))
 
 (rf/reg-event-fx :studio/definition-publish
   (fn [{:keys [db]} [_ automatic?]]
@@ -1150,23 +1665,38 @@
          :studio/http {:path "/api/definition"
                        :body (cond-> {:kind kind :source source :expected-epoch (:epoch token) :runtime-id (:runtime-id token)}
                                expected (assoc :expected-version expected))
-                       :on-success [:studio/published token automatic? built kind expected]
-                       :on-failure [:studio/publication-error token]}}))))
+                       :on-success [:studio/published token automatic? built kind expected source]
+                       :on-failure [:studio/publication-refused token source]}}))))
 
 (rf/reg-event-fx :studio/published
-  (fn [{:keys [db]} [_ token automatic? built kind expected ack]]
+  ;; The show now runs the source that was sent. An edit that arrived while the
+  ;; request was in flight (a late Neovim delivery, say) is newer than that text and
+  ;; stays unpublished; with auto-publish on it goes out next.
+  (fn [{:keys [db]} [_ token automatic? built kind expected sent ack]]
     (when (publication-current? db token)
-      (let [id (or (:id ack) (:definition-id ack) (:id built) (get-in db [:ui :definition :loaded-id]))
+      (let [definition (get-in db [:ui :definition])
+            current? (= sent (:source definition))
+            id (or (:id ack) (:definition-id ack) (:id built) (:loaded-id definition))
           version (or (:version ack) (when expected (inc expected)) 1)
           existing-cue (when built (cue db (:id built)))
           cue-source (when built (pr-str {:id (keyword (:id built)) :version 1 :name (:name built)
                                          :effect-id (keyword (:id built)) :swatch (:color built)
                                          :params {} :duration (musical-duration (:duration-value built) (:duration-unit built)) :reload-policy :preserve-state}))]
       {:db (cond-> (update-in db [:ui :definition] merge {:publishing? false :loaded-id id :version version
-                                                        :loaded-owner (dissoc token :id) :status "Published" :error? false
-                                                        :result "Validated and published. The running show now has this definition."})
+                                                        :loaded-owner (dissoc token :id) :error? false
+                                                        :baseline {:source sent :status "Published"}}
+                                 (if current?
+                                   {:status "Published"
+                                    :result "Validated and published. The running show now has this definition."}
+                                   {:status "Unpublished changes"
+                                    :result "Published the text sent earlier. Your newer edits are not published yet."}))
              (get-in built [:reactive :base]) (assoc-in [:ui :builder :reactive :base :version] version))
        :fx (cond-> [] (not automatic?) (conj (notice "Definition validated and published."))
+             ;; Keep the edit's quiet time: publishing at once would chain a request per
+             ;; reply while the operator is still typing.
+             (and (not current?) (:auto? definition))
+             (conj [:dispatch-later {:ms auto-publish-delay-ms
+                                     :dispatch [:studio/auto-publish (:edit-revision definition)]}])
              (and built (:cue? built)) (conj [:studio/http {:path "/api/definition"
                                                           :body (cond-> {:kind "cues" :source cue-source :runtime-id (:runtime-id token) :expected-epoch (:epoch token)}
                                                                   existing-cue (assoc :expected-version (:version existing-cue)))
@@ -1179,42 +1709,126 @@
 
 (defn auto-activity [db]
   (let [form (get-in db [:ui :auto-form])
-        saved (get-in db [:show :auto :config :activity-target])]
+        ;; A signal binding set from the REPL is kept by the plan, not this slider.
+        saved (let [target (get-in db [:show :auto :config :activity-target])] (when (number? target) target))]
     {:enabled? (get form :target-activity? (some? saved))
      :target (or (:activity-target form) saved 0.5)}))
+
+(defn auto-plan
+  "The section plan and filters saved on the show's auto config, if any."
+  [db]
+  (let [config (get-in db [:show :auto :config])]
+    (when (or (seq (:sections config)) (:categories config) (:max-lit config)) config)))
+
+(defn auto-varies?
+  "Vary marked parameters: the form's choice, else whether the saved config varies."
+  [db]
+  (let [saved (get-in db [:show :auto :config :randomize])]
+    (get-in db [:ui :auto-form :randomize?]
+            (boolean (and (map? saved) (not (#{:none "none"} (:params saved))))))))
+
+(defn auto-keeps-plan? [db]
+  (and (some? (auto-plan db)) (get-in db [:ui :auto-form :keep-plan?] true)))
+
+(def auto-lines
+  "When Start and Stop take effect: now, or on the next bar, phrase or auto
+  section line, as the REPL's and agent's :at (#767)."
+  [["now" "Now"] ["next-bar" "Next bar"] ["next-phrase" "Next phrase"] ["next-section" "Next section line"]])
+
+(defn auto-at
+  "The :at Start and Stop send, or nil to apply now. A section line chosen
+  while no section plays is still sent, so the show refuses it with its
+  reason, as it does for the REPL and agents, rather than applying now."
+  [db]
+  (let [line (get-in db [:ui :auto-form :applies] "now")]
+    (when-not (= "now" line) line)))
+
+(defn- auto-request [db body]
+  (let [at (auto-at db)]
+    (cond-> body
+      at (assoc :at at :source {:adapter "web" :session-id (:session db)}))))
+
+(defn auto-pending-text
+  "One line per auto change waiting on its line, with its zero-based position."
+  [db]
+  (let [per-bar (get-in db [:show :transport :meter :beats-per-bar] 4)]
+    (mapv (fn [{:keys [label due-beat]}]
+            (let [bar (js/Math.floor (/ (+ due-beat 1e-6) per-bar))
+                  beat (- due-beat (* bar per-bar))]
+              (str label " at bar " bar (when (> (js/Math.abs beat) 1e-6) (str " beat " (.toFixed beat 2))))))
+          (get-in db [:show :auto :pending]))))
+
+(def ^:private auto-reason-text
+  {:eligible "chose cues" :added-emission "added light for a moving cue"
+   :intentional-darkness "moving in darkness" :unsatisfied-emission "nothing in scope lights the moving heads"
+   :empty-scope "no eligible cues" :lit-limit "the room already has its light"
+   :cut "cut to the new section" :release "released the last section"
+   :show-restarted "the show restarted" :planner-failed "auto mode stopped"})
+
+(defn auto-summary
+  "One line describing the planner's current section and last decision."
+  [db]
+  (let [{:keys [section reasons]} (get-in db [:show :auto])
+        decision (last reasons)
+        handed (some #(when (= :performer-took-over (keyword (:reason %))) (count (:instance-ids %))) reasons)
+        refused (some #(when (= :launch-refused (keyword (:reason %))) (count (:refused %))) reasons)
+        text (get auto-reason-text (keyword (:reason decision)))]
+    (str/join " · " (cond-> []
+                      section (conj (str "Section " (wire-id section)))
+                      text (conj (str/capitalize text))
+                      (:message decision) (conj (:message decision))
+                      handed (conj (str "handed " handed " to a performer"))
+                      refused (conj (str "skipped " refused " refused cue" (when (> refused 1) "s")))))))
 
 (rf/reg-event-fx :studio/auto-start
   (fn [{:keys [db]} _]
     (let [{:keys [interval-value interval-unit count scope mode duration-value duration-unit seed]} (get-in db [:ui :auto-form])
+          randomize? (auto-varies? db)
           {:keys [enabled? target]} (auto-activity db)]
       {:studio/http {:path "/api/auto"
-                     :body (cond-> {:enabled? true :interval (musical-duration interval-value interval-unit) :count count
-                                    :scope (if (= scope "all") "all" {:page-id (get-in db [:ui :page-id])})
-                                    :launch {:mode mode :duration (musical-duration duration-value duration-unit)}
-                                    :seed (or seed (get-in db [:show :auto :config :seed]) 42)}
-                             enabled? (assoc :activity-target target))
-                     :on-success [:studio/success "Auto mode started. You can keep playing alongside it."]}})))
+                     :body (auto-request db
+                             (cond-> {:enabled? true :interval (musical-duration interval-value interval-unit) :count count
+                                      :scope (if (= scope "all") "all" {:page-id (get-in db [:ui :page-id])})
+                                      :launch {:mode mode :duration (musical-duration duration-value duration-unit)}
+                                      :seed (or seed (get-in db [:show :auto :config :seed]) 42)}
+                               enabled? (assoc :activity-target target)
+                               randomize? (assoc :randomize {:params "marked"})
+                               (auto-keeps-plan? db) (assoc :keep-plan? true)))
+                     :on-success [:studio/success (if (auto-at db)
+                                                    "Auto mode starts on the line. You can keep playing alongside it."
+                                                    "Auto mode started. You can keep playing alongside it.")]}})))
 (rf/reg-event-fx :studio/auto-stop
-  (fn [_ _] {:studio/http {:path "/api/auto" :body {:enabled? false} :on-success [:studio/success "Auto mode stopped."]}}))
+  (fn [{:keys [db]} _]
+    {:studio/http {:path "/api/auto" :body (auto-request db (cond-> {:enabled? false} (auto-keeps-plan? db) (assoc :keep-plan? true)))
+                   :on-success [:studio/success (if (auto-at db) "Auto mode stops on the line." "Auto mode stopped.")]}}))
 
 (defn response-definition [db]
-  (let [{:keys [id params scope attack-value release-value unit curve]} (get-in db [:ui :response-form])
-        instance (some #(when (= (:id %) (get-in db [:ui :selected-instance])) %) (get-in db [:show :instances]))
-        params (->> (str/split (or params "") #"[,\s]+") (remove str/blank?) distinct vec)]
+  (let [{:keys [id params scope attack-value decay-value sustain release-value unit curve]
+         :or {decay-value 0 sustain 1}} (get-in db [:ui :response-form])
+        selected (get-in db [:ui :selected-instance])
+        instance (some #(when (= (:id %) selected) %) (get-in db [:server-projection :view :instances]))
+        params (->> (str/split (or params "") #"[,\s]+") (remove str/blank?) distinct (mapv keyword))]
     (when (or (str/blank? id) (empty? params)) (throw (js/Error. "Name the response and choose at least one numeric parameter.")))
     (when (and (not= scope "all") (nil? instance)) (throw (js/Error. "Select a running effect before targeting this response.")))
-    (cond-> {:id id :params params :operation "multiply" :range [0 1]
-             :envelope {:attack (musical-duration attack-value unit) :release (musical-duration release-value unit) :curve curve}}
-      (= scope "instance") (assoc :select {:instance-ids [(:id instance)]})
-      (= scope "effect") (assoc :select {:effect-ids [(:effect-id instance)]}))))
+    (when-not (and (number? sustain) (js/Number.isFinite sustain) (<= 0 sustain 1))
+      (throw (js/Error. "Sustain level must be between 0 and 1.")))
+    (let [decay (musical-duration decay-value unit)
+          envelope (cond-> {:attack (musical-duration attack-value unit)
+                            :release (musical-duration release-value unit)
+                            :curve (keyword curve)}
+                     (pos? decay-value) (assoc :decay decay)
+                     (not= sustain 1) (assoc :sustain sustain))]
+      (cond-> {:id (keyword id) :params params :operation :multiply :range [0 1] :envelope envelope}
+        (= scope "instance") (assoc :select {:instance-ids [(:id instance)]})
+        (= scope "effect") (assoc :select {:effect-ids [(:effect-id instance)]})))))
 (rf/reg-event-fx :studio/response-start
   (fn [{:keys [db]} _]
-    (try {:studio/http {:path "/api/response" :body (response-definition db)
+    (try {:studio/http {:path "/api/response" :typed? true :body (response-definition db)
                        :on-success [:studio/success "Response started. Release fades down; remove restores the original parameters."]}}
          (catch :default error {:dispatch [:studio/failure (error-message error)]}))))
 (rf/reg-event-fx :studio/response-action
   (fn [_ [_ action id]]
-    {:studio/http {:path (str "/api/response/" (if (= action :release) "release" "delete")) :body {:id id}
+    {:studio/http {:path (str "/api/response/" (if (= action :release) "release" "delete")) :typed? true :body {:id id}
                    :on-success [:studio/success (if (= action :release) "Response release started." "Response removed; original parameters restored.")]}}))
 (rf/reg-event-fx :studio/generate-page
   (fn [_ _] {:studio/http {:path "/api/page/generate" :body {:page-id "registry" :options {:columns 8 :rows 8}}
@@ -1239,14 +1853,12 @@
                                       (merge default-preview-settings (get-in db [:ui :preview-settings])))))}))
 (rf/reg-event-fx :studio/preview-setting
   (fn [{:keys [db]} [_ key value]]
-    (let [valid? (case key :worklight (and (number? value) (js/Number.isFinite value) (<= 0 value 1))
-                           :bloom (and (number? value) (<= 0 value 2))
-                           :grain (and (number? value) (<= 0 value 0.08))
-                           :exposure (and (number? value) (<= 0 value 3))
-                           :quality (contains? #{"auto" "mobile" "desktop" "high"} value)
-                           :lighting-mode (#{"hold" "interpolate"} value)
-                           :camera (contains? #{"audience" "overview"} value) false)]
-      (when valid? {:db (assoc-in db [:ui :preview-settings key] value) :studio/preview [key value]}))))
+    (when (preview-setting-valid? key value)
+      (let [db (assoc-in db [:ui :preview-settings key] value)]
+        (cond-> {:db db :studio/preview [key value]}
+          (some #{key} room-view-keys)
+          (assoc :studio/room-view-store (select-keys (merge default-preview-settings (get-in db [:ui :preview-settings]))
+                                                      room-view-keys)))))))
 (rf/reg-event-fx :studio/preview-expand
   (fn [{:keys [db]} _]
     (let [expanded? (not (get-in db [:ui :preview-expanded?]))]

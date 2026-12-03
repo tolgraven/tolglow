@@ -17,16 +17,23 @@ second browser lighting engine may independently advance effects.
 Studio selects up to 128 emitting targets from the whole output patch. A sparse
 frame also supplies a small idle sample. A rotating solo can reach any patched ID
 across universes. The browser reserves geometry for the selected rig fixture and
-assigns up to 16 persistent spotlights to visible emitters. Its shadow slots keep
-their textures across cue changes. Camera tours and room fog use the allocated
-lights. Both Transit state pushes and Ring inspection use the same projection.
+ranks emitters by prominence from the current camera (emission × screen
+coverage × a bonus for beams aimed at the viewer, with hysteresis) and assigns
+the most prominent to a persistent pool of up to 16 spotlights (8 on desktop and
+mobile, 4 low, 16 high). Its shadow slots keep their textures across cue
+changes. Camera tours and raymarched fog use the allocated lights; every other
+emitter is a faked beam with a painted floor/wall footprint. Both Transit state pushes and Ring inspection use the same projection.
 The device-tier budgets and selection order are in `js/preview/README.md`.
 
 Where OffscreenCanvas workers are available, the one scene implementation runs
 in a worker. The main thread owns OrbitControls, visibility and bitmap display.
-Only one state message and one output bitmap may be in flight; intermediate
-snapshots coalesce to the latest projection. A WebGL completion fence resolves
-before bitmap publication; scene mutation waits until that frame is complete.
+Only one state message and one transferred bitmap may await acknowledgement.
+Intermediate snapshots coalesce to the latest projection. The hardware worker
+can retain two frames total, with a fence per submitted draw. It publishes in
+order after GPU completion. When the show identity, scene and controls stay
+the same, new light and haze samples feed the next draw while the previous
+frame's fence is pending. Scene or control changes drain submitted work before
+applying the new state.
 Pacing includes this GPU wait, since transfer/command submission alone can still
 build a compositor backlog and starve the UI. Bitmaps from an old show/epoch are
 closed without display. The DOM canvas is never transferred, allowing startup
@@ -42,6 +49,11 @@ The existing `RoomPreview(canvas, status)`, `update(snapshot)`, `setFog(value)`,
 engine loader. Additional explicit camera/quality/preset methods may be exposed
 through Reagent controls. Shader hot reload must compile a candidate first and
 retain the last working program on rejection. Rendering errors remain visible.
+An engine uses the globals of the window whose loader imported it (document,
+focus, animation frames, pixel ratio, observers). When the Room is popped out,
+Studio loads the module in that window and constructs the engine on a canvas
+created there; a canvas is never moved between documents (see
+`docs/studio-ui.md`, Room in its own window).
 
 `room_renderer_fog_fixture_optics` owns the complete preview: scene construction,
 fixture meshes, light/shadow management, fog field/pass, compositing and visual
@@ -86,7 +98,10 @@ pause, hidden views and long frame gaps; never simulate an enormous catch-up ste
 Volumetric integration uses opaque scene depth, extinction, directional phase
 scattering and light visibility. Geometry occludes beams. At zero density there
 is no illuminated volume in free space, while lit surfaces still receive light.
-No solid transparent cone is an acceptable substitute for the density field.
+No solid transparent cone is an acceptable substitute for the density field
+for a full light. Lights outside the prominence-ranked full-light budget, and
+all lights in the low tier, are drawn as faked cones that read the same density
+field and opaque depth (operator decision on #782; see `js/preview/fog.md`).
 
 ### Live spatial volumes
 
@@ -170,8 +185,9 @@ for this decision. The direct renderer samples GPU elapsed-time queries or async
 its configured resolution. The fog field keeps its bounded simulation timestep
 across display rates.
 Workers use display callbacks when supported and an elapsed-time deadline on
-browsers that only provide worker timers. A worker waits for the previous GPU
-frame and bitmap acknowledgement before scheduling another draw.
+browsers that only provide worker timers. Hardware may start the next draw
+while the prior frame is completing or awaiting canvas acknowledgement.
+Software rendering and explicit paused draws keep one frame in flight.
 
 The default **Smooth · one frame delay** blends the two latest consecutive
 committed frames over their timestamp difference, normally 25 ms. Only linear emitted RGB,
@@ -225,9 +241,9 @@ view, hiding its tab, blurring the window or leaving the page stops the camera
 and display callbacks. Resizing or entering fullscreen still respects all four
 conditions. Show output and other Studio controls continue running.
 
-A suspended preview retains the latest show projection. The worker finishes a
-GPU frame already submitted and discards its bitmap if its visibility generation
-has expired. No further preview states, camera messages or frames are sent
+A suspended preview retains the latest show projection. The worker drains
+submitted GPU work and discards bitmaps from the expired visibility generation.
+No further preview states, camera messages or frames are sent
 while suspended. Resume reapplies the current rig, latest fixture values and
 viewport, and resets the elapsed time for fog, camera and interpolation. Unmount
 disconnects viewport observation, event handlers, renderer and outstanding

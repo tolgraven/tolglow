@@ -114,10 +114,18 @@
             (is (= [3 0.5] [(cursor) (level)]))
             (is (= [nil 0 1 1] (mapv :parent-id (:nodes (show/operator-history runtime)))))
             (apply-at! runtime :command {:op :param/set :instance-id id :param :level :value 0.8} 45)
-            (is (= :history-conflict (:code (:body (post-history! runtime local
-                                                    (merge scope {:op :history/undo :expected-cursor 3
-                                                                  :expected-history-position 7}) {} 50)))))
-            (is (= [3 0.8] [(cursor) (level)])))))
+            (let [history (show/operator-history runtime)
+                  command (merge scope {:op :history/undo :expected-cursor 3 :expected-history-position 7})
+                  local-receipt (apply-at! runtime :command (assoc command :command-id "repl-conflict") 50
+                                           {:operator-id "repl/history-fixture"})
+                  studio-receipt (post-history! runtime local command {} 51)
+                  feedback [:rejected :history-conflict
+                            "A parameter changed after this edit was recorded. History kept the current value."]]
+              (is (= feedback (mapv local-receipt [:status :code :message])))
+              (is (= 422 (:status studio-receipt)))
+              (is (= feedback (mapv (:body studio-receipt) [:status :code :message])))
+              (is (= history (show/operator-history runtime)))
+              (is (= [3 0.8] [(cursor) (level)]))))))
       (finally (show/stop! runtime)))))
 
 (deftest snapshots-and-repl-share-committed-operator-history
@@ -555,6 +563,11 @@
                                                   {:op :param/set :instance-id id :param :offset :value after
                                                    :source {:type :patch :origin :live-playback}} 160))))
               :ordinary-edit nil)
+            (let [saved (:model (show/export-show runtime))]
+              (is (= hold-after (get-in saved [:modulation :holds id :offset])))
+              (is (= after (get-in saved [:instances id :params :offset])))
+              (is (= cursor (get-in saved [:control :edit-history :cursor])))
+              (is (= 2 (count (:open (history)))) "Saving projects holds and history without settling the live touches."))
             (let [end (send! 170 (assoc x :op :gesture/end :last-sequence (if (= :no-op scenario) 2 1)))]
               (is (= [:accepted cursor discarded] ((juxt :status :history-cursor :discarded) end))))
             (is (= [[:instance-param id :offset 1]] (vec (keys (:open (history))))))

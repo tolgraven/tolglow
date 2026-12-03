@@ -1,7 +1,10 @@
 (ns tolglow.studio.rdm
   "RDM fixture management through guarded re-frame actions and owned host jobs."
   (:require [clojure.string :as str] [re-frame.core :as rf]
-            [tolglow.studio.events]))
+            [tolglow.studio.state-socket]
+            [tolglow.studio.show-window :as show-window]
+            [tolglow.studio.events]
+            [tolglow.studio.pretty :as pretty]))
 
 (def defaults {:generation 0 :busy? false :error nil :notice nil :form {}
                :universe "1" :uid "" :sub-device "0" :fixture-id ""
@@ -52,8 +55,11 @@
            {:snapshot snapshot :transport transport
             :inventory (when (and snapshot universe) (discovery-inventory snapshot universe))})))
 
-(defn state [db]
-  (view (ui db) (get-in db [:server-projection :view :subscriptions query :value])))
+(defn state
+  "The RDM form over the pushed status. remote maps queries to results, as the
+  :studio/remote coeffect supplies them."
+  [db remote]
+  (view (ui db) (get-in remote [query :value])))
 
 (defn current-request? [db token]
   (= token [(:identity (ui db)) (:generation (ui db))]))
@@ -84,11 +90,11 @@
       (throw (js/Error. "Use up to 231 hex bytes, separated by spaces: 00 ff")))
     (mapv hex-number parts)))
 
-(defn request-fx [db operation payload]
+(defn request-fx [db remote operation payload]
   (let [local (-> (ui db) (update :generation inc) (assoc :busy? true :error nil))
         token [(:identity local) (:generation local)]
         body (merge {:runtime-id (get-in db [:show :runtime-id]) :expected-epoch (get-in db [:show :epoch])
-                     :session-id (get-in (state db) [:snapshot :session-id])} payload)]
+                     :session-id (get-in (state db remote) [:snapshot :session-id])} payload)]
     {:db (assoc-in db [:ui :rdm] local)
      :studio/http {:path (str "/api/rdm/" (name operation)) :body body :typed? true
                    :on-success [:rdm/reply token operation] :on-failure [:rdm/failed token]}}))
@@ -102,8 +108,9 @@
                     (connection-fields k) (assoc-in (ui db) [:form k] v)
                     :else (assoc (ui db) k v)))))
 (rf/reg-event-fx :rdm/action
-  (fn [{:keys [db]} [_ operation payload]]
-    (when-not (:busy? (ui db)) (request-fx db operation payload))))
+  [(rf/inject-cofx :studio/remote)]
+  (fn [{:keys [db remote]} [_ operation payload]]
+    (when-not (:busy? (ui db)) (request-fx db remote operation payload))))
 (defn- notice [operation result]
   (case operation
     :connect "RDM session enabled. Discovery and device requests are explicit."
@@ -121,12 +128,13 @@
   (fn [db [_ token error]]
     (if (current-request? db token) (assoc-in db [:ui :rdm] (assoc (ui db) :busy? false :error (str error))) db)))
 (rf/reg-event-db :rdm/error (fn [db [_ error]] (assoc-in db [:ui :rdm] (assoc (ui db) :error error))))
-(rf/reg-event-db :rdm/select-fixture
-  (fn [db [_ fixture]]
-    (let [binding (get-in (state db) [:snapshot :bindings (:id fixture)])]
-      (assoc-in db [:ui :rdm] (merge (ui db) {:fixture-id (:id fixture) :universe (str (:universe fixture))
-                                               :uid (:uid binding "") :sub-device (str (:sub-device binding 0))
-                                               :address nil :personality nil :label nil})))))
+(rf/reg-event-fx :rdm/select-fixture
+  [(rf/inject-cofx :studio/remote)]
+  (fn [{:keys [db remote]} [_ fixture]]
+    (let [binding (get-in (state db remote) [:snapshot :bindings (:id fixture)])]
+      {:db (assoc-in db [:ui :rdm] (merge (ui db) {:fixture-id (:id fixture) :universe (str (:universe fixture))
+                                                    :uid (:uid binding "") :sub-device (str (:sub-device binding 0))
+                                                    :address nil :personality nil :label nil}))})))
 
 (defn- input! [key event] (rf/dispatch-sync [:rdm/set key (.. event -target -value)]))
 
@@ -163,9 +171,14 @@
         (when direct? [field s :physical-port "Port within binding" "number"])
         [field s :timeout-ms "Request timeout (ms)" "number"]
         [field s :job-timeout-ms "Job timeout (ms)" "number"]]]]
-     [:button.button {:disabled (or (:busy? s) (nil? (:snapshot s)))
-                      :on-click #(if enabled? (action! :disconnect {}) (action! :connect {:config (config s)}))}
-      (if enabled? "Disable RDM" "Enable RDM")]]))
+     (let [reason (when-not enabled? @(rf/subscribe [:show-window/preview-only]))]
+       [:<>
+        [show-window/device-note reason]
+        [:button#rdm-enable.button (show-window/device-control
+                                    {:disabled (or (:busy? s) (nil? (:snapshot s)))
+                                     :on-click #(if enabled? (action! :disconnect {}) (action! :connect {:config (config s)}))}
+                                    reason)
+         (if enabled? "Disable RDM" "Enable RDM")]])]))
 
 (defn panel []
   (let [s @(rf/subscribe [:rdm/state]) snapshot (:snapshot s) observation (observation s)
@@ -250,7 +263,7 @@
                (for [[i sensor] (map-indexed vector (:sensors observation))]
                  ^{:key i} [:div [:strong (get-in sensor [:definition :value :description] (str "Sensor " i))]
                             [:span [value-view (:value sensor)]]])])
-            [:details [:summary "Supported parameters & raw readback"] [:pre (pr-str observation)]]])
+            [:details [:summary "Supported parameters & raw readback"] [:pre (pretty/edn observation)]]])
          [:details.rdm-advanced [:summary "Advanced GET / SET"]
           [:p.small.muted "Use the fixture's documented PID and raw hexadecimal payload. SET sends a real device command."]
           [:div.rdm-fields [field s :pid "Parameter ID" "text"]
@@ -271,7 +284,7 @@
              (when-let [reason (get-in job [:result :reason])] [:p.rdm-error (str "Device response: " (name reason))])
              (when-let [verification (get-in job [:result :verification :status])]
                [:p {:class (when (not= :verified verification) "rdm-error")} (str "Readback: " (name verification))])
-             (when (:result job) [:details [:summary "Result"] [:pre (pr-str (:result job))]])]))]
+             (when (:result job) [:details [:summary "Result"] [:pre (pretty/edn (:result job))]])]))]
        [:p.rdm-footer.small.muted (if (= :art-net (:transport s))
                                    "Direct Art-Net uses universes 1–32768. Read device list uses the gateway’s cache. Discover starts a physical scan."
                                    "Choose an OLA universe patched to an RDM-capable interface.")]]))

@@ -74,6 +74,28 @@
       :else (-> state (assoc-in [:waveforms id] definition)
                 (assoc-in [:versions [id version]] definition) (update :revision inc)))))
 
+(defn publish-live
+  "Publish a live waveform (`:live? true`), such as an audio-shaped LFO whose
+  table follows captured audio. Changed content takes the next version and
+  replaces the waveform's history, so a shape that changes every bar does not
+  grow the registry. A lowered effect keeps its own copy of the body; parameter
+  bindings follow the current version."
+  [state definition]
+  (when-not (true? (:live? definition)) (fail! [:live?] "Only live waveforms replace their history"))
+  (let [id (:id definition) previous (get-in state [:waveforms id])]
+    (when (and previous (not (:live? previous)))
+      (fail! [:id] "A live waveform cannot replace a versioned waveform"))
+    (if (= (dissoc previous :version) (dissoc definition :version))
+      state
+      (let [definition (assoc definition :version (inc (:version previous 0)))
+            errors (validate-waveform definition)]
+        (when (seq errors) (throw (ex-info "Invalid waveform" {:errors errors})))
+        (-> state
+            (assoc-in [:waveforms id] definition)
+            (update :versions #(into {[id (:version definition)] definition}
+                                     (remove (fn [[[entry-id _] _]] (= id entry-id))) %))
+            (update :revision inc))))))
+
 (defn builtin-waveforms []
   (let [inputs {:phase (fx/param phase-input)}
         from-block (fn [id params]
@@ -125,6 +147,9 @@
 
 (defn- lookup [state id version]
   (or (if version (get-in state [:versions [id version]]) (get-in state [:waveforms id]))
+      ;; A live waveform keeps only its newest version, so a choice or
+      ;; selection recorded at an older one follows the current version.
+      (let [current (get-in state [:waveforms id])] (when (and version (:live? current)) current))
       (fail! [:waveform-id] (str "Unknown waveform or version " id " " version))))
 
 (defn- bindings [definition options]
@@ -263,3 +288,20 @@
      {:samples samples :units units :window (:window options (/ 1.0 1024.0))
       :angle-span-deg (:angle-span-deg options 360.0) :selection selection
       :start-phase start :cycles cycles})))
+
+(defn glyph
+  "One cycle of a registered waveform for a shape picker: `:samples` values
+  (default 49) of its :value channel over phase 0…1, normalised by the declared
+  :range and rounded to four decimals. It is sampled from the compiled IR that
+  `preview` and the engine run, with the waveform's default parameters unless
+  :params binds them, so a glyph is never a hand-drawn lookalike. Returns nil
+  when a sample is not finite."
+  ([state id] (glyph state id {}))
+  ([state id options]
+   (let [definition (lookup state id (:version options))
+         [low high] (:range definition [0.0 1.0])
+         span (- (double high) (double low))
+         samples (:samples (preview state id (merge {:samples 49} (select-keys options [:version :params :samples]))))
+         values (map :value samples)]
+     (when (and (pos? span) (every? registry/finite-number? values))
+       (mapv #(/ (Math/round (* 10000.0 (/ (- (double %) low) span))) 10000.0) values)))))

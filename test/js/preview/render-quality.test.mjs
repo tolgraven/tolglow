@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {SceneRenderer} from '../../../js/preview/scene-renderer.js';
-import {TIERS, rasterSizes, sceneSamples, supportedSamples, configureDisplayRange} from '../../../js/preview/render-quality.js';
+import {TIERS, rasterBudget, rasterSizes, sceneSamples, supportedSamples, configureDisplayRange} from '../../../js/preview/render-quality.js';
 
 test('present at panel DPR up to UHD regardless of the current fog and scene budget', () => {
   const size = (w, h, dpr, tier, scale = 1) => rasterSizes(w, h, dpr, TIERS[tier], scale, 16384);
@@ -23,6 +23,19 @@ test('multisample count requires common FP16/depth support and bounded intermedi
   assert.equal(sceneSamples('low', 512, 256, 4), 0);
   gl.getInternalformatParameter = () => [];
   assert.equal(supportedSamples(gl), 0);
+});
+
+test('hardware Auto keeps the Mobile raster when reducing the fog and shadow tier', () => {
+  const engine = {qualityChoice: 'auto', quality: 'mobile', options: TIERS.mobile, targetHz: 60, draws: 10,
+    visible: true, renderScale: .5, scaleChangedAt: 0,
+    applyTier(next) {this.quality = next; this.options = TIERS[next];}};
+  for (let i = 0; i < 8; i++) SceneRenderer.prototype.measureLoad.call(engine, 28, 2000 + i);
+  assert.equal(engine.quality, 'low');
+  assert.equal(engine.renderScale, .5);
+  const budget = rasterBudget(engine.quality, engine.qualityChoice, false);
+  assert.deepEqual(rasterSizes(1817, 1092, 1.8, budget, engine.renderScale, 16384).scene, [790, 475]);
+  assert.equal(rasterBudget('low', 'low', false), TIERS.low);
+  assert.equal(rasterBudget('low', 'auto', true), TIERS.low);
 });
 
 test('HDR requires observed float storage and extended compositor mode', () => {
@@ -64,4 +77,37 @@ test('a 15 ms warm workload keeps its spatial budget on a 60 Hz panel and adapts
   }
   assert.equal(standard.renderScale, 1);
   assert.ok(fast.renderScale < 1);
+});
+
+test('an Auto step down that cut a chosen light budget needs clearly faster frames for longer to step back up', () => {
+  // Simulated cost: the light count dominates, so render scale does not help.
+  // Desktop at 16 full lights takes 26 ms (over 1.35 × a 60 Hz frame); Mobile
+  // at 8 takes 10 ms (under 0.65 ×), which the ordinary step-up rule accepts.
+  function run(chosen, cost, seconds = 60) {
+    const engine = Object.create(SceneRenderer.prototype);
+    const changes = [], times = [];
+    Object.assign(engine, {displayHz: 60, quality: 'desktop', qualityChoice: 'auto', options: TIERS.desktop,
+      lightBudgetOverride: chosen, draws: 10, visible: true, renderScale: 1, scaleChangedAt: 0,
+      applyTier(next) {changes.push(`${this.quality}>${next}`); times.push(clock); this.quality = next; this.options = TIERS[next];}});
+    let clock = 0;
+    for (; clock < seconds * 1000; clock += 1000 / 60) engine.measureLoad(cost(engine), clock);
+    return {changes, times, quality: engine.quality, budget: engine.lightBudget};
+  }
+  const lightCost = engine => engine.lightBudget >= 16 ? 26 : 10;
+  // Control: the same frame times by tier with a budget that no tier cuts bounce.
+  const control = run(8, engine => engine.quality === 'desktop' ? 26 : 10);
+  assert.ok(control.changes.filter(change => change === 'mobile>desktop').length >= 2, JSON.stringify(control.changes));
+  // A chosen 16: one step down to Mobile at 8 lights, then it stays.
+  const sticky = run(16, lightCost);
+  assert.deepEqual(sticky.changes, ['desktop>mobile']);
+  assert.equal(sticky.budget, 8);
+  // Clearly faster frames for long enough (here 5 ms at Mobile) restore Desktop at 16.
+  const recovers = run(16, engine => engine.quality === 'desktop' ? 26 : 5, 20);
+  assert.deepEqual(recovers.changes.slice(0, 2), ['desktop>mobile', 'mobile>desktop']);
+  assert.ok(recovers.times[1] - recovers.times[0] >= 10000, JSON.stringify(recovers.times));
+  // A manual quality choice clears the hold.
+  const engine = Object.create(SceneRenderer.prototype);
+  Object.assign(engine, {qualityChoice: 'auto', budgetStepDown: 5, clearlyUnderBudget: 9, visible: false});
+  engine.setQuality('desktop');
+  assert.equal(engine.budgetStepDown, null); assert.equal(engine.clearlyUnderBudget, 0);
 });

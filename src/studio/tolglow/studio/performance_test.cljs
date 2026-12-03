@@ -7,7 +7,7 @@
             [tolglow.studio.effect-selection :as selection]
             [tolglow.studio.effect-inspector :as inspect]
             [tolglow.studio.events :as events]
-            [tolglow.studio.parameter-visualization :as visual]
+            [tolglow.studio.param-visualization :as visual]
             [tolglow.studio.performance :as performance]))
 
 (def base
@@ -33,33 +33,65 @@
 
 (deftest solo-and-mute-send-shared-selectors-and-consume-the-touch-modifier
   (let [identity {:runtime-id "runtime-a" :show-id :test :epoch 4}
-        view (assoc identity :revision 7 :effect-selection {:modes {:solo :exclusive :mute :exclusive}})
+        view (assoc identity :revision 7 :effect-selection {:modes {:solo :exclusive :mute :additive}})
         db (assoc base :server-projection {:view view})
-        armed (transition db [:effect-selection/add-once identity])
+        armed (transition db [:effect-selection/once identity :additive])
         selector {:instance-ids ["4:1"]}
-        sent (transition (:db armed) [:effect-selection/toggle identity :solo selector false])
+        sent (transition (:db armed) [:effect-selection/toggle identity :solo selector nil])
         payload (command sent)
         accepted (transition (:db sent) (conj (:on-success payload) {:status "accepted" :revision 8}))
         ready (assoc-in (:db accepted) [:server-projection :view :revision] 8)
-        normal (command (transition ready [:effect-selection/toggle identity :mute {:layer-id :layer/test} false]))
-        shifted (command (transition ready [:effect-selection/toggle identity :mute (:selector group-target) true]))
+        fields #(dissoc (:fields (command %)) :command-id)
+        normal (transition ready [:effect-selection/toggle identity :mute {:layer-id :layer/test} nil])
+        shifted (transition ready [:effect-selection/toggle identity :mute (:selector group-target) :additive])
+        alt (transition ready [:effect-selection/toggle identity :mute (:selector group-target) :exclusive])
+        exclusive-armed (:db (transition ready [:effect-selection/once identity :exclusive]))
+        exclusive-sent (transition exclusive-armed [:effect-selection/toggle identity :mute selector nil])
         configured (command (transition ready [:effect-selection/configure identity :mute :additive]))
         newer (assoc-in (:db sent) [:server-projection :view :epoch] 5)]
+    (is (= :additive (get-in armed [:db :ui :effect-selection :once])))
     (is (= :effect-selection/toggle (:op payload)))
     (is (= {:control :solo :selector selector :additive? true} (dissoc (:fields payload) :command-id)))
+    (is (nil? (get-in sent [:db :ui :effect-selection :once])) "Sending consumes the one-action mode")
     (is (= [4 "runtime-a" "performance-session"] ((juxt :epoch :runtime-id :session) payload)))
     (is (= (:server-projection db) (get-in sent [:db :server-projection])))
-    (is (nil? (:fx (transition (:db accepted) [:effect-selection/toggle identity :solo selector false]))))
-    (is (= {:control :mute :selector {:layer-id :layer/test} :additive? false}
-           (dissoc (:fields normal) :command-id)))
-    (is (= {:control :mute :selector (:selector group-target) :additive? true}
-           (dissoc (:fields shifted) :command-id)))
+    (is (nil? (:fx (transition (:db accepted) [:effect-selection/toggle identity :solo selector nil]))))
+    (is (= {:control :mute :selector {:layer-id :layer/test}} (fields normal))
+        "A plain click leaves the configured mode to the owner")
+    (is (= {:control :mute :selector (:selector group-target) :additive? true} (fields shifted)))
+    (is (= {:control :mute :selector (:selector group-target) :mode :exclusive} (fields alt))
+        "Alt-click makes one action exclusive while the default is additive")
+    (is (= :exclusive (get-in exclusive-armed [:ui :effect-selection :once])))
+    (is (= {:control :mute :selector selector :mode :exclusive} (fields exclusive-sent))
+        "Exclusive once does the same on a touchscreen")
+    (is (nil? (get-in exclusive-sent [:db :ui :effect-selection :once])))
+    (is (nil? (get-in (transition exclusive-armed [:effect-selection/once identity :exclusive])
+                      [:db :ui :effect-selection :once]))
+        "Pressing the armed button again disarms it")
+    (is (= :additive (get-in (transition exclusive-armed [:effect-selection/once identity :additive])
+                             [:db :ui :effect-selection :once]))
+        "Arming the other one-action mode replaces it")
+    (is (= ready (:db (transition ready [:effect-selection/once identity :replace]))) "Unknown modes are ignored")
+    (is (= {:control :solo :selector selector :additive? true}
+           (fields (transition exclusive-armed [:effect-selection/toggle identity :solo selector :additive])))
+        "A click modifier wins over the armed mode")
     (is (= :effect-selection/configure (:op configured)))
     (is (= {:mute :additive} (get-in configured [:fields :modes])))
     (is (= newer (:db (transition newer (conj (:on-failure payload) "Instance no longer exists")))))
     (is (= "Instance no longer exists"
            (get-in (transition (:db sent) (conj (:on-failure payload) "Instance no longer exists"))
                    [:db :ui :effect-selection :error])))))
+
+(deftest click-modifiers-pick-the-one-action-mode
+  (is (= :additive (selection/click-mode #js {:shiftKey true :altKey true})))
+  (is (= :exclusive (selection/click-mode #js {:shiftKey false :altKey true})))
+  (is (nil? (selection/click-mode #js {:shiftKey false :altKey false})))
+  (let [buttons (->> (selection/toolbar {:identity {} :selection {:modes {:solo :additive :mute :exclusive}}
+                                         :interaction {:once :exclusive} :pending? false})
+                     (tree-seq coll? seq)
+                     (filter #(and (vector? %) (= :button.button.effect-selection-once (first %)))))]
+    (is (= [["additive" false "Add once"] ["exclusive" true "Exclusive once"]]
+           (mapv (fn [[_ attrs label]] [(:data-selection-once attrs) (:aria-pressed attrs) label]) buttons)))))
 
 (deftest solo-and-mute-button-flags-reflect-the-committed-selection
   (let [a {:id "4:1" :soloed? true :muted? true :suppressed-by :mute}
@@ -228,6 +260,53 @@
     (is (= "Show revision changed" (get-in rejected [:db :ui :performance :reorder :error])))
     (is (= 8 (get-in ack [:db :ui :performance :reorder :request :revision])))))
 
+(deftest setting-layer-priority-submits-the-selected-launch-with-current-show-identity
+  (let [db (assoc-in base [:show :instances] [(get-in base [:show :instances 0])])
+        opened (:db (transition db [:performance/reorder-toggle]))
+        capture {:identity ["runtime-a" 4 ["4:1"]] :revision 7}
+        selected (:db (transition opened [:performance/reorder-pick capture "4:1"]))
+        path [:ui :performance :reorder]
+        source (get-in selected (conj path :source))
+        drafted (:db (transition selected [:performance/reorder-priority-edit source "-3.5"]))
+        invalid (transition drafted [:performance/reorder-priority-set capture "4:1" ""])
+        stale (transition drafted [:performance/reorder-priority-set (assoc-in capture [:identity 0] "old") "4:1" "-3.5"])
+        sent (transition drafted [:performance/reorder-priority-set capture "4:1" "-3.5"])
+        payload (command sent)
+        ack (transition (:db sent) (conj (:on-success payload) {:status "accepted" :revision 8 :render-priority -3.5}))]
+    (is (= "-3.5" (get-in drafted (conj path :priority-draft))))
+    (is (empty? (:fx invalid)))
+    (is (re-find #"finite number" (get-in (:db invalid) (conj path :error))))
+    (is (empty? (:fx stale)))
+    (is (= "instance/set-priority" (:op payload)))
+    (is (= {:instance-id "4:1" :priority -3.5 :expected-revision 7} (:fields payload)))
+    (is (= ["runtime-a" 4] ((juxt :runtime-id :epoch) payload)))
+    (is (= "Layer priority updated." (get-in (:db ack) (conj path :message))))
+    (is (= 8 (get-in (:db ack) (conj path :request :revision))))
+    (is (= (:show db) (get-in ack [:db :show])))))
+
+(deftest rejected-layer-priority-keeps-the-draft-for-the-same-running-launch
+  (let [db (assoc-in base [:show :active-instance-order] ["4:1" "4:2" "4:3"])
+        opened (:db (transition db [:performance/reorder-toggle]))
+        capture {:identity ["runtime-a" 4 ["4:1" "4:2" "4:3"]] :revision 7}
+        selected (:db (transition opened [:performance/reorder-pick capture "4:1"]))
+        sent (transition selected [:performance/reorder-priority-set capture "4:1" "-3.5"])
+        payload (command sent)
+        received-db (-> (:db sent)
+                        (assoc-in [:show :revision] 8)
+                        (assoc-in [:show :active-instance-order] ["4:2" "4:1" "4:3"]))
+        rejected (:db (transition received-db (conj (:on-failure payload) "Show revision changed")))
+        path [:ui :performance :reorder]
+        next-capture {:identity ["runtime-a" 4 ["4:2" "4:1" "4:3"]] :revision 8}
+        retried (transition rejected [:performance/reorder-priority-set next-capture "4:1" (get-in rejected (conj path :priority-draft))])
+        replaced (assoc-in rejected [:show :epoch] 5)
+        next-epoch (assoc-in next-capture [:identity 1] 5)]
+    (is (= "-3.5" (get-in (:db sent) (conj path :priority-draft))))
+    (is (= "-3.5" (get-in rejected (conj path :priority-draft))))
+    (is (= "Show revision changed" (get-in rejected (conj path :error))))
+    (is (nil? (get-in rejected (conj path :request))))
+    (is (= {:instance-id "4:1" :priority -3.5 :expected-revision 8} (:fields (command retried))))
+    (is (empty? (:fx (transition replaced [:performance/reorder-priority-set next-epoch "4:1" "-3.5"]))))))
+
 (deftest grouped-xyz-keeps-editable-base-and-plots-effective-components
   (let [components [[:x {:default 1}] [:y {:default 2}] [:z {:default 3}]]
         instance {:id "4:1" :params {"x" 0.25 :z 0.7}}
@@ -272,7 +351,7 @@
         schema (performance/xyz-schema group)
         point [(/ 32768 65535) (/ 127 255) 0.000123456789]
         [_ _ _ caption] (visual/space schema point point)
-        [_ _ [_ readings]] (visual/history-chart schema [{:beat 0 :values point}] 4)
+        [_ _ [_ _ readings]] (visual/history-chart schema [{:beat 0 :values point}] 4)
         all-fine (update group :components #(mapv (fn [[id axis]] [id (assoc axis :dmx-bits 16)]) %))]
     (is (= [:x :y :z] (mapv first (:components group))))
     (is (nil? (:dmx-bits schema)))
