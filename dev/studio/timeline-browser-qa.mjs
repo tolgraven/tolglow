@@ -16,6 +16,7 @@
 // matched-budget-profile.json in the control directory and appends JSON lines
 // to TIMELINE_QA_MATCHED_DISPLAY_RECEIPT while the browser is running.
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
+// TIMELINE_QA_ONLY=zoom-accessibility checks keyboard focus and the zoom status on a live show.
 // TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
 // section geometry and raw display-frame motion without changing stock gates.
 // For TIMELINE_QA_ONLY=waveform,recording, create the waveform-study file in
@@ -676,6 +677,126 @@ async function zoom() {
   }
 }
 
+async function zoomAccessibility() {
+  const {context, page, problems, profile} = await launch('zoom-accessibility', {width: 1200, height: 900});
+  const commands = [];
+  let connection;
+  let offline = false;
+  try {
+    await page.routeWebSocket(/\/api\/state\/stream(?:\?|$)/, socket => {
+      if (offline) {
+        socket.close({code: 1001, reason: 'timeline offline check'});
+        return;
+      }
+      connection = {socket, server: socket.connectToServer()};
+    });
+    page.on('request', request => {
+      if (request.url().endsWith('/api/command') && request.method() === 'POST') {
+        const command = plain(JSON.parse(request.postData()));
+        if (command.op === 'timeline/zoom') commands.push(command.steps);
+      }
+    });
+    await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+    const panel = page.getByRole('region', {name: 'Musical timeline'});
+    await panel.scrollIntoViewIfNeeded();
+    const closer = panel.getByRole('button', {name: 'Zoom in: show fewer bars'});
+    const wider = panel.getByRole('button', {name: 'Zoom out: show more bars'});
+    const windowStatus = panel.getByRole('status', {name: 'Visible window'});
+    const committed = async (label, beats) => {
+      await page.waitForFunction(({label, beats}) => {
+        const panel = document.querySelector('#timeline-panel');
+        const viewport = panel.querySelector('.timeline-viewport');
+        const ppb = Number(panel.querySelector('.timeline-grid .timeline-layer')?.dataset.ppb);
+        return panel.querySelector('.timeline-zoom').textContent === '±' + label &&
+          Math.abs(ppb * 2 * beats - viewport.clientWidth) <= 1;
+      }, {label, beats}, {timeout: 10000});
+      assert.equal(await windowStatus.textContent(), `${label} on each side of the playhead`);
+    };
+    const focused = async (button, description) => {
+      assert.ok(await button.evaluate(el => el === document.activeElement), description);
+    };
+    const capture = name => panel.screenshot({path: join(output, `zoom-a11y-${name}.png`)});
+    const levels = [['1 bar', 4], ['2 bars', 8], ['4 bars', 16], ['8 bars', 32],
+      ['16 bars', 64], ['32 bars', 128], ['16 phrases', 256], ['32 phrases', 512],
+      ['64 phrases', 1024], ['128 phrases', 2048], ['256 phrases', 4096]];
+    const initial = 3;
+    await committed(...levels[initial]);
+    await closer.focus();
+    await page.keyboard.press('Tab');
+    await focused(wider, 'Tab reaches the next zoom control');
+    for (const step of levels.slice(initial + 1)) {
+      await page.keyboard.press('Enter');
+      await committed(...step);
+    }
+    assert.ok(await wider.isDisabled(), 'the widest level exposes zoom out as unavailable');
+    await focused(wider, 'zoom out keeps focus at the widest level');
+    await page.keyboard.press('Space');
+    await wider.evaluate(button => button.click());
+    await capture('widest-focused');
+
+    await page.keyboard.press('Shift+Tab');
+    await focused(closer, 'Shift+Tab returns to zoom in at the widest level');
+    for (const step of levels.slice(0, -1).reverse()) {
+      await page.keyboard.press('Space');
+      await committed(...step);
+    }
+    assert.ok(await closer.isDisabled(), 'the closest level exposes zoom in as unavailable');
+    await focused(closer, 'zoom in keeps focus at the closest level');
+    await page.keyboard.press('Enter');
+    await closer.evaluate(button => button.click());
+    await capture('closest-focused');
+
+    await page.keyboard.press('Tab');
+    await focused(wider, 'Tab reaches zoom out at the closest level');
+    for (const step of levels.slice(1, initial + 1)) {
+      await page.keyboard.press('Enter');
+      await committed(...step);
+    }
+    const clock = panel.locator('.timeline-readout');
+    const beat = await clock.textContent();
+    await page.waitForFunction(beat => document.querySelector('.timeline-readout').textContent !== beat, beat, {timeout: 6000});
+    assert.equal(await clock.evaluate(el => el.closest('[role="status"], [aria-live]:not([aria-live="off"])')), null);
+    const cdp = await context.newCDPSession(page);
+    const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+    const zoomAX = nodes.find(node => node.role?.value === 'status' && node.name?.value === 'Visible window');
+    assert.equal(zoomAX?.properties.find(property => property.name === 'live')?.value.value, 'polite');
+    const spoken = nodes.find(node => zoomAX.childIds.includes(node.nodeId) && node.role?.value === 'StaticText');
+    assert.equal(spoken?.name.value, '8 bars on each side of the playhead');
+
+    offline = true;
+    connection.socket.close({code: 1001, reason: 'timeline offline check'});
+    connection.server.close({code: 1001, reason: 'timeline offline check'});
+    await panel.getByRole('status').filter({hasText: 'Showing the previous sample'}).waitFor({timeout: 10000});
+    assert.ok(await closer.isDisabled() && await wider.isDisabled(), 'both zoom directions expose unavailability offline');
+    await focused(wider, 'the focused control stays focused when the stream disconnects');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Tab');
+    await focused(closer, 'both zoom controls remain keyboard discoverable offline');
+    await page.keyboard.press('Space');
+    await capture('offline-focused');
+    await committed(...levels[initial]);
+
+    offline = false;
+    await page.waitForFunction(() => document.querySelector('[aria-label="Zoom in: show fewer bars"]')
+      .getAttribute('aria-disabled') === 'false', null, {timeout: 15000});
+    await focused(closer, 'the focused control stays focused on reconnect');
+    await page.keyboard.press('Enter');
+    await committed(...levels[initial - 1]);
+    await capture('reconnected-keyboard');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Space');
+    await committed(...levels[initial]);
+
+    assert.deepEqual(commands, [...Array(7).fill(-1), ...Array(10).fill(1), -1, -1, -1, 1, -1],
+      'only enabled keyboard activations submit zoom commands');
+    assert.deepEqual(problems, [], 'no page errors during keyboard zoom and reconnect');
+    pass('keyboard zoom preserves focus at both ends and offline', {commands, liveStatus: spoken.name.value});
+  } finally {
+    await context.close();
+    rmSync(profile, {recursive: true, force: true});
+  }
+}
+
 async function measureTimelineRoom(page, ms) {
   const {passDiagnostic, ...room} = await page.evaluate(measureRoom, ms);
   const rows = passDiagnostic?.rows ?? [];
@@ -984,7 +1105,7 @@ async function desktopDiagnostics() {
 }
 
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, budget: frameBudget, 'matched-budget': matchedFrameBudget, waveform, 'waveform-legacy': waveformLegacy,
+  phone, zoom, 'zoom-accessibility': zoomAccessibility, budget: frameBudget, 'matched-budget': matchedFrameBudget, waveform, 'waveform-legacy': waveformLegacy,
   recording, 'desktop-diagnostics': desktopDiagnostics};
 try {
   for (const [name, step] of Object.entries(steps)) {
