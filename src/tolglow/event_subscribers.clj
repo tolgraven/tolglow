@@ -1467,19 +1467,30 @@
   (when (or a b)
     {:targets (+ (:targets a 0) (:targets b 0)) :entries (into (vec (:entries a)) (:entries b))}))
 
+(defn- exact-instance-selector [{:keys [instances registry]}]
+  ;; :select :ids matches instance, cue and effect IDs. Include aliases on
+  ;; running instances as well as definitions that a due launch can use.
+  (let [{:keys [cues effects]} registry
+        active-aliases (delay (into #{} (mapcat (juxt :cue-id (comp :id :definition))) (vals instances)))]
+    (fn [id]
+      (and (contains? instances id)
+           (not (or (contains? cues id) (contains? effects id) (contains? @active-aliases id)))))))
+
 (defn- write-line
   "A scheduled write's beat and destination. A selection can overlap any
   instance on this destination. An exact single instance has its own slot."
-  [{:keys [steps index due-beat]}]
+  [{:keys [steps index due-beat]} exact-instance?]
   (let [action (get steps index)
-        ids (get-in action [:select :ids])]
+        ids (get-in action [:select :ids])
+        id (first ids)]
     (when-let [destination (hold-destination action nil)]
       [[(double due-beat) (dissoc destination :instance-id)]
-       (when (= 1 (count ids)) (first ids))])))
+       (when (and (= 1 (count ids)) (exact-instance? id)) id)])))
 
-(defn- precedence-lines [runs beat]
+(defn- precedence-lines [runs beat exact-instance?]
   (reduce (fn [lines {:keys [id due-beat scheduled] :as run}]
-            (if-let [[[_ destination :as line] instance-id] (when (and scheduled (<= due-beat beat)) (write-line run))]
+            (if-let [[[_ destination :as line] instance-id] (when (and scheduled (<= due-beat beat))
+                                                              (write-line run exact-instance?))]
               (let [source (:source scheduled)]
                 (cond
                   (human-source? source)
@@ -1498,25 +1509,30 @@
   can overlap multiple exact writes. Sharing their barrier keeps their
   original admission order for every target. The agenda is bounded, and the
   order keys are computed once before the existing sort."
-  [runs beat]
-  (let [lines (precedence-lines runs beat)]
-    (if (some :last-human (vals lines))
-      (->> runs
-           (map (fn [{:keys [id due-beat scheduled] :as run}]
-                  (let [[line instance-id] (when (and (<= due-beat beat) (agent-source? (:source scheduled)))
-                                             (write-line run))
-                        {:keys [last-human humans agent-selection?]} (get lines line)
-                        barrier (if agent-selection? (or last-human 0)
-                                    (max (get humans nil 0) (get humans instance-id 0)))]
-                    [[due-beat (max id barrier) (if (> barrier id) id 0)] run])))
-           (sort-by first)
-           (map second))
-      (sort-by (juxt :due-beat :id) runs))))
+  [model beat]
+  (let [runs (get-in model [:event-subscribers :runs])
+        human-write? (fn [{:keys [steps index due-beat scheduled]}]
+                       (and (<= due-beat beat) (human-source? (:source scheduled))
+                            (hold-destination (get steps index) nil)))]
+    (if-not (some human-write? runs)
+      (sort-by (juxt :due-beat :id) runs)
+      (let [exact-instance? (exact-instance-selector model)
+            lines (precedence-lines runs beat exact-instance?)]
+        (->> runs
+             (map (fn [{:keys [id due-beat scheduled] :as run}]
+                    (let [[line instance-id] (when (and (<= due-beat beat) (agent-source? (:source scheduled)))
+                                               (write-line run exact-instance?))
+                          {:keys [last-human humans agent-selection?]} (get lines line)
+                          barrier (if agent-selection? (or last-human 0)
+                                      (max (get humans nil 0) (get humans instance-id 0)))]
+                      [[due-beat (max id barrier) (if (> barrier id) id 0)] run])))
+             (sort-by first)
+             (map second))))))
 
 (defn- advance-runs [model now results host]
   (if-not (seq (get-in model [:event-subscribers :runs])) model
     (let [meter (get-in model [:transport :meter]) beat (get-in model [:transport :beat])
-          runs (ordered-runs (get-in model [:event-subscribers :runs]) beat)]
+          runs (ordered-runs model beat)]
       (loop [model model pending (seq runs) keep-runs [] budget 128]
         (if-let [run (first pending)]
           (let [action (get (:steps run) (:index run))

@@ -284,32 +284,62 @@
         (finally (show/stop! rt))))))
 
 (deftest an-admitted-human-write-wins-before-any-agent-output-across-the-frame-budget
-  (doseq [[filler-count filler-beat first-dimmer] [[127 4 230] [128 3 0]]]
-    (let [{:keys [rt packets]} (harness)]
-      (try
-        (let [id (launch! rt)
-              fillers (mapv (fn [i] {:id (str "filler-" i) :op :variable/set :variable :filler
-                                    :value i :at {:beat filler-beat}})
-                            (range filler-count))
-              change (fn [event-id value]
-                       {:id event-id :op :param/set :instance-id id :param :level :value value :at {:beat 4}})]
-          (doseq [batch (partition-all 64 fillers)]
-            (is (= :accepted (:status (at! rt 250 {:op :schedule/post :source agent-a :events (vec batch)})))))
-          (doseq [[event-id value session] [["a" 0.2 "a"] ["b" 0.6 "b"]]]
+  (doseq [{:keys [label filler-count filler-beat first-dimmer agent-select human-select scheduled-launch?]
+           :or {filler-count 127 filler-beat 4 first-dimmer 230}}
+          [{:label "exact instance IDs"}
+           {:label "earlier due work" :filler-count 128 :filler-beat 3 :first-dimmer 0}
+           {:label "agent cue selector" :agent-select {:cue-id :wash}}
+           {:label "agent effect selector" :agent-select {:effect-id :wash}}
+           {:label "human cue selector" :human-select {:cue-id :wash}}
+           {:label "human effect selector" :human-select {:effect-id :wash}}
+           {:label "agent wildcard selector" :agent-select {:select {:pick :all}}}
+           {:label "human wildcard selector" :human-select {:select {:pick :all}}}
+           {:label "instance created by a same-beat launch" :filler-count 126 :scheduled-launch? true
+            :agent-select {:cue-id :scheduled-wash} :human-select {:effect-id :wash}}]]
+    (testing label
+      (let [{:keys [rt packets]} (harness)]
+        (try
+          (let [id (when-not scheduled-launch? (launch! rt))
+                fillers (mapv (fn [i] {:id (str "filler-" i) :op :variable/set :variable :filler
+                                      :value i :at {:beat filler-beat}})
+                              (range filler-count))
+                change (fn [event-id value selector timing]
+                         (merge {:id event-id :op :param/set :param :level :value value}
+                                (or selector {:instance-id id}) timing))]
+            (when scheduled-launch?
+              (is (= :accepted
+                     (:status (at! rt 0 {:op :registry/publish :kind :cues :source repl
+                                         :definition {:id :scheduled-wash :effect-id :wash :version 1}})))))
+            (doseq [batch (partition-all 64 fillers)]
+              (is (= :accepted (:status (at! rt 250 {:op :schedule/post :source agent-a :events (vec batch)})))))
+            (when scheduled-launch?
+              (is (= :accepted
+                     (:status (at! rt 251 {:op :schedule/post :source repl
+                                           :events [{:id "launch" :op :cue/launch :cue-id :scheduled-wash
+                                                     :at {:beat 4}}]})))))
+            (doseq [[event-id value session] [["a" 0.2 "a"] ["b" 0.6 "b"]]]
+              (is (= :accepted
+                     (:status (tool! rt "schedule_events"
+                                     {:events [(change event-id value agent-select {:at {:bar 1}})]}
+                                     {:conversation-id session :run-id "run" :command-id (str "post-" event-id)})))))
             (is (= :accepted
-                   (:status (tool! rt "schedule_events" {:events [(change event-id value)]}
-                                   {:conversation-id session :run-id "run" :command-id (str "post-" event-id)})))))
-          (is (= :accepted (:status (at! rt 500 {:op :schedule/post :source repl :events [(change "human" 0.9)]}))))
-          (show/tick! rt 2000)
-          (is (= first-dimmer (dimmer packets)))
-          (is (= :fired (:status (outcome rt (str "filler-" (dec filler-count))))))
-          (show/tick! rt 2020)
-          (is (= 230 (dimmer packets)))
-          (is (= :fired (:status (outcome rt "human"))))
-          (doseq [event-id ["a" "b"]]
-            (is (= {:event-id event-id :status :cancelled :reason :human-held :held-by repl} (outcome rt event-id))))
-          (is (empty? (:upcoming (show/schedule rt)))))
-        (finally (show/stop! rt))))))
+                   (:status (at! rt 500 {:op :schedule/post :source repl
+                                         :events [(change "human" 0.9 human-select {:grid {:beats 4}})]}))))
+            (show/tick! rt 2000)
+            (is (= first-dimmer (dimmer packets)))
+            (is (= :fired (:status (outcome rt (str "filler-" (dec filler-count))))))
+            (when scheduled-launch?
+              (is (= :fired (:status (outcome rt "launch")))))
+            (is (= (when (= 230 first-dimmer) :fired) (:status (outcome rt "human"))))
+            (doseq [event-id ["a" "b"]]
+              (is (empty? (outcome rt event-id))))
+            (show/tick! rt 2020)
+            (is (= 230 (dimmer packets)))
+            (is (= :fired (:status (outcome rt "human"))))
+            (doseq [event-id ["a" "b"]]
+              (is (= {:event-id event-id :status :cancelled :reason :human-held :held-by repl} (outcome rt event-id))))
+            (is (empty? (:upcoming (show/schedule rt)))))
+          (finally (show/stop! rt)))))))
 
 (deftest same-beat-precedence-preserves-other-destinations-and-agent-selection-order
   (doseq [selection? [false true]]
@@ -334,6 +364,9 @@
           (if selection?
             (do
               (is (== 0.2 (get-in @(:state rt) [:model :instances other-id :params :level])))
+              (is (= [{:reason :human-held :destination {:target :param :param :level :instance-id held-id}
+                       :held-by repl}]
+                     (:yielded (first (filter #(= "first" (:event-id %)) (recent rt))))))
               (is (= {:event-id "other" :status :cancelled :reason :superseded :by "first"} (outcome rt "other"))))
             (do
               (is (== 0.6 (get-in @(:state rt) [:model :instances other-id :params :level])))
