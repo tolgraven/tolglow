@@ -248,17 +248,32 @@
 (defn- current-handoff? [run]
   (= *input-generation* @(:binding-generation run)))
 
+(defn- with-handoff-mode [state bridge mode]
+  (-> state
+      (assoc :bridge bridge)
+      (assoc-in [:config :live :mode] mode)))
+
+(defn- commit-handoff! [manager run mode envelope]
+  (locking (:lock manager)
+    (let [state (:state manager)
+          previous @state
+          bridge (:bridge previous)
+          step (ableton/handoff bridge mode envelope)]
+      (when (current-handoff? run)
+        (swap! state with-handoff-mode (:state step) mode)
+        ;; Show publication invalidates inputs without taking the manager lock.
+        ;; Restore these two fields before the replacement binding can use them.
+        (if (current-handoff? run)
+          step
+          (do (swap! state with-handoff-mode bridge (get-in previous [:config :live :mode]))
+              nil))))))
+
 (defn- apply-handoff! [manager run mode envelope]
-  (let [result (locking (:lock manager)
-                 (when (current-handoff? run)
-                   (let [step (ableton/handoff (:bridge @(:state manager)) mode envelope)]
-                     (swap! (:state manager) #(-> %
-                                                  (assoc :bridge (:state step))
-                                                  (assoc-in [:config :live :mode] mode)))
-                     step)))]
-    (when (and result (current-handoff? run))
-      (when envelope (commands! manager run (:commands result)))
-      (doseq [event (:events result)] (emit! manager run event)))))
+  (when-let [result (commit-handoff! manager run mode envelope)]
+    (when (and envelope (current-handoff? run))
+      (commands! manager run (:commands result)))
+    (doseq [event (:events result) :while (current-handoff? run)]
+      (emit! manager run event))))
 
 (defn- reconcile-handoff! [manager run mode]
   (when-not (= mode (get-in @(:state manager) [:config :live :mode]))
