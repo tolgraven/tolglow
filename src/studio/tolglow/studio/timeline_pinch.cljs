@@ -34,7 +34,8 @@
                 (vreset! source :contacts))))
           (end [e]
             (when (and (= :touch @source) (.-cancelable e)) (.preventDefault e))
-            (vreset! source (when (some inside? (array-seq (.-touches e))) :contacts)))]
+            (vreset! source (when (some inside? (array-seq (.-touches e)))
+                              (if (= :scrolling @source) :scrolling :contacts))))]
     [["touchstart" start] ["touchmove" move] ["touchend" end] ["touchcancel" end]]))
 
 (defn- trackpad-listeners [node source begin! advance! scale!]

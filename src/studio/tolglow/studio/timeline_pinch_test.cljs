@@ -46,6 +46,7 @@
     (fire! "wheel" #js {:ctrlKey true :cancelable true :deltaMode 0 :deltaY -70 :timeStamp 1234})
     (fire! "touchstart" (fingers 60 :inside))
     (fire! "touchmove" (js/Object.assign (fingers 120 :inside) #js {:cancelable false}))
+    (fire! "touchend" #js {:touches #js [#js {:target :inside}]})
     (is (false? (fire! "touchstart" (fingers 120 :inside))))
     (fire! "touchend" #js {})
     (is (= [1 -1 1] @steps))
