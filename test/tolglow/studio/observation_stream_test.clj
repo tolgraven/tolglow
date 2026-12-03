@@ -4,7 +4,8 @@
             [ring.adapter.jetty :as jetty]
             [tolglow.agent-observation :as observation]
             [tolglow.show :as show]
-            [tolglow.studio :as studio])
+            [tolglow.studio :as studio]
+            [tolglow.studio.observation-stream :as stream])
   (:import [java.net URI]
            [java.net.http HttpClient WebSocket WebSocket$Listener WebSocketHandshakeException]
            [java.util.concurrent CountDownLatch ExecutionException LinkedBlockingQueue TimeUnit]))
@@ -118,7 +119,8 @@
                   (is (quiet? slow) "the slow socket still holds one envelope")
                   (acknowledge! slow slow-start)
                   (let [caught-up (receive slow)
-                        repl (show/agent-observation runtime {:session "slow"})]
+                        repl (-> (show/agent-observation runtime {:session "slow"})
+                                 observation/encode json/read-str)]
                     (is (= ["delta" (get slow-start "token")] (mapv caught-up ["kind" "base"])))
                     (is (= (frame newest) (frame caught-up)))
                     (is (= (get repl "token") (get caught-up "token")))
@@ -149,6 +151,37 @@
               (is (= (:frame-number (:model @(:state runtime))) (frame latest)))
               (is (= ["event:audio/section-change"] (get latest "wake")))))
           (finally (release! client)))))))
+
+(deftest an-ack-sees-the-frame-and-its-event-stamps-together
+  (let [staged (CountDownLatch. 1)
+        resume (CountDownLatch. 1)
+        offer stream/events!]
+    (with-redefs [stream/events!
+                  (fn [hub events]
+                    (when (some #(= :audio/section-change (:type %)) events)
+                      (.countDown staged)
+                      (when-not (.await resume 8 TimeUnit/SECONDS)
+                        (throw (ex-info "Test did not release event handoff" {}))))
+                    (offer hub events))]
+      (runtime! {}
+        (fn [runtime _ port hub]
+          (let [client (connect port "session=coherent&profile=tick")]
+            (try
+              (let [start (receive client)
+                    {:keys [events!]} (show/audio-callbacks runtime)
+                    _ (is (events! [{:type :audio/section-change :version 1 :boundary-beat 0.0
+                                     :confirmed-at-beat 0.2 :confidence 0.9 :time-ms 100.0 :sequence 1}]))
+                    owner (future (change! runtime 100 {:op :master/set :value 0.6}))]
+                (is (.await staged 5 TimeUnit/SECONDS))
+                (is (= 0.6 (get-in @(:state runtime) [:model :master])) "the model was installed")
+                (acknowledge! client start)
+                (is (await! #(= (get start "token") (:base @(first (vals @(:clients hub)))))))
+                (is (quiet? client) "the wake is published with the frame's committed events")
+                (.countDown resume)
+                (is (deref owner 4000 false))
+                (let [delta (receive client)]
+                  (is (= #{"human" "event:audio/section-change"} (set (get delta "wake"))))))
+              (finally (.countDown resume) (abort! client)))))))))
 
 (deftest resume-across-repl-and-sockets-with-snapshot-fallbacks
   (runtime! {}

@@ -23,9 +23,12 @@
   (when (zero? (.availablePermits wake)) (.release wake)))
 
 (defn committed!
-  "Signal a committed frame. No frame, projection or encoding queues on the owner."
-  [hub]
-  (when (seq @(:clients hub)) (wake! hub)))
+  "Publish the completed frame together with the event stamps from events!.
+  With no leases only the latest frame reference is retained."
+  [hub state]
+  (if (seq @(:clients hub))
+    (do (vreset! (:committed hub) [state @(:events hub)]) (wake! hub))
+    (vreset! (:committed hub) [state nil])))
 
 (defn events!
   "Enqueue only the latest committed stamp for each observed event type.
@@ -42,11 +45,11 @@
 
 (defn- show-key [{:keys [show-id epoch]}] [show-id epoch])
 
-(defn- event-frames [hub key frame]
+(defn- event-frames [events key frame]
   (into {} (keep (fn [[reason time]]
                    (let [at (:frame-number time)]
                      (when (and (= key (show-key time)) (<= at frame)) [reason at]))))
-        @(:events hub)))
+        events))
 
 (defn- forget! [hub socket]
   (get (first (swap-vals! (:clients hub) dissoc socket)) socket))
@@ -60,19 +63,19 @@
     (when (and (nil? pending) (not sending?))
       ;; Read after observing this client's ACK, even if another projection
       ;; occupied the worker while the owner committed more frames.
-      (let [state ((:state! hub))
+      (let [[state events] @(:committed hub)
             key (show-key (:model state))
             current (assoc (observation/stream-marker state) :show-key key)
             same-show? (= key (:show-key marker))
             wake (when same-show?
-                   (observation/stream-wakes marker current (event-frames hub key (:frame current))))]
+                   (observation/stream-wakes marker current (event-frames events key (:frame current))))]
         (when (or (not same-show?) (seq wake))
           (let [envelope ((:read! hub) state (assoc options :base base :wake wake))
                 token (get envelope "token")]
             (cond
               ;; A show can be replaced while a projection runs. Resample
               ;; before publishing anything from the previous show.
-              (not= key (show-key (:model ((:state! hub))))) (wake! hub)
+              (not= key (show-key (:model (first @(:committed hub))))) (wake! hub)
               (and marker (= token base)) (compare-and-set! client before (assoc before :marker current))
               (and (identical? client (get @(:clients hub) socket))
                    (compare-and-set! client before (assoc before :marker current :pending token :sending? true)))
@@ -96,10 +99,10 @@
       (catch InterruptedException _))))
 
 (defn create
-  "An inert hub. state! returns the latest committed reference and read!
-  projects that reference with the same options as the REPL."
-  [state! read!]
-  (let [hub {:state! state! :read! read! :clients (atom {}) :closed? (atom false)
+  "An inert hub. initial-state is the committed reference at attachment.
+  read! projects a committed frame with the same options as the REPL."
+  [initial-state read!]
+  (let [hub {:committed (volatile! [initial-state nil]) :read! read! :clients (atom {}) :closed? (atom false)
              :events (atom {}) :wake (Semaphore. 0)}]
     (assoc hub :worker (delay (doto (Thread. #(run-worker hub) "tolglow-agent-observations")
                                 (.setDaemon true) (.start))))))
