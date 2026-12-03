@@ -102,12 +102,17 @@
     (and (map? bindings)
          (some #(and (vector? %) (= :outputs (first %))) (keys bindings)))))
 
+(defn- layer-uses-zoom? [effect]
+  (some #(and (map? %) (= :zoom (:attribute %)))
+        (tree-seq coll? seq (get-in effect [:layer :transforms]))))
+
 (defn zoom-candidates
   "Audition static normalized zoom writes on one already matched target head.
   Supply the target model (e.g. (:model (show/export-show runtime))) and
   {:source-head source-fixture :target-id head-id :effect definition :cue cue}.
-  Effect targets must already use target IDs. Direct output block bindings
-  are outside this slice. Each returned effect and cue is
+  Effect targets must already use target IDs. Effects with direct output
+  block bindings or with layer transforms that read or write zoom are outside
+  this slice. Each returned effect and cue is
   scoped to that head for standalone audition, retaining the supplied IDs and
   revisions. Only admitted candidates with a hypothetical look are offered.
   Lookup, publication and physical output remain the caller's responsibility."
@@ -129,6 +134,7 @@
       (not (addressed? target-id effect)) (fail :target-outside-effect)
       ;; A binding can replace the authored zoom or address another row after a drop.
       (output-bound? effect) (fail :output-block-bindings)
+      (layer-uses-zoom? effect) (fail :layer-uses-zoom)
       :else
       (try
         (let [writes (fixed-writes effect target-id)

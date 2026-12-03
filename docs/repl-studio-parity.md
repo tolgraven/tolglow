@@ -1763,9 +1763,10 @@ can confirm a proposal and see each fixture's role in the rig editor
 
 From the trusted REPL, take a committed target model and supply the source head and
 its matched target ID. This XR7 slice takes static `:replace` zoom writes on an
-effect whose target IDs have already been assigned. Effects with direct output
-block bindings receive an `:output-block-bindings` refusal. The returned definitions are
-scoped to the chosen target head. They can be inspected before publishing through
+effect whose target IDs have already been assigned. The REPL reports
+`:output-block-bindings` for direct output bindings and `:layer-uses-zoom`
+when a native layer reads or writes zoom. The returned definitions are scoped
+to the chosen target head. They can be inspected before publishing through
 the ordinary effect and cue operations. The example uses a target fixture with a
 calibrated `:zoom-range-deg` and a demo source with an illustrative calibration.
 

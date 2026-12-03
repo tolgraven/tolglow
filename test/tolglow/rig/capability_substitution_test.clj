@@ -2,6 +2,7 @@
   (:require [afterglow.control.model :as control]
             [afterglow.runtime.replay :as replay]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.compiler :as compiler]
             [tolglow.demo :as demo]
             [tolglow.effects :as fx]
             [tolglow.lighting-budget :as budget]
@@ -121,8 +122,21 @@
         shifted (assoc (effect 0.75 (fx/intensity 0.2) (fx/output :white 0.7))
                        :blocks {[:outputs 2] {:base 0.3 :stages []}})]
     (doseq [[head definition] [[target-mover override] [fixed-par shifted]]]
+      (is (empty? (compiler/definition-errors :effects definition)))
       (let [result (propose (target-model head) definition)]
         (is (= :output-block-bindings (:reason result)))
+        (is (empty? (:candidates result)))))))
+
+(deftest native-layers-that-use-zoom-require-a-layer-aware-substitution
+  (let [write {:transforms [{:attribute :zoom :value 0.75}]}
+        read-zoom {:transforms [{:attribute :dimmer :value {:op :field :attribute :zoom :default 0.0}}]}
+        layer-only (assoc (fx/effect :zoom-effect {} (fx/color [0.8 0.1 0])) :layer write)]
+    (doseq [[head definition] [[target-mover (assoc (effect 0.25) :layer write)]
+                               [fixed-par (assoc (effect 0.75) :layer read-zoom)]
+                               [fixed-par layer-only]]]
+      (is (empty? (compiler/definition-errors :effects definition)))
+      (let [result (propose (target-model head) definition)]
+        (is (= :layer-uses-zoom (:reason result)))
         (is (empty? (:candidates result)))))))
 
 (deftest audition-leaves-the-live-model-and-following-output-alone
