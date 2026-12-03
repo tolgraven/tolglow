@@ -1,2 +1,2 @@
-{:test 7, :pass 377, :fail 0, :error 0}
-{:raw-rows 66, :knots 6, :raw-bytes 11897, :compact-bytes 10889, :tolerance 0.024, :sample-error 0.014838709677419404, :committed-replay-error 0.014838709677419404, :deliveries [69 69]}
+{:test 7, :pass 380, :fail 0, :error 0}
+{:dimmer-byte-error 4, :tolerance 0.024, :compact-bytes 10889, :knots 6, :deliveries [69 69], :committed-replay-error 0.014838709677419404, :sample-error 0.014838709677419404, :raw-rows 66, :raw-bytes 11897}

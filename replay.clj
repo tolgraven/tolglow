@@ -20,9 +20,10 @@
 (defn start! [rt]
   (:instance-id (first (submit-at! rt 0 [[{:op :cue/launch :cue-id :ember :launch {:params {:level 0.12}}} nil]]))))
 (defn current [rt id]
-  {:level (get-in @(:state rt) [:model :instances id :params :level])
-   :steps (get-in @(:state rt) [:model :instances id :params :steps])
-   :emitted (first (get-in @(:state rt) [:output :values :head-1 :emitted-color]))})
+  (let [state @(:state rt)]
+    {:level (get-in state [:model :instances id :params :level])
+     :steps (get-in state [:model :instances id :params :steps])
+     :dimmer-byte (Byte/toUnsignedInt (aget ^bytes (get-in state [:output :universes 1]) 0))}))
 (defn overwrite [id]
   {:op :param/set :instance-id id :param :level :value 0.42 :source {:adapter :automation}})
 (defn replay! [bundle original-ticks]
@@ -114,6 +115,9 @@
                      :tolerance 0.024
                      :sample-error (:max-error compact)
                      :committed-replay-error (reduce max 0.0 (map #(Math/abs (double (- %1 %2))) raw-values compact-values))
+                     :dimmer-byte-error (reduce max 0 (map #(Math/abs (long (- %1 %2)))
+                                                          (map :dimmer-byte (:frames raw-replay))
+                                                          (map :dimmer-byte (:frames compact-replay))))
                      :deliveries [(:delivered raw-replay) (:delivered compact-replay)]}]
         (assert (= 66 (:raw-rows metrics)))
         (assert (= [69 69] (:deliveries metrics)))
@@ -121,6 +125,7 @@
         (assert (< (:compact-bytes metrics) (:raw-bytes metrics)))
         (assert (<= (:committed-replay-error metrics) (:tolerance metrics)))
         (assert (= (mapv :level @original) raw-values))
+        (assert (= (mapv :dimmer-byte @original) (mapv :dimmer-byte (:frames raw-replay))))
         (assert (= [3 7 2] (mapv second (filter #(= :steps (first %)) (mapcat :ordered-writes (:frames raw-replay))))))
         (assert (= [0.8 0.68 0.42]
                    (mapv (fn [[_ value]] (/ (Math/round (* 100.0 value)) 100.0))
