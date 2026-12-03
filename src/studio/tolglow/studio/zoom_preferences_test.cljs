@@ -93,10 +93,15 @@
     (is (= footprint-order (:saved (zoom/model (zoom/select-attribute committed :zoom)))))
     (is (= order (:saved (zoom/model (-> committed (zoom/select-attribute :zoom) (zoom/select-attribute :aim))))))))
 
+(def layout-pair (mapv rules/layout-type-ids [:path :grid]))
+
+(def strip-key (pr-str (first layout-pair)))
+
+(def matrix-key (pr-str (second layout-pair)))
+
 (deftest selects-layout-types-and-edits-density-through-the-shared-owner
-  (let [layout-pair (mapv rules/layout-type-ids [:path :grid])
-        [strip matrix] layout-pair
-        density (-> base (zoom/select-attribute :density) (zoom/select-type 0 (pr-str strip)) (zoom/select-type 1 (pr-str matrix)))
+  (let [[strip matrix] layout-pair
+        density (-> base (zoom/select-attribute :density) (zoom/select-type 0 strip-key) (zoom/select-type 1 matrix-key))
         order (get-in rules/table [:rows :density])
         legacy-order [:blocks :sample-point :extrude :sample-row]
         legacy (assoc-in density scope {:schema (:schema rules/table)
@@ -120,3 +125,47 @@
     (is (= #{source target} (set (map :id (zoom/type-options other-row)))))
     (is (not (:ready? (zoom/model other-row))))
     (is (= moved (:order (zoom/model (zoom/select-attribute other-row :density)))))))
+
+(deftest generated-layout-selections-only-offer-a-compatible-counterpart
+  (let [density (zoom/select-attribute base :density)
+        strip (zoom/select-type density 0 strip-key)
+        matrix (zoom/select-type density 1 matrix-key)
+        typed (zoom/select-type density 0 (pr-str source))
+        choices (fn [db index] (mapv :key (nth (:choices (zoom/model db)) index)))]
+    (is (= [matrix-key] (choices strip 1)))
+    (is (= [strip-key] (choices matrix 0)))
+    (is (= (set (map pr-str [source target])) (set (choices typed 1))))
+    (is (= strip (zoom/select-type strip 1 strip-key)))
+    (is (= strip (zoom/select-type strip 1 (pr-str target))))
+    (is (= typed (zoom/select-type typed 1 matrix-key)))
+    (is (nil? (zoom/save strip :save "incomplete")))
+    (doseq [keys [[(pr-str source) matrix-key] [strip-key strip-key]]]
+      (let [order (get-in rules/table [:rows :density])
+            invalid (assoc density ::zoom/editor {:identity show-owner :attribute :density :type-keys keys
+                                                  :draft {:base nil :order (vec (reverse order))}})]
+        (is (:dirty? (zoom/model invalid)))
+        (is (not (:ready? (zoom/model invalid))))
+        (is (nil? (zoom/save invalid :save "invalid")))))
+    (is (:ready? (zoom/model (zoom/select-type typed 1 (pr-str target)))))
+    (is (:ready? (zoom/model (zoom/select-type typed 1 (pr-str source)))))
+    (let [reverse (-> strip (zoom/select-type 0 "") (zoom/select-type 1 strip-key)
+                      (zoom/select-type 0 matrix-key))]
+      (is (:ready? (zoom/model reverse)))
+      (is (= (mapv rules/layout-type-ids [:grid :path]) (:pair (zoom/model reverse)))))))
+
+(deftest actual-and-saved-fixture-ids-remain-distinct-from-layouts
+  (let [strip-type :pixel-layout/path
+        matrix-type :pixel-layout/grid
+        db (-> base
+               (update-in [:server-projection :view :fixture-types] conj {:id strip-type :name "Real strip type"})
+               (assoc-in scope {:schema (:schema rules/table)
+                                :overrides {[source matrix-type] {:aim (get-in rules/table [:rows :aim])}
+                                            layout-pair {:density (get-in rules/table [:rows :density])}}}))
+        explicit (-> db (zoom/select-attribute :density)
+                     (zoom/select-type 0 (pr-str strip-type)) (zoom/select-type 1 (pr-str matrix-type)))
+        ids #{source target strip-type matrix-type}]
+    (is (= ids (set (map :id (zoom/type-options db)))))
+    (is (= ids (set (map :id (zoom/type-options (zoom/select-attribute db :aim))))))
+    (is (= [strip-type matrix-type] (:pair (zoom/model explicit))))
+    (is (:ready? (zoom/model explicit)))
+    (is (= (into ids layout-pair) (set (map :id (zoom/type-options (zoom/select-attribute db :density))))))))

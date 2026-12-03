@@ -10,9 +10,11 @@
 
 (def ^:private fallback-labels {:zoom "Zoom" :aim "Aim" :density "Pixel density"})
 
-(def ^:private layout-labels
-  {(:path rules/layout-type-ids) "Pixel strip (path)"
-   (:grid rules/layout-type-ids) "Pixel matrix (grid)"})
+(def ^:private layout-options
+  (mapv (fn [[shape label]]
+          (let [id (get rules/layout-type-ids shape)]
+            {:id id :key (pr-str id) :label label :layout? true}))
+        [[:path "Pixel strip (path)"] [:grid "Pixel matrix (grid)"]]))
 
 (def ^:private candidate-text
   {:preserve-degrees ["Preserve beam angle" "Match the source angle within the target’s zoom range."]
@@ -42,26 +44,30 @@
 
 (defn- editor [db]
   (let [state (::editor db) identity (owner db)]
-    (if (= identity (:identity state)) state {:identity identity :pair [nil nil] :attribute :zoom})))
+    (if (= identity (:identity state)) state {:identity identity :type-keys [nil nil] :attribute :zoom})))
 
 (defn- saved-overrides [db]
   (get-in (view db) [:settings rules/settings-scope :overrides]))
 
 (defn type-options [db]
-  (let [types (:fixture-types (view db))
-        names (into {} (map (juxt :id :name)) types)
+  (let [density? (= :density (:attribute (editor db)))
+        names (into {} (map (juxt :id :name)) (:fixture-types (view db)))
         ids (into (set (keys names)) (concat (map :fixture-type-id (get-in (view db) [:rig :fixtures]))
                                              (mapcat identity (keys (saved-overrides db)))))
-        ids (if (= :density (:attribute (editor db)))
-              (into ids (keys layout-labels))
-              (remove layout-labels ids))]
-    (->> ids
-         (filter rules/fixture-type-id?)
-         (map (fn [id] {:id id :key (pr-str id) :label (or (get layout-labels id)
-                                                         (when-let [label (get names id)] (str label " · " (pr-str id)))
-                                                         (pr-str id))}))
-         (sort-by (juxt :label :key))
-         vec)))
+        fixtures (into [] (comp (filter rules/fixture-type-id?)
+                                (map (fn [id] {:id id :key (pr-str id)
+                                               :label (if-let [label (get names id)]
+                                                        (str label " · " (pr-str id))
+                                                        (pr-str id))}))) ids)]
+    (vec (sort-by (juxt :label :key) (cond-> fixtures density? (into layout-options))))))
+
+(defn- option-for [options key]
+  (some #(when (= key (:key %)) %) options))
+
+(defn- compatible? [source target]
+  (if (and source target (or (:layout? source) (:layout? target)))
+    (rules/layout-pair? [(:id source) (:id target)])
+    true))
 
 (defn- awaiting-revision? [db]
   (when-let [request (:request (editor db))]
@@ -72,9 +78,10 @@
 (defn model
   ([db] (model db (awaiting-revision? db)))
   ([db pending?]
-   (let [{:keys [identity attribute pair draft request error]} (editor db)
+   (let [{:keys [identity attribute type-keys draft request error]} (editor db)
          options (type-options db)
-         ids (into #{} (map :id) options)
+         [source target :as selected] (mapv #(option-for options %) (or type-keys [nil nil]))
+         pair (mapv :id selected)
          saved (if (= :density attribute)
                  (get-in (rules/settings (get-in (view db) [:settings rules/settings-scope])) [:overrides pair attribute])
                  (get-in (saved-overrides db) [pair attribute]))
@@ -82,7 +89,10 @@
          draft (when-not (and request (not pending?)) draft)
          stale? (and draft (not= saved (:base draft)))
          order (if (and draft (not stale?)) (:order draft) base-order)]
-     {:identity identity :attribute attribute :pair pair :options options :ready? (every? ids pair)
+     {:identity identity :attribute attribute :pair pair :options options
+      :type-keys (mapv :key selected)
+      :choices [(filterv #(compatible? % target) options) (filterv #(compatible? source %) options)]
+      :ready? (and source target (compatible? source target))
       :order order :saved saved :dirty? (not= order base-order) :stale? stale?
       :pending? pending? :error error
       :online? (and (:runtime-id identity) (true? (get-in db [:connection :connected?])))})))
@@ -94,13 +104,13 @@
       (assoc db ::editor (-> state (assoc :attribute attribute) (dissoc :draft :error :request))))))
 
 (defn select-type [db index key]
-  (let [{:keys [options pending?]} (model db)
-        id (:id (some #(when (= key (:key %)) %) options))]
-    (if (or pending? (not (#{0 1} index)))
-      db
+  (let [{:keys [choices type-keys pending?]} (model db)]
+    (if (and (not pending?) (#{0 1} index)
+             (or (= "" key) (option-for (nth choices index) key)))
       (assoc db ::editor (-> (editor db)
-                            (assoc-in [:pair index] id)
-                            (dissoc :draft :error :request))))))
+                            (assoc :type-keys (assoc type-keys index (not-empty key)))
+                            (dissoc :draft :error :request)))
+      db)))
 
 (defn move [db candidate offset]
   (let [{:keys [order saved pending? ready?]} (model db)
@@ -151,8 +161,7 @@
 (defn- type-picker [label index options selected pending?]
   [:label.zoom-preference-type
    [:span label]
-   [:select {:value (or (:key (some #(when (= selected (:id %)) %) options)) "")
-             :disabled (or pending? (empty? options))
+   [:select {:value (or selected "") :disabled (or pending? (empty? options))
              :on-change #(rf/dispatch-sync [::select index (.. % -target -value)])}
     [:option {:value ""} "Select a fixture type"]
     (for [{:keys [key label]} options]
@@ -173,7 +182,7 @@
 
 (defn- editor-fields [db]
   (let [pending? @(rf/subscribe [::awaiting-revision?])
-        {:keys [attribute options pair ready? order online? saved dirty? stale? error]} (model db pending?)
+        {:keys [attribute options choices type-keys ready? order online? saved dirty? stale? error]} (model db pending?)
         type-label (if (= :density attribute) " fixture type or pixel layout" " fixture type")]
     [:div.zoom-preference-fields
      [:p.small.muted "Translation tries the candidates in order and uses the first one eligible for the cue and fixtures."]
@@ -184,8 +193,8 @@
        (for [attribute [:zoom :aim :density]]
          ^{:key attribute} [:option {:value (name attribute)} (fallback-labels attribute)])]]
      [:div.zoom-preference-types
-      [type-picker (str "Source" type-label) 0 options (first pair) pending?]
-      [type-picker (str "Target" type-label) 1 options (second pair) pending?]]
+      [type-picker (str "Source" type-label) 0 (first choices) (first type-keys) pending?]
+      [type-picker (str "Target" type-label) 1 (second choices) (second type-keys) pending?]]
      (if ready?
        [:<>
         [order-list attribute order pending?]
