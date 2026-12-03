@@ -44,6 +44,12 @@
 (defn- clear-stage [state]
   (clear-touches (dissoc state ::stage)))
 
+(defn- retire-stage [state model]
+  (if (and (::stage state) (nil? (current-stage state model))
+           (nil? (get-in state [::stage :pending])))
+    (clear-stage state)
+    state))
+
 (defn- pad-cue [state model [x y]]
   (let [[left bottom] (:origin state)]
     (pages/cue-id-at model (:page-id state) [(+ left x) (+ bottom y)])))
@@ -119,12 +125,20 @@
         {:state (update state ::stage dissoc :release)
          :commands [(merge (stage-command state :cue-stage/launch) release)]}))))
 
-(defn- settle-stage [{:keys [state] :as base}]
+(defn- observe-stage [state model]
   (let [[command completion] (get-in state [::stage :pending])
-        state (if (and completion (realized? completion)) (apply-ack state command @completion) state)]
-    (if-let [result (stage-actions state)]
-      (-> base (assoc :state (:state result)) (update :commands (fnil into []) (:commands result)))
-      (assoc base :state state))))
+        receipt (when (and completion (realized? completion)) @completion)
+        revision (:revision receipt)]
+    ;; A receipt can arrive after this model snapshot. Keep the pending owner
+    ;; until the snapshot can distinguish a new opening from a retired one.
+    (if (and (some? revision) (< (:revision model) revision))
+      {:state state :refresh-model? true}
+      {:state (retire-stage (if receipt (apply-ack state command receipt) state) model)})))
+
+(defn- settle-stage [{:keys [state] :as base}]
+  (if-let [result (stage-actions state)]
+    (-> base (assoc :state (:state result)) (update :commands (fnil into []) (:commands result)))
+    base))
 
 (defn- touch [state stage {:keys [key param step down?]} envelope]
   (let [current (get-in state [::touches key])
@@ -257,9 +271,11 @@
          :fence-captured-commands? true
          :unique-command-prefix? true
          :input (fn [state event model envelope]
-                  (or (when-let [normalized (translate state event model)]
-                        (some-> (event-result state model normalized envelope options) settle-stage))
-                      (input state event model envelope)))
+                  (let [{:keys [state] :as observed} (observe-stage state model)
+                        result (or (when-let [normalized (translate state event model)]
+                                     (event-result state model normalized envelope options))
+                                   (input state event model envelope))]
+                    (settle-stage (merge observed result))))
          :ack (fn [state command receipt]
                 (cond
                   (stage-operations (:op command))
@@ -274,18 +290,19 @@
 
                   :else (if ack (ack state command receipt) {:state state})))
          :reconcile (fn [state model]
-                      (settle-stage (or (when reconcile (reconcile state model)) {:state state})))
+                      (let [base (or (when reconcile (reconcile state model)) {:state state})]
+                        (settle-stage (merge base (observe-stage (:state base state) model)))))
          :feedback (fn [state model envelope]
-                     (let [base (or (when feedback (feedback state model envelope)) {:state state})
-                           local (:state base state)
+                     (let [{observed :state} (observe-stage state model)
+                           base (or (when feedback (feedback observed model envelope)) {:state observed})
+                           local (:state base observed)
                            stage (current-stage local model)
-                           local (if (and (::stage local) (nil? stage) (nil? (get-in local [::stage :pending])))
-                                   (clear-stage local) local)
                            base-view (or (:display base) (::base-view local))
                            shown (if (and stage base-view)
                                    (display base-view model local stage parameter-ids) base-view)]
-                       (cond-> (assoc (dissoc base :display) :state (assoc local ::base-view base-view ::shown shown))
-                         (and shown (not= shown (::shown state))) (assoc :display shown))))
+                       (settle-stage
+                        (cond-> (assoc (dissoc base :display) :state (assoc local ::base-view base-view ::shown shown))
+                          (and shown (not= shown (::shown state))) (assoc :display shown)))))
          :reset-model (fn [state]
                         (apply dissoc (if reset-model (reset-model state) state)
                                [::stage ::pads ::buttons ::touches ::tails ::base-view ::shown]))
