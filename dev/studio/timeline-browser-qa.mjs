@@ -680,6 +680,7 @@ async function zoom() {
 async function zoomAccessibility() {
   const {context, page, problems, profile} = await launch('zoom-accessibility', {width: 1200, height: 900});
   const commands = [];
+  const focusChecks = [];
   let connection;
   let offline = false;
   try {
@@ -713,7 +714,23 @@ async function zoomAccessibility() {
       assert.equal(await windowStatus.textContent(), `${label} on each side of the playhead`);
     };
     const focused = async (button, description) => {
-      assert.ok(await button.evaluate(el => el === document.activeElement), description);
+      const focus = await button.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        const header = el.closest('.timeline-top').getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const width = parseFloat(style.outlineWidth);
+        const offset = parseFloat(style.outlineOffset);
+        const outset = Math.max(0, width + offset);
+        return {focused: el === document.activeElement, width: bounds.width, height: bounds.height,
+          outlineWidth: width, outlineOffset: offset, outlineStyle: style.outlineStyle,
+          outlineWithinHeader: bounds.top - outset >= header.top && bounds.bottom + outset <= header.bottom &&
+            bounds.left - outset >= header.left && bounds.right + outset <= header.right};
+      });
+      assert.ok(focus.focused, description);
+      assert.ok(focus.width >= 44 && focus.height >= 44, 'zoom keeps its 44 px target');
+      assert.ok(focus.outlineWidth > 0 && focus.outlineStyle !== 'none' && focus.outlineWithinHeader,
+        'the visible keyboard outline fits within the timeline header');
+      focusChecks.push({description, ...focus});
     };
     const capture = name => panel.screenshot({path: join(output, `zoom-a11y-${name}.png`)});
     const levels = [['1 bar', 4], ['2 bars', 8], ['4 bars', 16], ['8 bars', 32],
@@ -790,7 +807,7 @@ async function zoomAccessibility() {
     assert.deepEqual(commands, [...Array(7).fill(-1), ...Array(10).fill(1), -1, -1, -1, 1, -1],
       'only enabled keyboard activations submit zoom commands');
     assert.deepEqual(problems, [], 'no page errors during keyboard zoom and reconnect');
-    pass('keyboard zoom preserves focus at both ends and offline', {commands, liveStatus: spoken.name.value});
+    pass('keyboard zoom preserves focus at both ends and offline', {commands, focusChecks, liveStatus: spoken.name.value});
   } finally {
     await context.close();
     rmSync(profile, {recursive: true, force: true});
