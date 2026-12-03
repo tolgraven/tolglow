@@ -10,8 +10,11 @@
            [jdk.jfr.consumer RecordedEvent RecordingFile]))
 
 (def ^:private pause-event "jdk.GCPhasePause")
+
 (def ^:private loss-event "jdk.DataLoss")
+
 (def ^:private anchor-event "tolglow.WeightedLiveClockAnchor")
+
 (def ^:private max-alignment-width-ns 1000000)
 
 (defn- unavailable [reason]
