@@ -21,6 +21,7 @@
             [tolglow.rig.photometry :as photometry]
             [tolglow.rig.fog-calibration :as fog-scan]
             [tolglow.studio.debug-stream :as debug-stream]
+            [tolglow.studio.observation-stream :as observation-stream]
             [tolglow.development :as development]
             [tolglow.development.workspace :as workspace]
             [tolglow.development.agents :as app-agents]
@@ -52,6 +53,8 @@
   (show/attach-observer! runtime id
     (fn []
       (let [debug (debug-stream/create (:id runtime) #(deref (:state runtime)))
+            observations-feed (observation-stream/create #(deref (:state runtime))
+                                                         (partial show/agent-observation runtime))
             stream (state-stream/create #(stream-view runtime %) #(show/heartbeat! runtime %)
                      {:frame-rate (:frame-rate runtime) :runtime-id (:id runtime)
                       :get-graph #(show/reactions runtime)
@@ -90,11 +93,15 @@
         ;; Lease after fallible setup. Studio projections read exact response
         ;; inputs only while a client is connected.
         (let [release-response-samples (show/lease-response-samples! runtime #(boolean (seq @(:clients stream))))]
-          {:compute-stream compute :debug-stream debug :state-stream stream :browser-projections projections :airplay receiver
-           :frame! #(state-stream/publish! stream %)
+          {:compute-stream compute :debug-stream debug :state-stream stream :observation-stream observations-feed
+           :browser-projections projections :airplay receiver
+           :frame! (fn [state] (state-stream/publish! stream state) (observation-stream/committed! observations-feed))
            :tracing? #(debug-stream/observing? debug)
-           :events! #(debug-stream/commit! debug %1 %2 %3 %4)
+           :events! (fn [time events matches trace]
+                      (debug-stream/commit! debug time events matches trace)
+                      (observation-stream/events! observations-feed events))
            :close! (fn [] (release-response-samples) (workers/close! compute) (debug-stream/close! debug)
+                     (observation-stream/close! observations-feed)
                      (state-stream/close! stream) (projection/clear! projections) (airplay/close! receiver))})))))
 
 (defn browser-snapshot
@@ -177,24 +184,27 @@
         (throw (ex-info (str "Invalid " k) {:parameter k})))
       v)))
 
+(defn- agent-observation-options [query]
+  {:session (bounded-param query "session" #"[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,63}")
+   :profile (bounded-param query "profile" #"tick|compact|full")
+   :base (bounded-param query "base" #"[A-Za-z0-9-]{1,64}")})
+
 (defn agent-observation-response
   "Wire JSON for /api/agent/observation and its /page: the same projection as
   show/agent-observation and show/agent-observation-page."
   [runtime op query]
-  (let [session (bounded-param query "session" #"[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,63}")
-        profile (bounded-param query "profile" #"tick|compact|full")
-        base (bounded-param query "base" #"[A-Za-z0-9-]{1,64}")]
+  (let [options (agent-observation-options query)]
     (case op
       :observe
       (let [have (some-> (bounded-param query "have" #"sha256:[0-9a-f]{16}(,sha256:[0-9a-f]{16}){0,7}") (str/split #","))]
         (agent-observation/encode
-         (show/agent-observation runtime {:profile profile :session session :base base :have have})))
+         (show/agent-observation runtime (assoc options :have have))))
       :page
       (let [path (or (bounded-param query "path" #"[a-z_]+(\.[a-z_]+)?") (throw (ex-info "Missing path" {})))
             number #(some-> (bounded-param query % #"[0-9]{1,6}") parse-long)]
         (agent-observation/canonical-json
          (show/agent-observation-page runtime (str/split path #"\.")
-                                      (cond-> {:profile profile :session session :base base}
+                                      (cond-> options
                                         (number "offset") (assoc :offset (number "offset"))
                                         (number "limit") (assoc :limit (number "limit")))))))))
 
@@ -226,6 +236,7 @@
                              (or (get definitions id)
                                  (when (keyword? id) (get definitions (subs (str id) 1))))))
             :agent-observation! (partial agent-observation-response runtime)
+            :agent-observation-stream! #(observation-stream/response (:observation-stream bindings) % agent-observation-options)
             :export! #(show/export-show-source runtime)
             :checkpoint! (partial checkpoint-action! runtime)
             :show-identity! #(let [model (:model @(:state runtime))]

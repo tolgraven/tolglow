@@ -1172,7 +1172,37 @@
   "Every wake reason the projection emits. Snapshots: start, resync, epoch,
   overflow. Deltas: the rest."
   ["start" "resync" "epoch" "overflow"
-   "grid:phrase" "grid:bar" "block:rig" "block:catalog" "block:goals" "run" "sched" "human"])
+   "grid:phrase" "grid:bar" "block:rig" "block:catalog" "block:goals" "run" "sched" "human"
+   "event:audio/section-change" "event:lighting/flash-guard" "event:transport/set"])
+
+(defn stream-marker
+  "Cheap source values for musical cadence and structural wakes. Schedule
+  structure can wake immediately, while ramp progress rides the musical grid."
+  [{:keys [model transport-generation]}]
+  (let [clock (clock-section model)
+        transport (:transport model)]
+    {:frame (:frame-number model 0)
+     :values {"grid:bar" (get-in clock ["pos" "bar"])
+              "grid:phrase" (get-in clock ["pos" "phrase"])
+              "block:rig" [(:rig model) (get-in model [:registry :fixtures])]
+              "block:catalog" (:registry model)
+              "block:goals" (goals/stored model)
+              "run" (count (:instances model))
+              "sched" (select-keys (:event-subscribers model) [:runs :ramps :recent])
+              "human" (humans-section model)
+              "event:transport/set" [transport-generation (select-keys transport [:playing? :source :meter])]}}))
+
+(defn stream-wakes
+  "Return wake reasons between two stream markers and the event frames after
+  the first marker."
+  [previous current event-frames]
+  (if-not previous
+    #{}
+    (let [before (:values previous)
+          structural (keep (fn [[reason value]] (when (not= (get before reason) value) reason))
+                           (:values current))]
+      (into (set structural) (keep (fn [[reason frame]] (when (< (:frame previous) frame) reason)))
+            event-frames))))
 
 (defn- delta-wake [base doc]
   (cond-> []
@@ -1358,13 +1388,15 @@
     (remember state session profile doc token per-session max-sessions)
     state))
 
-(defn- fit-observation [store input {:keys [profile session base prior have]}]
+(defn- fit-observation [store input {:keys [profile session base prior have wake]}]
   (let [cap (caps profile)
         fits? #(<= (estimate-tokens (encode %)) cap)]
     (loop [scale 1.0]
       (let [doc (document (:cache store) input profile {:session session :salt (:salt store) :scale scale})
             operations (when (and prior (same-show? prior doc)) (changes prior doc))
-            delta (when operations (delta-envelope prior doc operations))
+            delta (when operations
+                    (cond-> (delta-envelope prior doc operations)
+                      (seq wake) (update "wake" #(vec (distinct (concat % wake))))))
             envelope (if (and delta (fits? delta)) delta
                        (snapshot-envelope doc [(cond (nil? base) "start"
                                                      (nil? prior) "resync"
@@ -1398,14 +1430,15 @@
   (a short identifier; without one the reader gets snapshots, nothing is
   kept for it and a :base is refused), :profile (:tick, :compact or :full;
   default :compact), :base (token), :have (block digests the consumer
-  holds)."
-  [store input {:keys [profile base have session]}]
+  holds), :wake (additional committed wake reasons for a live delta)."
+  [store input {:keys [profile base have session wake]}]
   (let [profile (parse-profile profile)
         session (parse-session session)
         prior (find-basis store session profile base)
         have (when (sequential? have) have)
         [doc envelope] (fit-observation store input
-                                        {:profile profile :session session :base base :prior prior :have have})]
+                                        {:profile profile :session session :base base :prior prior :have have
+                                         :wake (filterv (set wake) wake-reasons)})]
     (when session
       (swap! (:sessions store) remember session profile doc (when prior base)
              (:per-session store) (:max-sessions store)))

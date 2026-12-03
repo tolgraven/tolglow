@@ -54,6 +54,30 @@ these endpoints on demand. The view shows its session ID and the wire token,
 digest, and wake reasons for each read. See the
 [Studio Debug guide](studio-debug.md#agent-observation).
 
+## WebSocket transport
+
+Studio's same-origin WebSocket delivers the same JSON envelopes as the HTTP
+endpoint. Use the same session name and profile across Studio and the REPL.
+
+```text
+/api/agent/observation/stream?session=planner&profile=compact
+/api/agent/observation/stream?session=planner&profile=compact&base=o-8fcd98e1c53c3ae5
+```
+
+Opening with no base starts a snapshot. Supply an applied token to continue
+reading from it. The server falls back to a snapshot for an expired token
+or a different profile, show or epoch. After applying each envelope, send
+`{"op":"ack","token":"…"}` with that envelope's token. Each socket has one
+outstanding envelope. An ACK after a wake advances from its applied token
+to the latest committed frame without replaying the intervening frames.
+
+The worker projects on bar boundaries and committed wakes for transport,
+rig, catalog, goals, running cues, schedule structure, master, blackout,
+audio sections and flash guard transitions. Ordinary ramp progress rides
+the musical grid. Close the socket to release its lease on pause, leaving
+the view or changing profile. With no leases, frame commits leave the
+observation worker idle. Manual HTTP reads remain available for a fixed capture.
+
 ## Sessions and bases
 
 Each consumer names a `session` (a short identifier). A reader without one
@@ -445,8 +469,8 @@ runs on the owner.
 
 ## Not implemented
 
-Audio sections and feel, human holds and recent commands,
+Projected audio sections and feel, human holds and recent commands,
 `budgets.forecast` ([#830](https://github.com/tolgraven/tolglow/issues/830)),
-L2–L4 look layers, push cadence and the reserved wake reasons, the
+L2–L4 look layers, the reserved budget and inspect-reply wake reasons, the
 `translation` kind ([#888](https://github.com/tolgraven/tolglow/issues/888)),
 and a catalogue limited per session to the cues that session may use.
