@@ -75,7 +75,7 @@
     tolglow.surface.x-touch-host-test tolglow.surface.push-3-cue-grid-test tolglow.surface.push-2-cue-grid-test
     tolglow.surface.push-2-display-test tolglow.surface.push-capture-test
     tolglow.surface.vector-encoders-test tolglow.surface.push-vector-encoders-test tolglow.surface.push-staging-test tolglow.param-nudge-test
-    tolglow.timeline-test
+    tolglow.timeline-test tolglow.surface.push-timeline-zoom-test
     tolglow.preview.airplay-test
     tolglow.personalities-test tolglow.personalities.icon-test tolglow.personalities-host-test
     tolglow.showcase-test tolglow.showcase-cues-test tolglow.venues.gig-2023-test
