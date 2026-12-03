@@ -602,7 +602,11 @@
     (is (= :sample-row (:default (decide strip (assoc reverse-request :sample-row 1)))))
     (doseq [row [-1 2 1.5 nil]]
       (is (= :invalid-sample-row (:reason (decide strip (assoc reverse-request :sample-row row))))))
-    (is (= :incompatible-pixel-layout (:reason (decide width-mismatch forward))))
+    (is (= [:unroll] (mapv :id (:candidates (decide width-mismatch forward)))))
+    (is (= :incompatible-pixel-layout
+           (:reason (decide width-mismatch
+                            (layout-request (pixel-layout-model (assoc strip-spec :pixels 10))
+                                            :strip :matrix red {:group-id :strip-pixels})))))
     (is (= :incompatible-pixel-layout
            (:reason (decide (update-in matrix [:rig :fixtures] pop) forward))))
     (is (= :incompatible-pixel-layout
@@ -619,10 +623,42 @@
     (is (= (decide matrix forward)
            (decide matrix (update-in forward [:source-rig :fixtures] #(vec (rseq %))))))))
 
-(deftest saved-density-orders-expand-to-include-layout-exchange
-  (doseq [[saved expanded] [[[:blocks] [:blocks :sample-point :extrude :sample-row]]
-                            [[:blocks :sample-point] [:blocks :sample-point :extrude :sample-row]]
-                            [[:sample-point :blocks] [:sample-point :blocks :extrude :sample-row]]]]
+(deftest unroll-samples-the-source-snake-with-live-beats-and-source-position
+  (let [strip (pixel-layout-model strip-spec)
+        strip-ids (layout-heads strip :strip)
+        definition (fx/effect :position-chase {}
+                     (fx/color (fx/rgb (fx/divide (fx/position :x) 3)
+                                       (fx/saw {:period {:beats 4}}) 0.25)))
+        request (layout-request strip :strip :matrix definition {:group-id :strip-pixels})
+        ambient {:effect (fx/effect :unroll-bystander {:targets [:wash-4]}
+                                    (fx/color [0 0 1]) (fx/intensity 0.4))
+                 :cue {:id :unroll-bystander-cue :version 1 :effect-id :unroll-bystander :effect-version 1}}
+        beats [0.25 1.25 2.25 3.25 4.25]]
+    (doseq [[serpentine? wire-source-indices] [[true [0 0 1 1 1 1 2 2 2 2 3 3]]
+                                              [false [0 0 1 1 2 2 1 1 2 2 3 3]]]]
+      (let [matrix (pixel-layout-model (assoc matrix-spec :serpentine? serpentine?))
+            matrix-ids (layout-heads matrix :matrix)
+            result (substitution/candidates matrix request)
+            [extruded unrolled] (:candidates result)]
+        (is (= [:extrude :unroll] (mapv :id (:candidates result))))
+        (is (= :extrude (:default result)))
+        (is (= strip-ids (mapv :source-id (:report unrolled))))
+        (is (= (set matrix-ids) (set (keys (:predicted-look unrolled)))))
+        (when unrolled
+          (doseq [bpm [60 120]]
+            (let [source (varied-tempo-capture strip bpm [(assoc request :launch-ms 3003)] beats)
+                  output (varied-tempo-capture matrix bpm [ambient (assoc unrolled :launch-ms 3003)] beats)
+                  reference (captured-rgb strip strip-ids source)]
+              (is (= (mapv #(mapv % wire-source-indices) reference) (captured-rgb matrix matrix-ids output)))
+              (is (= (vec (repeat 5 [[0 0 255]])) (captured-rgb matrix [:wash-4] output)))
+              (is (not= (get-in extruded [:effect :outputs]) (get-in unrolled [:effect :outputs]))))))))))
+
+(deftest saved-density-orders-expand-to-include-unroll
+  (doseq [[saved expanded] [[[:blocks] [:blocks :sample-point :extrude :sample-row :unroll]]
+                           [[:blocks :sample-point] [:blocks :sample-point :extrude :sample-row :unroll]]
+                           [[:sample-point :blocks] [:sample-point :blocks :extrude :sample-row :unroll]]
+                           [[:sample-row :extrude :sample-point :blocks]
+                            [:sample-row :extrude :sample-point :blocks :unroll]]]]
     (let [pair [:wash :tube]
           value {:schema "xrig-rules/1" :overrides {pair {:density saved}}}]
       (is (= expanded (get-in (rules/settings value) [:overrides pair :density])))
@@ -932,7 +968,7 @@
         density-row [:settings rules/settings-scope :overrides pair :density]
         legacy [:blocks]
         expanded [:blocks :sample-point]
-        reordered [:sample-point :blocks :extrude :sample-row]
+        reordered [:sample-point :blocks :extrude :sample-row :unroll]
         model (assoc-in (target-model typed-target) [:settings rules/settings-scope]
                         {:schema "xrig-rules/1" :overrides {pair {:density legacy}
                                                           other-pair {:zoom footprint-order}}})]
@@ -983,6 +1019,75 @@
             (is (= {other-pair {:zoom footprint-order}}
                    (get-in (show/snapshot runtime) [:settings rules/settings-scope :overrides])))
             (finally (show/stop! runtime))))))))
+
+(deftest generic-layout-preferences-and-real-fixture-preferences-have-independent-ownership
+  (let [source (pixel-layout-model strip-spec)
+        matrix (pixel-layout-model matrix-spec)
+        layout-pair [[:pixel-layout :path] [:pixel-layout :grid]]
+        typed-pair [:pixel-layout/path :pixel-layout/grid]
+        preferred [:unroll :extrude :blocks :sample-point :sample-row]
+        typed-order [:blocks :extrude :sample-point :unroll :sample-row]
+        definition (fx/effect :preferred-layout-look {} (fx/color [1 0 0]))
+        request (layout-request source :strip :matrix definition {:group-id :strip-pixels})
+        typed (fn [model id type]
+                (update-in model [:rig :fixtures]
+                           (fn [fixtures] (mapv #(cond-> % (= id (:pixel-layout-id %))
+                                                 (assoc :fixture-type-id type)) fixtures))))
+        typed-request (assoc request :source-rig (:rig (typed source :strip (first typed-pair))))
+        runtime (show/create-runtime {:model matrix :recovery false})
+        preference (fn [pair expected order]
+                     (settings-message {:fixture-pair pair :attribute :density
+                                        :expected-order expected :order order}))
+        current #(:model (show/export-show runtime))
+        saved #(get-in (current) [:settings rules/settings-scope :overrides])
+        default-pair (fn []
+                       (let [target (current)]
+                         [(:default (substitution/candidates target request))
+                          (:default (substitution/candidates (typed target :matrix (second typed-pair))
+                                                             typed-request))]))]
+    (try
+      (is (= [:extrude :extrude] (default-pair)))
+      (accepted! runtime 1 :settings (preference layout-pair nil preferred))
+      (is (= [:unroll :extrude]
+             (mapv :id (:candidates (substitution/candidates (current) request)))))
+      (is (= [:unroll :extrude] (default-pair)))
+      (accepted! runtime 2 :settings (preference typed-pair nil typed-order))
+      (let [checkpoint (show/export-show-source runtime)]
+        (accepted! runtime 3 :import {:source checkpoint})
+        (is (= {typed-pair {:density typed-order} layout-pair {:density preferred}} (saved)))
+        (is (= [:unroll :extrude] (default-pair))))
+      (accepted! runtime 4 :settings (preference layout-pair preferred nil))
+      (is (= {typed-pair {:density typed-order}} (saved)))
+      (is (= [:extrude :extrude] (default-pair)))
+      (accepted! runtime 5 :settings (preference typed-pair typed-order preferred))
+      (is (= [:extrude :unroll] (default-pair)))
+      (accepted! runtime 6 :settings (preference layout-pair nil preferred))
+      (accepted! runtime 7 :settings (preference typed-pair preferred nil))
+      (is (= {layout-pair {:density preferred}} (saved)))
+      (is (= [:unroll :extrude] (default-pair)))
+      (finally (show/stop! runtime)))))
+
+(deftest only-directed-strip-matrix-pairs-support-generic-density-preferences
+  (let [path [:pixel-layout :path]
+        grid [:pixel-layout :grid]
+        order (get-in rules/table [:rows :density])
+        edit (fn [pair attr candidate-order]
+               {:fixture-pair pair :attribute attr :order candidate-order})
+        refused (fn [f]
+                  (try (f) nil
+                       (catch clojure.lang.ExceptionInfo error (ex-data error))))]
+    (doseq [pair [[path grid] [grid path] ["pixel-layout/path" "pixel-layout/grid"]]]
+      (is (= order (get-in (rules/edit-settings nil (edit pair :density order))
+                          [:overrides pair :density]))))
+    (doseq [pair [[path path] [grid grid] [path :pixel-layout/grid]
+                  [[:pixel-layout :helix] grid] [(seq path) grid]]]
+      (is (= {:code :invalid-capability-rules :path [:fixture-pair]}
+             (refused #(rules/edit-settings nil (edit pair :density order))))))
+    (let [pair [path grid]]
+      (is (= [:attribute] (:path (refused #(rules/edit-settings nil (edit pair :zoom footprint-order))))))
+      (is (= [:settings rules/settings-scope :overrides pair :zoom]
+             (:path (refused #(rules/settings {:schema "xrig-rules/1"
+                                               :overrides {pair {:zoom footprint-order}}}))))))))
 
 (defn- cameo-head [fixture-type]
   (first (filter #(= fixture-type (:fixture-type-id %)) (gig/fixtures))))
