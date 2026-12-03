@@ -1,0 +1,156 @@
+[
+  {
+    "arm": "ordinary",
+    "thread": "main",
+    "failure": null,
+    "status": "low · 0 shadows · work light",
+    "transfers": [],
+    "tubeEnds": [
+      [
+        "diffuser:linear",
+        [
+          0.006666666828095913,
+          0.25,
+          0.75
+        ],
+        [
+          0.08459769934415817,
+          0.03999999910593033,
+          0.11999999731779099
+        ]
+      ],
+      [
+        "diffuser:folded",
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0.9933333396911621,
+          0.25,
+          0.75
+        ]
+      ]
+    ],
+    "keptBytes": 0
+  },
+  {
+    "arm": "reference",
+    "thread": "main",
+    "failure": null,
+    "status": "low · 0 shadows · work light",
+    "transfers": [],
+    "tubeEnds": [
+      [
+        "diffuser:linear",
+        [
+          0.006666666828095913,
+          0.25,
+          0.75
+        ],
+        [
+          0.5335631966590881,
+          0.25,
+          0.75
+        ]
+      ],
+      [
+        "diffuser:folded",
+        [
+          0.5411494374275208,
+          0.25,
+          0.75
+        ],
+        [
+          0.9933333396911621,
+          0.25,
+          0.75
+        ]
+      ]
+    ],
+    "keptBytes": 0
+  },
+  {
+    "arm": "direct",
+    "thread": "main",
+    "failure": null,
+    "status": "low · 0 shadows · work light",
+    "transfers": [],
+    "tubeEnds": [
+      [
+        "diffuser:linear",
+        [
+          0.006666666828095913,
+          0.25,
+          0.75
+        ],
+        [
+          0.5335632562637329,
+          0.25,
+          0.75
+        ]
+      ],
+      [
+        "diffuser:folded",
+        [
+          0.541149377822876,
+          0.25,
+          0.75
+        ],
+        [
+          0.9933333396911621,
+          0.25,
+          0.75
+        ]
+      ]
+    ],
+    "keptBytes": 2768,
+    "rawShutter": {
+      "before": 0.2,
+      "after": 0.4,
+      "stepped": [
+        0.75,
+        0.005747126415371895,
+        0.25
+      ],
+      "target": [
+        0.75,
+        0.005747126415371895,
+        0.25
+      ],
+      "blended": [
+        0.38074713945388794,
+        0.13074712455272675,
+        0.5
+      ],
+      "expectedBlend": [
+        0.3807471264153719,
+        0.1307471264153719,
+        0.5
+      ]
+    }
+  },
+  {
+    "arm": "worker",
+    "thread": "worker",
+    "failure": null,
+    "status": "low · 0 shadows · work light",
+    "transfers": [
+      {
+        "before": [
+          2768,
+          2768
+        ],
+        "detached": [
+          0,
+          0
+        ],
+        "valueRows": 0
+      }
+    ],
+    "tubeEnds": [],
+    "keptBytes": 2768,
+    "cutFrame": 2
+  }
+]

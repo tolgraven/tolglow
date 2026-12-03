@@ -1,0 +1,11 @@
+
+  resources/studio/preview.js         816.5kb
+  resources/studio/preview-worker.js  802.0kb
+  resources/studio/airplay.js         185.0kb
+
+⚡ Done in 1819ms
+[
+  { arm: 'ordinary-worker', submitted: 12, accepted: 0, messages: 12 },
+  { arm: 'reference-worker', submitted: 12, accepted: 0, messages: 12 },
+  { arm: 'packed-worker', submitted: 12, accepted: 0, messages: 12 }
+]

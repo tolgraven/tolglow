@@ -1,0 +1,17 @@
+✔ hold publishes exact output across display ticks; smoothing only samples continuous fields (12.13849ms)
+✔ snap on missing frames, reset, emergency output, temporal or structural discontinuity (9.083721ms)
+✔ strobe, missing controls, and pan reversals retain discrete behavior (0.811658ms)
+✔ display pacing follows 120Hz and 60Hz RAFs, caps faster displays and cancels pending ticks (10.604342ms)
+✔ worker without supported requestAnimationFrame uses positive cancellable delay (0.921012ms)
+✔ pan sampled at the same requested bearing respects the committed end-stop reversal (0.490265ms)
+✔ the interpolated pose drops the current endpoint direction and uses both mechanical angles (0.77656ms)
+✔ packed sleeve colours follow physical indices within first-appearance layout order (43.049389ms)
+✔ pixel sampling compares both shutter fields exactly and uses the ordinary cut rules (1.36197ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1236.191924

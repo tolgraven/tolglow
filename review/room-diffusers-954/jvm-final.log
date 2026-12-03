@@ -1,0 +1,15 @@
+943554cb468efe81d79cb5e9ce6e76354f8cd53c
+7cb560a92686aab8e034f15b3aa77c69efe76ddf
+Leiningen 2.13.1 on Java 21.0.13 OpenJDK 64-Bit Server VM
+
+lein test tolglow.studio.state-stream-test
+2026-12-03T10:53:44.108Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-03T10:53:44.696Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@4ca3658c{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@1063c76f{STARTED}}
+2026-12-03T10:53:44.782Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@2af963a6{HTTP/1.1, (http/1.1)}{127.0.0.1:44013}
+2026-12-03T10:53:44.790Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@917cdd0{STARTING}[12.1.14,sto=0] @692ms
+2026-12-03T10:53:48.373Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@917cdd0{STOPPING}[12.1.14,sto=0]
+2026-12-03T10:53:48.386Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@2af963a6{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+
+Ran 2 tests containing 14 assertions.
+0 failures, 0 errors.
+Checked definition spacing in 897 Clojure files.
