@@ -184,25 +184,35 @@
 
 (rf/reg-event-db ::field
   (fn [db [_ k value]]
-    (update-in db (conj ui-path :draft)
-               #(cond-> (assoc % k value)
-                  (#{:from :from-unit} k) (assoc :from-touched? true)
-                  (#{:until :until-unit} k) (assoc :until-touched? true)))))
+    (update-in db ui-path
+               (fn [{:keys [draft] :as ui}]
+                 (if draft
+                   (-> ui
+                       (dissoc :awaiting)
+                       (assoc :draft (cond-> (assoc draft k value)
+                                       (#{:from :from-unit} k) (assoc :from-touched? true)
+                                       (#{:until :until-unit} k) (assoc :until-touched? true))))
+                   ui)))))
 
 (rf/reg-event-fx ::save
   (fn [{:keys [db]} _]
-    (let [command (draft->command (get-in db (conj ui-path :draft)) (text-limit db))]
-      (if-let [error (:error command)]
-        {:db (assoc-in db (conj ui-path :error) error)}
-        (let [token (str (random-uuid))]
-          {:db (update-in db ui-path #(-> % (assoc :pending token :saving token) (dissoc :error :notice)))
-           :fx [(request db command token)]})))))
+    (let [{:keys [draft pending awaiting]} (get-in db ui-path)]
+      (if (and draft (not pending) (not awaiting))
+        (let [command (draft->command draft (text-limit db))]
+          (if-let [error (:error command)]
+            {:db (assoc-in db (conj ui-path :error) error)}
+            (let [token (str (random-uuid))]
+              {:db (update-in db ui-path #(-> % (assoc :pending token :saving draft) (dissoc :error :notice)))
+               :fx [(request db command token)]})))
+        {:db db}))))
 
 (rf/reg-event-fx ::send
   (fn [{:keys [db]} [_ command]]
-    (let [token (str (random-uuid))]
-      {:db (update-in db ui-path #(-> % (assoc :pending token) (dissoc :error :notice)))
-       :fx [(request db command token)]})))
+    (if (get-in db (conj ui-path :pending))
+      {:db db}
+      (let [token (str (random-uuid))]
+        {:db (update-in db ui-path #(-> % (assoc :pending token) (dissoc :error :notice)))
+         :fx [(request db command token)]}))))
 
 (defn- answered
   "Apply a reply only when it answers the request still pending."
@@ -218,9 +228,12 @@
                   ;; Queued but not yet applied: keep the draft and say so.
                   (-> ui (dissoc :saving) (assoc :notice (or (:message ack) "The show has not applied this yet")))
 
-                  ;; A save closes its editor once the projection shows the acknowledged revision.
-                  (= token (:saving ui))
-                  (-> ui (dissoc :saving) (assoc :awaiting {:id (wire (:goal-id ack)) :revision (:goal-revision ack)}))
+                  (:saving ui)
+                  (let [id (wire (:goal-id ack))
+                        revision (:goal-revision ack)]
+                    ;; Later typing stays open and can be saved against this revision.
+                    (cond-> (-> ui (dissoc :saving) (update :draft assoc :id id :expected-revision revision))
+                      (= (:saving ui) (:draft ui)) (assoc :awaiting {:id id :revision revision})))
 
                   :else ui)))))
 
@@ -304,7 +317,7 @@
   [db]
   (let [items (goals db)
         n (count items)
-        {:keys [error notice pending expanded]} (get-in db ui-path)
+        {:keys [error notice pending awaiting expanded]} (get-in db ui-path)
         draft (editing db)
         busy? (or (some? pending) (not (get-in db [:connection :connected?])))
         full? (>= n (limit db))
@@ -316,7 +329,7 @@
         [:button.agent-goal-button {:type "button" :disabled (or busy? full?)
                                     :title (when full? "Remove a goal before adding another")
                                     :on-click #(rf/dispatch [::start-add])} "Add goal"])]
-     (when draft [editor draft (text-limit db) busy?])
+     (when draft [editor draft (text-limit db) (or busy? (some? awaiting))])
      (if (seq items)
        [:ol.agent-goals {:data-slot-grid "goals"}
         (for [goal items] ^{:key (wire (:id goal))} [goal-card goal n busy? (= goal shown)])]

@@ -122,6 +122,36 @@
         (is (= "Deeper violet" (:text (goals/editing acked))) "the old projection is still revision 1")
         (is (nil? (goals/editing (assoc-in acked [:show :agent-goals :active 1 :revision] 2))))))))
 
+(deftest typing-during-save-keeps-a-draft-for-the-acknowledged-goal
+  (let [draft (assoc (goals/draft-from-goal (second active)) :text "Deeper violet")
+        saving (next-db (db {:draft draft}) [::goals/save])
+        token (get-in saving [:ui :agent-goals :pending])
+        ack [::goals/sent token {:status "accepted" :goal-id "g-2" :goal-revision 2}]
+        type-more [::goals/field :text "Deeper violet at the end"]
+        projected (fn [db] (assoc-in db [:show :agent-goals :active 1 :revision] 2))]
+    (is (nil? (:fx (run saving [::goals/save]))) "a second save cannot replace the pending one")
+    (is (nil? (:fx (run saving [::goals/send {:op :remove :id "g-2"}]))) "another command cannot replace it either")
+    (doseq [edited [(-> saving (next-db type-more) projected (next-db ack))
+                    (-> saving (next-db type-more) (next-db ack) projected)
+                    (-> saving (next-db ack) (next-db type-more) projected)]]
+      (let [[[_ request]] (:fx (run edited [::goals/save]))]
+        (is (= "Deeper violet at the end" (:text (goals/editing edited))))
+        (is (= {:op :edit :id "g-2" :expected-revision 2
+                :changes {:scope "set" :text "Deeper violet at the end"}}
+               (select-keys (:body request) [:op :id :expected-revision :changes])))))
+    (let [replacement (-> saving (next-db [::goals/cancel]) (next-db [::goals/start-add]) (next-db type-more) (next-db ack))]
+      (is (= (assoc (goals/new-draft) :text "Deeper violet at the end") (goals/editing replacement)))))
+  (testing "text typed while adding a goal is saved as an edit to the created goal"
+    (let [saving (next-db (db {:draft (assoc (goals/new-draft) :text "Warm")}) [::goals/save])
+          token (get-in saving [:ui :agent-goals :pending])
+          edited (-> saving
+                     (next-db [::goals/field :text "Warm through the opening"])
+                     (next-db [::goals/sent token {:status "accepted" :goal-id "g-3" :goal-revision 1}]))
+          [[[_ request]] (:fx (run edited [::goals/save]))]
+      (is (= {:op :edit :id "g-3" :expected-revision 1
+              :changes {:scope "section" :text "Warm through the opening"}}
+             (select-keys (:body request) [:op :id :expected-revision :changes]))))))
+
 (deftest a-late-reply-never-closes-a-newer-draft-or-goes-unseen
   (let [moving (next-db (db) [::goals/send {:op :reorder :id "g-2" :order 1 :expected-order 2 :expected-revision 1}])
         token (get-in moving [:ui :agent-goals :pending])
