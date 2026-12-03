@@ -1,6 +1,9 @@
 (ns tolglow.studio.audio-lfo-test
   (:require [cljs.test :refer-macros [deftest is testing]]
             [clojure.string :as str]
+            [re-frame.db :as db]
+            [re-frame.interceptor :as interceptor]
+            [re-frame.registrar :as registrar]
             [tolglow.transit :as wire]
             [tolglow.studio.audio-lfo :as audio-lfo]))
 
@@ -30,6 +33,18 @@
   (is (= {:fields {:lfo-id :guitar :config {:morph {:bars 2}}}}
          (audio-lfo/configure-payload "guitar" {:morph "bars-2"})))
   (is (= {} (get-in (audio-lfo/configure-payload "guitar" {}) [:fields :config]))))
+
+(deftest apply-event-sends-only-the-draft
+  (let [previous @db/app-db
+        lfo {:id "guitar" :config {:window {:bars 3} :morph {:beats (/ 4 3)} :on-silence "release"}}
+        chain (remove #(= :do-fx (:id %)) (registrar/get-handler :event ::audio-lfo/apply))]
+    (try
+      (reset! db/app-db {:session "operator" :show {:runtime-id "test" :epoch 1}
+                         :ui {:audio-lfo {:forms {"guitar" {:smoothing "0.4"}}}}})
+      (let [effects (:effects (interceptor/execute [::audio-lfo/apply lfo] chain))]
+        (is (= :audio-lfo/configure (get-in effects [:fx 0 1 :op])))
+        (is (= {:lfo-id :guitar :config {:smoothing 0.4}} (get-in effects [:fx 0 1 :fields]))))
+      (finally (reset! db/app-db previous)))))
 
 (deftest returning-to-the-custom-period-follows-the-next-owner-update
   (is (= {:band "sub"} (audio-lfo/edit-form {:band "sub" :morph "bars-2"} :morph "current")))
