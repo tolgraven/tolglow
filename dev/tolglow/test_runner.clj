@@ -28,6 +28,7 @@
     tolglow.automation.sections-test tolglow.automation.r1o-scenario-test tolglow.automation.configure-at-test
     tolglow.rehearsal.review-test tolglow.rehearsal-test tolglow.signal-tracks-test
     tolglow.rig.roles-test tolglow.rig.reference-test tolglow.rig.retarget-test tolglow.rig.cue-intent-test
+    tolglow.rig.capability-substitution-test
     tolglow.integrations.fixtures-test tolglow.integrations.ableton-test
     tolglow.integrations.audio-test tolglow.studio.audio-return-test tolglow.integrations.providers-test
     tolglow.integrations.agent-test tolglow.integrations.agent-wire-test tolglow.integrations.agent-wire-host-test
