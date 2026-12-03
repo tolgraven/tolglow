@@ -40,6 +40,7 @@
             [tolglow.surface.link :as surface]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
+            [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
             [tolglow.effects.variable-blocks :as variable-blocks]
             [tolglow.effects.prefabs :as prefabs]
@@ -4357,7 +4358,7 @@
   parameters and ramps, gestures and holds, edit history, instance controls,
   group and selection controls, knobs, audio LFOs and control-surface links. Any
   command not listed here waits, so a new command is safe until classified."
-  #{:blackout/set :master/set :transport/set
+  #{:blackout/set :master/set :transport/set :cue-stage/cancel
     :param/set :param/nudge :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel
     :holds/clear :holds/release-session
@@ -4441,11 +4442,15 @@
                        (or (= :cue-schedule held-type)
                            (and (= :command held-type) (contains? launch-commands (:op held-payload)))))
         rig-edit? (some ::rig-edit held)]
-    (case (message-class type (:op payload))
-      :independent (boolean (and rig-edit? (not= :command type) (not (contains? rig-independent-message-types type))))
-      :launch (launch-waits? (if (= :cue-schedule type) (:command payload) payload))
-      :cancel (boolean (some held-launch? held))
-      :dependent true)))
+    (if (and (= :command type) (= :cue-stage/cancel (:op payload)))
+      ;; A committed stage can cancel its waiting launch while a publication
+      ;; is held. An open that still waits keeps its place ahead of Cancel.
+      (nil? (cue-staging/stage model (:stage-id payload)))
+      (case (message-class type (:op payload))
+        :independent (boolean (and rig-edit? (not= :command type) (not (contains? rig-independent-message-types type))))
+        :launch (launch-waits? (if (= :cue-schedule type) (:command payload) payload))
+        :cancel (boolean (some held-launch? held))
+        :dependent true))))
 
 (def ^:private ingress-order
   (reify java.util.Comparator
@@ -4829,7 +4834,7 @@
 
 (defn- ingress-queue [runtime type payload]
   (if (or (= type :cue-cancel)
-          (and (= type :command) (= :cue/cancel-launch (:op payload))))
+          (and (= type :command) (#{:cue/cancel-launch :cue-stage/cancel} (:op payload))))
     (:cue-release-queue runtime)
     (:queue runtime)))
 
@@ -5647,9 +5652,8 @@
                                                                                  (contains? command :grid)))
                                                              history? (and push-source (= push-source (:source command))
                                                                            (#{:history/undo :history/redo} (:op command)))
-                                                             staged-grid? (and push-source (= push-source (:source command))
-                                                                               (= :cue-stage/launch (:op command))
-                                                                               (contains? command :grid))
+                                                             staged-action? (and push-source (= push-source (:source command))
+                                                                                 (push-staging/stage-operations (:op command)))
                                                              reply (if (or gesture? history?)
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
@@ -5659,12 +5663,21 @@
                                                              receipt (deref reply (if quantized? 0 device-command-wait-ms)
                                                                             (cond-> {:status :pending :command-id (:command-id command)}
                                                                               gesture? (assoc :completion reply)))]
-                                                         (if (and staged-grid? (#{:pending :fired} (:status receipt))
-                                                                  (some? (:due-beat receipt)))
-                                                           ;; The device session expects a synchronous admission acknowledgement.
-                                                           ;; The owner's stage still reports its queued status and beat.
+                                                         (cond
+                                                           (and staged-action? (#{:pending :fired} (:status receipt))
+                                                                (some? (:due-beat receipt)))
                                                            (assoc receipt :status :accepted :launch-status (:status receipt))
-                                                           receipt)))}))
+
+                                                           (and staged-action? (= :pending (:status receipt)))
+                                                           (push-staging/pending-ack receipt reply)
+
+                                                           (and history? (= :pending (:status receipt)))
+                                                           (assoc receipt :status :accepted :admission-status :pending)
+
+                                                           (and staged-action? (#{:cancelled :missed} (:status receipt)))
+                                                           (assoc receipt :status :rejected :launch-status (:status receipt))
+
+                                                           :else receipt)))}))
             device (cond-> device
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)

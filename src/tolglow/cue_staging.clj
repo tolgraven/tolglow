@@ -569,7 +569,7 @@
   ([model request]) queues a grid launch."
   [model {:keys [op] :as payload} authority {:keys [command] :as host}]
   (let [payload (cond-> payload (nil? (:command-id payload)) (assoc :command-id (str (random-uuid))))
-        model (refresh model)]
+        model (if (= :cue-stage/cancel op) model (refresh model))]
     (if (agent-source? payload)
       (rejected model payload :agent-refused "Agents cannot stage cues")
      (case op

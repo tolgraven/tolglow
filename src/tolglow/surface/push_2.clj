@@ -621,7 +621,8 @@
         {:kind (if (= :poly-pressure type) :pressure :pad) :key (pad-identity event)
          :at (codec/pad-coordinates note) :down? down? :shift? (:shift? state)
          :available? (and (staging/cue-surface? state)
-                          (not (contains? (:pressed-pads state) note))
+                          (not (or (contains? (:pressed-pads state) note) (contains? (:picker-pads state) note)
+                                   (contains? (:pad-overlay-pressed state) note)))
                           (not (cue-grid/owns? (::push/grid state) (pad-identity event))))}
 
         (some? slot)
@@ -629,8 +630,8 @@
           {:kind (if note? :touch :turn) :key key :down? down?
            :param (get (:ids (staging/parameter-bank state (staging/current-stage state model))) slot)
            :delta (when cc? (codec/signed-encoder raw-value)) :fine? (:shift? state)
-           :available? (not (or (contains? (:touches state) slot)
-                                (contains? (:encoder-touch-modes state) slot)))})
+           :available? (not (or (knob-page? state) (vectors/owns? (::push/vector state) slot)
+                                (contains? (:touches state) slot) (contains? (:encoder-touch-modes state) slot)))})
 
         (and cc? (#{62 63} controller))
         {:kind :bank :down? (pos? raw-value) :direction (if (= 62 controller) -1 1)}
@@ -653,7 +654,8 @@
       grid (with-cue-grid (assoc grid-config :buttons (:buttons grid) :leds default-leds))
       knob-button (with-knob-page-led knob-button default-leds)
       capture (with-capture-button capture)
-      (:staged-cue-launch options) (staging/with-staging staging-event {:grid (launch/grid options)}))))
+      (:staged-cue-launch options) (staging/with-staging staging-event {:grid (launch/grid options)
+                                                                          :requires-held-launch? (:requires-held-launch? options)}))))
 
 (def grid-state push/grid-state)
 

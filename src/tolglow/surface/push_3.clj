@@ -529,21 +529,35 @@
                         {:push-3/error :invalid-staged-cue-launch})))
       staged-cue-launch)))
 
-(defn- staging-event [{:keys [encoder-bindings layout staged-cue-launch] :as options}
+(defn- staging-shift? [{:keys [button-bindings layout]} state]
+  (let [explicit (keep (fn [[id action]] (when (= :shift action) id)) button-bindings)
+        id (or (when (contains? (:buttons layout) :shift) :shift)
+               (some (fn [[id address]] (when (= {:channel 0 :controller 49} address) id)) (:buttons layout))
+               :shift)]
+    (if (seq explicit)
+      (some (:buttons state) explicit)
+      (and (not (contains? button-bindings id)) (contains? (:buttons state) id)))))
+
+(defn- staging-event [{:keys [encoder-bindings layout staged-cue-launch vector-encoders] :as options}
                       state {:keys [type control-id gesture-key pressed? delta] :as event} _model]
-  (let [shift? (boolean (fine-held? options state))
+  (let [shift? (boolean (staging-shift? options state))
+        slot (first (keep-indexed (fn [index id] (when (= id control-id) index)) (:encoders vector-encoders)))
         {:keys [param step]} (get encoder-bindings control-id)]
     (case type
       :pad {:kind :pad :key gesture-key :at control-id :down? pressed? :shift? shift?
-            :available? (and (staging/cue-surface? state) (not (contains? (:pads state) gesture-key))
-                             (not (contains? (get-in state [:cue-gesture :pads]) gesture-key))
+            :available? (and (staging/cue-surface? state)
+                             (not (or (contains? (:pads state) gesture-key)
+                                      (contains? (get-in state [:cue-gesture :pads]) gesture-key)
+                                      (contains? (:picker-pads state) gesture-key)
+                                      (contains? (:pad-overlay-pads state) gesture-key)))
                              (not (cue-grid/owns? (::push/grid state) (:identity (descriptor/push-3-event (:surface-id options) event)))))}
       :poly-pressure {:kind :pressure :key gesture-key}
       (:encoder :encoder-touch)
       (when (and param (contains? (:encoder-touches layout) control-id))
         {:kind (if (= :encoder type) :turn :touch) :key control-id :param param :step step
          :delta delta :fine? shift? :down? pressed?
-         :available? (not (or (contains? (:touches state) control-id)
+         :available? (not (or (:pad-overlay state) (and (some? slot) (vectors/owns? (::push/vector state) slot))
+                              (contains? (:touches state) control-id)
                               (contains? (:encoder-touch-modes state) control-id)))})
       :button (cond
                 (= control-id (:cancel-button staged-cue-launch)) {:kind :cancel :down? pressed?}
@@ -551,9 +565,9 @@
       nil)))
 
 (defn- staged-parameter-ids [{:keys [encoder-bindings layout]}]
-  (into [] (keep (fn [[id _]]
-                   (when (contains? (:encoder-touches layout) id)
-                     (get-in encoder-bindings [id :param]))))
+  (mapv (fn [[id _]]
+          (when (contains? (:encoder-touches layout) id)
+            (get-in encoder-bindings [id :param])))
         (sort-by (comp (juxt :channel :controller) val) (:encoders layout))))
 
 (defn profile
@@ -579,7 +593,8 @@
       (with-capture-button capture)
       staging-config
       (staging/with-staging (partial staging-event options)
-                            {:grid (launch/grid options) :parameter-ids (staged-parameter-ids options)}))))
+                            {:grid (launch/grid options) :parameter-ids (staged-parameter-ids options)
+                             :requires-held-launch? (:requires-held-launch? options)}))))
 
 (def grid-state
   "This session's cue grid state: :mode, :source, :shown and held pads."
