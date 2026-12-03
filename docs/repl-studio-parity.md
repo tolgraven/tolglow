@@ -1688,6 +1688,14 @@ has no projection. Close these when Studio reads `tracks/recordings` and
 `tracks/summary` through the same operations
 ([issue #885](https://github.com/tolgraven/tolglow/issues/885)).
 
+## Zoom the timeline from Push
+
+Turn the assigned encoder clockwise to zoom closer or counterclockwise to see a wider window. Each detent sends `:timeline/zoom` to the show that owns the Studio timeline. The owner applies the same bounded steps as Studio's zoom controls. The view preference sits outside operator history.
+
+On Push 2 the default is the otherwise free top-left encoder, CC 14, labelled **Tempo Encoder** in Ableton's MIDI map. Tolglow's existing BPM and master bindings still use CC 15 and CC 79. Set `:timeline-zoom-encoder` on `show/connect-device!` to another free relative encoder CC to move the binding. An existing mapping at CC 14 keeps priority. [Ableton Push 2 MIDI map](https://github.com/Ableton/push-interface/blob/main/doc/Push2-map.json)
+
+Push 3 uses its captured User Mode layout. When you capture the top-left encoder, name its turn `:tempo` in `:layout :encoders` to select it by default. An existing binding stays in use. For a differently named free encoder, pass its captured ID, for example `:timeline-zoom-encoder :left-aux`. With MPE enabled, the encoder turn must use a fixed channel outside the zone's rotating member channels. Set `:timeline-zoom-encoder false` on either device to disable the mapping. [Push 3 capture and connection](push-display-packaging.md)
+
 ## Navigate operator history from Push
 
 Press **Undo** to move back one committed edit in the same show history Studio displays. **Shift + Undo** moves forward when the current step has one redo branch. At a fork, the Undo button lights briefly. A connected display says **Choose a redo branch in Studio**. Open **Operator history** in Studio, preview a step, then choose **Apply to show** to switch branches.
