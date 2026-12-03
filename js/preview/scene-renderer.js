@@ -545,7 +545,10 @@ export class SceneRenderer {
     this.totalFixtureCount = (rig.fixtures || []).length;
     this.lightEntries = [];
   }
-  measureLoad(elapsed, now) {
+  // `drained` is false while submitted draws are still on the GPU. A new
+  // internal scale is applied by the next draw after they complete. A tier
+  // change replaces fog and shadow resources, so it first requests that drain.
+  measureLoad(elapsed, now, drained = true) {
     // Shader compilation is a one-time cost. Use consecutive warm samples and
     // hysteresis so the targets do not resize on every display callback.
     if (this.qualityChoice !== 'auto' || this.draws < 2 || !this.visible) return;
@@ -568,6 +571,7 @@ export class SceneRenderer {
       if (direction > 0 && this.budgetStepDown != null && nextBudget > this.lightBudget &&
           (this.clearlyUnderBudget < STICKY_FRAMES || now - this.budgetStepDown < STICKY_MS)) direction = 0;
       if (direction !== 0 && next !== this.quality) {
+        if (!drained) {this.resizePending = true; return;}
         if (direction < 0 && nextBudget < this.lightBudget) this.budgetStepDown = now;
         else if (direction > 0) this.budgetStepDown = null;
         this.clearlyUnderBudget = 0;

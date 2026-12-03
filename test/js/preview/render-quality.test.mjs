@@ -79,6 +79,24 @@ test('a 15 ms warm workload keeps its spatial budget on a 60 Hz panel and adapts
   assert.ok(fast.renderScale < 1);
 });
 
+test('Auto records a reduced light budget only after the previous tier drains', () => {
+  const engine = Object.create(SceneRenderer.prototype);
+  Object.assign(engine, {displayHz: 60, quality: 'desktop', qualityChoice: 'auto', options: TIERS.desktop,
+    lightBudgetOverride: 16, budgetStepDown: null, draws: 10, visible: true, renderScale: .5, scaleChangedAt: 0,
+    applyTier(next) {this.quality = next; this.options = TIERS[next];}});
+
+  for (let frame = 0; frame < 9; frame++) engine.measureLoad(26, 2000 + frame * 25, false);
+  assert.equal(engine.resizePending, true);
+  assert.equal(engine.quality, 'desktop');
+  assert.equal(engine.lightBudget, 16);
+  assert.equal(engine.budgetStepDown, null);
+
+  engine.measureLoad(26, 2250, true);
+  assert.equal(engine.quality, 'mobile');
+  assert.equal(engine.lightBudget, 8);
+  assert.equal(engine.budgetStepDown, 2250);
+});
+
 test('an Auto step down that cut a chosen light budget needs clearly faster frames for longer to step back up', () => {
   // Simulated cost: the light count dominates, so render scale does not help.
   // Desktop at 16 full lights takes 26 ms (over 1.35 × a 60 Hz frame); Mobile

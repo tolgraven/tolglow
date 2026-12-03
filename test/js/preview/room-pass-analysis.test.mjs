@@ -246,3 +246,22 @@ test('a held sample is invalid unless every frame rendered the captured medium',
   assert.equal(heldMediumInvalid({...medium, minimum: null}, capture, 1200), true);
   assert.equal(heldMediumInvalid(medium, null, 1200), true);
 });
+
+test('a deferred sample that starts after the handover reads the worker submission', async () => {
+  await withPresentationBoundary(async ({present, presenter, original, engine}) => {
+    beginPassSample({mode: 'full', defer: true});
+    // The worker takes the canvas before the sample starts.
+    engine.surface = true; engine.bitmapPresenter = false;
+    Object.assign(engine.telemetry, {presentation: 'worker', presentSubmitMs: .25});
+    const pending = measureRoom(0);
+    const shown = performance.timeOrigin + performance.now();
+    engine.telemetry = {...engine.telemetry, presentedAtMs: shown}; present();
+    engine.telemetry = {...engine.telemetry, presentedAtMs: shown + 16}; present();
+    const measured = await pending;
+    assert.equal(presenter.transferFromImageBitmap, original, 'a handed-over canvas has no page presenter to wrap');
+    assert.equal(measured.frameMeasurement, 'worker canvas submission');
+    assert.equal(measured.passDiagnostic.accepted, 2);
+    assert.equal(measured.passDiagnostic.timings.domSubmitMs.p50, .25);
+    assert.ok(Math.abs(measured.presented.p50Ms - 16) < .001, 'cadence comes from the worker submission times');
+  });
+});

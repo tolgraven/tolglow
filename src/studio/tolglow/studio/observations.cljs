@@ -90,32 +90,54 @@
         (send! stream {:op :observation :query query :source id :show show :token token
                        :sequence sequence :frame-number frame :sampled-ms sampled :completed-ms (now) :value value})))))
 
-(defn- sample! [{:keys [slots] :as control} id slot canvas sampled frame]
-  (let [{:keys [read! abortable?]} (:reader slot)
-        abort (when abortable? (js/AbortController.))
-        complete #(finish! control id (:ticket slot) sampled frame %)]
-    (swap! slots update id assoc :sequence (inc (:sequence slot)) :pending? true :last-at sampled :abort abort)
-    (when (identical? (:ticket slot) (get-in @slots [id :ticket]))
-      (try
-        (let [result (if abort (read! canvas (.-signal abort)) (read! canvas))]
-          (-> (js/Promise.resolve result) (.then complete) (.catch #(complete nil))))
-        (catch :default _ (complete nil))))))
-
 (defn- presented-show? [show-id epoch grant]
   (let [expected (get-in grant [:show :show-id])
         wire-id (if (keyword? expected) (subs (str expected) 1) expected)]
     (and (= show-id wire-id) (= epoch (get-in grant [:show :epoch])))))
 
-(defn present! [{:keys [slots now visible?] :as control} canvas show-id epoch frame]
+(defn- sample! [{:keys [slots visible?] :as control} id slot canvas sampled frame capture]
+  (let [{:keys [read! abortable?]} (:reader slot)
+        ticket (:ticket slot)
+        abort (when abortable? (js/AbortController.))
+        complete (fn [number value] (finish! control id ticket sampled number value))
+        read-value! (fn [image number]
+                      (when (identical? ticket (get-in @slots [id :ticket]))
+                        (if (visible?)
+                          (try
+                            (let [result (if abort (read! image (.-signal abort)) (read! image))]
+                              (-> (js/Promise.resolve result)
+                                  (.then #(complete number %))
+                                  (.catch #(complete number nil))))
+                            (catch :default _ (complete number nil)))
+                          (complete number nil))))]
+    (swap! slots update id assoc :sequence (inc (:sequence slot)) :pending? true :last-at sampled :abort abort)
+    (if capture
+      (try
+        (-> @capture
+            (.then (fn [sample]
+                     (if (and sample (presented-show? (aget sample "showId") (aget sample "epoch") (last (:binding slot))))
+                       (read-value! (aget sample "canvas") (aget sample "showFrame"))
+                       (complete frame nil))))
+            (.catch #(complete frame nil)))
+        (catch :default _ (complete frame nil)))
+      (read-value! canvas frame))))
+
+(defn present! [{:keys [slots now visible?] :as control} canvas show-id epoch frame & [request-frame]]
   (when (and (seq @slots) (visible?))
-    (let [sampled (now)]
-      (doseq [[id original] @slots
-              :let [{:keys [binding reader last-at pending?] :as slot} (get @slots id)
-                    spec (last binding)]
-              :when (and (identical? (:ticket original) (:ticket slot)) reader (not pending?)
-                         (visible?) (presented-show? show-id epoch spec)
-                         (>= (- sampled last-at) (:interval-ms spec)))]
-        (sample! control id slot canvas sampled frame)))))
+    (let [sampled (now)
+          eligible? (fn [{:keys [binding reader last-at pending?]}]
+                      (let [spec (last binding)]
+                        (and reader (not pending?) (presented-show? show-id epoch spec)
+                             (>= (- sampled last-at) (:interval-ms spec)))))
+          eligible (filterv (comp eligible? second) @slots)
+          ;; All eligible sources can read one owned frame. The default RGB
+          ;; reader needs only the center pixel. Custom readers may use the image.
+          capture (when request-frame
+                    (delay (request-frame (every? #(identical? (get-in (second %) [:reader :read!]) center-rgb) eligible))))]
+      (doseq [[id original] eligible
+              :let [slot (get @slots id)]
+              :when (and (identical? (:ticket original) (:ticket slot)) (eligible? slot) (visible?))]
+        (sample! control id slot canvas sampled frame capture)))))
 
 (defn bind! [component engine request & [on-frame]]
   (let [current (aget component "observationControl")
@@ -127,10 +149,12 @@
                                 (and (not (.-hidden (or (some-> (aget renderer "canvas") .-ownerDocument) js/document)))
                                      (aget renderer "visible")
                                      (not (or (aget renderer "disposed") (aget renderer "lost") (aget renderer "paused"))))))))]
+    (when (and current (not= request (::request (meta (:slots current)))) (aget engine "cancelObservation"))
+      (.call (aget engine "cancelObservation") engine))
     (aset component "observationControl" (when request control))
     (aset engine "observedFrame"
           (when (or on-frame reads?)
-            (fn [canvas show-id epoch frame]
+            (fn [canvas show-id epoch frame request-frame]
               (when on-frame (on-frame show-id epoch))
-              (when reads? (present! control canvas show-id epoch frame)))))
+              (when reads? (present! control canvas show-id epoch frame request-frame)))))
     (when control (configure! control request))))

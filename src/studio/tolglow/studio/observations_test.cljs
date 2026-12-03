@@ -55,6 +55,62 @@
           (.catch (fn [e] (is false (str e))))
           (.finally (fn [] (swap! obs/samplers dissoc ::hold) (done)))))))
 
+(deftest a-deferred-observation-publishes-the-owned-image-and-its-frame-number
+  (async done
+    (let [pending (atom []) sent (atom []) calls (atom []) clock (atom 50)
+          control (obs/controller #(deref clock) #(swap! sent conj [%1 %2]))
+          request {:stream "socket" :query [:studio/observation-demand :rig]
+                   :sources {:probe {:sampler ::image :interval-ms 25 :token "grant"
+                                     :show {:show-id :show/club :epoch 0}}}}
+          capture (fn [center?]
+                    (swap! calls conj center?)
+                    (js/Promise. (fn [resolve _] (swap! pending conj resolve))))
+          present! (fn [epoch frame] (obs/present! control nil "show/club" epoch frame capture))
+          image (fn [epoch frame rgb]
+                  #js {:canvas #js {:rgb rgb} :showId "show/club" :epoch epoch :showFrame frame})
+          turn! #(js/Promise. (fn [resolve _] (js/setTimeout resolve 0)))]
+      (obs/register-sampler! ::image #(aget % "rgb"))
+      (present! 0 41)
+      (is (empty? @calls) "A presentation without demand starts no capture")
+      (obs/configure! control request)
+      (present! 0 41)
+      (swap! clock + 50)
+      (present! 0 42)
+      (is (= [false] @calls) "The custom canvas reader requests one whole image")
+      ((first @pending) (image 0 43 [98 9 12]))
+      (-> (turn!)
+          (.then (fn []
+                   (is (= [{:frame-number 43 :value [98 9 12]}]
+                          (mapv #(select-keys (second %) [:frame-number :value]) @sent)))
+                   (present! 0 44)
+                   (obs/configure! control (-> request
+                                               (assoc-in [:sources :probe :token] "restored")
+                                               (assoc-in [:sources :probe :show :epoch] 1)))
+                   (present! 1 1)
+                   ((second @pending) (image 0 44 [255 0 0]))
+                   ((nth @pending 2) (image 1 2 [0 255 0]))
+                   (turn!)))
+          (.then (fn []
+                   (is (= [["grant" 43 [98 9 12]] ["restored" 2 [0 255 0]]]
+                          (mapv #((juxt :token :frame-number :value) (second %)) @sent)))))
+          (.catch (fn [e] (is false (str e))))
+          (.finally (fn [] (obs/configure! control nil) (swap! obs/samplers dissoc ::image) (done)))))))
+
+(deftest changing-or-withdrawing-the-grant-cancels-a-shared-image-request
+  (let [component #js {} engine #js {} cancelled (atom 0)
+        request {:stream "before" :query [:studio/observation-demand :rig]
+                 :sources {:probe {:sampler :center-rgb :interval-ms 25 :token "grant"
+                                   :show {:show-id :show/club :epoch 0}}}}
+        remounted (assoc request :stream "after")]
+    (aset engine "cancelObservation" #(swap! cancelled inc))
+    (obs/bind! component engine request)
+    (obs/bind! component engine request)
+    (is (zero? @cancelled) "An unchanged grant keeps its pending image request")
+    (obs/bind! component engine remounted)
+    (is (= 1 @cancelled) "A new stream needs a fresh image even for the same show and epoch")
+    (obs/bind! component engine nil)
+    (is (= 2 @cancelled) "Withdrawing the last grant releases the request")))
+
 (deftest replacing-and-withdrawing-an-active-reader-aborts-its-work
   (async done
     (let [sent (atom []) held (atom []) control (obs/controller (constantly 50) #(swap! sent conj [%1 %2]))
