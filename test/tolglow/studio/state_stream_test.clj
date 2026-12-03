@@ -1670,6 +1670,8 @@
           (is (deref entered bound-ms false))
           (follow #(= 1 (:frame-number %)))
           (send-control reader {:op :queries :queries []})
+          ;; A completed send can precede the server applying the new query set.
+          (follow #(and (= 1 (:frame-number %)) (empty? (:subscriptions %))))
           (doseq [frame (range 2 6)] (publish! frame) (Thread/sleep 5))
           (let [view (follow #(= 5 (:frame-number %)))]
             (is (empty? (:subscriptions view))))
