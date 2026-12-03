@@ -1,0 +1,26 @@
+2026-12-03T18:46:25.8290190Z 2026-12-03T18:46:25.828Z runnervm5g69j INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@4af4658{STARTING}[12.1.14,sto=0] @9ms
+2026-12-03T18:46:25.9821301Z 2026-12-03T18:46:25.981Z runnervm5g69j INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@4af4658{STOPPING}[12.1.14,sto=0]
+2026-12-03T18:46:25.9846676Z 2026-12-03T18:46:25.984Z runnervm5g69j INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@34b0d256{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-03T18:46:26.0759646Z 2026-12-03T18:46:26.075Z runnervm5g69j INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 17.0.21.1+2
+2026-12-03T18:46:26.0823344Z 2026-12-03T18:46:26.081Z runnervm5g69j INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@1ceaec29{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@7565d09a{STARTED}}
+2026-12-03T18:46:26.0842968Z 2026-12-03T18:46:26.084Z runnervm5g69j INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@5e1d9192{HTTP/1.1, (http/1.1)}{127.0.0.1:46437}
+2026-12-03T18:46:26.0846000Z 2026-12-03T18:46:26.084Z runnervm5g69j INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@747d93c7{STARTING}[12.1.14,sto=0] @8ms
+2026-12-03T18:46:36.2573386Z 2026-12-03T18:46:36.255Z runnervm5g69j INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@747d93c7{STOPPING}[12.1.14,sto=0]
+2026-12-03T18:46:36.2591191Z 2026-12-03T18:46:36.258Z runnervm5g69j INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@5e1d9192{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-03T18:46:36.2642536Z 
+2026-12-03T18:46:36.2643547Z ERROR in (a-stalled-compute-peer-costs-one-deadline-and-leaves-output-untouched) (output_isolation_test.clj:71)
+2026-12-03T18:46:36.2644945Z Uncaught exception, not in assertion.
+2026-12-03T18:46:36.2645479Z expected: nil
+2026-12-03T18:46:36.4893974Z   actual: clojure.lang.ExceptionInfo: Timed out waiting for the peer to prepare the program
+2026-12-03T18:46:36.4894852Z {}
+2026-12-03T18:46:36.4895673Z  at tolglow.studio.output_isolation_test$eventually.invokeStatic (output_isolation_test.clj:71)
+2026-12-03T18:46:36.4896923Z     tolglow.studio.output_isolation_test$eventually.invoke (output_isolation_test.clj:65)
+2026-12-03T18:46:36.4898259Z     tolglow.studio.output_isolation_test$fn__104053$fn__104055$fn__104057.invoke (output_isolation_test.clj:515)
+2026-12-03T18:46:36.4899582Z     tolglow.studio.output_isolation_test$serve.invokeStatic (output_isolation_test.clj:224)
+2026-12-03T18:46:36.4900732Z     tolglow.studio.output_isolation_test$serve.invoke (output_isolation_test.clj:220)
+2026-12-03T18:46:36.4901942Z     tolglow.studio.output_isolation_test$fn__104053$fn__104055.invoke (output_isolation_test.clj:508)
+2026-12-03T18:46:36.4903185Z     tolglow.studio.output_isolation_test$with_show.invokeStatic (output_isolation_test.clj:86)
+
+2026-12-03T18:55:15.0965247Z Ran 2755 tests containing 231801 assertions.
+2026-12-03T18:55:15.0965847Z 0 failures, 1 errors.
+2026-12-03T18:55:16.6659612Z ##[error]Process completed with exit code 1.
