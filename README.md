@@ -44,6 +44,16 @@ A fixed-clock Tolglow host captured 16 pairs of input and output frames, includi
 
 The comparison matched per-frame SHA-256 receipts for all 288 ArtDMX packets, 4,359,168 bytes of compact field values and validity masks, and 461 ordered spatial events. It also matched the resolver’s output to the in-memory host frame. The two candidate runs each saved 1,104,384 bytes per resolve at the median. CPU medians were lower in both comparisons. B2 had higher CPU and wall p95 and p99 than A2. These measurements cover Java 21 C1 on Linux. Default-tier and Mac scheduled cadence have separate acceptance scopes.
 
+![Median allocation and all 160 CPU and elapsed samples for each of the four Linux runs](resolver-comparison.png)
+
+![The four Linux timing traces progressively showing eight more measured calls in each animation frame](resolver-sequence.gif)
+
+Both figures read the archived observation vectors directly. Each animation frame reveals eight more calls from the same independent JVM runs. The figure script checks the archived p50, p95 and p99 values before drawing.
+
+```sh
+python3 render-comparison.py .
+```
+
 Use the same Tolglow checkout for all four arms. For each arm, set `AFTERGLOW_ROOT` to its Afterglow checkout, build the benchmark classpath from that pair, and run the replay in a fresh JVM. Baseline source is `b191f62a1a4f48bf97af9c85d461fa2254aa32e6`. The two candidate edits in this archive can be applied to that revision.
 
 ```sh
