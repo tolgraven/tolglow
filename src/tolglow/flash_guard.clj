@@ -89,7 +89,7 @@
   (let [previous-plan (:plan history)
         same-plan? (and (identical? patch (:patch previous-plan)) (identical? meter (:meter previous-plan)))
         {:keys [ids weights] :as plan} (if same-plan? previous-plan (plan patch meter))
-        writers (activity/emission-writer-targets patch blocks (:writers history))
+        writers (activity/guard-writer-targets patch blocks (:writers history))
         attributed (agent-writers model (:targets writers))
         guarded (filterv attributed ids)
         indices (:writers-by-head meter)

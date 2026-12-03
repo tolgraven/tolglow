@@ -60,7 +60,7 @@
   (or (keys (:outputs batch))
       (mapv :attribute (get-in batch [:field-request :group :cpu-plan :outputs]))))
 
-(defn- assignments [fields {:keys [source assignments batch ::neutral]}]
+(defn- assignments-with-neutral [fields {:keys [source assignments batch ::neutral]}]
   (let [owner (when-let [id (:effect-id source)] [id (:effect-version source)])
         neutral-rows (:assignments neutral)
         neutral-columns (:batch neutral)
@@ -76,6 +76,18 @@
                                           (:opacity batch 1.0) (:blend batch :replace))))
                          m attributes))
                assigned (or (:target-ids batch) []))))
+
+(defn- assignments [fields {:keys [source assignments batch ::neutral] :as block}]
+  (if neutral
+    (assignments-with-neutral fields block)
+    (let [owner (when-let [id (:effect-id source)] [id (:effect-version source)])
+          assigned (reduce (fn [m {:keys [target-id attribute opacity blend]}]
+                             (write-field m target-id attribute owner (or opacity 1) (or blend :replace)))
+                           fields assignments)
+          attributes (batch-fields batch)]
+      (reduce (fn [m id]
+                (reduce (fn [m attr] (write-field m id attr owner (:opacity batch 1.0) (:blend batch :replace)))
+                        m attributes)) assigned (:target-ids batch)))))
 
 (defn- crossfade [before after alpha]
   (cond
@@ -248,33 +260,44 @@
                (if (pos? share) (update m source (fnil into #{}) ids) m))
              targets shares))
 
-(defn emission-writer-targets
-  "Attribute light for the flash guard, including actual shared dimmer routes.
-  A sampled zero MAX or ADD has no writer share. Attribution for nonzero
-  competing blends and unevaluated fields is structural."
-  [patch blocks previous]
+(defn- writer-targets [patch blocks previous guard?]
   (let [shape (ownership-shape blocks)
-        neutral (mapv neutral-writes blocks)
+        neutral (when guard? (mapv neutral-writes blocks))
+        same-patch? (identical? patch (:patch previous))
         alpha (mapv (fn [[layer member batch rows]]
                       [(opacity-class layer) (opacity-class member) (opacity-class batch)
                        (mapv opacity-class rows)]) (opacities blocks))]
-    (if (and (identical? patch (:patch previous)) (= shape (:shape previous))
+    (if (and same-patch? (= shape (:shape previous))
              (= alpha (:alpha previous)) (= neutral (:neutral previous)))
       previous
       (let [;; Keep cue instances distinct even when they run the same effect.
-            tagged (mapv (fn [block neutral]
-                           (assoc block ::neutral neutral
-                                  :source (when-let [source (:source block)] {:effect-id source}))) blocks neutral)
-            children (if (identical? patch (:patch previous)) (:children previous) (parent-dimmer-targets patch))
-            by-head (owners tagged)]
-        {:patch patch :shape shape :alpha alpha :neutral neutral :children children
-         :targets (reduce-kv
-                   (fn [acc id fields]
-                     (if-let [fixture (get-in patch [:by-id id])]
-                       (cond-> (add-writer-targets acc (light-shares fields fixture) [id])
-                         (contains? children id) (add-writer-targets (:dimmer fields) (children id)))
-                       acc))
-                   {} by-head)}))))
+            tagged (mapv (fn [block]
+                           (assoc block :source (when-let [source (:source block)] {:effect-id source}))) blocks)
+            tagged (if guard? (mapv #(assoc %1 ::neutral %2) tagged neutral) tagged)
+            children (when guard? (if same-patch? (:children previous) (parent-dimmer-targets patch)))
+            targets (reduce-kv
+                     (fn [acc id fields]
+                       (if-let [fixture (get-in patch [:by-id id])]
+                         (cond-> (add-writer-targets acc (light-shares fields fixture) [id])
+                           (contains? children id) (add-writer-targets (:dimmer fields) (children id)))
+                         acc))
+                     {} (owners tagged))]
+        (cond-> {:patch patch :shape shape :alpha alpha :targets targets}
+          guard? (assoc :neutral neutral :children children))))))
+
+(defn emission-writer-targets
+  "Identify the heads each source contributes emission to after native
+  layering, opaque replacements and device-channel precedence. Reuse a prior
+  result when only values or nonzero partial opacity change."
+  [patch blocks previous]
+  (writer-targets patch blocks previous false))
+
+(defn guard-writer-targets
+  "Attribute light for the flash guard, including actual shared dimmer routes.
+  A sampled zero MAX or ADD has no writer share. Attribution for nonzero
+  competing blends and unknown deferred values is structural."
+  [patch blocks previous]
+  (writer-targets patch blocks previous true))
 
 (defn- layout [patch levels indices]
   (let [total (reduce + 0.0 (map :global-maximum (vals levels)))
