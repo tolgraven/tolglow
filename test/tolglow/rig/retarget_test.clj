@@ -501,3 +501,92 @@
           (is (nil? (:targets instance)) "the shared launch path receives no targeting override")
           (is (= [] (get-in instance [:definition :targets])) "the captured definition stays dark")))
       (finally (show/stop! rt)))))
+
+(deftest a-populated-target-keeps-its-definitions-and-revisions
+  (let [base (reference/model :pars)
+        fixtures (get (roles/groups (:rig base)) :front.wash)
+        source-effect {:id :shared :version 1 :targets (vec fixtures) :outputs {:dimmer 0.25}}
+        source (-> base
+                   (update :registry registry/publish :effects source-effect)
+                   (update :registry registry/publish :effects (assoc source-effect :version 2 :outputs {:dimmer 0.5}))
+                   (update :registry registry/publish :effects {:id :global :version 1 :outputs {:dimmer 0.2}})
+                   (update :registry registry/publish :cues {:id :wash :version 1 :effect-id :shared :effect-version 1})
+                   (update :registry registry/publish :cues {:id :global-cue :effect-id :global}))
+        target-effect {:id :shared :version 3 :outputs {:dimmer 0.75}}
+        target (-> base
+                   (update :registry registry/publish :effects target-effect)
+                   (update :registry registry/publish :effects (assoc target-effect :version 4 :outputs {:dimmer 0.9}))
+                   (update :registry registry/publish :effects (assoc target-effect :id :shared-retarget))
+                   (update :registry registry/publish :effects (assoc target-effect :id :global))
+                   (update :registry registry/publish :cues {:id :wash :version 2 :effect-id :shared :effect-version 3})
+                   (update :registry registry/publish :cues {:id :resident :effect-id :shared})
+                   (update :registry registry/publish :cues {:id :wash-retarget :effect-id :shared})
+                   (update-in [:registry :cues] dissoc :wash-retarget))
+        logged {:id "collision"
+                :calls [{:id "launch" :name "launch_cue" :arguments {:cue-id "wash"}}
+                        {:id "auto" :name "configure_auto"
+                         :arguments {:configuration {:enabled? true :scope {:cue-ids [:wash]}}}}
+                        {:id "schedule" :name "schedule_events"
+                         :arguments {:events [{:id "cue" :op "cue/launch" :at {:beat 1}
+                                              :select {:ids ["wash"] :pick :first}}
+                                              {:id "effect" :op "effect/launch" :at {:beat 2} :effect-id :global}
+                                              {:id "old-pin" :op "effect/launch" :at {:beat 3} :effect-id :shared}
+                                              {:id "end" :op "instance/end" :at {:beat 4}
+                                               :select {:ids [:wash :shared] :pick :all}}]}}]}
+        ctx (retarget/prepare source target)
+        model (retarget/target-model ctx)
+        r (:registry model)
+        cue (get-in r [:cues :wash-retarget-2])
+        effect (registry/cue-effect r cue)
+        {:keys [decision report]} (retarget/retarget-decision ctx source logged)
+        [launch auto schedule] (:calls decision)]
+    (is (= (dissoc target :registry) (dissoc model :registry)))
+    (doseq [kind [:effects :cues :versions]
+            :let [existing (get-in target [:registry kind])]]
+      (is (= existing (select-keys (get r kind) (keys existing)))))
+    (is (= [3 4] (mapv #(->> (get-in r [:cues %]) (registry/cue-effect r) :version) [:wash :resident])))
+    (is (= [:shared-retarget-2 1 {:group-id :front.wash}]
+           ((juxt :effect-id :effect-version :selector) cue)))
+    (is (= {:dimmer 0.25} (:outputs effect)) "the transferred cue keeps the old pinned effect's behaviour")
+    (is (= "wash-retarget-2" (get-in launch [:arguments :cue-id])))
+    (is (= [:wash-retarget-2] (get-in auto [:arguments :configuration :scope :cue-ids])))
+    (is (= [["wash-retarget-2"] :global-retarget [:wash-retarget-2 :shared-retarget-2]]
+           (mapv #(or (:effect-id %) (get-in % [:select :ids])) (get-in schedule [:arguments :events]))))
+    (is (= [["old-pin" :effect-not-carried]] (mapv (juxt :event :reason) report))
+        "a bare effect launch cannot use an old revision lifted for a cue")
+    (is (= ["cue" "effect" "end"] (:event-ids (events/post model (:arguments schedule))))
+        "the owner resolves the retargeted references in the normal schedule path")
+    (is (= model (retarget/target-model (retarget/prepare source model)))
+        "equivalent definitions already published at the destination are reused")
+    (let [equivalent (-> base
+                         (update :registry registry/publish :effects (-> source-effect (dissoc :targets) (assoc :version 7))))
+          registry (:registry (retarget/target-model (retarget/prepare source equivalent)))
+          cue (get-in registry [:cues :wash])]
+      (is (= [:shared 7] ((juxt :effect-id :effect-version) cue)))
+      (is (= {:dimmer 0.25} (:outputs (registry/cue-effect registry cue)))))
+    (let [self (retarget/target-model (retarget/prepare source source))
+          registry (:registry self)
+          cue (get-in registry [:cues :wash-retarget])]
+      (is (= (get-in source [:registry :fixtures]) (:fixtures registry)) "fixture types stay in place")
+      (is (= 2 (get-in registry [:effects :shared :version])))
+      (is (= source-effect (registry/cue-effect registry (get-in registry [:cues :wash]))))
+      (is (= [:shared-retarget 1] ((juxt :effect-id :effect-version) cue)))
+      (is (= {:dimmer 0.25} (:outputs (registry/cue-effect registry cue)))))))
+
+(deftest a-destination-collision-cannot-broaden-an-instance-selector
+  (let [base (reference/model :pars)
+        effect {:id :shared :version 1 :outputs {:dimmer 0.5}}
+        source (-> base (update :registry registry/publish :effects effect)
+                   (update :registry registry/publish :cues {:id :shared :effect-id :shared}))
+        target (-> base (update :registry registry/publish :effects effect)
+                   (update :registry registry/publish :cues {:id :shared :effect-id :shared :priority 3}))
+        ctx (retarget/prepare source target)
+        {:keys [decision report]}
+        (retarget/retarget-decision
+         ctx source {:id "selector" :calls [{:id "schedule" :name "schedule_events"
+                                             :arguments {:events [{:id "end" :op "instance/end"
+                                                                   :select {:ids [:shared] :pick :all}}
+                                                                  {:id "launch" :op "cue/launch" :cue-id :shared}]}}]})]
+    (is (= [{:id "launch" :op "cue/launch" :cue-id :shared-retarget}]
+           (get-in decision [:calls 0 :arguments :events])))
+    (is (= [["end" :ambiguous-destination-selector]] (mapv (juxt :event :reason) report)))))
