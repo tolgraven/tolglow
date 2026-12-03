@@ -1934,6 +1934,14 @@ Audition uses the target's standalone HDR settings and represents one frame.
 The show owner's optional guard applies at output when the translated cue is
 launched.
 
+## Forecast a registered cue on an explicit clock
+
+`(show/hypothetical-frame runtime [{:id :ember}] {:offsets [{:bars 1}]})`
+launches on a copy at the committed clock and returns its raw packet one bar
+later. Add intermediate ticks to match the cadence of a stateful effect.
+Studio reads the delivered packet from the same owner. The forecast schedule
+is available through the JVM API. [Forecast inputs and full-bar example](headless-modules.md)
+
 ## Tell the agent what the night should feel like
 
 Operator goals are show data the agent reads as content
