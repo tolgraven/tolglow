@@ -52,6 +52,7 @@
         gate (atom false)
         presented (atom nil)
         receive (atom nil)
+        leds (atom [])
         wire (screen/sink {:backend {:open! (constantly :memory)
                                      :write! (fn [_ bytes]
                                                (swap! counts update (if (< (alength ^bytes bytes) 1000) :headers :payloads) inc))
@@ -81,7 +82,10 @@
                                    :buttons {:cycle {:channel 4 :controller 28}}}
                           :encoder-bindings {:gradient {:param :gradient} :tint {:param :tint}}
                           :button-bindings {:cycle :variation/cycle}
-                          :midi {:open! #(do (reset! receive %) :capture) :close! (constantly nil) :send! (fn [_ _])}
+                          :pad-leds {:palette {21 [0 0.25 1] 22 [1 0.75 0] 23 [1 0.87 0.48]
+                                               24 [0.14 0.14 0.14] 25 [0.5 0.5 0.5] 26 [1 1 1]}}
+                          :midi {:open! #(do (reset! receive %) :capture) :close! (constantly nil)
+                                 :send! (fn [_ batch] (swap! leds into batch))}
                           :display (show/push-browser-display runtime
                                      {:device :push-3 :presentation-receipts? true :sink sink
                                       :url (str "http://127.0.0.1:" (:port web) "/push-display")
@@ -117,18 +121,24 @@
               (assert (= original (get-in (local) [:pad-overlay :draft])))
               (reset! gate false)
               (view "03-gradient-open" (kind? :gradient))
+              (assert (some #{[0x90 65 21]} @leds))
+              (assert (some #{[0x90 61 22]} @leds))
               (incoming [0x93 37 96])
               (assert (= original (get-in (local) [:pad-overlay :draft])))
               (incoming [0x83 37 0])
-              (incoming [0x93 65 96])
-              (let [one (view "04-gradient-first-stop" (stops? 1))]
+              (let [painted (count @leds)
+                    _ (incoming [0x93 65 96])
+                    one (view "04-gradient-first-stop" (stops? 1))]
                 (incoming [0x93 61 96])
                 (let [draft (:draft (view "05-gradient-two-stops" both?))]
+                  (assert (= painted (count @leds)))
                   (assert (= (:color (first (:draft one))) (:color (first draft))))
                   (assert (= original (param :gradient)))
                   (assert (= #{id} (set (keys (:instances (live-model))))))
                   (incoming [0x82 9 0])
                   (view "06-cue-grid-return" grid?)
+                  (assert (= 64 (- (count @leds) painted)))
+                  (assert (every? #(= 0x80 (first %)) (drop painted @leds)))
                   (let [history (get-in (live-model) [:control :edit-history])
                         node (get-in history [:nodes (:cursor history)])]
                     (assert (= draft (param :gradient)))
@@ -147,6 +157,8 @@
                             (pr-str {:input :synthetic-poly-aftertouch-midi :display :chromium-with-in-memory-usb
                                      :color-committed (:draft color) :gradient-after-lift draft :gradient-after-undo original
                                      :held-pads [65 61] :pressed-before-receipt 37 :grid-launch :merlot
+                                     :led-on-for-stops [[0x90 65 21] [0x90 61 22]]
+                                     :led-clears (count (drop painted @leds)) :led-redraw-writes 0
                                      :history-node (select-keys node [:before :after :target]) :packets @counts
                                      :studio-undo undo :session-errors (:errors (session/snapshot device))})))))
               (assert (empty? (:errors (session/snapshot device)))))))
