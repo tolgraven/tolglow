@@ -11,7 +11,9 @@
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.state-socket :as socket]
             [tolglow.studio.timeline-model :as model]
-            [tolglow.studio.view-tabs :as view-tabs]))
+            [tolglow.studio.timeline-pinch :as pinch]
+            [tolglow.studio.view-tabs :as view-tabs]
+            [tolglow.studio.visibility :as visibility]))
 
 (def query-id :timeline/view)
 
@@ -64,7 +66,7 @@
 ;; Store and frame loop -----------------------------------------------------------------
 
 (def ^:private parts
-  [:window :meter :grid :events :ramps :sections :audio :audio-status :meters :feel :clock])
+  [:request :window :meter :grid :events :ramps :sections :audio :audio-status :meters :feel :clock])
 
 (defn new-store []
   {:parts (into {} (map (fn [key] [key (r/atom nil)])) parts)
@@ -470,7 +472,7 @@
 
 (defn- readout [store]
   (let [{:keys [bar beat bpm playing?]} (part store :clock)]
-    [:span.timeline-readout.muted.small {:role "status"}
+    [:span.timeline-readout.muted.small
      (if (number? bar)
        (str "bar " bar " · beat " beat (when (number? bpm) (str " · " (.toFixed bpm 1) " BPM"))
             (when (false? playing?) " · stopped"))
@@ -482,7 +484,8 @@
   (let [status @(:status store)
         [text compact] (case status
                          :error ["The timeline is unavailable for this show." "Unavailable"]
-                         :loading (when (nil? (part store :window))
+                         :loading (if (part store :window)
+                                    ["Waiting for the current timeline. Showing the previous sample." "Earlier sample"]
                                     ["Waiting for the timeline…" "Waiting for sample…"])
                          :stale [@(:stale store) (if (part store :window) "Earlier sample" "Waiting for sample…")]
                          nil)]
@@ -491,6 +494,13 @@
        [:span.timeline-status-full text]
        [:span.timeline-status-compact {:aria-hidden true} compact]])))
 
+(defn- selected-window [store settings]
+  (or (part store :request) (window-request settings)))
+
+(defn- zoom! [store steps]
+  (when (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))
+    (rf/dispatch [:studio/command "timeline/zoom" {:steps steps}])))
+
 (defn- toolbar [store {:keys [open?] :as settings}]
   [:div.panel-top.timeline-top
    [:div.timeline-heading
@@ -498,16 +508,19 @@
     (when open? [status-line store])]
    [:div.timeline-tools
     (when open?
-      (let [request (window-request settings)
+      (let [request (selected-window store settings)
+            window-label (model/window-label request)
+            ready? (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))
             meter (part store :meter)
-            closer (model/zoom request meter :in)
-            wider (model/zoom request meter :out)]
+            closer? (and ready? (some? (model/zoom request meter :in)))
+            wider? (and ready? (some? (model/zoom request meter :out)))]
         [:<>
          [:button.icon-button {:type "button" :aria-label "Zoom in: show fewer bars" :title "Show fewer bars"
-                               :disabled (nil? closer) :on-click #(set-ui! :zoom-window closer)} "+"]
-         [:output.timeline-zoom {:aria-label "Visible window"} (str "±" (model/window-label request))]
+                               :aria-disabled (not closer?) :on-click #(when closer? (zoom! store 1))} "+"]
+         [:span.timeline-zoom {:aria-hidden true} (str "±" window-label)]
+         [:output.sr-only {:aria-label "Visible window"} (str window-label " on each side of the playhead")]
          [:button.icon-button {:type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
-                               :disabled (nil? wider) :on-click #(set-ui! :zoom-window wider)} "−"]]))
+                               :aria-disabled (not wider?) :on-click #(when wider? (zoom! store -1))} "−"]]))
     [:button.text-button {:type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
      (if open? "Hide" "Show")]]])
 
@@ -526,31 +539,45 @@
 
 (defn- selection [store selected]
   (when-let [item (selected-item store selected)]
-    [detail-panel item @(rf/subscribe [::connected?])]))
+    [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))]))
 
-(defn- body [store]
-  (r/with-let [viewport (observe-width store)
-               select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))
-               ;; A zoom change leases a new window. The lanes keep the previous
-               ;; one until the first sample of the new window arrives. The
-               ;; playhead comes from the same samples and never passes the
-               ;; newest one, so it holds still while the old events show.
-               feed (r/track! (fn []
-                                (let [request (window-request @(rf/subscribe [::settings]))
-                                      result @(rf/subscribe [:studio/remote-result [query-id request]])
-                                      ;; A :stale result holds the last completed sample
-                                      ;; while the show's sampler is behind (#906).
-                                      status (cond (socket/behind? result) :stale (:error result) :error
-                                                   (nil? result) :loading :else :ready)
-                                      note (socket/stale-note "The timeline" result)]
-                                  (when (not= note @(:stale store)) (reset! (:stale store) note))
-                                  (when (not= status @(:status store)) (reset! (:status store) status))
-                                  (install! store (:value result) (.now js/performance)))))
+(defn projection-status
+  "A cached result is current only while the show stream is connected."
+  [connected? result]
+  (cond (or (not connected?) (nil? result)) :loading
+        (socket/behind? result) :stale
+        (:error result) :error
+        :else :ready))
+
+(defn- track-window! [store]
+  ;; Each visible client follows the same committed operator window. Keep
+  ;; this lease stable when another controller changes magnification.
+  (r/track!
+   (fn []
+     (let [result @(rf/subscribe [:studio/remote-result [query-id {:follow? true}] :fresh])
+           status (projection-status @(rf/subscribe [::connected?]) result)
+           note (socket/stale-note "The timeline" result)]
+       (when (not= note @(:stale store)) (reset! (:stale store) note))
+       (when (not= status @(:status store)) (reset! (:status store) status))
+       (install! store (:value result) (.now js/performance))))))
+
+(defn- live-feed [store]
+  (r/with-let [feed (track-window! store)
                _ (start-loop! store)]
+    nil
+    (finally
+      (stop-loop! store)
+      (r/dispose! feed)
+      (reset! (:status store) :loading))))
+
+(defn- body [store in-view?]
+  (r/with-let [viewport (observe-width store)
+               zoom-ref (pinch/listener-ref #(zoom! store %))
+               select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))]
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
        [:div.timeline-body
-        [:div.timeline-lanes {:role "group" :aria-label (str "Timeline, " (model/window-label (window-request settings)) " either side of now")}
+        [:div.timeline-lanes {:ref zoom-ref :role "group" :aria-label (str "Timeline, " (model/window-label (selected-window store settings)) " either side of now")}
          [:div.timeline-viewport {:ref viewport} [guides store]]
          [lane store collapsed :events "Events" [events-lane store selected select!]]
          [lane store collapsed :audio "Audio" [audio-lane store]]
@@ -558,10 +585,8 @@
          [lane store collapsed :grid "Grid" [grid-lane store]]
          [:div.timeline-now-layer {:aria-hidden true} [:div.timeline-now [:span "NOW"]]]]
         [meters-panel store]]
-       [selection store selected]])
-    (finally
-      (stop-loop! store)
-      (r/dispose! feed))))
+       [selection store selected]
+       (when in-view? [live-feed store])])))
 
 (defn panel
   "The timeline panel. Hidden, or on another view, it holds no lease and runs
@@ -571,5 +596,8 @@
     (let [{:keys [open?] :as settings} @(rf/subscribe [::settings])
           visible? @(rf/subscribe [::visible?])]
       [:section#timeline-panel.timeline-panel.panel {:aria-label "Musical timeline" :data-open (boolean open?)}
-       [toolbar store settings]
-       (when (and open? visible?) [body store])])))
+       [visibility/watch-visibility
+        (fn [in-view?]
+          [:<>
+           [toolbar store settings]
+           (when (and open? visible?) [body store in-view?])])]])))

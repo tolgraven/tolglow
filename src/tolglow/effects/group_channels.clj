@@ -1,11 +1,14 @@
 (ns tolglow.effects.group-channels
   "Manual effect channels, exclusive auto overlay membership and mixer projections."
   (:require [afterglow.control.categories :as categories]
+            [afterglow.control.model :as control]
             [afterglow.control.views :as views]
             [clojure.set :as set]
             [tolglow.registry :as registry]))
 
 (def ^:private settings-path [:settings :effect-group-channels])
+
+(def ^:private level-openings-path [:control ::level-openings])
 
 (def ^:private defaults {:manual [] :overlays {} :active-overlay nil})
 
@@ -104,6 +107,59 @@
     (some (fn [[index group]] (when (= id (:id group)) [:overlays kind index]))
           (map-indexed vector (get overlays kind)))))
 
+(defn level-address? [address]
+  (and (vector? address) (= 2 (count address))
+       (or (= :manual (first address)) (contains? selector-keys (first address)))
+       (id? (second address))))
+
+(defn level-edit-target [[kind id]]
+  [:effect-group-level id kind])
+
+(defn level-edit-address [target]
+  (when (and (vector? target) (= 3 (count target)))
+    (let [[kind id group-kind] target
+          address [group-kind id]]
+      (when (and (= :effect-group-level kind) (level-address? address))
+        address))))
+
+(defn level-opening
+  "Identity of the current group at this address within the show epoch."
+  [model address]
+  (get-in model (conj level-openings-path address) 0))
+
+(defn without-level-openings [model]
+  (update model :control dissoc ::level-openings))
+
+(defn- level-addresses [{:keys [manual overlays]}]
+  (into (into #{} (map (fn [{:keys [group]}] [:manual (:id group)])) (manual-entries manual))
+        (for [[kind groups] overlays group groups] [kind (:id group)])))
+
+(defn- track-level-openings [model before after]
+  (let [addresses (level-addresses after)
+        opened (set/difference addresses (level-addresses before))
+        retained (select-keys (get-in model level-openings-path) addresses)
+        openings (into retained (map (fn [address] [address (inc (:revision model))])) opened)]
+    (if (seq openings)
+      (assoc-in model level-openings-path openings)
+      (without-level-openings model))))
+
+(defn level-channel
+  "A configured group and its level, independent of the visible mixer overlay."
+  [model address]
+  (let [config (configuration model)]
+    (when-let [path (group-path config address)]
+      (let [group (get-in config path)]
+        (assoc group :level (level group))))))
+
+(defn- track-configured-levels [before after]
+  (reduce (fn [model target]
+            (if-let [address (level-edit-address target)]
+              (if (= (:level (level-channel before address)) (:level (level-channel after address)))
+                model
+                (control/touch-edit-target model target))
+              model))
+          after (keys (get-in before [:control :edit-history :generations]))))
+
 (defn- resolve-text-id [id exact? recorded]
   (if (and (string? id) (seq id))
     (let [key-id (keyword id)]
@@ -163,6 +219,21 @@
   {:model after :result result
    :events (if (= before after) [] [(assoc result :type event)])})
 
+(defn set-level
+  "Write a group level through the shared validator. History writes own their
+  target generation; ordinary commands account for it at admission."
+  [model address value]
+  (when-not (and (level-address? address) (level? value))
+    (reject! :invalid-value "Set a unit level at a group channel ID" {:channel-id address}))
+  (let [config (configuration model)
+        path (group-path config address)]
+    (when-not path
+      (reject! :unknown-group "Group channel no longer exists" {:channel-id address}))
+    (let [value (double value)
+          next-model (if (== value (level (get-in config path))) model
+                         (assoc-in model (into settings-path (conj path :level)) value))]
+      (transition model next-model :effect-groups/level-changed {:channel-id address :level value}))))
+
 (defn apply-operation
   "Apply a group command to an immutable model after show-owner admission.
   A level address is [kind group-id]. A nil instance assignment restores its
@@ -179,7 +250,9 @@
             next-model (if (= current config) model
                            (reduce (fn [m id] (update-in m [:instances id] dissoc ::manual-group))
                                    (assoc-in model settings-path config) (orphaned-placements model config)))]
-        (transition model next-model
+          (transition model (if (identical? model next-model)
+                              model
+                              (track-configured-levels model (track-level-openings next-model current config)))
                     :effect-groups/configured {:active-overlay (:active-overlay config)}))
 
       :effect-groups/overlay-set
@@ -191,18 +264,8 @@
           (transition model next-model :effect-groups/overlay-changed {:active-overlay overlay})))
 
       :effect-groups/level-set
-      (do
-        (when-not (and (vector? channel-id) (= 2 (count channel-id))
-                       (or (= :manual (first channel-id)) (contains? selector-keys (first channel-id)))
-                       (id? (second channel-id)) (level? value))
-          (reject! :invalid-value "Set a unit level at a group channel ID" {:channel-id channel-id}))
-        (let [path (group-path current channel-id)]
-          (when-not path
-            (reject! :unknown-group "Group channel no longer exists" {:channel-id channel-id}))
-          (let [value (double value)
-                next-model (if (== value (level (get-in current path))) model
-                               (assoc-in model (into settings-path (conj path :level)) value))]
-            (transition model next-model :effect-groups/level-changed {:channel-id channel-id :level value}))))
+      (let [result (set-level model channel-id value)]
+        (cond-> result (seq (:events result)) (update :model control/touch-edit-target (level-edit-target channel-id))))
 
       :effect-groups/assign-instance
       (do

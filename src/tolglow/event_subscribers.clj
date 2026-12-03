@@ -43,6 +43,8 @@
 
 (def ^:private timing-keys #{:delay :at :in :grid})
 
+(def selector-limit 1024)
+
 (def host-operations
   "Actions the show owner applies with a handler it passes to advance: an auto
   configure needs the planner, which this namespace cannot depend on."
@@ -58,7 +60,9 @@
 
 (def ^:private ramp-limit 256)
 
-(def ^:private recent-limit 64)
+(def recent-limit
+  "How many outcomes the shared recent list keeps, across every source."
+  64)
 
 (def event-types
   {:spatial [:spatial/enter :spatial/exit :spatial/bounce :spatial/invalid-volume]
@@ -125,7 +129,9 @@
     :variable/set :variable
     nil))
 
-(defn- instance-target? [action]
+(defn instance-target?
+  "Whether a canonical action addresses running instances."
+  [action]
   (boolean (or (instance-ops (:op action)) (#{:param :opacity} (destination-target action)))))
 
 (defn- curve! [curve]
@@ -182,7 +188,7 @@
                 (#{:all :first :random} (:pick select :random))
                 (or (not (contains? select :page-id)) (identifier? (:page-id select)))
                 (every? (fn [[k pred]] (or (not (contains? select k))
-                                            (and (vector? (get select k)) (<= (count (get select k)) 1024)
+                                            (and (vector? (get select k)) (<= (count (get select k)) selector-limit)
                                                  (every? pred (get select k)))))
                         [[:ids identifier?] [:categories keyword?]]))
            "Invalid event candidate selector" {:select select}))
@@ -445,7 +451,9 @@
             out (filter #(matches? % event) (get-in model [:event-subscribers :subscribers])))))
        {:model model :deliveries {}} events))))
 
-(defn- musical-definition? [entry]
+(defn musical-definition?
+  "Whether a cue or effect may appear in musical selectors or observations."
+  [entry]
   (and entry (not (operator-owned/definition? entry))))
 
 (defn candidates
@@ -510,6 +518,7 @@
     ;; Studio can display these locations with the existing callback stack.
     (cond-> {:class (.getName (class error))
              :stacktrace (mapv str (take 24 (.getStackTrace error)))}
+      (keyword? (:code (ex-data error))) (assoc :code (:code (ex-data error)))
       (seq causes) (assoc :causes causes))))
 
 (defn- run-event-id [run]
@@ -773,7 +782,8 @@
                   :destination (:destination ramp) :at-beat (double (get-in model [:transport :beat] 0))
                   :time-ms now}
                  ;; The planned span and curve let the timeline draw a finished ramp (#646).
-                 (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms])
+                 (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms
+                                    :posting-id])
                  extra)
     ;; An outcome's instance or schema may disappear before it is drawn. Keep
     ;; only the inputs here so the owner never samples a timeline curve.
@@ -950,6 +960,36 @@
         {:from from :origin (ramp-position model previous beat now)}
         (merge {:from from} (carried-velocity model previous action schema from beat now))))))
 
+(declare submit-command)
+
+(defn- ramp-command
+  "The reducer command that writes `value` to a ramp's destination as the ramp's source."
+  [model ramp now value suffix]
+  (let [{:keys [target instance-id param variable]} (:destination ramp)]
+    (merge (case target
+             :param {:op :param/set :instance-id instance-id :param param :value value}
+             :opacity {:op :instance/opacity-set :instance-id instance-id :value value}
+             :master {:op :master/set :value value}
+             :variable {:op :variable/set :variable variable :value value})
+           {:show-id (:show-id model) :epoch (:epoch model) :time-ms now
+            :source (:source ramp)
+            :command-id (str "ramp/" (:epoch model) "/" (:event-id ramp) "/"
+                             (pr-str (destination-key (:destination ramp))) "/" (:start ramp)
+                             suffix)})))
+
+(defn- admit-bound-ramp
+  "Refuse an agent's ramp that would land a budget limit bound to a cue
+  parameter higher (#901), or cut short an operator's ramp of it and finish
+  above that ramp's target: commit its target on a trial copy through the
+  shared reducer and check it against `before`, the model without either ramp
+  change. Values between are frame overlays the allocator does not read."
+  [before started ramp now]
+  (when (and (budget-policy/agent-source? (:source ramp)) (seq (budget-policy/bound-limits before)))
+    (let [cmd (ramp-command started ramp now (:to ramp) "/budget-check")
+          {:keys [ack]} (budget-policy/guard-result before cmd (submit-command started cmd))]
+      (check (not= :agent-budget-loosening (:code ack)) (:message ack) (:details ack))))
+  started)
+
 (defn- start-ramp [model run action destination now]
   (let [schema (schema-of model destination)
         beat (get-in model [:transport :beat] 0)
@@ -981,7 +1021,7 @@
                    (let [ramp (cond-> (merge
                                        ;; What the handover adds goes in first: it can never replace a core field.
                                        (dissoc inherited :from)
-                                       {:event-id event-id :destination destination :from from :to to :base base
+                                       {:event-id event-id :posting-id (:id run) :destination destination :from from :to to :base base
                                         :curve (:curve action :linear) :unit unit :over (:over action)
                                         :start start :end (+ start over) :source (run-source run) :category :ramp
                                         ;; The frame time it started at never moves with a clock rebase,
@@ -995,7 +1035,8 @@
                                 (get-in run [:scheduled :label]) (assoc :label (get-in run [:scheduled :label])))]
                      ;; A linear integer ramp plans its step crossings (#667), from the
                      ;; position the handover gave it (:origin).
-                     (cond-> ramp (stepped-ramp? schema (:curve ramp)) (assoc :crossings (ramp-steps schema ramp))))))))
+                     (cond-> ramp (stepped-ramp? schema (:curve ramp)) (assoc :crossings (ramp-steps schema ramp)))))
+        (as-> started (admit-bound-ramp model started (peek (get-in started [:event-subscribers :ramps])) now)))))
 
 (declare apply-operation)
 
@@ -1021,18 +1062,9 @@
   Returns the reducer's {:model :ack}."
   ([model ramp now] (commit-ramp model ramp now (:to ramp) nil))
   ([model ramp now value suffix]
-   (let [{:keys [target instance-id param variable]} (:destination ramp)
-         cmd (case target
-               :param {:op :param/set :instance-id instance-id :param param :value value}
-               :opacity {:op :instance/opacity-set :instance-id instance-id :value value}
-               :master {:op :master/set :value value}
-               :variable {:op :variable/set :variable variable :value value})]
-     (submit-command
-      model (merge cmd {:show-id (:show-id model) :epoch (:epoch model) :time-ms now
-                        :source (:source ramp)
-                        :command-id (str "ramp/" (:epoch model) "/" (:event-id ramp) "/"
-                                         (pr-str (destination-key (:destination ramp))) "/" (:start ramp)
-                                         suffix)})))))
+   (let [cmd (ramp-command model ramp now value suffix)]
+     ;; An agent's ramp may not land a bound budget limit higher (#901).
+     (budget-policy/guard-result model cmd (submit-command model cmd)))))
 
 (defn- writes-destination? [command {:keys [target instance-id param variable]}]
   (let [op (:op command)]
@@ -1050,6 +1082,17 @@
   (some (fn [id]
           (let [command (get-in model [:control :history id :command])]
             (when (and command (writes-destination? command destination))
+              (cond-> {:op (:op command) :command-id id}
+                (map? (:source command)) (assoc :source (select-keys (:source command) [:adapter :session-id :device-id]))))))
+        (take 64 (rseq (vec (get-in model [:control :history-order] []))))))
+
+(defn- last-ender
+  "The latest committed command that ended or removed this destination's
+  instance, from the shared receipt history, as last-writer reports a writer."
+  [model {:keys [instance-id]}]
+  (some (fn [id]
+          (let [command (get-in model [:control :history id :command])]
+            (when (and command (#{:instance/end :instance/remove} (:op command)) (= instance-id (:instance-id command)))
               (cond-> {:op (:op command) :command-id id}
                 (map? (:source command)) (assoc :source (select-keys (:source command) [:adapter :session-id :device-id]))))))
         (take 64 (rseq (vec (get-in model [:control :history-order] []))))))
@@ -1087,6 +1130,11 @@
     (reduce (fn [m ramp] (:model (hold-ramp m ramp now))) model
             (filter #(wanted (destination-key (:destination %))) (get-in model [:event-subscribers :ramps])))))
 
+(defn- commit-refusal [ack]
+  (merge {:reason :commit-refused
+          :message (:message ack "The destination refused the ramp's target")}
+         (select-keys ack [:code])))
+
 (defn- settle-ramps
   "Settle the lifecycles of the running ramps pred selects, at the frame clock
   (transport beat, or now for :ms ramps). A removed destination or a committed
@@ -1115,7 +1163,13 @@
                 (and (#{:param :opacity} (:target destination))
                      (or (nil? (get-in model [:instances (:instance-id destination)]))
                          (and (= :param (:target destination)) (nil? (schema-of model destination)))))
-                (recur (remember model (ramp-entry model ramp :cancelled {:reason :destination-removed} now)) more kept)
+                (recur (remember model (ramp-entry model ramp :cancelled
+                                                   ;; Who ended the instance, when a command did, so its
+                                                   ;; poster can tell its own stop from someone else's.
+                                                   (cond-> {:reason :destination-removed}
+                                                     (last-ender model destination) (assoc :by (last-ender model destination)))
+                                                   now))
+                       more kept)
 
                 (not (same-value? (current-value model destination) (:base ramp)))
                 (let [by (last-writer model destination)]
@@ -1139,10 +1193,7 @@
                            (remember committed (ramp-entry model ramp :completed
                                                            {:value (second (sample-ramp model ramp (:end ramp) (:end ramp)))}
                                                            now))
-                           (remember settled (ramp-entry model ramp :cancelled
-                                                         {:reason :commit-refused
-                                                          :message (:message ack "The destination refused the ramp's target")}
-                                                         now)))
+                           (remember settled (ramp-entry model ramp :cancelled (commit-refusal ack) now)))
                          more kept))
 
                 ;; A restored stepped ramp plans its crossings again (#667).
@@ -1321,10 +1372,18 @@
   ([model run base cmd-id cmd destination host]
    (let [now (:time-ms base)
          model (cond-> model destination (complete-finished destination (:due-beat run) now))
-         result (submit-command model (merge base cmd {:command-id cmd-id}) host)]
+         cmd (merge base cmd {:command-id cmd-id})
+         result (submit-command model cmd host)
+         result (cond-> result
+                  (and destination (= :accepted (get-in result [:ack :status])))
+                  (update :model supersede destination (run-event-id run) now))
+         ;; A scheduled agent step or macro may not raise a bound budget limit,
+         ;; nor cut short an operator's ramp of one above its target (#901).
+         result (budget-policy/guard-result model cmd result)]
      (if (= :accepted (get-in result [:ack :status]))
-       (cond-> (:model result) destination (supersede destination (run-event-id run) now))
-       (report model run (get-in result [:ack :message] "Action rejected"))))))
+       (:model result)
+       (report model run (get-in result [:ack :message] "Action rejected")
+               (select-keys (:ack result) [:code]))))))
 
 (defn- perform-target [model run action id base cmd-id now]
   (let [destination (when (#{:param :opacity} (destination-target action))
@@ -1334,7 +1393,8 @@
              (fn [model]
                (if (= :param/ramp (:op action))
                  (try (start-ramp model run action destination now)
-                      (catch clojure.lang.ExceptionInfo error (report model run (.getMessage error))))
+                      (catch clojure.lang.ExceptionInfo error
+                        (report model run (.getMessage error) (select-keys (ex-data error) [:code]))))
                  (apply-step model run base cmd-id (command action id) destination))))))
 
 (defn- select-and-perform [model run action now budget]
@@ -1366,7 +1426,11 @@
         value (:value action)]
     (case (:op action)
       ;; The owner's handler commits it before the planner decides on this frame.
-      :auto/configure (apply-step model run base cmd-id {:op :auto/configure :request (:request action)} nil host)
+      :auto/configure (apply-step model run base cmd-id
+                                  (cond-> {:op :auto/configure :request (:request action)}
+                                    (:capture-auto-turns? host)
+                                    (assoc ::auto-post (select-keys (:scheduled run) [:command-id :event-id])))
+                                  nil host)
       :blackout/set (apply-step model run base cmd-id {:op :blackout/set :value value})
       ;; Macros run as owner commands with the poster's source in the receipt.
       ;; A macro stop or restart can release held instances: guarded stands an agent's down.
@@ -1440,11 +1504,14 @@
   [model run status extra now]
   (let [action (get (:steps run) (:index run))
         scheduled (:scheduled run)]
-    (merge (cond-> {:event-id (run-event-id run) :op (:op action) :category (get categories (:op action))
+    (merge (cond-> {:event-id (run-event-id run) :posting-id (:id run) :op (:op action) :category (get categories (:op action))
                     :status status :due-beat (double (:due-beat run))
                     :at-beat (double (get-in model [:transport :beat] 0)) :time-ms now
                     :source (if scheduled (:source scheduled) (run-source run))}
              (:label scheduled) (assoc :label (:label scheduled))
+             (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
+             ;; This absolute assignment stays fixed when the timeline rebases its history.
+             (= :absolute (:anchor run)) (assoc :scheduled-due-beat (double (:due-beat run)))
              (:late-beats scheduled) (assoc :late? true :late-beats (:late-beats scheduled))
              (:subscriber run) (assoc :subscriber-id (:subscriber run)))
            extra)))
@@ -1465,7 +1532,7 @@
                   :else
                   (run-entry model run (if (identical? error before) :fired :rejected)
                              (cond-> nil
-                               (not (identical? error before)) (assoc :message (:message error))
+                               (not (identical? error before)) (merge (select-keys error [:message :code]))
                                (seq entries) (assoc :yielded entries))
                              now))))
     model))
@@ -1603,7 +1670,9 @@
       (some #(when (= (if (keyword? id) (subs (str id) 1) (str id)) (if (keyword? %) (subs (str %) 1) (str %))) %)
             (keys entries))))
 
-(defn- resolve-references [model action]
+(defn resolve-references
+  "Resolve authored cue and effect selector IDs as schedule admission does."
+  [model action]
   (let [entries (case (:op action) :cue/launch (get-in model [:registry :cues])
                       :effect/launch (get-in model [:registry :effects]) nil)]
     (if (and entries (get-in action [:select :ids]))
@@ -1828,9 +1897,11 @@
       (check (or (not (contains? action :at)) (>= due beat))
              (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed") {})
       (check-held model (get-in run [:scheduled :source]) action due)
-      [(assoc-in model [:event-subscribers :runs index]
-                  (assoc run :steps [action] :due-beat due :anchor anchor))
-       (double due)])))
+      (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)]
+        [(assoc-in model [:event-subscribers :runs index]
+                   (cond-> moved
+                     (not= run moved) (assoc-in [:scheduled :timing-revision] (inc (:revision model 0)))))
+         (double due)]))))
 
 (defn apply-operation
   "Pure [model command] operation for control/apply-domain-command: schedule
@@ -1904,9 +1975,17 @@
 ;; Clock discontinuities, restart and restore -------------------------------
 
 (def phase-tolerance
-  "A forward clock correction at most this many beats (a Link phase nudge)
-  is continuous: absolute events it crosses fire now instead of being missed."
+  "A same-source clock correction of at most this many beats in either direction
+  is continuous: absolute and grid events keep their musical targets, and those
+  a forward one crosses fire now instead of being missed."
   1/4)
+
+(defn phase-nudge?
+  "Whether a clock offset is within phase tolerance in either direction."
+  [offset]
+  ;; Subtracting two sampled beats can round a quarter-beat offset slightly up.
+  (let [tolerance (if (float? offset) (+ phase-tolerance 1.0e-9) phase-tolerance)]
+    (<= (- tolerance) offset tolerance)))
 
 (defn- rebase-outcome
   "Move one recent outcome's beat coordinates by a clock rebase offset."
@@ -1925,8 +2004,13 @@
   "Apply a seek, loop or clock-source change. Relative waits and beat ramps keep
   their remaining musical time. :grid steps re-quantize to the next boundary
   from the new position. Absolute (:at) events before the new beat are
-  reported missed and dropped, so a later return cannot fire them twice. A
-  small forward correction (<= phase-tolerance) leaves them due now.
+  reported missed and dropped, so a later return cannot fire them twice.
+
+  Unless the owner marks a known :discontinuity?, a phase nudge (phase-nudge?,
+  either direction) keeps the due beats of :grid and :at events. A forward
+  nudge leaves crossed events due now; after a backward nudge each still fires
+  once, when the transport reaches it again. Re-quantizing after a backward
+  nudge just past a bar line would move a next-bar event onto that bar (#936).
 
   Recent outcomes are history on the old timeline. Their beat coordinates
   (:at-beat, :due-beat and a beat ramp's :start/:end) take the same shared
@@ -1936,14 +2020,14 @@
   Their :time-ms and millisecond ramp spans keep their original instants. Each
   shifted entry accumulates the offset in :rebased-beats. The missed outcomes
   recorded here happen at the new position, at the transport's time."
-  [model offset new-beat]
+  [model offset new-beat & {:keys [discontinuity?]}]
   (let [runs (get-in model [:event-subscribers :runs] [])
         meter (get-in model [:transport :meter])
         now (get-in model [:transport :time-ms] (:time-ms model))
-        small? (<= 0 offset phase-tolerance)
+        nudge? (and (not discontinuity?) (phase-nudge? offset))
         step #(get (:steps %) (:index %))
         grid? #(and (= :absolute (:anchor %)) (contains? (step %) :grid))
-        missed? #(and (= :absolute (:anchor %)) (not (grid? %)) (not small?) (< (:due-beat %) new-beat))
+        missed? #(and (= :absolute (:anchor %)) (not (grid? %)) (not nudge?) (< (:due-beat %) new-beat))
         model (cond-> model
                 (and (seq (get-in model [:event-subscribers :recent])) (not (zero? offset)))
                 (update-in [:event-subscribers :recent] (partial mapv #(rebase-outcome % offset))))
@@ -1953,7 +2037,7 @@
         (assoc-in [:event-subscribers :runs]
                   (into [] (comp (remove missed?)
                                  (map #(cond
-                                         (and (grid? %) (not small?))
+                                         (and (grid? %) (not nudge?))
                                          (assoc % :due-beat (grid-beat (:grid (step %)) new-beat meter))
                                          (= :absolute (:anchor %)) %
                                          :else (cond-> (update % :due-beat + offset)
@@ -2011,9 +2095,10 @@
 
 (defn- upcoming-entry [run]
   (let [action (get (:steps run) (:index run))
-        scheduled (:scheduled run)]
+        scheduled (:scheduled run)
+        yielded (get-in run [:yields :entries])]
     (merge (action-summary action)
-           (cond-> {:event-id (run-event-id run) :origin (if scheduled :scheduled :subscriber)
+           (cond-> {:event-id (run-event-id run) :posting-id (:id run) :origin (if scheduled :scheduled :subscriber)
                     :op (:op action) :category (get categories (:op action))
                     :due-beat (double (:due-beat run)) :anchor (or (:anchor run) :relative)
                     :step (:index run) :steps (count (:steps run))
@@ -2021,6 +2106,8 @@
              (:label scheduled) (assoc :label (:label scheduled))
              (:late-beats scheduled) (assoc :late-beats (:late-beats scheduled))
              (:posted-beat scheduled) (assoc :posted-beat (:posted-beat scheduled))
+             (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
+             (seq yielded) (assoc :yielded yielded)
              (:subscriber run) (assoc :subscriber-id (:subscriber run))))))
 
 (defn upcoming
@@ -2031,7 +2118,7 @@
         (sort-by (juxt :due-beat :id) (:runs (state model)))))
 
 (defn- ramp-view [ramp]
-  (-> (select-keys ramp [:event-id :label :source :category :destination :from :to :curve :handover :handover-decay
+  (-> (select-keys ramp [:event-id :posting-id :label :source :category :destination :from :to :curve :handover :handover-decay
                          :unit :over :started-ms])
       (assoc :start (double (:start ramp)) :end (double (:end ramp)))))
 
@@ -2065,6 +2152,15 @@
 
 (defn- round3 [x] (if (number? x) (/ (Math/round (* 1000.0 (double x))) 1000.0) x))
 
+(defn- compact-outcome [{:keys [event-id status reason code yielded]}]
+  (let [why (or reason code)
+        separate-code? (and reason code)]
+    (cond-> [event-id status]
+      (or why (seq yielded)) (conj why)
+      (or separate-code? (seq yielded))
+      (conj (when (seq yielded) (mapv #(short-destination (:destination %)) yielded)))
+      separate-code? (conj code))))
+
 (defn compact-view
   "Low-token read-back for agents planning a phrase ahead. Positions are
   zero-based transport beats; see :legend. Upcoming events and holds list at
@@ -2074,7 +2170,7 @@
         bpb (:beats-per-bar meter)]
     (cond->
      {:legend {:upcoming [:due-beat :event-id :op :label] :ramps [:event-id :destination :progress :value :to :end]
-              :recent [:event-id :status :reason :yielded] :holds [:destination :until-beat]}
+              :recent [:event-id :status :reason :yielded :code] :holds [:destination :until-beat]}
      :beat (round3 beat) :bar (long (Math/floor (/ beat bpb))) :beats-per-bar bpb :bpm bpm
      :upcoming (mapv (fn [{:keys [due-beat event-id op label]}] (cond-> [(round3 due-beat) event-id op] label (conj label)))
                      (take 64 upcoming))
@@ -2082,11 +2178,7 @@
                             [(:event-id r) (short-destination (:destination r)) (round3 p)
                              (if (vector? value) (mapv round3 value) (round3 value)) (:to r) (round3 (:end r))]))
                   (get-in model [:event-subscribers :ramps]))
-     :recent (mapv (fn [{:keys [event-id status reason yielded]}]
-                     (cond-> [event-id status]
-                       (or reason (seq yielded)) (conj reason)
-                       (seq yielded) (conj (mapv #(short-destination (:destination %)) yielded))))
-                   (take-last 8 recent))
+     :recent (mapv compact-outcome (take-last 8 recent))
      ;; A touched control's hold has no end yet: :touched until it is released.
      :holds (mapv (fn [{:keys [destination until-beat]}]
                     [(short-destination destination) (if until-beat (round3 until-beat) :touched)])

@@ -78,3 +78,39 @@ The final safety blackout runs after the scheduler drains and after the capture
 is frozen. Deadline misses remain in the report. The dedicated Linux run,
 slot-by-slot diagram and downloadable raw output are linked from
 [the live publication qualification](https://github.com/tolgraven/tolglow/pull/192).
+
+## Native material timing
+
+Run the opt-in capture in a dedicated JVM with the `native-gpu` and `benchmark`
+profiles. On Airie, use the same JVM settings for any repeat and record the
+actual renderer and driver from `:native-material-session`. This command keeps
+moving-head geometry on the CPU and sends ArtDMX to the in-memory sink.
+
+```sh
+AFTERGLOW_ROOT=../afterglow lein with-profile +native-gpu,+benchmark run \
+  -m tolglow.perf.weighted-live target/native-material-timing.edn 20000 160 240 \
+  --native-material-timing-ms 60000
+```
+
+The final option sets a diagnostic time budget for native results. The show and
+publisher still run on the 25 ms slot grid. Use the normal command above for
+the CPU capture. The timing command saves its report before checking that the
+show exercised complete lit and moving output and that it recorded native
+draws and at least one returned wait joined to a ready render in the measured
+window. A returned wait can still miss the compute deadline and trigger CPU
+fallback.
+
+`:native-material-timing` joins `:frames` to `:renders` by `:slot`. Every span
+has monotonic `:start-ns` and `:end-ns` values and an `:outcome`. The
+`:render-slot` span contains each `:deferred-materials` pass. Within each pass,
+`:native-submit` measures the caller's submission and `:native-await` measures
+the caller's `Future.get`. Use `:material-pass` and `:job` to match their
+intervals. A rejected submission may have no wait. A timed-out wait ends when
+the caller resumes. The GPU job may still be running.
+
+The wait includes time in the native queue, worker execution, GPU fence and
+readback, and worker-side output preparation. Compute exclusive time per
+slot by subtracting the nested waits before aggregating percentiles. Use the
+scheduler's ready render count as the denominator for producer timing and
+nominal slots for publication cadence. Native session totals also cover
+warmup. [Producer measurement question](https://github.com/tolgraven/tolglow/issues/387#issuecomment-7378783228)

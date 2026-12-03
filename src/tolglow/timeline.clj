@@ -8,7 +8,8 @@
             [afterglow.time :as time]
             [tolglow.composition.handover :as handover]
             [tolglow.event-subscribers :as subscribers]
-            [tolglow.timeline.reference-waveform :as reference-waveform]))
+            [tolglow.timeline.reference-waveform :as reference-waveform]
+            [tolglow.timeline.zoom :as zoom]))
 
 (def version 1)
 
@@ -16,7 +17,11 @@
   "Studio state-stream query with a window in bars or phrases."
   :timeline/view)
 
-(def default-bars 8)
+(def default-bars zoom/default-bars)
+
+(def follow-options {:follow? true})
+
+(def window-path [:extensions ::window])
 
 (def ^:private grid-intervals 96)
 
@@ -48,6 +53,18 @@
       (throw (ex-info "A timeline window needs one positive 32-bit count in :bars or :phrases"
                       {:options request})))
     request))
+
+(defn selected-window [model]
+  (get-in model window-path {:bars default-bars}))
+
+(defn apply-zoom [model {:keys [steps]}]
+  (when-not (and (integer? steps) (not (zero? steps)))
+    (throw (ex-info "Timeline zoom needs a nonzero integer step count" {:control/error :invalid-steps})))
+  (let [current (selected-window model)
+        meter (time/normalize-meter (get-in model [:transport :meter]))
+        request (zoom/step current meter steps)]
+    {:model (if (= current request) model (assoc-in model window-path request))
+     :result {:request request}}))
 
 ;; Window and grid -------------------------------------------------------------
 

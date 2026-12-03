@@ -20,6 +20,11 @@
   Afterglow profile's :ack."
   #{:control-surface/layout :control-surface/bank :instance/move-after})
 
+(defn timeline-zoom-commands
+  "Relative detents zoom closer clockwise and farther counterclockwise."
+  [steps]
+  (if (zero? steps) [] [{:op :timeline/zoom :steps steps}]))
+
 (defn running? [model id] (= :running (get-in model [:instances id :phase])))
 
 (defn fence

@@ -409,14 +409,14 @@
          (.removeEventListener (.querySelector (aget this "root") "canvas") "tolglow-preview-lights" handler))
        (rf/dispatch [:studio/preview-lights (get (r/argv this) 2 :perform) nil]))
      :reagent-render
-     (fn [show & [owner _activity-changed]]
+     (fn [show owner _activity-changed _observation active?]
        (let [this (r/current-component)]
        [:div.preview-stage {:ref #(aset this "root" %)}
         [:canvas {:id (if (= :rig owner) "rig-preview" "preview") :tab-index 0 :aria-label "Three dimensional lighting preview. Move with WASD, HJKL or arrow keys. Drag to orbit or look. Home resets the view."}]
         [:div.preview-overlay
          [:span.preview-status {:id (if (= :rig owner) "rig-preview-status" "preview-status")} "Preparing preview"]
          (when-let [limit (:visible-spatial-limit show)] [:span (str "Showing " limit " spatial volumes")])
-         [frame-time owner]
+         (when active? [frame-time owner])
          (when-let [hz @(canvas-rate this)]
            [:span {:title "Accepted worker images transferred to this canvas per second"}
             (str "Canvas · " (.toFixed hz 1) " fps")])]
