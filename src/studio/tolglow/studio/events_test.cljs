@@ -1784,6 +1784,8 @@
     (is (:studio/connections-interest opened))
     (is (= [:connections/refresh-devices] (:dispatch pushed)))
     (is (= #{"/api/sync/ports" "/api/audio/inputs"} (set (map :path requests))))
+    (is (= {"/api/sync/ports" 14000 "/api/audio/inputs" 6000}
+           (into {} (map (juxt :path :timeout-ms)) requests)))
     (is (every? #(nil? (:body %)) requests))
     (is (= #{:db} (set (keys (transition (:db pushed) [:connections/pushed])))))))
 

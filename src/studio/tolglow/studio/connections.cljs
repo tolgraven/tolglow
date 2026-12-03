@@ -45,9 +45,13 @@
 
 (defn current? [db request-token] (= request-token (token db)))
 
+;; Acquiring CoreMIDI can wait for two startup attempts, child cleanup and the list reply.
+(def ^:private midi-inventory-timeout-ms 14000)
+
 (defn- req [db key path body success]
   [:studio/http (cond-> {:path path :on-success [success (token db) key]
-                         :on-failure [:connections/failed (token db) key] :timeout-ms 6000}
+                         :on-failure [:connections/failed (token db) key]
+                         :timeout-ms (if (= key :ports) midi-inventory-timeout-ms 6000)}
                   (= key :configure) (assoc :raw-response? true)
                   (some? body) (assoc :body body))])
 
