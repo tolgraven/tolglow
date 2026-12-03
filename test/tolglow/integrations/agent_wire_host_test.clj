@@ -449,6 +449,24 @@
               (is (= [] (changes after-cancel (model rt))))))))
       (finally (show/stop! rt)))))
 
+(deftest a-siblings-completion-does-not-infer-the-outcome-of-a-pending-ramp
+  (let [rt (runtime)]
+    (try
+      (let [[left right] (post-ramp-pair! rt)
+            pending (record-now rt "pending-before-eviction")]
+        (advance-to-beat! rt 1.25)
+        (let [running (record-now rt "running-before-eviction")
+              cancel (show/cancel-events! rt {:event-ids ["fan-out"]
+                                              :destination {:target :param :instance-id left :param :level}})]
+          (is (= :accepted (:status (submit-and-tick! rt cancel))))
+          (evict-recent! rt)
+          (advance-to-beat! rt 3.25)
+          (let [outcomes (filter #(= "fan-out" (:event-id %)) (:recent (show/schedule rt)))
+                expected [[:stale-basis "fan-out" :unknown :history-overflow]]]
+            (is (= [[:completed right]] (mapv (juxt :status (comp :instance-id :destination)) outcomes)))
+            (is (= expected (changes+ pending (model rt)) (changes+ running (model rt)))))))
+      (finally (show/stop! rt)))))
+
 (deftest a-partial-performer-yield-invalidates-a-pending-ramp
   (let [rt (runtime)]
     (try

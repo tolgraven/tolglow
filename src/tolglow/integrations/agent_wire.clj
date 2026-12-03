@@ -638,6 +638,9 @@
               (and pending (not= (comparable entry) (comparable pending))) {:event-id event-id :change :changed}
               (some #(and (not (settled (outcome-key %))) (withdrawn? %)) (vals outcomes)) {:event-id event-id :change :removed}
               (and event-outcome (not= timing-revision (:timing-revision event-outcome))) {:event-id event-id :change :changed}
+              ;; A destination's completion cannot stand in for the missing
+              ;; outcome of a ramp that still had every target pending.
+              (and (= :param/ramp (:op entry)) (nil? pending) (nil? event-outcome) @overflow?) (unknown event-id)
               (or pending (running-ids event-id) (seq outcomes)) nil
               :else (unknown event-id)))
           (for [[event-id :as ramp] (:ramps recorded)

@@ -123,19 +123,16 @@ A reply passes, in order:
    already finished. `:changed` covers an explicit timing move, a pending
    event's changed action or a moved absolute due beat. The timing revision
    follows an explicit move into the resulting outcome. An own event that is
-   gone with no outcome in the recent list is
-   `:unknown`, never proceeding: with `:reason :history-overflow` when the
-   list (64 outcomes, shared by every source) is full and keeps nothing from
-   before the request, so newer outcomes may have left it; `:no-outcome`
-   otherwise. A busy show between request and check therefore stales a basis
-   rather than guessing. Detection of new events that finish before the check
-   depends on an outcome staying in the recent list. The transport moving back
-   behind the request's beat by
-   more than a phase nudge (a backward seek or a loop wrap) is also stale, so it
-   cannot push a deadline out; a backward seek that still lands after the
-   request's beat is not detected, and deadlines across discontinuities are
-   left to #826. Unrelated commands only bump the show
-   revision and do not make it stale. Then
+   gone with no outcome in the recent list is `:unknown`. For an event that
+   was pending at request time, a ramp destination's completion alone gives
+   an unknown result if the event outcome could have been evicted. The shared
+   recent list holds 64 outcomes. A full list that reaches only back to the
+   request or later yields `:history-overflow`. Other missing outcomes yield
+   `:no-outcome`. Detection of new events that finish before the check depends
+   on an outcome staying in that list. A backward seek or loop wrap makes the
+   basis stale if it lands more than a phase nudge behind the request's beat.
+   Deadlines across other discontinuities belong to #826. The basis stays
+   current through unrelated commands that only bump the show revision. Then
    `post-proposal!` posts one atomic batch through `show/dispatch-tool!` with the
    **arbitrated snapshot's revision** as the expected revision, so a command that
    commits between arbitration and posting is refused (`:stale-revision`). The
