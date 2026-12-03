@@ -1,0 +1,13 @@
+# Recorded kick replay on a beat grid
+
+The fixture feeds nine kick RMS features through the normal show audio callback at 124 BPM, records them with the bounded signal writer, then routes the recorded lane to the chorus wash level through a capture-only rehearsal. It samples 96 output frames per beat at each target tempo and compares complete captured DMX packet vectors.
+
+The original test at `53380b55` reproduced raw replay's timing dependency. It kept the captured input rows, reported no grid, and produced different packet vectors at 70, 124 and 180 BPM. [Original-master receipt](original-master-red.log)
+
+With the beat-grid patch `78711f06`, the selected grid is a 1/12 note, with a pre-offset error of 0.02667 beat. The four recorded swung attacks have a maximum captured output timing error of 0.00583 beat. All 384 captured packets compare equal across the three tempos. The looped take repeated its packet vector, and a transport pause held one output packet across 30 frames. [Capture receipt](capture-grid.log) · [Measured data](capture-grid.json) · [Targeted test receipt](candidate-targeted.log)
+
+The candidate was then rebased with the same patch ID as `26dd70d6` on `a8932656` to include the latest released master. The evidence uses OpenJDK 21 and CI-pinned Afterglow `7cb560a92686aab8e034f15b3aa77c69efe76ddf`.
+
+## Reproduction
+
+Run `lein test tolglow.recorded-signal-grid-test tolglow.signal-tracks-test tolglow.rehearsal-test` from the source checkout. Run `lein run -m clojure.main /path/to/capture-grid.clj /path/to/capture-grid.json` to record the measured output. The plotting program reads that report with `python3 /path/to/plot-grid.py /path/to/capture-grid.json /path/to/recorded-kick-grid.png`.

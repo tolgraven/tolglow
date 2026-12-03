@@ -1,0 +1,53 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-886/red-baseline/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx560m -Djava.io.tmpdir=/dev/shm/tolglow-886/red-baseline/tmp
+
+lein test tolglow.recorded-signal-grid-test
+
+lein test :only tolglow.recorded-signal-grid-test/recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos
+
+FAIL in (recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos) (recorded_signal_grid_test.clj:60)
+expected: (= [12 12 12] (mapv (fn* [p1__75836#] (get-in p1__75836# [:signal-replay :grid :division])) takes))
+  actual: (not (= [12 12 12] [nil nil nil]))
+
+lein test :only tolglow.recorded-signal-grid-test/recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos
+
+FAIL in (recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos) (recorded_signal_grid_test.clj:61)
+expected: (every? (fn* [p1__75837#] (<= 0.02 p1__75837# 0.0625)) (map (fn* [p1__75838#] (get-in p1__75838# [:signal-replay :grid :max-error-beats] ##Inf)) takes))
+  actual: (not (every? #object[tolglow.recorded_signal_grid_test$fn__75847$fn__75860$fn__75861 0x5065bfee "tolglow.recorded_signal_grid_test$fn__75847$fn__75860$fn__75861@5065bfee"] (##Inf ##Inf ##Inf)))
+
+lein test :only tolglow.recorded-signal-grid-test/recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos
+
+FAIL in (recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos) (recorded_signal_grid_test.clj:63)
+expected: (thrown-with-msg? clojure.lang.ExceptionInfo #"No supported beat grid" (run-grid bundle 124.0 {:max-error-beats 0}))
+  actual: nil
+
+lein test :only tolglow.recorded-signal-grid-test/recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos
+
+FAIL in (recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos) (recorded_signal_grid_test.clj:66)
+Captured packet vectors at common beats [1213094401 -607506622 1213094401]
+expected: (true? (apply = packets))
+  actual: (not (true? false))
+
+lein test :only tolglow.recorded-signal-grid-test/recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos
+
+FAIL in (recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos) (recorded_signal_grid_test.clj:68)
+expected: (= 4 (count onsets))
+  actual: (not (= 4 0))
+
+lein test :only tolglow.recorded-signal-grid-test/recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos
+
+FAIL in (recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos) (recorded_signal_grid_test.clj:68)
+expected: (= 4 (count onsets))
+  actual: (not (= 4 0))
+
+lein test :only tolglow.recorded-signal-grid-test/recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos
+
+FAIL in (recorded-swing-reaches-the-capture-sink-on-the-same-beats-at-three-tempos) (recorded_signal_grid_test.clj:72)
+expected: (some (fn* [p1__75844#] (> p1__75844# (/ 1.0 96.0))) (map (fn* [p1__75845# p2__75846#] (Math/abs (- p1__75845# p2__75846#))) expected onsets))
+  actual: (not (some #object[tolglow.recorded_signal_grid_test$fn__75847$fn__75915 0x3ab41327 "tolglow.recorded_signal_grid_test$fn__75847$fn__75915@3ab41327"] (0.005833333333333468 0.00583333333332825 0.005833333333314261 0.00583333333330005)))
+
+Ran 1 tests containing 14 assertions.
+7 failures, 0 errors.
+Subprocess failed (exit code: 1)
+Error encountered performing task 'test' with profile(s): 'base,system,user,provided,dev,offline'
+Subprocess failed (exit code: 1)
