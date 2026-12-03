@@ -27,7 +27,7 @@ The implemented schema is
 | `request` | Digest of what was sent, the messages blob, and the digest of the declared tools. Replay must use the same tools |
 | `output` | Blob of the raw streamed reply, byte for byte; blob of the parsed text and calls |
 | `validation` | `accepted`, or `rejected` with per-call path errors (at most 16) |
-| `commands` | Each call's command ID, tool, validity, argument digest and arguments. Arguments over 1 KiB go to a blob. Each dispatched call also has a bounded receipt (status, code, message, event IDs, due beats) with the digest of its full result. `redacted: true` marks arguments that needed redaction |
+| `commands` | Each call's command ID, tool, validity, dispatch status, argument digest and arguments. `dispatched: false` marks invalid calls, cached repeats and conflicting tool IDs. Arguments over 1 KiB go to a blob. Each valid call can have a bounded receipt with the digest of its full result. `redacted: true` marks arguments that needed redaction |
 | `outcomes` | Outcomes known at once: invalid calls and owner refusals. Later scheduled-event fates are not joined yet |
 | `clock` | Beat, frame and revision the round was requested on. `run!` calls `:decision-basis` before each round's request, so a later round records the show after the earlier rounds' commands. `basis` is `round` only when that basis carried a revision, and `run` when only the host's fixed context was available, round 0 included; replay refuses `run`. `latency_ms.policy` is the provider round; `latency_ms.admit` is validation and dispatch. Both are kept apart from frame timing |
 
@@ -130,14 +130,17 @@ command ID, tool, validity and argument digest. Replay refuses, in this order:
 | `:redacted-reply` | The reply needed redaction and was not kept |
 | `:missing-reply` | The reply was left out, is missing, no longer matches its address, or was cut at the capture bound |
 | `:reply-unreadable` | The reply does not decode |
-| `:commands-differ` | The reply no longer yields the logged commands |
+| `:commands-differ` | The reply no longer yields the logged commands, or a dispatch status conflicts with the logged validation or receipt |
 | `:redacted-arguments` | A command to be sent has redacted arguments |
 
 `model-basis` supplies the destination show ID, epoch and revision. Explicit
 epoch/revision-only bases remain supported for callers that manage show
-identity themselves. `replay!` sends each valid, first-time command through
-a dispatcher with its logged command ID, run, conversation and
-`:expected-epoch`, plus the destination `:show-id` when supplied.
+identity themselves. `replay!` sends each command dispatched by the live
+round with its logged command ID, run, conversation and `:expected-epoch`,
+plus the destination `:show-id` when supplied. A schema-valid call rejected
+for reusing a tool ID with changed arguments stays out of dispatch. For old
+records without a dispatch flag, the exact `tool-id-conflict` receipt digest
+identifies that refusal, including when its receipt was spilled to a blob.
 
 Before the first dispatch, `replay!` verifies each spilled receipt against
 its content address and summary. A missing or corrupt receipt blob returns

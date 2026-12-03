@@ -197,7 +197,7 @@
   bound and the bounded receipt in the record; stage 1 moves every argument
   map to a blob; stage 2 also moves each receipt to a blob, keeping status,
   code and digest."
-  [run stage i {:keys [name arguments command-id problems result replayed?]}]
+  [run stage i {:keys [name arguments command-id problems result dispatched? replayed?]}]
   (let [scrubbed (scrub arguments)
         text (json/write-str scrubbed)
         text-bytes (utf8-size text)
@@ -221,6 +221,7 @@
     {:entry (cond-> {:command-id (clip safe-id 256)
                      :type "tool" :op (clip safe-op 128) :valid valid?
                      :arguments_digest (digest scrubbed)}
+              (some? dispatched?) (assoc :dispatched dispatched?)
               replayed? (assoc :replayed true)
               redacted-arguments? (assoc :redacted true)
               inline? (assoc :arguments scrubbed)
@@ -447,6 +448,26 @@
 
 (defn- comparable [commands] (mapv #(select-keys % [:command-id :op :valid :arguments_digest]) commands))
 
+(def ^:private tool-id-conflict-digest (digest {:ok? false :error :tool-id-conflict}))
+
+(defn- tool-id-conflict-receipt? [command]
+  ;; The bounded receipt retains this digest even if its other fields spill.
+  (= tool-id-conflict-digest (get-in command [:receipt :digest])))
+
+(defn- dispatchable? [{:keys [valid replayed dispatched]}]
+  (and valid (not replayed) (not (false? dispatched))))
+
+(defn- restore-legacy-disposition [{:keys [dispatched] :as command}]
+  (cond-> command
+    (and (nil? dispatched) (dispatchable? command) (tool-id-conflict-receipt? command))
+    (assoc :dispatched false)))
+
+(defn- consistent-disposition? [{:keys [valid replayed dispatched] :as command}]
+  (case dispatched
+    true (and valid (not replayed))
+    false (or (not valid) replayed (tool-id-conflict-receipt? command))
+    true))
+
 (defn- refuse [code message & [data]]
   (merge {:ok? false :code code :message message} data))
 
@@ -501,21 +522,20 @@
       :else
       (let [{:keys [errors commands text]} (try (rederived-commands record raw tools)
                                                 (catch Exception e {:errors [{:message (.getMessage e)}]}))
-            logged (:commands record)
-            sendable (fn [cs] (filter #(and (:valid %) (not (:replayed %))) cs))
-            redacted-ids (vec (distinct (map :command-id (filter :redacted (concat (sendable logged)
-                                                                                    (sendable (map #(merge %1 (select-keys %2 [:replayed]))
-                                                                                                   commands logged))))))) ]
+            logged (mapv restore-legacy-disposition (:commands record))
+            with-disposition (mapv #(merge %1 (select-keys %2 [:dispatched :replayed])) commands logged)
+            redacted-ids (into [] (comp (filter dispatchable?) (filter :redacted) (map :command-id) (distinct))
+                               (concat logged with-disposition))]
         (cond
           (seq errors) (refuse :reply-unreadable "The logged reply does not decode" {:errors errors})
           (not= (comparable commands) (comparable logged))
           (refuse :commands-differ "The logged reply no longer yields the logged commands"
                   {:expected (comparable logged) :actual (comparable commands)})
+          (not-every? consistent-disposition? logged)
+          (refuse :commands-differ "A logged dispatch disposition conflicts with its validation or receipt")
           (seq redacted-ids)
           (refuse :redacted-arguments "Commands with redacted arguments cannot be re-applied" {:command-ids redacted-ids})
-          :else {:ok? true :text text
-                 :commands (mapv (fn [c l] (cond-> (dissoc c :redacted) (:replayed l) (assoc :replayed true)))
-                                 commands logged)})))))
+          :else {:ok? true :text text :commands (mapv #(dissoc % :redacted) with-disposition)})))))
 
 (def ^:private guarded-tools
   "Tools that reach the owner as :command messages, where Afterglow's control
@@ -605,7 +625,7 @@
       (let [record (json-data record)
             {:keys [run conversation epoch]} (:session record)
             show-id (get-in options [:basis :show-id])
-            sent (filterv #(and (:valid %) (not (:replayed %)))
+            sent (filterv dispatchable?
                           (map #(assoc %1 :logged-receipt (:receipt %2)) (:commands checked) (:commands record)))
             unguarded (filterv #(= :unguarded (tool-class (:op %))) sent)
             unguarded? (and (seq unguarded) (not (true? (:allow-unguarded? options))))

@@ -330,7 +330,7 @@
     {:executed (if (or previous (seq problems)) executed (assoc executed id {:name name :input input :result result}))
      :message {:role :tool :tool-call-id (or id (str "invalid-" (:round metadata))) :name name :content result}
      :record {:id id :name name :arguments input :command-id command-id :problems problems
-              :result result :replayed? (boolean same-call?)}}))
+              :result result :dispatched? (and (nil? previous) (empty? problems)) :replayed? (boolean same-call?)}}))
 
 (defn- reply-contains-credential? [^String credential response]
   (let [decoded (filter #(or (string? %) (keyword? %)) (tree-seq coll? seq (:tools response)))
@@ -381,7 +381,7 @@
   after its tools ran (#856): :run-id, :round, :conversation-id, :provider,
   :model, :messages (as sent), :tools (declarations), :raw (the streamed reply
   text), :text, :results (per call :id :name :arguments :command-id :problems
-  :result :replayed?), :error for a reply rejected before dispatch,
+  :result :dispatched? :replayed?), :error for a reply rejected before dispatch,
   :timing {:policy-ms :admit-ms} and :basis, the value of :decision-basis (a
   function of no arguments, called on this thread before each round's
   request, so a round records the show it asked about). The credential is

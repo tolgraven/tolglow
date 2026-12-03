@@ -104,6 +104,7 @@
                        "type": {"type": "string", "maxLength": 32},
                        "op": {"type": "string", "maxLength": 128},
                        "valid": {"type": "boolean"},
+                       "dispatched": {"type": "boolean", "description": "Whether the live round invoked the dispatcher for this call."},
                        "replayed": {"type": "boolean"},
                        "redacted": {"type": "boolean", "description": "Its arguments needed redaction; replay refuses to re-apply it."},
                        "arguments": {"type": "object"},

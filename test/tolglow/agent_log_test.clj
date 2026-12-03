@@ -148,6 +148,57 @@
             "the second command expects the revision the first one left")
         (is (true? (:receipts-match? result)))))))
 
+(deftest replay-keeps-tool-id-conflicts-undispatched
+  (let [[first-call new-call] calls
+        conflict (assoc-in first-call [:arguments :value] 0.9)
+        dispatcher-refusal (assoc first-call :id "dispatcher-refusal")
+        refusal {:ok? false :error :tool-id-conflict}
+        sent (atom [])
+        dispatch! (fn [sent]
+                    (fn [tool arguments metadata]
+                      (let [result ((capture-dispatch sent) tool arguments metadata)]
+                        (if (= "dispatcher-refusal" (:tool-call-id metadata)) refusal result))))
+        {:keys [decisions outcome]} (run-recorded! {:rounds [(sse-round "Set." [first-call])
+                                                             (sse-round "Change." [conflict new-call])
+                                                             (sse-round "Repeat." [first-call dispatcher-refusal])
+                                                             (sse-round "Done." [])]
+                                                  :dispatch (dispatch! sent)})
+        {:keys [path]} (write-log decisions)
+        [_ conflicted repeated] (writer/read-records path)
+        blob (writer/blob-loader path)
+        options (fn [record] {:basis (assoc basis :rev (get-in record [:clock :rev])) :blob blob})
+        replay! (fn [record]
+                  (let [again (atom [])
+                        result (log/replay! record (options record) (dispatch! again))]
+                    {:result result :sent @again}))]
+    (is (= :completed (:status outcome)))
+    (is (= ["night-1:r1/c1" "night-1:r1/c2" "night-1:r1/dispatcher-refusal"] (mapv last @sent)))
+    (is (= {:result refusal :dispatched? false :replayed? false}
+           (select-keys (get-in decisions [1 :results 0]) [:result :dispatched? :replayed?])))
+    (is (= {:valid true :dispatched false}
+           (select-keys (get-in conflicted [:commands 0]) [:valid :dispatched :replayed])))
+    (is (= "tool-id-conflict" (get-in conflicted [:commands 0 :receipt :error])))
+    (is (= {:valid true :dispatched false :replayed true}
+           (select-keys (get-in repeated [:commands 0]) [:valid :dispatched :replayed])))
+    (let [legacy (update conflicted :commands #(mapv (fn [command] (dissoc command :dispatched)) %))
+          receipt (get-in legacy [:commands 0 :receipt])
+          spilled (assoc-in legacy [:commands 0 :receipt]
+                            {:digest (:digest receipt) :ref (log/blob-ref (json/write-str receipt))})]
+      (doseq [record [conflicted legacy spilled]]
+        (let [{:keys [result sent]} (replay! record)]
+          (is (:ok? result) (pr-str result))
+          (is (false? (get-in result [:commands 0 :dispatched])))
+          (is (= ["night-1:r1/c2"] (mapv last sent)))
+          (is (true? (:receipts-match? result))))))
+    (let [{:keys [result sent]} (replay! repeated)]
+      (is (:ok? result) (pr-str result))
+      (is (= ["night-1:r1/dispatcher-refusal"] (mapv last sent))
+          "A real dispatcher can return the same refusal and is still replayed")
+      (is (true? (:receipts-match? result))))
+    (let [{:keys [result sent]} (replay! (assoc-in conflicted [:commands 1 :dispatched] false))]
+      (is (= :commands-differ (:code result)))
+      (is (empty? sent)))))
+
 (deftest replay-refuses-another-epoch-or-basis-and-never-asks-a-model
   (let [{:keys [record blob]} (logged-record)
         dispatched (atom 0)
