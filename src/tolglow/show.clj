@@ -146,6 +146,7 @@
             [tolglow.integrations.live-parameters :as live-params]
             [tolglow.routing :as routing]
             [afterglow.reactive.clock :as reactive-clock]
+            [tolglow.agent-observation :as agent-observation]
             [tolglow.agents :as agents]
             [afterglow.control.devices.repl :as devices]
             [taoensso.timbre :as timbre]
@@ -396,6 +397,40 @@
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
+
+(defn- agent-observation-input [runtime state]
+  {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})
+
+(defn agent-observation
+  "What a show-control agent reads (#849): `tolglow-agent-obs/1` projected on
+  the calling thread from the latest committed state. Read-only: it never
+  advances or re-evaluates show state. The first call returns a snapshot;
+  pass the token you applied as :base to receive a delta. Each :session keeps
+  its own bases. Studio serves the same projection at /api/agent/observation.
+  See docs/agent-observation.md.
+
+    (def snap (show/agent-observation runtime {:profile :compact :session \"planner\"}))
+    (show/agent-observation runtime {:profile :compact :session \"planner\" :base (get snap \"token\")})
+
+  Options: :session, :profile (:tick, :compact or :full), :base, :have (block
+  digests already held, sent as the digest alone)."
+  ([runtime] (agent-observation runtime {}))
+  ([runtime options]
+   (agent-observation/observe (:agent-observations runtime)
+                              (agent-observation-input runtime @(:state runtime)) options)))
+
+(defn agent-observation-page
+  "Rows of one observation table past a page marked `more`. The page
+  identifies a fitted snapshot of the latest committed state. Pass the
+  observation token as :base with the same :session and :profile to
+  continue that observation or receive a stale-page refusal.
+
+    (show/agent-observation-page runtime [\"rig\" \"fixtures\"]
+      {:offset 25 :session \"planner\" :base (get snap \"token\")})"
+  ([runtime path] (agent-observation-page runtime path {}))
+  ([runtime path options]
+   (agent-observation/inspect (:agent-observations runtime)
+                              (agent-observation-input runtime @(:state runtime)) path options)))
 
 (defn operator-history
   "Read the same committed operator history shown in Studio."
@@ -796,6 +831,7 @@
       :audio-returns (duplex/create) :open-audio-returns! (get options :open-audio-returns! duplex/open-java!)
       :variable-plan (volatile! nil) :scene-eligible (atom {}) :scene-plans (volatile! {})
       :personality-views (atom nil)
+      :agent-observations (agent-observation/create-store)
       :scene-draft (atom nil) :audition-options (:audition options)
       :audition-worker (delay (java.util.concurrent.Executors/newSingleThreadExecutor
                                 (reify java.util.concurrent.ThreadFactory
@@ -4927,7 +4963,7 @@
   [runtime state]
   (update (project-snapshot runtime state) :personalities personalities/without-icons))
 
-(defn dispatch-tool!
+(defn- dispatch-resolved-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI."
   [runtime tool arguments metadata]
   (let [state @(:state runtime)
@@ -4935,9 +4971,10 @@
         _ (when (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model)))
             (throw (ex-info "Agent run belongs to a previous show session" {})))
         ;; The envelope below names the agent; a tool argument cannot.
+        ;; dispatch-tool! normalized and resolved the arguments already.
         arguments (apply dissoc (if (= "set_lighting_scene" tool)
                                   (venue-tools/scene-request model arguments)
-                                  (data/normalize-json arguments))
+                                  arguments)
                          [:source :command-id :epoch :show-id :expected-epoch])
         ;; An agent owns what its conversation posted, across runs (turns), so it
         ;; can cancel or stop a change it scheduled in an earlier turn (#767).
@@ -4984,6 +5021,58 @@
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       (deref (submit! runtime type payload) 5000 {:status :pending :message "Command remains queued"}))))
+
+(defn- unresolved-refusal
+  "An owner-style refusal for a tool call naming IDs that do not resolve: the
+  :status, :code and :message of an owner refusal, :details {:index} for an
+  event of a batch (as the schedule's own refusals give it), and every
+  error with its path."
+  [errors]
+  (let [[root index] (:path (first errors))
+        event? (and (= :events root) (integer? index))]
+    {:status :rejected :code :unresolved-id
+     :message (str (when event? (str "Event " index ": ")) (:message (first errors)))
+     :details (cond-> {:errors errors} event? (assoc :index index))
+     :errors errors}))
+
+(defn dispatch-tool!
+  "Agent and REPL tool boundary; all mutation uses the same owner queue as UI.
+  IDs an agent observation sent as `~` digests (#923) are first resolved to
+  the real cue, effect, instance, fixture, group, event and parameter IDs of
+  the committed show, and so are plain textual IDs (\"wash\" names the cue
+  :wash, including in an event's select.ids). A tool call naming an unknown
+  or ambiguous one is refused whole, with the path of each, before anything
+  is submitted."
+  [runtime tool arguments metadata]
+  (let [model (:model @(:state runtime))
+        _ (when (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model)))
+            (throw (ex-info "Agent run belongs to a previous show session" {})))
+        ;; Resolve after the textual normalization, so a resolved string ID is
+        ;; not turned into a keyword of the same name afterwards. Venue tools
+        ;; translate their own arguments and get them as sent.
+        arguments (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
+        {:keys [value errors]} (agent-observation/resolve-tool model tool arguments)]
+    (if (seq errors)
+      (unresolved-refusal errors)
+      (dispatch-resolved-tool! runtime tool value metadata))))
+
+(defn resolve-observed-ids
+  "Resolve the show IDs in one tool call's arguments as dispatch-tool! does
+  (#923), without dispatching: `~` digests from an agent observation and
+  textual IDs, at the tool's declared reference paths, against the latest
+  committed show. With :session and :basis (a token that session observed),
+  an ID the basis showed and the show no longer has is :stale-id. #853's
+  decision lowering calls
+  agent-observation/resolve-decision.
+
+    (show/resolve-observed-ids runtime \"launch_cue\" {:cue-id \"~5e7cb0d6de07\"})
+    ;; => {:value {:cue-id <the real cue ID>} :errors []}"
+  ([runtime tool arguments] (resolve-observed-ids runtime tool arguments {}))
+  ([runtime tool arguments options]
+   (agent-observation/resolve-tool (:model @(:state runtime)) tool
+                                   (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
+                                   (assoc (select-keys options [:session :basis])
+                                          :store (:agent-observations runtime)))))
 
 (defn start-chat!
   "Start a chat on this show. The initial snapshot and tool calls are bound to
