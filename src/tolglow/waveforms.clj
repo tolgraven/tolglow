@@ -551,20 +551,23 @@
                            :runtime-id (or (:runtime-id view) (:runtime-id snapshot) (:show-id model))) :parameters
                     (fn [parameters]
                       (mapv (fn [parameter]
-                              (let [id (:param parameter (:id parameter))
-                                    parameter (cond-> (display-parameter-value parameter id instance displayed stale?)
-                                                reading (merge (reading id)))]
-                                (if (= :waveform-selector (get-in parameter [:schema :semantic/type]))
-                                  (if current?
-                                    (try (let [result (cached-preview cache snapshot
-                                                                    {:instance-id (:id instance) :parameter id
-                                                                     :options {:samples 65}})]
-                                           (merge parameter (select-keys result [:preview-samples :preview-status :identity
-                                                                                 :signal-timing])))
-                                         (catch Exception error
-                                           (assoc parameter :preview-samples [] :preview-status :unavailable
-                                                  :preview-message (.getMessage error))))
-                                    (assoc parameter :preview-samples [] :preview-status :stale)) parameter))) parameters)))
+                              (when parameter
+                                (let [id (:param parameter (:id parameter))
+                                      parameter (cond-> (display-parameter-value parameter id instance displayed stale?)
+                                                  reading (merge (reading id)))]
+                                  (if (= :waveform-selector (get-in parameter [:schema :semantic/type]))
+                                    (if current?
+                                      (try (let [result (cached-preview cache snapshot
+                                                                       {:instance-id (:id instance) :parameter id
+                                                                        :options {:samples 65}})]
+                                             (merge parameter (select-keys result [:preview-samples :preview-status :identity
+                                                                                   :signal-timing])))
+                                           (catch Exception error
+                                             (assoc parameter :preview-samples [] :preview-status :unavailable
+                                                    :preview-message (.getMessage error))))
+                                      (assoc parameter :preview-samples [] :preview-status :stale))
+                                    parameter))))
+                            parameters)))
       audio-waveform (assoc :audio-waveform (display-audio audio-waveform))
       true (attach-waveform-glyphs (parameter-sources/waveform-options model)))))
 
