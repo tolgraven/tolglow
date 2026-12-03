@@ -251,6 +251,7 @@
 (rf/reg-event-fx :connections/close
   (fn [{:keys [db]} _]
     {:db (update db :connections #(-> (merge defaults %) (assoc :visible? false :pending #{} :sync nil :audio nil :section-reference nil)
+                                      (dissoc :audio-start-from-run)
                                       (update :generation inc)))
      :studio/connections-interest false}))
 (rf/reg-event-db :connections/runtime-change
@@ -298,6 +299,7 @@
       {:db (-> db (assoc-in [:connections :errors key] (str error))
                (update-in [:connections :pending] disj key)
                (cond-> (= key :pause) (update :connections dissoc :pause-save)
+                       (= key :audio-start) (update :connections dissoc :audio-start-from-run)
                        (= key :lighting-capacity) (update :connections dissoc :capacity-draft)))})))
 (rf/reg-event-fx :connections/configure
   (fn [{:keys [db]} [_ start?]]
@@ -532,16 +534,24 @@
 (rf/reg-event-fx :connections/action-complete
   (fn [{:keys [db]} [_ request-token operation result]]
     (when (current? db request-token)
-      (let [rejected? (false? (:accepted? result))
-            accepted-start? (and (= operation :audio-start) (not rejected?))
-            config (when accepted-start? (:config result))]
+      (let [start? (= operation :audio-start)
+            rejected? (false? (:accepted? result))
+            accepted-start? (and start? (not rejected?))
+            {:keys [audio audio-start-from-run]} (state db)
+            current-run (:run-id audio)
+            ;; The status at click time and a push for this receipt are both compatible with it.
+            superseded? (and current-run (not= current-run audio-start-from-run)
+                             (not= current-run (:run-id result)))
+            config (when accepted-start? (:config (if superseded? audio result)))]
         {:db (cond-> (update-in db [:connections :pending] disj operation)
+               start? (update :connections dissoc :audio-start-from-run)
                accepted-start? (update :connections assoc :audio-dirty? false :audio-form-loaded? (boolean config))
                config (assoc-in [:connections :audio-form] (audio-form config))
                rejected? (assoc-in [:connections :errors operation] "The connection could not accept that action. Check its current status."))}))))
 (rf/reg-event-fx :connections/audio-start
   (fn [{:keys [db]} _]
     (try {:db (-> db (update-in [:connections :pending] (fnil conj #{}) :audio-start)
+                  (assoc-in [:connections :audio-start-from-run] (get-in db [:connections :audio :run-id]))
                   (update-in [:connections :errors] dissoc :audio-start))
           :fx [(req db :audio-start "/api/audio/start" (audio-payload db) :connections/action-complete)]}
          (catch :default error {:db (assoc-in db [:connections :errors :audio-start] (events/error-message error))}))))
