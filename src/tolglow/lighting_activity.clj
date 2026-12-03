@@ -211,7 +211,7 @@
                           (and (zero? (aget values (+ (* i width) c))) (recur (inc c))))))]
     (if (field-data/uniform-field? field)
       (when (zero-row? 0) :all)
-      (into #{} (filter zero-row?) (range n)))))
+      (not-empty (into #{} (filter zero-row?) (range n))))))
 
 (defn- zero-literal? [{:keys [op value args]}]
   (case op
@@ -242,10 +242,12 @@
 (defn- neutral-writes [{:keys [assignments batch]}]
   ;; Zero MAX/ADD has no positive emission to attribute. Retain the field
   ;; itself so direct channel writes still take precedence over :color.
-  {:assignments (into #{} (keep-indexed (fn [i {:keys [attribute blend value]}]
-                                        (when (and (light-fields attribute) (neutral-blend? blend) (zero-light? value))
-                                          i))) assignments)
-   :batch (neutral-batch-columns batch)})
+  (let [rows (into #{} (keep-indexed (fn [i {:keys [attribute blend value]}]
+                                      (when (and (light-fields attribute) (neutral-blend? blend) (zero-light? value))
+                                        i))) assignments)
+        columns (neutral-batch-columns batch)]
+    (when (or (seq rows) (seq columns))
+      {:assignments rows :batch columns})))
 
 (defn- parent-dimmer-targets [patch]
   (reduce (fn [targets {:keys [id fixture-id]}]
@@ -274,7 +276,8 @@
             tagged (mapv (fn [block]
                            (assoc block :source (when-let [source (:source block)] {:effect-id source}))) blocks)
             tagged (if guard? (mapv #(assoc %1 ::neutral %2) tagged neutral) tagged)
-            children (when guard? (if same-patch? (:children previous) (parent-dimmer-targets patch)))
+            children (when guard?
+                       (or (when same-patch? (:children previous)) (parent-dimmer-targets patch)))
             targets (reduce-kv
                      (fn [acc id fields]
                        (if-let [fixture (get-in patch [:by-id id])]

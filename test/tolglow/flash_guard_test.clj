@@ -4,6 +4,7 @@
             [clojure.test :refer [deftest is]]
             [tolglow.effects :as fx]
             [tolglow.flash-guard :as guard]
+            [tolglow.lighting-activity :as activity]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.registry :as registry]
             [tolglow.rig.capability-substitution :as substitution]
@@ -250,3 +251,16 @@
     (is (= [[25 [source-id]]] (get-in before [:state :recent-crossings])))
     (is (= [[50 [replacement]]] (get-in after [:state :recent-crossings])))
     (is (= 0 (get-in after [:report :rate-hz])))))
+
+(deftest only-the-guard-expands-parent-emission-ownership
+  (let [source {:instance-id :launch}
+        patch (render/compile-patch [{:id :parent :universe 1 :address 1 :channels {:dimmer 1}}
+                                     {:id :child :fixture-id :parent :universe 1 :address 2 :channels {:red 1}}])
+        blocks [{:kind :assignments :source source
+                 :assignments [{:target-id :parent :attribute :dimmer :value 1.0}]}]
+        ordinary (activity/emission-writer-targets patch blocks nil)
+        guarded (activity/guard-writer-targets patch blocks nil)]
+    (is (= #{:parent} (get-in ordinary [:targets source])))
+    (is (identical? ordinary (activity/emission-writer-targets
+                              patch (assoc-in blocks [0 :assignments 0 :value] 0.0) ordinary)))
+    (is (= #{:parent :child} (get-in guarded [:targets source])))))

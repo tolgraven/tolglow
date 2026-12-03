@@ -138,9 +138,7 @@
 
 (defn publish [model before report]
   (let [limiting? (boolean (:limiting? report))]
-    (cond-> (if report
-              (assoc-in model [:variables :lighting/flash-guard] report)
-              (update model :variables dissoc :lighting/flash-guard))
+    (cond-> model
       (not= (boolean (:limiting? before)) limiting?)
       (events/collect :lighting {:kind :lighting-rig :id (:show-id model)}
                       [(assoc (select-keys report [:scope :limit-hz :rate-hz :held-heads :reason :reasons :instance-ids])
