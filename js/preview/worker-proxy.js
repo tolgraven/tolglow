@@ -312,8 +312,12 @@ export class WorkerRoomPreview {
       this.cancelObservation();
       this.video = null;
       this.identity = nextIdentity; this._ready = false;
-      if (this.surface) this.worker?.postMessage({type: 'identity', identity: nextIdentity});
-      else if (this.bitmapPresenter) this.presenter.transferFromImageBitmap(null);
+      if (this.surface) {
+        this.worker?.postMessage({type: 'identity', identity: nextIdentity});
+        // A paused draw may produce just one frame for the new identity.
+        // Re-arm its video request before the worker receives that state.
+        this.requestVideo();
+      } else if (this.bitmapPresenter) this.presenter.transferFromImageBitmap(null);
       else this.presenter?.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
     // Explicit graphics projection: no chat, credentials or definitions cross

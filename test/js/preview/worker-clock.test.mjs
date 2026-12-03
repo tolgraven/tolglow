@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import {build} from 'esbuild';
+import {showIdentity} from '../../../js/preview/presentation.js';
+import {WorkerRoomPreview} from '../../../js/preview/worker-proxy.js';
 
 // Keep the real worker, SceneRenderer lifecycle/quality policy and DisplayClock.
 // Replace only graphics allocation, raster work and resize at the GPU boundary.
@@ -688,4 +690,50 @@ test('a queued Auto tier waits for the last fence and yields to newer explicit s
     assert.equal(w.engine.budgetStepDown, tier === 'mobile' ? drainedAt : change.quality ? null : undefined);
     assert.deepEqual(w.tiers, tier === 'desktop' ? [] : [{tier, fences: 0}]);
   });
+});
+
+test('a pending paused draw delivers video from the new show epoch', async t => {
+  const w = worker(); t.after(() => w.dispose());
+  const snapshot = (epoch, number) => ({'runtime-id': 'runtime', 'show-id': 'show', epoch, revision: number,
+    'time-ms': number * 25, 'frame-number': number, rig: {fixtures: []}, output: {values: {}}});
+  const oldSnapshot = snapshot(1, 41);
+  const successor = snapshot(2, 42);
+  w.state.snapshot = oldSnapshot; w.update();
+  await w.refresh(1000 / 60);
+  const shown = surfaceFor(w, showIdentity(oldSnapshot));
+  assert.equal(shown.at(-1).sourceFrame, 41);
+
+  w.state.paused = true; w.update();
+  const samples = [], sent = [];
+  const preview = Object.assign(Object.create(WorkerRoomPreview.prototype), {
+    canvas: {ownerDocument: {hidden: false}, tolglowCaptureVideo: bitmap => samples.push(bitmap.sourceFrame)},
+    visible: true, paused: true, generation: 1, identity: showIdentity(oldSnapshot), snapshot: oldSnapshot,
+    disposed: false, lastFrame: 1, discardedFrames: 0, surface: true, observationId: 0, videoId: 0,
+    actions: [], actionId: 0, camera: {updateProjectionMatrix() {}}, editorInput: {update() {}},
+    resolveReady() {}, reportLightBudget() {}, fail(error) {throw error;},
+    worker: {postMessage(message) {sent.push(message); w.send(message);}},
+    sendState() {
+      w.state.snapshot = this.snapshot;
+      w.state.actions = this.actions.slice();
+      w.update();
+    }
+  });
+
+  const draw = preview.draw();
+  assert.equal(sent.at(-1).actionThrough, 1);
+  preview.update(successor);
+  await w.refresh(2000 / 60);
+  const accepted = w.frames().at(-1);
+  assert.deepEqual([accepted.epoch, accepted.showFrame, accepted.actionThrough], [2, 42, 1]);
+  preview.receive(accepted);
+  assert.equal(await draw, true);
+  await w.refresh(3000 / 60); await w.refresh(4000 / 60);
+  assert.equal(w.frames().at(-1), accepted, 'paused state never renders another frame');
+  assert.deepEqual(samples, [42], 'the accepted draw also supplies the first video sample');
+  assert.equal(accepted.video.bitmap.closed, true);
+  assert.deepEqual(sent.slice(0, 3).map(({type, identity, actionThrough}) => [type, identity, actionThrough]), [
+    ['video-request', showIdentity(oldSnapshot), 1],
+    ['identity', showIdentity(successor), undefined],
+    ['video-request', showIdentity(successor), 1]
+  ]);
 });
