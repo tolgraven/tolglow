@@ -71,7 +71,7 @@
                                  ;; Sampled on the stream worker from each committed state.
                                  timeline/query-id
                                  (fn [[_ request]]
-                                   (let [request (timeline/options request)]
+                                   (let [request (if (= timeline/follow-options request) request (timeline/options request))]
                                      {:sample! #(show/timeline runtime % request)}))
                                  cue-pads/query-id (cue-pads/studio-surface (:cue-pad-previews runtime))}
                       :client-fault! #(faults/offer! (:effect-logs runtime) [%])

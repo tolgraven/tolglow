@@ -2,9 +2,11 @@
   "Measure the real 40 Hz renderer and publisher with separately acknowledged volume controls."
   (:require [afterglow.output.scheduler :as scheduler]
             [afterglow.output.timeline :as timeline]
+            [afterglow.render.compute :as compute]
             [clojure.java.io :as io]
             [tolglow.bench-show :as bench]
             [tolglow.perf.effect-samples :as samples]
+            [tolglow.perf.native-timing :as native-timing]
             [tolglow.perf.output-deadlines :as deadlines]
             [tolglow.perf.weighted-live.scene :as scene]
             [tolglow.perf.weighted-live.transport :as transport]
@@ -197,39 +199,68 @@
           @wire))
       (finally (.shutdownNow ^ScheduledExecutorService (:executor control))))))
 
-(defn capture [{:keys [pixels warmup slots] :or {pixels 20000 warmup 160 slots 240}}]
+(defn- capture-runtime [pixels options sink collect!]
+  (let [runtime (show/start! options (constantly sink))]
+    (try
+      (cond-> (assoc (collect! runtime)
+                     :rig {:pixels pixels :moving-heads 64 :washes 8 :volumes 4 :mixed-chart true
+                           :selection scene/selection :frame-rate 40 :workers 2 :transport :in-memory-artdmx
+                           :spatial-sampling (select-keys (:spatial-sampling runtime) [:workers :partitions :min-fixtures])
+                           :active-effect-ids (mapv :effect-id (sort-by :order (vals (get-in options [:model :instances]))))
+                           :adaptive-keyframes (:adaptive-keyframes runtime)}
+                     :environment {:java (System/getProperty "java.version") :clojure (clojure-version)
+                                   :os (System/getProperty "os.name") :arch (System/getProperty "os.arch")
+                                   :processors (.availableProcessors (Runtime/getRuntime))
+                                   :max-heap-bytes (.maxMemory (Runtime/getRuntime))}
+                     :source-revisions {:tolglow (bench/revision ".")
+                                        :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))})
+        (:gpu-budget-ms options) (assoc :native-material-session (compute/status (:compute runtime))))
+      (finally (show/stop! runtime)))))
+
+(defn capture [{:keys [pixels warmup slots native-material-budget-ms]
+                :or {pixels 20000 warmup 160 slots 240}}]
   (when-not (and (pos-int? pixels) (pos-int? warmup) (pos-int? slots))
     (throw (ex-info "Pixel and slot counts must be positive integers" {})))
+  (when (and (some? native-material-budget-ms)
+             (not (and (pos-int? native-material-budget-ms) (<= native-material-budget-ms Integer/MAX_VALUE))))
+    (throw (ex-info "Native material timing budget must be a positive number of milliseconds" {})))
   (let [{:keys [model volume-ids]} (scene/build pixels)
         origin (System/nanoTime) clock #(now-since origin)
         wire (atom []) sink (transport/sink pixels clock wire)
-        options {:model model :frame-rate 40 :workers 2 :workspace-options nil :recovery false
-                 :spatial-sampling (bench/spatial-sampling)
-                 :physical-now-ms clock :capture-effect-samples? true}
-        runtime (show/start! options (constantly sink))]
-    (try
-      (assoc (record! runtime volume-ids clock wire (inc warmup) (+ warmup slots))
-             :rig {:pixels pixels :moving-heads 64 :washes 8 :volumes 4 :mixed-chart true
-                   :selection scene/selection :frame-rate 40 :workers 2 :transport :in-memory-artdmx
-                   :spatial-sampling (select-keys (:spatial-sampling runtime) [:workers :partitions :min-fixtures])
-                   :active-effect-ids (mapv :effect-id (sort-by :order (vals (:instances model))))
-                   :adaptive-keyframes (:adaptive-keyframes runtime)}
-             :environment {:java (System/getProperty "java.version") :clojure (clojure-version)
-                           :os (System/getProperty "os.name") :arch (System/getProperty "os.arch")
-                           :processors (.availableProcessors (Runtime/getRuntime))
-                           :max-heap-bytes (.maxMemory (Runtime/getRuntime))}
-             :source-revisions {:tolglow (bench/revision ".")
-                                :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))})
-      (finally (show/stop! runtime)))))
+        options (cond-> {:model model :frame-rate 40 :workers 2 :workspace-options nil :recovery false
+                         :spatial-sampling (bench/spatial-sampling)
+                         :physical-now-ms clock :capture-effect-samples? true}
+                  native-material-budget-ms (assoc :compute-backend :native-gpu :movement-backend :cpu
+                                                   :gpu-budget-ms native-material-budget-ms))
+        first-slot (inc warmup)
+        last-slot (+ warmup slots)
+        run! #(capture-runtime pixels options sink
+                               (fn [runtime] (record! runtime volume-ids clock wire first-slot last-slot)))]
+    (if native-material-budget-ms
+      (native-timing/observe {:sink sink :first-slot first-slot :last-slot last-slot} run!)
+      (run!))))
 
-(defn -main [path & [pixels warmup slots]]
-  (let [config (into {} (keep (fn [[key v]] (when v [key (parse-long v)]))) [[:pixels pixels] [:warmup warmup] [:slots slots]])
+(defn- successful-native-await? [report]
+  (let [ready-slots (into #{} (comp (filter :ready-at-ms) (map :slot)) (:renders report))]
+    (and (pos? (get-in report [:native-material-session :session :draws] 0))
+         (some (fn [{:keys [slot spans]}]
+                 (and (ready-slots slot)
+                      (some #(= [:native-await :returned] ((juxt :stage :outcome) %)) spans)))
+               (get-in report [:native-material-timing :frames])))))
+
+(defn -main [path & [pixels warmup slots option budget & extra]]
+  (when (and option (not (and (= "--native-material-timing-ms" option) (some-> budget parse-long) (empty? extra))))
+    (throw (ex-info "Use OUTPUT.edn [pixels warmup slots] [--native-material-timing-ms budget]" {})))
+  (let [config (into {} (keep (fn [[key v]] (when v [key (parse-long v)])))
+                     [[:pixels pixels] [:warmup warmup] [:slots slots] [:native-material-budget-ms budget]])
         report (capture config)]
     (io/make-parents path)
     (spit path (pr-str report))
-    (prn (select-keys report [:rig :summary :window-resources :motion :receipt-error]))
+    (prn (select-keys report [:rig :summary :window-resources :motion :receipt-error :native-material-session]))
     (when-let [{:keys [message] :as error} (:receipt-error report)]
       (throw (ex-info message {:report path :receipt-error error})))
     (when-not (get-in report [:summary :show-output-exercised?])
       (throw (ex-info "Live venue probe did not exercise complete lit and moving output"
-                      {:report path})))))
+                      {:report path})))
+    (when (and budget (not (successful-native-await? report)))
+      (throw (ex-info "No ready render recorded a returned native material wait" {:report path})))))

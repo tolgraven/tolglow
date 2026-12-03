@@ -14,11 +14,13 @@
             [afterglow.render.compute :as compute]
             [clojure.test :refer [deftest is testing]]
             [ring.adapter.jetty :as jetty]
+            [ring.websocket :as ws]
             [tolglow.demo :as demo]
             [tolglow.render.workers :as workers]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.studio.display :as display]
+            [tolglow.studio.state-stream :as state-stream]
             [clojure.java.io :as io]
             [tolglow.controllers.content-browser-host :as browser]
             [tolglow.show.recovery :as recovery]
@@ -27,7 +29,8 @@
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.net.http HttpClient WebSocket WebSocket$Listener]
-           [java.util.concurrent LinkedBlockingQueue TimeUnit]))
+           [java.util.concurrent CompletionStage LinkedBlockingQueue TimeUnit]
+           [java.util.function BiConsumer]))
 
 (def ^:private bound-ms
   "Upper bound for any single wait. Never a correctness threshold."
@@ -136,31 +139,62 @@
                    base changes)
     base))
 
+(defn- first-phase!
+  ([trace phase] (first-phase! trace phase {}))
+  ([trace phase detail]
+   (when (and trace (not (contains? @trace phase)))
+     (let [event (assoc detail :at (System/nanoTime))]
+       (swap! trace #(if (contains? % phase) % (assoc % phase event)))))))
+
 (defn- connect
   "Open a WebSocket on path. A state message carries ::frame-number and ::view
   from the client's applied view. :auto-ack? acknowledges each one as soon as it is
   applied, as Studio does; otherwise the test decides when to acknowledge."
-  [port path & {:keys [auto-ack?]}]
+  [port path & {:keys [auto-ack? first-view]}]
   (let [messages (LinkedBlockingQueue.) latest (atom nil) closed (promise) buffer (StringBuilder.) view (volatile! nil)
         listener (reify WebSocket$Listener
-                   (onOpen [_ socket] (.request socket 1))
+                   (onOpen [_ socket]
+                     (first-phase! first-view :client-open)
+                     (.request socket 1))
                    (onText [_ socket chunk last?]
+                     (first-phase! first-view :client-text)
                      (.append buffer ^CharSequence chunk)
                      (when last?
                        (let [message (transit/decode (.toString buffer))]
                          (.setLength buffer 0)
                          (vswap! view apply-patch message)
                          (let [message (assoc message ::frame-number (:frame-number @view) ::view @view)]
+                           (when (and first-view (not (:client-view @first-view)))
+                             (first-phase! first-view :client-view (select-keys message [:kind :token])))
                            (reset! latest message)
                            (.offer messages message))
                          (when (and auto-ack? (:token message))
-                           (.sendText socket (transit/encode {:op :ack :token (:token message)}) true))))
+                           (let [first-ack? (and first-view (not (:client-ack @first-view)))]
+                             (when first-ack?
+                               (first-phase! first-view :client-ack {:token (:token message)}))
+                             (let [sent (.sendText socket (transit/encode {:op :ack :token (:token message)}) true)]
+                               (when first-ack?
+                                 (.whenComplete ^CompletionStage sent
+                                                (reify BiConsumer
+                                                  (accept [_ _ error]
+                                                    (first-phase! first-view :client-ack-complete
+                                                                  {:error (when error (str error))}))))))))))
                      (.request socket 1)
                      nil)
-                   (onClose [_ _ code reason] (deliver closed [code reason]) nil))
-        socket (.get (.buildAsync (.newWebSocketBuilder ^HttpClient @http)
-                                  (URI. (str "ws://127.0.0.1:" port path)) listener)
-                     5 TimeUnit/SECONDS)]
+                   (onClose [_ _ code reason]
+                     (first-phase! first-view :client-close {:code code :reason reason})
+                     (deliver closed [code reason]) nil)
+                   (onError [_ _ error]
+                     (first-phase! first-view :client-error {:error (str error)}) nil))
+        _ (first-phase! first-view :connecting)
+        socket (try
+                 (.get (.buildAsync (.newWebSocketBuilder ^HttpClient @http)
+                                   (URI. (str "ws://127.0.0.1:" port path)) listener)
+                       5 TimeUnit/SECONDS)
+                 (catch Exception error
+                   (first-phase! first-view :connect-error {:error (str error)})
+                   (throw error)))]
+    (first-phase! first-view :connected)
     {:socket socket :messages messages :latest latest :closed closed}))
 
 (defn- state-client [port session & options]
@@ -193,6 +227,74 @@
   "Serve the actual Studio Ring application for runtime."
   [runtime f]
   (serve (studio/handler runtime) f))
+
+(defn- first-view-trace [sessions]
+  {:started (System/nanoTime)
+   :initial (atom {})
+   :clients (into (sorted-map) (map (fn [session] [session (atom {})])) sessions)
+   :sockets (atom {})
+   :hub (volatile! nil)})
+
+(defn- first-view-listener [trace hub client {:keys [on-open on-message on-close on-error] :as listener}]
+  (assoc listener
+         :on-open (fn [socket]
+                    (swap! (:sockets trace) assoc socket client)
+                    (first-phase! client :server-open)
+                    (on-open socket)
+                    (first-phase! client :subscription-checked {:admitted? (contains? @(:clients hub) socket)}))
+         :on-message (fn [socket text]
+                       (first-phase! client :server-control)
+                       (on-message socket text)
+                       (when-not (:server-ack @client)
+                         (when-let [subscription (get @(:clients hub) socket)]
+                           (when-let [token (get-in @subscription [:base :token])]
+                             (first-phase! client :server-ack {:token token})))))
+         :on-close (fn [socket code reason]
+                     (first-phase! client :server-close {:code code :reason reason})
+                     (on-close socket code reason))
+         :on-error (fn [socket error]
+                     (first-phase! client :server-error {:error (str error)})
+                     (on-error socket error))))
+
+(defn- first-view-summary [{:keys [started initial clients hub]}]
+  (let [millis (fn [phases]
+                 (update-vals phases (fn [{:keys [at] :as detail}]
+                                       (-> detail (dissoc :at) (assoc :ms (/ (- at started) 1.0e6))))))
+        worker (:worker @hub)]
+    {:initial (millis @initial)
+     :observed-ms (/ (- (System/nanoTime) started) 1.0e6)
+     :worker (when (and worker (realized? worker)) (str (.getState ^Thread @worker)))
+     :registered (some-> @hub :clients deref count)
+     :clients (update-vals clients #(millis @%))}))
+
+(defn- with-first-view-trace [runtime trace f]
+  (let [publish state-stream/publish!
+        ;; Attach before Jetty opens, then restore the normal producer path.
+        handler (with-redefs [state-stream/publish! (fn [hub committed]
+                                                     (publish hub committed)
+                                                     (vreset! (:hub trace) hub)
+                                                     (first-phase! (:initial trace) :published
+                                                                   {:frame-number (get-in committed [:model :frame-number])}))]
+                  (studio/handler runtime))
+        response state-stream/response
+        send ws/send]
+    (with-redefs [state-stream/response (fn [hub request]
+                                         (let [result (response hub request)
+                                               client (get-in trace [:clients (get-in request [:query-params "session"])])]
+                                           (if (and (identical? hub @(:hub trace)) client (::ws/listener result))
+                                             (update result ::ws/listener #(first-view-listener trace hub client %))
+                                             result)))
+                  ws/send (fn
+                            ([socket message] (send socket message))
+                            ([socket message succeed fail]
+                             (if-let [client (get @(:sockets trace) socket)]
+                               (do (swap! (:sockets trace) dissoc socket)
+                                   (first-phase! client :server-send)
+                                   (send socket message
+                                         (fn [] (first-phase! client :server-send-complete) (succeed))
+                                         (fn [error] (first-phase! client :server-send-error {:error (str error)}) (fail error))))
+                               (send socket message succeed fail))))]
+      (serve handler f))))
 
 (defn- frame-number [runtime] (:frame-number (show/snapshot runtime)))
 
@@ -492,10 +594,10 @@
                 (is (= 2 @blocked) "Both writers stayed blocked across every frame")
                 (is (< epoch (get-in @(:state runtime) [:model :epoch])) "The import changed the show epoch")
                 (is (empty? @(:devices runtime)) "The epoch change retired both sessions")
-                (is (pos? (:pending (retirements runtime)))
-                    "The session whose writer holds its lock is still closing, off the render thread")
-                (is (contains? (:closing (retirements runtime)) "direct-push"))
-                (is (= 2 (+ (:pending (retirements runtime)) (:retired (retirements runtime)))))
+                (let [{:keys [pending retired closing]} (retirements runtime)]
+                  (is (pos? pending) "The session whose writer holds its lock is still closing, off the render thread")
+                  (is (contains? closing "direct-push"))
+                  (is (= 2 (+ pending retired))))
                 (testing "a session ID is not reused while its previous session is closing"
                   (reset! block? false)
                   (is (= {:session-id "direct-push" :code :device/closing}
@@ -745,27 +847,35 @@
 
 (deftest many-studio-clients-and-a-silent-one-leave-output-untouched
   (let [frames (range 40)
-        expected (baseline frames)]
+        expected (baseline frames)
+        fast-sessions (mapv #(str "fast-" %) (range 31))
+        trace (first-view-trace (conj fast-sessions "silent" "one-too-many"))]
     (with-show {}
       (fn [{:keys [runtime] :as fixture}]
-        (with-studio runtime
+        (with-first-view-trace runtime trace
           (fn [port]
-            (let [fast (mapv #(state-client port (str "fast-" %) :auto-ack? true) (range 31))
-                  silent (state-client port "silent")
-                  clients (atom (conj fast silent))]
+            (let [clients (atom [])
+                  open! (fn [session auto-ack?]
+                          (let [client (state-client port session :auto-ack? auto-ack? :first-view (get-in trace [:clients session]))]
+                            (swap! clients conj client)
+                            client))]
               (try
-                ;; Admission counts opened sockets, so let all 32 open first.
-                (eventually "32 clients to receive their first view" #(every? (comp deref :latest) @clients))
-                (let [refused (state-client port "one-too-many")]
-                  (swap! clients conj refused)
-                  (is (= 1013 (first (deref (:closed refused) bound-ms nil))) "The 33rd client is refused"))
-                (let [silent-first (receive silent)
-                      observed (drive! fixture frames)
-                      final (frame-number runtime)]
-                  (check-packets expected observed)
-                  (eventually "every acknowledging client to reach the final frame"
-                              #(every? (fn [client] (= final (::frame-number @(:latest client)))) fast))
-                  (is (= :full (:kind silent-first)))
-                  (is (empty? (drain silent)) "The silent client still holds its first view")
-                  (is (not-any? #(realized? (:closed %)) (conj fast silent))))
+                (let [fast (mapv #(open! % true) fast-sessions)
+                      silent (open! "silent" false)]
+                  ;; Admission counts opened sockets, so let all 32 open first.
+                  (first-phase! (:initial trace) :waiting-for-first-views)
+                  (eventually "32 clients to receive their first view" #(every? (comp deref :latest) @clients))
+                  (let [refused (open! "one-too-many" false)]
+                    (is (= 1013 (first (deref (:closed refused) bound-ms nil))) "The 33rd client is refused"))
+                  (let [silent-first (receive silent)
+                        observed (drive! fixture frames)
+                        final (frame-number runtime)]
+                    (check-packets expected observed)
+                    (eventually "every acknowledging client to reach the final frame"
+                                #(every? (fn [client] (= final (::frame-number @(:latest client)))) fast))
+                    (is (= :full (:kind silent-first)))
+                    (is (empty? (drain silent)) "The silent client still holds its first view")
+                    (is (not-any? #(realized? (:closed %)) (conj fast silent)))))
+                (catch Exception error
+                  (throw (ex-info (.getMessage error) (assoc (ex-data error) :first-view (first-view-summary trace)) error)))
                 (finally (close-clients! @clients))))))))))

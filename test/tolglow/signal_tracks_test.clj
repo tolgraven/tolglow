@@ -5,6 +5,7 @@
   writer never delays a frame, tracks are bounded, and full backups and
   sharing packages keep or leave them out."
   (:require [afterglow.runtime.executor :as executor]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [tolglow.demo :as demo]
@@ -13,6 +14,7 @@
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
             [tolglow.repl.sessions :as repl-sessions]
+            [tolglow.routing :as routing]
             [tolglow.show :as show]
             [tolglow.show.recovery :as recovery]
             [tolglow.signal-tracks :as signal-tracks]
@@ -542,6 +544,217 @@
               (finally (show/stop! replay))))))
       (finally (show/stop! restored) (show/stop! rt)))))
 
+(defn- pitch-route-model [bpm]
+  (let [source "audio/bass-pitch-hz"
+        patch {:version 1 :id :pitch :revision 1
+               :sources {source {:kind :audio :range [20 180] :timeout {:beats 16}}}
+               :destinations {:wash {:cue-id :chorus-wash :param :level :range [0.0 1.0] :base 0.0 :combine :max}}
+               :routes [{:id :pitch-to-wash :source source :destination :wash}]}]
+    (-> (passage/model bpm) (routing/save patch 0.0) (routing/set-enabled true 0.0))))
+
+(deftest a-rehearsal-recording-replays-pitch-loss-and-reopening
+  (let [source "audio/bass-pitch-hz"
+        p (assoc (control-passage :level []) :levels
+                 (mapv (fn [beat] {:beat beat :stem :bass :level 0.2}) [0.25 0.5 0.75 1.0]))
+        model (pitch-route-model (:bpm p))
+        pitch-at {125.0 {:bass-pitch-hz 60.0 :bass-pitch-confidence 0.76}
+                  250.0 {:bass-pitch-hz nil :bass-pitch-confidence 0.21}
+                  375.0 {:bass-pitch-hz 72.0 :bass-pitch-confidence 0.82}
+                  500.0 {:bass-pitch-hz nil :bass-pitch-confidence 0.19}}
+        callbacks show/audio-callbacks
+        record-take (fn [model pitch-at options]
+                      (with-redefs [show/audio-callbacks
+                                    (fn [runtime]
+                                      (update (callbacks runtime) :features!
+                                              (fn [publish!]
+                                                (fn [features]
+                                                  (publish! (merge features (get pitch-at (:time-ms features))))))))]
+                        (rehearsal/run-take p (assoc options :model model :record-signals? true))))
+        take (record-take model pitch-at {})
+        bundle (:signal-tracks take)
+        pitch (signal-tracks/track bundle source)
+        restored (wire/decode (wire/encode bundle))
+        playback (rehearsal/run-take p {:model model :signal-tracks restored})
+        level (fn [frame]
+                (some (fn [instance] (when (= :chorus-wash (:cue-id instance)) (get-in instance [:params :level])))
+                      (vals (:instances frame))))]
+    (is (= [[60.0 0.76] [60.0 0.21] [72.0 0.82] [72.0 0.19]] (mapv #(subvec % 2 4) (:rows pitch))))
+    (is (= #{1 3} (:closed-pitch-rows pitch)))
+    (is (= 4 (count (:rows (signal-tracks/track bundle "stem/bass/level")))))
+    (is (= bundle restored))
+    (is (signal-tracks/valid-track? (dissoc pitch :closed-pitch-rows)))
+    (is (not (signal-tracks/valid-track? (assoc pitch :closed-pitch-rows #{4}))))
+    (is (= [0.25 0.0 0.325 0.0] (mapv level (subvec (:frames take) 1 5))))
+    (is (= [0.25 0.0 0.325 0.0] (mapv level (subvec (:frames playback) 1 5))))
+    (is (= (digests take) (digests playback)))
+    (is (zero? (get-in playback [:signal-replay :undelivered])))
+    (let [bounded (signal-tracks/track (:signal-tracks (record-take model pitch-at {:max-rows 1})) source)]
+      (is (= 1 (count (:rows bounded))))
+      (is (= 3 (:dropped bounded)))
+      (is (:truncated? bounded))
+      (is (empty? (:closed-pitch-rows bounded))))
+    (let [model (routing/admit-audio model {:time-ms 0.0 :bass-pitch-hz 60.0 :bass-pitch-confidence 0.76})
+          pitch-at (assoc pitch-at 125.0 {:bass-pitch-hz nil :bass-pitch-confidence 0.21})
+          take (record-take model pitch-at {})
+          bundle (:signal-tracks take)
+          pitch (signal-tracks/track bundle source)
+          playback (rehearsal/run-take p {:model model :signal-tracks bundle})]
+      (is (= #{0 2} (:closed-pitch-rows pitch)) "the recording begins with a release of an already open gate")
+      (is (= (digests take) (digests playback))))))
+
+(deftest a-selected-live-run-keeps-its-actual-take-identity-and-replays-its-signals
+  (let [start-time 5000.0
+        start-beat 2.0
+        p (update (control-passage :level []) :gestures
+                  #(conj (mapv (fn [gesture] (update gesture :beat + start-beat)) %)
+                         {:beat 3.0 :label "End chorus wash" :select {:cue-id :chorus-wash}
+                          :command {:op :instance/end :force? true}}))
+        model (-> (pitch-route-model (:bpm p))
+                  (assoc :time-ms start-time)
+                  (update :transport assoc :beat start-beat :time-ms start-time))
+        outputs (atom {})
+        captured (atom nil)
+        rt (show/create-runtime {:model model :sink {:send! (fn [universes _] (reset! captured (update-vals universes vec)))}
+                                 :live-runs {:record-id "selected"} :workers 1 :workspace-options nil})
+        restored (show/create-runtime {:workers 1 :workspace-options nil})
+        tick! (fn [t]
+                (show/tick! rt (+ start-time t))
+                (swap! outputs assoc t (hash (into (sorted-map) @captured))))
+        command! (fn [command t]
+                   (let [receipt (show/submit! rt :command (assoc command :source passage/push))]
+                     (tick! t)
+                     (deref receipt 3000 {:status :missing})))
+        features! (:features! (show/audio-callbacks rt))]
+    (try
+      (let [capture (recorder/attach-run! rt {:id "selected.pitched" :launch-command-id "washed"})]
+        (features! {:time-ms start-time :rms 0.23})
+        (tick! 0.0)
+        (let [launch (command! (assoc (get-in p [:gestures 0 :command]) :command-id "washed") 125.0)
+              instance (:instance-id launch)]
+          (is (= :accepted (:status launch)))
+          (is (= :running (try (recorder/finish! capture)
+                               (catch clojure.lang.ExceptionInfo error (:signal-tracks/error (ex-data error))))))
+          (doseq [[t hz confidence] [[125.0 60.0 0.76] [250.0 nil 0.21] [375.0 72.0 0.82]]]
+            (features! {:time-ms (+ start-time t) :bass-pitch-hz hz :bass-pitch-confidence confidence})
+            (tick! (+ t 125.0)))
+          (is (= :accepted (:status (command! {:op :instance/end :instance-id instance :force? true} 625.0))))
+          (features! {:time-ms (+ start-time 625.0) :bass-pitch-hz 90.0 :bass-pitch-confidence 0.95})
+          (tick! 750.0)
+          (let [take (get-in (show/live-runs-record rt) [:takes "selected.1"])
+                bundle (recorder/finish! capture)
+                pitch (signal-tracks/track bundle "audio/bass-pitch-hz")
+                take-digests (mapv @outputs [125.0 250.0 375.0 500.0 625.0])]
+            (is (= :ended (:phase take)))
+            (is (= {:kind :run-take :take-id (:take-id take) :cue-id :chorus-wash :instance-id instance
+                    :start-beat 9/4 :end-beat 13/4}
+                   (get-in bundle [:recording :attached-to])))
+            (is (= [5 0 false] ((juxt :frames :frames-dropped :truncated?) (:recording bundle))))
+            (is (= [[60.0 0.76] [60.0 0.21] [72.0 0.82]] (mapv #(subvec % 2 4) (:rows pitch))))
+            (is (= #{1} (:closed-pitch-rows pitch)))
+            (is (nil? (signal-tracks/track bundle "audio/rms")) "an observation that resolved before launch is outside the take")
+            (is (= bundle (recorder/finish! capture)))
+            (let [put (recorder/store! rt bundle)]
+              (tick! 875.0)
+              (is (= :accepted (:status (deref put 5000 nil)))))
+            (let [restore (show/submit! restored :import {:source (show/export-show-source rt)})]
+              (show/tick! restored 0.0)
+              (is (= :accepted (:status (deref restore 5000 nil)))))
+            (let [loaded (recorder/bundle restored "selected.pitched")
+                  replay (rehearsal/run-take p {:model model :signal-tracks loaded :max-frames 5})
+                  no-signals (rehearsal/run-take p {:model model :max-frames 5})]
+              (is (= bundle loaded))
+              (is (= 5125.0 (get-in replay [:frames 0 :t])))
+              (is (= take-digests (digests replay)))
+              (is (not= take-digests (digests no-signals)))
+              (is (zero? (get-in replay [:signal-replay :undelivered])))))))
+      (finally (show/stop! restored) (show/stop! rt)))))
+
+(deftest a-run-recorder-stays-with-the-selected-instance-when-its-launch-id-is-reused
+  (let [model (assoc-in (passage/model 120.0) [:control :history-limit] 1)
+        rt (show/create-runtime {:model model :workers 1 :workspace-options nil
+                                 :live-runs {:record-id "overlap" :max-takes 1}})
+        command! (fn [t payload]
+                   (let [receipt (show/submit! rt :command (assoc payload :source passage/push))]
+                     (show/tick! rt t)
+                     (deref receipt 3000 {:status :missing})))
+        launch {:op :cue/launch :cue-id :chorus-wash :launch {:mode :persistent}}
+        write (fn [id value] {:op :param/set :instance-id id :param :level :value value})
+        end (fn [id] {:op :instance/end :instance-id id :force? true})]
+    (try
+      (show/tick! rt 0.0)
+      (let [capture (recorder/attach-run! rt {:id "overlap" :launch-command-id "selected" :max-rows 1})
+            selected-id (:instance-id (command! 125.0 (assoc launch :command-id "selected")))]
+        (doseq [t [250.0 375.0 500.0 625.0]]
+          (is (= :accepted (:status (command! t {:op :master/set :value 1.0})))))
+        (let [other-id (:instance-id (command! 750.0 (assoc launch :command-id "selected")))]
+          (is (and selected-id other-id (not= selected-id other-id)))
+          (is (= :accepted (:status (command! 875.0 (write other-id 0.1)))))
+          (is (= :accepted (:status (command! 1000.0 (write selected-id 0.4)))))
+          (is (= :accepted (:status (command! 1125.0 (write selected-id 0.6)))))
+          (is (= :accepted (:status (command! 1250.0 (end other-id)))))
+          (is (= :running (try (recorder/finish! capture)
+                               (catch clojure.lang.ExceptionInfo error (:signal-tracks/error (ex-data error))))))
+          (is (= :accepted (:status (command! 1375.0 (end selected-id)))))
+          (let [bundle (recorder/finish! capture)
+                track (signal-tracks/track bundle "control/push-3/chorus-wash/level@push-3-rehearsal")]
+            (is (= ["overlap.1" selected-id] ((juxt :take-id :instance-id) (get-in bundle [:recording :attached-to]))))
+            (is (= [[0.4 selected-id]] (mapv (fn [[_ _ value _ instance]] [value instance]) (:rows track))))
+            (is (= [1 true] ((juxt :dropped :truncated?) track)))
+            (is (= :accepted (:status (command! 1500.0 launch))))
+            (is (nil? (get-in (show/live-runs-record rt) [:takes "overlap.1"])))
+            (is (= bundle (recorder/finish! capture)) "a finished bundle outlives the bounded run record"))))
+      (finally (show/stop! rt)))))
+
+(deftest a-launch-and-end-in-one-frame-complete-the-selected-take
+  (let [rt (show/create-runtime {:model (passage/model 120.0) :workers 1 :workspace-options nil
+                                 :live-runs {:record-id "same-frame"}})]
+    (try
+      (show/tick! rt 0.0)
+      (let [capture (recorder/attach-run! rt {:id "same-frame" :launch-command-id "selected"})
+            launch (show/submit! rt :command {:op :cue/launch :cue-id :chorus-wash :command-id "selected"})
+            end (show/submit! rt :command {:op :instance/end :instance-id "0:1" :force? true})]
+        (show/tick! rt 125.0)
+        (is (= [:accepted :accepted] (mapv #(-> (deref % 3000 nil) :status) [launch end])))
+        (is (= ["same-frame.1" "0:1"] ((juxt :take-id :instance-id)
+                                      (get-in (recorder/finish! capture) [:recording :attached-to])))))
+      (finally (show/stop! rt)))))
+
+(deftest a-run-recorder-keeps-its-end-fence-when-the-writer-refuses-the-ending-frame
+  (let [rt (show/create-runtime {:model (pitch-route-model 120.0) :workers 1 :workspace-options nil
+                                 :background-observers true :live-runs {:record-id "bounded" :max-takes 1}})
+        entered (promise)
+        release (CountDownLatch. 1)
+        features! (:features! (show/audio-callbacks rt))
+        command! (fn [t payload]
+                   (let [reply (show/submit! rt :command payload)]
+                     (show/tick! rt t)
+                     (deref reply 3000 {:status :missing})))
+        launch {:op :cue/launch :cue-id :chorus-wash :launch {:mode :persistent}}]
+    (try
+      (show/tick! rt 0.0)
+      (let [capture (recorder/attach-run! rt {:id "bounded.captured" :launch-command-id "bounded-launch" :queue-capacity 1
+                                             :before-fold #(do (deliver entered true) (.await release))})
+            id (:instance-id (command! 125.0 (assoc launch :command-id "bounded-launch")))]
+        (is (deref entered 3000 false))
+        (features! {:time-ms 125.0 :bass-pitch-hz 60.0 :bass-pitch-confidence 0.76})
+        (show/tick! rt 250.0)
+        (let [end (show/submit! rt :command {:op :instance/end :instance-id id :force? true})
+              next (show/submit! rt :command launch)]
+          (show/tick! rt 375.0)
+          (is (= [:accepted :accepted] (mapv #(-> (deref % 3000 nil) :status) [end next]))))
+        (is (= 1 (:refused (recorder/progress capture))) "the full queue refuses the ending frame")
+        (.countDown release)
+        (is (recorder/settle! capture))
+        (features! {:time-ms 375.0 :bass-pitch-hz 90.0 :bass-pitch-confidence 0.9})
+        (show/tick! rt 500.0)
+        (is (nil? (get-in (show/live-runs-record rt) [:takes "bounded.1"])) "another launch on the ending frame evicts the take")
+        (let [bundle (recorder/finish! capture)
+              pitch (signal-tracks/track bundle "audio/bass-pitch-hz")]
+          (is (= ["bounded.1" 3/4] ((juxt :take-id :end-beat) (get-in bundle [:recording :attached-to]))))
+          (is (= [2 1 true] ((juxt :frames :frames-dropped :truncated?) (:recording bundle))))
+          (is (= [[60.0 0.76]] (mapv #(subvec % 2 4) (:rows pitch))) "no later pitch enters the ended take")))
+      (finally (.countDown release) (show/stop! rt)))))
+
 (deftest archived-audio-replay-keeps-feature-and-pitch-confidence
   (let [recording (:recording (version-one-fixture :ordered))
         tracks (into {} (map (fn [[sequence signal value confidence range]]
@@ -972,3 +1185,279 @@
     (is (= 2000.0 (signal-tracks/beat->time-ms recording 4.0)))
     (is (= 4000.0 (signal-tracks/beat->time-ms recording 8.0)))
     (is (= (+ 4000.0 (/ 60000.0 90.0)) (signal-tracks/beat->time-ms recording 9.0)))))
+
+(def ^:private archived-files
+  {"cross-track" "ca243d4da8d578b04406194a795c14852b969b3e9ca3cc23904cf9038c778901.edn"
+   "ordered-second" "00872417b64013e7bf4fc3c997486a09000e18d623a5f569c9d671ebb6131f0c.edn"})
+
+(def ^:private archived-reference-path [:extensions :tolglow.signal-tracks/recordings :recordings])
+
+(defn- archived-resource [name]
+  (io/resource (str "tolglow/signal_tracks/legacy-sidecars/" name)))
+
+(defn- copy-archived-resource! [name file]
+  (with-open [source (io/input-stream (archived-resource name))]
+    (io/copy source file)))
+
+(defn- with-archived-show [check!]
+  ;; The archived writer produced both the show and the sibling files at
+  ;; 03eb78d2. Its manual and working autosave documents were byte-identical.
+  ;; https://github.com/tolgraven/tolglow/tree/41ddfadd6389b5214731f4919b9bb924dab48706
+  (let [directory (.toFile (java.nio.file.Files/createTempDirectory
+                            "tolglow-archived-signals" (make-array java.nio.file.attribute.FileAttribute 0)))
+        file (io/file directory "manual.show")
+        store (io/file (str file ".signal-tracks"))]
+    (try
+      (copy-archived-resource! "manual.show" file)
+      (.mkdir store)
+      (doseq [name (vals archived-files)]
+        (copy-archived-resource! name (io/file store name)))
+      (check! directory file store)
+      (finally
+        (doseq [f (reverse (file-seq directory))] (io/delete-file f true))))))
+
+(defn- checkpoint-runtime [] (show/create-runtime {:workers 1 :workspace-options nil}))
+
+(defn- load-archived-show! [runtime file t]
+  (let [receipt (show/load-show! runtime (str file))]
+    (show/tick! runtime t)
+    (deref receipt 5000 nil)))
+
+(deftest archived-sidecars-are-restored-as-one-inline-backup
+  (with-archived-show
+    (fn [directory file store]
+      (let [rt (checkpoint-runtime) fresh (checkpoint-runtime)
+            saved (io/file directory "inline.show")
+            recorded (into {} (map (fn [[id name]] [id (edn/read-string (slurp (io/file store name)))])) archived-files)
+            content-hash signal-tracks/content-hash]
+        (try
+          (with-redefs [signal-tracks/content-hash (fn [track]
+                                                   (is (not (Thread/holdsLock (:lock rt))))
+                                                   (content-hash track))]
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (is (= {:status :recovered :recordings ["cross-track" "ordered-second"]}
+                     (:signal-track-recovery ack)))))
+          (let [model (:model @(:state rt))]
+            (is (nil? (get-in model archived-reference-path)))
+            (is (= 2 (count (:tracks (signal-tracks/stored model)))) "The references share the same two tracks"))
+          (show/save-show! rt (str saved))
+          (let [ack (load-archived-show! fresh saved 125.0)]
+            (is (= :accepted (:status ack)))
+            (is (nil? (:signal-track-recovery ack))))
+          (is (= recorded (into {} (map (fn [id] [id (recorder/bundle fresh id)])) (keys recorded))))
+          (finally (show/stop! fresh) (show/stop! rt)))))))
+
+(deftest incomplete-sidecar-restores-preserve-references-and-files-for-a-retry
+  (doseq [reason [:missing-file :hash-mismatch]]
+    (with-archived-show
+      (fn [_ file store]
+        (let [rt (checkpoint-runtime) id "cross-track"
+              name (archived-files id) missing (io/file store name)
+              other (io/file store (archived-files "ordered-second"))
+              unchanged (slurp other)
+              refs (get-in (persistence/read-string (slurp file)) (into [:model] archived-reference-path))]
+          (try
+            (case reason
+              :missing-file (io/delete-file missing)
+              :hash-mismatch (let [bytes (.length missing)]
+                               (spit missing (str "[" (subs (slurp missing) 1)))
+                               (is (= bytes (.length missing)))))
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (is (= {:status :not-recovered :problems [{:id id :reason reason}]} (:signal-track-recovery ack))))
+            (is (empty? (recorder/recordings rt)) "The valid companion file is also held out")
+            (show/save-show! rt (str file))
+            (is (= refs (get-in (persistence/read-string (slurp file)) (into [:model] archived-reference-path))))
+            (is (= unchanged (slurp other)))
+            (copy-archived-resource! name missing)
+            (is (= :recovered (get-in (load-archived-show! rt file 250.0) [:signal-track-recovery :status])))
+            (is (= 2 (count (recorder/recordings rt))))
+            (finally (show/stop! rt))))))))
+
+(deftest working-checkpoints-use-the-explicit-archived-store
+  (with-archived-show
+    (fn [directory file store]
+      (doseq [selected [nil store]]
+        (let [rt (checkpoint-runtime)
+              working (io/file (recovery/show-directory directory (get-in @(:state rt) [:model :show-id])) "recovery.transit")
+              options (recovery/options (cond-> {:enabled? false :directory directory}
+                                          selected (assoc :legacy-signal-track-directory selected)))]
+          (try
+            (io/make-parents working)
+            (io/copy file working)
+            (reset! (:recovery rt) (recovery/start! options false nil nil))
+            (let [receipt (show/load-latest-show! rt :recovery nil "recovery-result")]
+              (show/tick! rt 125.0)
+              (let [ack (deref receipt 5000 nil)
+                    result (:signal-track-recovery ack)]
+                (is (= :accepted (:status ack)))
+                (is (= (if selected :recovered :not-recovered) (:status result)))
+                (is (= (if selected 2 0) (count (recorder/recordings rt))))
+                (is (= result (get-in @(:state rt) [:checkpoint-results 0 :signal-track-recovery])))))
+            (finally (show/stop! rt))))))))
+
+(deftest an-upload-cannot-select-a-local-sidecar-store
+  (with-archived-show
+    (fn [_ file store]
+      (let [rt (checkpoint-runtime)]
+        (try
+          (let [receipt (show/submit! rt :import {:source (slurp file) :sidecar-directory (str store)})]
+            (show/tick! rt 125.0)
+            (let [ack (deref receipt 5000 nil)]
+              (is (= :accepted (:status ack)))
+              (is (= [:source-required :source-required]
+                     (mapv :reason (get-in ack [:signal-track-recovery :problems]))))
+              (is (empty? (recorder/recordings rt)))))
+          (finally (show/stop! rt)))))))
+
+(deftest stale-sidecar-preparation-cannot-adopt-its-show
+  (with-archived-show
+    (fn [_ file _]
+      (let [rt (checkpoint-runtime) source (show/export-show-source rt)
+            entered (promise) release (promise) content-hash signal-tracks/content-hash]
+        (try
+          (with-redefs [signal-tracks/content-hash (fn [track]
+                                                   (deliver entered true)
+                                                   (deref release 5000 nil)
+                                                   (content-hash track))]
+            (let [staged (future (show/load-show! rt (str file)))]
+              (is (true? (deref entered 5000 false)))
+              (let [replacement (show/submit! rt :import {:source source})]
+                (show/tick! rt 125.0)
+                (is (= :accepted (:status (deref replacement 5000 nil)))))
+              (deliver release true)
+              (is (= :rejected (:status (some-> (deref staged 5000 nil) (deref 5000 nil)))))
+              (is (empty? (recorder/recordings rt)))))
+          (finally (deliver release true) (show/stop! rt)))))))
+
+(deftest archived-sidecars-obey-current-admission-limits
+  (with-archived-show
+    (fn [_ file _]
+      (doseq [[limit value expected] [[#'signal-tracks/max-stored-recordings 1 :recording-limit]
+                                      [#'signal-tracks/max-stored-tracks 1 :track-limit]
+                                      [#'signal-tracks/max-stored-bytes 256 :signal-budget]]]
+        (let [rt (checkpoint-runtime)]
+          (try
+            (with-redefs-fn {limit value}
+              (fn []
+                (let [ack (load-archived-show! rt file 125.0)]
+                  (is (= :accepted (:status ack)))
+                  (is (= :not-recovered (get-in ack [:signal-track-recovery :status])))
+                  (is (= #{expected} (set (map :reason (get-in ack [:signal-track-recovery :problems]))))))))
+            (is (empty? (recorder/recordings rt)))
+            (is (= 2 (count (get-in (:model @(:state rt)) archived-reference-path))))
+            (finally (show/stop! rt))))))))
+
+(deftest archived-sidecars-must-fit-the-complete-encoded-backup
+  (with-archived-show
+    (fn [_ file _]
+      (let [rt (checkpoint-runtime) write-string persistence/write-string]
+        (try
+          (with-redefs [persistence/write-string
+                        (fn [model output]
+                          (let [source (write-string model output)
+                                bytes (alength (.getBytes ^String source java.nio.charset.StandardCharsets/UTF_8))]
+                            (is (= 2 (count (:recordings (signal-tracks/stored model)))))
+                            ;; The actual complete backup is one byte over the
+                            ;; test bound. Use the same writer and UTF-8 check.
+                            (with-redefs [persistence/max-document-characters (dec bytes)]
+                              (write-string model output))))]
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (is (= {:status :not-recovered :problems [{:reason :backup-limit}]}
+                     (:signal-track-recovery ack)))))
+          (is (empty? (recorder/recordings rt)))
+          (is (= 2 (count (get-in (:model @(:state rt)) archived-reference-path))))
+          (finally (show/stop! rt)))))))
+
+(deftest sidecar-restore-does-not-follow-a-linked-bundle
+  (with-archived-show
+    (fn [directory file store]
+      (let [rt (checkpoint-runtime) name (archived-files "cross-track")
+            moved (io/file directory name) expected (io/file store name)]
+        (try
+          (io/copy expected moved)
+          (io/delete-file expected)
+          (java.nio.file.Files/createSymbolicLink (.toPath expected) (.toPath moved)
+                                                  (make-array java.nio.file.attribute.FileAttribute 0))
+          (let [ack (load-archived-show! rt file 125.0)]
+            (is (= :accepted (:status ack)))
+            (is (= {:status :not-recovered :problems [{:id "cross-track" :reason :not-a-regular-file}]}
+                   (:signal-track-recovery ack))))
+          (is (empty? (recorder/recordings rt)))
+          (finally (show/stop! rt)))))))
+
+(deftest archived-sidecars-preserve-existing-inline-recordings
+  (doseq [matching? [true false]]
+    (with-archived-show
+      (fn [_ file store]
+        (let [rt (checkpoint-runtime) id "cross-track"
+              saved (persistence/read-string (slurp file))
+              archived (edn/read-string (slurp (io/file store (archived-files id))))
+              existing (if matching? archived (example-bundle id "inline/other" 1))
+              model (:model (signal-tracks/apply-operation (:model saved) {:op :put :bundle existing}))]
+          (try
+            (spit file (persistence/write-string model (:frame-output saved)))
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (if matching?
+                (is (= :recovered (get-in ack [:signal-track-recovery :status])))
+                (is (= {:status :not-recovered :problems [{:id id :reason :recording-conflict}]}
+                       (:signal-track-recovery ack)))))
+            (is (= existing (recorder/bundle rt id)))
+            (is (= matching? (some? (recorder/bundle rt "ordered-second"))))
+            (is (= (not matching?) (some? (get-in (:model @(:state rt)) archived-reference-path))))
+            (finally (show/stop! rt))))))))
+
+(deftest matching-inline-recordings-still-require-aggregate-admission
+  (with-archived-show
+    (fn [_ file store]
+      (let [rt (checkpoint-runtime)
+            saved (persistence/read-string (slurp file))
+            bundles (mapv #(edn/read-string (slurp (io/file store %))) (vals (into (sorted-map) archived-files)))
+            operations (mapv #(signal-tracks/prepare-operation {:op :put :bundle %}) bundles)
+            charge (fn [{:keys [recordings tracks]}]
+                     (+ 128 (reduce + (vals recordings)) (reduce + (vals tracks))))
+            single-limit (apply max (map (comp charge :sizes) operations))
+            model (reduce (fn [model operation] (:model (signal-tracks/apply-prepared-operation model operation)))
+                          (:model saved) operations)]
+        (try
+          (spit file (persistence/write-string model (:frame-output saved)))
+          (with-redefs [signal-tracks/max-stored-bytes single-limit]
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (is (= :not-recovered (get-in ack [:signal-track-recovery :status])))
+              (is (= [:signal-budget :signal-budget]
+                     (mapv :reason (get-in ack [:signal-track-recovery :problems]))))))
+          (is (= bundles (mapv #(recorder/bundle rt %) (sort (keys archived-files)))))
+          (is (= 2 (count (get-in (:model @(:state rt)) archived-reference-path))))
+          (finally (show/stop! rt)))))))
+
+(deftest backup-admission-includes-the-generated-restored-frame
+  (with-archived-show
+    (fn [directory file _]
+      (let [rt (checkpoint-runtime) control (checkpoint-runtime)
+            saved (persistence/read-string (slurp file))
+            without-output (persistence/write-string (:model saved))
+            plain (io/file directory "checkpoint-without-sidecars.show")
+            backup (io/file directory "reference-only.show")]
+        (try
+          (spit file without-output)
+          (spit plain without-output)
+          (is (nil? (:frame-output (persistence/read-string without-output))))
+          (is (= :accepted (:status (load-archived-show! control plain 125.0))))
+          (let [unchanged (show/export-show-source control)
+                bytes (alength (.getBytes ^String unchanged java.nio.charset.StandardCharsets/UTF_8))]
+            ;; Fit the existing model and the generated frame. The two inline
+            ;; recordings would make the actual first backup larger.
+            (with-redefs [persistence/max-document-characters (+ bytes 64)]
+              (let [ack (load-archived-show! rt file 125.0)]
+                (is (= :accepted (:status ack)))
+                (is (= {:status :not-recovered :problems [{:reason :backup-limit}]}
+                       (:signal-track-recovery ack))))
+              (show/save-show! rt (str backup))
+              (let [model (:model (persistence/read-string (slurp backup)))]
+                (is (= 2 (count (get-in model archived-reference-path))))
+                (is (empty? (:recordings (signal-tracks/stored model)))))))
+          (finally (show/stop! control) (show/stop! rt)))))))

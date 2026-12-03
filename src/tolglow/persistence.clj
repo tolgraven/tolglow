@@ -7,6 +7,7 @@
             [tolglow.transit :as wire]
             [afterglow.control.model :as control]
             [afterglow.control.pages :as cue-pages]
+            [afterglow.control.params :as params]
             [afterglow.control.system :as system]
             [afterglow.control.devices.expressive :as expressive]
             [afterglow.reactive.registry :as reactive-registry]
@@ -24,6 +25,7 @@
             [tolglow.effects.prefabs :as prefabs]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.surface.link :as surface]
+            [tolglow.operator-levels :as operator-levels]
             [tolglow.modulation :as modulation]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.lighting-capacity :as capacity]
@@ -33,6 +35,7 @@
             [tolglow.personalities :as personalities]
             [tolglow.signals :as signals]
             [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.timeline :as timeline]
             [tolglow.composition.response :as response]
             [tolglow.composition.sequence :as sequence]
             [tolglow.composition :as composition]
@@ -46,6 +49,7 @@
             [tolglow.spatial.cues :as spatial-cues]
             [tolglow.fixtures.library :as fixture-service]
             [tolglow.rig :as rig]
+            [tolglow.rig.capability-rules :as capability-rules]
             [afterglow.runtime.keyframes.storage :as keyframe-storage]
             [tolglow.rig.pixel-storage :as pixel-storage]
             [tolglow.event-subscribers :as event-subscribers]
@@ -312,12 +316,13 @@
 (defn- saved-edit-target? [target epoch]
   (when (vector? target)
     (let [[kind id param archived-epoch] target]
-      (and (string? id) (not (empty? id)) (keyword? param)
-           (case kind
-             :instance-param (= 3 (count target))
-             :unavailable-instance-param (and (= 4 (count target)) (natural? archived-epoch)
-                                              (<= archived-epoch epoch))
-             false)))))
+      (or (operator-levels/target? target)
+          (and (string? id) (not (empty? id)) (keyword? param)
+               (case kind
+                 :instance-param (= 3 (count target))
+                 :unavailable-instance-param (and (= 4 (count target)) (natural? archived-epoch)
+                                                  (<= archived-epoch epoch))
+                 false))))))
 
 (defn- validate-edit-display! [display path]
   (check! (and (map? display) (seq display)
@@ -327,6 +332,15 @@
           :when (or (contains? display id) (contains? display label))]
     (check! (and (identifier? (get display id)) (string? (get display label)) (seq (get display label)))
             path "Saved edit target display needs an ID and label")))
+
+(defn- saved-compound-edit? [target before after]
+  (and (#{:instance-param :unavailable-instance-param} (first target))
+       (or (and (vector? before) (vector? after) (pos? (count before))
+                (= (count before) (count after))
+                (every? registry/finite-number? before)
+                (every? registry/finite-number? after))
+           (and (params/valid-value? {:type :gradient} before)
+                (params/valid-value? {:type :gradient} after)))))
 
 (defn- validate-edit-history! [{:keys [epoch] :as model}]
   (let [path [:control :edit-history]
@@ -365,12 +379,10 @@
                   node-path "Saved edit must reference a tracked target generation")
           (check! (and (edit-label? actor) (edit-label? control-id) (not= before after)
                        (or (and (registry/finite-number? before) (registry/finite-number? after))
-                           (and (#{:instance-param :unavailable-instance-param} (first target))
-                                (vector? before) (vector? after) (pos? (count before))
-                                (= (count before) (count after))
-                                (every? registry/finite-number? before)
-                                (every? registry/finite-number? after))))
+                           (saved-compound-edit? target before after)))
                   node-path "Invalid saved edit labels or values")
+          (when (operator-levels/target? target)
+            (check! (and (<= 0 before 1) (<= 0 after 1)) node-path "Saved mixer levels must be in [0,1]"))
           (when (contains? node :target-display)
             (validate-edit-display! (:target-display node) (conj node-path :target-display))))))
     (check! (= (set (keys generations)) (into #{} (keep :target) (vals nodes)))
@@ -435,6 +447,9 @@
        (catch clojure.lang.ExceptionInfo error
          (check-errors! (:errors (ex-data error)) [:extensions personalities/state-key])))
   (lighting/validate! (:settings model))
+  (try (capability-rules/settings (get-in model [:settings capability-rules/settings-scope]))
+       (catch clojure.lang.ExceptionInfo error
+         (fail! (:path (ex-data error)) (ex-message error))))
   (when (contains? (:settings model) :section-patterns)
     (section-patterns/override-settings (get-in model [:settings :section-patterns])))
   (prefabs/validate! (get-in model [:settings :prefabs]))
@@ -600,17 +615,18 @@
     (cond-> document (get-in document [:frame-output :universes])
       (update-in [:frame-output :universes] unpack-universes))))
 
-(defn- prepare-edit-history [model]
-  (if-let [history (control/edit-history-snapshot model)]
-    (let [receipts (get-in model [:control :history])
-          gesture-ids (into #{} (keep (fn [[id receipt]]
-                                        (when (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
-                                                (get-in receipt [:command :op])) id))) receipts)]
-      (cond-> (assoc-in model [:control :edit-history] history)
-        (:modulation model) (update-in [:modulation :holds] modulation/portable-holds)
-        (seq gesture-ids) (update-in [:control :history] #(apply dissoc % gesture-ids))
-        (seq gesture-ids) (update-in [:control :history-order] #(filterv (complement gesture-ids) %))))
-    model))
+(defn- prepare-control-history [model]
+  (let [history (control/edit-history-snapshot (operator-levels/settle-for-save model))
+        transient-ops (cond-> #{:timeline/zoom}
+                        history (into #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}))
+        receipts (get-in model [:control :history])
+        transient-ids (into #{} (keep (fn [[id receipt]]
+                                      (when (transient-ops (get-in receipt [:command :op])) id))) receipts)]
+    (cond-> model
+      history (assoc-in [:control :edit-history] history)
+      (and history (:modulation model)) (update-in [:modulation :holds] modulation/portable-holds)
+      (seq transient-ids) (update-in [:control :history] #(apply dissoc % transient-ids))
+      (seq transient-ids) (update-in [:control :history-order] #(filterv (complement transient-ids) %)))))
 
 (defn- make-document [model frame-output validate?]
   (let [{:keys [model settled]} (control/settle-temporary-gestures-for-save model)
@@ -626,7 +642,10 @@
                   (cond-> (:knobs model) (update :knobs knobs/saved-state))
                   cue-timing/without-queue
                   cue-staging/without-stages
-                  prepare-edit-history
+                  group-channels/without-level-openings
+                  prepare-control-history
+                  (cond-> (contains? (:extensions model) (peek timeline/window-path))
+                    (update :extensions dissoc (peek timeline/window-path)))
                   save-auto)
         model ((if validate? validate-model normalize-model) model)]
     ;; A sampled temporary value may already be in the captured frame or
@@ -685,7 +704,8 @@
           [:current-model] "Current model needs valid epoch/revision")
   ;; Device sessions never survive a restore, so every surface loads detached.
   ;; Document validation also repairs an older saved auto config (restore-auto).
-  (let [saved (-> (:model (validate-document! document)) cue-timing/without-queue cue-staging/without-stages saved-audio/restore validate-model audio-return/disarm
+  (let [saved (-> (:model (validate-document! document)) cue-timing/without-queue cue-staging/without-stages
+                  group-channels/without-level-openings saved-audio/restore validate-model audio-return/disarm
                   surface/detach-all)
         epoch (inc (max (:epoch current-model) (:epoch saved)))
         ordered (sort-by (juxt :order :id) (vals (:instances saved)))

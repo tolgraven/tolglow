@@ -190,6 +190,16 @@ agents. Lifting a finger starts the show's grace period for
 A parameter write from an MCU encoder starts grace immediately, as does a
 fader write to a boolean, enum or component binding.
 
+Numeric cue, group and master faders queue absolute positions while held.
+The lift closes one entry in operator history. For a group or the master,
+the release can commit the final position after queue saturation. Motor
+feedback resumes at the committed position after the owner acknowledges the
+release. A quick retouch keeps its latest absolute position while the
+preceding release settles. If the owner queue is full when that retouch
+begins, the surface retries during a refresh. A later write to the target
+or a show change clears the pending position. Deleting a group retires
+its pending touches even if a new group uses the same ID.
+
 **Scribble strips.** Row 1 names the strip (or the encoder item in PLUG-IN
 and USER), row 2 shows the value the encoder controls, else the fader's.
 Colours follow the script's rules with hue matching as the default
@@ -255,12 +265,11 @@ touched fader move, with the owner's acknowledgement returned immediately:
 | `session/receive!` with its refresh, new model each move | 520–540 µs (p90 550–570) | 510–520 µs (p90 550) |
 | `session/receive!` with its refresh, unchanged model | 420 µs | 400–410 µs |
 
-The figures exclude the owner applying the command. In a running show the
-MIDI input thread also waits, without using the CPU, for the owner's
-acknowledgement (up to one owner cycle), and the refresh then sees the new
-model. None of this runs on the frame clock. The review of #738 measured
-565–670 µs at load average 7–9; the 12 µs and 135 µs on #738 were the input
-step alone.
+These historical measurements exclude the owner applying the command. Each
+numeric cue, group or master position queues asynchronously in a running
+show. Feedback reads the committed model, and touch and lift coordinate with
+the show owner. The review of #738 measured 565–670 µs at load average 7–9.
+Its 12 µs and 135 µs measurements covered the input step.
 
 **PLAY/STOP and Link.** When Ableton Link follows play and stop (start/stop
 sync on, the default) or another external clock is selected, the show's
@@ -378,7 +387,8 @@ Group slots stay in place when instances launch or release. Each group shows its
 name, committed level, and whether it has active members. Manual roots use cyan,
 children use blue, and overlay groups use magenta.
 
-The fader commits the same `:effect-groups/level-set` command used by Studio.
+The fader commits the same group level used by Studio's
+`:effect-groups/level-set` command.
 Group and cue faders in this view require touch. A held fader keeps the channel
 it was touching across bank changes, then returns to the current bank's
 committed value on release. Flip and encoders apply to the cue channels. Use

@@ -43,14 +43,16 @@
 (defn options [value]
   (when-not (or (nil? value) (boolean? value) (map? value))
     (throw (ex-info "Invalid show recovery options" {})))
-  (let [{:keys [enabled? interval-ms directory legacy-directory] :as options}
+  (let [{:keys [enabled? interval-ms directory legacy-directory legacy-signal-track-directory] :as options}
         (merge {:enabled? true :interval-ms 10000}
                (cond (false? value) {:enabled? false} (map? value) value))]
-    (when-not (and (every? #{:enabled? :interval-ms :directory :legacy-directory} (keys options))
+    (when-not (and (every? #{:enabled? :interval-ms :directory :legacy-directory :legacy-signal-track-directory} (keys options))
                    (boolean? enabled?) (pos-int? interval-ms))
       (throw (ex-info "Invalid show recovery options" {})))
     (cond-> (assoc options :directory (.getAbsoluteFile (io/file (or directory (default-directory)))))
-      legacy-directory (assoc :legacy-directory (.getAbsoluteFile (io/file legacy-directory))))))
+      legacy-directory (assoc :legacy-directory (.getAbsoluteFile (io/file legacy-directory)))
+      legacy-signal-track-directory
+      (assoc :legacy-signal-track-directory (.getAbsoluteFile (io/file legacy-signal-track-directory))))))
 
 (defn show-directory
   "The directory under a recovery directory that holds one show's files."
@@ -127,10 +129,11 @@
     (.formatHex (HexFormat/of) (.doFinal mac (.getBytes (pr-str identity) StandardCharsets/UTF_8)))))
 
 (defn read-selected-source
-  "Return a bounded in-memory show source and opaque proof for a trusted file
-  resolver and selection scope. Return nil when a stable, identifiable local
-  file cannot be captured. The caller compares the token before admitting the
-  captured bytes to the show owner. Resolution and reads run off the frame lock."
+  "Return a bounded in-memory show source, canonical local path and opaque
+  proof for a trusted file resolver and selection scope. Return nil when a
+  stable, identifiable local file cannot be captured. The caller compares the
+  token before admitting the captured bytes to the show owner. Resolution and
+  reads run off the frame lock."
   [resolve-file scope]
   (try
     (when-let [{:keys [^Path path identity]} (source-identity (resolve-file))]
@@ -139,7 +142,7 @@
                                reader (io/reader input :encoding "UTF-8")]
                      (read-document reader))]
         (when (= identity (:identity (source-identity (resolve-file))))
-          {:source source
+          {:source source :path path
            :token (source-token [scope identity (.formatHex (HexFormat/of) (.digest digest))])})))
     (catch java.io.IOException _ nil)
     (catch clojure.lang.ExceptionInfo _ nil)))

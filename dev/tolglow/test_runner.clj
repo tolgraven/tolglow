@@ -27,7 +27,8 @@
     tolglow.automation.random-test tolglow.automation.policy-test tolglow.automation.launch-params-test
     tolglow.automation.sections-test tolglow.automation.r1o-scenario-test tolglow.automation.configure-at-test
     tolglow.rehearsal.review-test tolglow.rehearsal-test tolglow.signal-tracks-test
-    tolglow.rig.roles-test tolglow.rig.reference-test tolglow.rig.retarget-test
+    tolglow.rig.roles-test tolglow.rig.reference-test tolglow.rig.retarget-test tolglow.rig.cue-intent-test
+    tolglow.rig.capability-substitution-test
     tolglow.integrations.fixtures-test tolglow.integrations.ableton-test
     tolglow.integrations.audio-test tolglow.studio.audio-return-test tolglow.integrations.providers-test
     tolglow.integrations.agent-test tolglow.integrations.agent-wire-test tolglow.integrations.agent-wire-host-test
@@ -43,7 +44,7 @@
     tolglow.venue-fog-test tolglow.fog-optics-test tolglow.fog-calibration-test tolglow.venue-performance-test tolglow.perf.beam-admission-test tolglow.perf.independent-effects-test tolglow.perf.weighted-live-test tolglow.perf.mixed-rig-test tolglow.stride-break-even-test
     tolglow.calibration-test tolglow.studio-test tolglow.effects.faults-test tolglow.effects.state-migration-test tolglow.effects.modulation-reload-test tolglow.effects.reload-compile-test tolglow.show.publication-test tolglow.show.rig-edit-test tolglow.launch-burst-test tolglow.launch-admission-test tolglow.studio.web-test tolglow.studio.pretty-test tolglow.guest-admission-test tolglow.composition-test tolglow.agents-test tolglow.agents.forms-test
     tolglow.agent-observation-test
-    tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
+    tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
     tolglow.fixtures.definitions-test tolglow.fixtures.library-test
     tolglow.connections-test tolglow.studio.connections-host-test
     tolglow.studio.output-options-test
@@ -73,7 +74,7 @@
     tolglow.controllers.content-browser-display-test tolglow.surface.link-host-test tolglow.surface.descriptor-test
     tolglow.surface.x-touch-host-test tolglow.surface.push-3-cue-grid-test tolglow.surface.push-2-cue-grid-test
     tolglow.surface.push-2-display-test tolglow.surface.push-capture-test
-    tolglow.surface.vector-encoders-test tolglow.surface.push-vector-encoders-test tolglow.param-nudge-test
+    tolglow.surface.vector-encoders-test tolglow.surface.push-vector-encoders-test tolglow.surface.push-staging-test tolglow.param-nudge-test
     tolglow.timeline-test
     tolglow.preview.airplay-test
     tolglow.personalities-test tolglow.personalities.icon-test tolglow.personalities-host-test

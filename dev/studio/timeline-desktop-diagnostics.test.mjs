@@ -10,6 +10,20 @@ const query = [keyword('timeline/view'), asMap({bars: 8})];
 const owner = {runtimeId: 'runtime', showId: 'venue', epoch: 0};
 const frame = (at, x, beat) => ({at, rafAt: at, x, beat});
 
+test('the observer tracks the shared window even with a separate eight-bar query', () => {
+  const follow = [keyword('timeline/view'), asMap({'follow?': true})];
+  const sample = beat => asMap({value: asMap({beat})});
+  for (const entries of [[follow, sample(6), query, sample(4)], [query, sample(4), follow, sample(6)]]) {
+    const samples = [], faults = [];
+    const observer = stateObserver(samples, faults);
+    observer.received(wire({protocol: 'tolglow-state/2', kind: keyword('full'), token: 'base',
+      view: asMap({subscriptions: transit.map(entries)})}));
+    observer.sent(wire({op: keyword('ack'), token: 'base'}));
+    assert.deepEqual(faults, []);
+    assert.deepEqual(samples.map(row => row.beat), [6]);
+  }
+});
+
 test('an observer follows acknowledged full/patch tokens and records stale owner sources', () => {
   const samples = [], faults = [];
   const observer = stateObserver(samples, faults);

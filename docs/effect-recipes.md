@@ -134,6 +134,280 @@ Use `output` directly for an existing output-level tween expression. A tween
 is sampled by the existing tween compiler and is not an arbitrary numeric node
 that can be nested inside other arithmetic.
 
+### Substitute white on an RGB fixture
+
+Use `tolglow.rig.capability-substitution/candidates` with `:attribute :white`,
+the destination show model, the RGBW `:source-head`, the already matched RGB
+`:target-id`, and the authored `:effect` and `:cue`. Effect and output selectors
+use destination IDs. The candidate runs through the compiler, launch checks and
+a hypothetical frame with the show’s lighting budget. Its effect and cue
+address the matched head. `:attribute :color` returns an ordinary color cue
+with its original output expressions, rendered by the destination fixture.
+
+The `xrig-rules/1` white rule adds the same amount to each RGB component.
+Per unit of white drive, each RGB channel receives
+`(300 / 683) / (0.321 + 0.793 + 0.074) = 0.3697295059` in linear drive.
+The numerator is the broadband white response and the denominator is the sum
+of the three primary responses in Afterglow’s `photometry/emitter-spectrum`.
+This matches the modeled visible output with equal RGB drive under the same
+per-emitter optical power reference. The native layer adds to the RGB value
+at the cue’s priority, including lower-priority color. It clips SDR output
+at full drive and reports clipped channels for the standalone sample. It uses
+the destination’s usual color correction and DMX packing. It augments direct
+RGB channels only where a cue already writes them and adds zero white without
+replacing the look. The ratio is a modeled starting point for the fixture pair.
+
+For example, `:white 0.5` adds `0.184864753` to each component. A base color
+of `[0.2 0.1 0]` becomes `[0.384864753 0.284864753 0.184864753]`, giving
+`[98 73 47]` on the Cameo Thunder Wash 600 RGB’s 8-bit RGB channels.
+This rule covers one constant `:replace` white write with constant base color
+or individual constant RGB writes. Dynamic white, combined direct and logical
+RGB writes in one cue, layers inheriting previous targets, color-dependent
+native layers and color-specific envelopes need a more detailed translation. Use the REPL candidate call to inspect the
+report and publish the chosen effect through ordinary authoring commands.
+Studio’s cross-rig translation view is tracked in [#883](https://github.com/tolgraven/tolglow/issues/883).
+
+### Carry an aim sweep across static washes
+
+`linear-aim-sweep` authors a straight, elapsed-beat sweep along world X at
+fixed Y and Z. It holds its end position when the specified beats elapse.
+Pair it with a constant color and level on the source fixture. For example,
+the 2023 gig rig’s calibrated `:moving-mini-4` can sweep across three spots
+on the modeled stage receiver.
+
+```clojure
+(require '[tolglow.effects :as fx]
+         '[tolglow.rig.capability-substitution :as fallback]
+         '[tolglow.venues.gig-2023 :as gig])
+
+(def sweep
+  (fx/effect :stage-sweep {:targets [:moving-mini-4]}
+    (fx/color [1.0 0.25 0.0]) (fx/intensity 0.6)
+    (fallback/linear-aim-sweep 0.6 3.0 0.42 -2.0 2)))
+
+(fallback/candidates (gig/model)
+  {:attribute :aim
+   :source-head (some #(when (= :moving-mini-4 (:id %)) %) (gig/fixtures))
+   :target-ids [:wash-5 :wash-6 :wash-7]
+   :receiver-id :stage
+   :effect sweep
+   :cue {:id :stage-sweep :version 1 :effect-id :stage-sweep
+         :effect-version 1 :selector {:fixture-ids [:moving-mini-4]}}})
+```
+
+Travel to level multiplies the authored level by `clamp(1 - (offset /
+radius)^2, 0, 1)` for each wash. Offset is the distance along the sweep from
+the wash’s modeled spot center. Offset and radius use the same normalized
+room units. Each wash reaches the original cue level when the aim center
+passes it. Static applies the original color and level across the group.
+Drop returns `:operation :omit-cue` and previews a frame with no new launch.
+Each offered candidate has a standalone near-launch look keyed by fixture ID.
+
+Scope the effect, the cue or every output to one source fixture. Match static
+fixtures of one type with real dimmers and RGB emitters. The sweep and circular
+spot centers share one straight line on the named receiver, which must be the
+first surface each wash strikes. Travel admission checks a source with full pan and a level
+or half-turn yaw mount. Unreachable aim is reported at its authored point
+while static and drop remain available. Publish the chosen effect and cue
+through ordinary authoring, using
+a fresh definition version or ID if you have already published the source.
+See [fixture fallback preferences](repl-studio-parity.md#prefer-a-fixture-fallback-order)
+and the [2023 venue patch](gig-2023-venue.md#patch).
+
+#### Sweep a gradient across the matched fixtures
+
+Give the authored effect a gradient parameter and name it with
+`:travel-gradient` in the candidate request. For example, extend the same
+sweep with an editable red-to-blue ramp.
+
+```clojure
+(def colour-sweep
+  (assoc-in sweep [:params :palette]
+    (fx/parameter [{:position 0.0 :color [0.8 0.0 0.0]}
+                   {:position 1.0 :color [0.0 0.0 0.8]}])))
+
+(fallback/candidates (gig/model)
+  {:attribute :aim :travel-gradient :palette :receiver-id :stage
+   :source-head (some #(when (= :moving-mini-4 (:id %)) %) (gig/fixtures))
+   :target-ids [:wash-5 :wash-6 :wash-7]
+   :effect colour-sweep
+   :cue {:id :stage-sweep :version 1 :effect-id :stage-sweep
+         :effect-version 1 :selector {:fixture-ids [:moving-mini-4]}}})
+```
+
+Travel to colour samples the gradient at
+`0.5 + (fixture X - aim X) / group X span`. The middle of the ramp follows
+the aim, and the endpoints hold beyond the ramp. The colour rule uses the
+matched fixtures’ positions. The level rule uses their spots on the receiver.
+The source’s authored dimmer level carries over, including on RGB fixtures
+whose virtual dimmer scales their emitters. For two or more distinct fixture
+X positions, choose **Aim** under **Fixture fallback order** to prefer Travel
+to colour for the fixture pair. The built-in order tries Travel to level first
+when the group has physical dimmers and usable receiver spots.
+
+### Carry a single-head chase onto pixel blocks
+
+Use the density candidate when a destination pixel layout should act as one
+block for each source head. In this example, the 2023 gig washes step one at a
+time. Each wash maps to all ten pixels of one showcase tube.
+
+```clojure
+(require '[tolglow.effects :as fx]
+         '[tolglow.rig.capability-substitution :as fallback]
+         '[tolglow.showcase :as showcase]
+         '[tolglow.venues.gig-2023 :as gig])
+
+(def wash-ids [:wash-5 :wash-6 :wash-7])
+
+(def chase
+  (apply fx/effect :wash-step {:targets wash-ids}
+    (fx/color [1.0 0.0 0.0] {:targets wash-ids})
+    (map-indexed (fn [i id]
+                   (fx/intensity (fx/pulse {:period {:beats 4} :duty 0.25
+                                            :phase (- (/ i 4.0)) :high 0.6})
+                                 {:targets [id]}))
+                 wash-ids)))
+
+(fallback/candidates (showcase/model)
+  {:attribute :density
+   :source-heads (mapv (into {} (map (juxt :id identity)) (gig/fixtures)) wash-ids)
+   :target-layouts {:wash-5 :tube-5 :wash-6 :tube-6 :wash-7 :tube-7}
+   :effect chase
+   :cue {:id :three-steps :version 1 :effect-id :wash-step :effect-version 1
+         :selector {:fixture-ids wash-ids}}})
+```
+
+Give each color and dimmer output an explicit set of source head IDs.
+The rule carries its value, blend and timing expressions over to every RGB
+head in the matching layout. The report lists each source ID, the layout ID
+and its expanded target IDs in pixel order. For this launch-relative chase,
+a fresh destination launch starts the pattern at that launch time. Other
+cues keep playing. Publish the chosen portable effect and cue through ordinary
+authoring. Use fresh IDs or a new definition version for an existing entry.
+
+The scope is fixture-independent color and dimmer expressions. Use a distinct,
+fully patched layout for each source head. In the REPL, pass the target’s
+exported show model to `fallback/candidates`. Studio’s **Rig & space → Fixture
+fallback order** edits the Aim and Zoom preferences. The Studio workflow for
+assigning target layouts belongs to [cross-rig translation #883](https://github.com/tolgraven/tolglow/issues/883).
+
+### Sample explicit pixel points onto single heads
+
+Use the reverse density candidate when each conventional head should carry
+the cue at one known pixel. Give each destination fixture a source layout and
+the zero-based index of the pixel in wire order. This example samples the fifth
+pixel of each showcase tube onto its matched 2023 gig wash. `pixel-chase` and
+`pixel-cue` are the authored effect and cue on those tubes.
+
+```clojure
+(fallback/candidates (gig/model)
+  {:attribute :density
+   :source-rig (:rig (showcase/model))
+   :source-samples {:wash-5 {:layout-id :tube-5 :pixel-index 4}
+                    :wash-6 {:layout-id :tube-6 :pixel-index 4}
+                    :wash-7 {:layout-id :tube-7 :pixel-index 4}}
+   :effect pixel-chase
+   :cue pixel-cue})
+```
+
+The `:sample-point` candidate reports each destination head, layout, pixel
+index and source pixel ID. It carries the selected pixels' explicitly targeted,
+fixture-independent color and dimmer expressions, including their beat timing.
+A write that only addresses another pixel in one of the matched layouts is
+omitted. A missing point, an unpatched destination or an output addressed
+outside the matched layouts causes a refusal. The REPL returns a portable cue
+and a predicted look for the destination heads. Block averaging and spatial
+resampling are tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
+
+### Exchange a chase between a strip and a matrix
+
+Pass the two layout IDs and the source rig to `fallback/candidates`. In this
+example an open `:path` strip has one pixel per column of the `:grid` matrix.
+`strip-model` and `matrix-model` are exported show models, and `strip-chase`
+and `strip-cue` are the authored effect and cue on the strip.
+
+```clojure
+(def matrix-fallbacks
+  (fallback/candidates matrix-model
+    {:attribute :density
+     :source-rig (:rig strip-model)
+     :source-layout :strip
+     :target-layout :matrix
+     :effect strip-chase
+     :cue strip-cue}))
+
+(def matrix-cue (first (filter #(= :extrude (:id %)) (:candidates matrix-fallbacks))))
+
+(fallback/candidates strip-model
+  (merge (select-keys matrix-cue [:effect :cue])
+         {:attribute :density
+          :source-rig (:rig matrix-model)
+          :source-layout :matrix
+          :target-layout :strip
+          :sample-row 1}))
+```
+
+`:extrude` repeats each strip pixel down its logical column. `:sample-row`
+carries one logical row back to strip wire order. Both follow the grid's
+`column-step` and honor reversed wire order on odd serpentine rows. Row
+indices start at zero. Omit `:sample-row` for the unique middle row of an
+odd-height matrix. An even-height matrix requires a row choice for this candidate.
+
+`:unroll` follows one path across the matrix. It starts at the grid origin,
+follows `column-step` on even rows, and reverses direction on odd rows. The
+logical path works with both straight and serpentine wiring. Equal pixel
+counts produce a one-for-one mapping. A larger matrix samples the nearest
+source center using `index / (pixel-count - 1)` on each path. A tie goes to
+the earlier strip pixel. The open strip needs at least two pixels and the grid needs
+at least two rows and columns. Strip-to-matrix unroll requires at least as
+many matrix pixels as strip pixels.
+
+`:project-dominant-axis` maps a matrix chase to the strip along its one varying
+logical axis. The first supported case uses distinct, one-beat dimmer pulses
+with the same whole-beat period and a constant nonblack colour at the lit
+positions. Use `fx/pulse` with its elapsed clock, a duty of one beat divided by
+the period, and phase offsets in whole beats. Each logical row or column
+being collapsed must repeat the same ordered writes at every pixel. The strip
+needs one pixel per retained row or column. The report names the axis and
+the corresponding source and destination pixels. The pulse still runs on the
+new cue's beat clock. A uniform or mixed-axis cue can use an eligible row
+sample. Row sampling stays first in the built-in matrix-to-strip order.
+
+Extrusion remains the default when the strip count equals the column count.
+To prefer a snake on ordinary generated layouts, save the density order on
+the target show. Use the actual source and target fixture-type IDs when every
+pixel in each layout has the same declared type. The tagged pair in this
+example addresses layouts independently of preferences for real fixture types.
+Generic layout pairs support density in either direction.
+
+```clojure
+(show/submit! matrix-runtime :settings
+  {:scope :capability-substitution
+   :values {:fixture-pair [[:pixel-layout :path] [:pixel-layout :grid]]
+            :attribute :density
+            :order [:unroll :extrude :blocks :sample-point :sample-row
+                    :project-dominant-axis]}})
+```
+
+Export the updated target model before deriving again. The first eligible
+candidate in the saved order becomes the default. Use `:order nil` on the same
+pair to restore the built-in order.
+
+Scope the cue to the full source layout using its fixture IDs or patch group.
+Individual color and dimmer outputs can address subsets of that layout.
+Position and surface-UV reads retain the source pixel's coordinates. The
+translated expressions still evaluate on the new cue's beat clock. The report
+lists source and destination pixels by logical column or snake path position.
+A missing pixel or an output addressed outside the layout causes a refusal.
+Extrusion and row sampling require equal strip and column counts.
+
+Use the REPL to derive the candidate. Its effect and cue publish and launch
+through ordinary REPL or Studio definition authoring. Version an existing
+entry before publishing revised content. Layout assignment in Studio is
+tracked in [#883](https://github.com/tolgraven/tolglow/issues/883). Unequal-count
+downsampling and projection for other patterns are tracked in
+[#884](https://github.com/tolgraven/tolglow/issues/884).
+
 ### Sample a gradient parameter
 
 A `:gradient` parameter holds ordered `{:position p :color [r g b]}` stops. An

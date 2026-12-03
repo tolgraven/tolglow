@@ -200,7 +200,8 @@
             undo (merge scope {:op :history/undo :command-id "delayed-undo"
                                :expected-cursor 1 :expected-history-position 1})
             reject (merge scope {:op :history/redo :command-id "delayed-rejection" :node-id 99
-                                 :expected-cursor 0 :expected-history-position 2})]
+                                 :expected-cursor 0 :expected-history-position 2})
+            conflict (assoc reject :command-id "delayed-conflict" :node-id 1)]
         (is (= :accepted (:status (submit (assoc gesture :op :gesture/begin) 1 operator))))
         (is (= :accepted (:status (submit (assoc gesture :op :gesture/sample :sequence 1 :value 0.7) 2 operator))))
         (is (= :accepted (:status (submit (assoc gesture :op :gesture/end :last-sequence 1) 3 operator))))
@@ -218,18 +219,27 @@
               ;; Hold the baseline ACK through a subsequent commit to exercise
               ;; coalescing, including the rejection that made no model edit.
               (show/tick! runtime 4)
-              (show/tick! runtime 5)
+              (is (= 0.2 (get-in @(:state runtime) [:model :instances id :params :level])))
+              (let [outside-write (show/submit! runtime {:op :param/set :instance-id id :param :level :value 0.8})
+                    [status receipt] (post conflict)]
+                (is (= 202 status))
+                (is (= :pending (:status receipt)))
+                (show/tick! runtime 5)
+                (is (= :accepted (:status (deref outside-write 1000 ::missing)))))
               (acknowledge client baseline)
               (let [message (receive client)
                     view (apply-patch (:view baseline) message)
-                    [accepted rejected] (:history-command-outcomes view)]
+                    [accepted rejected conflicted] (:history-command-outcomes view)]
                 (is (= ["delayed-undo" 0 :accepted 0 2]
                        (mapv accepted [:command-id :epoch :status :history-cursor :history-position])))
                 (is (= ["delayed-rejection" 0 :rejected :unknown-history-node]
                        (mapv rejected [:command-id :epoch :status :code])))
-                (is (every? #(not-any? % [:authority :operator-id :source :details]) [accepted rejected]))
+                (is (= ["delayed-conflict" 0 :rejected :history-conflict
+                        "A parameter changed after this edit was recorded. History kept the current value."]
+                       (mapv conflicted [:command-id :epoch :status :code :message])))
+                (is (every? #(not-any? % [:authority :operator-id :source :details]) [accepted rejected conflicted]))
                 (is (= [0 2] ((juxt :current-id :position) (:operator-history view))))
-                (is (= 0.2 (get-in @(:state runtime) [:model :instances id :params :level])))
+                (is (= 0.8 (get-in @(:state runtime) [:model :instances id :params :level])))
                 (is (= :accepted (:status (submit {:op :show/restart} 6))))
                 (acknowledge client message)
                 (let [restart (receive client)]
@@ -850,9 +860,7 @@
       (stream/publish! hub {:model {:show-id :fixture-show :epoch 0}})
       (let [first-reader (connect server "original&view=queries")]
         (try
-          (take! first-reader)
-          (send-control first-reader {:op :queries :queries [query]})
-          (is (= {:value :blue} (get-in (take! first-reader) [:view :subscriptions query])))
+          (subscribe-and-await-value! first-reader query :blue)
           (send-control first-reader {:op :queries :queries []})
           (is (= {} (get-in (take! first-reader) [:view :subscriptions])))
           (let [replacement (connect server "replacement&view=queries")]
@@ -1670,6 +1678,8 @@
           (is (deref entered bound-ms false))
           (follow #(= 1 (:frame-number %)))
           (send-control reader {:op :queries :queries []})
+          ;; A completed send can precede the server applying the new query set.
+          (follow #(and (= 1 (:frame-number %)) (empty? (:subscriptions %))))
           (doseq [frame (range 2 6)] (publish! frame) (Thread/sleep 5))
           (let [view (follow #(= 5 (:frame-number %)))]
             (is (empty? (:subscriptions view))))

@@ -204,13 +204,20 @@
   (or (get-in port [:port :unit]) (if (= :midi (:kind port)) :midi-value :normalized)))
 
 (defn- port-rows [recording model beat last-ports]
-  (reduce (fn [recording [id {:keys [observed-at-ms value confidence kind range] :as port}]]
+  (reduce (fn [recording [id {:keys [observed-at-ms value confidence gate? kind range] :as port}]]
             (if (or (= observed-at-ms (get last-ports id)) (not (finite? value)))
               recording
-              (add-row recording (id-name id)
-                       {:source :port :source-id id :kind kind :unit (port-unit port) :range range
-                        :address (dissoc (:port port) :onset-count :run-id)}
-                       [beat observed-at-ms (double value) (double (or confidence 1.0))])))
+              (let [track-id (id-name id)
+                    index (count (get-in recording [:tracks track-id :rows]))
+                    updated (add-row recording track-id
+                                     {:source :port :source-id id :kind kind :unit (port-unit port) :range range
+                                      :address (dissoc (:port port) :onset-count :run-id)}
+                                     [beat observed-at-ms (double value) (double (or confidence 1.0))])]
+                ;; Routing retains the last positive Hz for the release envelope.
+                (cond-> updated
+                  (and (= :bass-pitch-hz (get-in port [:port :signal])) (= :audio kind)
+                       (false? gate?) (pos? value) (contains? (get-in updated [:tracks track-id :rows]) index))
+                  (update-in [:tracks track-id :closed-pitch-rows] (fnil conj #{}) index)))))
           recording
           (sort-by (comp str key) (get-in model [:routing :ports]))))
 
@@ -239,7 +246,7 @@
                           (double (if (finite? (:beat event)) (:beat event) beat))])))
             recording fresh-events)))
 
-(defn- control-rows [recording model beat last-id]
+(defn- control-rows [recording model beat last-id target-instance]
   (reduce (fn [recording id]
             (let [{:keys [command ack]} (get-in model [:control :history id])
                   {:keys [op source param value instance-id]} command
@@ -247,7 +254,8 @@
                   instance (get-in model [:instances instance-id])
                   cue-id (or (:cue-id instance) (:cue-id command))]
               (if-not (and (= :param/set op) (= :accepted (:status ack)) (subscribers/human-source? source)
-                           (finite? value) (some? instance-id) (id? param))
+                           (finite? value) (some? instance-id) (id? param)
+                           (or (nil? target-instance) (= target-instance instance-id)))
                 recording
                 (let [schema (get-in instance [:definition :params param])
                       source (select-keys source [:adapter :session-id])]
@@ -262,27 +270,29 @@
 (defn observe
   "Fold a committed model. Rows are positioned in the segment the frame
   interval began in. A clock discontinuity opens the next segment after
-  the frame. A new show epoch starts with fresh input baselines."
-  [recording model]
-  (let [last (::last recording)
-        segment (tempo-segment model)]
-    (cond
-      (nil? last) (start recording model)
-      (not= (:epoch last) (:epoch model)) (assoc (note-tempo recording segment) ::last (baseline model))
-      :else
-      (let [index (::segment-index recording)
-            beat (:beat segment)
-            recording (if (some? index)
-                        (-> recording
-                            (assoc ::position [index (segment-offset (::segment recording) (:time-ms segment))])
-                            (event-rows model beat (:event-count last))
-                            (port-rows model beat (:ports last))
-                            (control-rows model beat (:history-id last)))
-                        recording)]
-        (-> recording
-            (update :frames inc)
-            (note-tempo segment)
-            (assoc ::last (baseline model)))))))
+  the frame. A new show epoch starts with fresh input baselines. When given a
+  target instance, keep human parameter writes only for that instance."
+  ([recording model] (observe recording model nil))
+  ([recording model target-instance]
+   (let [last (::last recording)
+         segment (tempo-segment model)]
+     (cond
+       (nil? last) (start recording model)
+       (not= (:epoch last) (:epoch model)) (assoc (note-tempo recording segment) ::last (baseline model))
+       :else
+       (let [index (::segment-index recording)
+             beat (:beat segment)
+             recording (if (some? index)
+                         (-> recording
+                             (assoc ::position [index (segment-offset (::segment recording) (:time-ms segment))])
+                             (event-rows model beat (:event-count last))
+                             (port-rows model beat (:ports last))
+                             (control-rows model beat (:history-id last) target-instance))
+                         recording)]
+         (-> recording
+             (update :frames inc)
+             (note-tempo segment)
+             (assoc ::last (baseline model))))))))
 
 (defn finish
   "The finished bundle: {:recording r :tracks {hash track}}. The recording
@@ -400,11 +410,11 @@
   (let [layout (recording-layout recording tracks)
         source-order {:event 0 :port 1 :control 2}
         rows (for [[id _] (:tracks recording)
-                   :let [{:keys [source rows row-order] :as track} (track bundle id)
-                         track-data (dissoc track :rows :row-order)]
+                   :let [{:keys [source rows row-order closed-pitch-rows] :as track} (track bundle id)
+                         track-data (dissoc track :rows :row-order :closed-pitch-rows)]
                    [index row] (map-indexed vector rows)]
                {:track id :source source :index index :track-data track-data
-                :row (logical-row source row)
+                :row (cond-> (logical-row source row) (contains? closed-pitch-rows index) (conj false))
                 :position (case layout
                             :ordered (nth row-order index)
                             :archived-order (subvec row 0 3)
@@ -530,6 +540,12 @@
   [recording]
   (update recording :attached-to copy-attachment))
 
+(defn- valid-pitch-closures? [{:keys [source kind address rows closed-pitch-rows] :as track} layout]
+  (or (not (contains? track :closed-pitch-rows))
+      (and (= :ordered layout) (= :port source) (= :audio kind) (= :bass-pitch-hz (:signal address))
+           (set? closed-pitch-rows) (<= (count closed-pitch-rows) (count rows))
+           (every? #(and (nat-int? %) (< % (count rows)) (pos? (get-in rows [% 2]))) closed-pitch-rows))))
+
 (defn- valid-track-data? [track layout archived?]
   (boolean
    (and (map? track) (id? (:id track)) (#{:port :event :control} (:source track))
@@ -541,6 +557,7 @@
                           (every? position? positions)))
           (not (contains? track :row-order)))
         (every? #(valid-row? (:source track) % (= :archived-order layout)) (:rows track))
+        (valid-pitch-closures? track layout)
         (nat-int? (:dropped track)) (boolean? (:truncated? track))
         (vector? (:range track)) (= 2 (count (:range track)))
         (let [[low high] (:range track)] (and (finite? low) (finite? high) (<= low high)))

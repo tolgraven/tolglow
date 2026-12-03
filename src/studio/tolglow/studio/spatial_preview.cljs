@@ -70,4 +70,5 @@
                                                               surface-cache video @(rf/subscribe [::video-surfaces/rig]) (= owner :rig)
                                                               (when (= owner :rig) @(rf/subscribe [::surface-handles/drafts])))))))
                           (seq (:objects optics))
-                          (assoc :glass-meshes (:meshes optics) :glass-volumes (:objects optics))) owner changed (when @visible (observations/grant owner))]))))
+                          (assoc :glass-meshes (:meshes optics) :glass-volumes (:objects optics)))
+        owner changed (when @visible (observations/grant owner)) @visible]))))
