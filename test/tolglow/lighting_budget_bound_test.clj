@@ -90,6 +90,11 @@
 
 (defn- level [h id] (get-in (model h) [:instances id :params :level]))
 
+(defn- clear-level-hold! [{:keys [rt tick!]} id]
+  (let [reply (show/clear-holds! rt {:target :param :instance-id id :param :level})]
+    (tick!)
+    (is (= :accepted (:status (deref reply 1000 ::missing))))))
+
 (defn- refused? [ack]
   (and (= :rejected (:status ack))
        (= :agent-budget-loosening (or (get-in ack [:details :code]) (:code ack)))))
@@ -165,6 +170,8 @@
           (is (= :accepted (:status (send! h repl {:op :param/set :instance-id id :param :level :value 0.95}))))
           (is (= 0.95 (effective h))))
         (testing "the operator's write is the new ceiling"
+          (is (= :human-held (:code (tool! h "set_parameter" {:instance-id id :param "level" :value 0.9}))))
+          (clear-level-hold! h id)
           (is (refused? (tool! h "set_parameter" {:instance-id id :param "level" :value 1.0})))
           (is (= :accepted (:status (tool! h "set_parameter" {:instance-id id :param "level" :value 0.9}))))))
       (finally (show/stop! (:rt h))))))
@@ -236,6 +243,8 @@
         (dotimes [_ 20] ((:tick! h)))
         (is (= 1 (count (get-in (model h) [:event-subscribers :ramps]))))
         (testing "a write above the fade's target would cancel it, so it is refused"
+          (is (= :human-held (:code (tool! h "set_parameter" {:instance-id id :param "level" :value 0.45}))))
+          (clear-level-hold! h id)
           (is (refused? (tool! h "set_parameter" {:instance-id id :param "level" :value 0.45})))
           (is (= 1 (count (get-in (model h) [:event-subscribers :ramps])))))
         (testing "a scheduled write is refused the same way when it fires"
@@ -353,7 +362,7 @@
                                                  :links [{:id "l" :destination {:kind :param :cue-id :limit-cue :param :level}
                                                           :range [0 1]}]}))))
       (testing "an agent's knob turn commits the knob but refuses the write that would raise the limit"
-        (let [ack (send! h agent-source {:op :knob/set :knob-id "k" :value 0.9})
+        (let [ack (tool! h "knob" {:op "set" :knob-id "k" :value 0.9})
               link (first (:links ack))]
           (is (= :rejected (:status link)) (pr-str ack))
           (is (= :agent-budget-loosening (:code link))))
@@ -420,6 +429,7 @@
    "publish_effect" `definitions-cannot-raise-a-bound-limit
    ;; Candidate edits and keep create a knob without writing; an audition
    ;; plays on the private Room model. The knob's writes are checked.
+   "knob" `linked-knob-writes-cannot-raise-a-bound-limit
    "knob_candidate" `linked-knob-writes-cannot-raise-a-bound-limit
    "cancel_scheduled" :removes-own-events
    "set_lighting_budget" :settings-admit
@@ -477,15 +487,17 @@
   (testing "every message the owner applies passes the owner check"
     (let [cycle (defn-body "tolglow/show.clj" 'owner-cycle!)
           calls (filter #(and (seq? %) (= 'apply-message (first %))) (tree-seq coll? seq cycle))
-          checked (filter #(and (seq? %) (= '->> (first %)) (some #{'(admit-bound-message model message)} %))
-                          (tree-seq coll? seq cycle))]
+          checked (filter #{'(admit-bound-message model message applied)} (tree-seq coll? seq cycle))]
       (is (= 1 (count calls)) "The owner applies messages in one place")
       (is (= 1 (count checked)) "and checks each one there")))
   (testing "inside show.clj only the checking `command` wrapper calls `command*`, and only `command*` calls the reducer"
     (is (= '#{command command*} (callers "tolglow/show.clj" 'tolglow.show 'command*))
         "A path switched to command* skips the bound-limit check")
-    (doseq [reducer '[control/apply-command control/apply-domain-command spatial/apply-command]]
-      (is (every? '#{command*} (callers "tolglow/show.clj" 'tolglow.show reducer))
+    ;; held-refusal uses the domain reducer to record a rejection; it cannot admit a write.
+    (doseq [[reducer expected] '{control/apply-command #{}
+                                control/apply-domain-command #{command* held-refusal}
+                                spatial/apply-command #{command*}}]
+      (is (= expected (callers "tolglow/show.clj" 'tolglow.show reducer))
           (str "A direct " reducer " call in show.clj skips `command`'s check"))))
   (testing "every caller of the scheduler's submit-command runs the check"
     (let [submitters (callers "tolglow/event_subscribers.clj" 'tolglow.event-subscribers 'submit-command)]
