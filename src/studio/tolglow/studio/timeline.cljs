@@ -69,7 +69,8 @@
 (defn new-store []
   {:parts (into {} (map (fn [key] [key (r/atom nil)])) parts)
    :width (r/atom nil) :origin (r/atom nil) :status (r/atom :loading) :stale (r/atom nil)
-   :playhead (atom nil) :layers (atom #{}) :canvas (atom nil) :audio-cache (atom nil)
+   :playhead (atom nil) :layers (atom #{}) :canvas (atom nil) :audio-cache (atom {}) :match-clock (atom nil)
+   :match-visible? (r/atom false)
    :drawn (atom nil) :lines (atom {}) :frame (atom nil)})
 
 (defn- part [store key] @(get-in store [:parts key]))
@@ -81,11 +82,21 @@
   (when (map? view)
     (let [position (:position view)
           audio (:audio view)
+          reference (:reference audio)
           derived {:clock {:bar (:bar position) :phrase (:phrase position)
                            :beat (when (number? (:beat position)) (js/Math.floor (:beat position)))
                            :bpm (:bpm view) :playing? (:playing? view)}
-                   :audio-status {:available? (:available? audio) :timing-valid? (:timing-valid? audio)
-                                  :empty? (empty? (:columns audio))}}]
+                   :audio-status (cond-> {:available? (:available? audio) :timing-valid? (:timing-valid? audio)
+                                              :empty? (empty? (:columns audio))}
+                                   (:available? reference) (assoc :confidence (:confidence reference)))}]
+      (if (and (:available? reference) (= :ready @(:status store)))
+        (let [key (:lock-key reference)
+              deadline (+ now (:valid-for-ms reference))]
+          (swap! (:match-clock store)
+                 (fn [previous]
+                   {:key key :deadline (if (= key (:key previous))
+                                         (min deadline (:deadline previous)) deadline)})))
+        (reset! (:match-clock store) nil))
       (doseq [[key cell] (:parts store)]
         (let [value (get derived key (get view key))]
           (when (not= value @cell) (reset! cell value))))
@@ -110,27 +121,54 @@
     (set! (.. el -style -transform) transform)))
 
 (defn- audio-columns
-  "Draw list for the canvas, rebuilt only when new columns arrive."
-  [store]
-  (let [columns (:columns (part store :audio))
-        cache @(:audio-cache store)]
-    (if (identical? columns (:columns cache))
+  "Cache each set of measured colours independently of the animation clock."
+  [store side columns]
+  (let [cache (get @(:audio-cache store) side)]
+    (if (and cache (identical? columns (:columns cache)))
       (:list cache)
-      (let [list (into-array (map (fn [column]
-                                    #js [column (widgets/audio-bin-color {:low (nth column 5) :mid (nth column 6)
-                                                                          :high (nth column 7)})])
-                                  (vals columns)))]
-        (reset! (:audio-cache store) {:columns columns :list list})
+      (let [band (if (= side :future) 3 5)
+            entry (fn [[i row]]
+                    (let [old (get (:entries cache) i)]
+                      [i (if (and old (= row (aget old 1)))
+                           old
+                           #js [i row (widgets/audio-bin-color {:low (nth row band) :mid (nth row (inc band))
+                                                               :high (nth row (+ 2 band))})])]))
+            entries (into {} (map entry) columns)
+            list (into-array (vals entries))]
+        (swap! (:audio-cache store) assoc side {:columns columns :list list :entries entries})
         list))))
 
-(defn- draw-audio!
-  "Redraw the fixed audio canvas for this frame's playhead. Columns keep their
-  measured extrema; nothing is resampled or invented."
-  [store canvas beat]
+(defn- paint-columns! [context list placement beat {:keys [centre width] :as scale} height]
+  (.save context)
+  (.beginPath context)
+  (if placement
+    (do (.rect context centre 0 (- width centre) height)
+        (set! (.-globalAlpha context) 0.46))
+    (.rect context 0 0 centre height))
+  (.clip context)
+  (dotimes [index (alength list)]
+    (let [entry (aget list index)
+          row (aget entry 1)
+          rect (if placement
+                 (model/recording-rect (aget entry 0) row placement beat scale height)
+                 (model/column-rect row beat scale height))]
+      (when-let [[x w y h] rect]
+        (set! (.-fillStyle context) (aget entry 2))
+        (.fillRect context x y (max 1 (- w 0.4)) h))))
+  (.restore context))
+
+(defn- draw-audio! [store canvas beat]
   (let [width (.-clientWidth canvas) height (.-clientHeight canvas)
         ppb (number-attribute canvas "data-ppb") centre (number-attribute canvas "data-centre")
-        list (audio-columns store)
-        key [list beat width height ppb]]
+        audio (part store :audio)
+        visible? (and (= :ready @(:status store))
+                      (boolean (when-let [deadline (:deadline @(:match-clock store))]
+                                 (< (.now js/performance) deadline))))
+        live (audio-columns store :past (:columns audio))
+        future (audio-columns store :future (when visible? (get-in audio [:reference :columns])))
+        placement (when visible? (get-in audio [:reference :placement]))
+        key [live future placement beat width height ppb]]
+    (when (not= visible? @(:match-visible? store)) (reset! (:match-visible? store) visible?))
     (when (and (pos? width) (pos? height) ppb centre (number? beat) (not= key @(:drawn store)))
       (let [ratio (or (.-devicePixelRatio js/window) 1)
             pixel-width (js/Math.round (* width ratio)) pixel-height (js/Math.round (* height ratio))
@@ -141,18 +179,8 @@
           (set! (.-height canvas) pixel-height))
         (.setTransform context ratio 0 0 ratio 0 0)
         (.clearRect context 0 0 width height)
-        ;; The playhead trails the newest committed sample by up to one sample
-        ;; period, so audio stamped after the shown beat waits behind now.
-        (.save context)
-        (.beginPath context)
-        (.rect context 0 0 centre height)
-        (.clip context)
-        (dotimes [index (alength list)]
-          (let [entry (aget list index)]
-            (when-let [[left column-width top column-height] (model/column-rect (aget entry 0) beat scale height)]
-              (set! (.-fillStyle context) (aget entry 1))
-              (.fillRect context left top (max 1 (- column-width 0.4)) column-height))))
-        (.restore context)
+        (paint-columns! context live nil beat scale height)
+        (when placement (paint-columns! context future placement beat scale height))
         (reset! (:drawn store) key)))))
 
 (defn- frame! [store]
@@ -289,10 +317,14 @@
 (defn audio-lane [store]
   (r/with-let [ref (fn [el] (reset! (:canvas store) el) (reset! (:drawn store) nil))]
     (let [scale (:scale (geometry store))
-          {:keys [available? timing-valid? empty?]} (part store :audio-status)]
+          {:keys [available? timing-valid? empty? confidence]} (part store :audio-status)]
       [:div.timeline-lane-body.timeline-audio
        [:canvas {:ref ref :data-ppb (:ppb scale) :data-centre (:centre scale)
-                 :role "img" :aria-label "Captured audio, scrolling into the past from now"}]
+                 :role "img" :aria-label (if @(:match-visible? store)
+                                          "Captured audio before now and matched recording ahead"
+                                          "Captured audio, scrolling into the past from now")}]
+       (when (and @(:match-visible? store) (number? confidence))
+         [:span.timeline-match.timeline-wave-match (str "Match " (js/Math.round (* 100 confidence)) "%")])
        (cond
          (not available?) [:p.timeline-empty "No captured audio"]
          (false? timing-valid?) [:p.timeline-empty "Capture timing is not valid"]
@@ -444,9 +476,26 @@
             (when (false? playing?) " · stopped"))
        "Waiting for the show")]))
 
+(defn status-line
+  "The timeline's loading, unavailable or behind-sampling status, if any."
+  [store]
+  (let [status @(:status store)
+        [text compact] (case status
+                         :error ["The timeline is unavailable for this show." "Unavailable"]
+                         :loading (when (nil? (part store :window))
+                                    ["Waiting for the timeline…" "Waiting for sample…"])
+                         :stale [@(:stale store) (if (part store :window) "Earlier sample" "Waiting for sample…")]
+                         nil)]
+    (when text
+      [:span.timeline-status.muted {:role "status" :title text :data-stale (when (= :stale status) true)}
+       [:span.timeline-status-full text]
+       [:span.timeline-status-compact {:aria-hidden true} compact]])))
+
 (defn- toolbar [store {:keys [open?] :as settings}]
   [:div.panel-top.timeline-top
-   [:div [:span.section-label "TIMELINE"] (when open? [readout store])]
+   [:div.timeline-heading
+    [:div.timeline-title [:span.section-label "TIMELINE"] (when open? [readout store])]
+    (when open? [status-line store])]
    [:div.timeline-tools
     (when open?
       (let [request (window-request settings)
@@ -474,15 +523,6 @@
           (let [watch (js/ResizeObserver. (fn [_] (reset! (:width store) (.-clientWidth el))))]
             (.observe watch el)
             (vreset! observer watch)))))))
-
-(defn status-line
-  "The timeline's loading, unavailable or behind-sampling status, if any."
-  [store]
-  (case @(:status store)
-    :error [:p.timeline-status {:role "status"} "The timeline is unavailable for this show."]
-    :loading (when (nil? (part store :window)) [:p.timeline-status {:role "status"} "Waiting for the timeline…"])
-    :stale [:p.timeline-status {:role "status" :data-stale true} @(:stale store)]
-    nil))
 
 (defn- selection [store selected]
   (when-let [item (selected-item store selected)]
@@ -518,7 +558,6 @@
          [lane store collapsed :grid "Grid" [grid-lane store]]
          [:div.timeline-now-layer {:aria-hidden true} [:div.timeline-now [:span "NOW"]]]]
         [meters-panel store]]
-       [status-line store]
        [selection store selected]])
     (finally
       (stop-loop! store)

@@ -174,3 +174,56 @@
     (is (nil? (rp/missing-calibration legacy)) "A reversed legacy calibration is not missing")
     (is (= {:min-deg -310 :max-deg 210} (update (get-in edited [:calibration :pan]) :min-deg js/Math.round)))
     (is (placement/reversed? (get-in edited [:channels :pan])) "Its reversal moves to the channel")))
+
+(deftest measured-motor-rates-follow-the-selected-fixture-draft
+  (let [db (tool base "mount" {:selection {:kind "fixtures" :id "head"}})
+        rate-path [:fixtures 0 :calibration :motor-rate-deg-per-sec]
+        draft-rates #(get-in % (into [:ui :rig-draft] rate-path))
+        saved-rates #(get-in (fx % [:studio/rig-save]) (into [:studio/http :body] rate-path))
+        blank (run db [:rig-editor/motor-rate :tilt nil])
+        partial (run blank [:rig-editor/motor-rate :pan 90.25])
+        both (run partial [:rig-editor/motor-rate :tilt 45.5])
+        cleared (run both [:rig-editor/motor-rate :pan nil])
+        unmeasured (run cleared [:rig-editor/motor-rate :tilt nil])]
+    (is (nil? (draft-rates blank)))
+    (is (empty? (:undo (editor/editor blank))))
+    (is (= {:pan 90.25} (draft-rates partial) (saved-rates partial)))
+    (is (= {:pan 90.25 :tilt 45.5} (draft-rates both) (saved-rates both)))
+    (is (= {:tilt 45.5} (draft-rates cleared) (saved-rates cleared)))
+    (is (= {} (draft-rates unmeasured) (saved-rates unmeasured)))
+    (is (= {:tilt 45.5} (draft-rates (run unmeasured [:rig-editor/undo]))))
+    (is (true? (get-in both [:ui :rig-dirty?])))
+    (is (= rig (get-in both [:show :rig])))
+    (is (= (get-in rig [:fixtures 0 :calibration :pan])
+           (get-in both [:ui :rig-draft :fixtures 0 :calibration :pan]))))
+  (testing "A new placement can clear its published type's default rates"
+    (let [path [:calibration :motor-rate-deg-per-sec]
+          definition (assoc-in spot path {:pan 90 :tilt 45})
+          placed (placement/instance definition {:id "placed" :universe 1 :address 1})
+          cleared (-> placed (rp/set-motor-rate :pan nil) (rp/set-motor-rate :tilt nil))]
+      (is (= {} (get-in (placement/instance definition cleared) path))))))
+
+(deftest an-invalid-motor-rate-keeps-the-previous-draft-and-shows-an-axis-error
+  (let [db (-> base (tool "mount" {:selection {:kind "fixtures" :id "head"}})
+               (run [:rig-editor/motor-rate :pan 91.5]))
+        before (get-in db [:ui :rig-draft])
+        error #(get-in (editor/editor %) [:calibration :motor-rate-error])]
+    (doseq [rate [0 -1 "fast" js/Infinity js/NaN]]
+      (let [refused (run db [:rig-editor/motor-rate :pan rate])]
+        (is (= before (get-in refused [:ui :rig-draft])))
+        (is (= (:undo (editor/editor db)) (:undo (editor/editor refused))))
+        (is (re-find #"Pan motor rate needs a positive finite number in degrees per second" (error refused)))
+        (is (nil? (error (run refused [:rig-editor/motor-rate :pan 90]))))
+        (is (nil? (error (run refused [:rig-editor/set [:selection] nil]))))))
+    (is (= db (run db [:rig-editor/motor-rate :roll 2])))
+    (let [static (assoc-in db [:ui :rig-draft :fixtures 0 :channels] (:channels par))]
+      (is (= static (run static [:rig-editor/motor-rate :pan 2]))))))
+
+(deftest a-one-axis-fixture-edits-only-its-patched-motor
+  (let [db (tool base "mount" {:selection {:kind "fixtures" :id "head"}})
+        rates [:ui :rig-draft :fixtures 0 :calibration :motor-rate-deg-per-sec]]
+    (doseq [[axis absent] [[:pan :tilt] [:tilt :pan]]]
+      (let [one-axis (update-in db [:ui :rig-draft :fixtures 0 :channels] dissoc absent)
+            saved (run one-axis [:rig-editor/motor-rate axis 68.5])]
+        (is (= {axis 68.5} (get-in saved rates)))
+        (is (= saved (run saved [:rig-editor/motor-rate absent 52])))))))

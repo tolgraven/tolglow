@@ -317,17 +317,25 @@
   (let [left (x scale origin start-beat)]
     {:left left :width (max 2 (- (x scale origin (or end-beat to-beat)) left))}))
 
-(defn column-rect
-  "Screen rectangle [x width y height] of one captured-audio column
-  [start-beat end-beat min max ...], or nil when it is off the lane."
-  [column playhead {:keys [ppb centre width]} height]
-  (let [from (nth column 0) to (min (nth column 1) playhead)
-        low (nth column 2) high (nth column 3)
-        left (+ centre (* ppb (- from playhead)))
+(defn- wave-rect [from to low high playhead {:keys [ppb centre width]} height]
+  (let [left (+ centre (* ppb (- from playhead)))
         right (+ centre (* ppb (- to playhead)))
         mid (/ height 2) half (- mid 1)]
     (when (and (< left right) (> right 0) (< left width))
       [left (max 1 (- right left)) (- mid (* half high)) (max 1 (* half (- high low)))])))
+
+(defn column-rect
+  "Screen rectangle for a captured audio column, clipped at now."
+  [column playhead scale height]
+  (wave-rect (nth column 0) (min (nth column 1) playhead) (nth column 2) (nth column 3)
+             playhead scale height))
+
+(defn recording-rect
+  "Place a recording bin on the show's beat grid and clip its valid interval."
+  [index row {:keys [origin-beat beats-per-bin from-beat to-beat]} playhead scale height]
+  (let [start (+ origin-beat (* index beats-per-bin))]
+    (wave-rect (max from-beat playhead start) (min to-beat (+ start beats-per-bin))
+               (nth row 0) (nth row 1) playhead scale height)))
 
 ;; Text -------------------------------------------------------------------------------
 
