@@ -1,0 +1,12 @@
+{
+  "tolglow": "eb50bc073f453110b7874041202bea1e79dd096b",
+  "afterglow": "b191f62a1a4f48bf97af9c85d461fa2254aa32e6",
+  "bundleHash": "5139336068c17fb5b95e1edbd36f9cdf95449448fa24668fc4ed88bac92abef1",
+  "checkpoint": "1796332078118-e073ad1e-4224-433b-8ff2-308f9c83a3f8",
+  "opensBeforeConnect": 0,
+  "opensAfterConnect": [
+    "saved-feed"
+  ],
+  "advancedFramesBeforeConnect": 12,
+  "errors": []
+}
