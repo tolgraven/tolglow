@@ -657,16 +657,19 @@
       (when (:enabled? capture) (select-keys capture [:layout :desired])))))
 
 (defn- restore-live-capture!
-  "Adopt the capture layout and tracks of a loaded show. Track bindings,
-  sends and the playback decoder belong to the previous show and Live
-  session; a rerun of setup binds the saved tracks again."
+  "Adopt the capture layout and tracks of a loaded show with an empty buffer.
+  Track bindings, sends and the playback decoder belong to the previous show
+  and Live session. A rerun of setup binds the saved tracks again."
   [runtime model]
   (when-let [state (:phrase-capture runtime)]
     (when (:enabled? @state)
       (let [{:keys [layout desired]} (get-in model live-capture/saved-path)]
         (locking (:player-lock @state)
-          (swap! state assoc :generation (Object.) :layout (or layout {}) :desired desired :setup nil :sent nil :focus nil :last nil
-                 :player nil :player-epoch nil :inbox [] :replies {} :end-replies {} :binding nil :stale nil))))))
+          (swap! state (fn [capture]
+                         (-> capture
+                             (update :buffer phrase-capture/reset-for-epoch (:epoch model))
+                             (assoc :generation (Object.) :layout (or layout {}) :desired desired :setup nil :sent nil :focus nil :last nil
+                                    :player nil :player-epoch nil :inbox [] :replies {} :end-replies {} :binding nil :stale nil)))))))))
 
 (def default-video-waiters
   "Projector page requests (waiting or being served a frame) a show allows at

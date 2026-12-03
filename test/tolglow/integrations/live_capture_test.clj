@@ -749,6 +749,90 @@
           (is (= [[:blue :live-capture-clip]] (capture-instances rt)))))
       (finally (show/stop! rt)))))
 
+(deftest a-loaded-show-captures-only-its-own-performance
+  (let [{:keys [rt ls manager requests] :as f} (fixture)
+        outgoing {:adapter :push :session-id "outgoing-capture"}
+        incoming {:adapter :push :session-id "incoming-capture"}
+        saved-layout (-> (clip/allocate-layout {} registry {:cues [:amber]})
+                         (assoc-in [:cues :amber :pitch] 62))
+        saved-capture (live-capture/saved-state
+                       {:layout saved-layout :desired (live/desired-setup saved-layout {})})
+        saved-source (-> (persistence/read-string (show/export-show-source rt)) :model
+                         (assoc :show-id :restored-capture)
+                         (assoc-in live-capture/saved-path saved-capture)
+                         persistence/write-string)
+        capture-options {:bars 2 :end-beat 8}
+        send-options (assoc capture-options :capture? true :focus? false)
+        committed-capture #(get-in (persistence/read-string (show/export-show-source rt))
+                                   (into [:model] live-capture/saved-path))
+        writes #(count (filter #{:write-clip :extend-clip} @requests))
+        step! (fn [fixture beat command]
+                (let [reply (show/submit! rt command)]
+                  (at! fixture beat)
+                  (let [ack (deref reply 5000 nil)]
+                    (is (= :accepted (:status ack)))
+                    ack)))]
+    (try
+      (at! f 0)
+      (start-bridge! f)
+      (let [old-run (sync/active-run-id manager)
+            old-id (:instance-id (step! f 1 {:op :cue/launch :cue-id :red :source outgoing
+                                              :command-id "outgoing-launch" :launch {:mode :persistent}}))]
+        (step! f 5 {:op :instance/end :instance-id old-id :source outgoing :command-id "outgoing-release"})
+        (at! f 8)
+        (let [sent (show/send-capture! rt send-options)
+              clip-id (get-in sent [:live :clips 0 :clip-id])
+              track-id (get-in sent [:live :clips 0 :track-id])]
+          (is (= :sent (get-in sent [:live :status])))
+          (is (= [:red] (:cues sent)))
+          (fake/set-song-beat! ls 0)
+          (is (= :executed (:status (live/request! (live/open (fake/transport ls) {}) :fire-clip {:clip-id clip-id}))))
+          (is (true? (:accepted? (note! f :note-on 36))))
+          (at! f 9)
+          (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+          (let [loaded (show/submit! rt :import {:source saved-source})
+                before-writes (writes)]
+            ;; The restore tick acknowledges the new show but does not fold observations.
+            (show/tick! rt 5000)
+            (is (= :accepted (:status (deref loaded 5000 nil))))
+            (is (= :restored-capture (get-in @(:state rt) [:model :show-id])))
+            (let [new-manager (connections/sync (:connections rt))
+                  restored (assoc f :manager new-manager)]
+              (start-bridge! restored)
+              (testing "an immediate Send and Capture leave the restored layout and Set untouched"
+                (is (zero? (:retained-events (show/capture-action! rt :status {}))))
+                (let [result (show/send-capture! rt send-options)]
+                  (is (= [:empty :nothing-to-send] [(:status result) (get-in result [:live :status])])))
+                (is (= :empty (:status (show/capture-phrase! rt capture-options))))
+                (is (= before-writes (writes)))
+                (is (= saved-capture (committed-capture))))
+              (testing "the replaced Live run cannot feed the new show"
+                (is (not= old-run (sync/active-run-id new-manager)))
+                (is (false? (:accepted? (show/sync-action! rt :live
+                                          {:protocol-version 1 :bridge-id "tolglow-m4l"
+                                           :sync-session-id old-run :event-id "outgoing-late-note"
+                                           :kind "midi" :event {:type "note-on" :origin "live-playback"
+                                                                :track-id track-id :note 36 :velocity 127 :channel 1}}))))
+                (is (empty? (capture-instances rt))))
+              (testing "the first new performance is captured, sent and saved with the restored reservation"
+                (let [new-id (:instance-id (step! restored 1 {:op :cue/launch :cue-id :blue :source incoming
+                                                              :command-id "incoming-launch"
+                                                              :launch {:mode :persistent}}))]
+                  (is (= (:session-id incoming)
+                         (get-in @(:state rt) [:model :control :history "incoming-launch" :command :source :session-id])))
+                  (step! restored 5 {:op :instance/end :instance-id new-id :source incoming :command-id "incoming-release"})
+                  (at! restored 8)
+                  (let [result (show/send-capture! rt send-options)
+                        layout (:layout (committed-capture))
+                        decoded (live/import-clips! (live/open (fake/transport ls) {})
+                                                    (get-in result [:live :clips]) layout {})]
+                    (is (= :sent (get-in result [:live :status])))
+                    (is (= [:blue] (:cues result)))
+                    (is (= [:blue] (mapv :cue-id (:notes decoded))))
+                    (is (= #{:amber :blue} (set (keys (:cues layout)))))
+                    (is (= 62 (get-in layout [:cues :amber :pitch]))))))))))
+      (finally (show/stop! rt)))))
+
 (deftest a-loaded-show-drops-capture-playback-until-setup
   (let [{:keys [rt ls] :as f} (fixture)]
     (try
