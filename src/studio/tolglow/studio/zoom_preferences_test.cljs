@@ -1,5 +1,6 @@
 (ns tolglow.studio.zoom-preferences-test
   (:require [cljs.test :refer-macros [deftest is]]
+            [tolglow.rig.capability-rules :as rules]
             [tolglow.studio.zoom-preferences :as zoom]))
 
 (def source :qa/spot)
@@ -91,3 +92,31 @@
     (is (= order (:saved (zoom/model committed))))
     (is (= footprint-order (:saved (zoom/model (zoom/select-attribute committed :zoom)))))
     (is (= order (:saved (zoom/model (-> committed (zoom/select-attribute :zoom) (zoom/select-attribute :aim))))))))
+
+(deftest selects-layout-types-and-edits-density-through-the-shared-owner
+  (let [layout-pair (mapv rules/layout-type-ids [:path :grid])
+        [strip matrix] layout-pair
+        density (-> base (zoom/select-attribute :density) (zoom/select-type 0 (pr-str strip)) (zoom/select-type 1 (pr-str matrix)))
+        order (get-in rules/table [:rows :density])
+        legacy-order [:blocks :sample-point :extrude :sample-row]
+        legacy (assoc-in density scope {:schema (:schema rules/table)
+                                        :overrides {layout-pair {:density legacy-order}}})
+        moved (into [:unroll] legacy-order)
+        draft (reduce (fn [db _] (zoom/move db :unroll -1)) legacy legacy-order)
+        {{:keys [body]} :studio/http pending :db} (zoom/save draft :save "density")
+        committed (-> (zoom/receipt pending show-owner "density" 6 nil)
+                      (assoc-in (into scope [:overrides layout-pair :density]) moved)
+                      (assoc-in [:server-projection :view :revision] 6))
+        other-row (zoom/select-attribute committed :aim)]
+    (is (= #{"Pixel strip (path)" "Pixel matrix (grid)"}
+           (set (map :label (filter #(#{strip matrix} (:id %)) (zoom/type-options density))))))
+    (is (= layout-pair (:pair (zoom/model density))))
+    (is (:ready? (zoom/model density)))
+    (is (= order (:order (zoom/model density))))
+    (is (= order (:saved (zoom/model legacy))))
+    (is (= moved (:order (zoom/model draft))))
+    (is (= {:fixture-pair layout-pair :attribute :density :order moved :expected-order order} (:values body)))
+    (is (= moved (:saved (zoom/model committed))))
+    (is (= #{source target} (set (map :id (zoom/type-options other-row)))))
+    (is (not (:ready? (zoom/model other-row))))
+    (is (= moved (:order (zoom/model (zoom/select-attribute other-row :density)))))))

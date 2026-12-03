@@ -8,7 +8,11 @@
 
 (def default-order (get-in rules/table [:rows :zoom]))
 
-(def ^:private fallback-labels {:zoom "Zoom" :aim "Aim"})
+(def ^:private fallback-labels {:zoom "Zoom" :aim "Aim" :density "Pixel density"})
+
+(def ^:private layout-labels
+  {(:path rules/layout-type-ids) "Pixel strip (path)"
+   (:grid rules/layout-type-ids) "Pixel matrix (grid)"})
 
 (def ^:private candidate-text
   {:preserve-degrees ["Preserve beam angle" "Match the source angle within the target’s zoom range."]
@@ -17,7 +21,12 @@
    :travel-to-level ["Travel to level" "Follow the sweep with dimmer levels on the static fixtures."]
    :travel-to-colour ["Travel to colour" "Sweep an authored gradient across the matched RGB fixtures."]
    :static ["Keep the role lit" "Use the cue’s steady colour and level."]
-   :drop ["Drop the cue" "Omit the translated cue and leave other cues playing."]})
+   :drop ["Drop the cue" "Omit the translated cue and leave other cues playing."]
+   :blocks ["Fill pixel blocks" "Give each source fixture a block of target pixels."]
+   :sample-point ["Sample pixel positions" "Use selected source pixels on individual target fixtures."]
+   :extrude ["Extrude the strip" "Repeat the strip across each matrix row."]
+   :sample-row ["Sample a matrix row" "Use one matrix row to drive the strip."]
+   :unroll ["Unroll the strip" "Follow the strip across alternating matrix rows."]})
 
 (def ^:private view-path [:server-projection :view])
 
@@ -42,12 +51,15 @@
   (let [types (:fixture-types (view db))
         names (into {} (map (juxt :id :name)) types)
         ids (into (set (keys names)) (concat (map :fixture-type-id (get-in (view db) [:rig :fixtures]))
-                                             (mapcat identity (keys (saved-overrides db)))))]
+                                             (mapcat identity (keys (saved-overrides db)))))
+        ids (if (= :density (:attribute (editor db)))
+              (into ids (keys layout-labels))
+              (remove layout-labels ids))]
     (->> ids
          (filter rules/fixture-type-id?)
-         (map (fn [id] {:id id :key (pr-str id) :label (if-let [label (get names id)]
-                                                        (str label " · " (pr-str id))
-                                                        (pr-str id))}))
+         (map (fn [id] {:id id :key (pr-str id) :label (or (get layout-labels id)
+                                                         (when-let [label (get names id)] (str label " · " (pr-str id)))
+                                                         (pr-str id))}))
          (sort-by (juxt :label :key))
          vec)))
 
@@ -63,7 +75,9 @@
    (let [{:keys [identity attribute pair draft request error]} (editor db)
          options (type-options db)
          ids (into #{} (map :id) options)
-         saved (get-in (saved-overrides db) [pair attribute])
+         saved (if (= :density attribute)
+                 (get-in (rules/settings (get-in (view db) [:settings rules/settings-scope])) [:overrides pair attribute])
+                 (get-in (saved-overrides db) [pair attribute]))
          base-order (or saved (get-in rules/table [:rows attribute] default-order))
          draft (when-not (and request (not pending?)) draft)
          stale? (and draft (not= saved (:base draft)))
@@ -137,7 +151,8 @@
 (defn- type-picker [label index options selected pending?]
   [:label.zoom-preference-type
    [:span label]
-   [:select {:value (if (some? selected) (pr-str selected) "") :disabled (or pending? (empty? options))
+   [:select {:value (or (:key (some #(when (= selected (:id %)) %) options)) "")
+             :disabled (or pending? (empty? options))
              :on-change #(rf/dispatch-sync [::select index (.. % -target -value)])}
     [:option {:value ""} "Select a fixture type"]
     (for [{:keys [key label]} options]
@@ -158,18 +173,19 @@
 
 (defn- editor-fields [db]
   (let [pending? @(rf/subscribe [::awaiting-revision?])
-        {:keys [attribute options pair ready? order online? saved dirty? stale? error]} (model db pending?)]
+        {:keys [attribute options pair ready? order online? saved dirty? stale? error]} (model db pending?)
+        type-label (if (= :density attribute) " fixture type or pixel layout" " fixture type")]
     [:div.zoom-preference-fields
      [:p.small.muted "Translation tries the candidates in order and uses the first one eligible for the cue and fixtures."]
      [:label.zoom-preference-type
       [:span "Fallback attribute"]
       [:select {:value (name attribute) :disabled pending?
                 :on-change #(rf/dispatch-sync [::select-attribute (keyword (.. % -target -value))])}
-       [:option {:value "zoom"} "Zoom"]
-       [:option {:value "aim"} "Aim"]]]
+       (for [attribute [:zoom :aim :density]]
+         ^{:key attribute} [:option {:value (name attribute)} (fallback-labels attribute)])]]
      [:div.zoom-preference-types
-      [type-picker "Source fixture type" 0 options (first pair) pending?]
-      [type-picker "Target fixture type" 1 options (second pair) pending?]]
+      [type-picker (str "Source" type-label) 0 options (first pair) pending?]
+      [type-picker (str "Target" type-label) 1 options (second pair) pending?]]
      (if ready?
        [:<>
         [order-list attribute order pending?]
