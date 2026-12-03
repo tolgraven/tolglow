@@ -3,6 +3,8 @@
   edits and transport stop, read back from captured DMX universes (#479)."
   (:require [clojure.test :refer [deftest is testing]]
             [afterglow.control.bindings :as bindings]
+            [afterglow.control.codecs.push-2 :as push-2-codec]
+            [afterglow.control.devices.session :as device-session]
             [afterglow.control.model :as control]
             [afterglow.render.layers :as layers]
             [tolglow.compiler :as compiler]
@@ -486,6 +488,59 @@
         (is (= [:rejected :held-cue]
                ((juxt :status :code) (accept-or-refuse rt {:op :cue-stage/open :cue-id :pinned-out :source operator}))))
         (is (= :accepted (:status (accept-or-refuse rt {:op :cue-stage/open :cue-id :current-look :source operator}))))))))
+
+(deftest push-pads-resolve-the-same-momentary-blackout-as-studio
+  (let [mask (post/group-blackout :blackout)
+        ordinary (wash :blackout mud :version 2)
+        pinned (cue :effect-only 1000 :effect-id :blackout :effect-version 1 :selector {:fixture-ids [:a]})
+        current (cue :current-look 1 :effect-id :blackout :launch-mode :held)
+        show-model (-> (model [ordinary (wash :under mud)] [(cue :under 0) pinned current])
+                       (assoc-in [:registry :versions [:effects :blackout 1]] mask)
+                       (assoc-in [:pages :main :cells] {[0 0] :effect-only [1 0] :current-look}))]
+    (doseq [[kind label options] [[:push-2 "Push 2 with Shift" {}]
+                                  [:push-3 "Push 3 basic" {:launch-mode :persistent}]
+                                  [:push-3 "Push 3 expressive" {:launch-mode :persistent :cue-gestures? true}]]]
+      (testing label
+        (with-runtime show-model true
+          (fn [rt]
+            (launch rt 0 :under)
+            (let [lit (universe rt)
+                  time (atom 0)
+                  receive (atom nil)
+                  submit! show/submit!
+                  launch-modes (fn [cue-id]
+                                 (into [] (comp (filter #(= cue-id (:cue-id %))) (map :launch-mode))
+                                       (:instances (show/snapshot rt))))
+                  push-3-options {:user-mode? true :expression-mode :poly-aftertouch
+                                  :layout {:pads {[0 0] {:channel 0 :note 36} [1 0] {:channel 0 :note 37}}}}
+                  transport {:open! #(reset! receive %) :send! (fn [_ _]) :close! (fn [_] (reset! receive nil))}
+                  midi-option (if (= :push-2 kind) :midi :transport)
+                  options (merge {:session-id "post-effects-push" :schedule! nil midi-option transport}
+                                 (when (= :push-3 kind) push-3-options) options)]
+              (with-redefs [show/now-ms (fn [_] @time)
+                            show/submit! (fn submit-and-tick
+                                           ([owner command] (submit-and-tick owner :command command nil))
+                                           ([owner type command] (submit-and-tick owner type command nil))
+                                           ([owner type command authority]
+                                            (let [receipt (submit! owner type command authority)]
+                                              (show/tick! owner (swap! time inc))
+                                              receipt)))]
+                (let [device (show/connect-device! rt kind options)]
+                  (when (= :push-2 kind)
+                    (doseq [index (range 128)]
+                      (@receive (assoc (push-2-codec/palette-write 0 index [index 0 0 31]) 6 4)))
+                    (@receive [0xb0 49 127]))
+                  (is (= [:effect-only] (:held-blackout-cue-ids (show/snapshot rt))))
+                  (@receive [0x90 36 127])
+                  (is (= (assoc lit 0 0 1 0 2 0) (universe rt)) "Only the selected fixture darkens")
+                  (is (= [:held] (launch-modes :effect-only)))
+                  (@receive [0x80 36 0])
+                  (is (empty? (running-ids rt :effect-only)))
+                  (is (= lit (universe rt)))
+                  (@receive [0x90 37 127])
+                  (@receive [0x80 37 0])
+                  (is (= [:persistent] (launch-modes :current-look)))
+                  (is (empty? (:errors (device-session/snapshot device)))))))))))))
 
 (deftest a-macro-launches-an-owned-slot-only-for-a-human-requester
   (doseq [[origin expected] [[{:adapter :agent :session-id "run"} 0] [{:adapter :web :session-id "studio"} 1]]]

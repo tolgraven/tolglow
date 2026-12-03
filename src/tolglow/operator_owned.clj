@@ -24,6 +24,11 @@
   (or (:blackout-mask? effect)
       (and (:operator-only? cue) (= :held (:launch-mode cue)))))
 
+(defn momentary-blackout-cue?
+  "Whether a cue's current or pinned effect requires a momentary pad."
+  [model cue]
+  (momentary-blackout? cue (registry/cue-effect (:registry model) cue)))
+
 (defn auto-excluded?
   "Whether the cue or its effect is a show control or requires an operator."
   [model cue-id]

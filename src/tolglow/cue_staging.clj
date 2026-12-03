@@ -151,9 +151,8 @@
   "Cues whose resolved definitions require a held pad instead of staging."
   [model]
   (->> (vals (get-in model [:registry :cues]))
-       (keep (fn [cue]
-               (when (operator-owned/momentary-blackout? cue (effect-definition model cue))
-                 (:id cue))))
+       (filter #(operator-owned/momentary-blackout-cue? model %))
+       (map :id)
        (sort-by str)
        vec))
 
