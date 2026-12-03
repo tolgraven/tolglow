@@ -1,0 +1,2919 @@
+{
+  "bridge": "loopback HTTP and shipped Max adapter with simulated LiveAPI",
+  "syntheticPalette": {
+    "a": 16726580,
+    "b": 16726644,
+    "blue": 1090798,
+    "white": 16777215
+  },
+  "launcher": "Tolglow launcher palette-review",
+  "scrollRow": 9,
+  "pads": [
+    {
+      "note": 36,
+      "name": "Ember",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 37,
+      "name": "Cue 57",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 38,
+      "name": "Cue 58",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 39,
+      "name": "Cue 59",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 40,
+      "name": "Cue 48",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 41,
+      "name": "Cue 49",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 42,
+      "name": "Cue 50",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 43,
+      "name": "Cue 51",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 44,
+      "name": "Cue 40",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 45,
+      "name": "Cue 41",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 46,
+      "name": "Cue 42",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 47,
+      "name": "Cue 43",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 48,
+      "name": "Cue 32",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 49,
+      "name": "Cue 33",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 50,
+      "name": "Cue 34",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 51,
+      "name": "Cue 35",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 52,
+      "name": "Cue 24",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 53,
+      "name": "Cue 25",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 54,
+      "name": "Cue 26",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 55,
+      "name": "Cue 27",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 56,
+      "name": "Cue 16",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 57,
+      "name": "Cue 17",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 58,
+      "name": "Cue 18",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 59,
+      "name": "Cue 19",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 60,
+      "name": "Cue 08",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 61,
+      "name": "Cue 09",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 62,
+      "name": "Cue 10",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 63,
+      "name": "Cue 11",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 64,
+      "name": "Cue 00",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 65,
+      "name": "Cue 01",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 66,
+      "name": "Cue 02",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 67,
+      "name": "Cue 03",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 68,
+      "name": "Cue 60",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 69,
+      "name": "Cue 61",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 70,
+      "name": "Cue 62",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 71,
+      "name": "Cue 63",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 72,
+      "name": "Cue 52",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 73,
+      "name": "Cue 53",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 74,
+      "name": "Cue 54",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 75,
+      "name": "Cue 55",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 76,
+      "name": "Cue 44",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 77,
+      "name": "Cue 45",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 78,
+      "name": "Cue 46",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 79,
+      "name": "Cue 47",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 80,
+      "name": "Cue 36",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 81,
+      "name": "Cue 37",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 82,
+      "name": "Cue 38",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 83,
+      "name": "Cue 39",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 84,
+      "name": "Cue 28",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 85,
+      "name": "Cue 29",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 86,
+      "name": "Cue 30",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 87,
+      "name": "Cue 31",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 88,
+      "name": "Cue 20",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 89,
+      "name": "Cue 21",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 90,
+      "name": "Cue 22",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 91,
+      "name": "Cue 23",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 92,
+      "name": "Cue 12",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 93,
+      "name": "Cue 13",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 94,
+      "name": "Cue 14",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 95,
+      "name": "Cue 15",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 96,
+      "name": "Cue 04",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 97,
+      "name": "Cue 05",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 98,
+      "name": "Cue 06",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 99,
+      "name": "Cue 07",
+      "color": 16726580,
+      "chains": 1
+    }
+  ],
+  "revision": "1e37b88ebd8b133999e8fafc0b5483ef66c4d7d8",
+  "request": {
+    "note": 36,
+    "color": 16726640
+  },
+  "editedPad": {
+    "note": 36,
+    "name": "Ember",
+    "color": 16726580,
+    "chains": 1
+  },
+  "editedPads": [
+    {
+      "note": 36,
+      "name": "Ember",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 37,
+      "name": "Cue 57",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 38,
+      "name": "Cue 58",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 39,
+      "name": "Cue 59",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 40,
+      "name": "Cue 48",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 41,
+      "name": "Cue 49",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 42,
+      "name": "Cue 50",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 43,
+      "name": "Cue 51",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 44,
+      "name": "Cue 40",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 45,
+      "name": "Cue 41",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 46,
+      "name": "Cue 42",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 47,
+      "name": "Cue 43",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 48,
+      "name": "Cue 32",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 49,
+      "name": "Cue 33",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 50,
+      "name": "Cue 34",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 51,
+      "name": "Cue 35",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 52,
+      "name": "Cue 24",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 53,
+      "name": "Cue 25",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 54,
+      "name": "Cue 26",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 55,
+      "name": "Cue 27",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 56,
+      "name": "Cue 16",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 57,
+      "name": "Cue 17",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 58,
+      "name": "Cue 18",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 59,
+      "name": "Cue 19",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 60,
+      "name": "Cue 08",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 61,
+      "name": "Cue 09",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 62,
+      "name": "Cue 10",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 63,
+      "name": "Cue 11",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 64,
+      "name": "Cue 00",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 65,
+      "name": "Cue 01",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 66,
+      "name": "Cue 02",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 67,
+      "name": "Cue 03",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 68,
+      "name": "Cue 60",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 69,
+      "name": "Cue 61",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 70,
+      "name": "Cue 62",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 71,
+      "name": "Cue 63",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 72,
+      "name": "Cue 52",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 73,
+      "name": "Cue 53",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 74,
+      "name": "Cue 54",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 75,
+      "name": "Cue 55",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 76,
+      "name": "Cue 44",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 77,
+      "name": "Cue 45",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 78,
+      "name": "Cue 46",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 79,
+      "name": "Cue 47",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 80,
+      "name": "Cue 36",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 81,
+      "name": "Cue 37",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 82,
+      "name": "Cue 38",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 83,
+      "name": "Cue 39",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 84,
+      "name": "Cue 28",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 85,
+      "name": "Cue 29",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 86,
+      "name": "Cue 30",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 87,
+      "name": "Cue 31",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 88,
+      "name": "Cue 20",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 89,
+      "name": "Cue 21",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 90,
+      "name": "Cue 22",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 91,
+      "name": "Cue 23",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 92,
+      "name": "Cue 12",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 93,
+      "name": "Cue 13",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 94,
+      "name": "Cue 14",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 95,
+      "name": "Cue 15",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 96,
+      "name": "Cue 04",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 97,
+      "name": "Cue 05",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 98,
+      "name": "Cue 06",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 99,
+      "name": "Cue 07",
+      "color": 16726580,
+      "chains": 1
+    }
+  ],
+  "repeatedPads": [
+    {
+      "note": 36,
+      "name": "Ember",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 37,
+      "name": "Cue 57",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 38,
+      "name": "Cue 58",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 39,
+      "name": "Cue 59",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 40,
+      "name": "Cue 48",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 41,
+      "name": "Cue 49",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 42,
+      "name": "Cue 50",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 43,
+      "name": "Cue 51",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 44,
+      "name": "Cue 40",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 45,
+      "name": "Cue 41",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 46,
+      "name": "Cue 42",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 47,
+      "name": "Cue 43",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 48,
+      "name": "Cue 32",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 49,
+      "name": "Cue 33",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 50,
+      "name": "Cue 34",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 51,
+      "name": "Cue 35",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 52,
+      "name": "Cue 24",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 53,
+      "name": "Cue 25",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 54,
+      "name": "Cue 26",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 55,
+      "name": "Cue 27",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 56,
+      "name": "Cue 16",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 57,
+      "name": "Cue 17",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 58,
+      "name": "Cue 18",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 59,
+      "name": "Cue 19",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 60,
+      "name": "Cue 08",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 61,
+      "name": "Cue 09",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 62,
+      "name": "Cue 10",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 63,
+      "name": "Cue 11",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 64,
+      "name": "Cue 00",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 65,
+      "name": "Cue 01",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 66,
+      "name": "Cue 02",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 67,
+      "name": "Cue 03",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 68,
+      "name": "Cue 60",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 69,
+      "name": "Cue 61",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 70,
+      "name": "Cue 62",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 71,
+      "name": "Cue 63",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 72,
+      "name": "Cue 52",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 73,
+      "name": "Cue 53",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 74,
+      "name": "Cue 54",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 75,
+      "name": "Cue 55",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 76,
+      "name": "Cue 44",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 77,
+      "name": "Cue 45",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 78,
+      "name": "Cue 46",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 79,
+      "name": "Cue 47",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 80,
+      "name": "Cue 36",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 81,
+      "name": "Cue 37",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 82,
+      "name": "Cue 38",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 83,
+      "name": "Cue 39",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 84,
+      "name": "Cue 28",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 85,
+      "name": "Cue 29",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 86,
+      "name": "Cue 30",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 87,
+      "name": "Cue 31",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 88,
+      "name": "Cue 20",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 89,
+      "name": "Cue 21",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 90,
+      "name": "Cue 22",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 91,
+      "name": "Cue 23",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 92,
+      "name": "Cue 12",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 93,
+      "name": "Cue 13",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 94,
+      "name": "Cue 14",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 95,
+      "name": "Cue 15",
+      "color": 16726580,
+      "chains": 1
+    },
+    {
+      "note": 96,
+      "name": "Cue 04",
+      "color": 16777215,
+      "chains": 1
+    },
+    {
+      "note": 97,
+      "name": "Cue 05",
+      "color": 1090798,
+      "chains": 1
+    },
+    {
+      "note": 98,
+      "name": "Cue 06",
+      "color": 16726644,
+      "chains": 1
+    },
+    {
+      "note": 99,
+      "name": "Cue 07",
+      "color": 16726580,
+      "chains": 1
+    }
+  ],
+  "paletteBytes": {
+    "initial": [
+      {
+        "note": 36,
+        "name": "Ember",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 37,
+        "name": "Cue 57",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 38,
+        "name": "Cue 58",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 39,
+        "name": "Cue 59",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 40,
+        "name": "Cue 48",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 41,
+        "name": "Cue 49",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 42,
+        "name": "Cue 50",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 43,
+        "name": "Cue 51",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 44,
+        "name": "Cue 40",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 45,
+        "name": "Cue 41",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 46,
+        "name": "Cue 42",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 47,
+        "name": "Cue 43",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 48,
+        "name": "Cue 32",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 49,
+        "name": "Cue 33",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 50,
+        "name": "Cue 34",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 51,
+        "name": "Cue 35",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 52,
+        "name": "Cue 24",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 53,
+        "name": "Cue 25",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 54,
+        "name": "Cue 26",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 55,
+        "name": "Cue 27",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 56,
+        "name": "Cue 16",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 57,
+        "name": "Cue 17",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 58,
+        "name": "Cue 18",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 59,
+        "name": "Cue 19",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 60,
+        "name": "Cue 08",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 61,
+        "name": "Cue 09",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 62,
+        "name": "Cue 10",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 63,
+        "name": "Cue 11",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 64,
+        "name": "Cue 00",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 65,
+        "name": "Cue 01",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 66,
+        "name": "Cue 02",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 67,
+        "name": "Cue 03",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 68,
+        "name": "Cue 60",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 69,
+        "name": "Cue 61",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 70,
+        "name": "Cue 62",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 71,
+        "name": "Cue 63",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 72,
+        "name": "Cue 52",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 73,
+        "name": "Cue 53",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 74,
+        "name": "Cue 54",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 75,
+        "name": "Cue 55",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 76,
+        "name": "Cue 44",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 77,
+        "name": "Cue 45",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 78,
+        "name": "Cue 46",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 79,
+        "name": "Cue 47",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 80,
+        "name": "Cue 36",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 81,
+        "name": "Cue 37",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 82,
+        "name": "Cue 38",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 83,
+        "name": "Cue 39",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 84,
+        "name": "Cue 28",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 85,
+        "name": "Cue 29",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 86,
+        "name": "Cue 30",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 87,
+        "name": "Cue 31",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 88,
+        "name": "Cue 20",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 89,
+        "name": "Cue 21",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 90,
+        "name": "Cue 22",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 91,
+        "name": "Cue 23",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 92,
+        "name": "Cue 12",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 93,
+        "name": "Cue 13",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 94,
+        "name": "Cue 14",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 95,
+        "name": "Cue 15",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 96,
+        "name": "Cue 04",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 97,
+        "name": "Cue 05",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 98,
+        "name": "Cue 06",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 99,
+        "name": "Cue 07",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      }
+    ],
+    "edited": [
+      {
+        "note": 36,
+        "name": "Ember",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 37,
+        "name": "Cue 57",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 38,
+        "name": "Cue 58",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 39,
+        "name": "Cue 59",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 40,
+        "name": "Cue 48",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 41,
+        "name": "Cue 49",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 42,
+        "name": "Cue 50",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 43,
+        "name": "Cue 51",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 44,
+        "name": "Cue 40",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 45,
+        "name": "Cue 41",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 46,
+        "name": "Cue 42",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 47,
+        "name": "Cue 43",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 48,
+        "name": "Cue 32",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 49,
+        "name": "Cue 33",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 50,
+        "name": "Cue 34",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 51,
+        "name": "Cue 35",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 52,
+        "name": "Cue 24",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 53,
+        "name": "Cue 25",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 54,
+        "name": "Cue 26",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 55,
+        "name": "Cue 27",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 56,
+        "name": "Cue 16",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 57,
+        "name": "Cue 17",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 58,
+        "name": "Cue 18",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 59,
+        "name": "Cue 19",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 60,
+        "name": "Cue 08",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 61,
+        "name": "Cue 09",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 62,
+        "name": "Cue 10",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 63,
+        "name": "Cue 11",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 64,
+        "name": "Cue 00",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 65,
+        "name": "Cue 01",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 66,
+        "name": "Cue 02",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 67,
+        "name": "Cue 03",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 68,
+        "name": "Cue 60",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 69,
+        "name": "Cue 61",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 70,
+        "name": "Cue 62",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 71,
+        "name": "Cue 63",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 72,
+        "name": "Cue 52",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 73,
+        "name": "Cue 53",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 74,
+        "name": "Cue 54",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 75,
+        "name": "Cue 55",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 76,
+        "name": "Cue 44",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 77,
+        "name": "Cue 45",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 78,
+        "name": "Cue 46",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 79,
+        "name": "Cue 47",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 80,
+        "name": "Cue 36",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 81,
+        "name": "Cue 37",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 82,
+        "name": "Cue 38",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 83,
+        "name": "Cue 39",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 84,
+        "name": "Cue 28",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 85,
+        "name": "Cue 29",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 86,
+        "name": "Cue 30",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 87,
+        "name": "Cue 31",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 88,
+        "name": "Cue 20",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 89,
+        "name": "Cue 21",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 90,
+        "name": "Cue 22",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 91,
+        "name": "Cue 23",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 92,
+        "name": "Cue 12",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 93,
+        "name": "Cue 13",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 94,
+        "name": "Cue 14",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 95,
+        "name": "Cue 15",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 96,
+        "name": "Cue 04",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 97,
+        "name": "Cue 05",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 98,
+        "name": "Cue 06",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 99,
+        "name": "Cue 07",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      }
+    ],
+    "repeated": [
+      {
+        "note": 36,
+        "name": "Ember",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 37,
+        "name": "Cue 57",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 38,
+        "name": "Cue 58",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 39,
+        "name": "Cue 59",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 40,
+        "name": "Cue 48",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 41,
+        "name": "Cue 49",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 42,
+        "name": "Cue 50",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 43,
+        "name": "Cue 51",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 44,
+        "name": "Cue 40",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 45,
+        "name": "Cue 41",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 46,
+        "name": "Cue 42",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 47,
+        "name": "Cue 43",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 48,
+        "name": "Cue 32",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 49,
+        "name": "Cue 33",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 50,
+        "name": "Cue 34",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 51,
+        "name": "Cue 35",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 52,
+        "name": "Cue 24",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 53,
+        "name": "Cue 25",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 54,
+        "name": "Cue 26",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 55,
+        "name": "Cue 27",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 56,
+        "name": "Cue 16",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 57,
+        "name": "Cue 17",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 58,
+        "name": "Cue 18",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 59,
+        "name": "Cue 19",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 60,
+        "name": "Cue 08",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 61,
+        "name": "Cue 09",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 62,
+        "name": "Cue 10",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 63,
+        "name": "Cue 11",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 64,
+        "name": "Cue 00",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 65,
+        "name": "Cue 01",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 66,
+        "name": "Cue 02",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 67,
+        "name": "Cue 03",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 68,
+        "name": "Cue 60",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 69,
+        "name": "Cue 61",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 70,
+        "name": "Cue 62",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 71,
+        "name": "Cue 63",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 72,
+        "name": "Cue 52",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 73,
+        "name": "Cue 53",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 74,
+        "name": "Cue 54",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 75,
+        "name": "Cue 55",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 76,
+        "name": "Cue 44",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 77,
+        "name": "Cue 45",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 78,
+        "name": "Cue 46",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 79,
+        "name": "Cue 47",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 80,
+        "name": "Cue 36",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 81,
+        "name": "Cue 37",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 82,
+        "name": "Cue 38",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 83,
+        "name": "Cue 39",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 84,
+        "name": "Cue 28",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 85,
+        "name": "Cue 29",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 86,
+        "name": "Cue 30",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 87,
+        "name": "Cue 31",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 88,
+        "name": "Cue 20",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 89,
+        "name": "Cue 21",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 90,
+        "name": "Cue 22",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 91,
+        "name": "Cue 23",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 92,
+        "name": "Cue 12",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 93,
+        "name": "Cue 13",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 94,
+        "name": "Cue 14",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 95,
+        "name": "Cue 15",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      },
+      {
+        "note": 96,
+        "name": "Cue 04",
+        "rgb": [
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "note": 97,
+        "name": "Cue 05",
+        "rgb": [
+          16,
+          164,
+          238
+        ]
+      },
+      {
+        "note": 98,
+        "name": "Cue 06",
+        "rgb": [
+          255,
+          58,
+          116
+        ]
+      },
+      {
+        "note": 99,
+        "name": "Cue 07",
+        "rgb": [
+          255,
+          58,
+          52
+        ]
+      }
+    ]
+  },
+  "colorWrites": [],
+  "duplicateRequest": "same receipt, zero writes",
+  "unrelatedTrack": "Bass"
+}
