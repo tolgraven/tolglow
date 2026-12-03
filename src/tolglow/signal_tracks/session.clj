@@ -17,10 +17,15 @@
 
 (defn- active? [capture] (#{:armed :launched :saving :save-failed} (:phase capture)))
 
+(defn- terminal-capture [capture phase message]
+  (when-not (= :expired phase)
+    (-> capture (dissoc :writer :launch-reply :save-reply :bundle)
+        (assoc :phase phase :message message))))
+
 (defn- end-capture! [state capture phase message]
-  (when-let [writer (:writer capture)] (recorder/cancel! writer))
-  (reset! state (-> capture (dissoc :writer :launch-reply :save-reply :bundle)
-                    (assoc :phase phase :message message))))
+  (try (when-let [writer (:writer capture)] (recorder/cancel! writer))
+       (finally (compare-and-set! state capture (terminal-capture capture phase message))))
+  @state)
 
 (defn- settlement [runtime expected {:keys [phase writer launch-reply save-reply identity launch-id] :as capture}]
   (cond
@@ -50,11 +55,8 @@
   (let [capture @state
         {:keys [phase message] :as settled} (settlement runtime identity capture)]
     (case phase
-      :expired (do (try (when-let [writer (:writer capture)] (recorder/cancel! writer))
-                        (finally (reset! state nil)))
-                   nil)
       :save-failed (reset! state (merge (dissoc capture :save-reply) settled))
-      (:saved :failed) (end-capture! state capture phase message)
+      (:expired :saved :failed) (end-capture! state capture phase message)
       capture)))
 
 (defn- projection [runtime capture]
@@ -98,6 +100,14 @@
                     (if (= @source view) @source (vreset! source view))))
        :sample! (fn [_] (action! runtime :status {}))})))
 
+(defn- abandon-writer [runtime state id]
+  (fn []
+    (let [capture @state]
+      (when (and (= id (:id capture)) (= :launched (:phase capture)))
+        (let [{:keys [phase message]} (settlement runtime (identity-of runtime) capture)]
+          (when (#{:expired :failed} phase)
+            #(compare-and-set! state capture (terminal-capture capture phase message))))))))
+
 (defn submit!
   "Submit an ordinary show command, attaching a recorder just before the
   matching armed launch is queued. The command ID and cue semantics are unchanged."
@@ -111,7 +121,8 @@
           (if (and (= id token) (= :armed phase) (= session-id (get-in command [:source :session-id]))
                    (= cue-id (:id (cue runtime (:cue-id command)))) (= identity (identity-of runtime)))
             (let [launch-id (:command-id command)
-                  writer (try (recorder/attach-run! runtime {:id id :launch-command-id launch-id :sources (:sources capture)})
+                  writer (try (recorder/attach-run! runtime {:id id :launch-command-id launch-id :sources (:sources capture)
+                                                            ::recorder/abandon (abandon-writer runtime state id)})
                               (catch Exception error (end-capture! state capture :failed (ex-message error)) nil))]
               (if writer
                 (let [receipt (show/submit! runtime :command (assoc command :expected-epoch (:epoch identity)))]
