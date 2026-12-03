@@ -58,11 +58,13 @@
                                (if transit? (transit/encode %) (json/write-str (json-data %)))))))
         response))))
 
+(def ^:private block-query-path "/api/translation/blocks/query")
+
 (defn- read-body-text [request]
   (with-open [reader (io/reader (or (:body request) (java.io.StringReader. "")) :encoding "UTF-8")]
     (let [buffer (char-array 4096) text (StringBuilder.)
           limit (cond
-                  (#{"/api/import" "/api/fixtures/import" "/api/fixtures/publish"} (:uri request)) (* 32 1024 1024)
+                  (#{"/api/import" "/api/fixtures/import" "/api/fixtures/publish" block-query-path} (:uri request)) (* 32 1024 1024)
                   (= "/api/workspaces/write" (:uri request)) (* 13 1024 1024)
                   :else 262144)]
       (loop []
@@ -138,9 +140,12 @@
 
 (defn- wrap-api-body [handler]
   (fn [request]
-    (let [text (read-body-text request)
-          mime (some-> (get-in request [:headers "content-type"]) (str/split #";" 2) first str/trim str/lower-case)
+    (let [mime (some-> (get-in request [:headers "content-type"]) (str/split #";" 2) first str/trim str/lower-case)
           transit? (= mime transit-type)
+          _ (when (and (= block-query-path (:uri request)) (not transit?))
+              (throw (ex-info "Block assignments require typed Transit input"
+                              {:http/status 415 :code :transit-required})))
+          text (read-body-text request)
           decoded (cond transit? (transit/decode-command text)
                      (str/blank? text) {}
                      :else (json/read-str text :key-fn keyword))
@@ -149,6 +154,7 @@
                  {:source text}
                  decoded)
           form? (and (or (not transit?) (= "studio-v1" (get-in request [:headers "x-tolglow-form"])))
+                     (not= block-query-path (:uri request))
                      (not (str/starts-with? (:uri request) "/api/fixtures/")))
           params (cond
                    (str/starts-with? (:uri request) "/api/show/checkpoints/")
@@ -543,7 +549,7 @@
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
 (defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
-                             app-agent! checkpoint! cue-variation-preview!
+                             app-agent! checkpoint! cue-variation-preview! block-assignment-query!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! parameter-frames!]
                      :or {material-preview! materials/preview}}]
@@ -600,7 +606,9 @@
    (post-actions "/api/live-runs/" live-runs! ok {"sync" :sync} "Run record unavailable")
    (post-actions "/api/parameter-frames/" parameter-frames! ok {"subscribe" :subscribe "unsubscribe" :unsubscribe}
                  "Parameter frames unavailable")
-   {"/api/cue-variations/preview"
+   {block-query-path
+    (available block-assignment-query! "Block assignments unavailable" #(ok (block-assignment-query! (:json-params %))))
+    "/api/cue-variations/preview"
     (available cue-variation-preview! "Cue variations unavailable" #(ok (cue-variation-preview! (:json-params %))))
     "/api/materials/preview" #(ok (material-preview! (:json-params %)))
     "/api/variable-block/sources" (available variable-sources! "Show variables unavailable" #(ok (variable-sources! (:json-params %))))

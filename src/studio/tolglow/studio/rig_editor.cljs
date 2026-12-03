@@ -9,6 +9,7 @@
             [tolglow.rig.placement :as placement]
             [tolglow.studio.rig-placement :as rp]
             [tolglow.studio.rig-fields :as fields]
+            [tolglow.studio.rig-translation :as translation]
             [tolglow.studio.camera-controls :as camera]
             [tolglow.studio.spatial-preview :as spatial-preview]
             [tolglow.studio.video-surface-handles :as surface-handles]
@@ -631,4 +632,4 @@
   (r/create-class
     {:display-name "rig-and-path-editor"
      :component-did-mount (fn [_] (rf/dispatch [:rig-editor/open]))
-     :reagent-render (fn [db] [:<> [zoom-preferences/panel] [editor-panel db]])}))
+     :reagent-render (fn [db] [:<> [zoom-preferences/panel] [translation/panel] [editor-panel db]])}))

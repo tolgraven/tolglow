@@ -606,10 +606,9 @@
      [(density-proposal model patch (budget/planning-context model patch)
                         id effect cue entries target-ids by-source report)])))
 
-(defn- density-block-candidates
-  [model {:keys [source-heads target-layouts effect cue]}]
-  (let [base (dissoc (result-base :density nil) :target-id)
-        fail #(assoc base :reason %)]
+(defn- block-assignment-plan
+  [model base {:keys [source-heads target-layouts effect cue]}]
+  (let [fail #(assoc base :reason %)]
     (cond
       (not (and (vector? source-heads) (block-mapping? source-heads target-layouts)))
       (fail :invalid-block-mapping)
@@ -635,11 +634,31 @@
                   blocks (pixel-blocks rig ids target-layouts)]
               (if-not (every? some? blocks)
                 (fail :incompatible-pixel-layout)
-                (audition-density model base :blocks effect cue entries
-                                  (into [] (mapcat :target-ids) blocks)
-                                  (into {} (map (juxt :source-id :target-ids)) blocks) blocks)))))
+                {:entries entries :blocks blocks :target-ids (into [] (mapcat :target-ids) blocks)}))))
         (catch clojure.lang.ExceptionInfo error
           (candidate-error base error))))))
+
+(defn prepare-block-assignment
+  "Check named-head to whole-layout assignment and return its target IDs.
+  Preparation is structural. Use candidates to audition a mapped effect."
+  [model request]
+  (let [base (dissoc (result-base :density nil) :target-id)
+        {:keys [blocks target-ids] :as plan} (block-assignment-plan model base request)]
+    (if blocks
+      (candidate-results (assoc base :target-ids target-ids) [{:id :blocks :report blocks}])
+      plan)))
+
+(defn- density-block-candidates
+  [model {:keys [effect cue] :as request}]
+  (let [base (dissoc (result-base :density nil) :target-id)
+        {:keys [entries blocks target-ids] :as plan} (block-assignment-plan model base request)]
+    (if blocks
+      (try
+        (audition-density model base :blocks effect cue entries target-ids
+                          (into {} (map (juxt :source-id :target-ids)) blocks) blocks)
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error)))
+      plan)))
 
 (defn- pixel-sample? [point]
   (and (map? point) (= #{:layout-id :pixel-index} (set (keys point)))
