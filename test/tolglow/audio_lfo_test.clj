@@ -7,6 +7,7 @@
             [afterglow.render.ir :as ir]
             [clojure.test :refer [deftest is testing]]
             [tolglow.audio-lfo :as lfo]
+            [tolglow.audio.capture :as capture]
             [tolglow.audio.fixtures :as fixtures]
             [tolglow.audio.shape :as shape]
             [tolglow.audio.shape-worker :as shape-worker]
@@ -16,7 +17,8 @@
             [tolglow.knobs :as knobs]
             [tolglow.modulation-test :as fixture]
             [tolglow.show :as show]
-            [tolglow.signals :as signals]))
+            [tolglow.signals :as signals])
+  (:import [java.util.concurrent LinkedBlockingQueue]))
 
 (def ^:private settings {:points 8 :morph {:beats 4} :curve :linear})
 
@@ -204,6 +206,17 @@
     (is (= recreated (lfo/admit recreated {:bass (extraction model ramp 5)})))
     (is (= ramp (:to (state (lfo/admit recreated {:bass (extraction recreated ramp 1)})))))))
 
+(deftest mailbox-keeps-the-current-generation-when-an-older-window-finishes
+  (let [original (configured (assoc settings :band :full))
+        current (-> original
+                    (lfo/configure {:lfo-id :bass :config {:band :bass}})
+                    (lfo/configure {:lfo-id :bass :config {:band :full}}))
+        stale {:bass (extraction original square 8)}
+        fresh {:bass (extraction current ramp 1)}]
+    (is (= fresh (lfo/collect-extractions current fresh stale)))
+    (is (= fresh (lfo/collect-extractions current stale fresh)) "the new generation restarts the sequence")
+    (is (= fresh (lfo/collect-extractions current fresh {:bass (extraction current square 0)})))))
+
 (deftest a-shape-every-bar-keeps-one-registry-version
   (let [model (reduce (fn [m i]
                         (lfo/admit (at-beat m (* 4.0 i))
@@ -318,13 +331,16 @@
    :params {:level {:type :number :default 0.0 :bounds [0.0 1.0]}}
    :outputs {:dimmer {:op :param :key :level}}})
 
-(defn- capture-runtime []
-  (show/create-runtime
-   {:model (control/new-show {:show-id :audio-lfo-retune :time-ms 0.0
-                              :transport {:playing? true :bpm 120.0 :beat 8.0 :time-ms 0.0}
-                              :registry {:effects {:wash wash} :cues {:wash {:id :wash :effect-id :wash :version 1}}}
-                              :rig {:fixtures [{:id :head :universe 1 :address 1 :channels {:dimmer 1}}]}})
-    :workspace-options nil :recovery false :workers 1 :sink {:send! (fn [_ _])}}))
+(defn- capture-runtime
+  ([] (capture-runtime {}))
+  ([options]
+   (show/create-runtime
+    (merge {:model (control/new-show {:show-id :audio-lfo-retune :time-ms 0.0
+                                     :transport {:playing? true :bpm 120.0 :beat 8.0 :time-ms 0.0}
+                                     :registry {:effects {:wash wash} :cues {:wash {:id :wash :effect-id :wash :version 1}}}
+                                     :rig {:fixtures [{:id :head :universe 1 :address 1 :channels {:dimmer 1}}]}})
+            :workspace-options nil :recovery false :workers 1 :sink {:send! (fn [_ _])}}
+           options))))
 
 (defn- at! [rt time kind payload]
   (let [reply (show/submit! rt kind payload)]
@@ -384,6 +400,46 @@
       (is (= 191 (:fresh-start result)) "the fresh morph starts at the value showing")
       (is (= {:status :ok :commits 2 :to ramp} (dissoc (:fresh result) :last)))
       (is (= 1 (get-in result [:fresh :last :seq]))))))
+
+(deftest restarting-with-an-active-capture-refuses-the-old-owners-window
+  (let [blocks (LinkedBlockingQueue.)
+        closed (atom 0)
+        bytes (fixtures/pcm16-bytes (fixtures/passage :delay-synth {:sample-rate 8000.0 :bpm 120.0 :bars 2}))
+        source (pcm-source bytes 800 closed)
+        controlled (assoc source :read! (fn [buffer offset length]
+                                         (if (= :eof (.take blocks))
+                                           -1
+                                           ((:read! source) buffer offset length))))
+        rt (capture-runtime {:audio-options {:open-source! (constantly controlled)}})
+        entered (promise)
+        release (promise)
+        finish-job shape/finish-job]
+    (try
+      (at! rt 0.0 :command {:op :audio-lfo/configure :lfo-id :bass
+                           :config (assoc settings :band :full :window {:beats 1})})
+      (with-redefs [shape/finish-job (fn [job]
+                                     (deliver entered (:window job))
+                                     (deref release 5000 nil)
+                                     (finish-job job))]
+        (let [owner (connections/audio (:connections rt))
+              handle (connections/start-audio! (:connections rt)
+                                               {:default? true :sample-rate 8000.0 :block-frames 400}
+                                               (show/audio-callbacks rt))]
+          (dotimes [_ 11] (.offer blocks :block))
+          (is (= 8.0 (:start-beat (deref entered 5000 nil))))
+          (at! rt 10.0 :command {:op :show/restart})
+          (is (= 1 (:epoch (show/snapshot rt))))
+          (is (= (:run-id handle) (capture/active-run-id owner)))
+          (deliver release true)
+          (.offer blocks :eof)
+          (is (= :completed (:status (deref (:result handle) 5000 nil))))
+          (show/tick! rt 10.0)
+          (is (= {:status :waiting :commits 0}
+                 (select-keys (lfo/lfo-view (:model @(:state rt)) :bass) [:status :commits])))))
+      (finally
+        (deliver release true)
+        (.offer blocks :eof)
+        (show/stop! rt)))))
 
 (deftest restored-shows-take-the-next-window-from-their-new-capture
   (doseq [legacy? [false true]]

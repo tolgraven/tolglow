@@ -190,9 +190,27 @@
           (update :commits (fnil inc 0)))
       lfo)))
 
-(defn- newer? [lfo extraction]
-  (let [{:keys [run-id seq]} (:source-seq lfo)]
-    (or (not= run-id (:run-id extraction)) (nil? seq) (> (:seq extraction) seq))))
+(defn- newer? [{:keys [run-id seq]} extraction]
+  (or (not= run-id (:run-id extraction)) (nil? seq) (> (:seq extraction) seq)))
+
+(defn- current-extraction? [lfo extraction]
+  (and lfo (map? extraction) (integer? (:seq extraction))
+       (= (:extractor-generation extraction) (:extractor-generation lfo 0))
+       (= (:spec-digest extraction) (spec-digest (:config lfo)))))
+
+(defn collect-extractions
+  "Coalesce worker results before admission. An obsolete result must never
+  displace a pending window from the current extractor."
+  [model pending shapes]
+  (reduce-kv (fn [pending id extraction]
+               (let [lfo (get-in model [:audio-lfos :lfos id])
+                     queued (get pending id)]
+                 (if (and (current-extraction? lfo extraction)
+                          (newer? (:source-seq lfo) extraction)
+                          (or (not (current-extraction? lfo queued)) (newer? queued extraction)))
+                   (assoc pending id extraction)
+                   pending)))
+             (or pending {}) (or shapes {})))
 
 (defn admit
   "Commit the latest extraction per LFO from the capture worker. Extractions
@@ -203,10 +221,7 @@
         model-meter (meter model)]
     (reduce-kv (fn [model id extraction]
                  (let [lfo (get-in model [:audio-lfos :lfos id])]
-                   (if (and lfo (map? extraction) (integer? (:seq extraction))
-                            (= (:extractor-generation extraction) (:extractor-generation lfo 0))
-                            (= (:spec-digest extraction) (spec-digest (:config lfo)))
-                            (newer? lfo extraction))
+                   (if (and (current-extraction? lfo extraction) (newer? (:source-seq lfo) extraction))
                      (let [updated (commit lfo extraction beat model-meter)
                            model (assoc-in model [:audio-lfos :lfos id] updated)]
                        (if (= (:to updated) (:to lfo)) model (publish-waveform model updated)))
