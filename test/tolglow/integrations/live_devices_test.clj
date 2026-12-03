@@ -491,10 +491,11 @@
               running (atom true)
               owner (future (loop [beat 4.0 i 0]
                               (when @running
-                                (when (even? i)
-                                  (show/submit! rt :command {:op :param/set :instance-id a :param :level :value (min 1.0 (* i 0.001))}))
+                                (when (and (even? i) (<= i 1000))
+                                  (show/submit! rt :command {:op :param/set :instance-id a :param :level :value (* i 0.001)}))
                                 (show/tick! rt (long (* 500 beat)))
                                 (recur (+ beat 0.05) (inc i)))))
+              writer-started? (wait-for #(pos? @sent))
               callback (future (dotimes [i 500]
                                  (show/live-parameter-device-value! rt {:type :parameter-device-value :track-id track-id :slot (rand-int 13)
                                                                         :value (rand) :automation-state (rand-int 3)
@@ -503,7 +504,9 @@
           (try
             (is (not= ::timeout (deref callback 10000 ::timeout)) "the callback thread finished")
             (is (wait-for #(zero? (get-in (show/live-parameter-devices rt) [:inbox :queued]))) "the owner drained the inbox")
-            (is (wait-for #(pos? @sent)) "the first write entered its slow send")
+            (is writer-started? "the writer started before the inbound callbacks")
+            (is (wait-for #(> (get-in (show/live-parameter-devices rt) [:counts :mirrored] 0) 1))
+                "the owner queued another value while the first send was held")
             (reset! running false)
             (is (not= ::timeout (deref owner 10000 ::timeout)) "the owner kept cycling")
             (is (nil? (.findDeadlockedThreads (java.lang.management.ManagementFactory/getThreadMXBean))))
@@ -515,7 +518,8 @@
                        (wait-for #(= last-seq (get-in (show/live-parameter-devices rt) [:sends :last-seq]))))
                   "the final outbound sequence reached Live after the owner stopped"))
             (is (= 1 @writers) "one writer thread, however slow the sends")
-            (is (and (seq @levels) (apply < @levels)) "values reach Live in the order Tolglow accepted them (coalesced, never reordered)")
+            (is (zero? (get-in (show/live-parameter-devices rt) [:sends :failed] 0)) "the fake Live executed every send")
+            (is (and (< 1 (count @levels)) (apply < @levels)) "values reach Live in the order Tolglow accepted them (coalesced, never reordered)")
             (let [{:keys [counts cost inbox]} (show/live-parameter-devices rt)]
               (is (= 500 (:values cost)) "every value dequeued once")
               (is (nil? (:repeat counts)) "no value was handed to the decoder twice")
