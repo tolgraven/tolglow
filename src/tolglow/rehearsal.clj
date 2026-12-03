@@ -253,7 +253,7 @@
         audio (reduce (fn [features [{:keys [signal]} [_ _ value confidence gate?] position]]
                         (if (some #{signal} routing/audio-keys)
                           (let [pitch? (= :bass-pitch-hz signal)
-                                ;; An archived closed gate keeps the last Hz for the release envelope.
+                                ;; A recorded closed gate keeps the last Hz for the release envelope.
                                 measured (when-not (and pitch? (false? gate?)) value)]
                             (cond-> (assoc features signal measured)
                               (and position (not pitch?)) (assoc :confidence confidence)

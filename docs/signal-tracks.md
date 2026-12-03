@@ -39,8 +39,12 @@ New recordings use format 2. Each track keeps one `[sequence segment offset]`
 entry per row in `:row-order`. The sequence spans the recording, including
 controller writes from different sessions on the same beat. The offset gives
 the time of the resolving frame within its segment. It uses beats while the
-transport plays and show milliseconds while it is stopped. The track hash
-covers both the data rows and their order.
+transport plays and show milliseconds while it is stopped. A bass-pitch track
+also stores the indices of rows where the gate closed while routing retained
+the last pitch in Hz. Replay uses those rows to release the route at the
+recorded frame. The track hash covers the data rows, order and gate closures.
+Older tracks without gate information continue to infer an open gate from a
+positive pitch.
 
 Each tempo segment keeps its start beat, show time, BPM, play state and show
 epoch. A stop, seek, tempo change or epoch change opens a new segment.

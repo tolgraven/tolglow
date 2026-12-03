@@ -14,6 +14,7 @@
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
             [tolglow.repl.sessions :as repl-sessions]
+            [tolglow.routing :as routing]
             [tolglow.show :as show]
             [tolglow.show.recovery :as recovery]
             [tolglow.signal-tracks :as signal-tracks]
@@ -542,6 +543,60 @@
                 (is (= expected-value (live-value replay instance'))))
               (finally (show/stop! replay))))))
       (finally (show/stop! restored) (show/stop! rt)))))
+
+(deftest a-rehearsal-recording-replays-pitch-loss-and-reopening
+  (let [source "audio/bass-pitch-hz"
+        patch {:version 1 :id :pitch :revision 1
+               :sources {source {:kind :audio :range [20 180] :timeout {:beats 16}}}
+               :destinations {:wash {:cue-id :chorus-wash :param :level :range [0.0 1.0] :base 0.0 :combine :max}}
+               :routes [{:id :pitch-to-wash :source source :destination :wash}]}
+        p (assoc (control-passage :level []) :levels
+                 (mapv (fn [beat] {:beat beat :stem :bass :level 0.2}) [0.25 0.5 0.75 1.0]))
+        model (-> (passage/model (:bpm p)) (routing/save patch 0.0) (routing/set-enabled true 0.0))
+        pitch-at {125.0 {:bass-pitch-hz 60.0 :bass-pitch-confidence 0.76}
+                  250.0 {:bass-pitch-hz nil :bass-pitch-confidence 0.21}
+                  375.0 {:bass-pitch-hz 72.0 :bass-pitch-confidence 0.82}
+                  500.0 {:bass-pitch-hz nil :bass-pitch-confidence 0.19}}
+        callbacks show/audio-callbacks
+        record-take (fn [model pitch-at options]
+                      (with-redefs [show/audio-callbacks
+                                    (fn [runtime]
+                                      (update (callbacks runtime) :features!
+                                              (fn [publish!]
+                                                (fn [features]
+                                                  (publish! (merge features (get pitch-at (:time-ms features))))))))]
+                        (rehearsal/run-take p (assoc options :model model :record-signals? true))))
+        take (record-take model pitch-at {})
+        bundle (:signal-tracks take)
+        pitch (signal-tracks/track bundle source)
+        restored (wire/decode (wire/encode bundle))
+        playback (rehearsal/run-take p {:model model :signal-tracks restored})
+        level (fn [frame]
+                (some (fn [instance] (when (= :chorus-wash (:cue-id instance)) (get-in instance [:params :level])))
+                      (vals (:instances frame))))]
+    (is (= [[60.0 0.76] [60.0 0.21] [72.0 0.82] [72.0 0.19]] (mapv #(subvec % 2 4) (:rows pitch))))
+    (is (= #{1 3} (:closed-pitch-rows pitch)))
+    (is (= 4 (count (:rows (signal-tracks/track bundle "stem/bass/level")))))
+    (is (= bundle restored))
+    (is (signal-tracks/valid-track? (dissoc pitch :closed-pitch-rows)))
+    (is (not (signal-tracks/valid-track? (assoc pitch :closed-pitch-rows #{4}))))
+    (is (= [0.25 0.0 0.325 0.0] (mapv level (subvec (:frames take) 1 5))))
+    (is (= [0.25 0.0 0.325 0.0] (mapv level (subvec (:frames playback) 1 5))))
+    (is (= (digests take) (digests playback)))
+    (is (zero? (get-in playback [:signal-replay :undelivered])))
+    (let [bounded (signal-tracks/track (:signal-tracks (record-take model pitch-at {:max-rows 1})) source)]
+      (is (= 1 (count (:rows bounded))))
+      (is (= 3 (:dropped bounded)))
+      (is (:truncated? bounded))
+      (is (empty? (:closed-pitch-rows bounded))))
+    (let [model (routing/admit-audio model {:time-ms 0.0 :bass-pitch-hz 60.0 :bass-pitch-confidence 0.76})
+          pitch-at (assoc pitch-at 125.0 {:bass-pitch-hz nil :bass-pitch-confidence 0.21})
+          take (record-take model pitch-at {})
+          bundle (:signal-tracks take)
+          pitch (signal-tracks/track bundle source)
+          playback (rehearsal/run-take p {:model model :signal-tracks bundle})]
+      (is (= #{0 2} (:closed-pitch-rows pitch)) "the recording begins with a release of an already open gate")
+      (is (= (digests take) (digests playback))))))
 
 (deftest archived-audio-replay-keeps-feature-and-pitch-confidence
   (let [recording (:recording (version-one-fixture :ordered))
