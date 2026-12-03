@@ -660,6 +660,25 @@
                                                    (finally (show/stop! rt)))))
                                       "wake" ao/wake-reasons) [])))))
 
+(deftest research-examples-use-the-published-schedule-columns
+  (let [read-example #(json/read-str (slurp (io/file "docs/research/native-agent/examples" %)))
+        snapshot (read-example "observation.snapshot.json")
+        delta (read-example "observation.delta.json")
+        schedule (get snapshot "sched")
+        input {:runtime-id "reference" :frame-rate 40 :state {:model (red-show/model) :output {}}}
+        actual (ao/observe (ao/create-store) input {:profile :full :session "planner"})
+        columns (get-in actual ["sched" "legend"])]
+    (is (= (get-in actual ["run" "legend"]) (get-in snapshot ["run" "legend"])))
+    (is (= columns (get schedule "legend")))
+    (doseq [kind ["upcoming" "ramps"]
+            row (get schedule kind)]
+      (is (= (count (get columns kind)) (count row)) kind))
+    (let [ramps (some (fn [[op path rows]] (when (= [op path] ["set" ["sched" "ramps"]]) rows))
+                      (get delta "changes"))]
+      (is (seq ramps))
+      (doseq [row ramps]
+        (is (= (count (get columns "ramps")) (count row)))))))
+
 (deftest the-validator-rejects-what-the-schema-forbids
   (let [snap (wire (let [rt (runtime)]
                      (try (start-auto! rt) (ticks! rt 2 3) (show/agent-observation rt {})
