@@ -1,0 +1,9 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx800m -Djava.io.tmpdir=/dev/shm/tol1055-manifest.BmE4dS/tmp -Duser.home=/dev/shm/tol1055-manifest.BmE4dS/user
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx800m -Djava.io.tmpdir=/dev/shm/tol1055-manifest.BmE4dS/tmp -Duser.home=/dev/shm/tol1055-manifest.BmE4dS/user
+
+lein test tolglow.build-manifest-test
+
+lein test tolglow.signal-run-session-lifecycle-test
+
+Ran 10 tests containing 69 assertions.
+0 failures, 0 errors.

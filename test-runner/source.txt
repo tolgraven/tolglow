@@ -1,0 +1,9 @@
+Tolglow head 9b1bcec2411749382911b60c97527245e5426dee
+Master 0d39a60b0a585ae8faf781f9b48702df84994217
+Prospective merge tree bfcba7ce8a30cfe79bc2060e74657971c336d37a
+Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx800m -Djava.io.tmpdir=/dev/shm/tol1055-manifest.BmE4dS/tmp -Duser.home=/dev/shm/tol1055-manifest.BmE4dS/user
+openjdk version "17.0.21.1" 2026-11-17
+OpenJDK Runtime Environment Temurin-17.0.21.1+2 (build 17.0.21.1+2)
+OpenJDK 64-Bit Server VM Temurin-17.0.21.1+2 (build 17.0.21.1+2, mixed mode, emulated-client, sharing)
+lein -o test tolglow.build-manifest-test tolglow.signal-run-session-lifecycle-test
