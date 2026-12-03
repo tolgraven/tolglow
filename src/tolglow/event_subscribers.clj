@@ -451,7 +451,9 @@
             out (filter #(matches? % event) (get-in model [:event-subscribers :subscribers])))))
        {:model model :deliveries {}} events))))
 
-(defn- musical-definition? [entry]
+(defn musical-definition?
+  "Whether a cue or effect may appear in musical selectors or observations."
+  [entry]
   (and entry (not (operator-owned/definition? entry))))
 
 (defn candidates
