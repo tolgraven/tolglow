@@ -804,3 +804,27 @@
     (is (= [["reordered" :effect-not-carried] ["reordered" :selector-order-not-portable]
             ["invalid-page" :invalid-source-selector]]
            (mapv (juxt :event :reason) report)))))
+
+(deftest unfiltered-launches-retain-only-portable-source-definitions
+  (let [[source target] (scheduled-selector-models)
+        launch {:id "unfiltered" :op :effect/launch :at {:beat 1} :select {:pick :all}}
+        end {:id "unfiltered-end" :op :instance/end :at {:beat 2} :select {:pick :all}}
+        {:keys [ack posted model report]} (run-retargeted-schedule source target [launch end] 700.0)]
+    (is (= ["unfiltered"] (:event-ids ack)))
+    (is (= {:pick :all :ids [:global-retarget]} (:select (first posted))))
+    (is (= [:global-retarget] (mapv :effect-id (vals (:instances model)))))
+    (is (= [["unfiltered" :effect-not-carried] ["unfiltered-end" :instance-scope-not-portable]]
+           (mapv (juxt :event :reason) report)))))
+
+(deftest explicit-launch-ids-respect-source-selection-order
+  (let [[source target] (scheduled-selector-models)
+        source (update source :registry registry/publish :cues {:id :wash-a :effect-id :global})
+        event {:id "source-first" :op :cue/launch :at {:beat 1} :select {:ids [:wash-a "wash"] :pick :first}}
+        all (-> event (assoc :id "source-all") (assoc-in [:select :pick] :all))
+        random (-> event (assoc :id "source-random") (assoc-in [:select :pick] :random))
+        {:keys [ack posted model report]} (run-retargeted-schedule source target [event all random] 700.0)]
+    (is (= ["source-first"] (:event-ids ack)))
+    (is (= {:ids ["wash-retarget"] :pick :first} (:select (first posted))))
+    (is (= [:wash-retarget] (mapv :cue-id (vals (:instances model)))))
+    (is (= [["source-all" :selector-order-not-portable] ["source-random" :selector-order-not-portable]]
+           (mapv (juxt :event :reason) report)))))
