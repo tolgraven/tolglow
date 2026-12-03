@@ -509,13 +509,23 @@ test("the launcher never adopts Capture's cue track, and reports where pad hits 
 
 test("a chain colour Live snapped to its palette is not rewritten on the next setup; a changed cue colour is", () => {
   const live = liveSet({ tracks: [{ name: "Tolglow launcher page-1", drumRack: { 36: "Kick" } }], host: 0, launcher: true,
-    palette: [0xff3a34, 0x1aff2f, 0x10a4ee, 0xffffff] });
+    palette: [0xff3a34, 0xff3a74, 0x1aff2f, 0x10a4ee, 0xffffff] });
   const track = "track:" + live.song.tracks[0].id;
   live.request("write-pads", { "track-id": track, pads: [{ note: 36, name: "Ember", color: 0xff2200 }] });
   assert.equal(live.rackOf(0).chains[0].props.color, 0xff3a34, "Live keeps the nearest palette colour");
   const writes = live.writes.length;
   live.request("write-pads", { "track-id": track, pads: [{ note: 36, name: "Ember", color: 0xff2200 }] });
   assert.equal(live.writes.length, writes, "a rerun leaves the snapped colour alone");
+  const nearby = { "track-id": track, pads: [{ note: 36, name: "Ember", color: 0xff3a70 }] };
+  const edited = live.request("write-pads", nearby);
+  assert.equal(edited.status, "executed");
+  assert.equal(edited.result.pads[0].color, 0xff3a74, "an edit can select a nearby swatch");
+  assert.deepEqual(live.writes.slice(writes).map(({key}) => key), ["color"], "the rename and auto colour are already correct");
+  live.request("write-pads", nearby);
+  assert.equal(live.writes.length, writes + 1, "the new snapped colour is also a stable rerun");
+  live.rackOf(0).chains[0].props.color = 0xff3a34;
+  live.request("write-pads", nearby);
+  assert.equal(live.rackOf(0).chains[0].props.color, 0xff3a74, "setup restores the cue colour after an external edit");
   live.request("write-pads", { "track-id": track, pads: [{ note: 36, name: "Ember", color: 0x0000ff }] });
   assert.equal(live.rackOf(0).chains[0].props.color, 0x10a4ee, "a new cue colour is written");
 });
