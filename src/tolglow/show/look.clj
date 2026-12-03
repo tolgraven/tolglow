@@ -4,11 +4,30 @@
             [tolglow.lighting-activity :as activity]
             [tolglow.lighting-capacity :as capacity]))
 
-(def version 2)
+(def version 3)
+
+(defn- spatial-groups [heads]
+  (if (empty? heads)
+    heads
+    (let [positions (mapv #(get-in % [:fixture :position]) heads)
+          [min-x min-y] (reduce #(mapv min %1 %2) positions)
+          [max-x max-y] (reduce #(mapv max %1 %2) positions)
+          mid-x (+ (/ (double min-x) 2.0) (/ (double max-x) 2.0))
+          bottom (/ (double min-y) 2.0)
+          ;; Halve the coordinates before subtraction to keep finite rig
+          ;; bounds finite. Each band spans at least half a metre.
+          half-band (max 0.25 (/ (- (/ (double max-y) 2.0) bottom) 8.0))]
+      (mapv (fn [{:keys [fixture] :as head}]
+              (let [[x y] (:position fixture)
+                    side (if (< x mid-x) "left" "right")
+                    band (min 7 (long (/ (- (/ (double y) 2.0) bottom) half-band)))]
+                (assoc head :groups [[(str "spatial-" side "-" (inc band)) nil]])))
+            heads))))
 
 (defn prepare
   "Build the read-side meter and group membership in deterministic patch order.
-  Members are pairs of [wire group ID, patched group ID]."
+  Memberships are pairs of [wire group ID, patched group ID]. With nil
+  memberships, use the visible patch's lateral midpoint and height bands."
   [fixtures memberships wire-name]
   (let [patch (render/compile-patch (vec fixtures))
         meter (capacity/prepare patch)
@@ -20,7 +39,7 @@
                                  :base (* 4 (first (get-in meter [:writers-by-head id])))
                                  :groups (get memberships id)}))))
                     (:fixtures patch))]
-    {:meter meter :heads heads}))
+    {:meter meter :heads (if memberships heads (spatial-groups heads))}))
 
 (def ^:private lit-threshold (/ 1.0 255.0))
 

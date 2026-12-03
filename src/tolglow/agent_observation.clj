@@ -835,14 +835,13 @@
   (delay
     (let [fixtures (:fixtures rig)
           names (rig-names rig)
-          declared? (some #(seq (:groups %)) fixtures)
-          memberships (into {}
-                            (map (fn [{:keys [id groups] :as fixture}]
-                                   [id (cond
-                                         (seq groups) (mapv #(vector (wid names :group %) %) (distinct groups))
-                                         declared? [["ungrouped" nil]]
-                                         :else [[(fixture-kind fixture) nil]])]))
-                            fixtures)]
+          memberships (when (some #(seq (:groups %)) fixtures)
+                        (into {}
+                              (map (fn [{:keys [id groups]}]
+                                     [id (if (seq groups)
+                                           (mapv #(vector (wid names :group %) %) (distinct groups))
+                                           [["ungrouped" nil]])]))
+                              fixtures))]
       (look/prepare fixtures memberships #(wid names :fixture %)))))
 
 (defn look-section
