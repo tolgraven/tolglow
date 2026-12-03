@@ -32,6 +32,25 @@
             (map-indexed vector value))
     :else [(error path :nonportable "Rig data must be portable EDN, without functions, refs, records or Java objects")]))
 
+(defn- motor-rate-errors [index {:keys [id calibration]}]
+  (when (and (map? calibration) (contains? calibration :motor-rate-deg-per-sec))
+    (let [rates (:motor-rate-deg-per-sec calibration)
+          path [:fixtures index :calibration :motor-rate-deg-per-sec]
+          problem (fn [path message]
+                    (assoc (error path :invalid-motor-rate (str "Fixture " id " " message))
+                           :fixture-id id))]
+      (if-not (map? rates)
+        [(problem path "motor rates must be a map of pan or tilt rates in degrees per second")]
+        (keep (fn [[axis rate]]
+                (cond
+                  (not (#{:pan :tilt} axis))
+                  (problem (conj path axis) "motor rates support only pan and tilt axes")
+
+                  (not (positive? rate))
+                  (problem (conj path axis)
+                           (str (name axis) " motor rate must be a positive finite number in degrees per second"))))
+              rates)))))
+
 (defn errors
   "Return structured errors relative to the rig root. :fixtures is required;
   :room and :trusses are optional. An explicit room needs all positive finite
@@ -58,6 +77,7 @@
            (for [[index fixture] (map-indexed vector fixtures)
                  {:keys [path message]} (bounds/errors fixture)]
              (error (into [:fixtures index] path) :invalid-bounds message))
+           (mapcat (fn [[index fixture]] (motor-rate-errors index fixture)) (map-indexed vector fixtures))
            (map #(-> % (assoc :code :invalid-patch) (update :path (fn [path] (or path [:fixtures]))))
                 (render/validate-patch fixtures)))))
       (when (some #(contains? (:room rig) %) [:air-changes-per-hour :fog-half-life-s :measured-fog])
@@ -102,7 +122,9 @@
   No geometry, imported metadata or identifier types are rewritten."
   [rig]
   (let [problems (errors rig)]
-    (when (seq problems) (throw (ex-info "Invalid rig" {:rig/error :invalid-rig :errors problems})))
+    (when (seq problems)
+      (let [motor-rate-message (some #(when (= :invalid-motor-rate (:code %)) (:message %)) problems)]
+        (throw (ex-info (or motor-rate-message "Invalid rig") {:rig/error :invalid-rig :errors problems}))))
     rig))
 
 (defn- resolve-entry-ids [entries originals]
