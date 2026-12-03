@@ -341,9 +341,14 @@
           (is (= 2 (:accepted (showcase/status replacement))))
           (is (empty? (:missed (showcase/status replacement))))
           (is (empty? (:rejected (showcase/status replacement))))
-          (showcase/stop! runtime replacement)
-          (show/tick! runtime 400)
-          (is (empty? (:upcoming (show/schedule runtime))))))
+          (testing "a refused stop keeps the observer available for a retry"
+            (dotimes [_ 256] (show/submit! runtime {:op :master/set :value 1.0}))
+            (is (= :queue-full (:code (peek (:rejected (showcase/stop! runtime replacement))))))
+            (is (identical? replacement (showcase/play! runtime {:timeline timeline})))
+            (doseq [t (range 400 650 25)] (show/tick! runtime t))
+            (showcase/stop! runtime replacement)
+            (show/tick! runtime 650)
+            (is (empty? (:upcoming (show/schedule runtime)))))))
       (finally (show/stop! runtime)))))
 
 (deftest the-documented-config-starts-a-show-that-plays-its-timeline
