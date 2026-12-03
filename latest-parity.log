@@ -1,0 +1,14 @@
+/dev/shm/tolglow-872-charted.2dboWl/temurin.tar.gz: OK
+Tolglow b38656bd13cbd0aa459de6b3639fdcd0274a0fbd
+Afterglow baf6c3687ebb41400236971a99435c530fb2a937
+400000 100000
+ 12:23:03 up 1 day,  2:32,  0 users,  load average: 8.47, 5.38, 4.87
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -Xmx1000m -Djava.io.tmpdir=/dev/shm/tolglow-872-charted.2dboWl/tmp
+openjdk version "25.0.2" 2026-01-20 LTS
+OpenJDK Runtime Environment Temurin-25.0.2+10 (build 25.0.2+10-LTS)
+OpenJDK 64-Bit Server VM Temurin-25.0.2+10 (build 25.0.2+10-LTS, mixed mode, sharing)
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -Xmx1000m -Djava.io.tmpdir=/dev/shm/tolglow-872-charted.2dboWl/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -Xmx1000m -Djava.io.tmpdir=/dev/shm/tolglow-872-charted.2dboWl/tmp
+{:java "25.0.2+10-LTS", :processors 2}
+{:hoisted-ops 18, :arm :raw-parity, :registers 47, :constant-ops 7, :frames 48, :raw-components 2400000, :color-per-head-components [0 1], :per-head-ops 15, :pixels 10000}
+{:changed-frames 48, :model-intents-preview-and-packet-equality true, :arm :production-capture, :frames 48, :coordinate-samples [nil], :sha256 "7117bd29c9744a5fd2ba6adc7b97ed71e72d6bb3801a10d4308adbc0859dc66a", :pixels 10000, :packets 4704, :universes 98}

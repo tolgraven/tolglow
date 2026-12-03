@@ -1,0 +1,20 @@
+/dev/shm/tolglow-872-charted.NLowOX/temurin.tar.gz: OK
+Tolglow ac469eb9dd39b554213f511a6b3659e406308f93
+Afterglow baf6c3687ebb41400236971a99435c530fb2a937
+400000 100000
+ 12:19:25 up 1 day,  2:28,  0 users,  load average: 4.14, 2.72, 4.10
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -Xmx1000m -Djava.io.tmpdir=/dev/shm/tolglow-872-charted.NLowOX/tmp
+openjdk version "25.0.2" 2026-01-20 LTS
+OpenJDK Runtime Environment Temurin-25.0.2+10 (build 25.0.2+10-LTS)
+OpenJDK 64-Bit Server VM Temurin-25.0.2+10 (build 25.0.2+10-LTS, mixed mode, sharing)
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -Xmx1000m -Djava.io.tmpdir=/dev/shm/tolglow-872-charted.NLowOX/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -Xmx1000m -Djava.io.tmpdir=/dev/shm/tolglow-872-charted.NLowOX/tmp
+{:java "25.0.2+10-LTS", :processors 2}
+{:hoisted-ops 18, :arm :raw-parity, :registers 47, :constant-ops 7, :frames 48, :raw-components 2400000, :color-per-head-components [0 1], :per-head-ops 15, :pixels 10000}
+{:changed-frames 48, :model-intents-preview-and-packet-equality true, :arm :production-capture, :frames 48, :coordinate-samples [nil], :sha256 "7117bd29c9744a5fd2ba6adc7b97ed71e72d6bb3801a10d4308adbc0859dc66a", :pixels 10000, :packets 4704, :universes 98}
+{:implementation :reference, :milliseconds {:p50 32.742776, :p95 71.62934, :p99 87.004481}, :bytes-per-frame {:p50 404680, :p95 404680, :p99 404680}}
+{:implementation :shared, :milliseconds {:p50 3.537451, :p95 5.666753, :p99 24.211509}, :bytes-per-frame {:p50 412440, :p95 412800, :p99 412800}}
+{:implementation :shared, :milliseconds {:p50 3.472057, :p95 15.775583, :p99 30.475802}, :bytes-per-frame {:p50 412440, :p95 412440, :p99 412440}}
+{:implementation :reference, :milliseconds {:p50 33.868338, :p95 68.215805, :p99 113.399732}, :bytes-per-frame {:p50 404680, :p95 404680, :p99 404680}}
+{:implementation :reference, :milliseconds {:p50 42.010274, :p95 78.783374, :p99 104.091475}, :bytes-per-frame {:p50 404680, :p95 404680, :p99 404680}}
+{:implementation :shared, :milliseconds {:p50 5.117835, :p95 21.820527, :p99 27.666333}, :bytes-per-frame {:p50 412440, :p95 412440, :p99 412440}}
