@@ -1,0 +1,58 @@
+{:tolglow "3097d6e878a736c8b1875bdba10496682c882f04",
+ :afterglow "b191f62a1a4f48bf97af9c85d461fa2254aa32e6",
+ :java "21.0.13",
+ :entry tolglow.automation.prediction/frame,
+ :universe 1,
+ :red-channel 6,
+ :frames
+ [{:show-time-ms 124,
+   :frame-number 4,
+   :versions
+   {:current 1, :rejected nil, :deferred 1, :registered-deferred 1},
+   :resolved-deferred-wave 0.2984,
+   :committed
+   {:channels-1-through-8 [51 102 0 0 51 76 0 0],
+    :bytes 512,
+    :digest
+    "985c447261384036f0d5a1074641f2a6581bda16660122a33fb24193e0f5db1d"},
+   :hypothetical
+   {:channels-1-through-8 [51 102 0 0 51 102 0 0],
+    :bytes 512,
+    :digest
+    "c896b6268d9d7d49258b3ae33084f6e12fcd90a1ef5164fa89e4f27707b1622e"},
+   :equal-512-bytes? false,
+   :no-state-or-capture-write? true}
+  {:show-time-ms 125,
+   :frame-number 5,
+   :versions
+   {:current 1, :rejected 2, :deferred 1, :registered-deferred 2},
+   :resolved-deferred-wave 0.30000000000000004,
+   :committed
+   {:channels-1-through-8 [51 102 0 0 51 77 0 0],
+    :bytes 512,
+    :digest
+    "c75eef03ed10bdb82dc122a0844354b3fda1f630eaa86bd3ebb75cd42eaaf9a1"},
+   :hypothetical
+   {:channels-1-through-8 [51 102 0 0 51 230 0 0],
+    :bytes 512,
+    :digest
+    "5e4bfb3f52b9ce4c059c7bd7fd06af76fd8e9eec9db4e36f14f308a3250970b4"},
+   :equal-512-bytes? false,
+   :no-state-or-capture-write? true}
+  {:show-time-ms 126,
+   :frame-number 6,
+   :versions
+   {:current 1, :rejected 2, :deferred 2, :registered-deferred 2},
+   :resolved-deferred-wave nil,
+   :committed
+   {:channels-1-through-8 [51 102 0 0 51 230 0 0],
+    :bytes 512,
+    :digest
+    "5e4bfb3f52b9ce4c059c7bd7fd06af76fd8e9eec9db4e36f14f308a3250970b4"},
+   :hypothetical
+   {:channels-1-through-8 [51 102 0 0 51 230 0 0],
+    :bytes 512,
+    :digest
+    "5e4bfb3f52b9ce4c059c7bd7fd06af76fd8e9eec9db4e36f14f308a3250970b4"},
+   :equal-512-bytes? true,
+   :no-state-or-capture-write? true}]}
