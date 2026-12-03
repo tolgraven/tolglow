@@ -54,6 +54,8 @@
   (doseq [[marker action]
           [["repl-setup" #(show/setup-live-capture! runtime)]
            ["repl-send" #(show/send-capture! runtime)]
+           ["repl-disconnect" #(show/sync-action! runtime :stop {})]
+           ["repl-reconnect" #(show/sync-action! runtime :start {})]
            ["repl-drop-binding"
             #(let [track (get-in (show/capture-projection runtime) [:live :desired :tracks 0])]
                (show/live-capture-playback! runtime

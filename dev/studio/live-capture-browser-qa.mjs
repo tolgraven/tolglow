@@ -115,6 +115,16 @@ try {
   pass('Open clip in Live focuses the sent clip', refocused.live.focus);
   await panel.screenshot({path: join(output, 'capture-after-focus.png')});
 
+  const returnStatus = panel.locator('#capture-live-status', {hasText: 'playback returns to the show'});
+  writeFileSync(join(work, 'repl-disconnect'), '');
+  await returnStatus.waitFor({state: 'hidden', timeout: 30000});
+  assert.equal((await json('/api/capture')).live.playback['bound?'], false);
+  writeFileSync(join(work, 'repl-reconnect'), '');
+  await returnStatus.waitFor({timeout: 30000});
+  assert.equal((await json('/api/capture')).live.playback['bound?'], true);
+  assert.deepEqual(captureRequests, [['POST', '/api/capture/send'], ['POST', '/api/capture/focus']]);
+  pass('The open panel follows a Live disconnect and reconnect');
+
   writeFileSync(join(work, 'repl-drop-binding'), '');
   await panel.locator('#capture-live-status', {hasText: '1 playback event dropped'}).waitFor({timeout: 30000});
   const dropped = await json('/api/capture');
