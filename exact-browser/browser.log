@@ -1,0 +1,2 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Xmx1000m -Duser.home=/dev/shm/tolglow-850-exact-browser.hERM1o/home -Djava.io.tmpdir=/dev/shm/tolglow-850-exact-browser.hERM1o/tmp
+{"frames":[2,4],"changes":7,"fullPacketBytes":512,"previewPackets":0,"observedRefusal":"forecast-transport-stopped"}

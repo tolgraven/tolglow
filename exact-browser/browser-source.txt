@@ -1,0 +1,8 @@
+Tolglow runtime 117e437f86596adc5b96d17428b07b754c551abe
+Tree ed64c16a359e89c9f607f70f0108c916b6966baf
+Unchanged production Studio inputs from 3b1590dca26364a82cf03c35cf1eb92a022bb2b5
+Afterglow 36bc3acb5bd0ef9dcd9fc0b81e04e13639f98924
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)

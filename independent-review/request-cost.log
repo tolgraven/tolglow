@@ -1,0 +1,10 @@
+Tolglow candidate 117e437f86596adc5b96d17428b07b754c551abe
+#1134 e63badfc85564ef0844a5bb671de7806576c2e2a
+Merged tree 49766085d0efb9e5c77ff8af520cef158182c4f1
+Afterglow 36bc3acb5bd0ef9dcd9fc0b81e04e13639f98924
+Loopback-free in-process Ring JSON requests and capture-only owner. Two manual owner ticks and three warm requests per arm. Eight measured requests per arm, serial caller. Wall and caller-allocated bytes include JSON, admission, forecast and measurement. Recorded allocation is cumulative, not simultaneously retained.
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+{:pixels 512, :movers 64, :results [{:ticks 0, :wall-ms {:p50 36.633131, :p95 46.578377}, :allocated-bytes {:p50 15948224, :p95 15948368}, :encoded-bytes 2600} {:ticks 1, :wall-ms {:p50 69.873669, :p95 79.13326}, :allocated-bytes {:p50 29483640, :p95 29483640}, :encoded-bytes 2207} {:ticks 16, :wall-ms {:p50 642.058709, :p95 918.391591}, :allocated-bytes {:p50 217233248, :p95 217233248}, :encoded-bytes 2276}]}
+{:pixels 2048, :movers 64, :results [{:ticks 0, :wall-ms {:p50 189.511703, :p95 302.885188}, :allocated-bytes {:p50 52794016, :p95 52794088}, :encoded-bytes 2605} {:ticks 1, :wall-ms {:p50 280.78294, :p95 426.888088}, :allocated-bytes {:p50 98122112, :p95 98122112}, :encoded-bytes 2214} {:ticks 16, :wall-ms {:p50 2002.817888, :p95 2349.310885}, :allocated-bytes {:p50 730165144, :p95 730165144}, :encoded-bytes 2283}]}
