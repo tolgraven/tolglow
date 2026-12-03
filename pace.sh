@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")" && pwd)
 app=${TOLGLOW_ROOT:?Set TOLGLOW_ROOT to the Tolglow Git checkout}
 fork=${AFTERGLOW_ROOT:?Set AFTERGLOW_ROOT to the Afterglow Git checkout}
-jars=${LEIN_JARS:?Set LEIN_JARS to the complete paired Leiningen classpath's jar entries}
+jars=${LEIN_JARS:?Set LEIN_JARS to all JAR entries from the paired Leiningen classpath}
 master=2b0dbd45d3a52b8569ad0d9e6fb746122eb3946c
 guard=2950ad24ec00780a8f7cff36057b080910c923a8
 yin=8c2698200af525b07de84ae9cda92b42d3c83fb3
