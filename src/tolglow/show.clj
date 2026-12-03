@@ -5453,13 +5453,28 @@
                          :dispatch! #(dispatch-tool! runtime %1 %2 (merge %3 admission))
                          :emit! emit! :done! done!})))
 
+(defn- block-assignment-index [runtime {:keys [fixtures pixel-layouts] :as rig}]
+  (let [owner (:patch runtime)
+        cached @owner
+        current? (identical? fixtures (:fixtures cached))
+        existing (:block-assignment-index cached)]
+    (if (and current? existing (identical? pixel-layouts (:layouts existing)))
+      (:index existing)
+      (let [index (delay (block-assignment/target-index rig (when current? (:compiled cached))))]
+        (when current?
+          (compare-and-set! owner cached
+                            (assoc cached :block-assignment-index {:layouts pixel-layouts :index index})))
+        index))))
+
 (defn block-assignment-query
   "Inspect saved cue assignments against one installed destination snapshot.
   For example, (block-assignment-query runtime {:source saved-show :cue-id :steps
   :target-layouts {:wash-5 :tube-5}}). Supply saved-show as export text. Studio
   Rig & space uses the same query. The result is a routing preflight."
   [runtime request]
-  (block-assignment/query (assoc (:model @(:state runtime)) :runtime-id (:id runtime)) request))
+  (let [model (:model @(:state runtime))]
+    (block-assignment/query (assoc model :runtime-id (:id runtime)) request
+                            (block-assignment-index runtime (:rig model)))))
 
 (defn cue-variation-preview
   "Read the running cue's two variation layouts and saved row from one commit.

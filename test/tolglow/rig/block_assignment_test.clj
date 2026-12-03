@@ -219,7 +219,12 @@
       (let [first-page (show/block-assignment-query runtime request)
             before (get-in first-page [:target :patch-basis])
             paging (assoc request :span-offset 2 :expected-patch-basis before)
-            shuffled (-> model (update :revision inc) (update-in [:rig :fixtures] (comp vec reverse)))]
+            shuffled (-> model
+                         (update :revision inc)
+                         (update-in [:rig :fixtures]
+                                    (fn [fixtures]
+                                      (mapv #(update % :channels (comp (partial into (array-map)) reverse))
+                                            (reverse fixtures)))))]
         (is (= before (get-in (assignment/query shuffled (dissoc request :runtime-id)) [:target :patch-basis])))
         (is (= 200 (:status (post-query app paging mime))))
         (let [receipt (show/submit! runtime :rig new-rig)]

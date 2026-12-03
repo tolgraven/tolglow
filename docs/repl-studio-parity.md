@@ -1805,7 +1805,7 @@ Showcase rig, ask where Washes 5–7 would land on Tubes 5–7.
 ```clojure
 (require '[tolglow.show :as show])
 
-(let [request {:source (slurp export-file)
+(let [request {:source (slurp "2023-gig-wash-steps.transit")
                :cue-id :wash-steps
                :target-layouts {:wash-5 :tube-5, :wash-6 :tube-6, :wash-7 :tube-7}}
       result (show/block-assignment-query runtime request)]
@@ -1815,8 +1815,8 @@ Showcase rig, ask where Washes 5–7 would land on Tubes 5–7.
 
 The start and end addresses are both included. To browse cues, supply only
 `:source`. When paging through assignments, pass the previous result's
-`[:target :patch-basis]` as `:expected-patch-basis`. A changed patch returns
-`:stale-patch`. Inspection leaves running fixtures under their current cues.
+`[:target :patch-basis]` as `:expected-patch-basis`. The REPL reports a changed patch in
+exception data with `:code :stale-patch`. Inspection leaves running fixtures under their current cues.
 
 ## Audition a zoom substitution
 

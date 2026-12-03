@@ -7,7 +7,10 @@
             [tolglow.registry :as registry]
             [tolglow.rig.capability-rules :as rules]
             [tolglow.rig.capability-substitution :as fallback]
-            [tolglow.rig.pixel-layout :as layouts]))
+            [tolglow.rig.pixel-layout :as layouts])
+  (:import [java.nio.charset StandardCharsets]
+           [java.security MessageDigest]
+           [java.util HexFormat]))
 
 (def ^:private offset-keys [:offset :layout-offset :head-offset :span-offset])
 
@@ -61,22 +64,6 @@
     {:cues (mapv #(cue-summary % (registry/cue-effect registry %)) (page cues offset limit))
      :total total :offset offset :truncated? (< (+ offset limit) total)}))
 
-(defn- target-page [target {:keys [layout-offset limit expected-patch-basis]}]
-  (let [{:keys [pixel-layouts fixtures]} (:rig target)
-        summaries (mapv (fn [spec] {:id (:id spec) :pixels (layouts/pixel-count spec)}) pixel-layouts)
-        ;; Layout order controls layout pages; generated head storage order does
-        ;; not control the block mapping. Keep the basis independent of it.
-        owned (->> fixtures
-                   (filter :pixel-layout-id)
-                   (sort-by (juxt (comp string? :id) :id))
-                   (mapv (juxt :id :pixel-layout-id :pixel-index :universe :address :channels :footprint)))
-        basis (replay/digest [summaries owned])]
-    (when (and expected-patch-basis (not= expected-patch-basis basis))
-      (throw (ex-info "Installed pixel layout patch changed" {:code :stale-patch :http/status 409})))
-    (assoc (select-keys target [:runtime-id :show-id :epoch :revision])
-           :layouts (page summaries layout-offset limit)
-           :layout-total (count summaries) :layout-offset layout-offset :patch-basis basis)))
-
 (defn- source-heads [rig effect cue]
   (let [ids (set (or (:targets effect) (get-in cue [:selector :fixture-ids])
                      (mapcat :targets (registry/output-entries (:outputs effect)))))
@@ -99,33 +86,60 @@
                   (conj ranges {:universe universe :start address :end address}))))
             [] slots)))
 
-(defn- block-summary [compiled {:keys [limit head-offset span-offset]}
-                       {:keys [target-ids] :as block}]
-  (let [spans (occupied-spans target-ids compiled)]
+(defn- patch-basis [summaries owned]
+  ;; A layout typically shares one channel schema. Canonicalize each distinct
+  ;; map once, then hash ordered scalar rows of typed IDs and patch values.
+  (let [schemas (into {} (map (juxt identity replay/digest)) (into #{} (map :channels) owned))
+        patch-rows (mapv (fn [{:keys [id pixel-layout-id pixel-index universe address channels footprint]}]
+                           [id pixel-layout-id pixel-index universe address (schemas channels) footprint])
+                         (sort-by (juxt (comp string? :id) :id) owned))
+        text (binding [*print-length* nil *print-level* nil *print-meta* false
+                       *print-readably* true *print-dup* false]
+               (pr-str [(mapv (juxt :id :pixels) summaries) patch-rows]))]
+    (.formatHex (HexFormat/of)
+                (.digest (MessageDigest/getInstance "SHA-256") (.getBytes ^String text StandardCharsets/UTF_8)))))
+
+(defn target-index
+  "Prepare layout catalog, patch basis and on-demand spans for one rig snapshot.
+  An optional compiled patch must describe exactly that snapshot's fixtures."
+  [{:keys [pixel-layouts fixtures]} compiled]
+  (let [summaries (mapv (fn [spec] {:id (:id spec) :pixels (layouts/pixel-count spec)}) pixel-layouts)
+        owned (filterv :pixel-layout-id fixtures)
+        spans (into {} (for [[id heads] (group-by :pixel-layout-id owned)]
+                         [id (delay (let [patch (or compiled (render/compile-patch heads))]
+                                      (occupied-spans (map :id heads) (:by-id patch))))]))]
+    {:summaries summaries :basis (patch-basis summaries owned) :spans spans}))
+
+(defn- target-page [target {:keys [summaries basis]} {:keys [layout-offset limit expected-patch-basis]}]
+  (when (and expected-patch-basis (not= expected-patch-basis basis))
+    (throw (ex-info "Installed pixel layout patch changed" {:code :stale-patch :http/status 409})))
+  (assoc (select-keys target [:runtime-id :show-id :epoch :revision])
+         :layouts (page summaries layout-offset limit)
+         :layout-total (count summaries) :layout-offset layout-offset :patch-basis basis))
+
+(defn- block-summary [span-index {:keys [limit head-offset span-offset]}
+                       {:keys [target-layout-id target-ids] :as block}]
+  (let [spans @(get span-index target-layout-id)]
     (assoc (select-keys block [:source-id :target-layout-id])
            :target-ids (page target-ids head-offset limit) :target-total (count target-ids) :target-offset head-offset
            :dmx-spans (page spans span-offset limit) :span-total (count spans) :span-offset span-offset)))
 
-(defn- proposal-summary [model {:keys [offset limit] :as request} {:keys [id report]}]
-  (let [blocks (page report offset limit)
-        target-ids (into #{} (mapcat :target-ids) blocks)
-        fixtures (into [] (filter (comp target-ids :id)) (get-in model [:rig :fixtures]))
-        compiled (:by-id (render/compile-patch fixtures))]
-    {:id id :report-total (count report) :report-offset offset
-     :report (mapv (partial block-summary compiled request) blocks)}))
+(defn- proposal-summary [span-index {:keys [offset limit] :as request} {:keys [id report]}]
+  {:id id :report-total (count report) :report-offset offset
+   :report (mapv (partial block-summary span-index request) (page report offset limit))})
 
 (defn- outcome-summary [outcome]
   (cond-> (select-keys outcome [:id :reason :message :path])
     (:errors outcome) (assoc :errors (into [] (comp (take 16) (map #(select-keys % [:path :message]))) (:errors outcome)))))
 
-(defn- candidate-page [model request heads effect cue]
+(defn- candidate-page [model span-index request heads effect cue]
   (let [result (fallback/prepare-block-assignment model {:source-heads heads :effect effect :cue cue
                                                          :target-layouts (:target-layouts request)})]
     (merge (outcome-summary result) (select-keys result [:schema :attribute :default])
-           {:candidates (mapv (partial proposal-summary model request) (:candidates result))
+           {:candidates (mapv (partial proposal-summary span-index request) (:candidates result))
             :rejected (mapv outcome-summary (:rejected result))})))
 
-(defn- selected-cue [base target source request]
+(defn- selected-cue [base target span-index source request]
   (let [registry (:registry source)
         cue (get-in registry [:cues (:cue-id request)])
         effect (when cue (registry/cue-effect registry cue))]
@@ -140,7 +154,7 @@
                          :total (count heads) :offset offset)]
         (cond
           reason (assoc base :reason reason)
-          (contains? request :target-layouts) (assoc base :result (candidate-page target request heads effect cue))
+          (contains? request :target-layouts) (assoc base :result (candidate-page target span-index request heads effect cue))
           :else base)))))
 
 (defn query
@@ -153,16 +167,19 @@
   :expected-patch-basis to keep pages on the same installed layout patch.
   The result describes structural assignment readiness. Audition, installation
   and publication are separate operations."
-  [target request]
-  (check-request! request)
-  (when (and (:runtime-id request) (not= (:runtime-id request) (:runtime-id target)))
-    (throw (ex-info "Target show host changed" {:code :stale-runtime :http/status 409})))
-  (when (and (contains? request :expected-epoch) (not= (:expected-epoch request) (:epoch target)))
-    (throw (ex-info "Target show session changed" {:code :stale-epoch :http/status 409})))
-  (let [request (merge (zipmap offset-keys (repeat 0)) {:limit 32} request)
-        target-summary (target-page target request)
-        source (source-model (:source request))
-        base {:source {:show-id (:show-id source)} :target target-summary}]
-    (if (:cue-id request)
-      (selected-cue base target source request)
-      (update base :source merge (cue-page (:registry source) request)))))
+  ([target request]
+   (query target request (delay (target-index (:rig target) nil))))
+  ([target request prepared-target]
+   (check-request! request)
+   (when (and (:runtime-id request) (not= (:runtime-id request) (:runtime-id target)))
+     (throw (ex-info "Target show host changed" {:code :stale-runtime :http/status 409})))
+   (when (and (contains? request :expected-epoch) (not= (:expected-epoch request) (:epoch target)))
+     (throw (ex-info "Target show session changed" {:code :stale-epoch :http/status 409})))
+   (let [request (merge (zipmap offset-keys (repeat 0)) {:limit 32} request)
+         prepared @prepared-target
+         target-summary (target-page target prepared request)
+         source (source-model (:source request))
+         base {:source {:show-id (:show-id source)} :target target-summary}]
+     (if (:cue-id request)
+       (selected-cue base target (:spans prepared) source request)
+       (update base :source merge (cue-page (:registry source) request))))))
