@@ -5115,7 +5115,7 @@
         arguments (apply dissoc (if (= "set_lighting_scene" tool)
                                   (venue-tools/scene-request model arguments)
                                   arguments)
-                         [:source :command-id :epoch :show-id :expected-epoch :expected-revision])
+                         [:source :command-id :epoch :show-id :expected-epoch :expected-revision :observation])
         ;; An agent owns what its conversation posted, across runs (turns), so it
         ;; can cancel or stop a change it scheduled in an earlier turn (#767).
         ;; :expected-revision carries a proposer reply's basis revision (#863):
@@ -5166,15 +5166,15 @@
       (deref (submit! runtime type payload) 5000 {:status :pending :message "Command remains queued"}))))
 
 (defn- unresolved-refusal
-  "An owner-style refusal for a tool call naming IDs that do not resolve: the
-  :status, :code and :message of an owner refusal, :details {:index} for an
-  event of a batch (as the schedule's own refusals give it), and every
-  error with its path."
+  "An owner-style refusal for an invalid observation basis or reference. An
+  event in a batch keeps the schedule's :details {:index}, and every error
+  keeps its path."
   [errors]
-  (let [[root index] (:path (first errors))
+  (let [{:keys [path reason message]} (first errors)
+        [root index] path
         event? (and (= :events root) (integer? index))]
-    {:status :rejected :code :unresolved-id
-     :message (str (when event? (str "Event " index ": ")) (:message (first errors)))
+    {:status :rejected :code (if (= :stale-basis reason) :stale-basis :unresolved-id)
+     :message (str (when event? (str "Event " index ": ")) message)
      :details (cond-> {:errors errors} event? (assoc :index index))
      :errors errors}))
 
@@ -5185,7 +5185,8 @@
   the committed show, and so are plain textual IDs (\"wash\" names the cue
   :wash, including in an event's select.ids). A tool call naming an unknown
   or ambiguous one is refused whole, with the path of each, before anything
-  is submitted."
+  is submitted. Trusted host metadata can name :observation {:session :basis}
+  to require a retained basis and report a removed observed ID as stale."
   [runtime tool arguments metadata]
   (let [{:keys [model] :as state} @(:state runtime)
         _ (when (or (and (contains? metadata :show-id) (not= (:show-id metadata) (:show-id model)))
@@ -5195,7 +5196,12 @@
         ;; not turned into a keyword of the same name afterwards. Venue tools
         ;; translate their own arguments and get them as sent.
         arguments (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
-        {:keys [value errors]} (agent-observation/resolve-tool model tool arguments)]
+        observation (:observation metadata)
+        {:keys [value errors]} (if observation
+                                  (agent-observation/resolve-tool model tool arguments
+                                                                  (assoc (select-keys observation [:session :basis])
+                                                                         :store (:agent-observations runtime)))
+                                  (agent-observation/resolve-tool model tool arguments))]
     (if (seq errors)
       (unresolved-refusal errors)
       ;; The owner must use the epoch that supplied the references even if the
@@ -5208,7 +5214,8 @@
   (#923), without dispatching: `~` digests from an agent observation and
   textual IDs, at the tool's declared reference paths, against the latest
   committed show. With :session and :basis (a token that session observed),
-  an ID the basis showed and the show no longer has is :stale-id. #853's
+  an ID the basis showed and the show no longer has is :stale-id. An invalid
+  or expired basis is refused at [:basis]. #853's
   decision lowering calls
   agent-observation/resolve-decision.
 

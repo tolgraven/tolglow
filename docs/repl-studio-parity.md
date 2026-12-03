@@ -1896,6 +1896,11 @@ checks the same mapping without dispatching:
 (show/resolve-observed-ids runtime "launch_cue" {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis (get snap "token")})
 ```
 
+An observation-backed host passes the same `{:session … :basis …}` as
+`:observation` in the tool's host metadata. Both calls refuse an expired
+basis before resolving references and report a removed observed ID at the
+argument path.
+
 Feedback goes both ways: Studio's chat shows the refused tool result with its
 errors, and the REPL gets the same map. **Tracked gap.** Studio has no form
 of its own that takes observation IDs (operators pick real cues), so only

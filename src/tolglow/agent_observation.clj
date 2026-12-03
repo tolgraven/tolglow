@@ -1580,7 +1580,8 @@
 
 (def ^:private event-fields
   [[[:cue-id] :cue] [[:effect-id] :effect] [[:instance-id] :instance] [[:select :ids :*] :selector]
-   [[:param] :param] [[:launch :params :keys] :param] [[:request :scope :cue-ids :*] :cue]])
+   [[:param] :param] [[:launch :params :keys] :param] [[:request :scope :cue-ids :*] :cue]
+   [[:request :sections :* :config :scope :cue-ids :*] :cue]])
 
 (def ^:private destination-fields [[[:instance-id] :instance] [[:param] :param]])
 
@@ -1731,9 +1732,22 @@
     (some (fn [[[s _] entry]] (when (= s session) (get-in entry [:docs token])))
           (:entries @(:sessions store)))))
 
-(defn- basis-of [store session token]
-  (when-let [doc (held-doc store session token)]
-    {:seen (observed-digests doc)}))
+(defn- resolve-with-basis [model spec data {:keys [store session basis]} basis-path]
+  (let [doc (held-doc store session basis)
+        stale (when (some? basis)
+                (cond (not (and store session)) "cannot be checked: name the observing session"
+                      (nil? doc) "names no observation this session holds"
+                      (not= (select-keys (:id doc) ["show" "epoch"])
+                            (select-keys (identity-of {:state {:model model}}) ["show" "epoch"]))
+                      "belongs to an earlier show or epoch"))]
+    (if stale
+      {:value data :errors [{:path basis-path :kind :observation :reason :stale-basis :id basis
+                             :message (str "The observation basis " basis " " stale)}]}
+      (let [basis (when (and doc (seq spec)) {:seen (observed-digests doc)})]
+        (reduce (fn [{:keys [value errors]} [item-path fields]]
+                  (let [[v errs] (resolve-items model basis value item-path fields)]
+                    {:value v :errors (into errors errs)}))
+                {:value data :errors []} spec)))))
 
 (defn resolve-references
   "Resolve the show IDs `spec` declares in `data` (`tool-references` for a
@@ -1742,15 +1756,12 @@
   :reason :message}]}; the whole command should be refused when there are
   any. Reasons: :unknown-id, :ambiguous-id, and with a basis :stale-id (the
   basis showed it, the show no longer has it). Options: :store, :session and :basis (an observation
-  token that session holds). Pure: it reads `model` and the store and
-  changes neither."
+  token that session holds). A supplied basis must belong to that session
+  and the current show and epoch, or the result is :stale-basis before
+  references are read. Pure: it reads `model` and the store and changes neither."
   ([model spec data] (resolve-references model spec data {}))
-  ([model spec data {:keys [store session basis]}]
-   (let [basis (basis-of store session basis)]
-     (reduce (fn [{:keys [value errors]} [item-path fields]]
-               (let [[v errs] (resolve-items model basis value item-path fields)]
-                 {:value v :errors (into errors errs)}))
-             {:value data :errors []} spec))))
+  ([model spec data options]
+   (resolve-with-basis model spec data options [:basis])))
 
 (defn resolve-tool
   "The ID resolution step of a studio tool call: `resolve-references` with
@@ -1771,19 +1782,7 @@
   otherwise it is refused with :stale-basis at [basis obs]. Scopes, quotas
   and the rest of lowering belong to the caller. Returns {:value decision
   :errors [...]} as `resolve-references`."
-  [model decision {:keys [store session] :as options}]
+  [model decision options]
   (let [[basis-key basis] (part decision :basis)
-        [obs-key token] (when (map? basis) (part basis :obs))
-        doc (held-doc store session token)
-        stale (when token
-                (cond (not (and store session)) "cannot be checked: name the observing session"
-                      (nil? doc) "names no observation this session holds"
-                      (not= [(get-in doc [:id "show"]) (get-in doc [:id "epoch"])]
-                            [(or (wire-id (:show-id model)) "show") (or (:epoch model) 0)])
-                      "belongs to an earlier show or epoch"))
-        {:keys [value errors]} (resolve-references model decision-references decision
-                                                   (assoc options :basis (when-not stale token)))]
-    {:value value
-     :errors (cond-> errors
-               stale (conj {:path [basis-key obs-key] :kind :observation :reason :stale-basis :id token
-                            :message (str "The decision's basis " token " " stale)}))}))
+        [obs-key token] (when (map? basis) (part basis :obs))]
+    (resolve-with-basis model decision-references decision (assoc options :basis token) [basis-key obs-key])))

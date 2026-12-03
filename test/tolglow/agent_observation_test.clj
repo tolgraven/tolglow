@@ -743,15 +743,17 @@
 (defn- tool!
   "Dispatch an agent tool call on another thread, as the agent loop does,
   ticking the show owner until the command's receipt returns."
-  [rt clock tool arguments]
-  (let [reply (future (show/dispatch-tool! rt tool arguments {:run-id "run-1" :conversation-id "conversation-1"
-                                                              :command-id (str "run-1/" (random-uuid))}))]
-    (loop [i 0]
-      (when (and (not (realized? reply)) (< i 400))
-        (show/tick! rt (swap! clock + 5.0))
-        (Thread/sleep 2)
-        (recur (inc i))))
-    (deref reply 5000 ::missing)))
+  ([rt clock tool arguments] (tool! rt clock tool arguments {}))
+  ([rt clock tool arguments metadata]
+   (let [metadata (merge {:run-id "run-1" :conversation-id "conversation-1"
+                          :command-id (str "run-1/" (random-uuid))} metadata)
+         reply (future (show/dispatch-tool! rt tool arguments metadata))]
+     (loop [i 0]
+       (when (and (not (realized? reply)) (< i 400))
+         (show/tick! rt (swap! clock + 5.0))
+         (Thread/sleep 2)
+         (recur (inc i))))
+     (deref reply 5000 ::missing))))
 
 (defn- observed-cue [snapshot real]
   (let [wire (ao/wire-id real)]
@@ -1002,6 +1004,56 @@
         (is (= [:spot] (mapv :cue-id (:instances (show/snapshot rt))))))
       (finally (show/stop! rt)))))
 
+(deftest observation-backed-tool-admission-uses-the-held-session-and-epoch
+  (let [rt (runtime {:model (update-in (wide-id-model) [:registry :cues] dissoc red-cue)})
+        clock (atom 0.0)
+        session "planner"
+        cue {:cue-id (ao/wire-id long-cue) :launch {:mode "persistent"}}]
+    (try
+      (show/tick! rt @clock)
+      (let [checkpoint (pr-str (show/export-show rt))
+            observation (show/agent-observation rt {:profile :full :session session})
+            basis {:session session :basis (get observation "token")}
+            call! #(tool! rt clock "launch_cue" %1 {:observation %2})
+            lease-error (fn [receipt] (select-keys (first (:errors receipt)) [:path :reason]))]
+        (is (= (:cue-id cue) (observed-cue observation long-cue)))
+        (doseq [invalid [(assoc basis :session "another-reader") (assoc basis :basis "o-missing")]]
+          (let [receipt (call! cue invalid)]
+            (is (= [:rejected :stale-basis] ((juxt :status :code) receipt)))
+            (is (= {:path [:basis] :reason :stale-basis} (lease-error receipt)))))
+        (is (empty? (:instances (show/snapshot rt))))
+        (is (= :accepted (:status (call! (assoc cue :observation {:session "another-reader" :basis "o-missing"}) basis))))
+        (is (= :accepted (:status (submit! rt (swap! clock + frame-ms) :command
+                                           {:op :cue/delete :cue-id long-cue}))))
+        (is (= {:path [:cue-id] :reason :stale-id} (lease-error (call! cue basis))))
+        (is (= {:path [:cue-id] :reason :unknown-id}
+               (lease-error (call! (assoc cue :cue-id "~000000000000") basis))))
+        (let [receipt (submit! rt (swap! clock + frame-ms) :import {:source checkpoint})]
+          (is (= :accepted (:status receipt)) (pr-str receipt)))
+        (is (= {:path [:basis] :reason :stale-basis} (lease-error (call! cue basis))))
+        (is (= :stale-basis (-> (show/resolve-observed-ids rt "launch_cue" cue basis) :errors first :reason))))
+      (finally (show/stop! rt)))))
+
+(deftest a-scheduled-auto-section-resolves-observed-cue-ids-through-the-owner
+  (let [rt (runtime {:model (wide-id-model)}) clock (atom 0.0)
+        request {:enabled? true :seed 7 :scope {:cue-ids [:wash-color]}
+                 :sections [{:id :warm :length {:bars 1} :config {:scope {:cue-ids [(ao/wire-id red-cue)]}}}]}
+        event {:id "observed-section" :op "auto/configure" :in {:beats 1} :request request}
+        config-path [:request :sections 0 :config :scope :cue-ids 0]]
+    (try
+      (show/tick! rt @clock)
+      (let [bad (assoc-in event config-path "~000000000000")
+            refusal (tool! rt clock "schedule_events" {:events [bad]})]
+        (is (= :unresolved-id (:code refusal)))
+        (is (= (into [:events 0] config-path) (get-in refusal [:errors 0 :path])))
+        (is (empty? (:upcoming (show/schedule rt)))))
+      (let [receipt (tool! rt clock "schedule_events" {:events [event]})]
+        (is (= :accepted (:status receipt)) (pr-str receipt)))
+      (show/tick! rt (swap! clock + 1000.0))
+      (is (= :fired (-> (show/schedule rt) :recent last :status)))
+      (is (= [red-cue] (get-in @(:state rt) [:model :auto :config :sections 0 :config :scope :cue-ids])))
+      (finally (show/stop! rt)))))
+
 (deftest a-stale-observed-id-is-told-from-one-never-observed
   (let [model (wide-id-model)
         store (ao/create-store)
@@ -1014,7 +1066,7 @@
     (is (= [:stale-id] (map :reason (:errors (ao/resolve-tool removed "launch_cue" {:cue-id red} options))))
         "the basis showed it; the show no longer has it")
     (is (= [:unknown-id] (map :reason (:errors (ao/resolve-tool removed "launch_cue" {:cue-id red} {})))) "without a basis")
-    (is (= [:unknown-id] (map :reason (:errors (ao/resolve-tool removed "launch_cue" {:cue-id red} (assoc options :session "other")))))
+    (is (= [:stale-basis] (map :reason (:errors (ao/resolve-tool removed "launch_cue" {:cue-id red} (assoc options :session "other")))))
         "a basis is the observing session's own")
     (testing "a plain cue ID resolves by its name"
       (is (= {:value {:cue-id :spot} :errors []} (ao/resolve-tool model "launch_cue" {:cue-id "spot"})))

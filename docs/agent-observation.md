@@ -187,13 +187,14 @@ several IDs, and the observation no longer fails on such a pair. A tagged ID
 stays valid after its twin is removed.
 
 An agent names what it saw. `show/dispatch-tool!`, the agent and REPL tool
-boundary, first checks `:expected-epoch`, then normalises the arguments as it
-always has, then resolves the references each tool declares
+boundary, checks the show and `:expected-epoch` before resolving the references
+each tool declares in the normalised arguments
 (`agent-observation/tool-references`) against the latest committed show,
 inverting exactly the naming above. Only declared paths are read: a cue,
 effect, instance, event, fixture or group ID; an event's `select.ids`; a
 `param`; the keys of a parameter map (`launch.params`, a cue's `params`, a
-lighting scene's `params`); and an auto configuration's `scope.cue-ids`. A
+lighting scene's `params`); and `scope.cue-ids` in an auto configuration or
+one of its sections, including scheduled configurations. A
 `~` digest resolves to the ID it names. A plain ID resolves by its wire form,
 else by the show's own name for it, so the text `"wash"` names the cue
 `:wash`. A parameter resolves among the parameters of the instance, cue or
@@ -228,9 +229,19 @@ them). The refusal has the owner's refusal shape, so callers such as
 (show/resolve-observed-ids runtime "launch_cue" {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis token})
 ```
 
-Reasons are `:unknown-id`, `:ambiguous-id` and `:stale-id`. `:stale-id` means
-the session's basis observation showed the ID and the show no longer has it;
-it needs `:session` and `:basis`. Venue tools (`set_lighting_scene`,
+Reasons are `:unknown-id`, `:ambiguous-id` and `:stale-id`. A host can supply
+the retained observation in the metadata for `show/dispatch-tool!`.
+
+```clojure
+(show/dispatch-tool! runtime "launch_cue" {:cue-id "~5e7cb0d6de07"}
+                     (assoc metadata :observation {:session "planner" :basis token}))
+```
+
+The token must still belong to that session, show and epoch. Otherwise the
+call returns `:stale-basis` at `[:basis]` before resolving any references. A
+valid basis gives a removed ID it showed the reason `:stale-id` at its
+argument path. Calls without a basis use the committed show's identities.
+Venue tools (`set_lighting_scene`,
 `set_lighting_budget`) pass an identity the boundary resolved through
 unchanged instead of looking it up by name again.
 
