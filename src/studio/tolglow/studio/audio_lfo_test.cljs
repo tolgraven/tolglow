@@ -4,6 +4,8 @@
             [re-frame.db :as db]
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
+            [tolglow.studio.audio-lfo-drafts :as drafts]
+            [tolglow.studio.projection :as projection]
             [tolglow.transit :as wire]
             [tolglow.studio.audio-lfo :as audio-lfo]))
 
@@ -36,17 +38,101 @@
          (audio-lfo/configure-payload "guitar" {:morph "bars-2"})))
   (is (= {} (get-in (audio-lfo/configure-payload "guitar" {}) [:fields :config]))))
 
-(deftest apply-event-sends-only-the-draft
+(def show-identity {:runtime-id "test" :show-id :stage :epoch 1})
+
+(defn- transition [initial event]
   (let [previous @db/app-db
-        lfo {:id "guitar" :config {:window {:bars 3} :morph {:beats (/ 4 3)} :on-silence "release"}}
-        chain (remove #(= :do-fx (:id %)) (registrar/get-handler :event ::audio-lfo/apply))]
+        chain (remove #(= :do-fx (:id %)) (registrar/get-handler :event (first event)))]
     (try
-      (reset! db/app-db {:session "operator" :show {:runtime-id "test" :epoch 1}
-                         :ui {:audio-lfo {:forms {"guitar" {:smoothing "0.4"}}}}})
-      (let [effects (:effects (interceptor/execute [::audio-lfo/apply lfo] chain))]
-        (is (= :audio-lfo/configure (get-in effects [:fx 0 1 :op])))
-        (is (= {:lfo-id :guitar :config {:smoothing 0.4}} (get-in effects [:fx 0 1 :fields]))))
+      (reset! db/app-db initial)
+      (:effects (interceptor/execute event chain))
       (finally (reset! db/app-db previous)))))
+
+(defn- projected [db owner revision]
+  (let [view (merge owner {:revision revision :frame-number revision
+                           :audio-lfos [{:id :guitar :config {:window {:bars 3} :morph {:beats (/ 4 3)}
+                                                              :on-silence :release}}]})]
+    (:db (transition db [:studio/stream-frame "operator" "stream"
+                         {:protocol projection/protocol :kind :full :identity owner :view view
+                          :token (str (:runtime-id owner) "/" (:show-id owner) "/" (:epoch owner) "/" revision)}]))))
+
+(defn- initial-view [] (projected {:session "operator" :stream-id "stream"} show-identity 1))
+
+(defn- edit-field [db field value]
+  (:db (transition db [::audio-lfo/edit-field show-identity :guitar field value])))
+
+(defn- apply-edits [db] (transition db [::audio-lfo/apply show-identity :guitar]))
+
+(defn- command-of [effects] (get-in effects [:fx 0 1]))
+
+(defn- submitted [db] (get-in db (conj drafts/path :guitar)))
+
+(defn- accepted [command revision]
+  {:status "accepted" :command-id (get-in command [:fields :command-id])
+   :show-id "stage" :epoch 1 :lfo-id "guitar" :revision revision})
+
+(deftest apply-keeps-the-draft-until-the-acknowledged-revision
+  (let [drafted (edit-field (initial-view) :smoothing "0.4")
+        sent (apply-edits drafted)
+        command (command-of sent)
+        editing (edit-field (:db sent) :smoothing "0.6")
+        acknowledged (:db (transition editing (conj (:on-success command) (accepted command 3))))]
+    (is (= :audio-lfo/configure (:op command)))
+    (is (= {:lfo-id :guitar :show-id :stage :config {:smoothing 0.4}}
+           (dissoc (:fields command) :command-id)))
+    (is (= {:smoothing "0.4"} (:edits (submitted (:db sent)))))
+    (is (nil? (command-of (apply-edits editing))))
+    (is (drafts/pending? (submitted acknowledged)))
+    (is (drafts/pending? (submitted (projected acknowledged show-identity 2))))
+    (let [installed (projected acknowledged show-identity 3)]
+      (is (nil? (:pending (submitted installed))))
+      (is (= {:smoothing "0.6"} (:edits (submitted installed))))
+      (is (= {:smoothing 0.6} (get-in (command-of (apply-edits installed)) [:fields :config]))))))
+
+(deftest a-projection-that-arrives-before-its-ack-still-settles-the-draft
+  (let [sent (apply-edits (edit-field (initial-view) :band "high"))
+        command (command-of sent)
+        installed (projected (:db sent) show-identity 3)
+        finished (:db (transition installed (conj (:on-success command) (accepted command 3))))]
+    (is (= {:band "high"} (:edits (submitted installed))))
+    (is (nil? (submitted finished)))
+    (is (nil? (command-of (apply-edits finished))))))
+
+(deftest a-refused-or-unconfirmed-apply-keeps-edits-for-retry
+  (let [sent (apply-edits (edit-field (initial-view) :band "high"))
+        first-command (command-of sent)
+        refused (:db (transition (:db sent) (conj (:on-failure first-command) "Band declined")))
+        uncertain (:db (transition (:db sent) (:on-uncertain first-command)))
+        retry (apply-edits uncertain)
+        retry-command (command-of retry)
+        revised (apply-edits (edit-field uncertain :extract "cycle"))]
+    (is (= {:band "high"} (:edits (submitted refused))))
+    (is (= "Band declined" (:error (submitted refused))))
+    (is (nil? (:pending (submitted refused))))
+    (is (= {:band "high"} (:edits (submitted uncertain))))
+    (is (not (drafts/pending? (submitted uncertain))))
+    (is (re-find #"not confirmed" (:error (submitted uncertain))))
+    (is (= (:fields first-command) (:fields retry-command)))
+    (is (not= (:on-success first-command) (:on-success retry-command)))
+    (is (= (:db retry) (:db (transition (:db retry) (conj (:on-failure first-command) "Late reply")))))
+    (is (= {:band :high :extract :cycle} (get-in (command-of revised) [:fields :config])))
+    (is (not= (get-in first-command [:fields :command-id]) (get-in (command-of revised) [:fields :command-id])))))
+
+(deftest every-part-of-show-identity-scopes-drafts-and-in-flight-replies
+  (let [edited (edit-field (initial-view) :band "high")
+        sent (apply-edits edited)
+        command (command-of sent)]
+    (doseq [other [(assoc show-identity :runtime-id "replacement")
+                   (assoc show-identity :show-id :other)
+                   (assoc show-identity :epoch 2)]]
+      (let [fresh (projected edited other 3)
+            fresh-with-pending (projected (:db sent) other 3)]
+        (is (nil? (submitted fresh)))
+        (is (nil? (submitted fresh-with-pending)))
+        (is (nil? (command-of (apply-edits fresh))))
+        (is (= fresh (:db (transition fresh [::audio-lfo/edit-field show-identity :guitar :band "mid"]))))
+        (is (= fresh-with-pending
+               (:db (transition fresh-with-pending (conj (:on-failure command) "Old show reply")))))))))
 
 (deftest returning-to-the-custom-period-follows-the-next-owner-update
   (is (= {:band "sub"} (audio-lfo/edit-form {:band "sub" :morph "bars-2"} :morph "current")))

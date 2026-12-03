@@ -11,6 +11,7 @@
             [tolglow.studio.pretty :as pretty]
             [tolglow.studio.reactive-editor :as reactive-editor]
             [tolglow.studio.state-socket]
+            [tolglow.studio.audio-lfo-drafts :as audio-lfo-drafts]
             [tolglow.studio.spatial-drafts :as spatial-drafts]
             [tolglow.studio.show-window :as show-window]
             [tolglow.studio.view-tabs :as view-tabs]
@@ -503,6 +504,7 @@
         updated (-> db (assoc :show show :drafts drafts :connection {:connected? true}
                              :server-projection server :server-presentation presentation)
                     settle-history
+                    audio-lfo-drafts/settle
                     spatial-drafts/settle
                     settle-agent-goal-draft
                     (assoc-in [:ui :page-id] (if (some #(= page-id (:id %)) (:pages show)) page-id (:id (first (:pages show))))))
