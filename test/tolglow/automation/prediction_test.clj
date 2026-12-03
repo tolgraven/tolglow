@@ -242,6 +242,31 @@
         (is (= (peek @packets) forecast)))
       (finally (show/stop! runtime)))))
 
+(deftest hypothetical-frame-uses-the-ambient-look-until-transport-resumes
+  (let [packets (atom [])
+        runtime (virtual-show packets)
+        launch {:params {:draw 0.8 :wave 0.6}}
+        proposal [{:id :prospective :prediction-launch launch}]]
+    (try
+      (submit-at! runtime 0 :command {:op :cue/launch :cue-id :current})
+      (submit-at! runtime 0 :settings {:scope :output
+                                      :values {:pause-look {:mode :ambient :level 0.1 :color [0.0 0.25 0.0]}}})
+      (submit-at! runtime 0 :command {:op :transport/set :transport {:playing? false}})
+      (let [committed @(:state runtime)
+            sent @packets
+            ambient (peek sent)]
+        (is (= [26 0 64 0 26 0 64 0] (subvec ambient 0 8)))
+        (is (= ambient (forecast-packet (show/hypothetical-frame runtime []))))
+        (is (= ambient (forecast-packet (show/hypothetical-frame runtime proposal))))
+        (is (identical? committed @(:state runtime)))
+        (is (= sent @packets)))
+      (submit-at! runtime 100 :command {:op :transport/set :transport {:playing? true}})
+      (let [forecast (forecast-packet (show/hypothetical-frame runtime proposal))]
+        (is (= [51 102 0 0 204 153 0 0] (subvec forecast 0 8)))
+        (submit-at! runtime 100 :command {:op :cue/launch :cue-id :prospective :launch launch})
+        (is (= (peek @packets) forecast)))
+      (finally (show/stop! runtime)))))
+
 (deftest hypothetical-frame-refuses-a-stale-or-missing-owner-render
   (let [packets (atom [])
         runtime (virtual-show packets)

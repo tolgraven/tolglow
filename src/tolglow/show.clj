@@ -410,8 +410,8 @@
 (defn hypothetical-frame
   "Forecast registered cue launches over a copy of the last committed show.
   Existing instances keep their committed revisions, resolved parameters and
-  layer priorities. The raw forecast uses the sampled master, effect groups
-  and committed pose for launch checks. Pass [] to evaluate the copied
+  layer priorities. The raw forecast uses the sampled master, effect groups,
+  pause look and held fixture positions. Pass [] to evaluate the copied
   instances at the committed time. Read the snapshot for the actual packet.
   A missing or failed owner frame refuses the forecast."
   [runtime cues]
@@ -2894,16 +2894,15 @@
                                   accepted?))) true commands)))}))
 
 (defn- pause-layer! [runtime model]
-  (let [look (get-in model [:settings :output :pause-look])]
-    (when (and (false? (get-in model [:transport :playing?])) (= :ambient (:mode look)))
-      (let [fixtures (get-in model [:rig :fixtures])
-            cache (:pause-layer-cache runtime)
-            previous @cache]
-        (if (and (identical? fixtures (:fixtures previous)) (= look (:look previous)))
-          (:block previous)
-          (let [block (pause-look/ambient-layer fixtures look)]
-            (vreset! cache {:fixtures fixtures :look look :block block})
-            block))))))
+  (when-let [look (pause-look/ambient-look model)]
+    (let [fixtures (get-in model [:rig :fixtures])
+          cache (:pause-layer-cache runtime)
+          previous @cache]
+      (if (and (identical? fixtures (:fixtures previous)) (= look (:look previous)))
+        (:block previous)
+        (let [block (pause-look/ambient-layer fixtures look)]
+          (vreset! cache {:fixtures fixtures :look look :block block})
+          block)))))
 
 (defn- source-clock-model [runtime model time-ms]
   (let [{:keys [selected-source selection-epoch clock follow-transport?]}

@@ -4,6 +4,7 @@
   real frame owner."
   (:require [clojure.test :refer [deftest is testing]]
             [afterglow.control.model :as control]
+            [afterglow.render.frame :as frame]
             [tolglow.demo :as demo]
             [tolglow.show :as show]
             [tolglow.show.position-hold :as position-hold]))
@@ -101,6 +102,31 @@
           (is (= [77] (get direct [:eight :pan])) "A direct pan/tilt write replaces the held pose")
           (is (= [179] (get direct [:eight :tilt])))
           (is (every? #(= direct %) (frames! rt captured (range 700 901 50))) "Direct writes are held too")))
+      (finally (show/stop! rt)))))
+
+(deftest forecast-keeps-the-committed-pose-until-a-proposed-cue-writes-it
+  (let [captured (atom nil)
+        rt (runtime captured)
+        launch {:mode :one-shot :duration {:ms 100}}
+        preview (fn [proposals]
+                  (:universes (frame/portable-frame (show/hypothetical-frame rt proposals))))]
+    (try
+      (submit-at! rt {:op :cue/launch :cue-id :aim-left :launch launch} 0)
+      (let [left (position @captured)]
+        (show/tick! rt 200)
+        (is (empty? (get-in @(:state rt) [:model :instances])))
+        (let [committed @(:state rt)
+              sent @captured
+              right (preview [{:id :aim-right :prediction-launch launch}])]
+          (is (= left (position sent)))
+          (is (= sent (preview [])))
+          (is (every? #(not= (get left %) (get (position right) %)) (keys slots)))
+          (is (identical? committed @(:state rt)))
+          (is (identical? sent @captured))
+          (is (= :accepted (:status (submit-at! rt {:op :cue/launch :cue-id :aim-right :launch launch} 200))))
+          (is (= @captured right))
+          (show/tick! rt 400)
+          (is (= right (preview [])))))
       (finally (show/stop! rt)))))
 
 (deftest non-position-channels-keep-their-release

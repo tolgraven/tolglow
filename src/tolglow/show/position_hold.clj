@@ -23,20 +23,20 @@
   patch is immutable, so an identical patch has the same heads."
   (atom nil))
 
-(defn- head-indices [patch]
+(defn- head-indices [patch cache-heads?]
   (let [[cached indices] @head-cache]
     (if (identical? cached patch)
       indices
       (let [indices (into [] (keep-indexed (fn [n {:keys [channels]}] (when (or (:pan channels) (:tilt channels)) n)))
                           (:fixtures patch))]
-        (reset! head-cache [patch indices])
+        (when cache-heads? (reset! head-cache [patch indices]))
         indices))))
 
 (defn- previous-pose
   "Return id -> {axis value} for each patched head whose last committed pan or
   tilt is above its packed default of 0. Rich values are read first, then
   compact fields. Edge-tracking followers are skipped."
-  [patch {:keys [values compact]} followers]
+  [patch {:keys [values compact]} followers cache-heads?]
   (let [fixtures (:fixtures patch)
         order (:target-order compact)
         index (when (and compact (not (identical? order (:target-order patch))) (not= order (:target-order patch)))
@@ -58,7 +58,7 @@
                                (:pan channels) (as-> m (if-let [v (committed row i :pan)] (assoc m :pan v) m))
                                (:tilt channels) (as-> m (if-let [v (committed row i :tilt)] (assoc m :tilt v) m)))]
                     (if (seq held) (assoc pose id held) pose)))))
-            {} (head-indices patch))))
+            {} (head-indices patch cache-heads?))))
 
 (defn- block-targets [{:keys [assignments batch native-layer]}]
   (concat (:target-ids batch) (map :target-id assignments) (:target-ids native-layer)))
@@ -118,21 +118,24 @@
   No other block writes a held axis, so the block's place in the stream does
   not change its result. It goes last so that no native layer reads it: a
   standalone modifier over `:targets :previous` takes every head in the
-  backdrop below it, and a hold placed there would add released heads."
-  [patch previous blocks followers]
-  (let [pose (when previous (previous-pose patch previous followers))]
-    (if (empty? pose)
-      blocks
-      (let [open (reduce (fn [open block] (if (empty? open) (reduced open) (remove-written! open block)))
-                         pose blocks)]
-        (if (empty? open)
-          blocks
-          (conj (vec blocks)
-                {:kind :assignments
-                 :assignments (into [] (for [{:keys [id]} (:fixtures patch)
-                                             :let [axes (get open id)]
-                                             :when axes
-                                             axis [:pan :tilt]
-                                             :let [value (get axes axis)]
-                                             :when value]
-                                         {:target-id id :attribute axis :value value}))}))))))
+  backdrop below it, and a hold placed there would add released heads.
+  Pass false as the last argument to keep the owner's patch cache untouched."
+  ([patch previous blocks followers]
+   (with-hold patch previous blocks followers true))
+  ([patch previous blocks followers cache-heads?]
+   (let [pose (when previous (previous-pose patch previous followers cache-heads?))]
+     (if (empty? pose)
+       blocks
+       (let [open (reduce (fn [open block] (if (empty? open) (reduced open) (remove-written! open block)))
+                          pose blocks)]
+         (if (empty? open)
+           blocks
+           (conj (vec blocks)
+                 {:kind :assignments
+                  :assignments (into [] (for [{:keys [id]} (:fixtures patch)
+                                              :let [axes (get open id)]
+                                              :when axes
+                                              axis [:pan :tilt]
+                                              :let [value (get axes axis)]
+                                              :when value]
+                                          {:target-id id :attribute axis :value value}))})))))))

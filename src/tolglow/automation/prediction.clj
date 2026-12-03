@@ -12,7 +12,9 @@
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.effects.state-migration :as state-migration]
             [tolglow.modulation :as modulation]
-            [tolglow.output.pause-look :as pause-look]))
+            [tolglow.output.pause-look :as pause-look]
+            [tolglow.rig.reflections :as reflections]
+            [tolglow.show.position-hold :as position-hold]))
 
 (defn- attack-ms [{:keys [envelope]} clock]
   (time/estimate-ms (time/normalize-duration (or (:attack envelope) {:ms (:attack-ms envelope 0)})
@@ -77,10 +79,18 @@
         background (when (and (empty? (:instances model)) (seq (:assignments model)))
                      {:kind :assignments :assignments (:assignments model)})
         blocks (into (cond-> [] standby-block (conj standby-block) background (conj background)) (:contributions result))
+        ambient (when capture (pause-look/ambient-look model))
+        blocks (cond-> blocks ambient (conj (pause-look/ambient-layer (:fixtures patch) ambient)))
+        links (when (and capture (seq (get-in model [:rig :edge-tracking])))
+                (:links (reflections/plan (:rig model))))
+        blocks (if output
+                 (position-hold/with-hold patch output blocks (into #{} (map :follower) links) false)
+                 blocks)
         ;; A held group blackout masks its heads in the forecast too (#479).
         options (cond-> {:master (if capture master (:master model 1))
                          :blackout? (if capture (pause-look/blackout? model) (:blackout? model false))}
                   output (assoc :previous-values (or (:values output) {}) :previous-compact (:compact output))
+                  links (assoc :edge-tracking links)
                   (post-effects/masks? model) (assoc :blackout-ids (post-effects/blackout-ids model)))
         frame (render/resolve-contributions patch blocks options)
         proposed (into #{} (map :id) cues)]
