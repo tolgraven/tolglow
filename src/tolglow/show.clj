@@ -4452,6 +4452,36 @@
         :cancel (boolean (some held-launch? held))
         :dependent true))))
 
+(defn- push-stage-cancel? [{:keys [op source]} {::keys [push-source]}]
+  (and (= :cue-stage/cancel op) (:session-id push-source) (= source push-source)))
+
+(defn- stage-opening-key [{:keys [type payload expected-epoch]}]
+  (when (and (= :command type) (some? (:stage-id payload)) (some? (:stage-sequence payload)))
+    [expected-epoch (select-keys payload [:show-id :epoch :source :stage-id :stage-sequence])]))
+
+(defn- cancel-before-stage-launch
+  "Keep an unadmitted launch behind an authenticated Push cancellation of
+  that exact opening, including launches held in an earlier owner cycle.
+  All other messages retain their intake order."
+  [messages]
+  (let [cancels (into #{} (keep (fn [{:keys [payload authority] :as message}]
+                                 (when (push-stage-cancel? payload authority)
+                                   (stage-opening-key message)))) messages)]
+    (if (empty? cancels)
+      messages
+      (first
+        (reduce (fn [[ready held remaining] {:keys [payload authority] :as message}]
+                  (let [key (stage-opening-key message)]
+                    (cond
+                      (and (remaining key) (= :cue-stage/launch (:op payload)))
+                      [ready (update held key (fnil conj []) message) remaining]
+
+                      (and (remaining key) (push-stage-cancel? payload authority))
+                      [(into (conj ready message) (get held key)) (dissoc held key) (disj remaining key)]
+
+                      :else [(conj ready message) held remaining])))
+                [[] {} cancels] messages)))))
+
 (def ^:private ingress-order
   (reify java.util.Comparator
     (compare [_ left right]
@@ -4543,6 +4573,7 @@
                  _ (when-let [held (seq @(:held-messages runtime))]
                      (reset! (:held-messages runtime) [])
                      (.addAll messages 0 ^java.util.Collection (vec held)))
+                 messages (if (pos? release-count) (cancel-before-stage-launch messages) messages)
                  _ (vreset! candidates (vec (keep #(get-in % [:payload :candidate]) messages)))
                  reactive-error (volatile! nil)
                  actions (try (connections/drain-actions! (:connections runtime))
@@ -4832,12 +4863,11 @@
                    (update :fixtures (partial fixture-service/admit-placements types)))]
     {:basis basis :rig (rig/prepare-edit basis proposed)}))
 
-(defn- ingress-queue [runtime type payload {::keys [push-source]}]
+(defn- ingress-queue [runtime type payload authority]
   (if (or (= type :cue-cancel)
           (and (= type :command)
                (or (= :cue/cancel-launch (:op payload))
-                   (and (= :cue-stage/cancel (:op payload)) push-source
-                        (= push-source (:source payload))))))
+                   (push-stage-cancel? payload authority))))
     (:cue-release-queue runtime)
     (:queue runtime)))
 

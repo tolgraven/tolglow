@@ -374,11 +374,16 @@
                 (send! capture pad-up)
                 (is (= :pending (get-in (peek @commands) [:ack :status])))
                 (is (empty? (instances runtime)))
+                (show/tick! runtime (swap! time inc))
+                (is (not (realized? publication)))
+                (is (some #(= :cue-stage/launch (get-in % [:payload :op])) @(:held-messages runtime)))
+                ;; The publication is now ready. A held launch left in
+                ;; its old position could start in the very next cycle.
+                (doseq [task (first (reset-vals! tasks []))] (task))
 
                 (send! capture delete-down delete-up)
                 (is (= [:cue-stage/open :cue-stage/launch :cue-stage/cancel] (owner-ops commands)))
                 (is (= :accepted (get-in (peek @commands) [:ack :status])))
-                (is (not (realized? publication)))
 
                 (dotimes [_ 3]
                   (doseq [task (first (reset-vals! tasks []))] (task))
