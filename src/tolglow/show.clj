@@ -5612,6 +5612,7 @@
                              :placement #(surface/strip-placement % id)
                              :external-transport? (external-transport-fn runtime))
                       push-source (assoc :operator-gestures? true :target-search targets/search
+                                         :requires-held-launch? operator-owned/momentary-blackout-cue?
                                          :launch-receipt cue-timing/receipt)
                       (or push-3-variation-pads? (and push-source (true? (:cue-variations? options))))
                       (assoc :parameter-editor variations/edit-parameter)
