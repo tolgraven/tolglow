@@ -106,6 +106,37 @@ contains them. Stage spans can overlap. The JVM's process CPU and collector
 counters cover the whole measurement window. Per-render GC overlap stays
 unknown unless that capture contains validated JFR pause receipts.
 
+### Capture producer stage timing
+
+Run the weighted rig in a dedicated benchmark JVM with Clojure direct linking
+off. Add `--producer-stages` to collect wall and calling-thread CPU receipts.
+
+```sh
+AFTERGLOW_ROOT=../afterglow lein with-profile +benchmark run \
+  -m tolglow.perf.weighted-live target/live-weighted-stages.edn 20000 160 240 \
+  --producer-stages
+lein with-profile +benchmark run -m tolglow.perf.weighted-live.report \
+  target/live-weighted-stages.edn 5
+```
+
+The saved `:frame-stage-receipts` join to `:renders` by `:frame :slot` and
+cover attempted renders in the measured slot range. `:producer` wraps the
+whole `render-slot!` call, including `:render-frame` and scheduler `:complete`.
+The render-frame interval contains `:spatial`, `:engine` and `:resolve-frame`.
+Some stages can run more than once in a slot. Each receipt has `:start-ns`
+and `:end-ns` on the capture's monotonic clock, a `:thread-id`, and an
+`:outcome`. CPU durations come from the calling producer thread and are
+omitted when the JVM cannot supply them. Worker computation and time spent
+waiting contribute to elapsed wall time. A difference between wall and CPU
+time alone cannot identify the cause of the wait.
+
+The CLI saves the EDN before checking that each ready measured render has
+all six returned stages. The default capture omits the stage receipts. This
+option can accompany `--gc-pauses` or `--native-material-timing-ms`. In a
+combined native capture, both sets of spans use the same capture clock. Keep
+instrumented captures separate from uninstrumented throughput comparisons.
+[Naut reference diagnostic](https://github.com/tolgraven/tolglow/issues/387#issuecomment-7388116068)
+
 ### Capture GC pauses in a separate benchmark JVM
 
 On HotSpot, capture with the regular JFR monotonic clock and no other Flight
@@ -159,6 +190,8 @@ fallback.
 
 `:native-material-timing` joins `:frames` to `:renders` by `:slot`. Every span
 has monotonic `:start-ns` and `:end-ns` values and an `:outcome`. The
+`:clock` value is `:monotonic-nanos` for the standalone native command, and
+`:capture-monotonic-nanos` when the stage option supplies the capture clock. The
 `:render-slot` span contains each `:deferred-materials` pass. Within each pass,
 `:native-submit` measures the caller's submission and `:native-await` measures
 the caller's `Future.get`. Use `:material-pass` and `:job` to match their
