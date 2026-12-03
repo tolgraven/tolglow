@@ -603,17 +603,22 @@
       (is (= (digests take) (digests playback))))))
 
 (deftest a-selected-live-run-keeps-its-actual-take-identity-and-replays-its-signals
-  (let [p (update (control-passage :level []) :gestures conj
-                  {:beat 1.0 :label "End chorus wash" :select {:cue-id :chorus-wash}
-                   :command {:op :instance/end :force? true}})
-        model (pitch-route-model (:bpm p))
+  (let [start-time 5000.0
+        start-beat 2.0
+        p (update (control-passage :level []) :gestures
+                  #(conj (mapv (fn [gesture] (update gesture :beat + start-beat)) %)
+                         {:beat 3.0 :label "End chorus wash" :select {:cue-id :chorus-wash}
+                          :command {:op :instance/end :force? true}}))
+        model (-> (pitch-route-model (:bpm p))
+                  (assoc :time-ms start-time)
+                  (update :transport assoc :beat start-beat :time-ms start-time))
         outputs (atom {})
         captured (atom nil)
         rt (show/create-runtime {:model model :sink {:send! (fn [universes _] (reset! captured (update-vals universes vec)))}
                                  :live-runs {:record-id "selected"} :workers 1 :workspace-options nil})
         restored (show/create-runtime {:workers 1 :workspace-options nil})
         tick! (fn [t]
-                (show/tick! rt t)
+                (show/tick! rt (+ start-time t))
                 (swap! outputs assoc t (hash (into (sorted-map) @captured))))
         command! (fn [command t]
                    (let [receipt (show/submit! rt :command (assoc command :source passage/push))]
@@ -622,7 +627,7 @@
         features! (:features! (show/audio-callbacks rt))]
     (try
       (let [capture (recorder/attach-run! rt {:id "selected.pitched" :launch-command-id "washed"})]
-        (features! {:time-ms 0.0 :rms 0.23})
+        (features! {:time-ms start-time :rms 0.23})
         (tick! 0.0)
         (let [launch (command! (assoc (get-in p [:gestures 0 :command]) :command-id "washed") 125.0)
               instance (:instance-id launch)]
@@ -630,10 +635,10 @@
           (is (= :running (try (recorder/finish! capture)
                                (catch clojure.lang.ExceptionInfo error (:signal-tracks/error (ex-data error))))))
           (doseq [[t hz confidence] [[125.0 60.0 0.76] [250.0 nil 0.21] [375.0 72.0 0.82]]]
-            (features! {:time-ms t :bass-pitch-hz hz :bass-pitch-confidence confidence})
+            (features! {:time-ms (+ start-time t) :bass-pitch-hz hz :bass-pitch-confidence confidence})
             (tick! (+ t 125.0)))
           (is (= :accepted (:status (command! {:op :instance/end :instance-id instance :force? true} 625.0))))
-          (features! {:time-ms 625.0 :bass-pitch-hz 90.0 :bass-pitch-confidence 0.95})
+          (features! {:time-ms (+ start-time 625.0) :bass-pitch-hz 90.0 :bass-pitch-confidence 0.95})
           (tick! 750.0)
           (let [take (get-in (show/live-runs-record rt) [:takes "selected.1"])
                 bundle (recorder/finish! capture)
@@ -641,7 +646,7 @@
                 take-digests (mapv @outputs [125.0 250.0 375.0 500.0 625.0])]
             (is (= :ended (:phase take)))
             (is (= {:kind :run-take :take-id (:take-id take) :cue-id :chorus-wash :instance-id instance
-                    :start-beat 1/4 :end-beat 5/4}
+                    :start-beat 9/4 :end-beat 13/4}
                    (get-in bundle [:recording :attached-to])))
             (is (= [5 0 false] ((juxt :frames :frames-dropped :truncated?) (:recording bundle))))
             (is (= [[60.0 0.76] [60.0 0.21] [72.0 0.82]] (mapv #(subvec % 2 4) (:rows pitch))))
@@ -658,6 +663,7 @@
                   replay (rehearsal/run-take p {:model model :signal-tracks loaded :max-frames 5})
                   no-signals (rehearsal/run-take p {:model model :max-frames 5})]
               (is (= bundle loaded))
+              (is (= 5125.0 (get-in replay [:frames 0 :t])))
               (is (= take-digests (digests replay)))
               (is (not= take-digests (digests no-signals)))
               (is (zero? (get-in replay [:signal-replay :undelivered])))))))

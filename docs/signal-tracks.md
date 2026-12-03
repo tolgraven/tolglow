@@ -158,7 +158,8 @@ still excludes inputs that arrived after the take ended.
 
 For capture-only playback, give the stored bundle to `rehearsal/run-take`
 with the starting model and a passage that recreates the recorded launch,
-instance identity and transport. For example, the run-take test starts the
+instance identity and transport. Playback starts at that model's show time,
+so the passage can describe a take that began later in the show. For example, the run-take test starts the
 chorus wash in a normal runtime, records bass pitch and its gate closure,
 then replays those inputs in a rehearsal after restoring the full show backup.
 Live clip playback continues to use the run record's existing parameter moves.
