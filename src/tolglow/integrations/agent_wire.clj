@@ -543,23 +543,26 @@
 (defn- comparable
   "A plan entry as compared between two models. A relative event's due beat
   moves with every clock rebase, including a Link phase nudge, without its plan
-  changing, so only an absolute event's due beat counts. The owner keeps no
-  mark of a move, so moving a relative event to the same timing spec at
-  another beat is not seen."
+  changing, so only an absolute event's due beat counts. The owner's timing
+  revision records explicit moves for either anchor."
   [entry]
   (cond-> entry (not= :absolute (:anchor entry)) (dissoc :due-beat)))
+
+(defn- ramp-key [{:keys [event-id destination]}] [event-id destination])
+
+(defn- outcome-key [outcome] (conj (ramp-key outcome) (:status outcome)))
 
 (defn pending-plan
   "source's own plan in one committed model, read through the shared schedule
   projection, each part in event ID order: :upcoming holds a plan-entry per
-  pending event, :ramps the event IDs of its running ramps, and :settled the
-  IDs of own outcomes already in the recent list (so a later outcome can be
-  told apart from them)."
+  pending event, :ramps the event ID and destination of each running ramp,
+  and :settled the ID, destination and status of each own outcome already in
+  the recent list, so a later outcome can be told apart from them."
   [model source]
   (let [view (subscribers/schedule-view model)]
     {:upcoming (vec (sort-by (comp str :event-id) (map plan-entry (own source (:upcoming view)))))
-     :ramps (vec (sort-by str (map :event-id (own source (:ramps view)))))
-     :settled (vec (sort-by str (distinct (map :event-id (own source (:recent view))))))}))
+     :ramps (vec (sort-by (comp str first) (map ramp-key (own source (:ramps view)))))
+     :settled (vec (sort-by (comp str first) (distinct (map outcome-key (own source (:recent view))))))}))
 
 (defn- history-overflow?
   "Whether outcomes newer than requested-ms may have left the schedule's
@@ -582,20 +585,24 @@
              (map? by) (= (source-key source) (source-key (:source by)))
              :else false)))
 
+(defn- plan-withdrawn? [source own-ids {:keys [status op yielded] :as outcome}]
+  (or (and (withdrawn status) (not (own-takeover? source own-ids outcome)))
+      (and (= :param/ramp op) (seq yielded))))
+
 (defn plan-changes
   "How source's plan in model departs from a recorded pending-plan, ignoring
   the plan simply proceeding. requested-ms is the model time of the request.
   Returns [{:event-id :change}] in event ID order, with a :reason where the
   change is not certain.
 
-  - :removed: a recorded event or running ramp whose latest outcome in the
-    recent list is withdrawn (cancelled, overridden, missed, rejected), even
-    after it fired, unless its own plan took it over: a ramp superseded by an
-    own event, or ended by an own write or an own end of its instance.
+  - :removed: a recorded event or running ramp destination whose outcome is
+    withdrawn (cancelled, overridden, missed, rejected, or a ramp yielding a
+    target to a performer), even if another destination remains active or has
+    completed. An own takeover still counts as progress.
   - :added: an own pending event, running ramp or outcome whose ID the record
     did not know: posted after the request, even if it already finished.
-  - :changed: a recorded event still pending whose posted action or, for an
-    absolute event, due beat changed.
+  - :changed: a recorded event with an explicit timing move, a changed
+    pending action or a moved absolute due beat.
   - :unknown: a recorded event that is gone with no outcome in the recent list.
     :reason :history-overflow when outcomes newer than the request may have
     left that bounded, shared list (64 entries), :no-outcome otherwise. It is
@@ -610,43 +617,51 @@
         recent (:recent view)
         mine (own source recent)
         now (into {} (map (juxt :event-id plan-entry)) (own source (:upcoming view)))
-        running (set (map :event-id (own source (:ramps view))))
-        latest (reduce (fn [m {:keys [event-id status] :as entry}]
-                         (cond-> m (or (proceeding status) (withdrawn status)) (assoc event-id entry)))
+        running (into #{} (map ramp-key) (own source (:ramps view)))
+        running-ids (into #{} (map first) running)
+        latest (reduce (fn [m {:keys [status] :as entry}]
+                         (cond-> m (or (proceeding status) (withdrawn status)) (assoc-in (ramp-key entry) entry)))
                        {} mine)
-        known (-> #{} (into (map :event-id) (:upcoming recorded)) (into (:ramps recorded)) (into (:settled recorded)))
-        own-ids (-> known (into (keys now)) (into running) (into (map :event-id) mine))
+        settled (set (:settled recorded))
+        known (-> #{} (into (map :event-id) (:upcoming recorded)) (into (map first) (:ramps recorded)) (into (map first) settled))
+        own-ids (-> known (into (keys now)) (into running-ids) (into (map :event-id) mine))
         overflow? (delay (history-overflow? recent requested-ms))
-        gone (fn [event-id]
-               (let [{:keys [status] :as outcome} (latest event-id)]
-                 (cond (proceeding status) nil
-                       (own-takeover? source own-ids outcome) nil
-                       (withdrawn status) {:event-id event-id :change :removed}
-                       :else {:event-id event-id :change :unknown
-                              :reason (if @overflow? :history-overflow :no-outcome)})))]
+        withdrawn? (partial plan-withdrawn? source own-ids)
+        unknown (fn [event-id] {:event-id event-id :change :unknown
+                                :reason (if @overflow? :history-overflow :no-outcome)})]
     (->> (concat
-          (for [{:keys [event-id] :as entry} (:upcoming recorded)]
-            (cond (contains? now event-id)
-                  (when (not= (comparable entry) (comparable (get now event-id))) {:event-id event-id :change :changed})
-                  (running event-id) nil
-                  :else (gone event-id)))
-          (for [event-id (:ramps recorded) :when (not (running event-id))]
-            (gone event-id))
-          (for [event-id (concat (keys now) running (keys latest)) :when (not (known event-id))]
+          (for [{:keys [event-id timing-revision] :as entry} (:upcoming recorded)
+                :let [pending (now event-id)
+                      outcomes (get latest event-id)
+                      event-outcome (get outcomes nil)]]
+            (cond
+              (and pending (not= (comparable entry) (comparable pending))) {:event-id event-id :change :changed}
+              (some #(and (not (settled (outcome-key %))) (withdrawn? %)) (vals outcomes)) {:event-id event-id :change :removed}
+              (and event-outcome (not= timing-revision (:timing-revision event-outcome))) {:event-id event-id :change :changed}
+              (or pending (running-ids event-id) (seq outcomes)) nil
+              :else (unknown event-id)))
+          (for [[event-id :as ramp] (:ramps recorded)
+                :when (not (running ramp))
+                :let [outcome (get-in latest ramp)]]
+            (cond
+              (withdrawn? outcome) {:event-id event-id :change :removed}
+              outcome nil
+              :else (unknown event-id)))
+          (for [event-id (concat (keys now) running-ids (keys latest)) :when (not (known event-id))]
             {:event-id event-id :change :added}))
          (remove nil?) distinct (sort-by (comp str :event-id)) vec)))
 
 (defn request-basis
   "The basis the host records for one proposer request, from the committed
   model the observation was frozen from: the observation token sent to the
-  model, that model's revision, the show epoch, the auto session, the
+  model, that model's revision, the show ID and epoch, the auto session, the
   transport beat, the model time, the source the request is for and that
   source's own pending plan (pending-plan; orchestration.md, \"basis\")."
   [model source obs]
   (let [source (source-key source)]
     (when-not (and (keyword? (:adapter source)) (some? (:session-id source)))
       (throw (ex-info "A request basis needs a source with :adapter and :session-id" {:source source})))
-    {:obs obs :revision (:revision model) :epoch (:epoch model)
+    {:obs obs :revision (:revision model) :show-id (:show-id model) :epoch (:epoch model)
      :auto-session (get-in model [:auto :state :owner-id])
      :beat (double (get-in model [:transport :beat] 0))
      :time-ms (:time-ms model)
@@ -673,7 +688,7 @@
 (defn check-basis
   "Errors when an answer to record can no longer be used against model: the
   transport reached the record's :deadline-beat (:late), or the show moved past
-  the basis in a way that matters to the answer (:stale-basis): another epoch,
+  the basis in a way that matters to the answer (:stale-basis): another show or epoch,
   another auto session, the transport back behind the request's beat by more
   than a phase nudge (a backward seek or loop wrap, which would otherwise push
   a deadline out), or a change to the source's own plan (plan-changes). The
@@ -693,7 +708,7 @@
           (when (and deadline (>= beat deadline))
             [{:path [:deadline-beat] :code :late
               :message (str "Request " id " was due by beat " deadline "; the transport is at beat " beat)}])
-          (for [k [:epoch :auto-session] :when (not= (get basis k) (get now k))]
+          (for [k [:show-id :epoch :auto-session] :when (not= (get basis k) (get now k))]
             {:path [:basis k] :code :stale-basis
              :message (str "The " (name k) " changed since request " id)})
           (when (and (:beat basis) (< beat (- (:beat basis) subscribers/phase-tolerance)))

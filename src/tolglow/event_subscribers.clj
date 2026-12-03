@@ -1464,6 +1464,7 @@
                     :at-beat (double (get-in model [:transport :beat] 0)) :time-ms now
                     :source (if scheduled (:source scheduled) (run-source run))}
              (:label scheduled) (assoc :label (:label scheduled))
+             (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
              (:late-beats scheduled) (assoc :late? true :late-beats (:late-beats scheduled))
              (:subscriber run) (assoc :subscriber-id (:subscriber run)))
            extra)))
@@ -1847,9 +1848,11 @@
       (check (or (not (contains? action :at)) (>= due beat))
              (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed") {})
       (check-held model (get-in run [:scheduled :source]) action due)
-      [(assoc-in model [:event-subscribers :runs index]
-                  (assoc run :steps [action] :due-beat due :anchor anchor))
-       (double due)])))
+      (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)]
+        [(assoc-in model [:event-subscribers :runs index]
+                   (cond-> moved
+                     (not= run moved) (assoc-in [:scheduled :timing-revision] (inc (:revision model 0)))))
+         (double due)]))))
 
 (defn apply-operation
   "Pure [model command] operation for control/apply-domain-command: schedule
@@ -2040,6 +2043,7 @@
              (:label scheduled) (assoc :label (:label scheduled))
              (:late-beats scheduled) (assoc :late-beats (:late-beats scheduled))
              (:posted-beat scheduled) (assoc :posted-beat (:posted-beat scheduled))
+             (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
              (:subscriber run) (assoc :subscriber-id (:subscriber run))))))
 
 (defn upcoming

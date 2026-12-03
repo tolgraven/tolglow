@@ -93,7 +93,7 @@ A reply passes, in order:
    bound keywords on the same paths.
 4. **Basis echo**: the host keeps a record of each request it sent
    (`request-record`, keyed by request ID) with the basis of the frozen snapshot
-   (`request-basis`: observation token, revision, show epoch, auto session, the
+   (`request-basis`: observation token, revision, show ID and epoch, auto session, the
    source the request is for and that source's own pending plan) and an optional
    `:deadline-beat`. The bounded, expiring store of records (evicted on answer or
    deadline) belongs to the #826 orchestrator. Each proposal's `basis_obs` and
@@ -108,28 +108,29 @@ A reply passes, in order:
    Proposal IDs are unique within a reply and at most 64 characters.
 6. **Arbitration and the owner.** Against a fresh snapshot, `check-basis` drops a
    reply that is `:late` (the transport reached the record's deadline beat, which
-   holds while the transport is stopped) or whose epoch, auto session or own plan
-   changed (`:stale-basis`). The recorded plan is the source's pending events
-   (ID, op, anchor, due beat and posted action), its running ramps, the own
+   holds while the transport is stopped) or whose show ID, epoch, auto session
+   or own plan changed (`:stale-basis`). The recorded plan is the source's pending
+   events (including timing revisions), its running ramp destinations, the own
    outcomes already in the schedule's recent list, and the request's beat and
    model time. The plan simply proceeding is not a change: an event firing, a
    ramp starting or completing, a takeover within the source's own plan (a ramp
    superseded by its own later event, or ended by its own write or its own stop
    of the instance, as the owner's `:by` names), and a clock rebase moving
    relative due beats (a Link nudge). A change is reported with its event ID:
-   `:removed` when an own event or running ramp is cancelled or overridden by
-   anyone else, missed or rejected (even after it started), `:added` for an
-   own event the record did not know (even one that already finished), and
-   `:changed` when a pending event's action or an absolute event's due beat
-   moved. An own event that is gone with no outcome in the recent list is
+   `:removed` when an own event or ramp destination is cancelled, overridden,
+   missed or rejected. A sibling ramp completing leaves the earlier withdrawal
+   visible. `:added` means the record did not know about the event, even if it
+   already finished. `:changed` covers an explicit timing move, a pending
+   event's changed action or a moved absolute due beat. The timing revision
+   follows an explicit move into the resulting outcome. An own event that is
+   gone with no outcome in the recent list is
    `:unknown`, never proceeding: with `:reason :history-overflow` when the
    list (64 outcomes, shared by every source) is full and keeps nothing from
    before the request, so newer outcomes may have left it; `:no-outcome`
    otherwise. A busy show between request and check therefore stales a basis
-   rather than guessing. The owner keeps no mark of a move, so moving a relative
-   event to the same timing spec at another beat is not seen, and an own event
-   posted and finished after the request whose outcome then left the list is
-   not seen as added. The transport moving back behind the request's beat by
+   rather than guessing. Detection of new events that finish before the check
+   depends on an outcome staying in the recent list. The transport moving back
+   behind the request's beat by
    more than a phase nudge (a backward seek or a loop wrap) is also stale, so it
    cannot push a deadline out; a backward seek that still lands after the
    request's beat is not detected, and deadlines across discontinuities are

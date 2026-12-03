@@ -19,14 +19,18 @@
    :params {:level {:type :number :default 0.0 :bounds [0.0 1.0]}}
    :outputs {:dimmer {:op :param :key :level}}})
 
-(defn- runtime []
-  (show/create-runtime
-   {:model (control/new-show
-            {:show-id :wire-test :transport {:playing? true :beat 0.0 :bpm 120.0}
-             :registry {:effects {:wash effect} :cues {:wash {:id :wash :effect-id :wash :version 1}}}
-             :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}})
-    ;; Capture sink: frames are dropped, nothing leaves the process.
-    :sink {:send! (fn [_ _])} :workspace-options nil}))
+(defn- runtime
+  ([] (runtime :wire-test))
+  ([show-id]
+   (show/create-runtime
+    {:model (control/new-show
+             {:show-id show-id :transport {:playing? true :beat 0.0 :bpm 120.0}
+              :registry {:effects {:wash effect}
+                         :cues {:wash {:id :wash :effect-id :wash :version 1}
+                                :wash-b {:id :wash-b :effect-id :wash :version 1}}}
+              :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}})
+     ;; Capture sink: frames are dropped, nothing leaves the process.
+     :sink {:send! (fn [_ _])} :workspace-options nil})))
 
 (defn- dispatcher
   "show/dispatch-tool! on rt, driving owner ticks until it answers, counting calls."
@@ -64,11 +68,12 @@
 
 (defn- human-launch!
   "An unrelated command from the REPL: it bumps the show revision only."
-  [rt]
-  (let [reply (show/submit! rt :command {:op :cue/launch :cue-id :wash :launch {:mode :persistent}
-                                          :source {:adapter :repl :session-id "human"}})]
-    (show/tick! rt (inc (get-in @(:state rt) [:model :time-ms])))
-    (deref reply 1000 ::missing)))
+  ([rt] (human-launch! rt :wash))
+  ([rt cue-id]
+   (let [reply (show/submit! rt :command {:op :cue/launch :cue-id cue-id :launch {:mode :persistent}
+                                           :source {:adapter :repl :session-id "human"}})]
+     (show/tick! rt (inc (get-in @(:state rt) [:model :time-ms])))
+     (deref reply 1000 ::missing))))
 
 (defn- arbitrate-and-post!
   "The orchestrator's part, until #826 builds it: freeze a fresh snapshot, check
@@ -393,4 +398,92 @@
         (advance-to-beat! rt 1.0)
         (is (= :fired (:status (first (filter #(= "sneak" (:event-id %)) (:recent (show/schedule rt)))))))
         (is (= [[:stale-basis "sneak" :added]] (changes record (model rt)))))
+      (finally (show/stop! rt)))))
+
+(deftest a-basis-is-bound-to-the-show-as-well-as-its-epoch
+  (let [record (let [rt (runtime :request-show)]
+                 (try
+                   (record-now rt "separate-show")
+                   (finally (show/stop! rt))))
+        rt (runtime :other-show)]
+    (try
+      (is (= 0 (get-in record [:basis :epoch]) (:epoch (model rt))))
+      (is (= [{:path [:basis :show-id] :code :stale-basis}]
+             (mapv #(select-keys % [:path :code]) (wire/check-basis record (model rt)))))
+      (finally (show/stop! rt)))))
+
+(defn- post-ramp-pair! [rt]
+  (let [launches [(human-launch! rt) (human-launch! rt :wash-b)]
+        ids (mapv :instance-id launches)
+        post (show/post-events! rt [{:id "fan-out" :op :param/ramp :at {:beat 1.0}
+                                     :select {:ids ids :pick :all} :param :level :to 0.7 :over {:beats 2.0}}]
+                                {:source agent-source})]
+    (is (= [:accepted :accepted] (mapv :status launches)))
+    (is (= :accepted (:status (submit-and-tick! rt post))))
+    ids))
+
+(deftest cancelling-one-ramp-destination-stays-visible-after-the-other-completes
+  (let [rt (runtime)]
+    (try
+      (let [[left right :as ids] (post-ramp-pair! rt)
+            ramp-ids #(mapv (comp :instance-id :destination) (:ramps (show/schedule rt)))
+            expected [[:stale-basis "fan-out" :removed]]]
+        (let [pending (record-now rt "pending-fan-out")]
+          (advance-to-beat! rt 1.25)
+          (is (= (set ids) (set (ramp-ids))))
+          (is (= [] (changes pending (model rt))))
+          (let [running (record-now rt "running-fan-out")
+                cancel (show/cancel-events! rt {:event-ids ["fan-out"]
+                                                :destination {:target :param :instance-id left :param :level}})]
+            (is (= :accepted (:status (submit-and-tick! rt cancel))))
+            (is (= [right] (ramp-ids)))
+            (is (= expected (changes pending (model rt)) (changes running (model rt))))
+            (let [after-cancel (record-now rt "remaining-ramp")]
+              (advance-to-beat! rt 3.25)
+              (is (empty? (ramp-ids)))
+              (is (= [[:fired nil] [:cancelled left] [:completed right]]
+                     (into [] (comp (filter #(= "fan-out" (:event-id %)))
+                                    (map (juxt :status (comp :instance-id :destination))))
+                           (:recent (show/schedule rt)))))
+              (is (= expected (changes pending (model rt)) (changes running (model rt))))
+              (is (= [] (changes after-cancel (model rt))))))))
+      (finally (show/stop! rt)))))
+
+(deftest a-partial-performer-yield-invalidates-a-pending-ramp
+  (let [rt (runtime)]
+    (try
+      (let [[left right] (post-ramp-pair! rt)
+            pending (record-now rt "pending-yield")
+            write (show/submit! rt :command {:op :param/set :instance-id left :param :level :value 0.4
+                                             :source {:adapter :repl :session-id "human"}})]
+        (is (= :accepted (:status (submit-and-tick! rt write))))
+        (advance-to-beat! rt 1.25)
+        (let [{:keys [ramps recent]} (show/schedule rt)
+              outcome (first (filter #(= "fan-out" (:event-id %)) recent))]
+          (is (= [right] (mapv (comp :instance-id :destination) ramps)))
+          (is (= :fired (:status outcome)))
+          (is (= [left] (mapv (comp :instance-id :destination) (:yielded outcome))))
+          (is (= [[:stale-basis "fan-out" :removed]] (changes pending (model rt))))))
+      (finally (show/stop! rt)))))
+
+(deftest an-explicit-relative-move-with-the-same-duration-invalidates-the-basis
+  (let [rt (runtime)]
+    (try
+      (let [timing {:beats 4}
+            post (show/post-events! rt [{:id "wait" :op :variable/set :variable :section :value "verse" :in timing}]
+                                    {:source agent-source})
+            due #(get-in (show/schedule rt) [:upcoming 0 :due-beat])]
+        (is (= :accepted (:status (submit-and-tick! rt post))))
+        (let [request (record-now rt "pending-relative")
+              posted-due (due)]
+          (advance-to-beat! rt 1.0)
+          (is (= [] (changes request (model rt))))
+          (is (= :accepted (:status (submit-and-tick! rt
+                                      (show/submit! rt :command {:op :schedule/move :event-id "wait" :in timing
+                                                                 :source {:adapter :repl :session-id "human"}})))))
+          (is (< posted-due (due)))
+          (is (= [[:stale-basis "wait" :changed]] (changes request (model rt))))
+          (advance-to-beat! rt (+ 0.1 (due)))
+          (is (= :fired (:status (last (:recent (show/schedule rt))))))
+          (is (= [[:stale-basis "wait" :changed]] (changes request (model rt))))))
       (finally (show/stop! rt)))))

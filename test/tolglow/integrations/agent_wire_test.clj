@@ -212,9 +212,9 @@
 
 (deftest a-basis-goes-stale-on-epoch-or-auto-session-not-on-revision
   (let [agent {:adapter :agent :session-id "run-1" :run-id "turn-4"}
-        model {:epoch 3 :revision 40 :auto {:state {:owner-id "auto/3/17"}} :transport {:beat 12.0}}
+        model {:show-id :main :epoch 3 :revision 40 :auto {:state {:owner-id "auto/3/17"}} :transport {:beat 12.0}}
         record (wire/request-record "w-1" (wire/request-basis model agent "o-1"))]
-    (is (= {:obs "o-1" :revision 40 :epoch 3 :auto-session "auto/3/17" :beat 12.0 :time-ms nil
+    (is (= {:obs "o-1" :revision 40 :show-id :main :epoch 3 :auto-session "auto/3/17" :beat 12.0 :time-ms nil
             :source {:adapter :agent :session-id "run-1"} :pending {:upcoming [] :ramps [] :settled []}}
            (:basis record))
         "the record keeps the source it was taken for, so request and check cannot disagree")
