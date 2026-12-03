@@ -978,7 +978,9 @@ later one's outcome names the winner in `:by`.
 
 A human's ramp holds its parameter until it ends and then for the grace, and an
 agent cannot end a held instance through a macro stop or a lighting scene
-change either.
+change either. Studio's group opacity control and REPL `:group/apply` hold each
+member's opacity. An agent's group opacity write is refused if the selection
+includes a held member, leaving every member as it was.
 
 **Tracked gaps.** Studio has no control for the grace yet; use the REPL or a
 settings request ([#835](https://github.com/tolgraven/tolglow/issues/835) adds

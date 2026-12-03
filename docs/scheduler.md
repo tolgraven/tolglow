@@ -344,7 +344,9 @@ Studio chat agent is an open operator decision, and it changes only there.
   refused, and a later one is accepted and checked again when due. A direct
   agent `:param/set`, `:param/nudge`, opacity, `:variable/set`,
   `:instance/end`, `:kill` or `:release` on a held destination is rejected the
-  same way.
+  same way. An agent's direct `:group/apply` opacity set or toggle is rejected
+  as one command if any selected instance's opacity is held. A performer can
+  still use the group control and holds each member's opacity when it applies.
 - **Ending a held instance by other means.** Any agent command that would end,
   release or replace a held instance is refused with `:human-held`. This covers
   a macro stop or restart (`composition/stop` releases the macro's instances)

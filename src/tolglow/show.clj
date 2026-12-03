@@ -1046,12 +1046,11 @@
                           "; agents stay off it until the control is released and its grace ends")
                      {:control/error :human-held :details (human-holds/refusal model hold)})))))
 
-(defn- held-against-agent
-  "The performer's hold, if any, that refuses this direct agent command now."
-  [model {:keys [source] :as envelope}]
-  (when (human-holds/agent-source? source)
-    (let [beat (double (get-in model [:transport :beat] 0))]
-      (some #(human-holds/holding model % beat) (agent-write-destinations envelope)))))
+(defn- destination-hold
+  "The performer's hold, if any, that refuses these destinations now."
+  [model destinations]
+  (let [beat (double (get-in model [:transport :beat] 0))]
+    (some #(human-holds/holding model % beat) destinations)))
 
 (defn- committed-values
   "ID -> row lookup into the last committed frame, rich or compact. Rows are
@@ -1143,7 +1142,9 @@
                 (subscribers/hold model [{:target :param :instance-id (:instance-id envelope) :param (:param envelope)}]
                                   time-ms)
                 model)
-         hold (when-not previous (held-against-agent model envelope))
+         agent? (human-holds/agent-source? (:source envelope))
+         hold (when (and agent? (nil? previous))
+                (destination-hold model (agent-write-destinations envelope)))
          admit (if hold (fn [model] (held-refusal model envelope hold)) admit)
          result (if unchanged-nudge?
                   ;; A nudge at a bound changes nothing and commits nothing.
@@ -1153,12 +1154,20 @@
                   (if (or (identical? held model) (= :accepted (get-in result [:ack :status])))
                     result
                     (admit model))))
-         accepted? (= :accepted (get-in result [:ack :status]))]
+         accepted? (= :accepted (get-in result [:ack :status]))
+         changed? (not= (:revision model) (get-in result [:model :revision]))
+         held-change (when (and accepted? changed? agent?)
+                       ;; The validated group's events name its actual opacity destinations.
+                       ;; Ending a held instance through any command is refused as well.
+                       (or (when (= :group/apply operation)
+                             (destination-hold model (written-destinations result envelope)))
+                           (human-holds/ended-held-instance model (:model result)
+                                                           (double (get-in model [:transport :beat] 0)))))]
      (cue-staging/complete-launch
       (cond
        unchanged-nudge? result
 
-       (and accepted? (= (:revision model) (get-in result [:model :revision])))
+       (and accepted? (not changed?))
        (assoc result :replayed? true)
 
        (and accepted? (= :show/restart (:op payload)) (not= (:epoch model) (get-in result [:model :epoch])))
@@ -1170,12 +1179,7 @@
                                             {:kind :command :id (or (get-in payload [:source :adapter]) :studio)}
                                             (:events result))))))
 
-       ;; An agent command that would end, release or replace a held instance
-       ;; (a macro stop, an instance end through any op) is refused (#854).
-       (and accepted? (human-holds/agent-source? (:source envelope))
-            (human-holds/ended-held-instance model (:model result) (double (get-in model [:transport :beat] 0))))
-       (held-refusal model envelope
-                     (human-holds/ended-held-instance model (:model result) (double (get-in model [:transport :beat] 0))))
+       held-change (held-refusal model envelope held-change)
 
        (and accepted? (not variation?))
        (-> (hold-manual-params model result payload authority)

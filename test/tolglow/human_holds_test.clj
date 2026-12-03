@@ -149,6 +149,74 @@
           (is (= 230 (dimmer packets)))))
       (finally (show/stop! rt)))))
 
+(deftest a-held-opacity-refuses-an-agent-group-write-as-one-command
+  (let [packets (atom [])
+        published (atom [])
+        model (update-in (live-model) [:rig :fixtures] conj
+                         {:id :right :universe 1 :address 2 :channels {:dimmer 1}})
+        rt (show/create-runtime {:model model :workspace-options nil
+                                 :sink {:send! (fn [universes _]
+                                                 (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}})
+        launch (fn [time fixture]
+                 (at! rt time {:op :cue/launch :cue-id :wash :source repl
+                               :launch {:mode :persistent :params {:level 1.0} :targets [fixture]}}))
+        group (fn [time source selector action]
+                (at! rt time {:op :group/apply :source source :selector selector :action action}))
+        frame #(mapv (fn [i] (bit-and 255 (nth (peek @packets) i))) [18 19])
+        live-view #(let [snapshot (show/snapshot rt)]
+                     {:revision (:revision snapshot)
+                      :instances (mapv (fn [{:keys [id phase system]}] [id phase (:opacity system)])
+                                       (:instances snapshot))
+                      :preview (get-in snapshot [:output :values])})]
+    (try
+      (show/attach-observer! rt :grouped-opacity
+                             (fn [] {:events! (fn [_ events _ _] (reset! published events))
+                                     :tracing? (constantly false) :frame! (constantly nil)
+                                     :close! (constantly nil)}))
+      (let [held (:instance-id (launch 0 :left))
+            free (:instance-id (launch 250 :right))
+            held-selector {:instance-ids [held]}
+            free-selector {:instance-ids [free]}
+            both-selector {:categories [:intensity] :cue-ids [:wash]}
+            opacity (fn [value] {:op :instance/opacity-set :value value})]
+        (is (and (some? held) (some? free) (not= held free)))
+        (is (= :accepted (:status (at! rt 500 {:op :instance/opacity-set :instance-id held
+                                              :value 0.4 :source push}))))
+        (is (= [102 255] (frame)))
+        (let [before (live-view)]
+          (doseq [[time selector action] [[600 held-selector (opacity 0.0)]
+                                         [700 both-selector (opacity 0.0)]
+                                         [800 both-selector {:op :instance/opacity-toggle}]
+                                         [900 both-selector {:op :instance/end}]
+                                         [950 both-selector {:op :instance/end :force? true}]]]
+            (let [receipt (group time agent-a selector action)]
+              (is (= [:rejected :human-held] ((juxt :status :code) receipt)))
+              (is (= {:target :opacity :instance-id held} (get-in receipt [:details :destination])))
+              (is (= push (get-in receipt [:details :held-by])))
+              (is (= before (live-view)) "the command publishes neither a partial edit nor a changed preview")
+              (is (= [102 255] (frame)))
+              (is (some #(and (= :command/rejected (:type %))
+                              (= :human-held (get-in % [:data :code]))) @published))
+              (is (not-any? #(#{:instance/system-changed :instance/released :instance/removed} (:type %))
+                            @published)))))
+        (testing "an allowed selection and an unrelated system control still apply"
+          (is (= [:rejected :unknown-instance]
+                 ((juxt :status :code) (group 975 agent-a {:instance-ids [held "missing"]} (opacity 0.0)))))
+          (let [receipt (group 1000 agent-a free-selector (opacity 0.5))]
+            (is (= [:accepted [free]] ((juxt :status :instance-ids) receipt)))
+            (is (= [102 128] (frame))))
+          (is (= :accepted (:status (group 1100 agent-a held-selector {:op :instance/gain-set :value 1.0}))))
+          (is (= [102 128] (frame))))
+        (testing "a performer can adjust both members, and the agent can after the grace"
+          (is (= :accepted (:status (group 1200 repl both-selector (opacity 0.8)))))
+          (is (= [204 204] (frame)))
+          (is (= #{held free} (set (map (comp :instance-id :destination) (:holds (show/schedule rt))))))
+          (is (= :accepted (:status (group 4500 agent-a both-selector (opacity 0.6)))))
+          (is (= [153 153] (frame)))
+          (is (= :accepted (:status (group 4600 agent-a free-selector {:op :instance/end :force? true}))))
+          (is (= [153 0] (frame)))))
+      (finally (show/stop! rt)))))
+
 (deftest an-encoder-held-for-eight-bars-keeps-the-hold-and-a-stop-does-not-shorten-it
   (let [{:keys [rt packets]} (harness)]
     (try
