@@ -482,10 +482,14 @@
 (def ^:private instance-addressed-ops
   #{:instance/end :instance/kill :instance/opacity :param/set :param/ramp})
 
+(defn- instance-addressed? [event]
+  (and (instance-addressed-ops (keyword (:op event)))
+       (not= :variable (keyword (:target event)))))
+
 (defn- source-instance-reference?
   [ctx event]
   (or (some? (:instance-id event))
-      (when (instance-addressed-ops (keyword (:op event)))
+      (when (instance-addressed? event)
         ;; Canonical selectors can name either a running instance or an authored definition.
         (some (fn [id]
                 (let [id (label id)]
@@ -537,7 +541,7 @@
       [nil reports]
       (let [where (cond-> where (:id event) (assoc :event (:id event)))
             op (keyword (:op event))
-            instance? (instance-addressed-ops op)
+            instance? (instance-addressed? event)
             cue-target (partial get (:cue-targets ctx))
             effect-target (partial get (if instance? (:effect-targets ctx) (:effect-launch-targets ctx)))
             cue (some-> (:cue-id event) label cue-target)
@@ -563,10 +567,10 @@
              mapped (assoc-in [:select :ids] (mapv wire-target select-ids mapped)))
            reports])))))
 
-(defn- scoped-launch
-  "Freeze a page/category query to its source candidates before mapping IDs.
+(defn- source-launch
+  "Freeze the scheduler's source candidates before mapping IDs.
   First keeps its source winner. Candidate order must stay stable."
-  [ctx where source event]
+  [ctx where source event scoped?]
   (let [action (try (->> (events/normalize-action (dissoc (data/normalize-json event) :id :label :late-beats))
                          events/validate-action
                          (events/resolve-references source))
@@ -582,6 +586,7 @@
         mapped (mapv (comp mapping label) carried)
         dark (when-not effect? (filterv #(contains? (:dark ctx) (label %)) carried))
         selector? (some? (get-in event [:launch :selector]))
+        explicit-ids (when-not scoped? (into {} (map (juxt label identity)) (get-in event [:select :ids])))
         reports (cond-> []
                   (seq omitted) (conj (assoc where :reason (if effect? :effect-not-carried :cue-not-carried)
                                               (if effect? :effects :cues) omitted)))]
@@ -597,14 +602,16 @@
       [nil (conj reports (assoc where :reason :selector-order-not-portable))]
       (and selector? (seq dark) (not= (count dark) (count carried)))
       [nil (conj reports (assoc where :reason :mixed-dark-launch-selector :cues dark))]
-      :else [(cond-> (assoc event :select (assoc (select-keys (:select action) [:pick]) :ids carried))
+      :else [(cond-> (assoc event :select (assoc (select-keys (:select action) [:pick])
+                                                :ids (mapv #(get explicit-ids (label %) %) carried)))
                (and selector? (seq dark)) (update :launch dissoc :selector))
              (cond-> reports (seq dark) (conj (assoc where :reason :slot-held-dark :cues dark)))])))
 
 (defn- scheduled-event [ctx where source event]
   (let [where (cond-> where (:id event) (assoc :event (:id event)))
         op (keyword (:op event))
-        scoped? (some #(contains? (:select event) %) [:categories :page-id])]
+        scoped? (some #(contains? (:select event) %) [:categories :page-id])
+        shorthand? (some some? ((juxt :cue-id :effect-id :instance-id) event))]
     (cond
       (= :auto/configure op)
       (if (map? (:request event))
@@ -612,12 +619,12 @@
           [(assoc event :request (:configuration args)) reports])
         [nil [(assoc where :reason :invalid-auto-request)]])
 
-      (and scoped? (instance-addressed-ops op))
+      (and (instance-addressed? event) (or scoped? (and (not shorthand?) (empty? (get-in event [:select :ids])))))
       ;; The source's active instances at the future schedule line are unknown.
       [nil [(assoc where :reason :instance-scope-not-portable)]]
 
-      (and scoped? (#{:cue/launch :effect/launch} op))
-      (let [[narrowed reports] (scoped-launch ctx where source event)]
+      (and (#{:cue/launch :effect/launch} op) (or scoped? (not shorthand?)))
+      (let [[narrowed reports] (source-launch ctx where source event scoped?)]
         (if narrowed
           (let [[event placement-reports] (target-event ctx where source narrowed)]
             [event (into reports placement-reports)])
