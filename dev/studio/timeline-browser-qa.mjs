@@ -48,14 +48,14 @@ async function state() {
   return response.json();
 }
 
-async function launch(name, {width, height, touch = false, scale = 1, headed = false}) {
+async function launch(name, {width, height, touch = false, scale = 1, headed = false, reducedMotion}) {
   const profile = resolve(output, '..', 'chrome-profile-' + name + '-' + Date.now());
   const context = await chromium.launchPersistentContext(profile, {
     executablePath, headless: !headed,
     args: [...(headed ? [] : ['--headless=new']), ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
            '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
            '--autoplay-policy=no-user-gesture-required'],
-    viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: false,
+    viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: false, reducedMotion,
   });
   const page = context.pages()[0] || await context.newPage();
   const problems = [];
@@ -729,7 +729,7 @@ async function matchedFrameBudget() {
   assert.ok(runtime && (await state())['runtime-id'] === runtime, 'start the matched-budget QA host first');
   const headed = process.env.TIMELINE_QA_HEADED === '1';
   const viewport = {width: 1440, height: 1920};
-  const {context, page, problems, profile} = await launch('matched-budget', {...viewport, headed});
+  const {context, page, problems, profile} = await launch('matched-budget', {...viewport, headed, reducedMotion: 'reduce'});
   const result = report.measurements.matchedFrameBudget = {fixtureRuntime: runtime, quality, viewport, headed, arms: []};
   const transport = async () => {
     const snapshot = await state();
@@ -745,13 +745,19 @@ async function matchedFrameBudget() {
     await page.getByLabel('Preview quality', {exact: true}).selectOption(quality);
     await page.getByLabel('Preview fixture updates', {exact: true}).selectOption('hold');
     await page.getByLabel('Preview camera', {exact: true}).selectOption('audience');
-    // A nonzero preview fog amount advances a rendered simulation even with
-    // fixed emitted light. The experiment keeps that simulation off.
+    await page.getByLabel('Room full lights', {exact: true}).selectOption('4');
+    const imageControls = page.locator('#preview-panel details.preview-film summary');
+    await imageControls.click();
+    await page.getByLabel('Preview bloom', {exact: true}).press('Home');
+    await page.getByLabel('Preview grain', {exact: true}).press('Home');
+    await imageControls.click();
+    // Reduced motion holds simulation time. Zero fog keeps visible lighting fixed.
     await page.locator('#fog-density').press('Home');
     await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
     await page.waitForFunction(quality => {
       const t = document.querySelector('#preview').tolglowPreview.getTelemetry();
-      return t.quality === quality && t.lightingMode === 'hold' && t.fogAmount === 0 && t.activeLights > 0;
+      return t.quality === quality && t.lightingMode === 'hold' && t.fogAmount === 0 && t.activeLights > 0 &&
+        t.lightBudget === 4 && t.film?.bloom === 0 && t.film?.grain === 0;
     }, quality, {timeout: 90000});
     await page.evaluate(installTimelineBudgetControls);
     const warmRenderer = () => page.locator('#preview').evaluate(async canvas => {

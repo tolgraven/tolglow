@@ -104,7 +104,8 @@ export function installTimelineBudgetControls() {
         glassVolumes: snapshot?.['glass-volumes'] ?? null,
       },
       renderer: {thread: telemetry.thread ?? (renderer ? 'main' : null), device: telemetry.deviceRenderer ?? null,
-        software: telemetry.softwareRenderer ?? null, targetHz: telemetry.targetRefreshHz ?? null},
+        software: telemetry.softwareRenderer ?? null, targetHz: telemetry.targetRefreshHz ?? null,
+        reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches},
       tier: {requested: renderer?.qualityChoice ?? null, actual: telemetry.quality ?? null},
       raster: {scene: telemetry.pixels ?? null, backing: canvas && [canvas.width, canvas.height],
         display: telemetry.displayPixels ?? null, scale: telemetry.renderScale ?? null,
@@ -115,6 +116,7 @@ export function installTimelineBudgetControls() {
         atmosphere: snapshot?.output?.atmosphere ?? null,
         master: snapshot?.master ?? null, blackout: snapshot?.['blackout?'] ?? null,
         mode: telemetry.lightingMode ?? null, work: telemetry.workLight ?? null, fog: telemetry.fogAmount ?? null,
+        fogTime: telemetry.fog?.time ?? null,
         film: telemetry.film ?? null, active: telemetry.activeLights ?? null, slots: telemetry.slotIds ?? null,
         shadows: telemetry.shadowCount ?? null, budget: telemetry.lightBudget ?? null},
     };
@@ -143,11 +145,13 @@ export function compareTimelineBudget(arms, quality, runtime) {
       if (quality === 'auto' || first.tier?.requested !== quality || first.tier?.actual !== quality)
         reject('fixed render tier was not applied');
       if (first.scene?.runtime !== runtime || !first.rig || !first.renderer?.device ||
-          !(first.renderer.targetHz > 0) ||
+          !(first.renderer.targetHz > 0) || !first.renderer.reducedMotion ||
           !(first.raster?.scene?.length === 2 && first.raster.scene.every(v => v > 0)) ||
           !(first.raster?.backing?.length === 2 && first.raster.backing.every(v => v > 0)) ||
           first.camera?.name !== 'audience' || !finitePoint(first.camera.position) || !finitePoint(first.camera.target) ||
-          first.lighting?.mode !== 'hold' || first.lighting.fog !== 0 || !first.lighting.output?.length ||
+          first.lighting?.mode !== 'hold' || first.lighting.fog !== 0 || !Number.isFinite(first.lighting.fogTime) ||
+          first.lighting.budget !== 4 || first.lighting.film?.bloom !== 0 || first.lighting.film?.grain !== 0 ||
+          !first.lighting.output?.length ||
           !(first.lighting.active > 0))
         reject('fixture scene, renderer, raster, camera or active lighting is missing');
       if (reference) {
