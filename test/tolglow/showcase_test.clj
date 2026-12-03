@@ -269,6 +269,9 @@
         (doseq [t (range 0 500 25)] (show/tick! runtime t))
         (let [id (:instance-id @haze)
               wash-id (:instance-id @wash)
+              wash-level #(some (fn [instance]
+                                  (when (= wash-id (:instance-id instance)) (get-in instance [:params :level])))
+                                (:instances (show/parameter-sample runtime)))
               {:keys [upcoming ramps]} (show/schedule runtime)
               ramp-id (:event-id (first (remove #(= "operator-wash" (:event-id %)) ramps)))]
           (is (= :accepted (:status @wash-ramp)))
@@ -277,13 +280,13 @@
           (showcase/stop! runtime player)
           (show/tick! runtime 500)
           (let [held (get-in @(:state runtime) [:model :instances id :params :level])
-                wash-level (get-in @(:state runtime) [:model :instances wash-id :params :level])]
+                wash-before (wash-level)]
             (is (and (number? held) (< 0.2 held 0.9)))
             (is (= ["operator-wash"] (mapv :event-id (:ramps (show/schedule runtime)))))
             (is (some #(and (= ramp-id (:event-id %)) (= :cancelled (:status %))) (:recent (show/schedule runtime))))
             (show/tick! runtime 750)
             (is (= held (get-in @(:state runtime) [:model :instances id :params :level])))
-            (is (< wash-level (get-in @(:state runtime) [:model :instances wash-id :params :level])))
+            (is (< wash-before (wash-level)))
             (is (= source (get-in @(:state runtime) [:model :instances id :source])))
             (is (empty? (:rejected (showcase/status player)))))))
       (finally (show/stop! runtime)))))
