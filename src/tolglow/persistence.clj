@@ -231,8 +231,9 @@
       (check! (and (map? run) (= (:epoch model) (:epoch run))
                    (identifier? (:owner-id run)) (nonnegative? (:started-at-ms run))
                    (= id (get-in run [:definition :id]))) [:composition-runs id] "Invalid composition execution")
-      ;; A template group placement's run uses the reserved ID prefix (#812).
-      (composition/save model (:definition run) {:placement? (some? (:template run))})
+      ;; A captured definition can outlive its saved composition. Earlier shows
+      ;; could also use the prefix now reserved for template placements.
+      (composition/save model (:definition run) {:placement? true})
       (when-let [spec (:spec run)]
         (check-errors! (sequence/validate-sequence spec) [:composition-runs id :spec])
         (let [state (:state run) clock (:clock run)]

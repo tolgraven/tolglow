@@ -456,3 +456,24 @@
       (let [ack (apply-at! r :import {:source broken} 1)]
         (is (= :rejected (:status ack)))
         (is (= [:extensions template-groups/state-key :verse-look :members 1] (rejection ack)))))))
+
+(deftest legacy-composition-names-remain-editable-and-keep-their-own-runs
+  (doseq [id ["template-group/verse/main" (keyword "template-group/verse/main")]]
+    (let [definition {:id id :mode :macro :slots [{:id :warm :cue-id :ember :params {}}]}
+          old-show (assoc-in (demo/model) [:compositions id] definition)
+          runtime (show/create-runtime {:model old-show :workspace-options nil})
+          command! (fn [t op payload] (apply-at! runtime op payload t))]
+      (try
+        (is (= :accepted (:status (command! 0 :composition-run {:id id}))))
+        (let [backup (:body ((studio/handler runtime) {:request-method :get :uri "/api/export"}))]
+          (is (= :accepted (:status (command! 1 :import {:source backup})))))
+        (is (= :accepted (:status (command! 2 :composition (assoc definition :name "Old show look")))))
+        (is (= :accepted (:status (command! 3 :template-group {:id :verse :members [{:id :cool :cue-id :ice}]}))))
+        (is (= :rejected (:status (command! 4 :template-group-launch {:id :verse}))))
+        (is (= [:ember] (mapv :cue-id (:instances (show/snapshot runtime)))))
+        (is (= :accepted (:status (command! 5 :composition-stop {:id id}))))
+        (is (= :rejected (:status (command! 6 :template-group-launch {:id :verse}))))
+        (is (= :accepted (:status (command! 7 :template-group-launch {:id :verse :placement :side}))))
+        (is (= :accepted (:status (command! 8 :composition-run {:id id}))))
+        (is (= #{:ember :ice} (set (map :cue-id (:instances (show/snapshot runtime))))))
+        (finally (app/stop! runtime))))))

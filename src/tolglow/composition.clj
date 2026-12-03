@@ -22,8 +22,8 @@
 
 (def reserved-prefix
   "Composition IDs starting with this name a template group placement's run
-  (`tolglow.template-groups/run-id`). A saved macro or sequence may not use
-  it, so it can never take over a placement's run."
+  (`tolglow.template-groups/run-id`). New macros and sequences may not use it.
+  Earlier shows keep their existing IDs."
   "template-group/")
 
 (defn reserved-id?
@@ -142,14 +142,14 @@
   member's effect names its parameters, and pins whose parameter that effect
   no longer declares are dropped, so a stale pin never refuses a save or a
   load. Running executions retain their captured definition; restart
-  explicitly to use an edited one. IDs starting with `reserved-prefix` are
-  refused. `opts`: :terms names the composition and its slots in errors
-  (`macro-terms`), and :placement? true validates a template group
-  placement's derived run, whose ID uses the reserved prefix
-  (`tolglow.template-groups`)."
+  explicitly to use an edited one. Only existing saved definitions can keep
+  IDs starting with `reserved-prefix`. The :terms option names the composition
+  and its slots in errors. Use :placement? when validating a derived placement
+  or restoring the captured definition of a running composition."
   ([model definition] (save model definition {}))
   ([model definition {:keys [terms placement?] :or {terms macro-terms}}]
-  (when (and (not placement?) (map? definition) (reserved-id? (:id definition)))
+  (when (and (not placement?) (reserved-id? (:id definition))
+             (not (contains? (:compositions model) (:id definition))))
     (fail! [:id] (str "Composition IDs starting with " reserved-prefix " name template group placements")))
   (when-not (and (map? definition) (registry/data? definition)
                  (identifier? (:id definition)) (#{:macro :sequence} (:mode definition))

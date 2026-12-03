@@ -204,8 +204,9 @@ Validation and refusals:
   `"template-group/<template>/<placement>"`, so this keeps every run ID
   unambiguous.
 - The run prefix `template-group/` is **reserved**. `composition/save` refuses
-  a macro or sequence whose ID starts with it, so a saved composition can never
-  take over a placement's run. The reverse case can no longer happen either.
+  a new macro or sequence whose ID starts with it. An existing show keeps any
+  IDs it already used. Those compositions still load, run and accept edits.
+  If a saved composition occupies a placement ID, choose another placement name.
 - Placement names are free otherwise. The default is `:main`.
 
 ## Empty bindings

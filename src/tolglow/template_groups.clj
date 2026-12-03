@@ -76,8 +76,7 @@
 
 (defn run-id
   "The composition run ID of a template group placement. Neither name may
-  contain `/`, and composition IDs may not use `composition/reserved-prefix`,
-  so no other run can share it."
+  contain `/`. Launch checks for collisions with older saved compositions."
   [template-id placement]
   (str composition/reserved-prefix (key-name template-id) "/" (key-name placement)))
 
@@ -241,6 +240,10 @@
                 (role-id role)
                 (fail! (path role) (str "Role " role " selects no fixtures on this rig")))))})))
 
+(defn- saved-composition-id? [model run-id]
+  (let [saved (:compositions model)]
+    (or (contains? saved run-id) (contains? saved (keyword run-id)))))
+
 (defn launch
   "Start or replace one placement of a saved template group: its members
   launch together as one macro run, each used role bound to the launch's
@@ -256,7 +259,10 @@
          _ (when-not (run-name? placement) (fail! [:placement] "A placement is a keyword or name without /"))
          {:keys [bound empty-roles]} (bindings! model group bindings)
          id (run-id (:id group) placement)
-         held (get-in model [:composition-runs id])
+         held (or (get-in model [:composition-runs id])
+                  (get-in model [:composition-runs (keyword id)]))
+         _ (when (saved-composition-id? model id)
+             (fail! [:placement] "A saved composition already uses this placement ID"))
          _ (when (and held (not (template-run? (:id group) [id held])))
              (fail! [:placement] "Another run holds this placement's ID"))
          definition (get-in (composition/save model (derived-macro group id bound) save-opts) [:compositions id])
@@ -393,6 +399,10 @@
                   (fail! [] (str "Unknown template group fields: " (str/join ", " extra))))
                 (check-shape! group)
                 (checked-macro model group))))
-    (doseq [[run-key run] (:composition-runs model) :when (or (contains? run :template) (composition/reserved-id? run-key))]
-      (within [:composition-runs run-key] #(check-template-run! run-key run)))
+    (doseq [[run-key run] (:composition-runs model) :when (contains? run :template)]
+      (within [:composition-runs run-key]
+              (fn []
+                (check-template-run! run-key run)
+                (when (saved-composition-id? model (key-name run-key))
+                  (fail! [] "A saved composition already uses this placement ID")))))
     model))
