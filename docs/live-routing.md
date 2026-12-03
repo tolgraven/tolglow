@@ -461,12 +461,13 @@ Playback return: the show's `sync-callbacks` give the Live bridge a
 companion MIDI event, the bridge asks it first. An event with origin
 `:live-playback` from a track that the last setup bound is claimed. The bridge
 then leaves it out of its pad mappings, so a capture pitch that is also a pad
-note launches its cue once. Claimed events wait in a bounded inbox of 512.
+note launches its cue once. The capture inbox starts evicting events at 512.
 On overflow a controller value is coalesced first: the oldest value that a
 later value of the same controller and channel replaces before any launch
-goes. Then the oldest controller goes, and only then the oldest launch. A
-release (note-off) is never dropped, so a launch is never lost to a
-controller flood. Drops are counted in `:dropped`,
+goes. Then the oldest controller goes, and only then the oldest launch. If
+the inbox reaches its hard limit of 4096 and another release cannot evict an
+event, one cleanup replaces the backlog and releases all Capture runs. MIDI
+events replaced by the cleanup are counted in `:dropped`,
 shown in Studio's status line and announced as a
 `:live/capture-playback-dropped` event. The events are decoded after the
 next committed frame with `phrase-clip/player`: on the owner, or with

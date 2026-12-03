@@ -635,6 +635,44 @@
             "the drop is announced as an event"))
       (finally (show/stop! rt)))))
 
+(deftest a-full-release-backlog-ends-held-and-pending-capture-runs
+  (let [{:keys [rt] :as f} (fixture)]
+    (try
+      (let [[host] (sent! f)
+            offer! (fn [type note velocity]
+                     (show/live-capture-playback! rt {:type type :note note :velocity velocity
+                                                     :channel 1 :origin :live-playback :track-id (:track-id host)
+                                                     :track-name (:name host) :time-ms 0}))]
+        (offer! :note-on 36 127)
+        (offer! :note-on 37 127)
+        (at! f 12)
+        (is (= [[:blue :live-capture-clip] [:red :live-capture-clip]] (capture-instances rt)))
+        (testing "an ordinary note-off ends only its own run"
+          (offer! :note-off 100 0)
+          (offer! :note-off 37 0)
+          (at! f 13)
+          (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+          (is (zero? (:dropped (playback rt)))))
+        (offer! :note-on 37 127)
+        (show/tick! rt 7000)
+        (is (= 1 (:pending (playback rt))) "blue is waiting for its launch receipt")
+        (testing "a full release backlog collapses to one cleanup"
+          (dotimes [_ 4096] (offer! :note-off 100 0))
+          (is (= {:queued 4096 :dropped 0} (select-keys (playback rt) [:queued :dropped])))
+          (is (true? (offer! :note-off 36 0)))
+          (is (= {:queued 0 :dropped 4097} (select-keys (playback rt) [:queued :dropped])))
+          (at! f 15)
+          (is (empty? (capture-instances rt)) "both the held red run and the pending blue run have ended")
+          (is (some #(= [:live/capture-playback-dropped 4097 0] ((juxt :type :dropped :unbound-dropped) %))
+                    (get-in @(:state rt) [:model :variables :sync :events]))))
+        (offer! :note-on 36 127)
+        (at! f 16)
+        (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+        (offer! :note-off 36 0)
+        (at! f 17)
+        (is (empty? (capture-instances rt))))
+      (finally (show/stop! rt)))))
+
 (deftest a-controller-flood-never-costs-a-launch
   (let [{:keys [rt ls] :as f} (fixture)]
     (try

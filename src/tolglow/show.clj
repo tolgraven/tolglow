@@ -3334,7 +3334,7 @@
   "Capture playback events waiting to be decoded after the next committed
   frame (on whichever thread settles observers). Past it a controller value
   a later value replaces goes first, then the oldest controller, then the
-  oldest launch (each counted); releases are never dropped."
+  oldest launch (each counted). Releases can use the space up to the hard limit."
   512)
 
 (def ^:private capture-inbox-hard-limit 4096)
@@ -3366,10 +3366,12 @@
 (defn- enqueue-capture
   "Add one event (or a ::release marker) to the capture inbox, keeping
   releases and launches: on overflow a controller value a later one replaces
-  goes first, then the oldest controller, then the oldest launch. An event
-  that finds none of them is itself dropped, unless it is a release."
+  goes first, then the oldest controller, then the oldest launch. At the hard
+  limit, a release with no evictable event left collapses the backlog into one
+  release of every capture run. Count the MIDI events it replaces."
   [s event]
   (let [inbox (:inbox s)
+        release? (capture-release? event)
         oldest (fn [pred] (first (keep-indexed (fn [i e] (when (pred e) i)) inbox)))
         drop-at (fn [i] (-> s (assoc :inbox (conj (into (subvec inbox 0 i) (subvec inbox (inc i))) event))
                             (update :inbox-dropped inc)))
@@ -3379,7 +3381,11 @@
     (cond
       (< (count inbox) capture-inbox-limit) (update s :inbox conj event)
       i (drop-at i)
-      (and (capture-release? event) (< (count inbox) capture-inbox-hard-limit)) (update s :inbox conj event)
+      (and release? (< (count inbox) capture-inbox-hard-limit)) (update s :inbox conj event)
+      release? (-> s
+                   (assoc :inbox [{:type ::release :reason :release-overflow}])
+                   (update :inbox-dropped + (count (remove #(= ::release (:type %)) inbox))
+                           (if (= ::release (:type event)) 0 1)))
       :else (update s :inbox-dropped inc))))
 
 (defn- claim-capture
@@ -3417,9 +3423,10 @@
   are decoded after the next committed frame, on whichever thread settles
   observers (see advance-capture-player!). An event from
   another track than the bound one (a Set reload, a moved companion) drops
-  the binding until the next setup. At most 512 events wait; past that a
-  superseded controller value goes first, then the oldest controller, then
-  the oldest launch (counted), never a release. The
+  the binding until the next setup. Beyond 512 events, evict a superseded
+  controller value, the oldest controller or the oldest launch, in that
+  order. If 4096 events wait and a release cannot evict any of them, replace
+  the backlog with one release of every capture run. The
   Live bridge calls this for every MIDI callback; the REPL can call it with
   the same event:
     {:type :note-on|:note-off|:cc :note n :velocity v :controller c :value v
