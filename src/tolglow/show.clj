@@ -1259,15 +1259,18 @@
   [show-id epoch (:source transport) (:source-epoch transport)
    (:source-selection-epoch transport) @(:presentation-clock runtime)])
 
-(defn- push-gesture-terminal? [payload {::keys [push-source]}]
+(defn- device-gesture-terminal? [payload {::keys [push-source x-touch-source]}]
   (and (#{:gesture/end :gesture/cancel} (:op payload))
-       (#{:push-2 :push-3} (:adapter push-source)) (:session-id push-source)
-       (= push-source (:source payload))))
+       (let [source (case (get-in payload [:source :adapter])
+                      (:push-2 :push-3) push-source
+                      :x-touch x-touch-source
+                      nil)]
+         (and (:session-id source) (= source (:source payload))))))
 
-(defn- push-gesture-key [{:keys [control-id gesture-id] :as payload} {:keys [operator-id]}]
+(defn- device-gesture-key [{:keys [control-id gesture-id] :as payload} {:keys [operator-id]}]
   [(cue-staging/gesture-target payload) operator-id control-id gesture-id])
 
-(defn- open-push-gesture [model [target actor control-id gesture-id]]
+(defn- open-device-gesture [model [target actor control-id gesture-id]]
   (let [gesture (get-in model [:control :edit-history :open target])]
     (when (and gesture (= [actor control-id gesture-id] ((juxt :actor :control-id :gesture-id) gesture)))
       gesture)))
@@ -1716,8 +1719,8 @@
     (and (= :gesture/sample (:op payload)) (contains? payload :sample-context))
     (dispatch-ratio-pad-sample runtime model payload time-ms authority)
 
-    (and (= :gesture/end (:op payload)) (push-gesture-terminal? payload authority))
-    (let [gesture (open-push-gesture model (push-gesture-key payload authority))]
+    (and (= :gesture/end (:op payload)) (device-gesture-terminal? payload authority))
+    (let [gesture (open-device-gesture model (device-gesture-key payload authority))]
       (admit-gesture model (cond-> payload gesture (assoc :last-sequence (:last-sequence gesture))) time-ms authority))
 
     ;; After the Push terminal and ratio-pad branches, so a Push gesture on a stage (#871) keeps them.
@@ -4673,20 +4676,20 @@
     (:cue-release-queue runtime)
     (:queue runtime)))
 
-(defn- enqueue-push-gesture-end! [runtime {:keys [payload authority reply expected-epoch] :as message}]
+(defn- enqueue-device-gesture-end! [runtime {:keys [payload authority reply expected-epoch] :as message}]
   ;; Under the owner lock, each open gesture or queued begin can reserve only
   ;; one end or cancel. Both sources are bounded and drained in the same owner cycle.
   (let [ends (:push-gesture-ends runtime)
-        key (push-gesture-key payload authority)
+        key (device-gesture-key payload authority)
         queued-begin? (fn [queued]
                         (and (= :command (:type queued)) (= :gesture/begin (get-in queued [:payload :op]))
                              (= expected-epoch (:expected-epoch queued)) (= authority (:authority queued))
-                             (= key (push-gesture-key (:payload queued) (:authority queued)))))]
+                             (= key (device-gesture-key (:payload queued) (:authority queued)))))]
     (cond
       (contains? @ends key)
       (deliver reply {:status :rejected :code :gesture-end-queued :command-id (:command-id payload)})
 
-      (or (open-push-gesture (:model @(:state runtime)) key)
+      (or (open-device-gesture (:model @(:state runtime)) key)
           (some queued-begin? (iterator-seq (.iterator ^LinkedBlockingQueue (:queue runtime))))
           (some queued-begin? @(:held-messages runtime)))
       (vswap! ends assoc key message)
@@ -4750,8 +4753,8 @@
                                                 (assoc ::rig-receipt {:id receipt-id
                                                                       :identity {:runtime-id (:id runtime) :show-id (:show-id before)
                                                                                  :epoch epoch}}))]
-                                  (if (and (= :command type) (push-gesture-terminal? payload authority))
-                                    (do (enqueue-push-gesture-end! runtime message) true)
+                                  (if (and (= :command type) (device-gesture-terminal? payload authority))
+                                    (do (enqueue-device-gesture-end! runtime message) true)
                                     ;; Messages a cycle held back still count against the
                                     ;; queue's 256 slots (#784).
                                     ;; Blackout, master, transport and the other commands
@@ -5279,8 +5282,9 @@
   separately connected surfaces with link-surfaces!. X-Touch units run the
   Tolglow mixer layout (tolglow.surface.x-touch): encoder modes, selection,
   Solo/Mute and the other layout state are committed per logical surface,
-  see surface-layout!. :color-match (:hue, :rgb or :off) picks how strip
-  colours map to the eight scribble colours.
+  see surface-layout!. Cue faders hold a running cue's captured numeric
+  parameter against agents while touched. :color-match (:hue, :rgb or :off)
+  picks how strip colours map to the eight scribble colours.
   Vector encoders (#813): with :vector-encoders, touching the encoder of a
   ring, XY or XY+Z vector parameter spreads its components over
   neighbouring encoders, one each, even over a full bank, until no taken
@@ -5335,16 +5339,17 @@
                                  (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options))))
             surface-grid? (or push-2-grid? push-3-grid?)
+            x-touch? (= :x-touch kind)
             push-source (when (#{:push-2 :push-3} kind)
                           {:adapter kind :session-id id})
-            operator-id (when push-source (str (name kind) "/" id "/" (UUID/randomUUID)))
+            gesture-source (or push-source (when x-touch? {:adapter kind :session-id id}))
+            operator-id (when gesture-source (str (name kind) "/" id "/" (UUID/randomUUID)))
             open! (case kind :push-2 (if push-2-surface? push-2-surface/connect! devices/open-push-2!)
                          :push-3 (if push-3-surface? push-3-surface/connect! devices/open-push-3!)
                          :push-3-midi devices/open-push-3-midi! :seaboard devices/open-seaboard! :x-touch x-touch/connect!
                          :midi devices/open-midi! :osc devices/open-osc! :sensor devices/open-sensor!
                          (throw (ex-info "Unknown device kind" {:kind kind})))
             push-3-variation-pads? (and (= kind :push-3) (true? (:cue-variation-pads? options)))
-            x-touch? (= :x-touch kind)
             ;; Validates the cue channel bindings before any port opens.
             _ (when x-touch?
                 (x-touch/validate-channels! (vec (:channels options [])))
@@ -5371,6 +5376,7 @@
                       ;; The Tolglow mixer layout (#706 slice 2) reads strips, window and
                       ;; layout state from the committed surface link.
                       (assoc :surface-id id
+                             :operator-gestures? true
                              :rows #(surface/strip-channels % id surface-content)
                              :placement #(surface/strip-placement % id)
                              :external-transport? (external-transport-fn runtime))
@@ -5393,7 +5399,7 @@
                                           :dispatch! (fn [command]
                                                        (heartbeat! runtime id)
                                                        (let [payload (assoc command :expected-epoch epoch)
-                                                             gesture? (and push-source (= push-source (:source command))
+                                                             gesture? (and gesture-source (= gesture-source (:source command))
                                                                            (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
                                                                             (:op command)))
                                                              quantized? (or (= :cue/cancel-launch (:op command))
@@ -5402,7 +5408,8 @@
                                                              reply (if gesture?
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
-                                                                              {:operator-id operator-id ::push-source push-source})
+                                                                              {:operator-id operator-id
+                                                                               (if x-touch? ::x-touch-source ::push-source) gesture-source})
                                                                      (submit! runtime payload))]
                                                          (deref reply (if quantized? 0 device-command-wait-ms)
                                                                 (cond-> {:status :pending :command-id (:command-id command)}
