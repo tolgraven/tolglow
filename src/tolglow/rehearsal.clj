@@ -430,6 +430,7 @@
           (vswap! launches conj {:id (:instance-id ack) :cue-id (:cue-id command) :adapter :auto
                                  :session (get-in command [:source :session-id])
                                  :params (get-in command [:launch :params])
+                                 :time-ms (:time-ms command)
                                  :started-at-beat beat :seen-beat beat}))
         (when (seq order) (vreset! seen (peek order)))
         @launches))))
@@ -457,7 +458,10 @@
   latest owner error, count and first/last logical times in :status. Options:
   :frame-ms (default 125), :max-frames, and for a retargeted take
   (tolglow.rehearsal.retarget) :model in place of the passage's own and :decide,
-  applied to each recorded agent suggestion before it is delivered.
+  applied to each recorded agent suggestion before it is delivered. A
+  retargeted rehearsal can supply :recorded-auto-turns by decision identity.
+  :auto-turns includes the accepted launches of each committed decision,
+  including decisions that stayed dark.
 
   Signal tracks (#885): :record-signals? true records the take's signal
   values (tolglow.signal-tracks.recorder) and returns the bundle under
@@ -467,22 +471,33 @@
   and recorded rows are placed on their resolving frames in recorded order.
   The rows delivered are returned under :signal-replay."
   ([passage] (run-take passage {}))
-  ([passage {:keys [frame-ms max-frames model decide record-signals? max-rows signal-tracks]
+  ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches recorded-auto-turns
+                    record-signals? max-rows signal-tracks]
              :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
    (let [passage (cond-> passage signal-tracks signal-input-passage)
          model (or model (passage/model (:bpm passage)))
          captured (atom nil)
-         rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil})
+         rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil
+                                  :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
+                                  :recorded-auto-turns recorded-auto-turns})
          status (volatile! {})
-         tick! #(take-tick! rt status %)
+         turns (volatile! [])
+         tick! (fn [t]
+                 (let [before @(:state rt)]
+                   (take-tick! rt status t)
+                   (let [committed @(:state rt)]
+                     (when-not (identical? before committed)
+                       (vswap! turns into (:auto-turns committed))))))
+         observe! (launch-observer rt)
          meter (capacity/prepare (render/compile-patch (get-in model [:rig :fixtures])))
          categories (cue-categories model)
          end-beat (passage/length-beats passage)]
      (try
        (tick! 0.0)
+       (observe!)
        (route-stems! rt (:routes passage) #(tick! 0.0))
+       (observe!)
        (let [callbacks (show/audio-callbacks rt)
-             observe! (launch-observer rt)
              signals (when record-signals?
                        (recorder/attach! rt (cond-> {:id (recording-id passage)
                                                      :attached-to {:kind :rehearsal-take :passage (:id passage)
@@ -508,6 +523,7 @@
                         {:passage passage :frame-ms frame-ms :frames frames
                          ;; From receipts, so a launch ended in its own tick counts too.
                          :auto-launches (observe!)
+                         :auto-turns @turns
                          :agent (applied (:agent progress) (:recent schedule))
                          :schedule schedule
                          :status @status}))

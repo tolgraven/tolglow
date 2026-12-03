@@ -113,6 +113,89 @@
     (is (= [:cue/launch] (mapv :op (:commands keep))))
     (is (pos? (get-in keep [:reasons 0 :unmet-watts])))))
 
+(defn- auto-capture [model config {:keys [recorded performers times]}]
+  (let [model (assoc model :transport {:playing? true :beat 0.0 :bpm 120.0})
+        captured (atom nil)
+        rt (show/create-runtime {:model model :workspace-options nil :recorded-auto-launches recorded
+                                 :sink {:send! (fn [universes _] (reset! captured (dmx {:universes universes})))}})
+        submit (fn [type payload]
+                 (let [reply (show/submit! rt type payload)]
+                   (show/tick! rt 0.0)
+                   (is (= :accepted (:status @reply)))))]
+    (try
+      (show/tick! rt 0.0)
+      (doseq [id performers]
+        (submit :command {:op :cue/launch :cue-id id :launch {:mode :persistent}
+                          :source {:adapter :push :session-id "capture-operator"}}))
+      (submit :auto config)
+      (doseq [time times] (show/tick! rt time))
+      (is (nil? (get-in @(:state rt) [:status :error])))
+      {:output @captured :model (:model @(:state rt))}
+      (finally (show/stop! rt)))))
+
+(defn- accepted-auto-commands [{:keys [model]}]
+  (let [history (get-in model [:control :history])]
+    (into []
+          (keep (fn [id]
+                  (let [{:keys [command ack]} (get history id)]
+                    (when (and (= :accepted (:status ack)) (= :auto (get-in command [:source :adapter])))
+                      command))))
+          (get-in model [:control :history-order]))))
+
+(defn- captured-auto-launches [capture]
+  (reduce (fn [turns {:keys [op time-ms cue-id launch]}]
+            (if (= :cue/launch op)
+              (update turns (double time-ms) (fnil conj []) {:cue-id cue-id :params (:params launch)})
+              turns))
+          {} (accepted-auto-commands capture)))
+
+(deftest recorded-auto-choices-make-room-under-the-target-power-budget
+  (let [rig [(lamp :a 1 90 []) (lamp :b 2 10 [])]
+        defs [{:id :large :targets [:a] :outputs {:dimmer 1}}
+              {:id :small :targets [:b] :outputs {:dimmer 1}}]
+        settings {:enabled? true :global {:limit 0.9 :max-active 1 :strategy :priority :fixture-order [:b :a]}}
+        config {:enabled? true :seed 670 :interval {:beats 1} :launch {:mode :persistent}
+                :sections [{:id :small :length {:beats 1} :weight 100 :max-run 1 :transition :overlap
+                            :config {:scope {:cue-ids [:small]}}}
+                           {:id :large :length {:beats 1} :max-run 1 :transition :overlap
+                            :config {:scope {:cue-ids [:large]}}}]}
+        source (auto-capture (setup rig defs (assoc settings :enabled? false)) config {:times [500.0]})
+        recorded (captured-auto-launches source)
+        target (setup rig defs settings)
+        control (auto-capture target config {:times [500.0]})
+        replay (auto-capture target config {:times [500.0] :recorded recorded})
+        performer (auto-capture target config {:times [500.0] :recorded recorded :performers [:small]})]
+    (is (= [[:small] [:large]] (mapv #(mapv :cue-id (recorded %)) [0.0 500.0])))
+    (doseq [capture [control replay]]
+      (is (= [:cue/launch :instance/end :cue/launch] (mapv :op (accepted-auto-commands capture))))
+      (is (= [:large] (mapv :cue-id (vals (get-in capture [:model :instances])))))
+      (is (= [255 0] (subvec (:output capture) 0 2))))
+    (is (= [:cue/launch] (mapv :op (accepted-auto-commands performer))))
+    (is (= [0 255] (subvec (:output performer) 0 2)))))
+
+(deftest recorded-auto-choices-distinguish-unavailable-cues-from-source-darkness
+  (let [rig [(lamp :a 1 90 []) (lamp :b 2 10 [])]
+        defs [{:id :large :targets [:a] :outputs {:dimmer 1}}
+              {:id :small :targets [:b] :outputs {:dimmer 1}}]
+        model (setup rig defs {:enabled? false})
+        config {:enabled? true :seed 670 :scope {:cue-ids [:small :large]} :count 2 :launch {:mode :persistent}}
+        recorded (captured-auto-launches (auto-capture model config {}))
+        partial (auto-capture model config {:recorded recorded :performers [:small]})
+        unavailable (auto-capture model config {:recorded recorded :performers [:small :large]})
+        unmapped (auto-capture model config {:recorded {0.0 [{:unavailable-cue-id :large} {:cue-id :small}]}})
+        dark (auto-capture model config {:recorded {}})
+        reasons #(get-in % [:model :auto :reasons])]
+    (is (= #{:small :large} (set (map :cue-id (recorded 0.0)))))
+    (is (= [:large] (mapv :cue-id (accepted-auto-commands partial))))
+    (is (= [{:reason :recorded-cues-unavailable :cue-ids [:small]} {:reason :eligible}] (reasons partial)))
+    (is (= [:small] (mapv :cue-id (accepted-auto-commands unmapped))))
+    (is (= [{:reason :recorded-cues-unavailable :cue-ids [:large]} {:reason :eligible}] (reasons unmapped)))
+    (is (empty? (accepted-auto-commands unavailable)))
+    (is (= [{:reason :recorded-cues-unavailable :cue-ids (mapv :cue-id (recorded 0.0))}
+            {:reason :recorded-target-unavailable}]
+           (reasons unavailable)))
+    (is (= [{:reason :recorded-source-dark}] (reasons dark)))))
+
 (deftest measured-activity-chooses-the-closest-look-that-fits
   (let [defs [{:id :rapid :outputs {:dimmer 1}} {:id :soft :outputs {:dimmer 0.25}}]
         m (-> (setup [(lamp :spot 1 40 [])] defs {:enabled? false})
