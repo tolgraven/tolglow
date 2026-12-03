@@ -1034,6 +1034,29 @@ destination and sends the same `:knob/link`. Both read the move back from the
 `:moving` carries the level while it follows. A turn from either side takes
 over the level's position and velocity on the owner.
 
+On a saved row, **Envelope → Save envelope** submits the same `:knob/link`
+operation with the existing link's ID and destination, its
+`:expected-envelope` and the changed stages in `:envelope-changes`. The
+owner merges these fields into the saved link and uses the same moving-link
+handoff as a full replacement. A `nil` stage clears that timing. A
+concurrent change to the expected envelope, or a link that disappeared or
+changed destination, is refused. Other link settings and exact unchanged
+durations come from the owner. For example, read the currently committed
+destination and envelope and change the attack to exactly 9/2 beats:
+
+```clojure
+(let [link (some #(when (= "sat" (:id %)) %)
+                 (:links (knobs/knob-view (:model @(:state runtime)) :look)))]
+  @(show/submit! runtime :command
+     {:op :knob/link :knob-id :look :link (select-keys link [:id :destination])
+      :expected-envelope (:envelope link) :envelope-changes {:attack {:beats 9/2}}}))
+```
+
+The REPL can read the Studio edit in the same `:knobs` projection. A REPL
+edit refreshes the open timing fields when there is no unsaved draft. An
+open draft based on an older envelope can reload the current timings before
+saving again. [Saved link envelopes](linked-knobs.md#using-it-from-studio)
+
 **Tracked gaps.** Push binding is proven on virtual Push 2/3 replays, not on
 hardware, and the native Push 2 display does not draw knobs yet
 ([issue #666](https://github.com/tolgraven/tolglow/issues/666)). Studio edits a
@@ -1579,6 +1602,76 @@ or read the review and its flags; the review is REPL and file output. Push
 cannot start one. Close these when an operator can start a Room rehearsal and
 read its review in Studio, from the same `tolglow.rehearsal` operations
 ([issue #670](https://github.com/tolgraven/tolglow/issues/670)).
+
+## Stage a cue before launching it
+
+A staged cue waits with its own parameter values and renders nothing until it launches. In Studio, open a cue's actions (long press, or Shift + F10 on a focused cell) and choose **Stage and adjust**. The staged card appears under the cue grid in **Perform → Cues**. Each slider release records one edit. Colour, choice and unbounded parameters use the shared parameter controls and are set without a history step, as on a running cue. **Undo** and **Redo** on the card move only through that cue's own steps in the shared operator history, the same tree that **Operator history** shows. **Launch now** launches immediately. When the launch grid is set, **Launch on bar** (or the chosen grid) launches at the boundary. **Cancel** discards the stage without launching. [Issue #477](https://github.com/tolgraven/tolglow/issues/477) · [Operator history](https://github.com/tolgraven/tolglow/issues/510)
+
+The REPL submits the same commands. History edits need a trusted operator, which the REPL passes as the separate authority argument and Studio receives from its listener:
+
+```clojure
+(def me {:operator-id "repl/me"})
+
+@(show/submit! runtime {:op :cue-stage/open :cue-id :ember :stage-id "warm"})
+@(show/submit! runtime {:op :cue-stage/edit :stage-id "warm" :param :level :value 0.35} me)
+(show/staged-cues runtime)
+;; => [{:stage-id "warm" :cue-id :ember :status :staged :params {:level 0.35} ...}]
+
+(let [{:keys [current-id position]} (show/operator-history runtime)]
+  @(show/submit! runtime {:op :history/undo :expected-cursor current-id
+                          :expected-history-position position} me))
+
+@(show/submit! runtime {:op :cue-stage/launch :stage-id "warm" :grid {:bars 1}})
+;; or {:op :cue-stage/cancel :stage-id "warm"}
+```
+
+A controller that groups an encoder turn sends `:gesture/begin`, `:gesture/sample` and `:gesture/end` with `:stage-id` in place of `:instance-id`. `:param/set` with `:stage-id` changes a staged value without a history step. A stage is not an instance and has no instance ID. Its parameters are history targets of their own kind, `[:staged-param stage-id param]`, registered with Afterglow's edit history, and their changes are `:cue-stage/param-changed` events. History steps on a stage carry `:stage-id` in `show/operator-history` and in Studio's projection.
+
+Launch semantics are shared. The launch is an ordinary `:cue/launch` admitted at once or through the grid queue, so it takes its place in intake order with every other launch. An encoder gesture still open when the stage launches is committed under its own operator first. A waiting grid launch reads the stage's values when it fires. Direct edits are refused while it waits, but history travel still crosses the stage's steps, so older steps can be undone. After the launch, the stage's history steps belong to the launched instance and stay undoable there. A cancel, from either surface, withdraws a waiting launch and removes the stage's steps from the tree, returning the cursor to the step before them.
+
+A stage follows its cue. When the cue's effect is revised, the stage adopts the new definition: a value outside a narrowed bound is clamped, and other invalid values fall back to the cue's value. `:revised` records each adjusted parameter as `[old new]`, Studio shows it as old → new on the card, and the note clears at the next edit or launch. If the stage was waiting for a grid launch and a value changed, that launch is withdrawn (`:last-launch` reason `:stage-revised`) and the stage returns to editing, so the cue never fires values the operator did not see. A revision that changes a staged value leaves the stage's earlier history steps as dead edges: undoing them, or any older step behind them on any target, returns `:history-conflict`, exactly as when a running cue's parameter is overwritten from outside. When the cue or its effect is gone, the stage turns `:stale` with a reason and withdraws a waiting launch; only Cancel remains. A missed or refused grid launch returns the stage to editing with `:last-launch` naming the outcome, reason and code, and Studio shows that line on the card. Stages are live session state: saving drops them and their steps, and a restart ends them.
+
+Check a refusal from either side: an edit without operator authority returns `:operator-required`, an edit to a stage that is waiting to launch returns `:stage-unavailable`, a launch of an unknown stage returns `:unknown-stage`, and a retried command ID that names another stage or value returns `:command-id-conflict`. Studio shows the refusal message under the staged cards.
+
+Agents cannot stage cues. No agent tool sends `:cue-stage/*`, an agent source is refused with `:agent-refused`, and staging is an operator rehearsal surface. No caller can name a history `:edit-target` directly; a staged cue is addressed by `:stage-id`, which keeps the stage's own checks. `inspect_show` shows the staged cues, which carry no instance ID to address.
+
+**Tracked gap.** Push has no staging binding yet. Holding a pad to stage, editing with the encoders and launching on release are tracked in [issue #871](https://github.com/tolgraven/tolglow/issues/871). The commands above are the ones it will send, and a Push encoder's `:gesture/end` on a stage keeps the Push terminal handling. Saved presets per cue remain in [issue #472](https://github.com/tolgraven/tolglow/issues/472).
+
+## Filter, shade or black out what runs beneath
+
+The colour guard, shading bloom, darkening sparkle and held group blackout
+(#479) are ordinary effects and cues built by `tolglow.effects.post`. The REPL
+publishes them through the shared `:definition` operation. Both surfaces
+launch them with `:cue/launch` and edit their typed parameters with
+`:param/set`. Studio's cue card shows the parameter names, units and bounds
+from the schema. In **Compose → Layer transforms**, **Guard previous color to a
+palette** and **Shade previous color** write the same Afterglow `:color-guard`
+and `:color-grade` transforms that the recipes use. A blackout cue authored with
+`:launch-mode :held` is momentary on Studio pads, whatever the selected launch
+mode is, and on Push pads, from source. The press sends
+`{:launch {:mode :held}}` and the release, a pointer-cancel or a window blur
+sends `:instance/end` for the instance it launched. The REPL sends the same two
+commands. The colour guard's settings carry the same names on both surfaces:
+**Saturation floor**, **Hue restriction** and **Palette hue**. The show owner's
+shared `tolglow.operator-owned` rule admits an explicit operator surface or
+show restore for marked blackouts. A REPL command touching the blackout names
+`:source {:adapter :repl}`, because a missing source is refused.
+**Stage and adjust** is unavailable for this pad. The owner returns `:held-cue`
+for a direct `:cue-stage/open` request on a momentary blackout.
+[Post-effects](post-effects.md)
+
+```clojure
+(def repl {:adapter :repl :session-id "me"})
+(def held (:instance-id @(show/submit! runtime {:op :cue/launch :cue-id :tubes-out
+                                                :launch {:mode :held} :source repl})))
+@(show/submit! runtime {:op :instance/end :instance-id held :source repl})
+```
+
+Gap: a cue pad's preview shows that cue alone on its first head, so a held
+blackout does not darken other cues' pads. The automation forecast does apply
+the blackout mask. Gap: Studio's compose presets use literal settings. To drive the filter
+settings from typed parameters, publish a recipe effect. The Definitions editor
+shows its `:layer` program as EDN only.
 
 ## Reviewing a show feature
 

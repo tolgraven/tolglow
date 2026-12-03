@@ -18,6 +18,7 @@
             [tolglow.composition.step-schedule :as step-schedule]
             [tolglow.composition.tween :as tween]
             [tolglow.modulation :as modulation]
+            [tolglow.operator-owned :as operator-owned]
             [tolglow.registry :as registry]
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.lighting-budget.agent-policy :as budget-policy]
@@ -433,11 +434,8 @@
             out (filter #(matches? % event) (get-in model [:event-subscribers :subscribers])))))
        {:model model :deliveries {}} events))))
 
-(def ^:private excluded-roles #{:show-control :code :code-cue})
-
 (defn- musical-definition? [entry]
-  (and entry (not (or (excluded-roles (:role entry)) (excluded-roles (:kind entry))
-                      (:scene-owner entry) (:code-cue? entry) (:show-control? entry) (some excluded-roles (:tags entry))))))
+  (and entry (not (operator-owned/definition? entry))))
 
 (defn candidates
   "Eligible targets in stable order. An exact running instance ID addresses a
@@ -624,21 +622,27 @@
 
 (def ^:private shape-samples 17)
 
-(defn handover-shape
-  "The timeline :shape of a ramp that took over a velocity: 17 samples of its
-  value, constrained by the destination as the output is, each placed along
-  :from -> :to (its projection for a colour or vector). nil when :from equals
-  :to, as there is no direction to place a sample on, or when the value cannot
-  be sampled."
-  [model ramp]
+(defn- handover-samples [model {:keys [from to] :as ramp} progresses]
   (try
     (let [schema (if (contains? ramp :shape-schema) (:shape-schema ramp) (shape-schema model (:destination ramp)))]
       (when (handover-schema? schema)
-        (let [samples (mapv #(handover/fraction-of (:from ramp) (:to ramp)
-                                                  (handover-value schema ramp (/ (double %) (dec shape-samples))))
-                            (range shape-samples))]
+        (let [samples (mapv #(handover/fraction-of from to (handover-value schema ramp %)) progresses)]
           (when (every? registry/finite-number? samples) samples))))
     (catch Exception _ nil)))
+
+(defn handover-shape
+  "The timeline :shape of a ramp that took over a velocity: 17 samples of its
+  value, constrained by the destination as the output is, each placed along
+  :from -> :to (its projection for a colour or vector). nil when there is no
+  direction to place a sample on or when the value cannot be sampled."
+  [model ramp]
+  (handover-samples model ramp (map #(/ (double %) (dec shape-samples)) (range shape-samples))))
+
+(defn handover-level
+  "One sample in the same coordinates as handover-shape, at a stop that need
+  not fall on one of the timeline's regular sample points."
+  [model ramp progress]
+  (first (handover-samples model ramp [progress])))
 
 (defn- ramp-velocity
   "A running ramp's velocity per unit of its own clock (a beat, or a
@@ -731,7 +735,9 @@
                  extra)
     ;; An outcome's instance or schema may disappear before it is drawn. Keep
     ;; only the inputs here so the owner never samples a timeline curve.
-    (contains? ramp :handover) (assoc :shape-schema (shape-schema model (:destination ramp)))))
+    (contains? ramp :handover) (assoc :shape-schema (shape-schema model (:destination ramp)))
+    (and (= :cancelled status) (= :ms (:unit ramp)))
+    (assoc :stopped-bpm (get-in model [:transport :bpm]))))
 
 (defn- remove-ramps [model pred status extra now]
   (let [ramps (get-in model [:event-subscribers :ramps] [])
@@ -815,10 +821,12 @@
 
 (defn- supersede
   "Remove the ramps on destination that a newcomer cut short, recording
-  :superseded. Call complete-finished first, so a ramp that had finished is
-  recorded as :completed instead."
-  [model destination by now]
-  (remove-ramps model (same-destination destination) :cancelled {:reason :superseded :by by} now))
+  :superseded and, for another ramp, the value it inherited. Call
+  complete-finished first so a finished ramp is recorded as :completed."
+  ([model destination by now] (supersede model destination by nil now))
+  ([model destination by value now]
+   (remove-ramps model (same-destination destination) :cancelled
+                 (cond-> {:reason :superseded :by by} (some? value) (assoc :value value)) now)))
 
 (defn override
   "Cancel running ramps on the destinations a committed non-scheduler write
@@ -926,7 +934,7 @@
     (when-not (= :gradient (:type schema))
       (check (same-shape? from to) "Ramp endpoints need equal shapes" {:from from :to to}))
     (-> model
-        (supersede destination event-id now)
+        (supersede destination event-id from now)
         (update-in [:event-subscribers :ramps] (fnil conj [])
                    (let [ramp (cond-> (merge
                                        ;; What the handover adds goes in first: it can never replace a core field.
@@ -956,6 +964,8 @@
   ([model cmd] (submit-command model cmd nil))
   ([model cmd host]
    (cond
+     ;; The show owner's shared operator-ownership rule (#479).
+     (operator-owned/refusal model cmd) {:model model :ack (operator-owned/refusal model cmd)}
      (operations (:op cmd)) (control/apply-domain-command model cmd apply-operation)
      (host-operations (:op cmd))
      (if-let [handler (get host (:op cmd))]
@@ -1013,17 +1023,18 @@
     (and (map? a) (map? b)) (and (= (set (keys a)) (set (keys b))) (every? #(same-value? (get a %) (get b %)) (keys a)))
     :else (= a b)))
 
-(defn- hold-ramps
-  "Commit each cancelled ramp's current frame value, so the destination stays
-  where the ramp left it instead of returning to the value it started from."
-  [model ramps now]
-  (let [beat (get-in model [:transport :beat] 0)]
-    (reduce (fn [m ramp]
-              (let [value (try (second (sample-ramp m ramp beat now)) (catch Exception _ nil))]
-                (if (or (nil? value) (same-value? value (current-value m (:destination ramp))))
-                  m
-                  (:model (commit-ramp m ramp now value "/hold")))))
-            model ramps)))
+(defn- hold-ramp
+  "Commit the ramp's current frame value and return it if the hold succeeded."
+  [model {:keys [destination] :as ramp} now]
+  (let [beat (get-in model [:transport :beat] 0)
+        value (try (second (sample-ramp model ramp beat now)) (catch Exception _ nil))
+        current (current-value model destination)]
+    (cond
+      (nil? value) {:model model}
+      (same-value? value current) {:model model :value current}
+      :else (let [{held :model ack :ack} (commit-ramp model ramp now value "/hold")]
+              (cond-> {:model held}
+                (= :accepted (:status ack)) (assoc :value (current-value held destination)))))))
 
 (defn hold
   "Commit the current frame value of the running ramps on these destinations
@@ -1031,8 +1042,8 @@
   from where the ramp is; the override that follows cancels the ramp."
   [model destinations now]
   (let [wanted (set (map destination-key destinations))]
-    (hold-ramps model (filterv #(wanted (destination-key (:destination %))) (get-in model [:event-subscribers :ramps]))
-                now)))
+    (reduce (fn [m ramp] (:model (hold-ramp m ramp now))) model
+            (filter #(wanted (destination-key (:destination %))) (get-in model [:event-subscribers :ramps])))))
 
 (defn- settle-ramps
   "Settle the lifecycles of the running ramps pred selects, at the frame clock
@@ -1344,7 +1355,7 @@
 
 (defn- portable-source [source]
   (if (map? source)
-    (select-keys source [:adapter :session-id :type :device-id :operator-id :bridge-id :run-id])
+    (select-keys source [:adapter :session-id :type :device-id :operator-id :bridge-id :run-id :origin :requested-by])
     source))
 
 (defn- registry-key [entries id]
@@ -1534,9 +1545,14 @@
                       (assoc-in model [:event-subscribers :runs] (vec kept)) gone)
         ramp-hit? #(and (may-cancel? (:source %))
                         (selection-match? criteria (:event-id %) (:source %) (:label %) (:destination %) nil))
-        stopped (filterv ramp-hit? (get-in model [:event-subscribers :ramps]))]
-    {:model (-> (remove-ramps model ramp-hit? :cancelled {:reason reason} now)
-                (hold-ramps stopped now))
+        {stopped true kept false} (group-by (comp boolean ramp-hit?) (get-in model [:event-subscribers :ramps]))]
+    {:model (if (seq stopped)
+              (reduce (fn [m ramp]
+                        (let [held (hold-ramp m ramp now)
+                              extra (assoc (select-keys held [:value]) :reason reason)]
+                          (remember (:model held) (ramp-entry m ramp :cancelled extra now))))
+                      (assoc-in model [:event-subscribers :ramps] (vec kept)) stopped)
+              model)
      :event-ids (vec (distinct (concat (map run-event-id gone) (map :event-id stopped))))}))
 
 (defn withdraw
@@ -1602,7 +1618,7 @@
       (let [id (macro-key model (:macro-id command))]
         (check id "Unknown macro" {:macro-id (:macro-id command)})
         {:model (if (= :macro/run op)
-                  (composition/start model id (:time-ms command (:time-ms model)))
+                  (composition/start model id (:time-ms command (:time-ms model)) (:source command))
                   (composition/stop model id (:time-ms command (:time-ms model))))
          :events [{:type (if (= :macro/run op) :macro/started :macro/stopped) :macro-id id}]}))
     (catch clojure.lang.ExceptionInfo error

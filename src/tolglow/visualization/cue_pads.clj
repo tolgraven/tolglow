@@ -36,9 +36,11 @@
        (pos-int? rows) (<= rows 8)))
 
 (defn- update-governor! [service]
-  (let [eligible (count (filter :plan (vals @(:cache service))))]
+  (let [plans (keep :plan (vals @(:cache service)))
+        eligible (count plans)
+        wrap-groups (frequencies (keep #(not-empty (mapv :period-ms (:millisecond-wraps %))) plans))]
     (swap! (:governor service) #(if (zero? eligible) {:level 0 :clients 0}
-                                  (assoc % :clients eligible)))))
+                                  (assoc % :clients eligible :wrap-groups wrap-groups)))))
 
 (defn- update-demand! [service]
   (let [demand (into #{} (mapcat val) @(:leases service))]
@@ -58,7 +60,7 @@
   and the sampler's own pressure level."
   [service]
   (let [{:keys [level pad-level] :as governor} @(:governor service)]
-    (cond-> (dissoc governor :pad-level :pad-hot :pad-cool)
+    (cond-> (dissoc governor :pad-level :pad-hot :pad-cool :wrap-groups)
       (and pad-level (> pad-level level)) (assoc :level pad-level))))
 
 (defn sample-period-ms [service]
@@ -125,6 +127,19 @@
   (or (:definition instance)
       (registry/cue-effect (:registry model) cue)))
 
+(defn- millisecond-wrap [{:keys [op args]}]
+  ;; A legacy millisecond oscillator's constant phase, as emitted by fx/cycles.
+  (when (= :fract op)
+    (let [[cycle] args
+          [division phase] (:args cycle)
+          [clock period] (:args division)
+          period-ms (:value period)]
+      (when (and (= :add (:op cycle)) (= 2 (count (:args cycle))) (= :divide (:op division))
+                 (= :time (:op clock)) (= :const (:op period)) (= :const (:op phase))
+                 (registry/finite-number? period-ms) (pos? period-ms)
+                 (registry/finite-number? (:value phase)))
+        {:period-ms (double period-ms) :phase (double (:value phase)) :elapsed? (not= :absolute (:clock clock))}))))
+
 (defn- build-plan [model cue definition selected]
   (when (and definition (not= false (:pad-preview cue)))
     (let [custom (:pad-preview cue)
@@ -132,13 +147,21 @@
           definition (if (seq overrides)
                        (-> definition (assoc :outputs overrides) (dissoc :blocks :envelope))
                        definition)
-          attrs (map :attribute (registry/output-entries (:outputs definition)))]
-      (when (some (into registry/emitter-attributes #{:color :dimmer}) attrs)
+          outputs (registry/output-entries (:outputs definition))
+          preview-attrs (into registry/emitter-attributes #{:color :dimmer})
+          attrs (map :attribute outputs)]
+      (when (some preview-attrs attrs)
         (when-let [fixture (fixture-for model definition cue selected)]
           (let [rig [fixture]
                 match-plan (when (matching/active? definition)
                              (matching/prepare (get-in model [:rig :fixtures]) #{(:id fixture)}))]
             {:rig rig :patch (frame/compile-patch rig)
+             :millisecond-wraps (into [] (comp (filter (fn [{:keys [attribute targets]}]
+                                                        (and (preview-attrs attribute)
+                                                             (or (nil? targets) (some #{(:id fixture)} targets)))))
+                                              (mapcat #(tree-seq (comp seq :args) :args (:value %)))
+                                              (keep millisecond-wrap)
+                                              (distinct)) outputs)
              :dimmer-tint (when (and (every? (:channels fixture) [:red :green :blue])
                                      (some #{:dimmer} attrs)
                                      (not-any? (conj registry/emitter-attributes :color) attrs))
@@ -252,7 +275,7 @@
   since that keyframe was predicted for the old timing."
   [window identity timing t beat playing? interval]
   (and window playing? (:playing? window) (= identity (:identity window)) (= timing (:timing window))
-       (some? (:to window)) (nil? (:fault window))
+       (some? (:to window)) (nil? (:fault window)) (not (:wrap? window))
        (<= (:until window) t) (< t (+ (:until window) interval))
        (continuous? window t beat chain-tolerance-beats)))
 
@@ -270,6 +293,38 @@
     {:identity identity :timing timing :at t :until Double/POSITIVE_INFINITY :beat beat :rate 0 :playing? false
      :from color :to color}))
 
+(defn- next-wrap
+  "Bracket the first millisecond phase wrap within one governed window.
+  Faster oscillators keep their governed cadence when a whole cycle would
+  not fit. Only the constant clock arithmetic is evaluated here."
+  [wraps instance at interval]
+  (when-not (get-in instance [:system :paused?])
+    (let [offset (double (get-in instance [:system :clock-offset-ms] 0))
+          start (double (:started-at-ms instance 0))]
+      (reduce (fn [earliest {:keys [period-ms phase elapsed?]}]
+                (if (< period-ms interval)
+                  earliest
+                  (let [cycle (fn [t]
+                                ;; Keep the private-clock, elapsed clamp and
+                                ;; scalar expression's arithmetic order.
+                                (let [private-ms (- (double t) offset)
+                                      position (if elapsed? (max 0.0 (- private-ms start)) private-ms)]
+                                  (Math/floor (+ (/ position period-ms) phase))))
+                        initial (cycle at)
+                        until (:until earliest (+ at interval))]
+                    (if (< initial (cycle until))
+                      ;; A computed real-number boundary can land on the
+                      ;; wrong side in double precision. Keep one verified
+                      ;; point on each side, even for a large authored phase.
+                      (loop [before at after until steps 64]
+                        (let [mid (+ before (* 0.5 (- after before)))]
+                          (cond (or (zero? steps) (<= mid before) (>= mid after))
+                                {:until after :prediction before}
+                                (< initial (cycle mid)) (recur before mid (dec steps))
+                                :else (recur mid after (dec steps)))))
+                      earliest))))
+              nil wraps))))
+
 (defn- next-window
   "The next keyframe window. While playing, a chained window starts where the
   expired one ended and reuses its last prediction (one prediction); any other
@@ -278,11 +333,18 @@
   doubling up to two seconds while it keeps failing."
   [service snapshot plan cue instance previous identity timing t beat rate playing? interval]
   (let [chain? (chainable? previous identity timing t beat playing? interval)
+        wraps (:millisecond-wraps plan)
+        wrap-at (fn [at] (when (and playing? (seq wraps)) (next-wrap wraps instance at interval)))
+        chained-wrap (when chain? (wrap-at (:until previous)))
+        ;; A late reader may already be on the other side of the proposed window.
+        chain? (and chain? (or (nil? chained-wrap) (< t (:until chained-wrap))))
         at (if chain? (:until previous) t)
         at-beat (if chain? (+ (:beat previous) (* (- at (:at previous)) (:rate previous))) beat)
-        until (if playing? (+ at interval) Double/POSITIVE_INFINITY)
+        wrap (if chain? chained-wrap (wrap-at at))
+        until (cond wrap (:until wrap) playing? (+ at interval) :else Double/POSITIVE_INFINITY)
+        prediction (:prediction wrap until)
         base {:identity identity :timing timing :at at :until until :beat at-beat :rate (if playing? rate 0)
-              :playing? playing?}]
+              :playing? playing? :wrap? (some? wrap)}]
     (try
       (let [inst (if instance
                    (assoc instance :params (try (waveforms/effective-params snapshot instance)
@@ -291,7 +353,7 @@
                    (virtual-instance cue (get-in snapshot [:model :transport :meter])))
             from (if chain? (:to previous) (predict! service snapshot plan inst at at-beat))]
         (assoc base :from from
-               :to (if playing? (predict! service snapshot plan inst until (+ at-beat (* interval rate))) from)))
+               :to (if playing? (predict! service snapshot plan inst prediction (+ at-beat (* (- prediction at) rate))) from)))
       (catch Exception error
         (let [stage (or (::stage (ex-data error)) :sample)
               failures (inc (:failures previous 0))]
@@ -360,25 +422,40 @@
 
 (def ^:private relief-frames 32)
 
+(defn- steady-demand [{:keys [clients wrap-groups] :or {wrap-groups {}}} dt interval]
+  (let [wraps (reduce-kv
+               (fn [rate periods occurrences]
+                 (let [eligible (filterv #(>= % interval) periods)
+                       extra (case (count eligible)
+                               0 0.0
+                               ;; Every period starts with two predictions,
+                               ;; then uses one per remaining chained window.
+                               1 (let [period (first eligible)]
+                                   (max 0.0 (- (/ (+ 1.0 (Math/ceil (/ period interval))) period) (/ 1.0 interval))))
+                               ;; With several edges, each can add one window
+                               ;; and its fresh start prediction.
+                               (reduce #(+ %1 (/ 2.0 %2)) 0.0 eligible))]
+                   (+ rate (* occurrences extra))))
+               0.0 wrap-groups)]
+    (+ (* clients (/ dt interval)) (* dt wraps))))
+
 (defn- pressure-policy
   "Slow keyframes one level after sustained deferrals or drops; speed up
   again after a calm spell when the steady demand fits the budget at the
   faster level.
 
-  The steady demand is one prediction per cue per window. Relief compares it
-  with the whole budget: if it fits, the faster level keeps up, so the level
-  never stays raised for a load that fits. The 16 pressed and 32 calm frames
-  in a row are the hysteresis, so a page opening (whose burst of fresh cues
-  can raise the level) relaxes within about a second."
-  [{:keys [pad-level pad-hot pad-cool clients] :or {pad-level 0 pad-hot 0 pad-cool 0 clients 0} :as governor}
-   pressed? demand-per-ms budget]
+  The estimate counts one prediction per chained window and extra predictions
+  for eligible saw wraps. The 16 pressed and 32 calm frames in a row are the
+  hysteresis, so a page opening can relax as soon as its steady demand fits."
+  [{:keys [pad-level pad-hot pad-cool] :or {pad-level 0 pad-hot 0 pad-cool 0} :as governor}
+   pressed? bpm dt budget]
   (let [hot (if pressed? (inc pad-hot) 0)
         cool (if pressed? 0 (inc pad-cool))]
     (cond
       (and (>= hot pressure-frames) (< pad-level 4))
       (assoc governor :pad-level (inc pad-level) :pad-hot 0 :pad-cool 0)
-      (and (>= cool relief-frames) (pos? pad-level) demand-per-ms
-           (<= (* clients (demand-per-ms (dec pad-level))) budget))
+      (and (>= cool relief-frames) (pos? pad-level) (pos? dt)
+           (<= (steady-demand governor dt (keyframe-interval bpm (dec pad-level))) budget))
       (assoc governor :pad-level (dec pad-level) :pad-hot 0 :pad-cool 0)
       :else (assoc governor :pad-hot hot :pad-cool cool))))
 
@@ -387,11 +464,9 @@
   [service frame snapshot]
   (when (:key frame)
     (let [dt (- (frame-time snapshot) (:t frame))
-          bpm (get-in snapshot [:model :transport :bpm] 120.0)
-          ;; Predictions a cue needs per frame at a level: one per window.
-          per-frame (when (pos? dt) #(/ dt (keyframe-interval bpm %)))]
+          bpm (get-in snapshot [:model :transport :bpm] 120.0)]
       (swap! (:governor service) pressure-policy (pos? (+ (:deferred frame) (:dropped frame)))
-             per-frame (:samples-per-frame service)))))
+             bpm dt (:samples-per-frame service)))))
 
 (defn- older-frame?
   "Whether this snapshot is an earlier frame of the show the budget is open
@@ -480,7 +555,11 @@
             changed (spend-budget service snapshot old demands)
             entries (if (seq changed) (into old changed) old)]
         (vreset! (:cache service) entries)
-        (when (some #(not= (boolean (:plan (get old %))) (boolean (:plan (get entries %)))) todo)
+        (when (some (fn [[id {:keys [plan]}]]
+                      (let [prior (:plan (get old id))]
+                        (or (not= (boolean prior) (boolean plan))
+                            (not= (:millisecond-wraps prior) (:millisecond-wraps plan)))))
+                    changed)
           (update-governor! service))
         (vswap! (:frame service)
                 (fn [frame]

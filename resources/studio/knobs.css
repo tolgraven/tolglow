@@ -17,6 +17,11 @@
 .knob-link-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .knob-link-controls select,.knob-range-input{font-size:11px;padding:6px 7px;min-height:36px}
 .knob-range-input{width:64px}
+.knob-envelope-summary{overflow-wrap:anywhere;min-width:0}
+.knob-envelope-form{display:grid;gap:8px;margin:4px 0;padding:8px;border:1px solid var(--line);border-radius:8px}
+.knob-envelope-form .knob-add-grid{margin:0}
+.knob-envelope-form p{margin:0}
+.knob-envelope-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .knob-add-link summary{cursor:pointer;font-size:11px;color:var(--muted);padding:4px 0}
 .knob-add-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin:8px 0}
 .knob-add-grid label{display:grid;gap:4px;font-size:10px;color:var(--muted)}

@@ -91,6 +91,19 @@
     (timeline/install! store nil 1100)
     (is (identical? events (cell :events)) "a window still loading keeps the previous lanes")))
 
+(deftest a-stale-timeline-sample-cannot-extend-the-match-lease
+  (let [store (timeline/new-store)
+        sample (assoc-in view [:audio :reference]
+                         {:available? true :confidence 0.91 :lock-key [:deck 3] :valid-for-ms 150})]
+    (reset! (:status store) :ready)
+    (timeline/install! store sample 1000)
+    (is (= 1150 (:deadline @(:match-clock store))))
+    (timeline/install! store sample 1100)
+    (is (= 1150 (:deadline @(:match-clock store))))
+    (reset! (:status store) :stale)
+    (timeline/install! store sample 1200)
+    (is (nil? @(:match-clock store)))))
+
 (deftest phrase-zoom-uses-the-committed-span-and-keeps-now-centred
   (let [store (store-with view)
         window {:bars 2048 :phrases 256 :past-beats 7168 :future-beats 7168 :from-beat -7154 :to-beat 7192.5}
@@ -136,6 +149,24 @@
       (is (every? #(<= 44 (js/parseFloat %)) (map second (re-seq #"<button[^>]*width:([0-9.]+)px" markup)))))
     (is (str/includes? (html [timeline/events-lane (store-with (assoc view :events [] :ramps [])) nil identity])
                        "Nothing scheduled in this window"))))
+
+(deftest cancelled-ramp-outline-and-fill-retain-their-beats-through-zoom
+  (let [ramp (assoc (first (:ramps view)) :state :cancelled :cancellable? false
+                    :start-beat 11.875 :end-beat 19.875 :stopped-beat 12.125 :stopped-level 0.01)
+        projection (assoc view :events [] :ramps [ramp])
+        store (store-with projection)
+        zoomed (update projection :window assoc :bars 4 :past-beats 16 :future-beats 16 :from-beat 0)
+        lane #(html [timeline/events-lane store nil identity])]
+    (doseq [[frame time left width] [[projection 1000 "193.75" "12.50"] [zoomed 1100 "96.88" "6.25"]]]
+      (timeline/install! store frame time)
+      (let [markup (lane)
+            tag (partial element markup)]
+        (is (str/includes? (tag "class=\"timeline-ramp\"") (str "left:" left "px;top:0.00px;width:44.00px")))
+        (is (str/includes? (tag "class=\"timeline-ramp-span\"") (str "width:" width "px")))
+        (is (str/includes? (tag "class=\"timeline-ramp-fill\"") (str "left:" left "px;top:0.00px;width:" width "px")))
+        (is (= 2 (count (re-seq #"viewBox=\"0 -0.15 0.125 1.3\"" markup))))
+        (is (str/includes? markup "points=\"0,1.0000 0.125,0.9900\""))
+        (is (str/includes? markup "points=\"0,1.15 0,1.0000 0.125,0.9900 0.125,1.15\""))))))
 
 (deftest overview-overflow-replaces-overprint-and-can-select-and-cancel-an-event
   (let [pending (second (:events view))

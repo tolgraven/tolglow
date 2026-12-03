@@ -357,6 +357,20 @@ choice or switch range as values (`dot → wave`, `off → on`) and its envelope
 The same picker adds a destination to a generated candidate, so it can be
 swept in the Room before it is kept ([generated knobs](generated-knobs.md#using-it-from-studio)).
 
+For a saved destination, open **Envelope**, edit **Attack** or **Release**,
+and choose **Save envelope**. Continuous links also offer **Accelerate**.
+Use a decimal or exact fraction, such as `3/4`. Zero or a blank makes an attack
+or release immediate, or clears acceleration for a linear slew. A stage keeps
+its committed units, including bars or phrases set at the REPL. New stages use
+beats. The owner applies only the timing fields you changed, preserving the
+other timings and mapping settings. A moving link carries its current level
+and velocity into an updated envelope that uses acceleration.
+
+The open fields follow REPL edits while there is no local draft. If the
+envelope changes while you are typing, **Use current envelope** loads the
+committed timings. A refusal keeps the draft available for correction. Close
+and reopen **Envelope** to discard the draft and read the committed timings.
+
 `dev/tolglow/qa/knobs_browser.clj` drives this in headless Chrome against the
 preview-only demo show on port 4300: it builds a four-link knob in the panel,
 turns it, edits a direction, checks the projection and destination values

@@ -138,6 +138,111 @@
         (is (nil? (:fx effects)))
         (is (= "The knob link is no longer available." (get-in effects [:db :ui :knobs :error])))))))
 
+(defn- envelope-db [link]
+  (let [typed (assoc-in show [:knobs :knobs 0 :links] [link])]
+    {:show (projection/presentation typed) :server-projection {:view typed}
+     :session "s" :connection {:connected? true}}))
+
+(defn- saved-envelope-link []
+  {:id "saved" :destination {:kind :param :cue-id :tint :param :saturation}
+   :schema {:type :number} :status :ok
+   :envelope {:attack {:beats 8}
+              :release {:bars (transit/->BeatFraction "7" "8")}
+              :accelerate {:beats (transit/->BeatFraction "3" "4")}}})
+
+(defn- envelope-transition [db event & args]
+  (transition db (into [event [:look "saved"]] args)))
+
+(deftest saving-a-saved-envelope-sends-only-changed-stages-and-waits-for-the-projection
+  (let [link (assoc-in (saved-envelope-link) [:destination :cue-id] "tint")
+        db0 (envelope-db link)
+        state #(@#'knobs/envelope-editor % [:look "saved"])
+        open (:db (envelope-transition db0 ::knobs/toggle-envelope))
+        draft (:db (envelope-transition open ::knobs/draft-envelope :attack "9/2"))
+        saving (envelope-transition draft ::knobs/save-envelope)
+        [[effect request]] (:fx saving)
+        revision (inc (:revision show))
+        acked (:db (transition (:db saving) (conj (:on-success request) {:status :accepted :revision revision})))
+        caught-up (assoc-in acked [:show :revision] revision)]
+    (is (= {:attack "8" :release "7/8" :accelerate "3/4"}
+           (@#'knobs/envelope-form (:envelope link))))
+    (is (= :studio/send-command effect))
+    (is (true? (:typed? request)) "the command must preserve the owner's string cue ID")
+    (is (= {:op :knob/link
+            :fields {:knob-id :look :link (select-keys link [:id :destination])
+                     :expected-envelope (:envelope link)
+                     :envelope-changes {:attack {:beats (transit/->BeatFraction "9" "2")}}}}
+           (select-keys request [:op :fields])))
+    (is (= {:attack "9/2"} (:draft (state acked))))
+    (is (nil? (:fx (envelope-transition acked ::knobs/save-envelope))))
+    (is (true? (:open? (state caught-up))))
+    (is (nil? (:draft (state caught-up))))
+    (is (nil? (:request (state caught-up))))
+    (let [closed (:db (envelope-transition (:db saving) ::knobs/toggle-envelope))
+          reopened (:db (envelope-transition closed ::knobs/toggle-envelope))]
+      (is (false? (:open? (state closed))))
+      (is (true? (:open? (state reopened))))
+      (is (= (:request (state (:db saving))) (:request (state reopened)))))))
+
+(deftest disconnected-rejected-and-stale-saved-envelope-drafts
+  (let [link (saved-envelope-link)
+        view-path [:server-projection :view :knobs :knobs 0 :links 0]
+        open (:db (envelope-transition (envelope-db link) ::knobs/toggle-envelope))
+        bad (:db (envelope-transition open ::knobs/draft-envelope :attack "no"))
+        rejected (envelope-transition bad ::knobs/save-envelope)
+        good (:db (envelope-transition (:db rejected) ::knobs/draft-envelope :attack "4"))
+        saving (envelope-transition good ::knobs/save-envelope)
+        fail (get-in saving [:fx 0 1 :on-failure])
+        failed (:db (transition (:db saving) (conj fail "The owner rejected the edit.")))
+        remote (assoc-in failed (into view-path [:envelope :release]) {:beats 2})
+        refreshed (:db (envelope-transition remote ::knobs/use-current-envelope))
+        retyped (:db (envelope-transition refreshed ::knobs/draft-envelope :attack "4"))
+        restarted (assoc-in (:db saving) [:show :epoch] 4)
+        state #(@#'knobs/envelope-editor % [:look "saved"])]
+    (is (nil? (:fx rejected)))
+    (is (seq (:error (state (:db rejected)))))
+    (is (= "The owner rejected the edit." (:error (state failed))))
+    (is (= {:attack "4"} (:draft (state failed))))
+    (is (nil? (:fx (envelope-transition remote ::knobs/save-envelope))) "a REPL edit made this draft stale")
+    (is (nil? (:fx (envelope-transition (assoc-in good [:connection :connected?] false) ::knobs/save-envelope))))
+    (is (nil? (:fx (envelope-transition (assoc-in good view-path nil) ::knobs/save-envelope))))
+    (is (= {:beats 2}
+           (get-in (envelope-transition retyped ::knobs/save-envelope) [:fx 0 1 :fields :expected-envelope :release])))
+    (is (= restarted (:db (transition restarted (conj fail "An old refusal.")))))
+    (let [closed (:db (envelope-transition remote ::knobs/toggle-envelope))
+          reopened (:db (envelope-transition closed ::knobs/toggle-envelope))]
+      (is (nil? (:error (state reopened))))
+      (is (nil? (:draft (state reopened)))))))
+
+(deftest determining-envelope-stages-for-saved-destinations
+  (let [continuous (saved-envelope-link)]
+    (is (= {:changes {:release {:bars (transit/->BeatFraction "1" "2")}}}
+           (@#'knobs/envelope-edit continuous {:release "1/2"})))
+    (is (seq (:error (@#'knobs/envelope-edit continuous {:attack "65"}))))
+    (is (seq (:error (@#'knobs/envelope-edit continuous {:attack "0" :release ""}))))
+    (is (= {:changes {:attack nil :release nil :accelerate nil}}
+           (@#'knobs/envelope-edit continuous {:attack "0" :release "" :accelerate "0"})))
+    (doseq [stepped [{:schema {:type :enum}} {:schema {:type :boolean}}
+                    {:schema {:type :integer}} {:schema {:type :number} :quantize :integer}
+                    {:schema {:type :number} :quantize {:ratios :preferred}}
+                    {:schema {:type :vector} :quantize {:step 0.5}}]]
+      (is (not (@#'knobs/saved-accelerate-offered? stepped)))
+      (is (seq (:error (@#'knobs/envelope-edit stepped {:accelerate "1"}))))
+      (is (= {:changes {:attack nil :release nil}}
+             (@#'knobs/envelope-edit stepped {:attack "0" :release ""}))))
+    (is (@#'knobs/saved-accelerate-offered? {:schema {:type :vector :step 0.5}}))))
+
+(deftest saved-envelope-keeps-authored-transit-decimal-and-integer-timings
+  (let [[decimal integer] (transit/decode "[\"~f1.234567890123456789\",\"~n3\"]")]
+    (doseq [[typed text] [[decimal "1.234567890123456789"] [integer "3"]]]
+      (let [link (assoc (saved-envelope-link) :envelope {:attack {:beats typed}})
+            open (:db (envelope-transition (envelope-db link) ::knobs/toggle-envelope))
+            draft (:db (envelope-transition open ::knobs/draft-envelope :accelerate "3/4"))
+            request (get-in (envelope-transition draft ::knobs/save-envelope) [:fx 0 1 :fields])]
+        (is (= text (:attack (@#'knobs/envelope-form (:envelope link)))))
+        (is (= {:accelerate {:beats (transit/->BeatFraction "3" "4")}} (:envelope-changes request)))
+        (is (identical? typed (get-in request [:expected-envelope :attack :beats])))))))
+
 (deftest changing-steps-keeps-acceleration-available-for-continuous-links
   (let [choice (some #(when (= "tint · saturation" (:label %)) %) (knobs/destination-choices show))
         target (knobs/knob-link-target (get-in show [:knobs :knobs 0]))
