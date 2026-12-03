@@ -22,7 +22,9 @@
 
 (defn- unit ^double [^double x] (min 1.0 (max 0.0 x)))
 
-(defn- channel-value [universes {:keys [coarse fine inverted-from] :as channel}]
+(defn delivered-channel
+  "Read the raw coarse byte and decoded logical control from a committed packet."
+  [universes {:keys [coarse fine inverted-from] :as channel}]
   (when coarse
     (let [read-byte (fn [[u i]] (bit-and 255 (int (nth (get universes u) i))))
           hi (read-byte coarse)
@@ -34,15 +36,17 @@
 (defn- shutter [fixture universes]
   (let [attr (if (contains? (:compiled-channels fixture) :strobe) :strobe :shutter)
         channel (get-in fixture [:compiled-channels attr])]
-    (if-let [{:keys [byte value]} (channel-value universes channel)]
+    (if-let [{:keys [byte value]} (delivered-channel universes channel)]
       (shutter-profile/response attr channel byte value)
       [true 0.0])))
 
-(defn- emit-direction [fixture universes]
+(defn delivered-direction
+  "Project the delivered pan and tilt through the installed mount calibration."
+  [fixture universes]
   (let [{:keys [pan tilt]} (:compiled-channels fixture)]
     (when (or pan tilt)
-      (:direction (frame/fixture-pose fixture {:pan (get (channel-value universes pan) :value 0.5)
-                                               :tilt (get (channel-value universes tilt) :value 0.5)})))))
+      (:direction (frame/fixture-pose fixture {:pan (get (delivered-channel universes pan) :value 0.5)
+                                               :tilt (get (delivered-channel universes tilt) :value 0.5)})))))
 
 (defn- write-field [by-target id field owner opacity blend]
   (if (and (measured-fields field) (pos? opacity))
@@ -446,7 +450,7 @@
             edge (* (max old-light light) (min 1.0 (* change slope-scale)))
             trail (if before (* (aget before (+ j 4)) fade) 0.0)
             flash (max edge (if (< trail 0.0001) 0.0 trail))
-            pose (when moving? (emit-direction fixture (:universes frame)))
+            pose (when moving? (delivered-direction fixture (:universes frame)))
             movement (if moving? (* light (motion pose (when old-poses (aget old-poses i)) dt)) 0.0)
             strobe (* light (double strobing))]
         (aset samples j light)

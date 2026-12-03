@@ -2123,6 +2123,19 @@ of its own that takes observation IDs (operators pick real cues), so only
 agent paths exercise it. `resolve-decision` is waiting for #853's
 `show/agent-decide!` ([issue #923](https://github.com/tolgraven/tolglow/issues/923)).
 
+## Read the measured look
+
+```clojure
+(show/look runtime)
+(get-in (show/look runtime) ["groups" "rows"])
+```
+
+In Studio, open **Debug → Agent observation**, select **Read snapshot** and
+choose **look** from **Snapshot section**. The frame number identifies the
+committed packet. Compare it with the REPL result for the same frame. Studio
+pages large group tables using the observation budget. The REPL returns all
+groups. See [measured look fields](agent-observation.md#look).
+
 ## Reviewing a show feature
 
 - **Find it from either side.** Name the view, control label and public REPL entry point. Include the shared command, input units, identifiers and scope so an operator who knows one surface can recognize the other.
