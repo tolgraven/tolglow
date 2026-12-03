@@ -1,0 +1,100 @@
+[
+  {
+    "cue-id": "beam",
+    "slots": [
+      {
+        "min": 0.0,
+        "short-name": "Level",
+        "slot": 0,
+        "index": 0,
+        "name": "Level",
+        "type": "float",
+        "component": null,
+        "param": "level",
+        "widget": "rotary",
+        "max": 1.0,
+        "device": 0,
+        "places": 3
+      },
+      {
+        "min": 0.0,
+        "short-name": "— 2",
+        "slot": 1,
+        "index": 1,
+        "name": "Unused 2",
+        "type": "float",
+        "component": 0,
+        "retired?": true,
+        "param": "band",
+        "widget": "rotary",
+        "max": 1.0,
+        "device": 0,
+        "places": 3
+      },
+      {
+        "min": 0.0,
+        "short-name": "— 3",
+        "slot": 2,
+        "index": 2,
+        "name": "Unused 3",
+        "type": "float",
+        "component": 1,
+        "retired?": true,
+        "param": "band",
+        "widget": "rotary",
+        "max": 1.0,
+        "device": 0,
+        "places": 3
+      },
+      {
+        "min": 1,
+        "short-name": "Steps",
+        "slot": 3,
+        "index": 3,
+        "name": "Steps",
+        "steps": 16,
+        "type": "int",
+        "component": null,
+        "param": "steps",
+        "widget": "rotary",
+        "max": 16,
+        "device": 0,
+        "places": 3
+      }
+    ]
+  },
+  {
+    "cue-id": "wash",
+    "slots": [
+      {
+        "min": 0.0,
+        "short-name": "Level",
+        "slot": 0,
+        "index": 0,
+        "name": "Level",
+        "type": "float",
+        "component": null,
+        "param": "level",
+        "widget": "rotary",
+        "max": 1.0,
+        "device": 0,
+        "places": 3
+      },
+      {
+        "min": 1,
+        "short-name": "Steps",
+        "slot": 1,
+        "index": 1,
+        "name": "Steps",
+        "steps": 16,
+        "type": "int",
+        "component": null,
+        "param": "steps",
+        "widget": "rotary",
+        "max": 16,
+        "device": 0,
+        "places": 3
+      }
+    ]
+  }
+]

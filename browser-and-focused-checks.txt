@@ -1,0 +1,21 @@
+Testing Tolglow 0b4d65364986038b06e655d42fef223a2ca9b5c4 with Afterglow b80b3452fd36fa34712bffc4abcf3521f6c6c5ee in /dev/shm/tol625-studio.rLkgqL
+openjdk version "21.0.13" 2026-10-20
+v24.22.3
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+[:studio] Build completed. (289 files, 207 compiled, 0 warnings, 552.86s)
+[:compute-worker] Build completed. (66 files, 12 compiled, 0 warnings, 33.38s)
+0e39f7fe5dc3516347e6e1ce217fd46a53f4e4c64241129e10d3d109c65e3c33  resources/studio/js/main.js
+ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69  resources/studio/compute/runtime/transport.js
+PASS Studio imported two channel layouts into a fresh runtime, with two retired slots and distinct Steps assignments, before syncing to Live.
+PASS Studio imported an older backup and cleared both channels, then imported the new backup again.
+PASS running REPL sees both exact per-channel slot projections after the last Studio import.
+Ran 91 tests containing 851 assertions.
+0 failures, 0 errors.
+ℹ tests 69
+ℹ suites 0
+ℹ pass 69
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2903.598804
