@@ -401,7 +401,9 @@ naut probe push-3/identity    # or any single probe
   produce a nonzero exit status.
 - Receipt: `:verdict` (`:answered`, `:no-reply` or `:error` with the exception), reply bytes and
   latency, decoded fields, and a summary of any other input (counts by status byte and a
-  sample). Results on this Mac are under "Hardware results" above. With Live running, the
+  sample). A reply must arrive after the query starts and within its timeout. Matching
+  frames received while opening the listener appear only in the input summary.
+  Results on this Mac are under "Hardware results" above. With Live running, the
   Push 3 did not answer within 1.5 s (receipt from 05:13 UTC); quit Live first.
 
 ### 2. Push 3 layout capture (#219)

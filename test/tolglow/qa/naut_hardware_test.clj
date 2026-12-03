@@ -61,6 +61,48 @@
   (is (= :no-reply (:verdict (kit/probe! :x-touch-ext/firmware {:transport (:transport (kit/virtual-peer))
                                                                  :timeout-ms 100})))))
 
+(deftest probes-do-not-count-input-from-opening-the-listener-as-a-reply
+  (let [request (kit/mcu-version-request 0x15)
+        expected (first (device-answers request))
+        stale (assoc expected 10 0x31)
+        probe (fn [reply]
+                (kit/probe! :x-touch-ext/firmware
+                            {:timeout-ms 100
+                             :transport {:open! (fn [receive!]
+                                                  (receive! stale)
+                                                  receive!)
+                                         :send! (fn [receive! messages]
+                                                  (when (and reply (= [request] messages))
+                                                    (receive! reply)))
+                                         :close! (constantly nil)}}))]
+    (testing "a matching frame buffered as the listener opened is only diagnostic input"
+      (let [receipt (probe nil)]
+        (is (= :no-reply (:verdict receipt)))
+        (is (= 1 (:ignored receipt)))
+        (is (= [(kit/hex stale)] (mapv :hex (get-in receipt [:other-input :sample]))))))
+    (testing "a genuine reply is preferred over that older matching frame"
+      (let [receipt (probe expected)]
+        (is (= :answered (:verdict receipt)))
+        (is (= "V1.22" (get-in receipt [:decoded :ascii])))
+        (is (= 1 (:ignored receipt)))
+        (is (<= 0 (:elapsed-ms receipt)))))))
+
+(deftest probe-deadline-applies-to-arrival-even-when-send-returns-late
+  (let [request (kit/mcu-version-request 0x15)
+        reply (first (device-answers request))
+        probe (fn [send!]
+                (kit/probe! :x-touch-ext/firmware
+                            {:timeout-ms 500
+                             :transport {:open! identity
+                                         :send! (fn [receive! _] (send! #(receive! reply)))
+                                         :close! (constantly nil)}}))]
+    (is (= :answered (:verdict (probe (fn [respond!]
+                                       (respond!)
+                                       (Thread/sleep 550))))))
+    (is (= :no-reply (:verdict (probe (fn [respond!]
+                                       (Thread/sleep 550)
+                                       (respond!))))))))
+
 (deftest only-mcu-universal-identity-may-time-out
   (doseq [check (keys kit/probes)]
     (testing check

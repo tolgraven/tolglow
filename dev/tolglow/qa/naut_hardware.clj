@@ -262,34 +262,45 @@
     (.getCause error) (assoc :cause (str (.getCause error)))))
 
 (defn probe!
-  "Send one query and wait for the device's reply. Other input is summarised
-  (counts and a sample) but not interpreted. Returns a receipt and never
-  throws: a silent device is :no-reply, a transport failure is :error."
+  "Send one query and accept a reply that arrives during its timeout window.
+  Earlier input is summarised as diagnostic traffic. A silent device returns
+  :no-reply, a transport failure :error."
   [check {:keys [transport timeout-ms port] :or {timeout-ms 1500}}]
   (let [{:keys [request reply? describe issues role note]} (or (get probes check)
                                                                 (throw (ex-info "Unknown probe" {:check check})))
         queue (LinkedBlockingQueue.)
         start (System/nanoTime)
-        elapsed #(/ (- (System/nanoTime) start) 1e6)
+        elapsed-ns #(- (System/nanoTime) start)
+        query-started? (volatile! false)
         base (cond-> {:check check :issues issues :role role :port port :request (hex request)
                       :at (str (Instant/now))}
                note (assoc :note note))
-        other (fn [entries] (assoc (input-summary entries) :note "input other than the reply, in arrival order"))]
+        other (fn [entries] (assoc (input-summary entries) :note "other input observed before the reply or deadline"))]
     (try
-      (let [handle ((:open! transport) #(.put queue {:ms (elapsed) :bytes (vec %)}))]
+      (let [handle ((:open! transport)
+                    (fn [bytes]
+                      (let [after-query-start? @query-started?]
+                        (.put queue {:received-ns (elapsed-ns) :after-query-start? after-query-start? :bytes (vec bytes)}))))]
         (try
-          (let [sent-ms (elapsed)]
+          (let [sent-ns (elapsed-ns)
+                deadline-ns (+ sent-ns (long (* timeout-ms 1000000)))]
+            (vreset! query-started? true)
             ((:send! transport) handle [request])
             (loop [ignored []]
-              (let [remaining (long (- timeout-ms (- (elapsed) sent-ms)))
-                    {message :bytes ms :ms :as entry} (when (pos? remaining) (.poll queue remaining TimeUnit/MILLISECONDS))]
+              (let [remaining-ns (max 0 (- deadline-ns (elapsed-ns)))
+                    ;; A zero-time poll still reads a reply queued while send! was returning.
+                    {:keys [received-ns after-query-start? bytes] :as entry} (.poll queue remaining-ns TimeUnit/NANOSECONDS)]
                 (cond
-                  (nil? entry) (assoc base :verdict :no-reply :ignored (count ignored) :other-input (other ignored)
-                                      :timeout-ms timeout-ms)
-                  (reply? message) (assoc base :verdict :answered :reply (hex message) :decoded (describe message)
-                                          :elapsed-ms (- ms sent-ms) :ignored (count ignored)
-                                          :other-input (other ignored))
-                  :else (recur (conj ignored entry))))))
+                  (or (nil? entry) (> received-ns deadline-ns))
+                  (assoc base :verdict :no-reply :ignored (count ignored) :other-input (other ignored)
+                              :timeout-ms timeout-ms)
+
+                  (and after-query-start? (reply? bytes))
+                  (assoc base :verdict :answered :reply (hex bytes) :decoded (describe bytes)
+                              :elapsed-ms (/ (- received-ns sent-ns) 1e6) :ignored (count ignored)
+                              :other-input (other ignored))
+
+                  :else (recur (conj ignored {:ms (/ received-ns 1e6) :bytes bytes}))))))
           (finally ((:close! transport) handle))))
       (catch Throwable error
         (assoc base :verdict :error :error (error-data error))))))
