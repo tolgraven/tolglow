@@ -1,0 +1,3 @@
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/dev/shm/tolglow-885-run/java-home -Djava.io.tmpdir=/dev/shm/tolglow-885-run
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/dev/shm/tolglow-885-run/java-home -Djava.io.tmpdir=/dev/shm/tolglow-885-run
+{:launch :accepted, :end :accepted, :take {:take-id "c3c3a048.1", :command-id "run-pitch", :instance-id "0:1", :start-beat 1/4, :end-beat 5/4, :phase :ended, :moves [{:beat 1/2, :param :level, :value 0.25, :at 1/4} {:beat 3/4, :param :level, :value 0.0, :at 1/2} {:beat 1, :param :level, :value 0.325, :at 3/4}]}, :captured-output [{:resolved-at-ms 250.0, :level 0.25, :dmx-digest 731902714} {:resolved-at-ms 375.0, :level 0.0, :dmx-digest -90885790} {:resolved-at-ms 500.0, :level 0.325, :dmx-digest 2027747942}], :signal-track-recordings []}

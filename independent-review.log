@@ -1,0 +1,16 @@
+ebfe520302841f67e1d5e68bc3e7448d6cc370f1 41e185e12769daea0595aa70325903fd836feeb0 Start rehearsal playback at the supplied model clock
+Afterglow 0258712873bd04bc8aeced2a44b0ad29095fee27
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx1000m -Duser.home=/dev/shm/tol885-independent-lein.SUlOfB/java-home -Djava.io.tmpdir=/dev/shm/tol885-independent-lein.SUlOfB/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx1000m -Duser.home=/dev/shm/tol885-independent-lein.SUlOfB/java-home -Djava.io.tmpdir=/dev/shm/tol885-independent-lein.SUlOfB/tmp
+
+lein test tolglow.signal-run-independent-regression-test
+studio-run {:take-id studio.1, :instance-id 0:1, :phase ended, :start-beat 0.03958333333333333, :end-beat 0.6802083333333333} [[0.43 90 74.0 0.84]]
+single-frame {:take-id single-frame.1, :cue-id :chorus-wash, :instance-id 0:1, :start-beat 1/4, :end-beat 1/4, :kind :run-take}
+post-end {:frames 3, :frames-dropped 1, :truncated? true} nil
+first-finish-after-eviction {:take-id evicted.1, :cue-id :chorus-wash, :instance-id 0:1, :start-beat 1/4, :end-beat 1/2, :kind :run-take}
+late-replay [2003242535 731902714 -90885790 -311820354] [2003242535 731902714 -90885790 -311820354] {:delivered [[audio/bass-pitch-confidence 1.5 1.5] [audio/bass-pitch-hz 1.5 1.5] [audio/bass-pitch-confidence 1.75 1.75] [audio/bass-pitch-hz 1.75 1.75]], :undelivered 0} [1.25 1.5 1.75 2.0]
+reused-command 0:1 0:2 {:take-id reused.1, :cue-id :chorus-wash, :instance-id 0:1, :start-beat 1/4, :end-beat 2, :kind :run-take}
+prelaunch 0 nil
+
+Ran 8 tests containing 59 assertions.
+0 failures, 0 errors.
