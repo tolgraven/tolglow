@@ -147,7 +147,7 @@
           edited (-> saving
                      (next-db [::goals/field :text "Warm through the opening"])
                      (next-db [::goals/sent token {:status "accepted" :goal-id "g-3" :goal-revision 1}]))
-          [[[_ request]] (:fx (run edited [::goals/save]))]
+          [[_ request]] (:fx (run edited [::goals/save]))]
       (is (= {:op :edit :id "g-3" :expected-revision 1
               :changes {:scope "section" :text "Warm through the opening"}}
              (select-keys (:body request) [:op :id :expected-revision :changes]))))))
