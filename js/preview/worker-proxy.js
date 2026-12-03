@@ -45,7 +45,7 @@ export class WorkerRoomPreview {
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)'); this.coarsePointer = matchMedia('(pointer: coarse)');
     const signal = this.abort.signal;
     canvas.ownerDocument?.addEventListener('visibilitychange', () => {
-      if (canvas.ownerDocument.hidden) {this.cancelObservation(); this.cancelVideo();}
+      if (canvas.ownerDocument.hidden) this.cancelObservation();
     }, {signal});
     this.reducedMotion.addEventListener('change', () => {this.navigation?.notify(); this.sendState();}, {signal});
     this.coarsePointer.addEventListener('change', () => this.sendState(), {signal});
@@ -156,11 +156,16 @@ export class WorkerRoomPreview {
           this.surface = handed = true;
           this.lastFrame = Math.max(this.lastFrame, message.frameId);
           const bitmap = current ? message.bitmap : null;
-          if (!current) {message.bitmap.close(); this.discardedFrames++; this.retryDraw();}
-          this.requestVideo();
-          // The worker shows this first image itself and reports it like every later one.
-          this.worker.postMessage({type: 'surface', canvas, identity: this.identity, frameId: message.frameId, bitmap},
-            bitmap ? [canvas, bitmap] : [canvas]);
+          try {
+            if (!current) {message.bitmap.close(); this.discardedFrames++; this.retryDraw();}
+            this.requestVideo();
+            // The worker shows this first image itself and reports it like every later one.
+            this.worker.postMessage({type: 'surface', canvas, identity: this.identity, frameId: message.frameId, bitmap},
+              bitmap ? [canvas, bitmap] : [canvas]);
+          } catch (error) {
+            bitmap?.close();
+            throw error;
+          }
           return;
         }
         const accepted = presentFrame(message, this.identity, this.lastFrame, bitmap => {
@@ -218,8 +223,7 @@ export class WorkerRoomPreview {
       if (video && this.video?.requestId === video.requestId) {
         const {reader} = this.video;
         this.video = null;
-        if (video.bitmap && reader === this.canvas.tolglowCaptureVideo && !this.canvas.ownerDocument?.hidden)
-          reader(video.bitmap);
+        if (video.bitmap && reader === this.canvas.tolglowCaptureVideo) reader(video.bitmap);
       }
       this.requestVideo();
       if (this.observedFrame) {
@@ -246,7 +250,8 @@ export class WorkerRoomPreview {
   // a frame already on the GPU cannot supply its first sample.
   requestVideo() {
     const reader = this.canvas.tolglowCaptureVideo;
-    if (!reader || !this.surface || !this.worker || !this.visible || this.disposed || this.canvas.ownerDocument?.hidden) {
+    // An external video lease can keep presentation active in a hidden tab.
+    if (!reader || !this.surface || !this.worker || !this.visible || this.disposed) {
       this.cancelVideo();
       return;
     }

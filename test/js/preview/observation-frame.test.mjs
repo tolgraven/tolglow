@@ -28,6 +28,39 @@ function previewProbe() {
   return {preview, canvas, bitmap, observation, messages, closed};
 }
 
+function surfacePreview(t, send = () => {}) {
+  const document = Object.assign(new EventTarget(), {hidden: false, hasFocus: () => true});
+  const window = Object.assign(new EventTarget(), {IntersectionObserver: class {observe() {} disconnect() {}}});
+  const surface = {};
+  const canvas = Object.assign(new EventTarget(), {ownerDocument: document, style: {},
+    getBoundingClientRect: () => ({width: 640, height: 480}), transferControlToOffscreen: () => surface});
+  const globals = {document, window, devicePixelRatio: 1,
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    matchMedia: () => Object.assign(new EventTarget(), {matches: false}),
+    ResizeObserver: class {observe() {} disconnect() {}},
+    OffscreenCanvas: class {getContext() {return {};}}};
+  const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, {value, configurable: true, writable: true});
+  }
+  const messages = [], closed = [];
+  let preview;
+  t.after(() => {
+    preview?.dispose();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  preview = new WorkerRoomPreview(canvas, null, {workerFactory: () => ({
+    postMessage(message, transfers) {messages.push(message); send(message, transfers);}, terminate() {}
+  })});
+  preview.identity = showIdentity(identity);
+  const share = active => canvas.dispatchEvent(new CustomEvent('tolglow-preview-external', {detail: {owner: 'airplay', active}}));
+  const bitmap = frame => ({width: 1, height: 1, rgb: colors[frame], close() {closed.push(frame);}});
+  return {preview, canvas, document, surface, share, bitmap, messages, closed};
+}
+
 test('page-owned presentation pairs every bitmap with its own show frame', () => {
   const {preview, bitmap, messages, closed} = previewProbe();
   const pairs = [];
@@ -36,6 +69,57 @@ test('page-owned presentation pairs every bitmap with its own show frame', () =>
   assert.deepEqual(pairs, [41, 42, 43].map(frame => [frame, colors[frame]]));
   assert.deepEqual(messages.map(x => x.frameId), [141, 142, 143]);
   assert.deepEqual(closed, [41, 42, 43]);
+});
+
+test('a hidden tab keeps video capture alive only while the external activity lease remains', async t => {
+  const transfers = [];
+  const {preview, canvas, document, surface, share, bitmap, messages, closed} = surfacePreview(t, (message, list) => {
+    if (message.type === 'surface') transfers.push(...list);
+  });
+  const samples = [], first = bitmap(41);
+  canvas.tolglowCaptureVideo = source => samples.push(source.rgb);
+  share(true);
+  preview.receive({type: 'render-start'});
+  preview.receive({...report(41), bitmap: first});
+  assert.deepEqual(transfers, [surface, first]);
+  assert.deepEqual(closed, [], 'only the worker owns the successfully transferred image');
+
+  const videoRequest = () => messages.findLast(message => message.type === 'video-request');
+  preview.receive({...report(41), video: {requestId: videoRequest().requestId, bitmap: bitmap(41)}});
+  const outstanding = videoRequest(), observation = preview.requestObservation(true);
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(await observation, null, 'the hidden document still cancels observations');
+  assert.equal(preview.visible, true, 'the external lease keeps the worker active');
+  preview.receive({...report(42), video: {requestId: outstanding.requestId, bitmap: bitmap(42)}});
+  assert.deepEqual(samples, [colors[41], colors[42]], 'hidden AirPlay still receives the current fenced image');
+  assert.ok(videoRequest().requestId > outstanding.requestId);
+  assert.ok(!messages.some(message => message.type === 'video-cancel'));
+
+  const expired = videoRequest();
+  share(false);
+  assert.equal(preview.visible, false);
+  assert.equal(await preview.draw(), false);
+  preview.receive({...report(43), video: {requestId: expired.requestId, bitmap: bitmap(43)}});
+  assert.deepEqual(samples, [colors[41], colors[42]]);
+  assert.deepEqual(closed, [41, 42, 43], 'every video sample, including the retired generation, closes');
+  assert.equal(videoRequest(), expired, 'a suspended preview asks for no further copies');
+});
+
+test('a failed first-frame handover closes the bitmap still owned by the proxy', async t => {
+  for (const failing of ['video-request', 'surface']) await t.test(failing, t => {
+    const {preview, canvas, share, bitmap, messages, closed} = surfacePreview(t, message => {
+      if (message.type === failing) throw new DOMException('Could not send first frame', 'DataCloneError');
+    });
+    canvas.tolglowCaptureVideo = () => {};
+    share(true);
+    preview.receive({type: 'render-start'});
+    preview.receive({...report(41), bitmap: bitmap(41)});
+    assert.equal(preview.error, 'Could not send first frame');
+    assert.equal(preview.worker, null);
+    assert.deepEqual(closed, [41]);
+    assert.ok(!messages.some(message => message.type === 'frame-ack'), 'the renderer already stopped');
+  });
 });
 
 test('a paused draw replaces older video demand and reads the intended image while the DOM canvas is stale', async () => {
