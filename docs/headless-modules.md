@@ -52,6 +52,28 @@ from copied instance state. An effect that changes output on each evaluation can
 produce a different value at the same clock. Read the committed snapshot for the
 actual packet.
 
+Pass `{:offsets []}` to sample a proposed launch at the committed clock, or
+list the ticks to simulate after that launch. The result is the frame at the
+last tick. For example, this samples a full bar every quarter beat in a 4/4
+show at the committed tempo.
+
+```clojure
+(show/hypothetical-frame runtime [{:id :ember}]
+  {:offsets (conj (mapv (fn [i] {:beats (/ i 4)}) (range 1 16)) {:bars 1})})
+```
+
+The launch frame uses the committed parameter overlays. Later ticks advance
+seeded modulation, registered waveforms and instance phase on the copy.
+Resolved variables, reactive values, ramp overlays and the sampled master stay
+at their committed values. Callers supply the tick schedule because a sampled
+phase or RNG catch-up can vary with cadence. Future ticks require a playing
+transport. Executable inputs, effects requiring uncaptured video, shader,
+spatial or reactive input, and reactive transitions raise
+`:forecast-input-unsupported`. The result is a raw forecast before owner
+output policies such as the lighting budget and flash guard. Studio's
+committed output remains the reference for delivered packets. The timeline
+forecast is available through the JVM API.
+
 A forecast uses one successful owner render and throws
 `:forecast-snapshot-unavailable` until one is available after start, restore or
 a frame render failure.

@@ -95,6 +95,7 @@
             [tolglow.waveforms :as waveforms]
             [tolglow.automation.policy :as policy]
             [tolglow.automation.prediction :as prediction]
+            [tolglow.automation.prediction-inputs :as prediction-inputs]
             [tolglow.demo :as demo]
             [tolglow.composition :as composition]
             [tolglow.output :as output]
@@ -415,9 +416,12 @@
   layer priorities. The raw forecast uses the sampled master, authored
   responses, effect groups, pause look and held fixture positions. Pass [] to evaluate the copied
   instances at the committed time. Read the snapshot for the actual packet.
+  With :offsets, launch at the committed clock and return the last of the
+  requested ticks, using private modulation and fixed owner signal values.
   A missing or failed owner frame refuses the forecast."
-  [runtime cues]
-  (prediction/committed-frame @(:state runtime) cues @(:patch runtime)))
+  ([runtime cues] (hypothetical-frame runtime cues nil))
+  ([runtime cues options]
+   (prediction/committed-frame @(:state runtime) cues @(:patch runtime) options)))
 
 (defn- agent-observation-input [runtime state]
   {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})
@@ -4245,6 +4249,8 @@
               (lighting-levels/publish updated (lighting-scenes/groups updated) (:lighting-capacity frame)))
      :output frame :variable-observation variables :video-latch video-latch
      ::prediction/frame-master frame-master
+     ::prediction/owner-inputs (prediction-inputs/capture-frame-inputs frame-input model)
+     ::prediction/ramp-params (:params ramp-frame)
      ;; Only the authored transform is pure. Lease predicates and capture stay owner-only.
      ::prediction/authored-response (when active-responses? response)
      ;; The light gain the fixtures rendered with; projector outputs follow it (#673).
