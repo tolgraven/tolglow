@@ -74,19 +74,17 @@
       (if (= (owner db) (:owner state))
         state
         (-> state
-            (dissoc :snapshot :delta :section :pending :error :follow-base)
+            (dissoc :snapshot :delta :section :pending :error)
             (assoc :owner (owner db)))))))
 
 (defn- latest-token [{:keys [delta snapshot]}] (:token (or delta snapshot)))
 
-(defn- connect-stream [db {:keys [session profile follow-base hidden? follow?] :as state}]
+(defn- connect-stream [db {:keys [session profile hidden? follow?] :as state}]
   (if (and follow? (not hidden?))
-    (let [base (when (= follow-base (latest-token state)) follow-base)
-          state (-> state (assoc :stream-status :connecting :follow-base base)
-                    (update :generation (fnil inc 0)))]
+    (let [state (-> state (assoc :stream-status :connecting) (update :generation (fnil inc 0)))]
       {:db (assoc-in db state-path state)
        ::connect {:session session :generation (:generation state) :profile profile
-                  :base base}})
+                  :base (latest-token state)}})
     {:db (assoc-in db state-path state)}))
 
 (rf/reg-event-db ::open
@@ -106,7 +104,7 @@
     (let [{:keys [pending] :as state} (active-state db)]
       (if (and state (nil? pending) (some #{profile} profiles) (not= profile (:profile state)))
         (connect-stream db (-> state
-                               (dissoc :snapshot :delta :section :error :follow-base :attempt)
+                               (dissoc :snapshot :delta :section :error :attempt)
                                (assoc :profile profile)))
         {:db db}))))
 
@@ -210,11 +208,11 @@
 
 (rf/reg-event-fx ::stream-envelope
   (fn [{:keys [db]} [_ session generation text]]
-    (when-let [{:keys [owner profile follow-base] :as state} (live-state db session generation)]
+    (when-let [{:keys [owner profile] :as state} (live-state db session generation)]
       (when (not= :reconnecting (:stream-status state))
-        (if-let [result (envelope text profile owner follow-base)]
+        (if-let [result (envelope text profile owner (latest-token state))]
           {:db (assoc-in db state-path (-> state (install-envelope result)
-                                           (assoc :stream-status :following :follow-base (:token result) :attempt 0)))
+                                           (assoc :stream-status :following :attempt 0)))
            ::ack [session generation (:token result)]}
           (retry-stream db state))))))
 

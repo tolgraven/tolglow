@@ -35,7 +35,7 @@ appears in the Snapshot panel. Each button makes one request.
 **Follow live** opens an observation connection and updates the same panels as
 frames commit at the observation cadence. **Pause** releases the connection and
 keeps the displayed capture available for manual reads. Resuming or reconnecting
-continues from the last accepted live token when that capture is still current.
+continues from the last accepted token when the server still has that basis.
 Changing profiles starts with a fresh snapshot. Hiding the page releases the
 connection until it becomes visible again. Leaving Agent observation ends the
 session.

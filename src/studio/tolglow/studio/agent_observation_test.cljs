@@ -93,8 +93,7 @@
   (transition db [::observation/stream-envelope session generation (js/JSON.stringify (clj->js document))]))
 
 (deftest follow-acknowledges-only-installed-envelopes-and-resumes-the-last-token
-  (let [manual (record-response (transition (opened) [::observation/read :snapshot :manual]) snapshot)
-        start (transition manual [::observation/follow "debug-window"])
+  (let [start (transition (opened) [::observation/follow "debug-window"])
         lease (::observation/connect start)
         first-frame (receive-stream (:db start) lease snapshot)
         second-frame (receive-stream (:db first-frame) lease delta)
@@ -113,6 +112,18 @@
     (is (= {:session "debug-window" :generation 2 :profile "compact" :base "two"} next-lease))
     (is (nil? (::observation/ack (receive-stream (:db resumed) lease next-frame))))
     (is (= ["debug-window" 2 "three"] (::observation/ack (receive-stream (:db resumed) next-lease next-frame))))))
+
+(deftest follow-can-continue-a-manual-capture
+  (let [manual (record-response (transition (opened) [::observation/read :snapshot :manual]) snapshot)
+        start (transition manual [::observation/follow "debug-window"])
+        accepted (receive-stream (:db start) (::observation/connect start) delta)
+        paused (transition (:db accepted) [::observation/follow "debug-window"])
+        manual-delta (record-response (transition (:db paused) [::observation/read :delta :manual-delta])
+                                      (assoc delta "base" "two" "token" "three"))
+        resumed (transition manual-delta [::observation/follow "debug-window"])]
+    (is (= "one" (get-in start [::observation/connect :base])))
+    (is (= ["debug-window" 1 "two"] (::observation/ack accepted)))
+    (is (= "three" (get-in resumed [::observation/connect :base])))))
 
 (deftest profile-and-replacement-show-require-snapshots
   (let [start (transition (opened) [::observation/follow "debug-window"])
