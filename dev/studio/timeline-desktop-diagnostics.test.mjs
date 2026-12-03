@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import transit from 'transit-js';
-import {compareGeometry, compareMotion, stateObserver} from './timeline-desktop-diagnostics.mjs';
+import {checkInitialDesktopMotion, compareGeometry, compareMotion, stateObserver} from './timeline-desktop-diagnostics.mjs';
 
 const keyword = transit.keyword;
 const asMap = fields => transit.map(Object.entries(fields).flatMap(([key, value]) => [keyword(key), value]));
@@ -198,4 +198,44 @@ test('a nonfinite or repeated display frame cannot qualify a moved fraction', ()
     assert.equal(report.moved, 0);
     assert.equal(report.intermediate, 0);
   }
+});
+
+
+test('a failing stock tempo check keeps the endpoints and both clock fits', async () => {
+  const measurements = {};
+  const pixelsPerBeat = 951 / 64;
+  const frames = Array.from({length: 181}, (_, index) => ({
+    rafAt: 500 + 3049.88 * index / 180,
+    at: 540 + 3020 * index / 180,
+    x: -87.84 * index / 180,
+  }));
+  await assert.rejects(checkInitialDesktopMotion(measurements, frames, pixelsPerBeat, async () => 120),
+    /scroll speed is the transport tempo/);
+  const receipt = measurements.desktopMotion[120];
+  assert.deepEqual(receipt.frames, frames);
+  assert.deepEqual(receipt.first, frames[0]);
+  assert.deepEqual(receipt.last, frames.at(-1));
+  assert.ok(Math.abs(receipt.motion.seconds - 3.04988) < 1e-9);
+  assert.ok(Math.abs(receipt.readSeconds - 3.02) < 1e-9);
+  assert.ok(Math.abs(receipt.endpointBpm.raf - 116.29479635316059) < 1e-9);
+  assert.ok(Math.abs(receipt.fittedBpm.raf - receipt.endpointBpm.raf) < 1e-9);
+  assert.ok(Math.abs(receipt.fittedBpm.read - receipt.endpointBpm.read) < 1e-9);
+  assert.ok(receipt.fittedBpm.read > 117);
+});
+
+test('a genuine frame spike still fails with a 120 BPM endpoint rate', async () => {
+  const measurements = {};
+  const pixelsPerBeat = 951 / 64;
+  const distance = 6 * pixelsPerBeat;
+  const spike = 8 * distance / 180;
+  const frames = Array.from({length: 181}, (_, index) => ({
+    rafAt: 3000 * index / 180,
+    at: 3000 * index / 180 + 1,
+    x: index === 0 ? 0 : -spike - (distance - spike) * (index - 1) / 179,
+  }));
+  await assert.rejects(checkInitialDesktopMotion(measurements, frames, pixelsPerBeat, async () => 120), /no jumps/);
+  const receipt = measurements.desktopMotion[120];
+  assert.equal(receipt.endpointBpm.raf, 120);
+  assert.ok(receipt.motion.speed.max > receipt.motion.speed.median * 6);
+  assert.equal(receipt.frames[1].x, -spike);
 });
