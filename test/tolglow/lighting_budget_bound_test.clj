@@ -147,6 +147,9 @@
                                       :over {:beats 2}})]
             (is (= :rejected (:status outcome)) (pr-str outcome))
             (is (= :agent-budget-loosening (:code outcome))))
+          (let [outcomes (set (:recent (tool! h "inspect_schedule" {})))]
+            (is (contains? outcomes ["raise" :rejected :agent-budget-loosening]))
+            (is (contains? outcomes ["swell" :rejected :agent-budget-loosening])))
           (is (empty? (get-in (model h) [:event-subscribers :ramps])))
           (dotimes [_ 60] ((:tick! h)))
           (is (= 0.2 (effective h))))

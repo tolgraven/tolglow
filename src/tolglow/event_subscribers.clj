@@ -2103,6 +2103,12 @@
 
 (defn- round3 [x] (if (number? x) (/ (Math/round (* 1000.0 (double x))) 1000.0) x))
 
+(defn- compact-outcome [{:keys [event-id status reason code yielded]}]
+  (let [why (or reason code)]
+    (cond-> [event-id status]
+      (or why (seq yielded)) (conj why)
+      (seq yielded) (conj (mapv #(short-destination (:destination %)) yielded)))))
+
 (defn compact-view
   "Low-token read-back for agents planning a phrase ahead. Positions are
   zero-based transport beats; see :legend. Upcoming events and holds list at
@@ -2120,11 +2126,7 @@
                             [(:event-id r) (short-destination (:destination r)) (round3 p)
                              (if (vector? value) (mapv round3 value) (round3 value)) (:to r) (round3 (:end r))]))
                   (get-in model [:event-subscribers :ramps]))
-     :recent (mapv (fn [{:keys [event-id status reason yielded]}]
-                     (cond-> [event-id status]
-                       (or reason (seq yielded)) (conj reason)
-                       (seq yielded) (conj (mapv #(short-destination (:destination %)) yielded))))
-                   (take-last 8 recent))
+     :recent (mapv compact-outcome (take-last 8 recent))
      ;; A touched control's hold has no end yet: :touched until it is released.
      :holds (mapv (fn [{:keys [destination until-beat]}]
                     [(short-destination destination) (if until-beat (round3 until-beat) :touched)])
