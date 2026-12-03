@@ -61,6 +61,7 @@ export class SceneRenderer {
     this.room = [12, 5, 10]; this.snapshot = null; this.key = null; this.fixtures = [];
     this.filmSettings = {bloom: .28, exposure: .85, grain: .0015};
     this.quality = this.autoQuality(); this.options = TIERS[this.quality]; this.qualityChoice = 'auto';
+    this.pendingAutoTier = null;
     this.fogOverride = null; this.workLight = .12; this.visible = Boolean(platform.worker); this.lost = false;
     this.lastFrame = 0; this.renderScale = 1; this.scaleChangedAt = 0; this.clock = 0; this.fogAnimationUntil = 0; this.draws = 0; this.lastCPU = 0;
     this.abort = new AbortController(); this.reducedMotion = platform.worker
@@ -97,6 +98,7 @@ export class SceneRenderer {
   setDisplayHz(hz) {
     if (!hz || hz === this.displayHz) return;
     this.displayHz = hz;
+    this.cancelPendingAutoTier();
     this.overBudget = this.underBudget = 0;
   }
   autoQuality(width = this.platform.viewport?.width ?? this.canvas.getBoundingClientRect().width) {
@@ -192,6 +194,7 @@ export class SceneRenderer {
     if (!['auto', ...Object.keys(TIERS)].includes(value)) throw new Error('Unknown preview quality');
     const choiceChanged = this.qualityChoice !== value;
     if (choiceChanged) {
+      this.cancelPendingAutoTier();
       this.renderScale = 1; this.overBudget = this.underBudget = this.clearlyUnderBudget = 0; this.budgetStepDown = null;
       this.scaleChangedAt = performance.now();
     }
@@ -238,6 +241,7 @@ export class SceneRenderer {
   setLightBudget(value = null) {
     const next = value == null ? null : Math.max(0, Math.min(MAX_LIGHTS, Math.floor(Number(value) || 0)));
     if (next === this.lightBudgetOverride) return;
+    this.cancelPendingAutoTier();
     this.lightBudgetOverride = next;
     // A hidden preview rebuilds its light pool when it resumes.
     if (this.builtLightBudget == null || this.lightBudget !== this.builtLightBudget) this.requestRebuild();
@@ -545,13 +549,31 @@ export class SceneRenderer {
     this.totalFixtureCount = (rig.fixtures || []).length;
     this.lightEntries = [];
   }
-  // `drained` is false while submitted draws are still on the GPU. A new
-  // internal scale is applied by the next draw after they complete. A tier
-  // change replaces fog and shadow resources, so it first requests that drain.
+  cancelPendingAutoTier() {
+    if (!this.pendingAutoTier) return;
+    this.pendingAutoTier = null;
+    this.overBudget = this.underBudget = this.clearlyUnderBudget = 0;
+  }
+  applyPendingAutoTier(now) {
+    if (!this.pendingAutoTier) return;
+    const {tier, direction} = this.pendingAutoTier;
+    this.pendingAutoTier = null;
+    const nextBudget = lightBudget(TIERS[tier], this.lightBudgetOverride, true);
+    if (direction < 0 && nextBudget < this.lightBudget) this.budgetStepDown = now;
+    else if (direction > 0) this.budgetStepDown = null;
+    this.clearlyUnderBudget = 0;
+    const sameRaster = rasterBudget(tier, this.qualityChoice, this.softwareRenderer)
+      === rasterBudget(this.quality, this.qualityChoice, this.softwareRenderer);
+    this.renderScale = direction < 0 ? (sameRaster ? this.renderScale : .65) : .9;
+    this.scaleChangedAt = now; this.overBudget = this.underBudget = 0;
+    this.applyTier(tier);
+  }
+  // A tier changes fog and shadow resources. Keep the decision made under
+  // load while submitted draws drain, and date the budget change at adoption.
   measureLoad(elapsed, now, drained = true) {
     // Shader compilation is a one-time cost. Use consecutive warm samples and
     // hysteresis so the targets do not resize on every display callback.
-    if (this.qualityChoice !== 'auto' || this.draws < 2 || !this.visible) return;
+    if (this.qualityChoice !== 'auto' || this.draws < 2 || !this.visible || this.pendingAutoTier) return;
     this.measuredFrameMs = elapsed;
     const budget = 1000 / this.targetHz;
     this.overBudget = elapsed > budget * 1.35 ? (this.overBudget || 0) + 1 : 0;
@@ -571,15 +593,8 @@ export class SceneRenderer {
       if (direction > 0 && this.budgetStepDown != null && nextBudget > this.lightBudget &&
           (this.clearlyUnderBudget < STICKY_FRAMES || now - this.budgetStepDown < STICKY_MS)) direction = 0;
       if (direction !== 0 && next !== this.quality) {
-        if (!drained) {this.resizePending = true; return;}
-        if (direction < 0 && nextBudget < this.lightBudget) this.budgetStepDown = now;
-        else if (direction > 0) this.budgetStepDown = null;
-        this.clearlyUnderBudget = 0;
-        const sameRaster = rasterBudget(next, this.qualityChoice, this.softwareRenderer)
-          === rasterBudget(this.quality, this.qualityChoice, this.softwareRenderer);
-        this.renderScale = direction < 0 ? (sameRaster ? scale : .65) : .9;
-        this.scaleChangedAt = now; this.overBudget = this.underBudget = 0;
-        this.applyTier(next);
+        this.pendingAutoTier = {tier: next, direction};
+        if (drained) this.applyPendingAutoTier(now);
         return;
       }
     }
@@ -596,6 +611,7 @@ export class SceneRenderer {
     if (this.qualityChoice === 'auto') {
       const layoutTier = this.autoQuality(bounds.width);
       if (layoutTier !== this.autoLayoutTier) {
+        this.cancelPendingAutoTier();
         this.autoLayoutTier = layoutTier;
         this.renderScale = 1; this.overBudget = this.underBudget = 0;
         this.scaleChangedAt = performance.now();

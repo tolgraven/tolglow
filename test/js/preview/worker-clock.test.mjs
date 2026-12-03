@@ -18,6 +18,7 @@ const bundle = await build({stdin: {
       this.quality = this.autoQuality(); this.options = TIERS[this.quality];
       this.frameInterval = 1000 / this.targetHz;
       this.diffuseBounce = new HemisphereLight();
+      this.fog = {setQuality: graphics.setFogQuality, setAmount() {}, setAtmosphere() {}, stats() {}, dispose() {}};
       this.renderer = {getContext: () => graphics.gl, info: {memory: {}, programs: []}, dispose() {}};
     };
     SceneRenderer.prototype.rebuild = function () {
@@ -33,16 +34,17 @@ const bundle = await build({stdin: {
 const BLINK = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
 const WEBKIT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15';
 
-function worker({hz = 60, work = 0, software = false, quality = software ? 'auto' : 'mobile',
+function worker({hz = 60, work = 0, software = false, quality = software ? 'auto' : 'mobile', width = 640, lightBudget = null,
   yieldMs, readyAfterYields = Infinity, userAgent = BLINK, animationFrames = true} = {}) {
   let now = 0, nextId = 0, stateId = 0, readyThrough = Infinity, serial = 0, closed = false, yields = 0;
-  const fences = new Set(), bitmaps = [], listeners = new Map(), resizes = [];
+  const fences = new Set(), bitmaps = [], listeners = new Map(), resizes = [], tiers = [];
   const observationCopies = [];
   const rafs = new Map(), timers = new Map(), messages = [], draws = [];
   const timer = (callback, delay) => {
     const id = ++nextId; timers.set(id, {callback, at: now + delay}); return id;
   };
   const graphics = {software, resize() {resizes.push(fences.size);},
+    setFogQuality(tier) {tiers.push({tier, fences: fences.size});},
     draw(dt) {draws.push({at: now, dt}); now += work;}, gl: {
     SYNC_GPU_COMMANDS_COMPLETE: 1, ALREADY_SIGNALED: 2, CONDITION_SATISFIED: 3, WAIT_FAILED: 4, TIMEOUT_EXPIRED: 5,
     fenceSync() {
@@ -100,8 +102,8 @@ function worker({hz = 60, work = 0, software = false, quality = software ? 'auto
   host.self = host;
   runInNewContext(bundle.outputFiles[0].text, host);
   const send = data => host.onmessage({data});
-  const state = {generation: 1, displayHz: hz, viewport: {width: 640, height: 360, pixelRatio: 1},
-    quality, lightingMode: 'hold', paused: false, actions: [],
+  const state = {generation: 1, displayHz: hz, viewport: {width, height: 360, pixelRatio: 1},
+    quality, lightBudget, lightingMode: 'hold', paused: false, actions: [],
     camera: {position: [0, 2, 8], target: [0, 2, 0], up: [0, 1, 0], fov: 49, name: 'audience'}};
   const update = (outputOnly = false) => send({type: 'state', id: ++stateId, outputOnly, state: {...state, receivedAt: now}});
   const frames = () => messages.filter(message => message.type === 'frame');
@@ -117,7 +119,7 @@ function worker({hz = 60, work = 0, software = false, quality = software ? 'auto
     now = Math.max(now, time);
   }
   send({type: 'activity', active: true, generation: 1}); update(); healthy();
-  return {draws, messages, frames, healthy, update, advance, state, bitmaps, resizes, fences, send, observationCopies,
+  return {draws, messages, frames, healthy, update, advance, state, bitmaps, resizes, tiers, fences, send, observationCopies,
     get engine() {return graphics.engine;},
     get closed() {return closed;},
     get yields() {return yields;},
@@ -590,4 +592,56 @@ test('Auto lowers its internal scale while a saturated GPU always has a draw out
   assert.equal(w.fences.size, 0);
   await w.refresh(time += 50);
   assert.equal(w.draws.length, submitted + 1);
+});
+
+test('a queued Auto tier waits for the last fence and yields to newer explicit settings', async t => {
+  for (const [label, change, tier, budget] of [
+    ['short final completion', {}, 'mobile', 8],
+    ['explicit quality', {quality: 'high'}, 'high', 16],
+    ['explicit light budget', {lightBudget: 6}, 'desktop', 6],
+  ]) await t.test(label, async t => {
+    const w = worker({quality: 'auto', width: 900, lightBudget: 16, work: 2});
+    t.after(() => w.dispose());
+    assert.equal(w.engine.pendingAutoTier, null);
+    await w.refresh(1000 / 60);
+    surfaceFor(w);
+    assert.equal(w.engine.lightBudget, 16);
+    assert.deepEqual(w.tiers, []);
+    w.engine.renderScale = .5;
+    w.engine.scaleChangedAt = -1000;
+    w.fenceReady = false;
+    let time = 1000 / 60, done = 1;
+    await w.refresh(time += 1000 / 60);
+    for (let frame = 0; frame < 10 && !w.engine.pendingAutoTier; frame++) {
+      await w.refresh(time += 50);
+      assert.equal(w.fences.size, 2);
+      w.completeThrough(++done);
+      await w.advance(time + 7);
+    }
+
+    assert.equal(w.engine.pendingAutoTier?.tier, 'mobile');
+    assert.equal(w.engine.lightBudget, 16);
+    assert.equal(w.engine.budgetStepDown, undefined);
+    assert.equal(w.fences.size, 1);
+    assert.deepEqual(w.tiers, []);
+    const beforeDrain = w.frames().at(-1).telemetry.presentedAtMs;
+    const submitted = w.draws.length;
+    Object.assign(w.state, change);
+    w.update();
+    await w.refresh(time += 7);
+    assert.equal(w.draws.length, submitted);
+    assert.equal(w.engine.lightBudget, 16);
+    assert.deepEqual(w.tiers, []);
+
+    w.completeThrough(++done);
+    await w.advance(time + 7);
+    const drainedAt = w.frames().at(-1).telemetry.presentedAtMs;
+    assert.ok(drainedAt - beforeDrain < 1000 / 60, 'the last completion is under budget');
+    assert.equal(w.fences.size, 0);
+    assert.equal(w.engine.pendingAutoTier, null);
+    assert.equal(w.engine.quality, tier);
+    assert.equal(w.engine.lightBudget, budget);
+    assert.equal(w.engine.budgetStepDown, tier === 'mobile' ? drainedAt : change.quality ? null : undefined);
+    assert.deepEqual(w.tiers, tier === 'desktop' ? [] : [{tier, fences: 0}]);
+  });
 });

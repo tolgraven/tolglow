@@ -33,7 +33,8 @@ function applyDisplayHz() {
 function canSubmit() {
   if (stopped || !engine || engine.lost || deferredState || !canDraw()) return false;
   const limit = engine.softwareRenderer || state.paused ? 1 : 2;
-  return frames.length + Number(pendingFrame !== null) < limit && !(engine.resizePending && gpuPending());
+  return frames.length + Number(pendingFrame !== null) < limit &&
+    !((engine.resizePending || engine.pendingAutoTier) && gpuPending());
 }
 
 function schedule() {
@@ -50,6 +51,7 @@ function closeFrame(frame) {
 
 function retireFrames() {
   finishObservation();
+  engine?.cancelPendingAutoTier();
   clearTimeout(pollTimer); pollTimer = null;
   for (const frame of frames) closeFrame(frame);
   if (frames.length) {
@@ -225,7 +227,7 @@ function advance() {
       pollAgain(waiting);
       // A saturated GPU always has a draw outstanding. Auto still has to see
       // those samples; it only asks for a drain before replacing resources.
-      if (pendingLoad && canDraw() && !engine.resizePending) {
+      if (pendingLoad && canDraw() && !engine.resizePending && !engine.pendingAutoTier) {
         engine.measureLoad(pendingLoad.elapsed, pendingLoad.now, false);
         pendingLoad = null;
       }
@@ -233,13 +235,14 @@ function advance() {
       clearTimeout(pollTimer); pollTimer = null;
       // Changed projections and quality tiers can replace GPU resources. Their
       // application waits for every submitted draw, even if a bitmap is ready.
-      if (pendingLoad) {
-        if (canDraw()) engine.measureLoad(pendingLoad.elapsed, pendingLoad.now);
-        pendingLoad = null;
-      }
+      if (pendingLoad && canDraw() && !engine.pendingAutoTier) engine.measureLoad(pendingLoad.elapsed, pendingLoad.now);
+      pendingLoad = null;
       if (deferredState) {
         const message = deferredState; deferredState = null; applyState(message);
       }
+      // Deferred settings may have replaced the request. Otherwise the final
+      // fence commits it regardless of how quickly that frame completed.
+      if (engine.pendingAutoTier && canDraw()) engine.applyPendingAutoTier(performance.now());
     }
     schedule();
   } catch (error) {fail(error);}
@@ -327,6 +330,7 @@ function applyState(message, outputOnly = false) {
   send({type: 'state-ack', id: stateId, actionThrough});
   if (state.paused) {
     finishObservation();
+    engine.cancelPendingAutoTier();
     lastDraw = 0; nextDraw = null; lastAck = null;
     engine.lighting.previous = null; engine.displayClock.cancel();
   }
@@ -345,6 +349,7 @@ self.onmessage = event => {
         const stale = deferredState; deferredState = null; applyState(stale);
       }
       if (engine) {
+        engine.cancelPendingAutoTier();
         engine.visible = active; engine.platform.hidden = !active;
         if (!active) engine.fog?.showAtmosphere?.suspend();
         engine.displayClock.cancel(); engine.lighting.latest = engine.lighting.previous = null;
