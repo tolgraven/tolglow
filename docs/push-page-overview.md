@@ -69,6 +69,20 @@ Push 2 uses the ratio encoder and Cue variations controls above. In touch
 Studio, open the running cue's **Detail → Cue variations** and enter the
 numerator and denominator.
 
+Touch an encoder bound to a color or gradient on the selected running cue
+to open its swatches. The columns vary hue and the rows vary lightness. The
+bottom row gives neutral shades from black to white when the schema allows
+the full range. Tap a swatch after the palette appears. A color uses the last
+choice. For a gradient, the first tap starts a new ramp and each distinct pad
+adds a stop in press order. The screen numbers the stops and shows the draft.
+One stop gives a solid color. Multiple stops are spaced evenly across the ramp.
+
+Lift the encoder to apply the draft as one Studio Undo step and return to the
+cue grid. Pads that were held through the transition must lift before they can
+trigger cues again. The palette uses fixed swatches in Poly and Mono
+Aftertouch. Per-pad MPE Glide and Slide and physical pad, LED and on-device
+display verification for these palettes remain open in [#529](https://github.com/tolgraven/tolglow/issues/529).
+
 ```clojure
 (let [options {:instance-id instance-id :layout :full :seed 0}
       preview (show/cue-variation-preview runtime options)

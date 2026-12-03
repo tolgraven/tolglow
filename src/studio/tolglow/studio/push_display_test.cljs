@@ -369,6 +369,23 @@
         where)
     (is (= (contains? #{"rgba" "hsla"} layout) (str/includes? html "α")) where)))
 
+(deftest the-push-display-shows-the-palette-and-rendered-draft-in-pad-order
+  (let [red [1 0 0] blue [0 0 1]
+        ramp [{:position 0 :color red} {:position 1 :color blue}]
+        cells [{:position [7 0] :color red :order 1} {:position [0 7] :color blue :order 2}]
+        html (fn [kind draft]
+               (let [view (display/normalize-view {:pad-overlay {:layout "color-pads" :title "Ember · Fade"
+                                                                 :kind kind :draft draft :cells cells}})]
+                 (renderToStaticMarkup (r/as-element [display/display view]))))
+        gradient (html "gradient" ramp)
+        color (html "color" red)]
+    (is (str/includes? gradient "linear-gradient(90deg,rgb(255,0,0) 0%,rgb(0,0,255) 100%)"))
+    (is (str/includes? gradient "Gradient with 2 stops"))
+    (is (< (str/index-of gradient "Pad 1, 1, rgb(0,0,255), stop 2")
+           (str/index-of gradient "Pad 8, 8, rgb(255,0,0), stop 1")))
+    (is (str/includes? color "Color preview"))
+    (is (str/includes? color "background:rgb(255,0,0)"))))
+
 (deftest a-touched-knob-shows-its-links-in-the-encoder-area
   ;; Transit/JSON delivery turns keywords into strings; both spellings render.
   (let [view {:touched-control {:target "knob" :knob-id "look" :editable? true}

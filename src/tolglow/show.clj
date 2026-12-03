@@ -33,6 +33,7 @@
             [tolglow.effects.block-trace :as block-trace]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.controllers.page-overview :as page-overview]
+            [tolglow.controllers.push-color :as push-color]
             [tolglow.controllers.push-knobs :as push-knobs]
             [tolglow.param-nudge :as param-nudge]
             [tolglow.controllers.push-variations :as push-variations]
@@ -1351,16 +1352,20 @@
       gesture)))
 
 (defn- dispatch-push-pad-edit [runtime model payload time-ms {:keys [operator-id] ::keys [push-source] :as authority}]
-  (let [xyz? (= :history/set-vector (:op payload))
+  (let [vector? (= :history/set-vector (:op payload))
+        color? (and vector? (contains? payload :color-pad-basis))
         session-id (:session-id push-source)
         trusted? (and (= :push-3 (:adapter push-source)) (= push-source (:source payload))
                       operator-id (= operator-id (get-in @(:devices runtime) [session-id ::pad-overlay-operator])))
         cached (get-in model [:control :history (:command-id payload)])
         failure (cond
                   (not trusted?) [:operator-required "A pad edit needs its connected Push 3 session"]
-                  (and (nil? cached) xyz? (not (push-xyz/admissible? model payload)))
-                  [:stale-xyz-pad "The XYZ draft no longer matches the current cue"]
-                  (and (nil? cached) (not xyz?) (not (push-variations/admissible-ratio-pad-sample? model payload)))
+                  cached nil
+                  color? (when-not (push-color/admissible? model payload)
+                           [:stale-color-pad "The color or gradient draft no longer matches the current cue"])
+                  vector? (when-not (push-xyz/admissible? model payload)
+                            [:stale-xyz-pad "The XYZ draft no longer matches the current cue"])
+                  (not (push-variations/admissible-ratio-pad-sample? model payload))
                   [:stale-ratio-pad "The shown ratio pad no longer matches the current cue"])]
     (if-let [[code message] failure]
       {:model model :events [] :ack {:status :rejected :command-id (:command-id payload) :code code :message message}}
