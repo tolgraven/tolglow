@@ -1175,3 +1175,49 @@
                    (:signal-track-recovery ack))))
           (is (empty? (recorder/recordings rt)))
           (finally (show/stop! rt)))))))
+
+(deftest archived-sidecars-preserve-existing-inline-recordings
+  (doseq [matching? [true false]]
+    (with-archived-show
+      (fn [_ file store]
+        (let [rt (checkpoint-runtime) id "cross-track"
+              saved (persistence/read-string (slurp file))
+              archived (edn/read-string (slurp (io/file store (archived-files id))))
+              existing (if matching? archived (example-bundle id "inline/other" 1))
+              model (:model (signal-tracks/apply-operation (:model saved) {:op :put :bundle existing}))]
+          (try
+            (spit file (persistence/write-string model (:frame-output saved)))
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (if matching?
+                (is (= :recovered (get-in ack [:signal-track-recovery :status])))
+                (is (= {:status :not-recovered :problems [{:id id :reason :recording-conflict}]}
+                       (:signal-track-recovery ack)))))
+            (is (= existing (recorder/bundle rt id)))
+            (is (= matching? (some? (recorder/bundle rt "ordered-second"))))
+            (is (= (not matching?) (some? (get-in (:model @(:state rt)) archived-reference-path))))
+            (finally (show/stop! rt))))))))
+
+(deftest matching-inline-recordings-still-require-aggregate-admission
+  (with-archived-show
+    (fn [_ file store]
+      (let [rt (checkpoint-runtime)
+            saved (persistence/read-string (slurp file))
+            bundles (mapv #(edn/read-string (slurp (io/file store %))) (vals (into (sorted-map) archived-files)))
+            operations (mapv #(signal-tracks/prepare-operation {:op :put :bundle %}) bundles)
+            charge (fn [{:keys [recordings tracks]}]
+                     (+ 128 (reduce + (vals recordings)) (reduce + (vals tracks))))
+            single-limit (apply max (map (comp charge :sizes) operations))
+            model (reduce (fn [model operation] (:model (signal-tracks/apply-prepared-operation model operation)))
+                          (:model saved) operations)]
+        (try
+          (spit file (persistence/write-string model (:frame-output saved)))
+          (with-redefs [signal-tracks/max-stored-bytes single-limit]
+            (let [ack (load-archived-show! rt file 125.0)]
+              (is (= :accepted (:status ack)))
+              (is (= :not-recovered (get-in ack [:signal-track-recovery :status])))
+              (is (= [:signal-budget :signal-budget]
+                     (mapv :reason (get-in ack [:signal-track-recovery :problems]))))))
+          (is (= bundles (mapv #(recorder/bundle rt %) (sort (keys archived-files)))))
+          (is (= 2 (count (get-in (:model @(:state rt)) archived-reference-path))))
+          (finally (show/stop! rt)))))))

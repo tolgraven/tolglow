@@ -64,13 +64,13 @@
   (when-not (= id (get-in bundle [:recording :id])) (fail! :recording-id-mismatch))
   (let [{prepared :bundle :as operation} (tracks/prepare-operation {:op :put :bundle bundle})
         existing (tracks/stored-bundle model id)]
-    (if existing
-      (do (when-not (= existing prepared) (fail! :recording-conflict)) model)
-      (do
-        (when (> (count (into (set (keys (:tracks (tracks/stored model)))) (keys (:tracks prepared))))
-                 tracks/max-stored-tracks)
-          (fail! :track-limit))
-        (:model (tracks/apply-prepared-operation model operation))))))
+    (when (and existing (not= existing prepared)) (fail! :recording-conflict))
+    (when (> (count (into (set (keys (:tracks (tracks/stored model)))) (keys (:tracks prepared))))
+             tracks/max-stored-tracks)
+      (fail! :track-limit))
+    ;; Previously accepted inline backups may exceed today's put budget.
+    ;; Recheck the whole store even when this archived recording is already present.
+    (:model (tracks/apply-prepared-operation model operation))))
 
 (defn- recover-reference [directory {:keys [model] :as staged} [id ref]]
   (let [problem (fn [reason] (update staged :problems conj {:id id :reason reason}))]
