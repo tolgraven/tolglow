@@ -7,7 +7,8 @@
   (:require [afterglow.render.easing :as easing]
             [afterglow.time :as time]
             [tolglow.composition.handover :as handover]
-            [tolglow.event-subscribers :as subscribers]))
+            [tolglow.event-subscribers :as subscribers]
+            [tolglow.timeline.reference-waveform :as reference-waveform]))
 
 (def version 1)
 
@@ -345,7 +346,7 @@
 
 (defn- match-status [{:keys [profile lock]}]
   (when lock
-    (cond-> (select-keys lock [:status :reason :reference :confirmations :rate :lookahead-ms])
+    (cond-> (select-keys lock [:status :reason :reference :confirmations :score :rate :lookahead-ms])
       profile (assoc :profile-reference (:reference profile)))))
 
 ;; Audio ---------------------------------------------------------------------------
@@ -393,15 +394,11 @@
   "Measured capture columns keyed by a stable column number, each
   [start-beat end-beat min max rms low mid high]. A keyed map lets a state
   stream send only the columns that arrived or left."
-  [model beat window {:keys [bins beat-markers timing-valid? available?] :as waveform} reference-waveform]
+  [model beat window {:keys [bins beat-markers timing-valid? available?] :as waveform} reference]
   (let [transport (:transport model)
         base {:available? (boolean (and available? (seq bins)))
-              ;; Seam for the matched-recording look-ahead (#514). The track
-              ;; profile on this base carries sections and beats but no
-              ;; waveform summary, so there is nothing to draw ahead of now.
-              :reference (if reference-waveform
-                           {:available? false :reason :reference-waveform-not-implemented}
-                           {:available? false :reason :no-reference-waveform})}]
+              :reference (reference-waveform/project reference beat (:future-beats window)
+                                                       (beats-per-ms transport))}]
     (if-not (and (:available? base) timing-valid? (finite? beat))
       (assoc base :columns {} :timing-valid? (boolean timing-valid?))
       (let [anchors (tempo-anchors beat-markers transport (:time-ms model))
@@ -512,11 +509,10 @@
 (defn view
   "Project the timeline for {:model :output} of one committed frame. Optional
   inputs: :waveform (the capture manager's timeline history), :reference
-  {:profile :lock} from the section reference, :reference-waveform (unused
-  seam) and :feel (the active track-feel personality, shown as given).
+  {:profile :lock :waveform} from the section reference, and :feel (the active track-feel personality, shown as given).
   Options: {:bars n} or {:phrases n} either side of now."
   ([inputs] (view inputs {}))
-  ([{:keys [model output waveform reference reference-waveform feel]} request]
+  ([{:keys [model output waveform reference feel]} request]
    (let [request (options request)
          transport (:transport model)
          meter (time/normalize-meter (:meter transport))
@@ -537,6 +533,6 @@
                               (concat (causal-sections model beat window)
                                       (reference-sections model beat window reference)))
                  :match (match-status reference)}
-      :audio (audio-lane model beat window waveform reference-waveform)
+      :audio (audio-lane model beat window waveform reference)
       :meters (meters model output)
       :feel (feel-view feel)})))

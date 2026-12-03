@@ -287,11 +287,21 @@
        (str who "The agent's change for " (name (:section r)) " landed " (- (:late-beats r)) " beats before the line; the new mood launched "
             (:early-launches r) " looks in the previous section.")))))
 
-(defn- club-flags [{:keys [boundaries responses contrast repetition stops launch-timing]}]
+(defn- render-error-flag [{:keys [error error-count first-error-ms last-error-ms]}]
+  (when error
+    (str "Render failed"
+         (when error-count
+           (str " on " error-count (if (= error-count 1) " tick" " ticks")
+                " at " first-error-ms
+                (when (not= first-error-ms last-error-ms) (str " to " last-error-ms)) " ms"))
+         ". Latest error: " (:message error))))
+
+(defn- club-flags [{:keys [boundaries responses contrast repetition stops launch-timing status]}]
   (let [by-kind (group-by :kind contrast)
         brightness (fn [kind] (mean (map :mean-brightness (by-kind kind))))]
     (vec
      (concat
+      (when-let [flag (render-error-flag status)] [flag])
       (for [b boundaries :when (and (not (:on-bar? b)) (not (:with-agent-change? b)))]
         (str "Auto section " (name (:auto-section b)) " began off the bar grid at " (:position b) "."))
       (for [r responses :when (and (:late-beats r) (> (:late-beats r) late-threshold-beats))]
@@ -345,7 +355,7 @@
        "settings' launches from the line on, early launches the new settings' launches before the line."))
 
 (def ^:private headless-note
-  (str "Headless rehearsal: the real show owner rendered every frame into a capture sink. No Room window, "
+  (str "Headless rehearsal: the show owner sent its output to a capture sink. No Room window, "
        "device, Live set or provider was used; the agent's rounds are recorded tool calls. Bars and beats count from zero."))
 
 (defn- club-report [{:keys [passage frame-ms boundaries responses phrases repetition contrast stops flags launch-timing]}]
@@ -410,6 +420,7 @@
                 :contrast (section-contrast passage frames)
                 :stops (stops frames transport)
                 :launch-count (count auto-launches)
+                :status (:status take)
                 :error (get-in take [:status :error])}
         result (assoc result :flags (club-flags result))]
     (assoc result :report (club-report result) :take take)))
@@ -472,6 +483,7 @@
      :ramps (agent-ramps schedule)
      :agent (agent-responses passage agent (or (:auto-launches take) (:auto by-adapter)) frames)
      :light (section-contrast passage frames)
+     :status (:status take)
      :error (get-in take [:status :error])}))
 
 (defn- fill-key [l] [(:cue-id l) (round (start-beat l) 3)])
@@ -504,6 +516,8 @@
 (defn- concert-flags [takes comparison]
   (vec
    (concat
+    (for [t takes :let [flag (render-error-flag (:status t))] :when flag]
+      (str "Take " (name (:take t)) ". " flag))
     (mapcat #(carry-over-flags (:take %) (:agent %)) takes)
     (for [t takes r (:agent t) :when (and (:late-beats r) (> (:late-beats r) late-threshold-beats))]
       (str "Take " (name (:take t)) ": the agent's change for " (name (:section r)) " landed " (:late-beats r)

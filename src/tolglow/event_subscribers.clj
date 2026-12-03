@@ -18,6 +18,7 @@
             [tolglow.composition.step-schedule :as step-schedule]
             [tolglow.composition.tween :as tween]
             [tolglow.modulation :as modulation]
+            [tolglow.operator-owned :as operator-owned]
             [tolglow.registry :as registry]
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.lighting-budget.agent-policy :as budget-policy]
@@ -433,11 +434,8 @@
             out (filter #(matches? % event) (get-in model [:event-subscribers :subscribers])))))
        {:model model :deliveries {}} events))))
 
-(def ^:private excluded-roles #{:show-control :code :code-cue})
-
 (defn- musical-definition? [entry]
-  (and entry (not (or (excluded-roles (:role entry)) (excluded-roles (:kind entry))
-                      (:scene-owner entry) (:code-cue? entry) (:show-control? entry) (some excluded-roles (:tags entry))))))
+  (and entry (not (operator-owned/definition? entry))))
 
 (defn candidates
   "Eligible targets in stable order. An exact running instance ID addresses a
@@ -966,6 +964,8 @@
   ([model cmd] (submit-command model cmd nil))
   ([model cmd host]
    (cond
+     ;; The show owner's shared operator-ownership rule (#479).
+     (operator-owned/refusal model cmd) {:model model :ack (operator-owned/refusal model cmd)}
      (operations (:op cmd)) (control/apply-domain-command model cmd apply-operation)
      (host-operations (:op cmd))
      (if-let [handler (get host (:op cmd))]
@@ -1355,7 +1355,7 @@
 
 (defn- portable-source [source]
   (if (map? source)
-    (select-keys source [:adapter :session-id :type :device-id :operator-id :bridge-id :run-id])
+    (select-keys source [:adapter :session-id :type :device-id :operator-id :bridge-id :run-id :origin :requested-by])
     source))
 
 (defn- registry-key [entries id]
@@ -1618,7 +1618,7 @@
       (let [id (macro-key model (:macro-id command))]
         (check id "Unknown macro" {:macro-id (:macro-id command)})
         {:model (if (= :macro/run op)
-                  (composition/start model id (:time-ms command (:time-ms model)))
+                  (composition/start model id (:time-ms command (:time-ms model)) (:source command))
                   (composition/stop model id (:time-ms command (:time-ms model))))
          :events [{:type (if (= :macro/run op) :macro/started :macro/stopped) :macro-id id}]}))
     (catch clojure.lang.ExceptionInfo error
