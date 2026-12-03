@@ -1,0 +1,17 @@
+ok Idle Perform windows make zero signal requests
+ok Armed for Ember
+ok A second window receives the armed status
+ok The host rejects a stale epoch without altering the arm
+ok Sage leaves Ember armed
+ok Ordinary Ember pad starts capture
+ok Waited for the release tail
+ok Saved on the second Run Take
+ok A second window receives the save
+ok Studio preview and REPL inspect the same recording
+ok phone inspection fits without horizontal scrolling
+ok tablet inspection fits without horizontal scrolling
+ok A restored show clears the prior epoch’s saved status in both windows
+ok Quantized capture waits for its ordinary launch
+ok Cancel a queued cue and show the capture failure
+ok Leaving Perform releases the second window’s query
+ok Status never uses a GET on either window
