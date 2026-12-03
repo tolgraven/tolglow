@@ -93,6 +93,22 @@ Private invocation scratch uses transient vectors and final primitive channel
 metadata to avoid a persistent-map update per byte. All returned packet data
 remains immutable; no scratch escapes to state or another worker.
 
+## Owner luminance guard for direct agent launches
+
+Pass `{:flash-guard? true}` to `tolglow.show/create-runtime` to opt the show
+owner into this mitigation for the lifetime of that runtime. Tolglow checks
+the emitted light after output response and the lighting budget. It uses
+the committed launch source and the actual emission writers after solo,
+mute and layer selection. It holds a rise from a directly agent-launched
+cue when a quarter of the modeled rig area would exceed three rises per
+second. A fixture shared with an agent writer has one combined light output.
+
+A guard hold attenuates the completed frame’s dimmer or emitter bytes.
+Read `[:output :flash-guard]` in the running REPL snapshot or Studio's show
+projection. A `:lighting/flash-guard` event reports the start and end of
+limiting. The output scheduler presents these completed packets using the
+configured policy. The tests sample in-memory DMX. [Issue #836](https://github.com/tolgraven/tolglow/issues/836)
+
 ## API and host ownership
 
 ```clojure
