@@ -31,12 +31,17 @@
 (defn pending [model]
   (mapv #(update % :due-beat double) (quantization/pending (get-in model state-path))))
 
+(defn pending-launches
+  "The immutable pending queue for the launch preparation worker."
+  [model]
+  (get-in model (conj state-path :pending)))
+
 (defn scheduled-commands
   "The launch commands waiting for their grid boundary, in intake order, so
   the owner can prepare what they will need before they fire."
   [model]
   (mapv #(get-in % [:request :command])
-        (sort-by #(get-in % [:receipt :order]) (vals (:pending (get-in model state-path))))))
+        (sort-by #(get-in % [:receipt :order]) (vals (pending-launches model)))))
 
 (defn outcomes [model] (get-in model feedback-path []))
 
@@ -219,14 +224,18 @@
 
 (defn advance [model identity time-ms leases apply-command]
   (let [model (sync-clock model identity)
-        state (get-in model state-path)]
-    (if (seq (:pending state))
-      (let [model (reduce (fn [model {:keys [command-id mode requested-at source]}]
+        state (get-in model state-path)
+        pending (:pending state)]
+    (if (seq pending)
+      (let [;; Only held launches need the ordered projection for lease expiry.
+            lease-candidates (when (some #(= :held (get-in % [:receipt :mode])) (vals pending))
+                               (quantization/pending state))
+            model (reduce (fn [model {:keys [command-id mode requested-at source]}]
                             (if (and (= :held mode) (web-source? source)
                                      (> (- time-ms (get leases (:session-id source) (:time-ms requested-at))) held-lease-ms))
                               (:model (cancel model identity {:command-id command-id :reason :lease-expired}))
                               model))
-                          model (quantization/pending state))
+                          model lease-candidates)
             state (get-in model state-path)
             clock (clock model state time-ms)
             {:keys [state due]} (quantization/tick state clock)]
