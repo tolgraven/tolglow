@@ -1851,25 +1851,42 @@
       (finally (deliver release true) (query-stream/close! store false)))))
 
 (deftest a-late-lease-is-awaited-again-after-several-on-time-samples
-  (let [slow? (atom true)
+  (let [query [::s]
+        release-first (promise)
         store (query-stream/create (constantly nil) (fn [])
-                                   {::s (fn [_] {:sample! (fn [c] (when @slow? (Thread/sleep 80)) {:frame (frame-of c)})})}
+                                   {::s (fn [_] {:sample! (fn [c]
+                                                           (let [frame (frame-of c)]
+                                                             (when (zero? frame) (deref release-first bound-ms nil))
+                                                             {:frame frame}))})}
                                    {:sample-wait-ms 20})
+        ;; Keep the same store state and lease, with a separate budget for
+        ;; classifying recovery flights. Each completion wait is still bounded.
+        recovery-store (assoc store :sample-wait-ms 60000)
         source (fn [n] {:model {:frame-number n}})
-        lease (get (query-stream/reconcile! store (source 0) #{[::s]}) [::s])
-        pass! (fn [n] (let [src (source n)
-                            entries (query-stream/sample! store {[::s] lease} src)
-                            awaited? (:await? (get entries [::s]))]
-                        (query-stream/serve-when-sampled! store entries [[:x [[::s]]]] (fn [_]))
-                        (query-stream/read-result store lease src)
-                        awaited?))]
+        leases (query-stream/reconcile! store (source 0) #{query})
+        sample! (fn [sample-store n] (query-stream/sample! sample-store leases (source n)))
+        await-result! (fn [entries n]
+                        (eventually (str "the query sample for frame " n)
+                                    #(= {:value {:frame n}} (query-stream/result (get entries query)))))]
     (try
-      (is (true? (pass! 0)) "A new lease is awaited")
-      (reset! slow? false)
-      (is (= [false false false true] (mapv pass! [1 2 3 4]))
-          "After its overrun, three on-time samples pass before it is awaited again")
+      (let [entries (sample! store 0)]
+        (is (= #{query} (query-stream/awaiting entries)) "A new lease is awaited")
+        (query-stream/serve-when-sampled! store entries [[:reader [query]]] (fn [_]))
+        (is (= :late (get-in (query-stream/result (get entries query)) [:stale :reason]))
+            "The first flight is still blocked at the delivery deadline")
+        (deliver release-first true)
+        (await-result! entries 0))
+      (let [awaited? (mapv (fn [n]
+                             (let [entries (sample! recovery-store n)]
+                               (await-result! entries n)
+                               (contains? (query-stream/awaiting entries) query)))
+                           [1 2 3 4])]
+        (is (= [false false false true] awaited?)
+            "After its overrun, three on-time samples pass before it is awaited again"))
       (is (= 1 (get-in (query-stream/sampling-status store) [:totals :late])))
-      (finally (query-stream/close! store false)))))
+      (finally
+        (deliver release-first true)
+        (query-stream/close! store false)))))
 
 (deftest read-result-waits-behind-a-running-sample
   (let [release (promise)
