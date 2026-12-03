@@ -54,6 +54,7 @@ async function checkLayout(page, panel) {
 }
 
 async function capture(panel, name) {
+  await panel.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await panel.screenshot({ path: join(output, name), type: 'png', animations: 'disabled' });
 }
 

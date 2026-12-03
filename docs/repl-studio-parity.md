@@ -1830,7 +1830,9 @@ preferences. Use **Up** and **Down** to reorder the candidates and **Save order*
 to apply the edit. **Restore default** clears the saved row. The open panel shows
 committed changes from the REPL after the show projection updates. Both paths use
 the same settings owner through `:settings` and Transit `POST /api/settings`.
-The editor shows the footprint rule’s prerequisites. To check a particular cue’s
+Studio includes the prior saved order with the edit. The owner rejects an edit
+if that pair’s order changed before the write, and the panel shows the current
+order. The editor shows the footprint rule’s prerequisites. To check a particular cue’s
 eligibility, run `zoom-candidates` with its authored aim and measured throws.
 The remaining rules are tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
 

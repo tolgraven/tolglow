@@ -46,18 +46,25 @@
       value)))
 
 (defn edit-settings
-  "Reorder one fixture-pair row, or clear its preference with :order nil."
-  [current {:keys [fixture-pair attribute order] :as edit}]
-  (when-not (and (= #{:fixture-pair :attribute :order} (set (keys edit))) (fixture-pair? fixture-pair))
+  "Reorder one fixture-pair row, or clear its preference with :order nil.
+  When supplied, :expected-order must match the saved row (nil for no override)."
+  [current {:keys [fixture-pair attribute order expected-order] :as edit}]
+  (when-not (and (= #{:fixture-pair :attribute :order} (disj (set (keys edit)) :expected-order))
+                 (fixture-pair? fixture-pair))
     (refuse! [:fixture-pair] "Supply a source and target fixture type, attribute and candidate order"))
   (when-not (and (get-in table [:rows attribute]) (or (nil? order) (order? attribute order)))
     (refuse! [:order] "Place each candidate of a supported capability row exactly once or clear the row"))
+  (when (and (some? expected-order) (not (order? attribute expected-order)))
+    (refuse! [:expected-order] "Expected a complete saved order or nil"))
   (let [current (settings current)
-        rows (get-in current [:overrides fixture-pair])
-        rows (if order (assoc rows attribute order) (dissoc rows attribute))]
-    (settings (if (seq rows)
-                (assoc-in current [:overrides fixture-pair] rows)
-                (update current :overrides dissoc fixture-pair)))))
+        rows (get-in current [:overrides fixture-pair])]
+    (when (and (contains? edit :expected-order) (not= expected-order (get rows attribute)))
+      (throw (ex-info "The saved order changed. Review the current order before editing."
+                      {:code :stale-capability-rule :path [:overrides fixture-pair attribute]})))
+    (let [rows (if order (assoc rows attribute order) (dissoc rows attribute))]
+      (settings (if (seq rows)
+                  (assoc-in current [:overrides fixture-pair] rows)
+                  (update current :overrides dissoc fixture-pair))))))
 
 (defn candidate-order
   "Use type IDs from patched heads; untyped fixtures use the built-in row."

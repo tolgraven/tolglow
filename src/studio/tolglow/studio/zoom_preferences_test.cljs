@@ -46,14 +46,15 @@
     (is (= footprint-order (:order (zoom/model draft))))
     (is (= ["/api/settings" true] [path typed?]))
     (is (= {:scope :capability-substitution :runtime-id "original-runtime" :expected-epoch 5
-            :values {:fixture-pair pair :attribute :zoom :order footprint-order}} body))
+            :values {:fixture-pair pair :attribute :zoom :order footprint-order :expected-order nil}} body))
     (is (:pending? (zoom/model pending)))
     (is (:pending? (zoom/model acked)))
     (is (nil? (:saved (zoom/model acked))))
     (is (= footprint-order (:order (zoom/model acked))))
     (is (not (:pending? (zoom/model committed))))
     (is (= footprint-order (:saved (zoom/model committed))))
-    (is (nil? (get-in clear-body [:values :order])))
+    (is (= {:fixture-pair pair :attribute :zoom :order nil :expected-order footprint-order}
+           (:values clear-body)))
     (is (= zoom/default-order
            (:order (zoom/model (saved (zoom/receipt clearing show-owner "clear" 6 nil) nil 6)))))
     (is (nil? (zoom/save (assoc-in draft [:connection :connected?] false) :save "offline")))))

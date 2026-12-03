@@ -93,6 +93,7 @@
       {:db (assoc db ::editor (-> (editor db) (assoc :request {:token token}) (dissoc :error)))
        :studio/http {:path "/api/settings" :typed? true :raw-response? true
                      :body {:scope rules/settings-scope :values {:fixture-pair pair :attribute :zoom
+                                                                 :expected-order saved
                                                                  :order (when-not clear? order)}
                             :runtime-id (:runtime-id identity) :expected-epoch (:epoch identity)}
                      :on-success [::saved identity token]
