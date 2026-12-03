@@ -1,0 +1,6 @@
+OpenJDK 21.0.13 and offline Leiningen. Product b95b69a3cd408cf62e722a0f0d7a78ea4b101409 with paired Afterglow 7cb560a92686aab8e034f15b3aa77c69efe76ddf.
+Run lein -o test tolglow.recorded-signal-grid-test tolglow.signal-tracks-test tolglow.rehearsal-test
+63 tests, 533 assertions, 1 failure, 0 errors. All recorded-grid and Signal Tracks assertions passed.
+The existing a-concert-take-replays-exactly case supplies no signal options. Its two captured 512-frame vectors differ only in the DMX digest of frame 490 (beat 122.75).
+The first capture recorded DMX digest 1004170079. The second captured -1193393691, matching the prior frame in both takes. The second take reused its preceding packet.
+The spacing check passed all 899 Clojure files.

@@ -1,0 +1,5 @@
+OpenJDK 21.0.13 and offline Leiningen. Product b95b69a3cd408cf62e722a0f0d7a78ea4b101409, master 56048ae639311905f7555e1b7ef5758fd84eb5ae, prospective tree 66e5ca37e379110b8aa2c47e3a26170bd82910fb and paired Afterglow e2f156be55e72c87d91221ce38dd0ace3ad51dbd.
+Run lein -o test tolglow.recorded-signal-grid-test tolglow.signal-tracks-test tolglow.rehearsal-test.
+63 tests, 533 assertions, 2 failures and 0 errors. All focused grid and Rehearsal assertions passed. The two assertions compared the same prior-packet hold in rows and digest vectors in replaying-a-take-with-its-tracks-as-the-only-signal-input-reproduces-its-output. That case uses raw signal replay.
+One DMX digest differs across the 512 frames. At index 500 (beat 125.25), the recording captured -445485459. Replay captured -165364088, which exactly matches the preceding digest in both vectors.
+The focused suite and standalone capture both exited zero using the same prospective tree and companion. The capture report compared byte for byte with the original report.
