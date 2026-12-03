@@ -433,6 +433,7 @@
         selector (get-in event [:launch :selector])
         [placed _] (when cue-id (place ctx nil cue-id))]
     (cond
+      (#{:macro/run :macro/stop} (keyword (:op event))) [nil [(assoc where :reason :macro-not-carried)]]
       (source-instance-reference? ctx event) [nil [(assoc where :reason :instance-reference)]]
       (= :dropped placed) [nil [(assoc where :reason :cue-not-carried :cues [cue-id])]]
       (some? (get-in event [:launch :targets])) [nil [(assoc where :reason :named-fixtures)]]
@@ -448,7 +449,7 @@
           [nil [(assoc where :reason (if role :role-absent :no-matching-role))]]))
       :else [event []])))
 
-(def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting" "cancel_scheduled"})
+(def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting"})
 
 (defn- retarget-call [ctx source decision-id {:keys [id name arguments] :as call}]
   (let [where {:kind :call :decision decision-id :call (or id name) :tool name}
@@ -462,6 +463,9 @@
                                 [(assoc arguments :events kept) reports]
                                 [nil (conj reports (assoc where :reason :no-event-carried))]))
           "launch_cue" (launch-event ctx where source arguments)
+          "cancel_scheduled" (if (some? (get-in arguments [:destination :instance-id]))
+                               [nil [(assoc where :reason :instance-reference)]]
+                               [arguments []])
           ("stop_instance" "set_parameter") [nil [(assoc where :reason :instance-reference)]]
           (if (read-only-tools name)
             (if (and (= "inspect_lighting" name) (some? (:group-id arguments)))

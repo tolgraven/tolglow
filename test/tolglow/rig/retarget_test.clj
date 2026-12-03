@@ -7,6 +7,7 @@
   record carries no fixture ID, address or position."
   (:require [clojure.edn :as edn]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.event-subscribers :as events]
             [tolglow.registry :as registry]
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
@@ -441,6 +442,34 @@
            (mapv (juxt :call :event) (filter #(= :instance-reference (:reason %)) report))))
     (is (= {:call "all-local" :reason :no-event-carried}
            (select-keys (last report) [:call :reason])))))
+
+(deftest scheduled-macros-and-source-ramp-cancellations-are-not-portable
+  (let [source (rr/source-model club)
+        ctx (retarget/prepare source :pars)
+        cue {:op :cue/launch :id "portable" :cue-id :wash-color :in {:beats 1}}
+        macros [{:op "macro/run" :id "start" :macro-id :source-macro :in {:beats 2}}
+                {:op :macro/stop :id "stop" :macro-id :source-macro :in {:beats 4}}]
+        post (fn [id events] {:id id :name "schedule_events" :arguments {:events events}})
+        cancel (fn [id args] {:id id :name "cancel_scheduled" :arguments args})
+        portable [(cancel "by-event" {:event-ids ["portable"]})
+                  (cancel "global" {:destination {:target :variable :variable :energy}})]
+        {:keys [decision report]}
+        (retarget/retarget-decision
+         ctx source
+         {:id "concert"
+          :calls (into [(post "mixed" (into [cue] macros))
+                        (post "macros" macros)
+                        (cancel "instance" {:destination {:target :param :instance-id "0:1" :param :level}
+                                            :label "verse"})]
+                       portable)})]
+    (is (= (into [(post "mixed" [cue])] portable) (:calls decision)))
+    (is (= [["mixed" "start"] ["mixed" "stop"] ["macros" "start"] ["macros" "stop"]]
+           (mapv (juxt :call :event) (filter #(= :macro-not-carried (:reason %)) report))))
+    (is (= [["macros" :no-event-carried] ["instance" :instance-reference]]
+           (mapv (juxt :call :reason) (remove :event report))))
+    (is (= ["portable"]
+           (:event-ids (events/post (retarget/target-model ctx)
+                                    (get-in decision [:calls 0 :arguments])))))))
 
 (deftest explicit-selectors-are-cleared-for-held-dark-launches
   (let [source (rr/source-model club)
