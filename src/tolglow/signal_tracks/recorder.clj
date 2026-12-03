@@ -160,6 +160,18 @@
   [{:keys [^AtomicLong offered ^AtomicLong folded ^AtomicLong refused errors]}]
   {:offered (.get offered) :folded (.get folded) :refused (.get refused) :errors @errors})
 
+(defn run-status
+  "The selected recorder's committed boundary and completed run identity.
+  This read does not wait for the take or the writer."
+  [{:keys [window watch] :as recorder}]
+  (when window
+    (let [{:keys [phase instance-id ack]} @window
+          take (when (= :ended phase) (deref (:completion watch) 0 nil))]
+      (cond-> {:phase (if take :ready phase) :frames-dropped (:refused (progress recorder))}
+        instance-id (assoc :instance-id instance-id)
+        take (assoc :take-id (:take-id take))
+        (:message ack) (assoc :message (:message ack))))))
+
 (defn- stop-writer! [{:keys [detached ^Thread writer] :as recorder}]
   @detached
   (.join writer 10000)
@@ -206,8 +218,10 @@
   "Store a finished bundle in the show, replacing a recording with the same
   ID. Prepares it on the calling thread, outside the lighting owner cycle.
   Returns a receipt promise for preparation rejection or the owner commit."
-  [runtime bundle]
-  (show/submit! runtime :signal-tracks {:op :put :bundle bundle}))
+  ([runtime bundle] (store! runtime bundle {}))
+  ([runtime bundle {:keys [expected-epoch]}]
+   (show/submit! runtime :signal-tracks (cond-> {:op :put :bundle bundle}
+                                         (some? expected-epoch) (assoc :expected-epoch expected-epoch)))))
 
 (defn remove!
   "Remove a stored recording and the tracks only it named. Returns the receipt promise."

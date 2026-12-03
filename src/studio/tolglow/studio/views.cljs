@@ -23,6 +23,7 @@
             [tolglow.studio.block-builder :as block-builder]
             [tolglow.studio.material-designer :as materials]
             [tolglow.studio.connections :as connections]
+            [tolglow.studio.run-signals :as run-signals]
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]
             [tolglow.studio.keyframe-editor :as keyframes]
@@ -833,6 +834,7 @@
                               :on-click #(set-ui! [:performance-section] id)} title])]
       [panel-layout/toolbar db]]
      [timeline/panel]
+     [run-signals/panel (= :perform (get-in db [:ui :view]))]
      [panel-layout/arrangement db
       {:class (when (and (not custom?) (get-in db [:ui :preview-expanded?])) "preview-expanded")}
       ;; Each panel subscribes to its own slice of app-db, so it re-renders

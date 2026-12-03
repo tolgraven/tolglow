@@ -7,6 +7,7 @@
             [tolglow.agent-observation :as agent-observation]
             [tolglow.studio.access :as access]
             [tolglow.show :as show]
+            [tolglow.signal-tracks.session :as run-signals]
             [tolglow.spatial.targets :as targets]
             [tolglow.effects.faults :as faults]
             [tolglow.effects.material-design :as materials]
@@ -73,7 +74,8 @@
                                  (fn [[_ request]]
                                    (let [request (timeline/options request)]
                                      {:sample! #(show/timeline runtime % request)}))
-                                 cue-pads/query-id (cue-pads/studio-surface (:cue-pad-previews runtime))}
+                                 cue-pads/query-id (cue-pads/studio-surface (:cue-pad-previews runtime))
+                                 run-signals/query-id (partial run-signals/studio-surface runtime)}
                       :client-fault! #(faults/offer! (:effect-logs runtime) [%])
                       :observe-status! #(connections/observe-status! (:connections runtime) %)
                       :capture-status (fn []
@@ -249,7 +251,9 @@
                                          (-> scan (dissoc :observations :receipts :base-rig :original-rig)
                                              (assoc :observation-count (count (:observations scan))
                                                     :receipt-count (count (:receipts scan)))))})
-            :submit! #(show/submit! runtime %1 %2)
+            :submit! (fn [operation payload]
+                       (if (= :command operation) (run-signals/submit! runtime payload)
+                           (show/submit! runtime operation payload)))
             :submit-history! #(show/submit! runtime :command %1 %2)
             :submit-staged-action! (fn [_ payload] (show/submit-staged-action! runtime payload))
             :heartbeat! #(show/heartbeat! runtime %)
@@ -262,6 +266,7 @@
             :sync! #(show/sync-action! runtime %1 %2)
             :capture! #(show/capture-action! runtime %1 %2)
             :live-runs! #(show/live-runs-action! runtime %1 %2)
+            :run-signals! (partial run-signals/action! runtime)
             :parameter-frames! #(show/parameter-frames-action! runtime %1 %2)
             :live-launcher! #(show/live-launcher-action! runtime %1 %2)
             :section-reference! (fn [op payload]

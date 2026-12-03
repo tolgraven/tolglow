@@ -112,20 +112,26 @@
 ;; ---------------------------------------------------------------------------
 ;; Recording
 
+(def track-sources #{:port :event :control})
+
 (defn new-recording
   "An empty recording. Options:
     :id           recording ID (string, required)
     :attached-to  what the tracks belong to: {:kind :rehearsal-take ...},
                   {:kind :run-take :take-id ...} or {:kind :command-recording ...}
-    :max-rows     bound on rows kept per track (default 4096)."
-  [{:keys [id attached-to max-rows] :or {max-rows default-max-rows}}]
+    :max-rows     bound on rows kept per track (default 4096)
+    :sources      set of :port, :event and :control (default all three)."
+  [{:keys [id attached-to max-rows sources] :or {max-rows default-max-rows sources track-sources}}]
   (when-not (recording-id? id)
     (fail! "A recording ID is 1-128 letters, digits or :._-" {:id id}))
   (when-not (attachment? attached-to)
     (fail! "A recording is attached to a :rehearsal-take, :run-take or :command-recording" {:attached-to attached-to}))
   (when-not (and (pos-int? max-rows) (<= max-rows max-max-rows))
     (fail! "max-rows must be a positive integer up to 65536" {:max-rows max-rows}))
+  (when-not (and (set? sources) (seq sources) (every? track-sources sources))
+    (fail! "Choose at least one signal source: :port, :event or :control" {:sources sources}))
   {:signal-tracks/version version :id id :attached-to attached-to :max-rows max-rows
+   ::sources sources
    :show nil :tempo [] :tempo-dropped 0 :frames 0 :frames-dropped 0
    :tracks {} :track-order [] :sources-dropped 0
    ::last nil ::sequence 0})
@@ -281,13 +287,13 @@
        (not= (:epoch last) (:epoch model)) (assoc (note-tempo recording segment) ::last (baseline model))
        :else
        (let [index (::segment-index recording)
+             sources (::sources recording track-sources)
              beat (:beat segment)
              recording (if (some? index)
-                         (-> recording
-                             (assoc ::position [index (segment-offset (::segment recording) (:time-ms segment))])
-                             (event-rows model beat (:event-count last))
-                             (port-rows model beat (:ports last))
-                             (control-rows model beat (:history-id last) target-instance))
+                         (cond-> (assoc recording ::position [index (segment-offset (::segment recording) (:time-ms segment))])
+                           (sources :event) (event-rows model beat (:event-count last))
+                           (sources :port) (port-rows model beat (:ports last))
+                           (sources :control) (control-rows model beat (:history-id last) target-instance))
                          recording)]
          (-> recording
              (update :frames inc)
@@ -305,7 +311,7 @@
          hashed (mapv (juxt content-hash identity) tracks)
          frames-dropped (+ (:frames-dropped recording 0) frames-dropped)]
      {:recording (-> recording
-                     (dissoc ::last ::sequence ::position ::segment ::segment-index :track-order)
+                     (dissoc ::last ::sequence ::position ::segment ::segment-index ::sources :track-order)
                      (assoc :frames-dropped frames-dropped
                             :truncated? (boolean (or (pos? frames-dropped) (pos? (:sources-dropped recording))
                                                      (pos? (:tempo-dropped recording)) (some :truncated? tracks)))

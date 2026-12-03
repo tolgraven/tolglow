@@ -384,10 +384,14 @@
 (defn- get-routes
   [{:keys [snapshot! materials! definition! export! heartbeat! provider-get! chat-history! patch! checkpoint!
            app-agent! fixture! rdm! audio! video! sync! section-reference! waveform! workspace! terminal! sensor! repl! calibration! photometry! fog-calibration! event-subscribers! show-identity!
-           capture! live-runs! live-launcher! parameter-frames! agent-observation!]}]
+           capture! live-runs! live-launcher! run-signals! parameter-frames! agent-observation!]}]
   (merge
    {;; The runtime, show and epoch a window binds to before it loads Studio (#669).
     "/api/identity" (available show-identity! "Show identity unavailable" (fn [_] (ok (show-identity!))))
+    "/api/run-signals" (read-action run-signals! :status "Signal capture unavailable")
+    "/api/run-signals/recordings" (read-action run-signals! :recordings "Signal capture unavailable")
+    "/api/run-signals/summary" (read-action run-signals! :summary "Signal capture unavailable"
+                                             #(query-fields % {:recording-id nil :track-id nil :from nil}))
     "/api/event-subscribers" (available event-subscribers! "Event subscribers unavailable" (fn [_] (ok (event-subscribers!))))
     "/api/fog-calibration" (available fog-calibration! "Venue calibration unavailable" (fn [_] (ok (fog-calibration!))))
     "/api/photometry" (available photometry! "Fixture photometry unavailable" (fn [_] (ok (photometry!))))
@@ -545,7 +549,7 @@
 (defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
                              app-agent! checkpoint! cue-variation-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
-                             capture! video! live-launcher! live-runs! parameter-frames!]
+                             capture! video! live-launcher! live-runs! run-signals! parameter-frames!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
@@ -598,6 +602,8 @@
    ;; Mirror the run record into Live over the running bridge, configuring each
    ;; run track's parameter devices (#625), as show/sync-live-runs! does.
    (post-actions "/api/live-runs/" live-runs! ok {"sync" :sync} "Run record unavailable")
+   (post-actions "/api/run-signals/" run-signals! ok {"arm" :arm "finish" :finish "cancel" :cancel}
+                 "Signal capture unavailable")
    (post-actions "/api/parameter-frames/" parameter-frames! ok {"subscribe" :subscribe "unsubscribe" :unsubscribe}
                  "Parameter frames unavailable")
    {"/api/cue-variations/preview"
