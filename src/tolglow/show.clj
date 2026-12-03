@@ -2,6 +2,7 @@
   "Executable host for the shared functional lighting engine. Requiring it is inert.
   One owner advances the model; workers return data; physical output is opt-in."
   (:require [afterglow.control.model :as control]
+            [afterglow.control.edit-history :as edit-history]
             [afterglow.control.instance-order :as instance-order]
             [afterglow.control.pages :as cue-pages]
             [tolglow.studio.parameter-precision :as precision]
@@ -582,8 +583,8 @@
        (#{:push-2 :push-3} (:adapter push-source)) (:session-id push-source)
        (= push-source (:source payload))))
 
-(defn- push-gesture-key [{:keys [instance-id param control-id gesture-id]} {:keys [operator-id]}]
-  [[:instance-param instance-id param] operator-id control-id gesture-id])
+(defn- push-gesture-key [{:keys [control-id gesture-id] :as command} {:keys [operator-id]}]
+  [(edit-history/gesture-target command) operator-id control-id gesture-id])
 
 (defn- open-push-gesture [model [target actor control-id gesture-id]]
   (let [gesture (get-in model [:control :edit-history :open target])]

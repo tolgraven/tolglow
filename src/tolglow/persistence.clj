@@ -6,7 +6,9 @@
             [clojure.string :as str]
             [tolglow.transit :as wire]
             [afterglow.control.model :as control]
+            [afterglow.control.edit-history :as edit-history]
             [afterglow.control.pages :as cue-pages]
+            [afterglow.control.params :as params]
             [afterglow.control.system :as system]
             [afterglow.control.devices.expressive :as expressive]
             [afterglow.reactive.registry :as reactive-registry]
@@ -280,15 +282,31 @@
 (defn- edit-label? [value]
   (or (keyword? value) (and (string? value) (not (empty? value)))))
 
+(defn- component-index? [value]
+  (and (natural? value) (<= value Integer/MAX_VALUE)))
+
 (defn- saved-edit-target? [target epoch]
   (when (vector? target)
-    (let [[kind id param archived-epoch] target]
+    (let [[kind id param suffix component] target]
       (and (string? id) (not (empty? id)) (keyword? param)
            (case kind
-             :instance-param (= 3 (count target))
-             :unavailable-instance-param (and (= 4 (count target)) (natural? archived-epoch)
-                                              (<= archived-epoch epoch))
+             :instance-param (or (= 3 (count target))
+                                 (and (= 4 (count target)) (component-index? suffix)))
+             :unavailable-instance-param (and (natural? suffix) (<= suffix epoch)
+                                              (or (= 4 (count target))
+                                                  (and (= 5 (count target)) (component-index? component))))
              false)))))
+
+(defn- saved-edit-value? [target value]
+  (or (params/finite-number? value)
+      (and (= (if (= :instance-param (first target)) 3 4) (count target))
+           (some #(params/valid-value? {:type %} value) edit-history/compound-types))))
+
+(defn- saved-color-state? [{:keys [value coordinates anchor] :as state}]
+  (let [rgb? #(params/valid-value? {:type :color} %)]
+    (and (= #{:value :coordinates :anchor} (set (keys state)))
+         (map? anchor) (= #{:value :coordinates} (set (keys anchor)))
+         (every? rgb? [value coordinates (:value anchor) (:coordinates anchor)]))))
 
 (defn- validate-edit-display! [display path]
   (check! (and (map? display) (seq display)
@@ -302,9 +320,9 @@
 (defn- validate-edit-history! [{:keys [epoch] :as model}]
   (let [path [:control :edit-history]
         history (get-in model path)
-        {:keys [limit nodes cursor next-id position generations open]} (when (map? history) history)]
+        {:keys [limit nodes cursor next-id position generations open colors]} (when (map? history) history)]
     (check! (and (map? history)
-                 (every? #{:limit :nodes :cursor :next-id :position :generations :open} (keys history))
+                 (every? #{:limit :nodes :cursor :next-id :position :generations :open :colors} (keys history))
                  (or (not (contains? history :open)) (= {} open)))
             path "Saved edit history must be a closed tree")
     (when (contains? history :position)
@@ -320,23 +338,35 @@
     (doseq [[target generation] generations]
       (check! (and (saved-edit-target? target epoch) (edit-counter? generation))
               (conj path :generations target) "Invalid saved edit target or generation"))
+    (when (contains? history :colors)
+      (let [families (into #{} (map edit-history/parameter-target) (keys generations))]
+        (check! (and (map? colors) (every? families (keys colors)))
+                (conj path :colors) "Saved color coordinates need retained history targets")
+        (doseq [[target state] colors]
+          (check! (and (= :instance-param (first target)) (= 3 (count target))
+                       (map? state) (saved-color-state? state)
+                       (= (:value state) (get-in model [:instances (second target) :params (nth target 2)])))
+                  (conj path :colors target) "Invalid saved color coordinates"))))
     (doseq [[id node] nodes]
       (let [node-path (conj path :nodes id)
-            {:keys [parent target actor control-id before after generation]} (when (map? node) node)]
+            {:keys [parent target actor control-id before after generation before-color]} (when (map? node) node)]
         (check! (and (edit-counter? id) (< id next-id)) node-path "Invalid saved edit node ID")
         (when-not (= {:parent nil} node)
           ;; Edits are appended and can only follow earlier nodes. With one
           ;; root this also proves each path terminates at that root.
           (check! (and (map? node) (= #{:parent :target :actor :control-id :before :after :generation}
-                                     (set (keys (dissoc node :target-display))))
+                                     (set (keys (dissoc node :target-display :before-color))))
                        (edit-counter? parent) (< parent id) (contains? nodes parent))
                   node-path "Saved edit must refer to an earlier parent")
           (check! (and (contains? generations target) (edit-counter? generation)
                        (<= generation (get generations target)))
                   node-path "Saved edit must reference a tracked target generation")
           (check! (and (edit-label? actor) (edit-label? control-id)
-                       (registry/finite-number? before) (registry/finite-number? after) (not= before after))
+                       (saved-edit-value? target before) (saved-edit-value? target after) (not= before after))
                   node-path "Invalid saved edit labels or values")
+          (when (contains? node :before-color)
+            (check! (and (map? before-color) (saved-color-state? before-color) (= before (:value before-color)))
+                    node-path "Invalid saved color coordinates for undo"))
           (when (contains? node :target-display)
             (validate-edit-display! (:target-display node) (conj node-path :target-display))))))
     (check! (= (set (keys generations)) (into #{} (keep :target) (vals nodes)))
@@ -545,18 +575,22 @@
     (walk value)))
 
 (defn- restore-edit-history [history instance-ids epoch]
-  (let [rekey (fn [[kind id param :as target]]
+  (let [rekey (fn [[kind id param component :as target]]
                 (if (= :instance-param kind)
                   (if-let [new-id (get instance-ids id)]
-                    [kind new-id param]
+                    (cond-> [kind new-id param] (some? component) (conj component))
                     ;; This tag is never addressable, even when the old ID
                     ;; matches an instance assigned by this or a later restore.
-                    [:unavailable-instance-param id param epoch])
+                    (cond-> [:unavailable-instance-param id param epoch] (some? component) (conj component)))
                   target))]
-    (-> history
+    (cond-> (-> history
         (dissoc :open)
         (update :nodes update-vals #(if (:target %) (update % :target rekey) %))
-        (update :generations #(into {} (map (fn [[target generation]] [(rekey target) generation])) %)))))
+        (update :generations #(into {} (map (fn [[target generation]] [(rekey target) generation])) %)))
+      (:colors history)
+      (update :colors
+              #(into {} (keep (fn [[target color]]
+                                (when (get instance-ids (second target)) [(rekey target) color]))) %)))))
 
 (defn thaw
   "Validate schema 2 and return a complete replacement model. Preserve saved

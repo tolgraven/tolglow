@@ -4,6 +4,7 @@
             [afterglow.control.model :as control]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.demo :as demo]
             [tolglow.operator-history :as operator-history]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
@@ -451,6 +452,69 @@
                 (is (= committed (level)))
                 (is (empty? (:open (history))))
                 (is (empty? (:errors (device-session/snapshot replacement)))))))
+          (is (empty? (:errors (device-session/snapshot device)))))
+        (finally (show/stop! runtime))))))
+
+(deftest captured-compound-push-3-releases-through-the-durable-owner-queue
+  (with-redefs [show/device-command-wait-ms 0]
+    (let [receive (atom nil)
+          model (assoc-in (demo/model) [:registry :effects :ember :params :offset]
+                          {:type :vector :size 3 :bounds [0 1] :default [0.25 0.5 0.75]})
+          runtime (show/create-runtime {:model model :workspace-options nil :workers 1 :recovery false})
+          options {:session-id "push3-axis-owner" :user-mode? true :expression-mode :poly-aftertouch
+                   :layout {:encoder-touches {:x {:channel 2 :note 9} :y {:channel 2 :note 10}}
+                            :encoders {:x {:channel 2 :controller 19} :y {:channel 2 :controller 20}}
+                            :encoder-slots {:x 0 :y 1}}
+                   :encoder-bindings {:x {:param :offset :component 0 :step 0.125}
+                                      :y {:param :offset :component 1 :step 0.125}}
+                   :schedule! (fn [_] (fn []))
+                   :display {:device :push-3 :input :view :open! (constantly :capture-display)
+                             :render! (fn [_ _]) :close! (fn [_])}
+                   :midi {:open! (fn [callback] (reset! receive callback) :capture)
+                          :send! (fn [_ _] (throw (ex-info "Unexpected Push 3 MIDI output" {})))
+                          :close! (fn [_])}}]
+      (try
+        (let [id (:instance-id (apply-at! runtime :command {:op :cue/launch :cue-id :ember} 0))
+              _ (show/tick! runtime 90)
+              device (show/connect-device! runtime :push-3 options)
+              input! (fn [time bytes] (@receive bytes) (show/tick! runtime time))
+              model #(:model @(:state runtime))
+              offset #(get-in (model) [:instances id :params :offset])
+              history #(get-in (model) [:control :edit-history])
+              open #(get-in (history) [:open [:instance-param id :offset %]])
+              source {:adapter :push-3 :session-id "push3-axis-owner"}]
+          (is (= id (get-in (device-session/snapshot device) [:local :selected-instance])))
+          (input! 100 [0x92 10 127])
+          (input! 110 [0xb0 57 127])
+          (input! 120 [0x92 9 127])
+          (input! 130 [0xb0 57 0])
+          (let [forged (assoc (select-keys (open 0) [:gesture-id :control-id])
+                              :op :gesture/cancel :instance-id id :param :offset :component 0
+                              :source source :operator-id (:actor (open 0)))]
+            (is (some? (:gesture-id forged)))
+            (is (= :operator-required (:code (apply-at! runtime :command forged 135)))))
+          (input! 140 [0xb2 19 1])
+          (input! 150 [0xb2 20 1])
+          (is (= [0.375 0.625 0.75] (offset)))
+          ;; The second Y detent has no receipt when either terminal enters
+          ;; the durable lane. Its accepted sequence still belongs to Y.
+          (@receive [0xb2 20 1])
+          (@receive [0x82 9 0])
+          (@receive [0x82 10 0])
+          (let [queued (sort-by (comp :component :payload) (vals @(:push-gesture-ends runtime)))]
+            (is (= [[:gesture/cancel 0] [:gesture/end 1]]
+                   (mapv (comp (juxt :op :component) :payload) queued)))
+            (show/tick! runtime 160)
+            (is (= [:accepted :accepted] (mapv #(-> % :reply deref :status) queued))))
+          (is (= [0.25 0.75 0.75] (offset)))
+          (is (empty? (:open (history))))
+          (is (= {:actor "Push 3" :component 1 :component-name :component-2 :before 0.5 :after 0.75}
+                 (select-keys (get-in (show/snapshot runtime) [:operator-history :nodes 1])
+                              [:actor :component :component-name :before :after])))
+          (is (= 0 (:history-cursor (apply-at! runtime :command
+                                              {:op :history/undo :expected-cursor 1 :expected-history-position 1}
+                                              170 {:operator-id :console}))))
+          (is (= [0.25 0.5 0.75] (offset)))
           (is (empty? (:errors (device-session/snapshot device)))))
         (finally (show/stop! runtime))))))
 

@@ -9,8 +9,10 @@
     (string? value) value
     :else (pr-str value)))
 
-(defn- node-label [{:keys [parent-id parameter]}]
-  (if (some? parent-id) (label parameter) "History start"))
+(defn- node-label [{:keys [parent-id parameter component-name]}]
+  (if (some? parent-id)
+    (str (label parameter) (when component-name (str " · " (str/replace (label component-name) "-" " "))))
+    "History start"))
 
 (defn- scopes [{:keys [cue-id cue-label effect-id effect-label]}]
   (keep (fn [[kind id name]]
