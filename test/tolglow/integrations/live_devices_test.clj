@@ -460,11 +460,14 @@
   (let [sent (atom 0)
         levels (atom [])
         writers (atom 0)
+        release-first-send (promise)
         writer-count #(count (filter (fn [^Thread t] (= "tolglow-live-parameter-devices" (.getName t))) (keys (Thread/getAllStackTraces))))
         rt (show/create-runtime {:model (model-with registry) :sink {:send! (fn [_ _])} :workspace-options nil :phrase-capture false
                                  :live-runs {:record-id "c"
                                              :device-send! (fn [payload]
-                                                             (swap! sent inc)
+                                                             (when (= 1 (swap! sent inc))
+                                                               (when-not (deref release-first-send 30000 false)
+                                                                 (throw (ex-info "Test writer was never released" {}))))
                                                              (swap! writers max (writer-count))
                                                              (swap! levels into (map :value (:values payload)))
                                                              ;; A slow Live: sends take longer than owner cycles.
@@ -500,12 +503,19 @@
           (try
             (is (not= ::timeout (deref callback 10000 ::timeout)) "the callback thread finished")
             (is (wait-for #(zero? (get-in (show/live-parameter-devices rt) [:inbox :queued]))) "the owner drained the inbox")
+            (is (wait-for #(pos? @sent)) "the first write entered its slow send")
             (reset! running false)
             (is (not= ::timeout (deref owner 10000 ::timeout)) "the owner kept cycling")
             (is (nil? (.findDeadlockedThreads (java.lang.management.ManagementFactory/getThreadMXBean))))
-            (is (pos? @sent) "Tolglow writes left on their own thread")
+            (deliver release-first-send true)
+            ;; Every mirrored slot in this fresh session receives the next sequence.
+            ;; Coalescing retains the newest sequence in the outbox.
+            (let [last-seq (get-in (show/live-parameter-devices rt) [:counts :mirrored])]
+              (is (and (pos-int? last-seq)
+                       (wait-for #(= last-seq (get-in (show/live-parameter-devices rt) [:sends :last-seq]))))
+                  "the final outbound sequence reached Live after the owner stopped"))
             (is (= 1 @writers) "one writer thread, however slow the sends")
-            (is (apply < @levels) "values reach Live in the order Tolglow accepted them (coalesced, never reordered)")
+            (is (and (seq @levels) (apply < @levels)) "values reach Live in the order Tolglow accepted them (coalesced, never reordered)")
             (let [{:keys [counts cost inbox]} (show/live-parameter-devices rt)]
               (is (= 500 (:values cost)) "every value dequeued once")
               (is (nil? (:repeat counts)) "no value was handed to the decoder twice")
@@ -515,7 +525,9 @@
               (println (format "live parameter devices under load: %d cycles, mean %.1f us, max %.1f us; %s; inbox %s"
                                (:cycles cost) (:mean-us cost) (:max-us cost) (pr-str counts) (pr-str inbox))))
             (finally (reset! running false)))))
-      (finally (show/stop! rt)))))
+      (finally
+        (deliver release-first-send true)
+        (show/stop! rt)))))
 
 (deftest a-restarted-show-keeps-automation-on-its-parameter
   ;; Session one syncs Beam with all its parameters. The show restarts with a
