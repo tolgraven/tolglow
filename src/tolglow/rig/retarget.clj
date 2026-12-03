@@ -13,11 +13,15 @@
   same ID, categories and parameters that writes to no head. The decisions'
   tool calls keep naming it, so an auto plan picks exactly as often as on the
   source and a dropped cue's turns stay dark instead of passing to the cues
-  that were carried. A carried cue that lights more heads on the source than a
-  configuration's :max-lit allows (so that configuration could never light it
-  there) is held dark in that configuration the same way. A call that names
-  fixtures or instances is refused. Every one of these is listed with its
-  reason. Signals, capability substitution and in-role fixture assignment
+  that were carried. A carried cue whose source footprint exceeds a
+  configuration's :max-lit is held dark in that configuration the same way.
+  For a patch-wide cue, the footprint is its predicted standalone emission
+  on the source patch. An unavailable source forecast is also held dark under
+  a cap. The forecast uses stored cue parameters and fixed launch overrides at
+  the source model's snapshot. The live planner also accounts for per-turn
+  variation and concurrent looks. A call that names fixtures or instances is refused.
+  Every one of these is listed with its reason. Signals, capability
+  substitution and in-role fixture assignment
   belong to cross-rig translation (#861, #883) and are not attempted here.
 
     (require '[tolglow.rig.retarget :as retarget]
@@ -33,9 +37,14 @@
   :digest is afterglow.runtime.replay/digest of everything else, so the same
   inputs give the same digest. tolglow.rehearsal.retarget replays a
   retargeted rehearsal take through the real show owner."
-  (:require [afterglow.runtime.replay :as replay]
+  (:require [afterglow.render.frame :as render]
+            [afterglow.runtime.replay :as replay]
             [clojure.string :as str]
+            [tolglow.automation.prediction :as prediction]
+            [tolglow.automation.sections :as sections]
             [tolglow.compiler :as compiler]
+            [tolglow.lighting-budget :as budget]
+            [tolglow.lighting-capacity :as capacity]
             [tolglow.registry :as registry]
             [tolglow.rig.reference :as reference]
             [tolglow.rig.roles :as roles]
@@ -147,9 +156,22 @@
 
 ;; Lifting cues ---------------------------------------------------------------------
 
+(defn- patch-wide-source-count
+  "Measure a cue in isolation using the source patch and the planner's forecast."
+  [source {:keys [patch meter budget]} cue params]
+  (try
+    (let [candidate (assoc (select-keys cue [:id :effect-id]) :prediction-launch {:params params})
+          frame (prediction/frame source patch [candidate] (:time-ms source 0.0) (:standby-block budget))]
+      (when-not (::prediction/failed? frame)
+        (let [frame (if budget (budget/apply-frame budget frame) frame)]
+          (count (filter pos? (capacity/local-brightnesses meter (:universes frame)))))))
+    (catch clojure.lang.ExceptionInfo e
+      ;; The source may reject a cue that validates as portable. Its footprint is unknown.
+      (when-not (:ack (ex-data e)) (throw e)))))
+
 (defn- lift-cue
-  "{:cue :effect :role :heads} for cue lifted to roles, or {:refused reason-map}."
-  [{:keys [source role-groups target-groups ids]} cue]
+  "A lifted cue, effect, role and source count, or {:refused reason-map}."
+  [{:keys [source role-groups target-groups ids source-count]} cue]
   (let [registry (:registry source)
         effect (registry/cue-effect registry cue)
         selector (:selector cue)
@@ -179,7 +201,7 @@
           (seq leftover) (refuse :fixture-reference :count (count leftover))
           (and role (not (contains? target-groups (keyword (name role))))) (refuse :role-absent :role role)
           :else {:cue lifted-cue :effect lifted-effect :role role
-                 :heads (when (sequential? heads) (count heads))})))))
+                 :source-count (if (sequential? heads) (count heads) (memoize (partial source-count cue)))})))))
 
 (defn- neutral [attribute]
   (case attribute
@@ -214,7 +236,7 @@
 
 (defn- lift-definitions [{:keys [source] :as env}]
   (reduce (fn [acc source-cue]
-            (let [{:keys [refused cue effect role heads]} (lift-cue env source-cue)
+            (let [{:keys [refused cue effect role source-count]} (lift-cue env source-cue)
                   prior (get-in acc [:effects (:id effect)])]
               (cond
                 refused (-> acc (update :report conj refused) (update :refused conj (:id source-cue)))
@@ -222,10 +244,10 @@
                 (-> acc (update :report conj {:kind :cue :id (:id source-cue) :reason :effect-revision-conflict})
                     (update :refused conj (:id source-cue)))
                 :else (-> acc (assoc-in [:effects (:id effect)] effect) (assoc-in [:cues (:id cue)] cue)
-                          (cond-> heads (assoc-in [:heads (label (:id cue))] heads))
+                          (assoc-in [:source-counts (label (:id cue))] source-count)
                           (cond-> role (update :roles conj role))))))
           {:effects (sorted-map-by by-label) :cues (sorted-map-by by-label)
-           :roles (sorted-set-by by-label) :heads {} :refused [] :report []}
+           :roles (sorted-set-by by-label) :source-counts {} :refused [] :report []}
           (sort-by (comp label :id) (vals (get-in source [:registry :cues])))))
 
 (defn- check-on-target
@@ -244,8 +266,8 @@
 
 (defn- dark-slots
   "Dark slots for every refused cue (under its own ID, with a new effect ID)
-  and, for :max-lit, a held-dark twin of every carried cue that lights a
-  role (new cue and effect IDs ending in -held-dark)."
+  and, for :max-lit, a held-dark twin of every carried cue (new cue and effect
+  IDs ending in -held-dark)."
   [registry {:keys [refused cues] :as lifted}]
   (let [taken-cues (set (map label (keys (:cues registry))))
         taken-effects (into (set (map label (keys (:effects registry)))) (map label (keys (:effects lifted))))
@@ -258,7 +280,7 @@
                   (cond-> out made (assoc-in [kind (label source-id)] made))]))
         [_ _ out] (reduce slot [taken-cues taken-effects {}]
                           (concat (map (fn [id] [:dark id]) refused)
-                                  (keep (fn [id] (when (get-in lifted [:heads (label id)]) [:twin id])) (keys cues))))]
+                                  (map (fn [id] [:twin id]) (keys cues))))]
     (assoc lifted :dark (:dark out) :twins (:twin out))))
 
 (defn- target-model-of [target]
@@ -272,8 +294,16 @@
         source-rig (:rig source-model)
         role-map (roles/role-map source-rig)
         ids (into (rig-identifiers source-rig) (rig-identifiers (:rig target-model)))
+        source (assoc source-model :instances {} :assignments [])
+        source-plan (delay (let [patch (render/compile-patch (:fixtures source-rig))
+                                 meter (capacity/prepare patch)]
+                             {:patch patch
+                              :meter meter
+                              :budget (when (budget/enabled? source)
+                                        (budget/prepare-frame-context nil source patch meter))}))
         lifted (->> (lift-definitions {:source source-model :role-groups (:groups role-map)
-                                       :target-groups (roles/groups (:rig target-model)) :ids ids})
+                                       :target-groups (roles/groups (:rig target-model)) :ids ids
+                                       :source-count (fn [cue params] (patch-wide-source-count source @source-plan cue params))})
                     check-on-target
                     (dark-slots (:registry source-model)))
         held (set (keys (:dark lifted)))
@@ -291,7 +321,7 @@
              :absent (vec (sort-by label (distinct (keep #(when (= :role-absent (:reason %)) (:role %)) report))))}
      :definitions {:effects (vec (keep (fn [[id e]] (when (used-effects id) e)) (:effects lifted)))
                    :cues (vec (vals (:cues lifted)))}
-     :heads (:heads lifted)
+     :source-counts (:source-counts lifted)
      :carried (into #{} (map (comp label :id)) (vals (:cues lifted)))
      :dark (:dark lifted)
      :twins (:twins lifted)
@@ -309,31 +339,44 @@
       (vec (if (map? page) (or (:cue-ids page) (vals (:cells page))) page)))
     :else (or (:cue-ids scope) (get scope "cue-ids"))))
 
+(defn- source-cap [config]
+  (when-some [limit (:max-lit config)]
+    {:limit limit :params (get-in config [:launch :params])}))
+
 (defn- place
   "How cue-id plays on the target under limit: [:carried id], [:dark id],
-  [:twin id] (held dark: it lights more source heads than limit) or [:dropped]."
-  [ctx limit cue-id]
+  [:twin id] (over the cap), [:unavailable id] (unavailable source forecast)
+  or [:dropped]. A held cue with no valid twin has no target ID."
+  [ctx {:keys [limit params]} cue-id]
   (let [l (label cue-id)
-        heads (get-in ctx [:heads l])]
+        carried? (contains? (:carried ctx) l)
+        twin (get-in ctx [:twins l :cue :id])
+        capped? (and carried? (some? limit))
+        source-count (when capped?
+                       (let [count-source (get-in ctx [:source-counts l])]
+                         (if (fn? count-source) (count-source params) count-source)))]
     (cond
-      (and (contains? (:carried ctx) l) limit heads (> heads limit) (get-in ctx [:twins l]))
-      [:twin (get-in ctx [:twins l :cue :id])]
-      (contains? (:carried ctx) l) [:carried cue-id]
+      (and capped? (nil? source-count)) [:unavailable twin]
+      (and source-count (> source-count limit)) [:twin twin]
+      carried? [:carried cue-id]
       (get-in ctx [:dark l]) [:dark cue-id]
       :else [:dropped])))
 
 (defn- retarget-scope
   "[scope reports lit?] for an auto scope under limit; scope is nil when it
   names nothing the target can hold."
-  [ctx where limit scope]
+  [ctx where cap scope]
   (let [ids (scope-ids ctx scope)
-        placed (map #(vector % (place ctx limit %)) ids)
+        limit (:limit cap)
+        placed (map #(vector % (place ctx cap %)) ids)
         of (fn [k] (vec (keep (fn [[id [p]]] (when (= k p) id)) placed)))
-        kept (vec (keep (fn [[_ [p id]]] (when-not (= :dropped p) id)) placed))
+        kept (vec (keep (fn [[_ [_ id]]] id) placed))
         converted? (not (and (map? scope) (or (contains? scope :cue-ids) (contains? scope "cue-ids"))))
         reports (cond-> []
                   (seq (of :dark)) (conj (assoc where :reason :slot-held-dark :cues (of :dark)))
                   (seq (of :twin)) (conj (assoc where :reason :exceeds-max-lit-on-source :max-lit limit :cues (of :twin)))
+                  (seq (of :unavailable)) (conj (assoc where :reason :source-lit-count-unavailable
+                                                       :max-lit limit :cues (of :unavailable)))
                   (seq (of :dropped)) (conj (assoc where :reason :cue-not-carried :cues (of :dropped)))
                   (and converted? (seq kept)) (conj (assoc where :reason :scope-listed)))]
     [(when (seq kept) {:cue-ids kept}) reports (boolean (seq (of :carried)))]))
@@ -341,15 +384,16 @@
 (defn- configure-auto [ctx where {:keys [configuration] :as arguments}]
   (if (false? (:enabled? configuration))
     [arguments []]
-    (let [top-limit (:max-lit configuration)
+    (let [cap (source-cap configuration)
           source-scope (:scope configuration)
-          [scope top-reports top-lit?] (retarget-scope ctx where top-limit source-scope)
+          [scope top-reports top-lit?] (retarget-scope ctx where cap source-scope)
           sections (:sections configuration)
           results (mapv (fn [i {:keys [config] :as section}]
                           (let [where (assoc where :section (:id section i))
-                                limit (:max-lit config top-limit)]
-                            (if (or (contains? config :scope) (not= limit top-limit))
-                              (let [[s r lit?] (retarget-scope ctx where limit (:scope config source-scope))]
+                                effective (sections/effective-config configuration section)
+                                section-cap (source-cap effective)]
+                            (if (or (contains? config :scope) (not= section-cap cap))
+                              (let [[s r lit?] (retarget-scope ctx where section-cap (:scope effective))]
                                 [(when s (assoc-in section [:config :scope] s)) r lit? (nil? s)])
                               [section [] top-lit? false])))
                         (range) sections)

@@ -253,6 +253,117 @@
     (is (= [(auto :groove :reason :exceeds-max-lit-on-source :max-lit 6 :cues [:wash-color])]
            report))))
 
+(defn- with-global-wash [model selector]
+  (-> model
+      (update :registry registry/publish :effects {:id :global-wash :version 1
+                                                  :params {:level {:type :number :default 1.0 :bounds [0 1]}}
+                                                  :outputs {:dimmer {:op :param :key :level} :color [1.0 1.0 1.0]}})
+      (update :registry registry/publish :cues (cond-> {:id :global-wash :effect-id :global-wash
+                                                       :params {:level 0.0} :saved-params {:level 1.0}}
+                                                selector (assoc :selector selector)))))
+
+(defn- captured-replays [p source configuration]
+  (let [ctx (retarget/prepare source :pars)
+        model (assoc (retarget/target-model ctx) :transport (:transport source))
+        configure #(assoc-in % [:calls 0 :arguments :configuration] configuration)
+        source-replay #(rehearsal/run-take p {:model source :decide configure})
+        target-replay #(rehearsal/run-take p {:model model :decide (comp (partial retarget/retarget-suggestion ctx source)
+                                                                      configure)})
+        record #(retarget/retarget source :pars (mapv configure (rr/decisions p)))]
+    {:source (source-replay) :target (target-replay) :record (record)
+     :repeat-target target-replay :repeat-record record}))
+
+(defn- captured-max-lit [frames]
+  (reduce max 0 (map (comp count :lit) frames)))
+
+(defn- pars-with-motion-only-head [p]
+  (-> (reference/model :pars)
+      (assoc :transport (:transport (rr/source-model p)))
+      (update-in [:rig :fixtures] conj {:id :motion-only :universe 1 :address 500
+                                        :channels {:pan 1}})))
+
+(deftest patch-wide-cues-inherit-the-source-lit-limit
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 2}]})
+        settings {:enabled? true :seed 670 :scope {:cue-ids [:global-wash]}
+                  :interval {:beats 1} :launch {:mode :timed :duration {:beats 1}}}
+        sections [{:id :wide :length {:bars 1} :max-run 1 :transition :cut}
+                  {:id :tight :length {:bars 1} :max-run 1 :transition :cut :config {:max-lit 6}}]]
+    (doseq [[selector wide-limit] [[:all 32] [nil nil]]]
+      (testing (if selector "explicit :all under a wider cap" "implicit patch-wide selection without a cap")
+        (let [source (with-global-wash (rr/source-model p) selector)
+              configuration (cond-> (assoc settings :sections sections) wide-limit (assoc :max-lit wide-limit))
+              {:keys [record target repeat-target repeat-record] source-take :source}
+              (captured-replays p source configuration)
+              section-lit (fn [take id] (captured-max-lit (filter #(= id (:auto-section %)) (:frames take))))]
+          (doseq [take [source-take target]]
+            (is (= {} (:status take)))
+            (is (= [:accepted] (mapv #(get-in % [:receipts "configure_auto" :status]) (:agent take))))
+            (is (some #(= :tight (:auto-section %)) (:frames take)))
+            (is (= 0 (section-lit take :tight))))
+          (is (< 6 (section-lit source-take :wide)))
+          (is (= 6 (section-lit target :wide)))
+          (is (some #(= :global-wash-held-dark (:cue-id %)) (:auto-launches target)))
+          (is (= [(auto :groove :section :tight :reason :exceeds-max-lit-on-source :max-lit 6 :cues [:global-wash])]
+                 (filterv #(= :exceeds-max-lit-on-source (:reason %)) (:report record))))
+          (is (= {:cue-ids [:global-wash-held-dark]}
+                 (get-in record [:decisions 0 :calls 0 :arguments :configuration :sections 1 :config :scope])))
+          (assert-private record source)
+          (is (= record (repeat-record)))
+          (is (= (rr/output-digest target) (rr/output-digest (repeat-target)))))))))
+
+(deftest a-patch-wide-cap-counts-source-emitters
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 2}]})
+        source (with-global-wash (pars-with-motion-only-head p) :all)
+        configuration {:enabled? true :seed 670 :scope {:cue-ids [:global-wash]} :max-lit 6
+                       :interval {:beats 1} :launch {:mode :timed :duration {:beats 1}}}
+        {:keys [record target] source-take :source} (captured-replays p source configuration)]
+    (is (= 7 (count (get-in source [:rig :fixtures]))))
+    (doseq [take [source-take target]]
+      (is (= {} (:status take)))
+      (is (= 6 (captured-max-lit (:frames take)))))
+    (is (empty? (:report record)))))
+
+(deftest a-patch-wide-cap-uses-fixed-section-launch-parameters
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 2}]})
+        source (with-global-wash (rr/source-model p) :all)
+        configuration {:enabled? true :seed 670 :scope {:cue-ids [:global-wash]} :max-lit 6
+                       :interval {:beats 1} :launch {:mode :timed :duration {:beats 1} :params {:level 0.0}}
+                       :sections [{:id :black :length {:bars 1} :max-run 1 :transition :cut}
+                                  {:id :bright :length {:bars 1} :max-run 1 :transition :cut
+                                   :config {:launch {:params {:level 1.0}}}}]}
+        {:keys [record target] source-take :source} (captured-replays p source configuration)]
+    (doseq [take [source-take target]]
+      (is (= {} (:status take)))
+      (is (= 0 (captured-max-lit (:frames take)))))
+    (is (= {:cue-ids [:global-wash]}
+           (get-in record [:decisions 0 :calls 0 :arguments :configuration :scope])))
+    (is (= {:cue-ids [:global-wash-held-dark]}
+           (get-in record [:decisions 0 :calls 0 :arguments :configuration :sections 1 :config :scope])))
+    (is (= [(auto :groove :section :bright :reason :exceeds-max-lit-on-source :max-lit 6 :cues [:global-wash])]
+           (filterv #(= :exceeds-max-lit-on-source (:reason %)) (:report record))))))
+
+(deftest a-refused-patch-wide-source-launch-stays-dark-under-a-cap
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 2}]})
+        source (with-global-wash (pars-with-motion-only-head p) :all)
+        effect (get-in source [:registry :effects :global-wash])
+        ;; A source fixture is explicitly named for the color write, so the
+        ;; source refuses the launch. The lifted cue loses the effect targets.
+        source (update source :registry registry/publish :effects
+                       (assoc effect :version 2 :targets [:motion-only]))
+        configuration {:enabled? true :seed 670 :scope {:cue-ids [:global-wash]} :max-lit 6
+                       :interval {:beats 1} :launch {:mode :timed :duration {:beats 1}}}
+        {:keys [record target] source-take :source} (captured-replays p source configuration)]
+    (doseq [take [source-take target]]
+      (is (= {} (:status take)))
+      (is (= [:accepted] (mapv #(get-in % [:receipts "configure_auto" :status]) (:agent take))))
+      (is (= 0 (captured-max-lit (:frames take)))))
+    (is (empty? (:auto-launches source-take)))
+    (is (= #{:global-wash-held-dark} (set (map :cue-id (:auto-launches target)))))
+    (is (= [(auto :groove :reason :source-lit-count-unavailable :max-lit 6 :cues [:global-wash])
+            (auto :groove :reason :all-slots-dark)]
+           (:report record)))
+    (assert-private record source)))
+
 (deftest a-role-the-target-lacks-is-reported-and-left-dark
   (let [target (assoc (reference/model :movers-pars) :rig (roles/assign (showcase-rig/rig) {:side.wash [:wash-1 :wash-2]}))
         record (rr/record club target)]
