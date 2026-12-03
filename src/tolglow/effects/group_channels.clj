@@ -8,6 +8,8 @@
 
 (def ^:private settings-path [:settings :effect-group-channels])
 
+(def ^:private level-openings-path [:control ::level-openings])
+
 (def ^:private defaults {:manual [] :overlays {} :active-overlay nil})
 
 (def ^:private selector-keys {:fixtures :fixture-ids :categories :categories :cue-pages :page-ids})
@@ -120,6 +122,27 @@
       (when (and (= :effect-group-level kind) (level-address? address))
         address))))
 
+(defn level-opening
+  "Identity of the current group at this address within the show epoch."
+  [model address]
+  (get-in model (conj level-openings-path address) 0))
+
+(defn without-level-openings [model]
+  (update model :control dissoc ::level-openings))
+
+(defn- level-addresses [{:keys [manual overlays]}]
+  (into (into #{} (map (fn [{:keys [group]}] [:manual (:id group)])) (manual-entries manual))
+        (for [[kind groups] overlays group groups] [kind (:id group)])))
+
+(defn- track-level-openings [model before after]
+  (let [addresses (level-addresses after)
+        opened (set/difference addresses (level-addresses before))
+        retained (select-keys (get-in model level-openings-path) addresses)
+        openings (into retained (map (fn [address] [address (inc (:revision model))])) opened)]
+    (if (seq openings)
+      (assoc-in model level-openings-path openings)
+      (without-level-openings model))))
+
 (defn level-channel
   "A configured group and its level, independent of the visible mixer overlay."
   [model address]
@@ -227,7 +250,9 @@
             next-model (if (= current config) model
                            (reduce (fn [m id] (update-in m [:instances id] dissoc ::manual-group))
                                    (assoc-in model settings-path config) (orphaned-placements model config)))]
-          (transition model (if (identical? model next-model) model (track-configured-levels model next-model))
+          (transition model (if (identical? model next-model)
+                              model
+                              (track-configured-levels model (track-level-openings next-model current config)))
                     :effect-groups/configured {:active-overlay (:active-overlay config)}))
 
       :effect-groups/overlay-set

@@ -1813,9 +1813,12 @@
                   :message "An explicit edit target requires a trusted mixer gesture"})}
 
     (and (= :gesture/begin (:op payload))
-         (contains? payload ::x-touch/target-generation)
-         (not= (::x-touch/target-generation payload)
-               (get-in model [:control :edit-history :generations (first (device-gesture-key payload authority))] 0)))
+         (or (and (contains? payload ::x-touch/target-generation)
+                  (not= (::x-touch/target-generation payload)
+                        (get-in model [:control :edit-history :generations (first (device-gesture-key payload authority))] 0)))
+             (and (contains? payload ::x-touch/group-opening)
+                  (not= (::x-touch/group-opening payload)
+                        (group-channels/level-opening model (group-channels/level-edit-address (:edit-target payload)))))))
     {:model model :events []
      :ack (merge (select-keys model [:show-id :epoch :revision])
                  {:status :rejected :command-id (:command-id payload) :code :target-changed
@@ -5766,7 +5769,7 @@
                                                              deferred? (or quantized?
                                                                            (and x-touch? gesture?
                                                                                 (or (= :gesture/sample (:op command))
-                                                                                    (contains? command ::x-touch/target-generation))))
+                                                                                    (::x-touch/retried-begin? command))))
                                                              history? (and push-source (= push-source (:source command))
                                                                            (#{:history/undo :history/redo} (:op command)))
                                                              staged-action? (and push-source (= push-source (:source command))

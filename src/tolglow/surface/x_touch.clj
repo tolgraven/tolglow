@@ -129,6 +129,18 @@
 (defn- target-generation [model {:keys [edit-target instance-id param]}]
   (get-in model [:control :edit-history :generations (or edit-target [:instance-param instance-id param])] 0))
 
+(defn- fence-fader-begins [{:keys [state commands] :as result}]
+  (cond-> result
+    (seq commands)
+    (update :commands
+            (fn [commands]
+              (mapv (fn [{:keys [op control-id] :as command}]
+                      (if (= :gesture/begin op)
+                        (merge command (select-keys (get-in state [:encoder-gestures control-id])
+                                                    [::target-generation ::group-opening]))
+                        command))
+                    commands)))))
+
 (defn- touch-fader [options state model envelope strip]
   (if (contains? (:touches state) strip)
     (changed state)
@@ -139,9 +151,10 @@
                      (when (and row (= (:key row) (get (:shown state) strip))) (:fader row))))
           state (assoc-in state [:touches strip] target)]
       (if-let [selection (when (:operator-gestures? options) (gesture-target model target))]
-        (gesture/start state (fader-control-id strip)
-                       (assoc selection :encoder strip ::target-generation (target-generation model selection))
-                       envelope false)
+        (let [selection (cond-> (assoc selection :encoder strip ::target-generation (target-generation model selection))
+                          (= :group-level (:kind target))
+                          (assoc ::group-opening (groups/level-opening model (:channel-id target))))]
+          (fence-fader-begins (gesture/start state (fader-control-id strip) selection envelope false)))
         (changed state)))))
 
 (defn- release-fader [state envelope strip]
@@ -211,7 +224,7 @@
       ;; The owner never queued this Begin. Keep the captured position and
       ;; any physical lift until a refresh can retry the same gesture.
       (update-in result (into [:state] path) assoc :status :retrying
-                 ::begin-retry (assoc command ::target-generation (::target-generation active)))
+                 ::begin-retry (assoc command ::retried-begin? true))
 
       (= :gesture/begin op) (drain-fader-positions result)
       :else result)))
@@ -530,15 +543,15 @@
                   (let [result (gesture/reconcile state)]
                     (if (identical? state (:state result))
                       result
-                      (assoc (drain-fader-positions result) :refresh-model? true))))
+                      (assoc (fence-fader-begins (drain-fader-positions result)) :refresh-model? true))))
      :resume-gesture-begins (fn [state model ending-controls {:keys [type strip pressed?]}]
                               (let [lifting (when (and (= :touch type) (not pressed?)) (fader-control-id strip))
                                     lifting (when-not (::buffered-write (gesture/active state lifting)) lifting)]
-                                (gesture/resume-begins state model ending-controls lifting)))
+                                (fence-fader-begins (gesture/resume-begins state model ending-controls lifting))))
      :ack (fn [state command ack]
             (cond
               (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel} (:op command))
-              (acknowledge-fader state command ack)
+              (fence-fader-begins (acknowledge-fader state command ack))
 
               (:gesture-id command)
               (let [result (bindings/acknowledge-hold (:holds state) (:gesture-id command) ack)]

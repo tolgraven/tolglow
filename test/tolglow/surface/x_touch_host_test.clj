@@ -509,6 +509,35 @@
         (is (= level (first (mixer-levels h)))))
       (finally (show/stop! runtime)))))
 
+(deftest a-first-touch-is-fenced-to-the-original-group-opening
+  (doseq [replace-touched-group? [false true]]
+    (let [{:keys [runtime time input! receive! tick!] :as h} (harness)]
+      (try
+        (let [{:keys [main refresh!]} (desk! h)
+              original-groups (get-in (model-of h) [:settings :effect-group-channels :manual])
+              configure! (fn [manual] (show/submit! runtime {:op :effect-groups/configure :config {:manual manual}}))
+              motors #(filterv (fn [bytes] (= 0xe0 (first bytes))) (take-sent! h :main))]
+          (is (empty? (get-in (model-of h) [:control :edit-history :generations])))
+          (motors)
+          (if replace-touched-group?
+            (do (configure! []) (configure! original-groups))
+            (configure! (conj original-groups {:id :spare :level 0.3})))
+          (with-redefs-fn {#'show/now-ms (constantly @time) #'show/device-command-wait-ms 1}
+            #(receive! :main [0x90 104 127] [0xe0 0 24] [0x90 104 0]))
+          (is (empty? (motors)))
+          (tick!)
+          (refresh!)
+          (let [expected (if replace-touched-group? 1.0 (/ 3072.0 16383.0))]
+            (is (= expected (first (mixer-levels h))))
+            (is (= (if replace-touched-group? [[0xe0 127 127]] [[0xe0 0 24]]) (motors)))
+            (is (= (if replace-touched-group? [] [expected])
+                   (mapv :after (rest (:nodes (show/operator-history runtime)))))))
+          (is (empty? (get-in (device-session/snapshot main) [:local :touches])))
+          (is (empty? (get-in (model-of h) [:control :edit-history :open])))
+          (input! :main [0x90 104 127] [0xe0 0 40] [0x90 104 0])
+          (is (= (/ 5120.0 16383.0) (first (mixer-levels h)))))
+        (finally (show/stop! runtime))))))
+
 (deftest mixer-gestures-require-the-device-and-do-not-cross-an-epoch
   (let [{:keys [runtime input! receive! tick!] :as h} (harness)]
     (try

@@ -642,6 +642,7 @@
                   (cond-> (:knobs model) (update :knobs knobs/saved-state))
                   cue-timing/without-queue
                   cue-staging/without-stages
+                  group-channels/without-level-openings
                   prepare-control-history
                   (cond-> (contains? (:extensions model) (peek timeline/window-path))
                     (update :extensions dissoc (peek timeline/window-path)))
@@ -703,7 +704,8 @@
           [:current-model] "Current model needs valid epoch/revision")
   ;; Device sessions never survive a restore, so every surface loads detached.
   ;; Document validation also repairs an older saved auto config (restore-auto).
-  (let [saved (-> (:model (validate-document! document)) cue-timing/without-queue cue-staging/without-stages saved-audio/restore validate-model audio-return/disarm
+  (let [saved (-> (:model (validate-document! document)) cue-timing/without-queue cue-staging/without-stages
+                  group-channels/without-level-openings saved-audio/restore validate-model audio-return/disarm
                   surface/detach-all)
         epoch (inc (max (:epoch current-model) (:epoch saved)))
         ordered (sort-by (juxt :order :id) (vals (:instances saved)))

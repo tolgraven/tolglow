@@ -197,7 +197,8 @@ feedback resumes at the committed position after the owner acknowledges the
 release. A quick retouch keeps its latest absolute position while the
 preceding release settles. If the owner queue is full when that retouch
 begins, the surface retries during a refresh. A later write to the target
-or a show change clears the pending position.
+or a show change clears the pending position. Deleting a group retires
+its pending touches even if a new group uses the same ID.
 
 **Scribble strips.** Row 1 names the strip (or the encoder item in PLUG-IN
 and USER), row 2 shows the value the encoder controls, else the fader's.
