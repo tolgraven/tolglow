@@ -1,0 +1,15 @@
+{
+  "version": "156.0.8078.79",
+  "viewport": {
+    "width": 1336,
+    "height": 900
+  },
+  "writes": [
+    "POST",
+    "POST"
+  ],
+  "incoming": 61,
+  "navigations": 1,
+  "sockets": 1,
+  "restoredMatchesSaved": true
+}
