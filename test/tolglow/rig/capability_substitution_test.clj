@@ -653,17 +653,188 @@
               (is (= (vec (repeat 5 [[0 0 255]])) (captured-rgb matrix [:wash-4] output)))
               (is (not= (get-in extruded [:effect :outputs]) (get-in unrolled [:effect :outputs]))))))))))
 
-(deftest saved-density-orders-expand-to-include-unroll
-  (doseq [[saved expanded] [[[:blocks] [:blocks :sample-point :extrude :sample-row :unroll]]
-                           [[:blocks :sample-point] [:blocks :sample-point :extrude :sample-row :unroll]]
-                           [[:sample-point :blocks] [:sample-point :blocks :extrude :sample-row :unroll]]
-                           [[:sample-row :extrude :sample-point :blocks]
-                            [:sample-row :extrude :sample-point :blocks :unroll]]]]
-    (let [pair [:wash :tube]
-          value {:schema "xrig-rules/1" :overrides {pair {:density saved}}}]
-      (is (= expanded (get-in (rules/settings value) [:overrides pair :density])))
-      (is (empty? (:overrides (rules/edit-settings value {:fixture-pair pair :attribute :density
-                                                          :expected-order saved :order nil})))))))
+(defn- axis-chase [groups period]
+  (apply fx/effect :axis-chase {}
+         (mapcat (fn [[step targets]]
+                   (when (seq targets)
+                     [(fx/color [1 0 0] {:targets targets})
+                      (fx/intensity (fx/pulse {:period {:beats period} :duty (/ 1.0 period)
+                                               :phase (- (/ step (double period))) :high 0.6})
+                                    {:targets targets})]))
+                 (map-indexed vector groups))))
+
+
+(defn- matrix-slices [spec ids axis]
+  (let [rows (mapv (fn [row]
+                     (mapv #(ids (layouts/grid-wire-index spec row %)) (range (:columns spec))))
+                   (range (:rows spec)))]
+    (case axis
+      :row rows
+      :column (apply mapv vector rows))))
+
+
+(defn- with-projection-first [model]
+  (let [pair [[:pixel-layout :grid] [:pixel-layout :path]]
+        builtin (get-in rules/table [:rows :density])
+        order (into [:project-dominant-axis] (remove #{:project-dominant-axis}) builtin)]
+    (update-in model [:settings rules/settings-scope]
+               rules/edit-settings {:fixture-pair pair :attribute :density :order order})))
+
+
+(deftest a-matrix-chase-projects-its-one-varying-axis-at-the-authored-beats
+  (let [beats [0.25 0.999 1.001 1.25 2.25 3.25 4.25]
+        bystander {:effect (fx/effect :projection-bystander {:targets [:wash-4]}
+                                       (fx/color [0 0 1]) (fx/intensity 0.4))
+                   :cue {:id :bystander-cue :version 1 :effect-id :projection-bystander :effect-version 1}}]
+    (doseq [serpentine? [false true]
+            [axis count expected] [[:column 4 [0 0 1 1 2 3 0]] [:row 3 [0 0 1 1 2 nil 0]]]]
+      (testing (str axis " with serpentine wiring " serpentine?)
+        (let [spec (assoc matrix-spec :serpentine? serpentine?)
+              matrix (pixel-layout-model spec)
+              strip (pixel-layout-model (assoc strip-spec :pixels count))
+              matrix-ids (layout-heads matrix :matrix)
+              strip-ids (layout-heads strip :strip)
+              definition (axis-chase (matrix-slices spec matrix-ids axis) 4)
+              direct (axis-chase (mapv vector strip-ids) 4)
+              request (layout-request matrix :matrix :strip definition {:group-id :matrix-pixels})
+              original (substitution/candidates strip request)
+              preferred (substitution/candidates (with-projection-first strip) request)
+              projection (first (:candidates preferred))
+              refs (if (= axis :column) [0 1 2 3] (if serpentine? [0 7 8] [0 4 8]))
+              expected-rgb (mapv (fn [active]
+                                   (mapv #(if (= % active) [153 0 0] [0 0 0]) (range count)))
+                                 expected)]
+          (is (= (if (= axis :column) [:sample-row :project-dominant-axis] [:project-dominant-axis])
+                 (mapv :id (:candidates original))) (pr-str (dissoc original :candidates)))
+          (is (= :project-dominant-axis (:default preferred)))
+          (is (= (mapv matrix-ids refs) (mapv :source-id (:report projection))))
+          (is (= (repeat count axis) (map :axis (:report projection))))
+          (is (= strip-ids (:target-ids preferred)))
+          (is (= (set strip-ids) (set (keys (:predicted-look projection)))))
+          (is (= strip-ids (get-in projection [:cue :selector :fixture-ids])))
+          (when projection
+            (doseq [bpm [60 120]]
+              (let [capture (fn [model launch]
+                              (varied-tempo-capture model bpm
+                                                    [bystander (assoc launch :launch-ms 3003)]
+                                                    beats))
+                    source (capture matrix request)
+                    oracle (capture strip (assoc projection :effect direct))
+                    projected (capture strip (assoc projection :studio? true))]
+                (is (= expected-rgb (captured-rgb matrix (mapv matrix-ids refs) source)))
+                (is (= expected-rgb (captured-rgb strip strip-ids projected)))
+                (is (= (mapv :packets oracle) (mapv :packets projected)))
+                (is (every? #{[[0 0 255]]} (captured-rgb strip [:wash-4] projected)))))))))))
+
+
+(deftest axis-projection-and-row-sampling-have-independent-eligibility-and-coverage
+  (let [spec (assoc matrix-spec :rows 4)
+        matrix (pixel-layout-model spec)
+        strip (pixel-layout-model strip-spec)
+        rows (matrix-slices spec (layout-heads matrix :matrix) :row)
+        strip-ids (layout-heads strip :strip)
+        definition (axis-chase [[] (rows 1) (rows 2) []] 4)
+        request (layout-request matrix :matrix :strip definition {:group-id :matrix-pixels})
+        expect (fn [model options accepted rejected targets]
+                 (let [result (substitution/candidates model (merge request options))]
+                   (is (= accepted (:default result)) (pr-str (dissoc result :candidates)))
+                   (is (= targets (:target-ids result)))
+                   (is (= rejected (mapv (juxt :id :reason) (:rejected result))))
+                   result))
+        sparse (subvec strip-ids 1 3)]
+    (let [result (expect strip {} :project-dominant-axis [[:sample-row :ambiguous-sample-row]] sparse)]
+      (is (= [1 2] (mapv :row (get-in result [:candidates 0 :report]))))
+      (is (= (set sparse) (set (keys (get-in result [:candidates 0 :predicted-look]))))))
+    (expect strip {:sample-row 0} :project-dominant-axis [[:sample-row :no-layout-sample-output]] sparse)
+    (expect strip {:sample-row 1} :sample-row [] strip-ids)
+    (expect (with-projection-first strip) {:sample-row 1} :project-dominant-axis [] sparse)
+    (doseq [row [-1 4 nil 0.5]]
+      (is (= :invalid-sample-row (:reason (substitution/candidates strip (assoc request :sample-row row))))))))
+
+
+(deftest axis-projection-declines-flat-mixed-and-unrepresentable-patterns
+  (let [matrix (pixel-layout-model matrix-spec)
+        strip (pixel-layout-model strip-spec)
+        matrix-ids (layout-heads matrix :matrix)
+        rows (matrix-slices matrix-spec matrix-ids :row)
+        columns (matrix-slices matrix-spec matrix-ids :column)
+        diagonal (reduce (fn [groups [r c]]
+                           (update groups (mod (+ r c) 4) conj (get-in rows [r c])))
+                         [[] [] [] []] (for [r (range 3) c (range 4)] [r c]))
+        decide (fn [target definition]
+                 (substitution/candidates (with-projection-first target)
+                                          (layout-request matrix :matrix :strip definition
+                                                          {:group-id :matrix-pixels})))
+        flat (axis-chase [matrix-ids] 4)
+        dark (assoc-in (axis-chase columns 4) [:outputs 1 :value] (:value (fx/intensity 0)))
+        black (update (axis-chase columns 4) :outputs
+                      #(mapv (fn [entry] (if (= :color (:attribute entry))
+                                          (assoc entry :value (:value (fx/color [0 0 0]))) entry)) %))]
+    (doseq [definition [flat black
+                        (update dark :outputs conj (fx/intensity 0 {:targets matrix-ids}))
+                        (axis-chase diagonal 4)]]
+      (let [result (decide strip definition)]
+        (is (= [:sample-row] (mapv :id (:candidates result))))
+        (is (= [{:reason :no-provable-dominant-axis :id :project-dominant-axis}] (:rejected result)))))
+    (let [result (decide (pixel-layout-model (assoc strip-spec :pixels 3)) (axis-chase columns 4))]
+      (is (= :projection-axis-length-mismatch (:reason result)))
+      (is (= [{:reason :projection-axis-length-mismatch :axis :column :id :project-dominant-axis}]
+             (:rejected result))))
+    (let [definition (axis-chase columns 4)
+          stateful (assoc-in definition [:outputs 1 :value]
+                             (:value (fx/intensity (fx/pulse {:period {:beats 4}
+                                                             :phase-reference :launch}))))]
+      (is (= :unsupported-layout-effect (:reason (decide strip stateful)))))))
+
+
+(deftest saved-density-orders-expand-to-include-layout-options
+  (let [builtin (get-in rules/table [:rows :density])]
+    (doseq [saved [[:blocks]
+                   [:blocks :sample-point]
+                   [:sample-point :blocks]
+                   [:sample-row :extrude :sample-point :blocks]
+                   [:unroll :extrude :blocks :sample-point :sample-row]]]
+      (let [pair [:wash :tube]
+            value {:schema "xrig-rules/1" :overrides {pair {:density saved}}}
+            expanded (into saved (remove (set saved)) builtin)]
+        (is (= expanded (get-in (rules/settings value) [:overrides pair :density])))
+        (is (empty? (:overrides (rules/edit-settings value {:fixture-pair pair :attribute :density
+                                                            :expected-order saved :order nil}))))))))
+
+
+(deftest the-previous-complete-density-order-can-still-be-submitted
+  (let [pair [[:pixel-layout :path] [:pixel-layout :grid]]
+        old [:unroll :extrude :blocks :sample-point :sample-row]
+        old-saved (conj old :project-dominant-axis)
+        changed (into [:project-dominant-axis] old)
+        edit {:fixture-pair pair :attribute :density :expected-order nil :order old}
+        initial (rules/edit-settings nil edit)
+        revised (rules/edit-settings initial (assoc edit :expected-order old :order changed))
+        old-reordered [:extrude :unroll :blocks :sample-point :sample-row]
+        unconditional (assoc (dissoc edit :expected-order) :order old-reordered)
+        middle [:unroll :project-dominant-axis :extrude :blocks :sample-point :sample-row]
+        row-first [:sample-row :unroll :extrude :blocks :sample-point]
+        current (fn [settings] (get-in settings [:overrides pair :density]))]
+    (is (= old-saved (current initial)))
+    (is (= changed (current revised)))
+    (is (= (conj old-reordered :project-dominant-axis) (current (rules/edit-settings nil unconditional))))
+    (is (= (into [:project-dominant-axis] old-reordered)
+           (current (rules/edit-settings revised unconditional))))
+    (is (= (into [:project-dominant-axis] row-first)
+           (current (rules/edit-settings (rules/edit-settings revised (assoc unconditional :order middle))
+                                         (assoc unconditional :order row-first)))))
+    (is (= (conj row-first :project-dominant-axis)
+           (current (rules/edit-settings initial (assoc unconditional :order row-first)))))
+    (let [row-then-project [:sample-row :project-dominant-axis :unroll :extrude :blocks :sample-point]
+          customized (rules/edit-settings initial (assoc unconditional :order row-then-project))]
+      (is (= (conj old-reordered :project-dominant-axis)
+             (current (rules/edit-settings customized unconditional)))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"saved order changed"
+                          (rules/edit-settings revised (assoc edit :expected-order old))))
+    (doseq [partial [(pop old) (assoc old 4 :blocks)]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exactly once"
+                            (rules/edit-settings nil (assoc edit :order partial)))))))
+
 
 (deftest calibrated-zoom-translates-degrees-in-dmx-order
   (let [definition (effect 0.75)
@@ -968,7 +1139,7 @@
         density-row [:settings rules/settings-scope :overrides pair :density]
         legacy [:blocks]
         expanded [:blocks :sample-point]
-        reordered [:sample-point :blocks :extrude :sample-row :unroll]
+        reordered [:sample-point :blocks :extrude :sample-row :unroll :project-dominant-axis]
         model (assoc-in (target-model typed-target) [:settings rules/settings-scope]
                         {:schema "xrig-rules/1" :overrides {pair {:density legacy}
                                                           other-pair {:zoom footprint-order}}})]
@@ -1025,8 +1196,8 @@
         matrix (pixel-layout-model matrix-spec)
         layout-pair [[:pixel-layout :path] [:pixel-layout :grid]]
         typed-pair [:pixel-layout/path :pixel-layout/grid]
-        preferred [:unroll :extrude :blocks :sample-point :sample-row]
-        typed-order [:blocks :extrude :sample-point :unroll :sample-row]
+        preferred [:unroll :extrude :blocks :sample-point :sample-row :project-dominant-axis]
+        typed-order [:blocks :extrude :sample-point :unroll :sample-row :project-dominant-axis]
         definition (fx/effect :preferred-layout-look {} (fx/color [1 0 0]))
         request (layout-request source :strip :matrix definition {:group-id :strip-pixels})
         typed (fn [model id type]

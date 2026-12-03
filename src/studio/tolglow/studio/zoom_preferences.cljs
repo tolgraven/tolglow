@@ -28,7 +28,8 @@
    :sample-point ["Sample pixel positions" "Use selected source pixels on individual target fixtures."]
    :extrude ["Extrude the strip" "Repeat the strip across each matrix row."]
    :sample-row ["Sample a matrix row" "Use one matrix row to drive the strip."]
-   :unroll ["Unroll the strip" "Follow the strip across alternating matrix rows."]})
+   :unroll ["Unroll the strip" "Follow the strip across alternating matrix rows."]
+   :project-dominant-axis ["Project the dominant axis" "Keep a beat-synced pulse chase that varies along just one axis of the matrix."]})
 
 (def ^:private view-path [:server-projection :view])
 

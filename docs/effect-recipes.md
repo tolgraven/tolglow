@@ -351,7 +351,7 @@ and `strip-cue` are the authored effect and cue on the strip.
 carries one logical row back to strip wire order. Both follow the grid's
 `column-step` and honor reversed wire order on odd serpentine rows. Row
 indices start at zero. Omit `:sample-row` for the unique middle row of an
-odd-height matrix. An even-height matrix requires a row choice.
+odd-height matrix. An even-height matrix requires a row choice for this candidate.
 
 `:unroll` follows one path across the matrix. It starts at the grid origin,
 follows `column-step` on even rows, and reverses direction on odd rows. The
@@ -361,6 +361,17 @@ source center using `index / (pixel-count - 1)` on each path. A tie goes to
 the earlier strip pixel. The open strip needs at least two pixels and the grid needs
 at least two rows and columns. Strip-to-matrix unroll requires at least as
 many matrix pixels as strip pixels.
+
+`:project-dominant-axis` maps a matrix chase to the strip along its one varying
+logical axis. The first supported case uses distinct, one-beat dimmer pulses
+with the same whole-beat period and a constant nonblack colour at the lit
+positions. Use `fx/pulse` with its elapsed clock, a duty of one beat divided by
+the period, and phase offsets in whole beats. Each logical row or column
+being collapsed must repeat the same ordered writes at every pixel. The strip
+needs one pixel per retained row or column. The report names the axis and
+the corresponding source and destination pixels. The pulse still runs on the
+new cue's beat clock. A uniform or mixed-axis cue can use an eligible row
+sample. Row sampling stays first in the built-in matrix-to-strip order.
 
 Extrusion remains the default when the strip count equals the column count.
 To prefer a snake on ordinary generated layouts, save the density order on
@@ -374,7 +385,8 @@ Generic layout pairs support density in either direction.
   {:scope :capability-substitution
    :values {:fixture-pair [[:pixel-layout :path] [:pixel-layout :grid]]
             :attribute :density
-            :order [:unroll :extrude :blocks :sample-point :sample-row]}})
+            :order [:unroll :extrude :blocks :sample-point :sample-row
+                    :project-dominant-axis]}})
 ```
 
 Export the updated target model before deriving again. The first eligible
@@ -392,9 +404,9 @@ Extrusion and row sampling require equal strip and column counts.
 Use the REPL to derive the candidate. Its effect and cue publish and launch
 through ordinary REPL or Studio definition authoring. Version an existing
 entry before publishing revised content. Layout assignment in Studio is
-tracked in [#883](https://github.com/tolgraven/tolglow/issues/883). Other
-density projections, including dominant-axis projection and downsampling, are
-tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
+tracked in [#883](https://github.com/tolgraven/tolglow/issues/883). Unequal-count
+downsampling and projection for other patterns are tracked in
+[#884](https://github.com/tolgraven/tolglow/issues/884).
 
 ### Sample a gradient parameter
 

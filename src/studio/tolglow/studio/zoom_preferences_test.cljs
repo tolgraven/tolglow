@@ -106,7 +106,7 @@
         legacy-order [:blocks :sample-point :extrude :sample-row]
         legacy (assoc-in density scope {:schema (:schema rules/table)
                                         :overrides {layout-pair {:density legacy-order}}})
-        moved (into [:unroll] legacy-order)
+        moved (into [:unroll] (remove #{:unroll}) order)
         draft (reduce (fn [db _] (zoom/move db :unroll -1)) legacy legacy-order)
         {{:keys [body]} :studio/http pending :db} (zoom/save draft :save "density")
         committed (-> (zoom/receipt pending show-owner "density" 6 nil)
@@ -125,6 +125,29 @@
     (is (= #{source target} (set (map :id (zoom/type-options other-row)))))
     (is (not (:ready? (zoom/model other-row))))
     (is (= moved (:order (zoom/model (zoom/select-attribute other-row :density)))))))
+
+(deftest prefers-axis-projection-for-matrix-to-strip
+  (let [matrix-to-strip (vec (reverse layout-pair))
+        built-in (get-in rules/table [:rows :density])
+        previous-order [:sample-row :blocks :sample-point :extrude :unroll]
+        projected (into [:project-dominant-axis] previous-order)
+        stored (assoc-in base scope {:schema (:schema rules/table)
+                                     :overrides {matrix-to-strip {:density previous-order}}})
+        selected (-> stored (zoom/select-attribute :density)
+                     (zoom/select-type 0 matrix-key) (zoom/select-type 1 strip-key))
+        draft (reduce (fn [db _] (zoom/move db :project-dominant-axis -1)) selected previous-order)
+        {{:keys [body]} :studio/http pending :db} (zoom/save draft :save "project-axis")
+        committed (-> (zoom/receipt pending show-owner "project-axis" 5 nil)
+                      (assoc-in (into scope [:overrides matrix-to-strip :density]) projected)
+                      (assoc-in [:server-projection :view :revision] 5))
+        reverse-direction (-> committed (zoom/select-type 0 "") (zoom/select-type 1 matrix-key)
+                              (zoom/select-type 0 strip-key))]
+    (is (= (conj previous-order :project-dominant-axis) (:order (zoom/model selected))))
+    (is (= {:fixture-pair matrix-to-strip :attribute :density :order projected
+            :expected-order (conj previous-order :project-dominant-axis)} (:values body)))
+    (is (= projected (:saved (zoom/model committed))))
+    (is (= built-in (:order (zoom/model reverse-direction))))
+    (is (nil? (:saved (zoom/model reverse-direction))))))
 
 (deftest generated-layout-selections-only-offer-a-compatible-counterpart
   (let [density (zoom/select-attribute base :density)
