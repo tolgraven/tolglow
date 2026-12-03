@@ -926,6 +926,31 @@
            ^{:key [cue-id param]} [:p.small (str cue-id (when param (str " / " param)) " · " reason)])])
       [mapping-editor s :notes cues disabled?] [mapping-editor s :parameters cues disabled?]]]))
 
+(defn- clock-estimate [ppm correction-ms]
+  (when (and (js/Number.isFinite ppm) (js/Number.isFinite correction-ms))
+    (let [ppm-text (value-text ppm)
+          rounded-ppm (js/Number ppm-text)
+          correction (value-text correction-ms 2)]
+      (str (when (pos? rounded-ppm) "+") (if (zero? rounded-ppm) "0" ppm-text)
+           " ppm · " (if (= "-0.00" correction) "0.00" correction) " ms"))))
+
+(defn- clock-drift-text [audio]
+  (let [{:keys [tracking? state ppm correction-ms]} (get-in audio [:metrics :clock-drift])
+        state (some-> state name)
+        reason (when tracking?
+                 (case state
+                   "behind" "catching up"
+                   "out-of-bound" "out of bound"
+                   nil))
+        reading (cond
+                  (false? tracking?) "host clock"
+                  (not tracking?) nil
+                  (= state "measuring") "measuring"
+                  :else (clock-estimate ppm correction-ms))
+        invalid? (or reason (false? (:timing-valid? audio)))
+        parts (keep identity [reading reason (when invalid? "timing invalid")])]
+    (if (seq parts) (str/join " · " parts) "—")))
+
 (defn- audio-level []
   (let [features (:features (:audio (with-live {:audio {}} @(rf/subscribe [:connections/live]))))]
     [:div.audio-level [:label {:html-for "audio-level"} "Signal energy · RMS"] [:meter#audio-level {:min 0 :max 1 :value (max 0 (min 1 (:rms features 0)))}]]))
@@ -935,13 +960,17 @@
   runs: only this part of the panel follows the :connections lane."
   [audio]
   (let [audio (:audio (with-live {:audio audio} @(rf/subscribe [:connections/live])))
-        features (:features audio) metrics (:metrics audio)]
+        features (:features audio) metrics (:metrics audio)
+        clock-drift (clock-drift-text audio)]
     [:<>
      [:div.connection-metrics
       [:div [:span "Level"] [:strong (value-text (:energy-dbfs features) 1) [:small " dBFS"]]]
       [:div [:span "Confidence"] [:strong (if (number? (:confidence features)) (str (js/Math.round (* 100 (:confidence features))) "%") "—")]]
       [:div [:span "Events"] [:strong (value-text (or (:received-event-count audio) (:events metrics)))]]
-      [:div [:span "Blocks"] [:strong (value-text (:blocks metrics))]]]
+      [:div [:span "Blocks"] [:strong (value-text (:blocks metrics))]]
+      [:div.connection-clock-drift
+       [:span (if (and (not (:running? audio)) (not= "—" clock-drift)) "Last clock drift" "Clock drift")]
+       [:strong clock-drift]]]
      (when features [:p.small.muted (str "Energy: " (:energy-class features) " · " (if (:breakdown? features) "low-energy passage" "normal passage")
                                        " · input age " (value-text (:input-age-ms features)) " ms")])]))
 
