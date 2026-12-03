@@ -103,8 +103,37 @@ repeats and any deliveries in the recorded tail after the measured window.
 
 The report shows same-slot stage wall and thread CPU times when the capture
 contains them. Stage spans can overlap. The JVM's process CPU and collector
-counters cover the whole measurement window. Per-render GC overlap requires
-aligned pause events from the same run and stays unknown in this report.
+counters cover the whole measurement window. Per-render GC overlap stays
+unknown unless that capture contains validated JFR pause receipts.
+
+### Capture GC pauses in a separate benchmark JVM
+
+On HotSpot, capture with the regular JFR monotonic clock and no other Flight
+Recording active. The default capture skips this instrumentation.
+
+```sh
+JVM_OPTS="${JVM_OPTS:-} -XX:+UnlockExperimentalVMOptions -XX:-UseFastUnorderedTimeStamps" \
+  lein with-profile +benchmark run -m tolglow.perf.weighted-live \
+  target/live-weighted-pauses.edn 20000 160 240 --gc-pauses
+lein with-profile +benchmark run -m tolglow.perf.weighted-live.report \
+  target/live-weighted-pauses.edn 5
+```
+
+The capture records top-level `jdk.GCPhasePause` events from that JVM. It
+excludes nested pause phases, concurrent GC work, and whole-collection
+intervals. JFR clock markers bracket the run, and the saved clock record
+holds the overlap of their possible offsets and the covered time range. The
+join requires one complete JFR 2.x chunk at a nanosecond tick rate, matching
+clock brackets within one millisecond, and no recorded buffer loss. A failed
+check leaves the ordinary capture usable and prints an unknown reason.
+[JDK event definitions](https://github.com/openjdk/jdk21u/blob/master/src/hotspot/share/jfr/metadata/metadata.xml)
+
+The report intersects the union of possible pause intervals with each render's
+actual start-to-ready interval. It rounds the lower bound down and the upper
+bound up. A range describes overlap with recorded stop-the-world pauses. It
+does not measure how much CPU the producer used or establish the cause of the
+remaining wall time. JFR changes the measurement setup. Keep these diagnostic
+captures separate from an uninstrumented performance comparison.
 
 ## Native material timing
 

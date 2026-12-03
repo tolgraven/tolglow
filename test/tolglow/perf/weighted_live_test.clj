@@ -260,3 +260,22 @@
         (is (nil? (run-native!)))
         (is (= matched (edn/read-string (slurp path)))))
       (finally (Files/deleteIfExists file)))))
+
+(deftest optional-gc-receipts-work-with-defaults-and-native-timing
+  (let [file (Files/createTempFile "weighted-gc-pauses" ".edn" (make-array FileAttribute 0))
+        path (str file)
+        captured (atom [])
+        report {:summary {:show-output-exercised? true}
+                :gc-pauses {:status :unavailable :reason :unverified-monotonic-clock}
+                :native-material-timing {:frames [{:slot 2 :spans [{:stage :native-await :outcome :returned}]}]}
+                :native-material-session {:session {:draws 1}}
+                :renders [{:slot 2 :ready-at-ms 49}]}]
+    (try
+      (with-redefs [live/capture (fn [options] (swap! captured conj options) report)]
+        (live/-main path "--gc-pauses")
+        (live/-main path "4000" "50" "120" "--gc-pauses" "--native-material-timing-ms" "250")
+        (is (= [{:gc-pauses? true}
+                {:pixels 4000 :warmup 50 :slots 120 :gc-pauses? true :native-material-budget-ms 250}]
+               @captured))
+        (is (= report (edn/read-string (slurp path)))))
+      (finally (Files/deleteIfExists file)))))

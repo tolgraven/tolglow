@@ -1,5 +1,6 @@
 (ns tolglow.perf.weighted-live-report-test
   (:require [clojure.test :refer [deftest is]]
+            [tolglow.perf.weighted-live.gc-pauses]
             [tolglow.perf.weighted-live.report :as report])
   (:import [java.util Locale Locale$Category]))
 
@@ -46,3 +47,32 @@
     (is (re-find #"Per-render GC pause overlap unknown" printed))
     (is (re-find #"Per-render stage wall times and thread CPU unknown" printed))
     (is (re-find #"Whole-window process CPU 73\.000 ms and JVM collector time 9\.000 ms" printed))))
+
+(deftest saved-capture-bounds-and-unions-recorded-pauses
+  (let [capture {:first-slot 1 :last-slot 3 :period-ms 25 :outputs []
+                 :renders [{:slot 1 :started-at-ms 5 :ready-at-ms 17}
+                           {:slot 2 :started-at-ms 25 :ready-at-ms 29}
+                           {:slot 3 :started-at-ms 40 :ready-at-ms 41}]
+                 :gc-pauses {:status :aligned :event-type "jdk.GCPhasePause"
+                             :clock {:coverage-ns [0 40000000] :offset-ns [1000000 2000000]}
+                             :pauses [{:start-ns 4000000 :end-ns 8000000}
+                                      {:start-ns 7000000 :end-ns 10000000}
+                                      {:start-ns 15250000 :end-ns 19000000}]}}
+        {:keys [slowest] :as analysis} (report/analyze capture 3)
+        unavailable (report/analyze (assoc capture :gc-pauses {:status :unavailable :reason :recording-data-loss}) 3)]
+    (is (= [{:lower-ms 5.0 :upper-ms 7.75 :possible-pauses 3}
+            {:lower-ms 0.0 :upper-ms 0.0 :possible-pauses 0}
+            nil] (mapv :gc-overlap slowest)))
+    (is (every? (comp nil? :gc-overlap) (:slowest unavailable)))
+    (is (re-find #"\[5\.000 ms, 7\.750 ms\] from 3 possible JFR pause" (with-out-str (report/print-analysis analysis))))
+    (is (re-find #"unknown \(outside-recording-coverage\)" (with-out-str (report/print-analysis analysis))))
+    (is (re-find #"unknown \(recording-data-loss\)" (with-out-str (report/print-analysis unavailable))))))
+
+(deftest clock-alignment-refuses-disjoint-brackets-and-data-loss
+  (let [at #(java.time.Instant/ofEpochSecond 0 %)
+        brackets [{:at (at 0) :before-ns 100 :after-ns 200}
+                  {:at (at 1000) :before-ns 1300 :after-ns 1400}]
+        align #'tolglow.perf.weighted-live.gc-pauses/align]
+    (is (= :clock-alignment (:reason (align {:anchors brackets}))))
+    (is (= :missing-clock-anchors (:reason (align {:anchors (take 1 brackets)}))))
+    (is (= :recording-data-loss (:reason (align {:anchors brackets :data-loss? true}))))))

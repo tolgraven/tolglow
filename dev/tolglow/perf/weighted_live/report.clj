@@ -42,11 +42,39 @@
 (defn- fresh-source? [{:keys [frame-id source-time-ms safety-output?]}]
   (and (number? frame-id) (pos? frame-id) (number? source-time-ms) (not safety-output?)))
 
+(defn- union-length [intervals]
+  (loop [[[start end] & more] (sort-by first intervals), right nil, total 0]
+    (if start
+      (recur more (max end (or right end)) (+ total (max 0 (- end (max start (or right start))))))
+      total)))
+
+(defn- pause-overlap [{:keys [status clock pauses]} start-ms ready-ms]
+  (when (= :aligned status)
+    (let [[covered-from covered-to] (:coverage-ns clock)
+          [low high] (:offset-ns clock)
+          start (* (double start-ms) 1e6)
+          ready (* (double ready-ms) 1e6)
+          ;; The saved render times are floating-point milliseconds. Round
+          ;; the interval outward for coverage/upper and inward for lower.
+          from (Math/floor start)
+          to (Math/ceil ready)
+          intersection (fn [frame-start frame-end start-shift end-shift]
+                         (keep (fn [{:keys [start-ns end-ns]}]
+                                 (let [left (max frame-start (+ start-ns start-shift))
+                                       right (min frame-end (+ end-ns end-shift))]
+                                   (when (< left right) [left right]))) pauses))]
+      (when (<= covered-from from to covered-to)
+        (let [possible (intersection from to low high)
+              certain (intersection (Math/ceil start) (Math/floor ready) high low)]
+          {:lower-ms (duration-ms (union-length certain))
+           :upper-ms (duration-ms (union-length possible))
+           :possible-pauses (count possible)})))))
+
 (defn analyze
   "Rank completed producer rows in the measured window by actual start-to-ready
   wall time. Compare each target slot with observed deliveries of its own source."
   [{:keys [first-slot last-slot period-ms renders outputs missed-wakes receipt-error
-           window-resources source-revisions] :as capture} limit]
+           window-resources source-revisions gc-pauses] :as capture} limit]
   (when-not (and (integer? first-slot) (integer? last-slot) (<= first-slot last-slot)
                  (number? period-ms) (pos? period-ms) (sequential? renders) (sequential? outputs))
     (throw (ex-info "Expected a saved weighted live capture with slot and timing rows" {})))
@@ -70,8 +98,9 @@
                                                                (filter in-window? sent))))
      :missed-wakes (when (some? missed-wakes) (mapv missed-wake-summary (filter in-window? missed-wakes)))
      :window-resources (select-keys window-resources [:process-cpu-ms :collector-time-ms])
+     :gc-pauses (select-keys gc-pauses [:status :reason])
      :slowest
-     (mapv (fn [{:keys [slot deadline-ms] :as row}]
+     (mapv (fn [{:keys [slot deadline-ms started-at-ms ready-at-ms] :as row}]
              (assoc (select-keys row [:slot :deadline-ms :start-at-ms :started-at-ms :ready-at-ms
                                       :wall-ms :wake-lag-ms])
                     :target-outputs (mapv output-summary (get attempts-by-slot slot))
@@ -81,6 +110,7 @@
                                          (mapv output-summary (get sources-by-time (double deadline-ms))))
                     :missed-wakes (when (some? missed-wakes)
                                     (mapv missed-wake-summary (filter #(near-render? row %) missed-wakes)))
+                    :gc-overlap (pause-overlap gc-pauses started-at-ms ready-at-ms)
                     :stages (stages-at slot)))
            (take limit (sort-by (juxt (comp - :wall-ms) :slot) timed-rows)))}))
 
@@ -111,8 +141,16 @@
                                  (str "slot " slot " targeted " (ms deadline-ms) ", woke at "
                                       (ms started-at-ms) " (wake lag " (ms wake-lag-ms) ")")) wakes))))
 
+(defn- gc-overlap-text [{:keys [lower-ms upper-ms possible-pauses] :as overlap} capture]
+  (if overlap
+    (str "[" (ms (/ (Math/floor (* lower-ms 1000)) 1000.0)) ", "
+         (ms (/ (Math/ceil (* upper-ms 1000)) 1000.0)) "] from " possible-pauses
+         " possible JFR pause(s)")
+    (str "unknown" (when (seq capture)
+                     (str " (" (name (or (:reason capture) :outside-recording-coverage)) ")")))))
+
 (defn print-analysis [{:keys [source-revisions nominal-slots duration-ms completed-renders timed-renders source-counts
-                             missed-wakes window-resources slowest]}]
+                             missed-wakes window-resources gc-pauses slowest]}]
   (when (seq source-revisions)
     (println "Tolglow" (:tolglow source-revisions) "Afterglow" (:afterglow source-revisions)))
   (println (format-report "%d completed producer renders (%d timed) over %d nominal slots (%.3f s)."
@@ -126,7 +164,7 @@
   (println "Whole-window process CPU" (ms (:process-cpu-ms window-resources))
            "and JVM collector time" (ms (:collector-time-ms window-resources)))
   (doseq [{:keys [slot started-at-ms ready-at-ms deadline-ms wall-ms wake-lag-ms target-outputs
-                  source-deliveries missed-wakes stages]} slowest]
+                  source-deliveries missed-wakes stages gc-overlap]} slowest]
     (println)
     (println "Producer slot" slot "—" (ms started-at-ms) "to" (ms ready-at-ms)
              "on the capture clock," (ms wall-ms) "wall elapsed")
@@ -134,7 +172,7 @@
     (println "  Publisher at target —" (slots-text target-outputs))
     (println "  Deliveries of this producer source —" (if (nil? source-deliveries) "unknown" (slots-text source-deliveries)))
     (println "  Missed wakes by target or wake time in this interval —" (wakes-text missed-wakes))
-    (println "  Per-render GC pause overlap unknown")
+    (println "  Per-render GC pause overlap" (gc-overlap-text gc-overlap gc-pauses))
     (if (seq stages)
       (doseq [{:keys [stage thread-id wall-ms thread-cpu-ms outcome]} stages]
         (println "  Stage" stage (str "wall " (ms wall-ms) ", thread CPU " (ms thread-cpu-ms))
