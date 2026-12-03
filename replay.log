@@ -1,0 +1,7 @@
+Master fa42684139e747873f27e6a5f863c9eac012dcf9
+Afterglow baf6c3687ebb41400236971a99435c530fb2a937
+Kit a4ae74024fbcf562193e8e5f9792ec27776f3b69
+Stock input-only constructor Explicit input/output indices and valid batch options are required
+{:baseline [120 1.0], :window {:bars 8}}
+{:arm :push-3, :layout {:encoders {:tempo {:channel 2, :controller 42}}}, :deltas [1 -1], :windows [8 4 8], :opens 3, :closes 3, :tempo-master [120 1.0], :physical-io false}
+{:arm :push-2, :palette 128, :startup-user-and-poly true, :windows [8 4 8], :tempo-master [120 1.0], :physical-io false}
