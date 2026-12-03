@@ -1,0 +1,9 @@
+resources/studio/js/main.js: OK
+resources/studio/compute/runtime/transport.js: OK
+Testing installed Studio module at Tolglow 0b4d65364986038b06e655d42fef223a2ca9b5c4 and paired Afterglow b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+PASS configured :show-state :load-file loaded both layouts and made a named checkpoint.
+PASS the installed web module listed the named checkpoint, restored it, and displayed the exact Beam/Wash layouts in Studio.
+PASS the live REPL and installed Studio named-checkpoint restore returned the same slots.
+PASS configured :show-state :restore :named restored both layouts during a fresh app start.
+Ran 37 tests containing 11895 assertions.
+0 failures, 0 errors.
