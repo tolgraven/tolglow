@@ -306,7 +306,7 @@
   [patch blocks previous]
   (writer-targets patch blocks previous true))
 
-(defn- layout [patch levels indices]
+(defn- layout [patch levels indices capture-movement?]
   (let [total (reduce + 0.0 (map :global-maximum (vals levels)))
         groups (reduce-kv
                 (fn [groups id meter]
@@ -325,7 +325,7 @@
                                       (distinct (:groups fixture)))}))
                    levels)]
     (cond-> {:groups (keys groups) :count-weight (/ 1.0 (max 1 (count levels))) :rows rows}
-      (not-any? #(seq (:groups %)) (:fixtures patch))
+      (and capture-movement? (not-any? #(seq (:groups %)) (:fixtures patch)))
       (assoc :movement-indices (zipmap (map :id (filter :moving? rows)) (range))))))
 
 (deftype GroupShare [id ^double weight ^double fraction])
@@ -514,8 +514,9 @@
              (zero? (get-in before [:scene :movement])) (zero? (get-in before [:scene :flashing]))
              (same-packets? packets (:packets previous)))
       {:state (assoc previous :time-ms time-ms :packets packets) :report before}
-      (let [base (if same-rig? (:layout previous)
-                   (layout patch (or (:source-capacities meter) source-levels) (:writers-by-head meter)))
+      (let [base (if (and same-rig? same-mode?) (:layout previous)
+                   (layout patch (or (:source-capacities meter) source-levels)
+                           (:writers-by-head meter) (not scene-only?)))
             plan (cond
                    (and scene-only? same-rig? same-mode?) (:plan previous)
                    scene-only? (scene-plan base)
