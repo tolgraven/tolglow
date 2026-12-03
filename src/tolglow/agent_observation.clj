@@ -1048,6 +1048,12 @@
   [profile section scale value]
   (fit-tables value (table-paths section) (* 3 (section-budget profile section scale))))
 
+(defn- fit-slow-section [profile section scale unpaged source-digest]
+  (let [limit (* 3 (section-budget profile section scale))]
+    (if (<= (utf8-size (canonical-json unpaged)) limit)
+      unpaged
+      (fit-tables (assoc unpaged "source" source-digest) (table-paths section) limit))))
+
 (defn- fit-compact-rig [scale unpaged source-digest]
   ;; Rig identifiers are ASCII wire IDs and its other strings are literals.
   ;; The pinned tokenizers' NFC leaves the canonical JSON bytes unchanged.
@@ -1111,7 +1117,7 @@
                  value (cond
                          (= section "goals") (fit-goals profile scale unpaged source-digest)
                          (and (= section "rig") (= profile :compact)) (fit-compact-rig scale unpaged source-digest)
-                         :else (fit-section profile section scale unpaged))]
+                         :else (fit-slow-section profile section scale unpaged source-digest))]
              {:value value :digest (if (or (nil? value) (identical? value unpaged)) source-digest (digest value))
               :source-digest source-digest}))))
 

@@ -324,6 +324,11 @@ by digest in `blocks` with wake `overflow`. Use `["rig"]` (HTTP `path=rig`) for
 the fixed metadata, with one cell per field, and `["rig", "fixtures"]`,
 `["rig", "groups"]` and `["rig", "types"]` for the original rows.
 
+All paged rig and catalogue blocks include the `source` digest of the
+complete section. An edit outside the inline rows changes the block digest
+and wake reason and expires the previous page basis. A `tick` reader sees
+the change through the block digest.
+
 A paged goal block carries its leading `items`, `more: true`, `items_total`, and
 the `source` digest of every ordered goal. Read the remaining goal objects at
 `(show/agent-observation-page runtime ["goals"] opts)` or

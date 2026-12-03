@@ -391,6 +391,47 @@
                   #(ao/rig-section rig {}))]
     (is (= 30.0 (get-in section ["density" "nn_median_m"])))))
 
+(deftest off-page-catalogue-and-rig-edits-change-the-slow-block-digests
+  (let [n 420
+        fixtures (mapv (fn [i] {:id (format "f-%04d" i)
+                                :position [(double (mod i 20)) 0.0 (double (quot i 20))]
+                                :channels {:dimmer 1}}) (range n))
+        effects (into {} (for [i (range n) :let [id (keyword (format "effect-%04d" i))]]
+                           [id {:id id :version 1 :outputs {:dimmer 0.1}}]))
+        hidden-fixture (format "f-%04d" (dec n))
+        hidden-effect (format "effect-%04d" (dec n))
+        model (-> (red-show/model)
+                  (assoc :rig {:fixtures fixtures} :frame-number 1)
+                  (update-in [:registry :effects] merge effects))
+        ;; Swap hidden positions to preserve the rig's aggregate geometry.
+        revised (-> model (assoc :frame-number 2)
+                    (assoc-in [:rig :fixtures (- n 2) :position] (:position (peek fixtures)))
+                    (assoc-in [:rig :fixtures (dec n) :position] (:position (nth fixtures (- n 2))))
+                    (assoc-in [:registry :effects (keyword hidden-effect) :version] 2))
+        input (fn [m] {:runtime-id "paged-blocks" :frame-rate 40 :state {:model m :output {}}})
+        store (ao/create-store)]
+    (doseq [profile [:compact :full :tick]
+            :let [opts {:profile profile :session (name profile)}
+                  before (ao/observe store (input model) opts)
+                  opts (assoc opts :base (get before "token"))
+                  delta (ao/observe store (input revised) opts)
+                  rebuilt (ao/apply-delta (ao/sections-of before) delta)]]
+      (is (= "delta" (get delta "kind")))
+      (is (empty? (schema-errors before)))
+      (is (empty? (schema-errors delta)))
+      (doseq [[section table hidden] [["rig" "fixtures" hidden-fixture] ["catalog" "effects" hidden-effect]]]
+        (is (some #{(str "block:" section)} (get delta "wake")))
+        (is (not= (get-in before ["blocks" section]) (get-in delta ["blocks" section])))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"base is no longer available"
+                              (ao/inspect store (input revised) [section table] opts)))
+        (when-not (= :tick profile)
+          (is (true? (get-in before [section table "more"])))
+          (is (not (contains? (get-in before [section table "rows"]) hidden)))
+          (is (= (dissoc (get before section) "source") (dissoc (get rebuilt section) "source")))
+          (is (= (get-in delta ["blocks" section]) (ao/digest (get rebuilt section))))))
+      (when-not (= :tick profile)
+        (is (= (get delta "digest") (ao/content-digest rebuilt)))))))
+
 (deftest paged-tables-say-so-and-inspect-reads-the-rest
   (let [rig {:fixtures (mapv (fn [i] {:id (format "f-%04d" i) :position [(double (mod i 20)) 0.0 (double (quot i 20))]
                                       :channels {:red 1 :green 2 :blue 3}}) (range 400))}

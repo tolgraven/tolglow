@@ -73,6 +73,7 @@
       "type": "object",
       "properties": {
         "param_legend": {"type": "array", "items": {"type": "string"}},
+        "source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the full catalogue when any of its tables is paged."},
         "effects": {"$ref": "#/$defs/table"},
         "cues": {"$ref": "#/$defs/table"},
         "gradients": {"type": "object"},
