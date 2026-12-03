@@ -31,7 +31,7 @@
             [tolglow.transit :as wire])
   (:import (java.nio.charset StandardCharsets)
            (java.security MessageDigest)
-           (java.util HexFormat)))
+           (java.util Date HexFormat)))
 
 (def version 1)
 
@@ -381,17 +381,34 @@
            :control (id? (nth row 4))
            true))))
 
-(defn- portable-data? [value depth archived?]
+(defn- portable-data? [value depth mode]
   (and (< depth 128)
        (cond
          (or (nil? value) (string? value) (keyword? value) (boolean? value) (char? value) (uuid? value)) true
-         (and archived? (or (instance? java.util.Date value) (bytes? value))) true
+         (instance? Date value) (#{:archive :attachment} mode)
+         (bytes? value) (= :archive mode)
          (number? value) (finite? value)
-         (and (map? value) (or (not (record? value)) (and archived? (wire/color-value? value))))
-         (every? (fn [[key child]] (and (portable-data? key (inc depth) archived?)
-                                       (portable-data? child (inc depth) archived?))) value)
-         (or (vector? value) (set? value) (list? value)) (every? #(portable-data? % (inc depth) archived?) value)
+         (and (map? value) (or (not (record? value)) (and (= :archive mode) (wire/color-value? value))))
+         (every? (fn [[key child]] (and (portable-data? key (inc depth) mode)
+                                       (portable-data? child (inc depth) mode))) value)
+         (or (vector? value) (set? value) (list? value)) (every? #(portable-data? % (inc depth) mode) value)
          :else false)))
+
+(defn- copy-attachment [value]
+  (cond
+    (instance? Date value) (.clone ^Date value)
+    (map? value) (reduce-kv (fn [copied k v] (assoc copied (copy-attachment k) (copy-attachment v)))
+                            (if (record? value) value (empty value)) value)
+    (vector? value) (mapv copy-attachment value)
+    (instance? clojure.lang.PersistentQueue value) (into (empty value) (map copy-attachment) value)
+    (list? value) (apply list (map copy-attachment value))
+    (set? value) (into (empty value) (map copy-attachment) value)
+    :else value))
+
+(defn copy-recording-attachment
+  "Detach the attachment's legacy Date values from a signal-store boundary."
+  [recording]
+  (update recording :attached-to copy-attachment))
 
 (defn- valid-track-data? [track archived?]
   (boolean
@@ -406,7 +423,7 @@
           :control (let [{:keys [adapter param]} (:address track)] (and (id? adapter) (id? param)))
           :event (and (map? (:template track)) (keyword? (get-in track [:template :type])))
           :port (or (nil? (:address track)) (map? (:address track))))
-        (portable-data? (dissoc track :rows) 0 archived?))))
+        (portable-data? (dissoc track :rows) 0 (if archived? :archive :put)))))
 
 (defn valid-track? [track] (valid-track-data? track true))
 
@@ -420,14 +437,17 @@
 (defn- check-recording! [recording tracks archived?]
   (let [id (:id recording)
         refs (:tracks recording)
-        tempo (:tempo recording)]
+        tempo (:tempo recording)
+        mode (if archived? :archive :put)]
     (when-not (and (map? recording) (= version (:signal-tracks/version recording))
                    (recording-id? id) (attachment? (:attached-to recording))
                    (every? #(nat-int? (get recording %)) [:frames :frames-dropped :tempo-dropped :sources-dropped])
-                   (boolean? (:truncated? recording)) (portable-data? (dissoc recording :tracks :tempo) 0 archived?))
+                   (boolean? (:truncated? recording))
+                   (portable-data? (dissoc recording :tracks :tempo :attached-to) 0 mode)
+                   (portable-data? (:attached-to recording) 1 (if archived? :archive :attachment)))
       (fail! "Expected a version 1 signal recording" {:id id}))
     (when-not (and (vector? tempo) (<= (count tempo) max-tempo-segments)
-                   (every? tempo-segment? tempo) (portable-data? tempo 0 archived?))
+                   (every? tempo-segment? tempo) (portable-data? tempo 0 mode))
       (fail! "Invalid signal recording tempo segments" {:id id}))
     (when-not (and (map? refs) (<= (count refs) max-tracks))
       (fail! "A recording holds at most 256 tracks" {:id id}))
@@ -473,7 +493,8 @@
   [model id]
   (let [{:keys [recordings tracks]} (stored model)]
     (when-let [recording (get recordings id)]
-      {:recording recording :tracks (select-keys tracks (vals (:tracks recording)))})))
+      {:recording (copy-recording-attachment recording)
+       :tracks (select-keys tracks (vals (:tracks recording)))})))
 
 (defn- check-saved-state! [{:keys [recordings tracks] :as state}]
   (when-not (and (map? state) (every? #{:recordings :tracks} (keys state))
@@ -523,7 +544,8 @@
     (update-in model [:extensions state-key]
                (fn [state]
                  (check-saved-state! state)
-                 (with-meta state {::entry-sizes (measure-store state false)})))
+                 (let [state (update state :recordings update-vals copy-recording-attachment)]
+                   (with-meta state {::entry-sizes (measure-store state false)}))))
     model))
 
 (defn put-operation? [operation]
@@ -536,6 +558,7 @@
   (case op
     (:put "put") (do (check-bundle! bundle false)
                      (let [{:keys [recording tracks]} bundle
+                           recording (copy-recording-attachment recording)
                            sizes (measure-store {:recordings {(:id recording) recording} :tracks tracks} true)]
                        (verify-hashes! tracks)
                        {:op :put :bundle {:recording recording :tracks tracks} :sizes sizes}))

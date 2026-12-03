@@ -389,7 +389,16 @@
         (is (= :accepted (:status (deref reply 5000 nil))))
         (let [restored (recorder/bundle rt "archived")]
           (is (= bundle restored))
-          (is (instance? clojure.lang.PersistentQueue (get-in restored [:recording :attached-to :cue-order])))))
+          (is (instance? clojure.lang.PersistentQueue (get-in restored [:recording :attached-to :cue-order])))
+          (let [put (recorder/store! rt restored)]
+            ;; The caller can change its Date after off-owner preparation.
+            (.setTime ^java.util.Date (get-in restored [:recording :attached-to :captured-at]) 0)
+            (show/tick! rt 250.0)
+            (is (= :accepted (:status (deref put 5000 nil))))
+            (is (= bundle (recorder/bundle rt "archived"))))
+          (let [summary (first (recorder/recordings rt))]
+            (.setTime ^java.util.Date (get-in summary [:attached-to :captured-at]) 1)
+            (is (= bundle (recorder/bundle rt "archived"))))))
       (finally (show/stop! rt)))))
 
 (deftest the-signal-budget-covers-wider-transit-cache-references
