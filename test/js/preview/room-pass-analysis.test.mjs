@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {beginPassSample, compareBrackets, heldMediumInvalid, stationarityOf} from '../../../dev/preview/room-pass-analysis.mjs';
 import {measureRoom} from '../../../dev/preview/room-cadence.mjs';
+import {measuredWorkerSubmission} from '../../../dev/preview/room-load.mjs';
 
 async function withPresentationBoundary(run) {
   const worker = new EventTarget(), presenter = {transferFromImageBitmap() {}};
@@ -85,7 +86,12 @@ test('a canvas resize during a sample invalidates it and frame gaps count agains
   await withPresentationBoundary(async ({present, canvas, engine}) => {
     engine.telemetry = {...engine.telemetry, targetRefreshHz: 120};
     const pending = measureRoom(40);
-    present(); await new Promise(resolve => setTimeout(resolve, 15)); present();
+    const first = performance.timeOrigin + performance.now();
+    engine.telemetry = {...engine.telemetry, presentation: 'worker', presentedAtMs: first};
+    present();
+    await new Promise(resolve => setTimeout(resolve, 15));
+    engine.telemetry = {...engine.telemetry, presentedAtMs: first + 15};
+    present();
     canvas.width = 120;
     const measured = await pending;
     assert.deepEqual(measured.invalid, ['canvas size or display scale changed during the sample']);
@@ -264,4 +270,35 @@ test('a deferred sample that starts after the handover reads the worker submissi
     assert.equal(measured.passDiagnostic.timings.domSubmitMs.p50, .25);
     assert.ok(Math.abs(measured.presented.p50Ms - 16) < .001, 'cadence comes from the worker submission times');
   });
+});
+
+test('a worker submission queued during warmup is excluded from cadence and pass costs', async () => {
+  await withPresentationBoundary(async ({present, engine}) => {
+    engine.surface = true;
+    engine.bitmapPresenter = false;
+    beginPassSample({mode: 'full', defer: true});
+    const warmup = performance.timeOrigin + performance.now() - 50;
+    const pending = measureRoom(0);
+    // Both messages arrive in this task, but only the second image was submitted during measurement.
+    engine.telemetry = {...engine.telemetry, presentation: 'worker', presentedAtMs: warmup};
+    present();
+    engine.telemetry = {...engine.telemetry, presentedAtMs: performance.timeOrigin + performance.now()};
+    present();
+    const result = await pending;
+    assert.equal(result.presented.frames, 1);
+    assert.equal(result.frameOffsetsMs.length, 1);
+    assert.ok(result.frameOffsetsMs[0] >= 0);
+    assert.deepEqual(result.passDiagnostic.queryFrames.map(q => q.frame), [2]);
+  });
+});
+
+test('the load harness counts an accepted proxy or worker frame only inside its sample', () => {
+  const page = {}, warmup = {presentedAtMs: 99}, worker = {presentedAtMs: 100};
+  const frame = telemetry => ({type: 'frame', telemetry});
+  assert.equal(measuredWorkerSubmission(frame(page), page, 100, 103), 103);
+  assert.equal(measuredWorkerSubmission(frame(warmup), warmup, 100, 103), null);
+  assert.equal(measuredWorkerSubmission(frame(worker), worker, 100, 103), 100);
+  assert.equal(measuredWorkerSubmission(frame(worker), page, 100, 103), null);
+  assert.equal(measuredWorkerSubmission({...frame(worker), presented: false}, worker, 100, 103), null);
+  assert.equal(measuredWorkerSubmission({type: 'ready'}, undefined, 100, 103), null);
 });

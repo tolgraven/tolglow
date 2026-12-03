@@ -41,7 +41,8 @@ export async function measureRoom(durationMs) {
   const onBitmap = event => {
     if (event.data?.type !== 'frame' || event.data.telemetry !== engine.telemetry) return;
     const shown = event.data.telemetry.presentedAtMs;
-    mark(Number.isFinite(shown) ? shown - performance.timeOrigin : undefined);
+    if (Number.isFinite(shown) && shown < boundaryEpochMs) return;
+    mark(Number.isFinite(shown) ? Math.max(boundary, shown - performance.timeOrigin) : undefined);
   };
   const original = renderer.draw;
   if (worker) worker.addEventListener('message', onBitmap);
@@ -53,7 +54,7 @@ export async function measureRoom(durationMs) {
       return result;
     };
   }
-  const boundary = performance.now();
+  const boundary = performance.now(), boundaryEpochMs = performance.timeOrigin + boundary;
   const observeRaf = time => {
     if (time >= boundary) display.push(time);
     raf = requestAnimationFrame(observeRaf);
@@ -68,7 +69,7 @@ export async function measureRoom(durationMs) {
   try {
     // Prepared diagnostic collection shares this synchronous browser boundary.
     // Node-side API reads and OS qualification before/after cannot add frames.
-    window.startRoomPassSample?.();
+    window.startRoomPassSample?.(boundaryEpochMs);
     inspect(); raf = requestAnimationFrame(observeRaf); qualityTimer = setInterval(inspect, 1000);
     await new Promise(resolve => setTimeout(resolve, durationMs));
   } finally {

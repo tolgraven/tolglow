@@ -6,7 +6,7 @@ export function beginPassSample(options) {
   const engine = document.querySelector('#preview').tolglowPreview;
   if (!engine.worker || !(engine.bitmapPresenter || engine.surface)) throw new Error('Pass attribution requires a worker and bitmaprenderer.');
   // A deferred start can follow the handover, so the presenter is chosen then.
-  let presenter = null, original = null;
+  let presenter = null, original = null, boundaryEpochMs;
   const values = new Map();
   let submitted, accepted = 0, raymarched = 0, started = false;
   const policies = new Set(), queryFrames = [];
@@ -28,6 +28,7 @@ export function beginPassSample(options) {
   const collect = ({data}) => {
     const t = data?.telemetry, p = t?.passProbe;
     if (!p || p.mode !== mode || t !== engine.telemetry) return;
+    if (Number.isFinite(t.presentedAtMs) && t.presentedAtMs < boundaryEpochMs) return;
     accepted++; if (p.raymarched) raymarched++;
     if (p.policy) policies.add(JSON.stringify(p.policy)); else missingPolicyFrames++;
     maximumDensity = Math.max(maximumDensity, p.maximumDensity);
@@ -50,8 +51,9 @@ export function beginPassSample(options) {
       apiCalls: p.timerApiCalls, supported: p.timerSupported, extensionRequested: p.timerExtensionRequested, workerFrameMs: t.workerFrameMs,
       gpuFenceWaitMs: t.gpuCompletionWaitMs, readyForFrameMs: t.readyForFrameMs, rafDeliveryMs: t.rafDeliveryMs});
   };
-  window.startRoomPassSample = () => {
+  window.startRoomPassSample = (start = performance.timeOrigin + performance.now()) => {
     if (started) return;
+    boundaryEpochMs = start;
     started = true;
     if (!engine.surface) {
       presenter = engine.presenter; original = presenter.transferFromImageBitmap;

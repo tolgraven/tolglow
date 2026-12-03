@@ -17,6 +17,13 @@
 // made in the same task as their predecessor.
 // `rafHz` is the page's animation callback rate and `longTasks` its blocked
 // time. A hidden or background page throttles both; say so with the numbers.
+export function measuredWorkerSubmission(message, acceptedTelemetry, startAt, receivedAt) {
+  if (message?.type !== 'frame' || message.presented === false) return null;
+  if (!message.telemetry || message.telemetry !== acceptedTelemetry) return null;
+  const submittedAt = message.telemetry.presentedAtMs ?? receivedAt;
+  return submittedAt >= startAt ? submittedAt : null;
+}
+
 export async function installRoomLoad({base = '/studio/', heads = 8, pixels = 0, stripLength = 200, feedHz = 40, quality = 'auto', fog = .3, workLight = .12, lightingMode = 'hold', mainThread = false, surface = true, displayHz = null, busy = null, workerPrefix = ''}) {
   window.tolglowRoomLoad?.dispose();
   const [mainSrc, workerSrc] = await Promise.all(['preview.js', 'preview-worker.js'].map(f => fetch(base + f).then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.text(); })));
@@ -76,14 +83,22 @@ export async function installRoomLoad({base = '/studio/', heads = 8, pixels = 0,
       await new Promise(r => setTimeout(r, warm));
       const frames = [], rafs = [], tele = [], long = [];
       const worker = engine.worker;
-      const onMsg = e => { if (e.data?.type === 'frame' && e.data.presented !== false) { frames.push(e.data.telemetry.presentedAtMs ?? performance.timeOrigin + performance.now()); const t = e.data.telemetry; tele.push([t.workerFrameMs, t.gpuCompletionWaitMs, t.frameCPUms, t.bitmapTransferMs, t.rafDeliveryMs, t.readyForFrameMs]); } };
+      let frameReports = 0;
+      const onMsg = ({data}) => {
+        if (data?.type === 'frame') frameReports++;
+        const at = measuredWorkerSubmission(data, engine.telemetry, startAt, performance.timeOrigin + performance.now());
+        if (at === null) return;
+        const t = data.telemetry;
+        frames.push(at);
+        tele.push([t.workerFrameMs, t.gpuCompletionWaitMs, t.frameCPUms, t.bitmapTransferMs, t.rafDeliveryMs, t.readyForFrameMs]);
+      };
       let orig;
       if (worker) worker.addEventListener('message', onMsg);
       else { const r = engine.fallback || engine; orig = r.draw; r.draw = function (...a) { const b = this.draws, s = performance.now(), out = orig.apply(this, a); if (this.draws > b) { frames.push(performance.now()); tele.push([null, null, performance.now() - s, null, null, null]); } return out; }; }
       let raf, last = performance.now(); const tick = t => { rafs.push(t); raf = requestAnimationFrame(tick); };
       raf = requestAnimationFrame(tick);
       let po; try { po = new PerformanceObserver(l => { for (const e of l.getEntries()) long.push(e.duration); }); po.observe({entryTypes: ['longtask']}); } catch {}
-      feedMs = []; const f0 = frame, start = performance.now();
+      feedMs = []; const f0 = frame, start = performance.now(), startAt = performance.timeOrigin + start;
       await new Promise(r => setTimeout(r, ms));
       const elapsed = performance.now() - start;
       cancelAnimationFrame(raf); po?.disconnect();
@@ -95,6 +110,7 @@ export async function installRoomLoad({base = '/studio/', heads = 8, pixels = 0,
       // probability 1 - gap / refresh, for any phase of the display clock.
       const refresh = 1000 / (t.displayHz || 60), shared = gaps(frames).reduce((sum, gap) => sum + Math.max(0, 1 - gap / refresh), 0);
       return {heads, pixels, quality, fogAmount: fog, lightingMode, elapsedMs: Math.round(elapsed), focused: document.hasFocus(), hidden: document.hidden,
+        frameReports: worker ? frameReports : null, presentedFrames: frames.length,
         presentedHz: +(frames.length * 1000 / elapsed).toFixed(2), frameGapP50: q(gaps(frames), .5), frameGapP95: q(gaps(frames), .95),
         frameGapP99: q(gaps(frames), .99), frameGapMax: q(gaps(frames), 1), gapsUnder2Ms: gaps(frames).filter(gap => gap < 2).length,
         distinctRefreshHz: +((frames.length - shared) * 1000 / elapsed).toFixed(2),
