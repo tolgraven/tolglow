@@ -653,6 +653,9 @@
                                    ["/api/compute/stream" {:get (available (:compute-stream! services) "Compute unavailable" (:compute-stream! services))}]
                                    ["/api/debug/events" {:name :api/debug-events
                                                          :get (available (:debug-stream! services) "Debug stream unavailable" (:debug-stream! services))}]
+                                   ["/api/agent/observation/stream"
+                                    {:get (available (:agent-observation-stream! services) "Observation stream unavailable"
+                                                     (:agent-observation-stream! services))}]
                                    ["/api/preview/airplay/interfaces"
                                     {:get (available (:airplay-interfaces services) "Preview receiver unavailable"
                                                      (fn [_] (ok ((:airplay-interfaces services)))))}]

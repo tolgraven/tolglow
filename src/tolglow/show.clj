@@ -434,11 +434,14 @@
     (show/agent-observation runtime {:profile :compact :session \"planner\" :base (get snap \"token\")})
 
   Options: :session, :profile (:tick, :compact or :full), :base, :have (block
-  digests already held, sent as the digest alone)."
+  digests already held, sent as the digest alone). An observation worker can
+  supply the committed state it sampled to align the projection with its wake."
   ([runtime] (agent-observation runtime {}))
   ([runtime options]
+   (agent-observation runtime @(:state runtime) options))
+  ([runtime committed options]
    (agent-observation/observe (:agent-observations runtime)
-                              (agent-observation-input runtime @(:state runtime)) options)))
+                              (agent-observation-input runtime committed) options)))
 
 (defn agent-observation-page
   "Rows of one observation table past a page marked `more`. The page
