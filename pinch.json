@@ -1,0 +1,78 @@
+{
+  "receipt": [
+    {
+      "span": 8,
+      "center": 1
+    },
+    {
+      "span": 4,
+      "center": 1
+    },
+    {
+      "span": 8,
+      "center": 1
+    },
+    {
+      "span": 16,
+      "center": 1
+    },
+    {
+      "span": 8,
+      "center": 1
+    },
+    {
+      "span": 4,
+      "center": 1
+    },
+    {
+      "device": "push-2",
+      "packet": [
+        176,
+        14,
+        1
+      ],
+      "owner": {
+        "bars": 4
+      }
+    },
+    {
+      "span": 16,
+      "center": 1
+    },
+    {
+      "device": "push-3",
+      "packet": [
+        178,
+        14,
+        126
+      ],
+      "owner": {
+        "bars": 16
+      }
+    },
+    {
+      "span": 8,
+      "center": 1
+    },
+    {
+      "device": "push-2",
+      "packet": [
+        176,
+        14,
+        1
+      ],
+      "owner": {
+        "bars": 8
+      }
+    },
+    {
+      "span": 8,
+      "center": 1
+    },
+    {
+      "span": 8,
+      "center": 1
+    }
+  ],
+  "errors": []
+}
