@@ -8,8 +8,10 @@
                 :smoothing 0.25 :on-silence "release" :name "Guitar"}]
     (is (= {:band "low-mid" :extract "cycle" :window "bars-2" :morph "bars-1/2" :smoothing "0.25" :on-silence "release"}
            (audio-lfo/form-of config)))
-    (testing "an unlisted duration falls back to the first choice"
-      (is (= "beats-1" (audio-lfo/duration-key audio-lfo/windows {:bars 3}))))))
+    (testing "custom periods display their actual duration"
+      (is (= "current" (:window (audio-lfo/form-of {:window {:bars 3}}))))
+      (is (= ["current" "3 bars"] (first (audio-lfo/duration-choices audio-lfo/windows {"bars" 3}))))
+      (is (= audio-lfo/morphs (audio-lfo/duration-choices audio-lfo/morphs {"bars" 2}))))))
 
 (deftest a-form-becomes-the-same-command-the-repl-sends
   (is (= {:fields {:lfo-id :guitar
@@ -18,6 +20,15 @@
          (audio-lfo/configure-payload "guitar" {:band "low-mid" :extract "cycle" :window "bars-2" :morph "bars-1/2"
                                                 :smoothing "0.25" :on-silence "release"})))
   (is (re-find #"Smoothing" (:error (audio-lfo/configure-payload "guitar" {:smoothing "2"})))))
+
+(deftest apply-preserves-unedited-owner-fields
+  (is (= {:fields {:lfo-id :guitar :config {:smoothing 0}}}
+         (audio-lfo/configure-payload "guitar" {:smoothing "0"})))
+  (is (= {:fields {:lfo-id :guitar :config {:on-silence :release}}}
+         (audio-lfo/configure-payload "guitar" {:window "current" :morph "current" :on-silence "release"})))
+  (is (= {:fields {:lfo-id :guitar :config {:morph {:bars 2}}}}
+         (audio-lfo/configure-payload "guitar" {:morph "bars-2"})))
+  (is (= {} (get-in (audio-lfo/configure-payload "guitar" {}) [:fields :config]))))
 
 (deftest window-labels-read-as-music
   (is (= "1 bar" (audio-lfo/window-label {:bars 1})))

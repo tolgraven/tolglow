@@ -7,6 +7,7 @@
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.events :as events]
+            [tolglow.studio.numeric-display :as display]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.visualization.musical-grid :as musical-grid]))
 
@@ -32,8 +33,8 @@
 (defn duration-key
   "The select key of a musical duration, matched against `choices`."
   [choices duration]
-  (or (some (fn [[key _ value]] (when (= value (update-keys (or duration {}) keyword)) key)) choices)
-      (first (first choices))))
+  (let [period (update-keys duration keyword)]
+    (some (fn [[key _ value]] (when (= value period) key)) choices)))
 
 (defn window-label
   "A musical duration such as {:bars 1} as \"1 bar\" or {:beats 2} as \"2 beats\"."
@@ -41,8 +42,15 @@
   (if-let [[unit amount] (first duration)]
     (let [unit (events/wire-id unit)
           singular (subs unit 0 (dec (count unit)))]
-      (str amount " " (if (== 1 amount) singular unit)))
+      (str (display/number-label amount) " " (if (== 1 amount) singular unit)))
     "—"))
+
+(def ^:private current-duration "current")
+
+(defn duration-choices [choices duration]
+  (if (duration-key choices duration)
+    choices
+    (into [[current-duration (window-label duration)]] choices)))
 
 (defn- choice-value [choices key] (some (fn [[k _ value]] (when (= k key) value)) choices))
 
@@ -50,19 +58,24 @@
   "Editable form values from a projected LFO configuration."
   [config]
   {:band (events/wire-id (:band config "bass")) :extract (events/wire-id (:extract config "envelope"))
-   :window (duration-key windows (:window config)) :morph (duration-key morphs (:morph config))
+   :window (or (duration-key windows (:window config)) current-duration)
+   :morph (or (duration-key morphs (:morph config)) current-duration)
    :smoothing (str (:smoothing config 0)) :on-silence (events/wire-id (:on-silence config "hold"))})
 
 (defn configure-payload
-  "The :audio-lfo/configure fields for a form, or {:error message}."
-  [lfo-id form]
-  (let [smoothing (js/parseFloat (:smoothing form))]
-    (if-not (and (finite? smoothing) (<= 0 smoothing 0.95))
+  "Build a partial owner command from the operator's edited fields. A
+  projected custom period is display-only and keeps its exact value upstream."
+  [lfo-id edits]
+  (let [smoothing (when (contains? edits :smoothing) (js/parseFloat (:smoothing edits)))
+        window (choice-value windows (:window edits))
+        morph (choice-value morphs (:morph edits))]
+    (if (and (some? smoothing) (not (and (finite? smoothing) (<= 0 smoothing 0.95))))
       {:error "Smoothing keeps 0 to 0.95 of the previous shape."}
       {:fields {:lfo-id (keyword (events/wire-id lfo-id))
-                :config {:band (keyword (:band form)) :extract (keyword (:extract form))
-                         :window (choice-value windows (:window form)) :morph (choice-value morphs (:morph form))
-                         :smoothing smoothing :on-silence (keyword (:on-silence form))}}})))
+                :config (cond-> (update-vals (select-keys edits [:band :extract :on-silence]) keyword)
+                          window (assoc :window window)
+                          morph (assoc :morph morph)
+                          (some? smoothing) (assoc :smoothing smoothing))}})))
 
 (defn new-lfo-id
   "A keyword ID from a display name that no projected LFO already uses."
@@ -101,12 +114,13 @@
 (rf/reg-event-fx ::apply
   (fn [{:keys [db]} [_ lfo]]
     (let [key (events/wire-id (:id lfo))
-          form (merge (form-of (:config lfo)) (get-in db (into ui-path [:forms key])))
-          {:keys [error fields]} (configure-payload (:id lfo) form)]
-      (if error
-        {:db (assoc-in db (conj ui-path :error) error)}
-        (-> (send db :audio-lfo/configure fields)
-            (update-in [:db :ui :audio-lfo :forms] dissoc key))))))
+          edits (get-in db (into ui-path [:forms key]))
+          {:keys [error fields]} (configure-payload (:id lfo) edits)]
+      (cond
+        error {:db (assoc-in db (conj ui-path :error) error)}
+        (seq (:config fields)) (-> (send db :audio-lfo/configure fields)
+                                   (update-in [:db :ui :audio-lfo :forms] dissoc key))
+        :else {:db (update-in db (conj ui-path :forms) dissoc key)}))))
 
 (rf/reg-event-fx ::create
   (fn [{:keys [db]} _]
@@ -199,8 +213,8 @@
      [:div.audio-lfo-form
       [select "Band" (:band form) bands (edit! :band)]
       [select "Shape from" (:extract form) extract-modes (edit! :extract)]
-      [select "Window" (:window form) windows (edit! :window)]
-      [select "Morph over" (:morph form) morphs (edit! :morph)]
+      [select "Window" (:window form) (duration-choices windows (:window config)) (edit! :window)]
+      [select "Morph over" (:morph form) (duration-choices morphs (:morph config)) (edit! :morph)]
       [:label "Smoothing"
        [:input {:type "range" :min 0 :max 0.95 :step 0.05 :value (:smoothing form) :on-change (edit! :smoothing)}]]
       [select "In silence" (:on-silence form) silence-policies (edit! :on-silence)]
