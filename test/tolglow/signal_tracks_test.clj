@@ -1221,3 +1221,31 @@
           (is (= bundles (mapv #(recorder/bundle rt %) (sort (keys archived-files)))))
           (is (= 2 (count (get-in (:model @(:state rt)) archived-reference-path))))
           (finally (show/stop! rt)))))))
+
+(deftest backup-admission-includes-the-generated-restored-frame
+  (with-archived-show
+    (fn [directory file _]
+      (let [rt (checkpoint-runtime) control (checkpoint-runtime)
+            saved (persistence/read-string (slurp file))
+            without-output (persistence/write-string (:model saved))
+            plain (io/file directory "checkpoint-without-sidecars.show")
+            backup (io/file directory "reference-only.show")]
+        (try
+          (spit file without-output)
+          (spit plain without-output)
+          (is (nil? (:frame-output (persistence/read-string without-output))))
+          (is (= :accepted (:status (load-archived-show! control plain 125.0))))
+          (let [unchanged (show/export-show-source control)
+                bytes (alength (.getBytes ^String unchanged java.nio.charset.StandardCharsets/UTF_8))]
+            ;; Fit the existing model and the generated frame. The two inline
+            ;; recordings would make the actual first backup larger.
+            (with-redefs [persistence/max-document-characters (+ bytes 64)]
+              (let [ack (load-archived-show! rt file 125.0)]
+                (is (= :accepted (:status ack)))
+                (is (= {:status :not-recovered :problems [{:reason :backup-limit}]}
+                       (:signal-track-recovery ack))))
+              (show/save-show! rt (str backup))
+              (let [model (:model (persistence/read-string (slurp backup)))]
+                (is (= 2 (count (get-in model archived-reference-path))))
+                (is (empty? (:recordings (signal-tracks/stored model)))))))
+          (finally (show/stop! control) (show/stop! rt)))))))

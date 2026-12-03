@@ -4493,6 +4493,17 @@
     (update result :model #(budget-policy/admit-bound model % (requester payload)))
     result))
 
+(defn- restored-frame-model [model]
+  (cond-> (effect-keyframes/without-checkpoints model)
+    (get-in model fog-deadline/saved-ids-path) (update :extensions dissoc ::fog-deadline/saved-automatic-pumps)))
+
+(defn- restored-frame [patch model saved-output]
+  (if saved-output
+    (update saved-output :universes
+            #(fog-deadline/restore-packet patch (get-in model fog-deadline/saved-ids-path)
+                                          (into {} (map (fn [[u values]] [u (byte-array (map unchecked-byte values))])) %)))
+    (render/resolve-frame patch [] {:blackout? true})))
+
 (defn- owner-cycle!
   "The body of one owner cycle (see tick!)."
   [runtime time-ms output-slot]
@@ -4647,15 +4658,8 @@
                      {:parameter-samples params :modulation-view {:overrides random}
                       :resolved-param-overrides (merge-with merge random (:overrides params))
                       :keyframes (effect-keyframes/restored model)
-                      :model (cond-> (effect-keyframes/without-checkpoints model) (get-in model fog-deadline/saved-ids-path)
-                               (update :extensions dissoc ::fog-deadline/saved-automatic-pumps))
-                      :output (if restored-output
-                                (update restored-output :universes
-                                        #(fog-deadline/restore-packet
-                                           (patch! runtime (get-in model [:rig :fixtures]))
-                                           (get-in model fog-deadline/saved-ids-path)
-                                           (into {} (map (fn [[u values]] [u (byte-array (map unchecked-byte values))])) %)))
-                                (render/resolve-frame (patch! runtime (get-in model [:rig :fixtures])) [] {:blackout? true}))
+                      :model (restored-frame-model model)
+                      :output (restored-frame (patch! runtime (get-in model [:rig :fixtures])) model restored-output)
                       :status {:restored? true :frame-ms 0}})
                    (try
                      (let [model (-> (advance-sensors! runtime model time-ms)
@@ -4849,6 +4853,8 @@
 
       :else (deliver reply {:status :rejected :code :unknown-gesture :command-id (:command-id payload)}))))
 
+(declare ^:private check-restored-signal-save!)
+
 (defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory]}]
    (let [reply (promise) candidate (volatile! nil)]
      (try
@@ -4884,11 +4890,13 @@
                                restored-before (persistence/thaw before document)
                                restored (calibration/disarm-restored restored-before)
                                frame-output (when-not calibration-armed? (:frame-output document))
+                               prepared (connections/prepare-restore (:connections runtime) restored)
+                               _ (vreset! candidate prepared)
                                {model :model result :result}
-                               (legacy-tracks/prepare restored sidecar-directory #(persistence/write-string % frame-output))
-                               prepared (connections/prepare-restore (:connections runtime) model)]
-                           (vreset! candidate prepared)
-                           {:model model :frame-output frame-output :candidate prepared :signal-track-recovery result})
+                               (legacy-tracks/prepare restored sidecar-directory
+                                                     #(check-restored-signal-save! runtime prepared % frame-output))]
+                           {:model model :frame-output frame-output :candidate (assoc prepared :model model)
+                            :signal-track-recovery result})
                          (if (= :calibration type)
                            (do
                              (when (= :solved (:op payload)) (throw (ex-info "Solve results must be computed by the host" {})))
@@ -5745,11 +5753,13 @@
                    :defaults (select-keys options [:mapping-policy :param-mappings :cue-mappings])})]
     (expressive/preview model request profile)))
 
-(defn- show-save-model [runtime model output atmosphere]
-  (let [model (merge (surface/detach-all (fog-scan/disarm model))
-                     (connections/export-state (:connections runtime) model))]
+(defn- save-model [model output atmosphere integration-state]
+  (let [model (merge (surface/detach-all (fog-scan/disarm model)) integration-state)]
     (cond-> (fog-deadline/save-ids model output)
       atmosphere (assoc-in venue-fog/saved-path atmosphere))))
+
+(defn- show-save-model [runtime model output atmosphere]
+  (save-model model output atmosphere (connections/export-state (:connections runtime) model)))
 
 (defn- format-show [model output windows format]
   (format (effect-keyframes/for-save model windows) (render/portable-frame output)))
@@ -5777,16 +5787,31 @@
                 (assoc field "------------------------------------------------"))))
           sample fields))
 
+(defn- bound-save-atmosphere [sample]
+  (if (= :sent-dmx (:basis sample))
+    ;; Physical delivery advances these numbers even between rendered
+    ;; frames. Size them at their bound without freezing the fog clock.
+    (-> sample
+        (bound-fog-numbers [:sample-time-ms :mixed-m3 :mixed-density :fog-level :fog-level-change-per-s])
+        (update :sources (fn [sources]
+                           (mapv #(bound-fog-numbers % [:local-m3 :emitted-m3 :flow-m3-s]) sources))))
+    sample))
+
 (defn- signal-save-atmosphere [runtime output]
-  (let [sample (venue-fog/for-save runtime output)]
-    (if (= :sent-dmx (:basis sample))
-      ;; Physical delivery advances these numbers even between rendered
-      ;; frames. Size them at their bound without freezing the fog clock.
-      (-> sample
-          (bound-fog-numbers [:sample-time-ms :mixed-m3 :mixed-density :fog-level :fog-level-change-per-s])
-          (update :sources (fn [sources]
-                             (mapv #(bound-fog-numbers % [:local-m3 :emitted-m3 :flow-m3-s]) sources))))
-      sample)))
+  (bound-save-atmosphere (venue-fog/for-save runtime output)))
+
+(defn- check-restored-signal-save! [runtime prepared model saved-output]
+  (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
+        output (restored-frame patch model saved-output)
+        physical? (some? (get-in runtime [:sink :send!]))
+        now (if physical? ((get-in runtime [:publisher :now-ms])) (:time-ms model))
+        atmosphere (some-> (venue-fog/restored-sample model patch now)
+                           (assoc :basis (if physical? :sent-dmx :rendered-dmx))
+                           bound-save-atmosphere)
+        windows (effect-keyframes/restored model)
+        model (restored-frame-model model)
+        integrations (connections/prepared-export-state prepared model)]
+    (format-show (save-model model output atmosphere integrations) output windows persistence/write-string)))
 
 (defn- signal-save-basis [runtime]
   (let [{:keys [model output keyframes]} @(:state runtime)]
