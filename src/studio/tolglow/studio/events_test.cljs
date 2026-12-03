@@ -579,6 +579,24 @@
     (is (= "toggle" (events/press-mode (assoc-in base [:ui :launch-mode] "toggle") "ember")))
     (is (= "one-shot" (events/press-mode (assoc-in base [:ui :launch-mode] "one-shot") "ember")))))
 
+(deftest a-resolved-blackout-pad-holds-without-an-authored-launch-mode
+  (doseq [ui-mode ["toggle" "one-shot"]]
+    (let [db (-> base
+                 (assoc-in [:ui :launch-mode] ui-mode)
+                 (assoc-in [:server-projection :view :held-blackout-cue-ids] [:stage/effect-only-out])
+                 (update-in [:show :cues] conj {:id "stage/effect-only-out" :effect-id "mask"}))
+          down (transition db [:studio/gesture-down {:pointer-id 5 :cue-id "stage/effect-only-out"}])
+          launch (first-command down)
+          holding (when launch (:db (transition (:db down) (conj (:on-success launch) {:instance-id "7:22"}))))
+          release (when holding (first-command (transition holding [:studio/gesture-up 5])))
+          cancel (when holding (first-command (transition holding [:studio/gesture-cancel 5])))]
+      (is (= "held" (events/press-mode db "stage/effect-only-out")))
+      (is (= {:cue-id "stage/effect-only-out" :launch {:mode "held"}}
+             (select-keys (:fields launch) [:cue-id :launch])))
+      (doseq [request [release cancel]]
+        (is (= ["instance/end" "7:22"] [(:op request) (get-in request [:fields :instance-id])])))
+      (is (= ui-mode (events/press-mode db "ember"))))))
+
 (deftest reused-pointer-and-late-held-acknowledgement-stay-independent
   (let [gesture [:studio/gesture-down {:pointer-id 11 :cue-id "ember" :x 0 :y 0}]
         db (-> base (assoc-in [:ui :launch-mode] "held") (assoc-in [:show :runtime-id] "first-show"))
