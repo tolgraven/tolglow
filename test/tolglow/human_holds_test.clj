@@ -261,15 +261,12 @@
   (doseq [order [[[agent-a "a-set" 0.2] [repl "human" 0.9] [agent-b "b-set" 0.6]]
                  [[repl "human" 0.9] [agent-a "a-set" 0.2] [agent-b "b-set" 0.6]]
                  [[agent-a "a-set" 0.2] [agent-b "b-set" 0.6] [repl "human" 0.9]]]]
-    (let [{:keys [level outcomes packets]} (line-scenario order)
-          position (into {} (map-indexed (fn [i [_ event-id]] [event-id i])) order)]
+    (let [{:keys [level outcomes packets]} (line-scenario order)]
       (testing (pr-str (mapv second order))
         (is (== 0.9 level))
         (is (= 230 (bit-and 255 (nth (peek packets) 18))))
         (is (= :fired (get-in outcomes ["human" :status])))
-        ;; The human's write also starts a hold, which keeps later agent events off the line.
-        (doseq [event-id ["a-set" "b-set"]
-                :when (> (position event-id) (position "human"))]
+        (doseq [event-id ["a-set" "b-set"]]
           (is (= {:event-id event-id :status :cancelled :reason :human-held :held-by repl} (get outcomes event-id)))))))
   (testing "with no grace the human's event holds nothing past itself; later agent events are superseded by it"
     (let [{:keys [rt]} (harness)]
@@ -284,6 +281,63 @@
           (doseq [t (range 1000 2750 250)] (show/tick! rt t))
           (is (== 0.9 (get-in @(:state rt) [:model :instances id :params :level])))
           (is (= {:event-id "a-set" :status :cancelled :reason :superseded :by "human"} (outcome rt "a-set"))))
+        (finally (show/stop! rt))))))
+
+(deftest an-admitted-human-write-wins-before-any-agent-output-across-the-frame-budget
+  (doseq [[filler-count filler-beat first-dimmer] [[127 4 230] [128 3 0]]]
+    (let [{:keys [rt packets]} (harness)]
+      (try
+        (let [id (launch! rt)
+              fillers (mapv (fn [i] {:id (str "filler-" i) :op :variable/set :variable :filler
+                                    :value i :at {:beat filler-beat}})
+                            (range filler-count))
+              change (fn [event-id value]
+                       {:id event-id :op :param/set :instance-id id :param :level :value value :at {:beat 4}})]
+          (doseq [batch (partition-all 64 fillers)]
+            (is (= :accepted (:status (at! rt 250 {:op :schedule/post :source agent-a :events (vec batch)})))))
+          (doseq [[event-id value session] [["a" 0.2 "a"] ["b" 0.6 "b"]]]
+            (is (= :accepted
+                   (:status (tool! rt "schedule_events" {:events [(change event-id value)]}
+                                   {:conversation-id session :run-id "run" :command-id (str "post-" event-id)})))))
+          (is (= :accepted (:status (at! rt 500 {:op :schedule/post :source repl :events [(change "human" 0.9)]}))))
+          (show/tick! rt 2000)
+          (is (= first-dimmer (dimmer packets)))
+          (is (= :fired (:status (outcome rt (str "filler-" (dec filler-count))))))
+          (show/tick! rt 2020)
+          (is (= 230 (dimmer packets)))
+          (is (= :fired (:status (outcome rt "human"))))
+          (doseq [event-id ["a" "b"]]
+            (is (= {:event-id event-id :status :cancelled :reason :human-held :held-by repl} (outcome rt event-id))))
+          (is (empty? (:upcoming (show/schedule rt)))))
+        (finally (show/stop! rt))))))
+
+(deftest same-beat-precedence-preserves-other-destinations-and-agent-selection-order
+  (doseq [selection? [false true]]
+    (let [{:keys [rt]} (harness)]
+      (try
+        (let [held-id (launch! rt)
+              other-id (launch! rt)
+              change (fn [event-id destination value]
+                       (merge {:id event-id :op :param/set :param :level :value value :at {:beat 4}} destination))]
+          (is (not= held-id other-id))
+          (is (= :accepted
+                 (:status (at! rt 250 {:op :schedule/post :source agent-a
+                                       :events [(change "first" (if selection? {:cue-id :wash} {:instance-id held-id}) 0.2)]}))))
+          (is (= :accepted
+                 (:status (at! rt 300 {:op :schedule/post :source agent-b
+                                       :events [(change "other" {:instance-id other-id} 0.6)]}))))
+          (is (= :accepted
+                 (:status (at! rt 500 {:op :schedule/post :source repl
+                                       :events [(change "human" {:instance-id held-id} 0.9)]}))))
+          (show/tick! rt 2000)
+          (is (== 0.9 (get-in @(:state rt) [:model :instances held-id :params :level])))
+          (if selection?
+            (do
+              (is (== 0.2 (get-in @(:state rt) [:model :instances other-id :params :level])))
+              (is (= {:event-id "other" :status :cancelled :reason :superseded :by "first"} (outcome rt "other"))))
+            (do
+              (is (== 0.6 (get-in @(:state rt) [:model :instances other-id :params :level])))
+              (is (= ["other" "human" "first"] (mapv :event-id (recent rt)))))))
         (finally (show/stop! rt))))))
 
 (deftest concurrent-human-and-agent-writes-never-let-the-agent-write-inside-the-hold

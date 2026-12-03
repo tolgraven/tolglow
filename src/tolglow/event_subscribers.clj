@@ -1467,12 +1467,56 @@
   (when (or a b)
     {:targets (+ (:targets a 0) (:targets b 0)) :entries (into (vec (:entries a)) (:entries b))}))
 
+(defn- write-line
+  "A scheduled write's beat and destination. A selection can overlap any
+  instance on this destination. An exact single instance has its own slot."
+  [{:keys [steps index due-beat]}]
+  (let [action (get steps index)
+        ids (get-in action [:select :ids])]
+    (when-let [destination (hold-destination action nil)]
+      [[(double due-beat) (dissoc destination :instance-id)]
+       (when (= 1 (count ids)) (first ids))])))
+
+(defn- precedence-lines [runs beat]
+  (reduce (fn [lines {:keys [id due-beat scheduled] :as run}]
+            (if-let [[[_ destination :as line] instance-id] (when (and scheduled (<= due-beat beat)) (write-line run))]
+              (let [source (:source scheduled)]
+                (cond
+                  (human-source? source)
+                  (-> lines
+                      (update-in [line :last-human] (fnil max 0) id)
+                      (update-in [line :humans instance-id] (fnil max 0) id))
+                  (and (nil? instance-id) (not= :variable (:target destination)) (agent-source? source))
+                  (assoc-in lines [line :agent-selection?] true)
+                  :else lines))
+              lines))
+          {} runs))
+
+(defn- ordered-runs
+  "Keep due-beat and admission order, deferring an agent write behind pending
+  human writes to the same destination and beat. An agent with a selection
+  can overlap multiple exact writes. Sharing their barrier keeps their
+  original admission order for every target. The agenda is bounded, and the
+  order keys are computed once before the existing sort."
+  [runs beat]
+  (let [lines (precedence-lines runs beat)]
+    (if (some :last-human (vals lines))
+      (->> runs
+           (map (fn [{:keys [id due-beat scheduled] :as run}]
+                  (let [[line instance-id] (when (and (<= due-beat beat) (agent-source? (:source scheduled)))
+                                             (write-line run))
+                        {:keys [last-human humans agent-selection?]} (get lines line)
+                        barrier (if agent-selection? (or last-human 0)
+                                    (max (get humans nil 0) (get humans instance-id 0)))]
+                    [[due-beat (max id barrier) (if (> barrier id) id 0)] run])))
+           (sort-by first)
+           (map second))
+      (sort-by (juxt :due-beat :id) runs))))
+
 (defn- advance-runs [model now results host]
   (if-not (seq (get-in model [:event-subscribers :runs])) model
     (let [meter (get-in model [:transport :meter]) beat (get-in model [:transport :beat])
-          ;; Due order, then admission order. The queue is rewritten in due order each
-          ;; cycle, so ties use the admission serial, as the projection does.
-          runs (sort-by (juxt :due-beat :id) (get-in model [:event-subscribers :runs]))]
+          runs (ordered-runs (get-in model [:event-subscribers :runs]) beat)]
       (loop [model model pending (seq runs) keep-runs [] budget 128]
         (if-let [run (first pending)]
           (let [action (get (:steps run) (:index run))
@@ -1505,8 +1549,9 @@
 (defn advance
   "Apply up to 128 commands per cycle, then settle ramp lifecycles. A large
   :all selection keeps its exact candidate list and cursor across ticks. Other
-  runs can progress during a callback. Due runs fire in due-beat order, then in
-  admission order. host maps a host operation (host-operations) to the
+  runs can progress during a callback. Runs fire in due-beat order, with human
+  writes taking precedence over agent writes on the same destination and beat.
+  host maps a host operation (host-operations) to the
   owner's [model command] handler; without one such a step is rejected."
   ([model now results] (advance model now results nil))
   ([model now results host]

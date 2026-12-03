@@ -38,8 +38,10 @@ Tempo is not used to decide when an event is due, so a tempo change stretches
 every remaining musical wait in wall-clock time.
 
 The owner fires due runs during each frame, after it applies queued commands and
-before rendering. Runs fire in due-beat order, then in admission order. The
-frame that first reaches or crosses the due beat fires the event. A paused
+before rendering. Runs fire in due-beat order, then in admission order, with
+[scheduled performer writes taking precedence over agent writes on the same line](#performer-holds-and-the-order-of-writes-on-one-line).
+An event becomes eligible on the first frame that reaches or crosses its due
+beat. The 128-action budget can carry eligible work to the next frame. A paused
 transport holds both events and beat ramps.
 
 `afterglow.reactive` effect watchers queue semantic actions that the next owner
@@ -359,17 +361,21 @@ Studio chat agent is an open operator decision, and it changes only there.
   than 128 targets fires over several owner cycles and carries its yields to
   the end, so the outcome counts every target.
 
-**Same-line order.** Events due on one beat fire in admission order, as
-before. On one destination and beat:
+**Same-line order.** Events due on one beat follow admission order with
+performer precedence. On one destination and beat:
 
 - Between two agent sessions (different adapter or session), the first
   admitted stands. The later one records
   `{:status :cancelled :reason :superseded :by <winner's event ID>}`. Replaying
   the same command log gives the same outcome.
-- A human's scheduled event stands over both. If it fires first, it also holds
-  the destination, so a later agent event records `:human-held` (with a zero
-  grace, `:superseded` by the human's event ID). If an agent event fired first,
-  the human's write replaces it.
+- A pending human's scheduled write runs before either agent can write the
+  same destination, even across the frame budget. It holds the destination,
+  so the agent events record `:human-held` (with zero grace, `:superseded`
+  by the human's event ID).
+- A selector resolves against the running instances when it fires. When an
+  agent selector can overlap other writes to that parameter or opacity, those
+  agent writes wait together behind the matching human writes. They keep their
+  admission order on each selected instance.
 - One session's own later event still supersedes its earlier one.
 - The scheduler carries no `rank`: an event with one is refused, so nothing an
   agent sends can raise its write. An orchestrator orders its own subagents'
@@ -675,6 +681,8 @@ holds and same-line order through the owner command path with captured ArtDmx:
 - Two agent sessions on one line resolve by admission order, reversed order
   reverses the winner, and a replay is identical. A `rank` is refused. A
   human's scheduled event stands over both agents in every admission order.
+  Captured frames at and after the 128-action boundary carry either the
+  previous level or the performer's level while that line clears.
 - Concurrent submissions from threads: an agent never writes inside a Push
   hold whichever order the owner admitted them, and two agent sessions resolve
   by the owner's admission order.
@@ -731,8 +739,8 @@ a completion the destination refuses is recorded as `:commit-refused`.
   operator clears them.
 - An agent's `auto` configuration is not checked against holds; auto already
   hands over an instance a performer touched (`:performer-took-over`).
-- Same-line order is decided when events fire in one owner cycle. A line whose
-  due events exceed the 128-action cycle budget continues on the next cycle
-  with the same line record, so the order still holds.
+- A line whose due events exceed the 128-action cycle budget continues on the
+  next cycle with the same line record. Earlier due beats keep their place
+  when the transport passes several due beats in a frame.
 - The agent observation's `humans.holds` (#849) reads `:holds` from this
   projection; the observation itself is not built here.
