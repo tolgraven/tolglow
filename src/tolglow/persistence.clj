@@ -7,6 +7,7 @@
             [tolglow.transit :as wire]
             [afterglow.control.model :as control]
             [afterglow.control.pages :as cue-pages]
+            [afterglow.control.params :as params]
             [afterglow.control.system :as system]
             [afterglow.control.devices.expressive :as expressive]
             [afterglow.reactive.registry :as reactive-registry]
@@ -328,6 +329,15 @@
     (check! (and (identifier? (get display id)) (string? (get display label)) (seq (get display label)))
             path "Saved edit target display needs an ID and label")))
 
+(defn- saved-compound-edit? [target before after]
+  (and (#{:instance-param :unavailable-instance-param} (first target))
+       (or (and (vector? before) (vector? after) (pos? (count before))
+                (= (count before) (count after))
+                (every? registry/finite-number? before)
+                (every? registry/finite-number? after))
+           (and (params/valid-value? {:type :gradient} before)
+                (params/valid-value? {:type :gradient} after)))))
+
 (defn- validate-edit-history! [{:keys [epoch] :as model}]
   (let [path [:control :edit-history]
         history (get-in model path)
@@ -365,11 +375,7 @@
                   node-path "Saved edit must reference a tracked target generation")
           (check! (and (edit-label? actor) (edit-label? control-id) (not= before after)
                        (or (and (registry/finite-number? before) (registry/finite-number? after))
-                           (and (#{:instance-param :unavailable-instance-param} (first target))
-                                (vector? before) (vector? after) (pos? (count before))
-                                (= (count before) (count after))
-                                (every? registry/finite-number? before)
-                                (every? registry/finite-number? after))))
+                           (saved-compound-edit? target before after)))
                   node-path "Invalid saved edit labels or values")
           (when (contains? node :target-display)
             (validate-edit-display! (:target-display node) (conj node-path :target-display))))))

@@ -68,6 +68,13 @@
                                        :coordinates (vec (take 3 (:coordinates overlay)))
                                        :cells (mapv #(select-keys % [:position :selected?])
                                                     (take 64 (:cells overlay))))
+                                (#{:color-pads "color-pads"} (:layout overlay))
+                                (let [{:keys [kind draft cells]} overlay]
+                                  (assoc (select-keys overlay [:layout :kind :title])
+                                         :draft (if (#{:gradient "gradient"} kind)
+                                                  (mapv #(select-keys % [:position :color]) draft)
+                                                  (vec (take 3 draft)))
+                                         :cells (mapv #(select-keys % [:position :color :order]) (take 64 cells))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
                                 (#{:knob-presets "knob-presets"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
@@ -456,6 +463,28 @@
          ^{:key axis} [:span [:small axis] (widgets/number-label value)])]
       [:small "Pads X/Y · Turn for Z · Lift to apply"]]]))
 
+(defn- color-pad-overlay [{:keys [kind title draft cells]}]
+  (let [gradient? (#{:gradient "gradient"} kind)
+        by-position (into {} (map (juxt :position identity)) cells)]
+    [:section.push-targets.push-color-pads {:aria-label (if gradient? "Gradient pad chooser" "Color pad chooser")}
+     [:div.push-color-palette {:aria-label "Pad swatches"}
+      (for [y (range 7 -1 -1), x (range 8)
+            :let [{:keys [color order] :as cell} (get by-position [x y])
+                  swatch (when cell (widgets/color-css color))]]
+        ^{:key (str x "-" y)}
+        [:div {:class (cond order "selected" (nil? cell) "unavailable")
+               :style (when swatch {:background-color swatch})
+               :aria-label (when swatch (str "Pad " (inc x) ", " (- 8 y) ", " swatch
+                                            (when order (if gradient? (str ", stop " order) ", selected"))))}
+         (when (and gradient? order) [:span order])])]
+     [:div.push-color-draft
+      [:strong title]
+      [:div.push-color-ramp {:role "img"
+                             :aria-label (if gradient? (str "Gradient with " (count draft) " stops") "Color preview")
+                             :style {:background (if gradient? (widgets/gradient-stops-css draft)
+                                                     (widgets/color-css draft))}}]
+      [:small (if gradient? "Tap pads in stop order · Lift to apply" "Tap a pad · Lift to apply")]]]))
+
 (defn- knob-preset-overlay
   "Knob looks (#547): one column per top-row pad. Push 3 lists only the pads
   its captured layout has; the others read as not captured."
@@ -510,6 +539,7 @@
      (cond
        (#{:beat-ratios "beat-ratios"} (get-in view [:pad-overlay :layout])) [ratio-overlay (:pad-overlay view)]
        (#{:xyz-pads "xyz-pads"} (get-in view [:pad-overlay :layout])) [xyz-overlay (:pad-overlay view)]
+       (#{:color-pads "color-pads"} (get-in view [:pad-overlay :layout])) [color-pad-overlay (:pad-overlay view)]
        ;; A touched knob encoder shows its value even while knob looks are open.
        (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
        (#{:knob-presets "knob-presets"} (get-in view [:pad-overlay :layout])) [knob-preset-overlay (:pad-overlay view)]
