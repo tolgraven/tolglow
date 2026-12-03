@@ -510,6 +510,7 @@
     ;; Studio can display these locations with the existing callback stack.
     (cond-> {:class (.getName (class error))
              :stacktrace (mapv str (take 24 (.getStackTrace error)))}
+      (keyword? (:code (ex-data error))) (assoc :code (:code (ex-data error)))
       (seq causes) (assoc :causes causes))))
 
 (defn- run-event-id [run]
@@ -1353,7 +1354,8 @@
          result (budget-policy/guard-result model cmd result)]
      (if (= :accepted (get-in result [:ack :status]))
        (:model result)
-       (report model run (get-in result [:ack :message] "Action rejected"))))))
+       (report model run (get-in result [:ack :message] "Action rejected")
+               (select-keys (:ack result) [:code]))))))
 
 (defn- perform-target [model run action id base cmd-id now]
   (let [destination (when (#{:param :opacity} (destination-target action))
@@ -1363,7 +1365,8 @@
              (fn [model]
                (if (= :param/ramp (:op action))
                  (try (start-ramp model run action destination now)
-                      (catch clojure.lang.ExceptionInfo error (report model run (.getMessage error))))
+                      (catch clojure.lang.ExceptionInfo error
+                        (report model run (.getMessage error) (select-keys (ex-data error) [:code]))))
                  (apply-step model run base cmd-id (command action id) destination))))))
 
 (defn- select-and-perform [model run action now budget]
@@ -1494,7 +1497,7 @@
                   :else
                   (run-entry model run (if (identical? error before) :fired :rejected)
                              (cond-> nil
-                               (not (identical? error before)) (assoc :message (:message error))
+                               (not (identical? error before)) (merge (select-keys error [:message :code]))
                                (seq entries) (assoc :yielded entries))
                              now))))
     model))

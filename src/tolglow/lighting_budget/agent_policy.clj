@@ -396,15 +396,21 @@
                    (cond-> after (contains? (:extensions after) bound-key) (update :extensions dissoc bound-key))
                    (assoc-in after [:extensions bound-key] records)))]
      (cond
-       (empty? limits) after
+       (empty? limits) (if (seq records) (store {}) after)
 
        (and (not (agent-source? source)) (empty? records)) after
 
        (not (touched? before after (set (map :cue-id leaves)))) after
 
        (not (agent-source? source))
-       (let [was (readings before limits leaves) now (readings after (bound-limits after) leaves)]
-         (store (into {} (filter (fn [[k _]] (and (contains? now k) (same? (get was k) (get now k))))) records)))
+       (let [remaining (bound-limits after)
+             was (readings before limits leaves)
+             now (readings after remaining (bound-leaves remaining))
+             unchanged? (fn [[[kind path :as k] _]]
+                          (and (contains? now k)
+                               (or (not= :limit kind) (= (get limits path) (get remaining path)))
+                               (same? (get was k) (get now k))))]
+         (store (into {} (filter unchanged?) records)))
 
        (not= :tighten-only policy) after
 

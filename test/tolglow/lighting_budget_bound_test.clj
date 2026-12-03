@@ -139,12 +139,14 @@
         (testing "a scheduled param/set fires and is refused there"
           (let [outcome (schedule! h {:id "raise" :op "param/set" :instance-id id :param "level" :value 0.9})]
             (is (= :rejected (:status outcome)) (pr-str outcome))
+            (is (= :agent-budget-loosening (:code outcome)))
             (is (re-find #"bound to a cue parameter" (str (:message outcome)))))
           (is (= 0.2 (effective h))))
         (testing "a scheduled ramp to a higher level is refused when it would start"
           (let [outcome (schedule! h {:id "swell" :op "param/ramp" :instance-id id :param "level" :to 0.9
                                       :over {:beats 2}})]
-            (is (= :rejected (:status outcome)) (pr-str outcome)))
+            (is (= :rejected (:status outcome)) (pr-str outcome))
+            (is (= :agent-budget-loosening (:code outcome))))
           (is (empty? (get-in (model h) [:event-subscribers :ramps])))
           (dotimes [_ 60] ((:tick! h)))
           (is (= 0.2 (effective h))))
@@ -175,6 +177,27 @@
           (is (refused? (tool! h "set_parameter" {:instance-id id :param "level" :value 1.0})))
           (is (= :accepted (:status (tool! h "set_parameter" {:instance-id id :param "level" :value 0.9}))))))
       (finally (show/stop! (:rt h))))))
+
+(deftest rebinding-a-budget-uses-the-current-performer-level
+  (doseq [intermediate [0.2 (assoc bound :cue-id :other)]]
+    (let [h (harness)
+          set-limit! (fn [limit]
+                       (let [reply (show/submit! (:rt h) :settings
+                                                 {:scope :lighting-budget :origin studio
+                                                  :values {:enabled? true :global {:limit limit}}})]
+                         ((:tick! h))
+                         (is (= :accepted (:status (deref reply 1000 ::missing))))))]
+      (try
+        (let [id (operator-limit! h)
+              set-agent-level! #(tool! h "set_parameter" {:instance-id id :param "level" :value %})]
+          (is (= :accepted (:status (set-agent-level! 0.2))))
+          (set-limit! intermediate)
+          (set-limit! bound)
+          (is (refused? (set-agent-level! 0.5)))
+          (is (= 0.2 (effective h)))
+          (is (= :accepted (:status (set-agent-level! 0.1))))
+          (is (= :accepted (:status (set-agent-level! 0.2)))))
+        (finally (show/stop! (:rt h)))))))
 
 (deftest a-relaxed-agent-cap-cannot-unmask-a-raised-parameter
   (let [h (harness)]
