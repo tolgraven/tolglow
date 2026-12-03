@@ -606,7 +606,8 @@ inspects again.
   - a placement refused before the write can be attempted again on the next sync;
   - before acknowledging placement, the companion confirms a single new MIDI
     clip at the requested song beat using LiveAPI's float precision, with the
-    source clip's name and MIDI notes. An unconfirmed copy stops the sync with
+    source clip's name, MIDI notes and full duration. Adjacent clips can share
+    a boundary at Live's timing precision. An unconfirmed copy stops the sync with
     an indeterminate receipt. Inspect the track before placing the clip again;
   - a range another clip holds, for example after a loop, is reported as
     `placement-overlap` for that take only. Its Session clip is still written

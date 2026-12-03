@@ -692,7 +692,8 @@
     var track = this.track(payload["track-id"], payload["expected-name"]), clip = this.clip(payload["clip-id"]), self = this;
     var beat = payload["arrangement-beat"], length = Number(this.read(clip, "length"));
     var roundedBeat = liveBeatFloat(beat);
-    if (!finite(roundedBeat) || !finite(length) || length <= 0)
+    var roundedEnd = liveBeatFloat(roundedBeat + length);
+    if (!finite(roundedBeat) || !finite(length) || length <= 0 || !finite(roundedEnd) || roundedEnd <= roundedBeat)
       fault("placement-range", "Use a nonnegative arrangement beat and a source clip of known length");
     var onTrack = ids(track.get("clip_slots")).some(function (id, i) {
       return !!self.read(self.object({id: id}), "has_clip") && Number(self.object(self.slotPath(track, i) + " clip").id) === Number(clip.id);
@@ -703,7 +704,10 @@
     var before = ids(inventory);
     before.forEach(function (id) {
       var c = self.object({id: id}), start = Number(self.read(c, "start_time")), end = Number(self.read(c, "end_time"));
-      if (!finite(start) || !finite(end) || (start < beat + length && beat < end))
+      // Compare half-open intervals at Live’s timing precision. Two adjacent
+      // clips can otherwise appear to overlap after double-precision addition.
+      var first = liveBeatFloat(Math.max(0, start)), last = liveBeatFloat(Math.max(0, end));
+      if (!finite(start) || !finite(end) || !finite(first) || !finite(last) || end < start || (first < roundedEnd && roundedBeat < last))
         fault("placement-overlap", "That range of the track's Arrangement already holds a clip");
     });
     var source = this.placementClipKey(clip);
@@ -719,8 +723,10 @@
     var placed = this.object({id: added[0]});
     var start = this.read(placed, "start_time"), end = this.read(placed, "end_time");
     // LiveAPI's destination_time and start_time are 32-bit floats.
+    var fullDuration = finite(end) && end > start &&
+      (end === start + length || end === liveBeatFloat(start + length));
     if (!this.read(placed, "is_midi_clip") || (start !== beat && start !== roundedBeat) ||
-        !finite(end) || end <= start || this.placementClipKey(placed) !== source)
+        !fullDuration || this.placementClipKey(placed) !== source)
       fault("placement-unconfirmed", unconfirmed);
     return {"arrangement-beat": beat};
   };

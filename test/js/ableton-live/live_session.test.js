@@ -529,3 +529,17 @@ test("pad hits on the launcher track are live input until a clip plays there, th
   live.play(0, 0);
   assert.equal(live.adapter.midi({ ...hit }).origin, "live-playback", "the recorded pad clip replaying");
 });
+
+test("adjacent Arrangement ranges use Live's timing precision", () => {
+  for (const [nextBeat, expected] of [[0.3, "executed"], [0.3 - 1 / 960, "rejected"]]) {
+    const live = liveSet({tracks: [{name: "Tolglow run a", clip: true}]});
+    const track = live.song.tracks[0], source = track.slots[0].clip;
+    source.props.length = 0.2;
+    const api = live.api({id: track.id});
+    api.call("duplicate_clip_to_arrangement", "id " + source.id, nextBeat);
+    const receipt = live.request("place-clip", {"track-id": "track:" + track.id,
+      "expected-name": track.props.name, "clip-id": "clip:" + source.id, "arrangement-beat": 0.1});
+    assert.equal(receipt.status, expected);
+    if (expected === "rejected") assert.equal(receipt.error.code, "placement-overlap");
+  }
+});

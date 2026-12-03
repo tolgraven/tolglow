@@ -67,6 +67,8 @@ runInNewContext("Math.fround = undefined;\n" + sessionSource, legacyContext);
 const LegacySession = legacyContext.module.exports.Session;
 const placementCases = [
   { label: "a missing copy", beat: 16.375, copy: () => {} },
+  { label: "a shortened copy", beat: 16.375, copy: (duplicate, source, beat) => duplicate(source, beat, 0.25) },
+  { label: "an extended copy", beat: 16.375, copy: (duplicate, source, beat) => duplicate(source, beat, 6.375) },
   { label: "a neighboring MIDI tick", beat: fractionalBeat,
     copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat + 1 / 960)) },
   { label: "an unrelated copy with the same name and length", beat: 16.375,
@@ -103,7 +105,15 @@ for (const placement of placementCases) {
         object.call = (method, ...args) => {
           if (method !== "duplicate_clip_to_arrangement") return call(method, ...args);
           copyCalls++;
-          const duplicate = (clipId, beat) => call(method, clipId, beat);
+          const duplicate = (clipId, beat, returnedLength) => {
+            const result = call(method, clipId, beat);
+            if (returnedLength !== undefined) {
+              const placed = live.entities[track.props.arrangement_clips.at(-1)];
+              placed.props.length = returnedLength;
+              placed.props.end_time = beat + returnedLength;
+            }
+            return result;
+          };
           return placement.copy(duplicate, args[0], args[1], "id " + other.id);
         };
       }
