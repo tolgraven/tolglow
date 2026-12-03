@@ -1,0 +1,20 @@
+2 completed producer renders (2 timed) over 6 nominal slots (0.150 s).
+Publisher slots with sink receipts  1 current, 5 held, 0 other.
+Missed producer wakes in measured target slots — slot 4 targeted 100.000 ms, woke at 156.000 ms (wake lag 86.000 ms)
+Whole-window process CPU unknown and JVM collector time unknown
+
+Producer slot 5 — 82.000 ms to 153.000 ms on the capture clock, 71.000 ms wall elapsed
+  Target deadline 125.000 ms and producer wake lag 2.000 ms
+  Publisher at target — slot 5 held frame 3 at 126.000 ms
+  Deliveries of this producer source — none recorded
+  Missed wakes by target or wake time in this interval — slot 4 targeted 100.000 ms, woke at 156.000 ms (wake lag 86.000 ms)
+  Per-render GC pause overlap unknown
+  Per-render stage wall times and thread CPU unknown
+
+Producer slot 2 — 16.000 ms to 48.000 ms on the capture clock, 32.000 ms wall elapsed
+  Target deadline 50.000 ms and producer wake lag 1.000 ms
+  Publisher at target — slot 2 current frame 3 at 51.000 ms
+  Deliveries of this producer source — slot 2 current frame 3 at 51.000 ms, slot 3 held frame 3 at 76.000 ms, slot 4 held frame 3 at 101.000 ms, slot 5 held frame 3 at 126.000 ms, slot 6 held frame 3 at 151.000 ms, slot 7 held frame 3 at 176.000 ms
+  Missed wakes by target or wake time in this interval — none recorded
+  Per-render GC pause overlap unknown
+  Per-render stage wall times and thread CPU unknown

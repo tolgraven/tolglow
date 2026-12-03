@@ -1,0 +1,14 @@
+;; Hand-authored timing rows for the offline #387 report.
+;; These numbers are a synthetic regression witness, not a venue measurement.
+{:first-slot 2
+ :last-slot 7
+ :period-ms 25
+ :renders [{:slot 2 :deadline-ms 50 :start-at-ms 15 :started-at-ms 16 :ready-at-ms 48 :wake-lag-ms 1}
+           {:slot 5 :deadline-ms 125 :start-at-ms 80 :started-at-ms 82 :ready-at-ms 153 :wake-lag-ms 2}]
+ :missed-wakes [{:slot 4 :deadline-ms 100 :start-at-ms 70 :started-at-ms 156}]
+ :outputs [{:slot 2 :deadline-ms 50 :frame-id 3 :source-time-ms 50 :source :current :sink-at-ms 51}
+           {:slot 3 :deadline-ms 75 :frame-id 3 :source-time-ms 50 :source :held :sink-at-ms 76}
+           {:slot 4 :deadline-ms 100 :frame-id 3 :source-time-ms 50 :source :held :sink-at-ms 101}
+           {:slot 5 :deadline-ms 125 :frame-id 3 :source-time-ms 50 :source :held :sink-at-ms 126}
+           {:slot 6 :deadline-ms 150 :frame-id 3 :source-time-ms 50 :source :held :sink-at-ms 151}
+           {:slot 7 :deadline-ms 175 :frame-id 3 :source-time-ms 50 :source :held :sink-at-ms 176}]}
