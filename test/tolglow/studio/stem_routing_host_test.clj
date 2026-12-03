@@ -77,7 +77,9 @@
       (swap! (:clock runtime) assoc :time-ms 60000.0)
       (let [handle (connections/start-audio! (:connections runtime) (fixtures/capture-config rendered)
                                              (show/audio-callbacks runtime))
-            result (deref (:result handle) 20000 ::timeout)]
+            ;; Each PCM block runs a full owner tick. The assertions use the
+            ;; injected clock, so allow slower build workers more wall time.
+            result (deref (:result handle) 60000 ::timeout)]
         (is (= :completed (:status result)) (pr-str result)))
       (let [end (/ (:frames rendered) 48.0)]
         (doseq [t [(+ end 1) (+ end 2)]] (transport! runtime t) (show/tick! runtime t)))
