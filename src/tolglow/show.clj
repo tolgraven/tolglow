@@ -543,16 +543,16 @@
   so a worker's first predictive sample is visible to the frame owner."
   [runtime used]
   (when-let [frame-programs (:pure-bindings runtime)]
-    (doseq [bindings @frame-programs :when (not (contains? used bindings))
-            bound @bindings]
-      (reuse/clear! bound))
+    (doseq [program @frame-programs :when (not (contains? used program))]
+      (batch/retire-pure-bindings! program))
     (reset! frame-programs used)))
 
 (defn retained-pure-bindings
   "Pure bindings of the programs the last frame ran that still retain a value.
   For tests and diagnostics."
   [runtime]
-  (into [] (comp (mapcat deref) (filter reuse/retains?)) (some-> (:pure-bindings runtime) deref)))
+  (into [] (comp (mapcat (comp :bindings deref)) (filter reuse/retains?))
+        (some-> (:pure-bindings runtime) deref)))
 
 (defn- compiler-context
   "The rig's compiler and program cache. `submit` runs compiles off the frame
@@ -3970,8 +3970,9 @@
         used-program-bindings (java.util.concurrent.ConcurrentHashMap/newKeySet)
         compile-step (fn [definition]
                        (let [compiled ((:compile runtime) definition)
-                             _ (when-let [bindings (batch/pure-bindings compiled)]
-                                 (.add used-program-bindings bindings))
+                             _ (when-let [program (batch/pure-bindings compiled)]
+                                 (when (.add used-program-bindings program)
+                                   (batch/activate-pure-bindings! program)))
                              step (spatial-cues/with-aims definition compiled)]
                          ;; Certified literals have no parameter schemas, and
                          ;; these transforms touch only declared parameters.
@@ -3992,10 +3993,16 @@
                                  (if (seq values) (assoc-in frame [:params id] values) (update frame :params dissoc id))
                                  frame))
                              ramp-frame (keys (:param-targets ramp-frame)))
-        result (update (engine/advance (subscribers/with-frame-overlays engine-model engine-ramps) frame-input compile-step
-                                       ;; An audition evaluates serially, off the live worker pool.
-                                       (if audition? mapv (executor/mapper (:executor runtime))))
-                       :model subscribers/without-frame-overlays model engine-ramps)
+        result (try
+                 (update (engine/advance (subscribers/with-frame-overlays engine-model engine-ramps) frame-input compile-step
+                                         ;; An audition evaluates serially, off the live worker pool.
+                                         (if audition? mapv (executor/mapper (:executor runtime))))
+                         :model subscribers/without-frame-overlays model engine-ramps)
+                 (catch Throwable error
+                   ;; A worker can still be sampling when the executor cancels it.
+                   (when-let [programs (:pure-bindings runtime)]
+                     (swap! programs into used-program-bindings))
+                   (throw error)))
         _ (release-pure-bindings! runtime (set used-program-bindings))
         manual-aim (surface-aim/contribution model patch)
         pause-layer (pause-layer! runtime model)
