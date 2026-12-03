@@ -116,6 +116,15 @@
              (:reason (propose (target-model (dissoc target-mover :zoom-range-deg)) (effect 0.75)))))
       (is (= :unsupported-zoom-write (:reason (propose model (effect (fx/sine {:period {:beats 1}})))))))))
 
+(deftest output-bindings-require-a-block-aware-substitution
+  (let [override (assoc (effect 0.25) :blocks {[:outputs :zoom] {:base 0.75 :stages []}})
+        shifted (assoc (effect 0.75 (fx/intensity 0.2) (fx/output :white 0.7))
+                       :blocks {[:outputs 2] {:base 0.3 :stages []}})]
+    (doseq [[head definition] [[target-mover override] [fixed-par shifted]]]
+      (let [result (propose (target-model head) definition)]
+        (is (= :output-block-bindings (:reason result)))
+        (is (empty? (:candidates result)))))))
+
 (deftest audition-leaves-the-live-model-and-following-output-alone
   (let [head target-mover
         values (atom [])
