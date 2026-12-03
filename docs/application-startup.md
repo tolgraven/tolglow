@@ -112,9 +112,10 @@ Open **Connections**, choose a **Capture device**, and start capture.
 Use the input's current sample rate and at most its available channel count. The
 bridge reads the first requested channels when the input has more channels than
 requested. The device keeps its current sample rate. Saved native choices use a
-stable device ID. A saved Java Sound index with a unique matching name can resume
-on the bridge. Select the input again if only the index was saved or the matching
-name is ambiguous. **System default** tracks the Mac's current default at Start.
+stable device ID. When a saved Java Sound index resolves by a unique name and
+capture opens, the show saves the resolved ID. Select the input again if only
+the index was saved or the matching name is ambiguous. **System default** tracks
+the Mac's current default at Start.
 
 From the running REPL, the same capture operations apply to the existing show handle.
 
@@ -134,7 +135,8 @@ From the running REPL, the same capture operations apply to the existing show ha
 (show/audio-action! runtime :stop {})
 ```
 
-**Refresh devices** lists audio metadata without starting capture. An unavailable
+**Refresh devices** lists audio metadata without starting capture. **Stop**
+can cancel a prepared stream before its first buffer. An unavailable
 configured bridge or a lost capture stream appears as a Connections error. The
 separate MIDI and audio return routes use their own providers.
 

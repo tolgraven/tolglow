@@ -102,7 +102,7 @@
     6 (failure :capture-discontinuity "Core Audio lost sample continuity. Start capture again")
     (failure :native-capture-failed "The Core Audio capture process stopped")))
 
-(defn- capture! [executable device {:keys [sample-rate channels buffer-blocks big-endian?]} now-ms]
+(defn- prepare-capture! [executable device {:keys [sample-rate channels buffer-blocks big-endian?]}]
   (when (or (> channels (:channels device))
             (and (pos? (:sampleRate device)) (> (abs (- sample-rate (:sampleRate device))) 0.001)))
     (throw (failure :unsupported-format "Use the device's current sample rate and a supported channel count")))
@@ -118,28 +118,27 @@
           (if (zero? (alength ready))
             (throw (capture-failure process))
             (throw (failure :native-helper-protocol "Invalid Core Audio capture response")))))
-      ;; The child waits for this byte before its audio clock starts.
-      (let [origin (now-ms)]
-        (.write control (int \g))
-        (.flush control)
-        {:started-at-ms origin
-         :description {:name (:name device) :format :signed-16-pcm :transport :core-audio-helper
-                       :timestamp-method :sample-counter-start-estimate}
-         :read! (fn [^bytes bytes offset length]
-                  (let [n (.read pcm bytes (int offset) (int length))]
-                    (when (and (neg? n) (not @closed?)) (throw (capture-failure process)))
-                    n))
-         :close! close!})
+      {:description {:name (:name device) :format :signed-16-pcm :transport :core-audio-helper
+                     :timestamp-method :sample-counter-start-estimate}
+       ;; The capture owner serializes this one-byte handoff with source closure.
+       :start! (fn [] (.write control (int \g)) (.flush control))
+       :read! (fn [^bytes bytes offset length]
+                (let [n (.read pcm bytes (int offset) (int length))]
+                  (when (and (neg? n) (not @closed?)) (throw (capture-failure process)))
+                  n))
+       :close! close!}
       (catch Throwable error
         (try (close!) (catch Exception cleanup (.addSuppressed error cleanup)))
         (throw error)))))
 
 (defn provider
   "Create read-only inventory and capture operations for an explicitly selected
-  executable. No process starts until an operation is invoked."
+  executable. Capture waits for the owner to send the start byte."
   [executable now-ms open-file!]
   {:list-inputs! #(mapv public-input (inputs! executable))
    :open-source! (fn [config]
                    (if (:file config)
                      (open-file! config now-ms)
-                     (capture! executable (selected-input (inputs! executable) config) config now-ms)))})
+                     (let [device (selected-input (inputs! executable) config)]
+                       (cond-> (prepare-capture! executable device config)
+                         (some? (:mixer-index config)) (assoc :resolved-device-id (:device-id device))))))})
