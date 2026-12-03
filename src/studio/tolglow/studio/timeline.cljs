@@ -472,7 +472,7 @@
 
 (defn- readout [store]
   (let [{:keys [bar beat bpm playing?]} (part store :clock)]
-    [:span.timeline-readout.muted.small {:role "status"}
+    [:span.timeline-readout.muted.small
      (if (number? bar)
        (str "bar " bar " · beat " beat (when (number? bpm) (str " · " (.toFixed bpm 1) " BPM"))
             (when (false? playing?) " · stopped"))
@@ -509,16 +509,18 @@
    [:div.timeline-tools
     (when open?
       (let [request (selected-window store settings)
+            window-label (model/window-label request)
             ready? (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))
             meter (part store :meter)
-            closer (model/zoom request meter :in)
-            wider (model/zoom request meter :out)]
+            closer? (and ready? (some? (model/zoom request meter :in)))
+            wider? (and ready? (some? (model/zoom request meter :out)))]
         [:<>
          [:button.icon-button {:type "button" :aria-label "Zoom in: show fewer bars" :title "Show fewer bars"
-                               :disabled (or (not ready?) (nil? closer)) :on-click #(zoom! store 1)} "+"]
-         [:output.timeline-zoom {:aria-label "Visible window"} (str "±" (model/window-label request))]
+                               :aria-disabled (not closer?) :on-click #(when closer? (zoom! store 1))} "+"]
+         [:span.timeline-zoom {:aria-hidden true} (str "±" window-label)]
+         [:output.sr-only {:aria-label "Visible window"} (str window-label " on each side of the playhead")]
          [:button.icon-button {:type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
-                               :disabled (or (not ready?) (nil? wider)) :on-click #(zoom! store -1)} "−"]]))
+                               :aria-disabled (not wider?) :on-click #(when wider? (zoom! store -1))} "−"]]))
     [:button.text-button {:type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
      (if open? "Hide" "Show")]]])
 
