@@ -1,0 +1,7 @@
+Picked up JAVA_TOOL_OPTIONS: -Xmx850m -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=/tmp/tolglow-850-motion-lein.tk60OO/tmp -Duser.home=/tmp/tolglow-850-motion-lein.tk60OO/user
+Picked up JAVA_TOOL_OPTIONS: -Xmx850m -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=/tmp/tolglow-850-motion-lein.tk60OO/tmp -Duser.home=/tmp/tolglow-850-motion-lein.tk60OO/user
+
+lein test tolglow.lighting-activity-test
+
+Ran 1 tests containing 8 assertions.
+0 failures, 0 errors.

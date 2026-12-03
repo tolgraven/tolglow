@@ -70,3 +70,25 @@ rose by 2,352–2,536 bytes at p50. The last full DMX packet and public
 activity report digests matched in all four takes. CPU and wall times
 varied between takes. [Baseline result](show-cost-baseline.log) ·
 [Final result](show-cost-final.log) · [Runner](show-cost.clj)
+
+## Focused scene-only regression
+
+Draft head `e63badfc85564ef0844a5bb671de7806576c2e2a` changes only the
+scene-only test fixture. With no tilt command, its delivered tilt byte was
+0 and the beam pointed down the pan axis. Pan bytes 51, 102 and 153 gave
+adjacent direction dot products of 1.0. With explicit neutral tilt, the
+delivered tilt byte was 128 and adjacent dot products were 0.309043.
+Brightness was 1.0 at all six samples.
+
+The corrected test checks brightness and positive motion across the
+scene-only, full and scene-only sequence, while verifying that scene-only
+keeps neither a mover index nor a sample buffer. This command passed
+one test and eight assertions against Afterglow `b191f62a1a4f`.
+
+```sh
+lein -o test :only tolglow.lighting-activity-test/scene-only-meter-omits-look-movement-data
+```
+
+The renderer, browser and activity checks use software fixtures and
+in-memory output capture on Linux. [Lein receipt](scene-only-lein.log) ·
+[Compiled DMX and beam directions](pan-axis-receipt.edn)
