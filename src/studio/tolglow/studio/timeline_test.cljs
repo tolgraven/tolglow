@@ -75,6 +75,14 @@
       (is (nil? (get-in (timeline/toggle-selection chosen "drop") [:ui :timeline :selected])))
       (is (= "swell" (get-in (timeline/toggle-selection chosen "swell") [:ui :timeline :selected]))))))
 
+(deftest a-disconnected-timeline-labels-its-last-sample
+  (let [store (store-with view) cached {:value view}]
+    (is (= :ready (timeline/projection-status true cached)))
+    (reset! (:status store) (timeline/projection-status false cached))
+    (is (str/includes? (html [timeline/status-line store]) "Showing the previous sample."))
+    (is (= :loading (timeline/projection-status true nil)))
+    (is (= :ready (timeline/projection-status true {:value (assoc view :beat 21.0)})))))
+
 (deftest installing-a-frame-only-touches-the-lanes-that-changed
   (let [store (store-with view)
         cell (fn [key] @(get-in store [:parts key]))

@@ -530,6 +530,14 @@
   (when-let [item (selected-item store selected)]
     [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))]))
 
+(defn projection-status
+  "A cached result is current only while the show stream is connected."
+  [connected? result]
+  (cond (or (not connected?) (nil? result)) :loading
+        (socket/behind? result) :stale
+        (:error result) :error
+        :else :ready))
+
 (defn- track-window! [store]
   ;; A zoom change leases a new window. The lanes keep the previous
   ;; one until the first sample of the new window arrives. The
@@ -539,10 +547,7 @@
    (fn []
      (let [request (window-request @(rf/subscribe [::settings]))
            result @(rf/subscribe [:studio/remote-result [query-id request] :fresh])
-           status (cond (socket/behind? result) :stale
-                        (:error result) :error
-                        (nil? result) :loading
-                        :else :ready)
+           status (projection-status @(rf/subscribe [::connected?]) result)
            note (socket/stale-note "The timeline" result)]
        (when (not= note @(:stale store)) (reset! (:stale store) note))
        (when (not= status @(:status store)) (reset! (:status store) status))
