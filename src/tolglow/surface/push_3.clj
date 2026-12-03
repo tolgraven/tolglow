@@ -38,11 +38,13 @@
   brightness). That is unverified on Push 3 (#545 hardware checklist);
   :cue-grid {:leds {...}} and :pad-leds replace any part of default-leds."
   (:require [afterglow.control.devices.push-3 :as push-3]
+            [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
+            [tolglow.surface.push-staging :as staging]
             [tolglow.surface.vector-encoders :as vectors]))
 
 (def viewport :grid)
@@ -508,6 +510,52 @@
 ;; ---------------------------------------------------------------------------
 ;; Profile and session
 
+(defn- staging-options! [{:keys [staged-cue-launch layout expression-mode button-bindings capture-button
+                                        temporary-encoder-modifier cue-grid vector-encoders]}]
+  (when (and (some? staged-cue-launch) (not (false? staged-cue-launch)))
+    (let [{:keys [cancel-button undo-button]} staged-cue-launch
+          ids [cancel-button undo-button]
+          reserved (into (hash-set :accent :shift capture-button temporary-encoder-modifier)
+                         (concat (keys button-bindings) (keys (:buttons cue-grid)) (:buttons vector-encoders)))
+          buttons (:buttons layout)]
+      (when-not (and (map? staged-cue-launch)
+                     (= #{:cancel-button :undo-button} (set (keys staged-cue-launch)))
+                     (not= cancel-button undo-button)
+                     (not= :mpe expression-mode)
+                     (every? #(and (keyword? %) (contains? buttons %) (not (reserved %))
+                                   (not (#{{:channel 0 :controller 49} {:channel 0 :controller 57}}
+                                         (get buttons %)))) ids))
+        (throw (ex-info "Push 3 staged launches need two free captured User Mode buttons for Cancel and Undo"
+                        {:push-3/error :invalid-staged-cue-launch})))
+      staged-cue-launch)))
+
+(defn- staging-event [{:keys [encoder-bindings layout staged-cue-launch] :as options}
+                      state {:keys [type control-id gesture-key pressed? delta] :as event} _model]
+  (let [shift? (boolean (fine-held? options state))
+        {:keys [param step]} (get encoder-bindings control-id)]
+    (case type
+      :pad {:kind :pad :key gesture-key :at control-id :down? pressed? :shift? shift?
+            :available? (and (staging/cue-surface? state) (not (contains? (:pads state) gesture-key))
+                             (not (contains? (get-in state [:cue-gesture :pads]) gesture-key))
+                             (not (cue-grid/owns? (::push/grid state) (:identity (descriptor/push-3-event (:surface-id options) event)))))}
+      :poly-pressure {:kind :pressure :key gesture-key}
+      (:encoder :encoder-touch)
+      (when (and param (contains? (:encoder-touches layout) control-id))
+        {:kind (if (= :encoder type) :turn :touch) :key control-id :param param :step step
+         :delta delta :fine? shift? :down? pressed?
+         :available? (not (or (contains? (:touches state) control-id)
+                              (contains? (:encoder-touch-modes state) control-id)))})
+      :button (cond
+                (= control-id (:cancel-button staged-cue-launch)) {:kind :cancel :down? pressed?}
+                (= control-id (:undo-button staged-cue-launch)) {:kind :history :down? pressed? :shift? shift?})
+      nil)))
+
+(defn- staged-parameter-ids [{:keys [encoder-bindings layout]}]
+  (into [] (keep (fn [[id _]]
+                   (when (contains? (:encoder-touches layout) id)
+                     (get-in encoder-bindings [id :param]))))
+        (sort-by (comp (juxt :channel :controller) val) (:encoders layout))))
+
 (defn profile
   "The Afterglow Push 3 profile for options with this namespace's parts:
   the vector takeover of :vector-encoders, the cue grid of :cue-grid, LEDs
@@ -516,8 +564,9 @@
   (let [{:keys [buttons leds]} (when (:cue-grid options) (validate-options! options))
         capture (when (some? (:capture-button options)) (validate-capture! options))
         _ (validate-pad-leds! options)
+        staging-config (staging-options! options)
         vector-encoders (when (some? (:vector-encoders options)) (validate-vector-encoders! options))]
-    (cond-> (push/isolate own-keys (push-3/profile (dissoc options :vector-encoders)))
+    (cond-> (push/isolate own-keys (push-3/profile (dissoc options :vector-encoders :staged-cue-launch)))
       vector-encoders
       (with-vector-encoders (assoc (merge (select-keys options [:layout :encoder-bindings :button-bindings]) vector-encoders)
                                    :palette (:palette (merge default-leds (:pad-leds options)))))
@@ -527,7 +576,10 @@
       (:pad-overlay options)
       (with-overlay-leds {:layout (:layout options) :leds (merge default-leds (:pad-leds options))})
       capture
-      (with-capture-button capture))))
+      (with-capture-button capture)
+      staging-config
+      (staging/with-staging (partial staging-event options)
+                            {:grid (launch/grid options) :parameter-ids (staged-parameter-ids options)}))))
 
 (def grid-state
   "This session's cue grid state: :mode, :source, :shown and held pads."

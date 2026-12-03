@@ -33,6 +33,7 @@
                   (string? actor) (first (str/split actor #"/" 2)))]
     (case channel
       "push-2" "Push 2"
+      "push-3" "Push 3"
       "studio" "Studio"
       "repl" "REPL"
       "Operator")))

@@ -48,11 +48,13 @@
   others dimmed, and a launch chosen for Reorder is white."
   (:require [afterglow.control.codecs.push-2 :as codec]
             [afterglow.control.devices.push-2 :as push-2]
+            [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.devices.push-view :as push-view]
             [afterglow.control.views :as views]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
+            [tolglow.surface.push-staging :as staging]
             [tolglow.surface.vector-encoders :as vectors]))
 
 (def viewport :grid)
@@ -167,8 +169,16 @@
   (let [grid (grid-options options)
         {:keys [buttons columns]} grid
         knob-button (:button knob-page)
-        taken (hash-set 49 57 59 (modifier-cc options))
+        taken (cond-> (hash-set 49 57 59 (modifier-cc options))
+                (:staged-cue-launch options) (into #{118 119}))
         cc? #(and (integer? %) (<= 0 % 127))]
+    (when (and (some? (:staged-cue-launch options))
+               (not (or (false? (:staged-cue-launch options))
+                        (and (true? (:staged-cue-launch options))
+                             (not (#{118 119} knob-button))
+                             (not (#{118 119} (modifier-cc options)))))))
+      (throw (ex-info "Push 2 staged launches need :staged-cue-launch true and free Delete and Undo buttons"
+                      {:push-2/error :invalid-staged-cue-launch})))
     (when grid
       (when-not (and (map? grid) (every? #{:buttons :columns} (keys grid))
                      (map? buttons) (seq buttons)
@@ -200,6 +210,7 @@
   "Whether these Push 2 options need this namespace's profile."
   [options]
   (boolean (or (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
+               (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))
 
 (defn content
@@ -597,6 +608,36 @@
 ;; ---------------------------------------------------------------------------
 ;; Profile and session
 
+(defn- staging-event [state {:keys [type note controller raw-value] :as event} model]
+  (when (and (:ready? state) (nil? (:fault state)))
+    (let [down? (= :note-on type)
+          note? (#{:note-on :note-off} type)
+          cc? (= :control-change type)
+          slot (cond
+                 (and note? (<= 0 note 7)) note
+                 (and cc? (<= 71 controller 78)) (- controller 71))]
+      (cond
+        (and (or note? (= :poly-pressure type)) (codec/pad-coordinates note))
+        {:kind (if (= :poly-pressure type) :pressure :pad) :key (pad-identity event)
+         :at (codec/pad-coordinates note) :down? down? :shift? (:shift? state)
+         :available? (and (staging/cue-surface? state)
+                          (not (contains? (:pressed-pads state) note))
+                          (not (cue-grid/owns? (::push/grid state) (pad-identity event))))}
+
+        (some? slot)
+        (let [key (keyword "push-2" (str "encoder-" slot))]
+          {:kind (if note? :touch :turn) :key key :down? down?
+           :param (get (:ids (staging/parameter-bank state (staging/current-stage state model))) slot)
+           :delta (when cc? (codec/signed-encoder raw-value)) :fine? (:shift? state)
+           :available? (not (or (contains? (:touches state) slot)
+                                (contains? (:encoder-touch-modes state) slot)))})
+
+        (and cc? (#{62 63} controller))
+        {:kind :bank :down? (pos? raw-value) :direction (if (= 62 controller) -1 1)}
+
+        (and cc? (#{118 119} controller))
+        {:kind (if (= 118 controller) :cancel :history) :down? (pos? raw-value) :shift? (:shift? state)}))))
+
 (defn profile
   "The Afterglow Push 2 profile for options with this namespace's parts. The
   Afterglow active cue grid is never enabled; :cue-grid or :active-cue-grid?
@@ -605,13 +646,14 @@
   (let [{:keys [grid capture knob-button vectors]} (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
-        afterglow-options (cond-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders)
+        afterglow-options (cond-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch)
                             grid (assoc :pad-overlay (pad-overlay grid-config (:pad-overlay options))))]
     (cond-> (push/isolate own-keys (push-2/profile afterglow-options))
       vectors (with-vector-encoders vectors)
       grid (with-cue-grid (assoc grid-config :buttons (:buttons grid) :leds default-leds))
       knob-button (with-knob-page-led knob-button default-leds)
-      capture (with-capture-button capture))))
+      capture (with-capture-button capture)
+      (:staged-cue-launch options) (staging/with-staging staging-event {:grid (launch/grid options)}))))
 
 (def grid-state push/grid-state)
 

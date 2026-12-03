@@ -5483,6 +5483,13 @@
   the step size. Override Accent with :temporary-encoder-modifier in the
   connection options, using a button CC on Push 2 or a button ID on Push 3.
   Temporary edits cover typed cue params on Push 2 and numeric params on Push 3.
+  To stage a cue, enable :staged-cue-launch true on Push 2 or set
+  :staged-cue-launch {:cancel-button :delete :undo-button :undo} on Push 3
+  using IDs from that device's captured layout. Hold Shift and a cue pad,
+  then touch and turn its numeric parameter encoders. Release the pad to
+  launch immediately or at :launch-grid. Delete cancels, Undo travels this
+  stage's last step, and Shift + Undo redoes it. Push 3 uses its configured
+  :encoder-bindings to find parameters.
   Push 2 accepts :native-display? true for the Wayang parameter display.
   An explicit :display transport takes precedence. Set :cue-variations? true
   for exact beat-ratio edits on both models and the Push 2 Note-button overlay.
@@ -5568,7 +5575,7 @@
                 (push-3-surface/validate-capture! options))
             push-3-surface? (and (= :push-3 kind)
                                  (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
-                                     (some? (:vector-encoders options))))
+                                     (some? (:vector-encoders options)) (some? (:staged-cue-launch options))))
             surface-grid? (or push-2-grid? push-3-grid?)
             x-touch? (= :x-touch kind)
             push-source (when (#{:push-2 :push-3} kind)
@@ -5638,15 +5645,26 @@
                                                              quantized? (or (= :cue/cancel-launch (:op command))
                                                                             (and (= :cue/launch (:op command))
                                                                                  (contains? command :grid)))
-                                                             reply (if gesture?
+                                                             history? (and push-source (= push-source (:source command))
+                                                                           (#{:history/undo :history/redo} (:op command)))
+                                                             staged-grid? (and push-source (= push-source (:source command))
+                                                                               (= :cue-stage/launch (:op command))
+                                                                               (contains? command :grid))
+                                                             reply (if (or gesture? history?)
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
                                                                               {:operator-id operator-id
                                                                                (if x-touch? ::x-touch-source ::push-source) gesture-source})
-                                                                     (submit! runtime payload))]
-                                                         (deref reply (if quantized? 0 device-command-wait-ms)
-                                                                (cond-> {:status :pending :command-id (:command-id command)}
-                                                                  gesture? (assoc :completion reply)))))}))
+                                                                     (submit! runtime payload))
+                                                             receipt (deref reply (if quantized? 0 device-command-wait-ms)
+                                                                            (cond-> {:status :pending :command-id (:command-id command)}
+                                                                              gesture? (assoc :completion reply)))]
+                                                         (if (and staged-grid? (#{:pending :fired} (:status receipt))
+                                                                  (some? (:due-beat receipt)))
+                                                           ;; The device session expects a synchronous admission acknowledgement.
+                                                           ;; The owner's stage still reports its queued status and beat.
+                                                           (assoc receipt :status :accepted :launch-status (:status receipt))
+                                                           receipt)))}))
             device (cond-> device
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
