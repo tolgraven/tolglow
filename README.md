@@ -2,6 +2,9 @@
 
 ![A synthetic timeline of one 71 ms producer render, six publisher deliveries of frame 3, and one missed producer wake.](outliers.png)
 
+The [four-second GIF](outliers.gif) highlights the producer interval, the
+publisher receipt at its target, and the delivery lookup for its own source.
+
 The still depicts the checked-in [synthetic timing rows](synthetic-capture.edn)
 and [CLI output](outliers.txt). This hand-authored input exercises a slow frame,
 a separate publisher that holds an older source, and a missed target whose
@@ -26,7 +29,8 @@ lein with-profile +benchmark run -m tolglow.perf.weighted-live.report \
 The saved output was produced by the same `-main` with Java 21.0.13 and
 Clojure 1.12.7. US and Swedish JVM defaults produced identical bytes. To
 regenerate the still from that text, run `python3 render-still.py` with
-Matplotlib 3.10.8 in this directory.
+Matplotlib 3.10.8 in this directory. Run `python3 render-demo.py` with Pillow
+and DejaVu Sans to regenerate the GIF.
 
 ## Previously saved Actions captures
 
