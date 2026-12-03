@@ -1927,9 +1927,12 @@ separate bright and dark frames. An omitted cadence reports
 `:unknown-frame-rate`. This slice accepts an ordinary periodic band endpoint
 on one source and matched RGB heads of one type without shutter channels.
 Other shutter functions, interior bytes without an established rate, and
-explicit flash-duration writes are refused. The hypothetical look represents
-one frame. The show owner's optional guard applies at output when the
-translated cue is launched.
+explicit flash-duration writes are refused. An envelope that targets the
+shutter write makes its DMX byte time-varying, so that cue is also refused.
+Authored dimmer and color envelopes still apply to their original outputs.
+Audition uses the target's standalone HDR settings and represents one frame.
+The show owner's optional guard applies at output when the translated cue is
+launched.
 
 ## Tell the agent what the night should feel like
 

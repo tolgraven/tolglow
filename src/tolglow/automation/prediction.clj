@@ -43,7 +43,9 @@
                     [model (max offset (attack-ms definition clock))])))
               [initial start-offset] (map-indexed vector cues)))))
 
-(defn- sample-frame [model patch cues time-ms standby-block {:keys [params priorities output master authored-response] :as capture}]
+(defn- sample-frame [model patch cues time-ms standby-block
+                     {:keys [params priorities output master authored-response] :as capture}
+                     {:keys [hdr-options-fn]}]
   (let [clock (time/frame-clock (assoc model :time-ms time-ms))
         [prediction-model attack-offset] (admit-cues model cues clock capture)
         ;; The owner holds both effect clocks while stopped (#699). While
@@ -53,6 +55,8 @@
         sample-clock (cond-> (dissoc clock :time-ms)
                        (and (pos? offset) (number? (:beat clock)))
                        (update :beat + (* offset (/ (:bpm clock 120) 60000.0))))
+        hdr-options (when hdr-options-fn
+                      (hdr-options-fn prediction-model (assoc sample-clock :time-ms sample-time)))
         existing-ids (when capture (keys (:instances model)))
         ;; Captured overlays describe the revisions that the owner actually
         ;; rendered. Pending reloads, including those deferred by a sibling's
@@ -75,6 +79,7 @@
         group-levels (when capture (group-channels/frame-levels prediction-model))
         result (engine/advance (assoc prediction-model :transport sample-clock)
                                (cond-> {:time-ms sample-time :fixtures (:fixtures patch) :transport sample-clock}
+                                 hdr-options (assoc :hdr? true)
                                  modulation-inputs (assoc :keyframe-params overrides)
                                  (seq priorities) (assoc ::engine/priority-overrides priorities)
                                  group-levels (assoc ::engine/opacity-factors group-levels))
@@ -92,6 +97,7 @@
         ;; A held group blackout masks its heads in the forecast too (#479).
         options (cond-> {:master (if capture master (:master model 1))
                          :blackout? (if capture (pause-look/blackout? model) (:blackout? model false))}
+                  hdr-options (assoc :hdr hdr-options)
                   output (assoc :previous-values (or (:values output) {}) :previous-compact (:compact output))
                   links (assoc :edge-tracking links)
                   (post-effects/masks? model) (assoc :blackout-ids (post-effects/blackout-ids model)))
@@ -103,10 +109,14 @@
 
 (defn frame
   "Sample the existing show and proposed launches once using the actual compiler
-  and resolver. The supplied patch can be reused across a planning decision."
+  and resolver. The supplied patch can be reused across a planning decision.
+  Optional :hdr-options-fn receives the admitted model and sample clock and
+  returns resolved HDR render settings."
   ([model patch cues time-ms] (frame model patch cues time-ms nil))
   ([model patch cues time-ms standby-block]
-   (sample-frame model patch cues time-ms standby-block nil)))
+   (frame model patch cues time-ms standby-block nil))
+  ([model patch cues time-ms standby-block options]
+   (sample-frame model patch cues time-ms standby-block nil options)))
 
 (defn committed-frame
   "Forecast from one owner snapshot, holding existing revisions and their
@@ -126,4 +136,5 @@
                    {:params resolved-param-overrides
                     :priorities (:priority-overrides parameter-samples)
                     :authored-response authored-response
-                    :output output :master frame-master}))))
+                    :output output :master frame-master}
+                   nil))))

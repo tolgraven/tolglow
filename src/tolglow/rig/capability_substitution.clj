@@ -6,9 +6,11 @@
             [clojure.set :as set]
             [clojure.walk :as walk]
             [tolglow.automation.prediction :as prediction]
+            [tolglow.autopilot :as autopilot]
             [tolglow.compiler :as compiler]
             [tolglow.compiler.capability :as capability]
             [tolglow.effects :as fx]
+            [tolglow.fixtures.shutter :as shutter]
             [tolglow.lighting-budget :as budget]
             [tolglow.registry :as registry]
             [tolglow.rig.capability-rules :as rules]
@@ -115,18 +117,21 @@
      :report (mapv (fn [{:keys [index]}] (assoc (:report (get replacements index)) :output-index index))
                    writes)}))
 
-(defn- predict-frame [model patch budget-context cue effect]
-  (let [isolated (cond-> (assoc model :instances {} :assignments [])
-                   cue (assoc-in [:registry :effects (:id effect)] effect)
-                   cue (assoc-in [:registry :versions [:effects (:id effect) (:version effect)]] effect)
-                   cue (assoc-in [:registry :cues (:id cue)] cue))
-        launches (if cue [(select-keys cue [:id :effect-id])] [])
-        frame (prediction/frame isolated patch launches (:time-ms model 0.0)
-                                (:standby-block budget-context))]
-    (cond
-      (::prediction/failed? frame) {:reason :prediction-failed}
-      budget-context (budget/apply-frame budget-context frame)
-      :else frame)))
+(defn- predict-frame
+  ([model patch budget-context cue effect]
+   (predict-frame model patch budget-context cue effect nil))
+  ([model patch budget-context cue effect options]
+   (let [isolated (cond-> (assoc model :instances {} :assignments [])
+                    cue (assoc-in [:registry :effects (:id effect)] effect)
+                    cue (assoc-in [:registry :versions [:effects (:id effect) (:version effect)]] effect)
+                    cue (assoc-in [:registry :cues (:id cue)] cue))
+         launches (if cue [(select-keys cue [:id :effect-id])] [])
+         frame (prediction/frame isolated patch launches (:time-ms model 0.0)
+                                 (:standby-block budget-context) options)]
+     (cond
+       (::prediction/failed? frame) {:reason :prediction-failed}
+       budget-context (budget/apply-frame budget-context frame)
+       :else frame))))
 
 (defn- fixture-look [frame target]
   (let [row (get-in frame [:values (:id target)])
@@ -461,11 +466,18 @@
                               (assoc :targets target-ids :outputs outputs)))
        :cue (assoc cue :selector {:fixture-ids target-ids})})))
 
-(defn- audition-group [model patch budget-context targets {:keys [effect cue] :as proposal}]
+(defn- standalone-hdr-options [patch model sample-clock]
+  (let [model (autopilot/start-hdr-clock model (:time-ms model))
+        sample (assoc model :time-ms (:time-ms sample-clock) :transport sample-clock)]
+    (autopilot/render-options sample nil false nil (autopilot/standalone-scope nil model patch))))
+
+(defn- audition-group [model patch budget-context targets {:keys [id effect cue] :as proposal}]
   (if-let [errors (seq (when effect (compiler/definition-errors :effects effect {:publication? true})))]
     {:reason :invalid-candidate :errors (vec errors)}
     (try
-      (let [frame (predict-frame model patch budget-context cue effect)]
+      (let [options (when (and (= :dimmer-pulse id) (get-in model [:settings :hdr :enabled?]))
+                      {:hdr-options-fn (partial standalone-hdr-options patch)})
+            frame (predict-frame model patch budget-context cue effect options)]
         (if (:reason frame)
           frame
           (assoc proposal :predicted-look (into {} (map (juxt :id #(fixture-look frame %))) targets))))
@@ -1038,6 +1050,9 @@
 
 (def ^:private strobe-fields #{:strobe :shutter})
 
+(defn- profiled-shutter? [attribute channel]
+  (and (map? channel) (shutter/valid-channel-options? attribute channel) (seq (:functions channel))))
+
 (defn- strobe-timing [requested-rate-hz frame-rate]
   (if frame-rate
     (let [maximum (/ (double frame-rate) 2.0)]
@@ -1045,20 +1060,23 @@
        :frame-rate frame-rate :max-distinct-pulses-hz maximum})
     {:status :unknown-frame-rate}))
 
-(defn- strobe-proposal [effect cue entries target-ids {:keys [requested-rate-hz] :as report}]
+(defn- strobe-proposal [effect cue entries target-ids envelope-attributes {:keys [requested-rate-hz] :as report}]
   (let [dimmer (some #(when (= :dimmer (:attribute %)) %) entries)
         gate (fx/pulse {:period {:ms (/ 1000.0 requested-rate-hz)} :duty 0.5})
-        pulse (fx/intensity (fx/multiply (:value dimmer 1.0) gate) {:targets target-ids})
+        pulse (fx/output :dimmer (fx/multiply (:value dimmer 1.0) gate) {:targets target-ids})
         outputs (into []
                       (keep (fn [{:keys [attribute] :as entry}]
                               (case attribute
                                 (:strobe :shutter) (when-not dimmer pulse)
                                 :dimmer pulse
                                 (assoc entry :targets target-ids))))
-                      entries)]
+                      entries)
+        ;; Keep envelope lifetime and only scale fields that had authored writes.
+        effect (cond-> (assoc (dissoc effect :capabilities) :outputs outputs :targets target-ids)
+                 (and (nil? dimmer) (:envelope effect) (some #{:dimmer} envelope-attributes))
+                 (assoc-in [:envelope :attributes] (filterv #(not= :dimmer %) envelope-attributes)))]
     {:id :dimmer-pulse
-     :effect (fx/effect (:id effect)
-                        (-> effect (dissoc :capabilities) (assoc :outputs outputs :targets target-ids)))
+     :effect (fx/effect (:id effect) effect)
      :cue (assoc cue :selector {:fixture-ids target-ids})
      :report [(assoc report :pulse-rate-hz requested-rate-hz :pulse-duty 0.5
                      :duty-approximated? true)]}))
@@ -1068,14 +1086,15 @@
   (let [ids (or target-ids (when target-id [target-id]))
         base (assoc (result-base :strobe target-id) :target-ids ids)
         fail #(assoc base :reason %)
-        source-id (:id source-head)]
+        source-id (:id source-head)
+        profiled-shutters (into #{} (filter #(profiled-shutter? % (get-in source-head [:channels %]))) strobe-fields)]
     (cond
       (not (and (vector? ids) (seq ids) (= (count ids) (count (distinct ids)))))
       (fail :invalid-strobe-targets)
       (and (some? target-frame-rate)
            (not (and (registry/finite-number? target-frame-rate) (<= 1 target-frame-rate 120))))
       (fail :invalid-target-frame-rate)
-      (not (and source-id (some #(seq (get-in source-head [:channels % :functions])) strobe-fields)))
+      (not (and source-id (seq profiled-shutters)))
       (fail :source-strobe-profile-unavailable)
       (some #(get effect %) [:reactive :layer :modulation :scene-owner]) (fail :unsupported-strobe-effect)
       :else
@@ -1104,12 +1123,15 @@
                       (every? #{:strobe :shutter :dimmer :color} attributes)
                       (every? #(= :replace (:blend % :replace)) entries)))
             (fail :unsupported-strobe-outputs)
-            (not (seq (get-in source-head [:channels strobe-attribute :functions])))
+            (not (profiled-shutters strobe-attribute))
             (fail :source-strobe-profile-unavailable)
             (not (fixture-independent? effect)) (fail :strobe-needs-fixture-independent-outputs)
             :else
-            (let [strobe (some #(when (= strobe-attribute (:attribute %)) %) (:outputs (compiler/compile-plan effect)))
-                  level (when (constant-output? strobe) ((:evaluate strobe) {}))
+            (let [{:keys [outputs envelope-fn envelope-attributes]} (compiler/compile-plan effect)
+                  strobe (some #(when (= strobe-attribute (:attribute %)) %) outputs)
+                  level (when (and (constant-output? strobe)
+                                   (not (and envelope-fn (some #{strobe-attribute} envelope-attributes))))
+                          ((:evaluate strobe) {}))
                   channel (get-in (render/compile-patch [source-head]) [:by-id source-id :compiled-channels strobe-attribute])
                   rate (when (and (registry/finite-number? level) (<= 0 level 1))
                          (strobe-rate channel level))]
@@ -1123,7 +1145,7 @@
                            (assoc (if (= :insufficient-frame-rate (:status delivery))
                                     {:reason :insufficient-frame-rate :report [report]}
                                     (audition-group model patch budget-context targets
-                                                    (strobe-proposal effect cue entries ids report)))
+                                                    (strobe-proposal effect cue entries ids envelope-attributes report)))
                                   :id id))
                          (rules/candidate-order model :strobe source-head (first targets)))))
                 (fail (if (some? level) :source-strobe-rate-unavailable :unsupported-strobe-write))))))
