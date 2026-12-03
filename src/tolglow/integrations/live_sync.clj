@@ -245,22 +245,28 @@
           max-progress (+ 1/4 (* 999 (/ elapsed-ms 60000.0)))]
       (> (- (:beat current) (:beat previous)) max-progress))))
 
+(defn- current-handoff? [run]
+  (= *input-generation* @(:binding-generation run)))
+
 (defn- apply-handoff! [manager run mode envelope]
-  (let [result (bridge-step! manager #(ableton/handoff % mode envelope))]
-    (swap! (:state manager) assoc-in [:config :live :mode] mode)
-    (when envelope (commands! manager run (:commands result)))
-    (doseq [event (:events result)] (emit! manager run event))))
+  (let [result (locking (:lock manager)
+                 (when (current-handoff? run)
+                   (let [step (ableton/handoff (:bridge @(:state manager)) mode envelope)]
+                     (swap! (:state manager) #(-> %
+                                                  (assoc :bridge (:state step))
+                                                  (assoc-in [:config :live :mode] mode)))
+                     step)))]
+    (when (and result (current-handoff? run))
+      (when envelope (commands! manager run (:commands result)))
+      (doseq [event (:events result)] (emit! manager run event)))))
 
 (defn- reconcile-handoff! [manager run mode]
-  (let [generation *input-generation*
-        current? #(= generation @(:binding-generation run))]
-    (when-not (= mode (get-in @(:state manager) [:config :live :mode]))
-      (let [envelope (when-let [envelope! (:envelope! (run-callbacks run))] (envelope!))]
-        (when (current?)
-          (apply-handoff! manager run mode envelope))))
-    ;; Obtaining the envelope or delivering ownership notifications can
-    ;; overlap a further restart. Let its binding inspect for itself.
-    (when (current?)
+  (when-not (= mode (get-in @(:state manager) [:config :live :mode]))
+    (let [envelope (when-let [envelope! (:envelope! (run-callbacks run))] (envelope!))]
+      (apply-handoff! manager run mode envelope)))
+  ;; A restart during an envelope or feedback callback still needs its own readback.
+  (locking (:lock manager)
+    (when (current-handoff? run)
       (reset! (:pending-handoff run) nil))))
 
 (defn- process-status! [manager run result at-ms round-trip-ms request-op]
