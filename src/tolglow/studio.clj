@@ -271,6 +271,7 @@
             :waveform! #(show/waveform-action! runtime %1 %2)
             :expressive! (partial show/expressive-preview runtime)
             :cue-variation-preview! (partial show/cue-variation-preview runtime)
+            :block-assignment-query! (partial show/block-assignment-query runtime)
             :patch! #(:patch (show/snapshot runtime))
             :repl! #(show/repl-action! runtime %1 %2)
             :repl-eval! #(show/repl-eval! runtime %1 %2 %3)

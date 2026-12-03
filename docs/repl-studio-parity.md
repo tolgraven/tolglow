@@ -1791,6 +1791,33 @@ can confirm a proposal and see each fixture's role in the rig editor
 ([issue #858](https://github.com/tolgraven/tolglow/issues/858); review in
 #889 for translation).
 
+## Inspect a saved cue on another rig
+
+In **Rig & space → Fixture translation preview**, choose the source show's export,
+select a cue and assign each source head to an installed pixel layout. **Inspect
+assignments** shows the destination universes and occupied DMX addresses. The
+inspector follows the effect version pinned by the source cue. If a target head
+is repatched, inspect again for its new addresses.
+
+The REPL reads the same installed patch. With the Wash steps export and the
+Showcase rig, ask where Washes 5–7 would land on Tubes 5–7.
+
+```clojure
+(require '[tolglow.show :as show])
+
+(let [request {:source (slurp "2023-gig-wash-steps.transit")
+               :cue-id :wash-steps
+               :target-layouts {:wash-5 :tube-5, :wash-6 :tube-6, :wash-7 :tube-7}}
+      result (show/block-assignment-query runtime request)]
+  (-> result :result :candidates first :report first :dmx-spans))
+;; => [{:universe 2 :start 161 :end 200}]
+```
+
+The start and end addresses are both included. To browse cues, supply only
+`:source`. When paging through assignments, pass the previous result's
+`[:target :patch-basis]` as `:expected-patch-basis`. The REPL reports a changed patch in
+exception data with `:code :stale-patch`. Inspection leaves running fixtures under their current cues.
+
 ## Audition a zoom substitution
 
 From the trusted REPL, take a committed target model and supply the source head and
@@ -1824,8 +1851,11 @@ saturates at `35°`. For a fixture without zoom, such as a showcase wash par,
 pass that fixture's ID to see the fixed-angle report with the other writes
 retained. A predicted look comes from a hypothetical standalone cue launch
 and includes the target's lighting budget where enabled. If the cue aims at
-an unreachable point, the look includes the authored `:aim` and the renderer's
-`:aim-reachable?` result.
+an unreachable point, the last zoom report row identifies the matched fixture
+and its requested point at the sampled instant. Read it with
+`(-> candidate :report peek :aim-report)`. The predicted look also retains
+the authored `:aim`. The physical pan and tilt channels stop at the fixture’s
+calibrated limits.
 
 ### Prefer a fixture fallback order
 

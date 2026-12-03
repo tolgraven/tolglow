@@ -4,6 +4,7 @@
   (:require [afterglow.render.ir :as ir]
             [afterglow.runtime :as runtime]
             [afterglow.runtime.keyframes :as keyframes]
+            [afterglow.runtime.reuse :as reuse]
             [afterglow.time :as time]
             [tolglow.compiler :as compiler]
             [tolglow.compiler.blocks :as blocks]
@@ -386,6 +387,42 @@
                    false))
                outputs)))
 
+(defn pure-bindings
+  "Return the program's binding state, or nil. The lazy predictive CPU
+  sampler can add bindings to this reference on its first evaluation."
+  [step]
+  (::pure-bindings (meta step)))
+
+(defn activate-pure-bindings!
+  "Allow a cached program that has returned to the frame to retain fields."
+  [program]
+  (when (:retired? @program)
+    (locking program (swap! program assoc :retired? false))))
+
+(defn- clear-bindings! [bindings]
+  (doseq [binding bindings] (reuse/clear! binding)))
+
+(defn retire-pure-bindings!
+  "Drop a program's retained fields and mark any in-flight samples as retired."
+  [program]
+  (locking program
+    (clear-bindings! (:bindings (swap! program assoc :retired? true)))))
+
+(defn- clear-retired-sample! [program]
+  ;; A timed-out worker may return from a miss after retirement cleared the cache.
+  (when (and program (:retired? @program))
+    (locking program
+      (let [{:keys [retired? bindings]} @program]
+        (when retired? (clear-bindings! bindings))))))
+
+(defn- with-retirement [program step]
+  (if program
+    (with-meta (fn [ctx]
+                 (try (step ctx)
+                      (finally (clear-retired-sample! program))))
+      (meta step))
+    step))
+
 (defn compile-effect
   "Compile the live backend. Future keyframes retain owned numeric samples. A
   deferred GPU rig uses its equivalent CPU field evaluator for predictive
@@ -396,15 +433,32 @@
    (if (:reactive definition)
      (vary-meta (compiler/compile-effect definition nil nil fixtures)
                 assoc :backend :ordinary :fallback-reasons [:reactive-inputs])
-     (let [step (build-effect definition fixtures options)
-           backend (:backend (meta step))]
-       (cond
-         (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)
-         (not (compiler/predictable-outputs? definition)) step
-         (= :deferred backend)
-         (let [cpu (delay (build-effect definition fixtures (dissoc options :prepare-group)))]
-           (keyframes/predictable step (fn [ctx] (@cpu ctx))))
-         :else (keyframes/predictable step))))))
+     (let [bind-pure (:bind-pure options)
+           program (when bind-pure (atom {:bindings [] :retired? false}))
+           ;; Both the initial build and the lazy CPU sampler close over the
+           ;; same program's collector, wherever their compilation runs.
+           options (cond-> options program
+                     (assoc :bind-pure (fn [declaration calculate]
+                                         (let [bound (bind-pure declaration calculate)]
+                                           (swap! program update :bindings conj bound)
+                                           bound))))
+           built (build-effect definition fixtures options)
+           eager-bindings? (and program (seq (:bindings @program)))
+           step (if eager-bindings? (with-retirement program built) built)
+           backend (:backend (meta step))
+           compiled (cond
+                      (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)
+                      (not (compiler/predictable-outputs? definition)) step
+                      (= :deferred backend)
+                      (let [cpu (delay (build-effect definition fixtures (dissoc options :prepare-group)))]
+                        (keyframes/predictable step (with-retirement program (fn [ctx] (@cpu ctx)))))
+                      :else (keyframes/predictable step))]
+       ;; Empty eager programs have no fields to retire. Only a deferred
+       ;; sampler can still add bindings after compilation has returned.
+       (cond-> compiled
+         (and program (or eager-bindings?
+                          (and (= :deferred backend) (keyframes/predictable? compiled))))
+         (vary-meta assoc ::pure-bindings program))))))
 
 (defn compiler-for-rig
   "Return definition -> step, suitable for engine/advance and a shell-owned cache.

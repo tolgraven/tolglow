@@ -63,6 +63,7 @@
             [tolglow.integrations.phrase-capture :as phrase-capture]
             [tolglow.integrations.phrase-clip :as phrase-clip]
             [tolglow.aim-paths :as aim-paths]
+            [tolglow.rig.block-assignment :as block-assignment]
             [tolglow.rig.pixel-layout :as pixel-layout]
             [tolglow.rig.reflections :as reflections]
             [tolglow.rig.surface-aim :as surface-aim]
@@ -540,46 +541,24 @@
                 demanded?))
           false (some-> (:response-sample-readers runtime) deref)))
 
-(def ^:private ^:dynamic *pure-bindings*
-  "Collects the pure bindings one program compile creates, or nil."
-  nil)
-
-(defn- bind-pure
-  "reuse/evaluator, recording the binding in the compile that created it."
-  [declaration calculate]
-  (let [bound (reuse/evaluator declaration calculate)]
-    (when-let [^java.util.List collected *pure-bindings*]
-      (.add collected bound))
-    bound))
-
-(defn- recording-bindings
-  "Wrap a definition -> step compiler so each step carries, as ::pure-bindings
-  metadata, the pure bindings its compile created (#875)."
-  [compiler]
-  (fn [definition]
-    (let [collected (java.util.ArrayList.)
-          step (binding [*pure-bindings* collected] (compiler definition))]
-      (if (and (seq collected) (instance? clojure.lang.IObj step))
-        (vary-meta step assoc ::pure-bindings (vec collected))
-        step))))
-
 (defn- release-pure-bindings!
   "A pure binding keeps its last output while its program stays cached, even
   after every instance running it has released. Clear the bindings of
   programs the previous frame ran and this frame did not, so a released or
-  replaced cue retains nothing (#875). Runs on the frame owner, outside any
-  CAS retry."
+  replaced cue retains nothing (#875). Keep each program's live collection
+  so a worker's first predictive sample is visible to the frame owner."
   [runtime used]
-  (when-let [frame-bindings (:pure-bindings runtime)]
-    (doseq [bound @frame-bindings :when (not (contains? used bound))]
-      (reuse/clear! bound))
-    (reset! frame-bindings used)))
+  (when-let [frame-programs (:pure-bindings runtime)]
+    (doseq [program @frame-programs :when (not (contains? used program))]
+      (batch/retire-pure-bindings! program))
+    (reset! frame-programs used)))
 
 (defn retained-pure-bindings
   "Pure bindings of the programs the last frame ran that still retain a value.
   For tests and diagnostics."
   [runtime]
-  (filterv reuse/retains? (some-> (:pure-bindings runtime) deref)))
+  (into [] (comp (mapcat (comp :bindings deref)) (filter reuse/retains?))
+        (some-> (:pure-bindings runtime) deref)))
 
 (defn- compiler-context
   "The rig's compiler and program cache. `submit` runs compiles off the frame
@@ -587,9 +566,9 @@
   the show's compute session, so a show using them compiles on the owner."
   [fixtures batch? compute-owner submit]
   (let [gpu? (compute/expressions-enabled? compute-owner)
-        options (cond-> {:enabled? batch? :bind-pure bind-pure}
+        options (cond-> {:enabled? batch? :bind-pure reuse/evaluator}
                   gpu? (assoc :prepare-group (compute/group-preparer compute-owner)))]
-    (assoc (programs/context (recording-bindings (batch/compiler-for-rig fixtures options)) (when-not gpu? submit))
+    (assoc (programs/context (batch/compiler-for-rig fixtures options) (when-not gpu? submit))
            :fixtures fixtures)))
 
 (defn- cached-compile [compiler-context]
@@ -4064,11 +4043,12 @@
                    (let [dry (modulation-middleware context)]
                      (waveforms/capture-response dry (response dry))))
                  (comp response modulation-middleware))
-        used-bindings (java.util.concurrent.ConcurrentHashMap/newKeySet)
+        used-program-bindings (java.util.concurrent.ConcurrentHashMap/newKeySet)
         compile-step (fn [definition]
                        (let [compiled ((:compile runtime) definition)
-                             _ (when-let [bindings (::pure-bindings (meta compiled))]
-                                 (.addAll used-bindings bindings))
+                             _ (when-let [program (batch/pure-bindings compiled)]
+                                 (when (.add used-program-bindings program)
+                                   (batch/activate-pure-bindings! program)))
                              step (spatial-cues/with-aims definition compiled)]
                          ;; Certified literals have no parameter schemas, and
                          ;; these transforms touch only declared parameters.
@@ -4089,12 +4069,18 @@
                                  (if (seq values) (assoc-in frame [:params id] values) (update frame :params dissoc id))
                                  frame))
                              ramp-frame (keys (:param-targets ramp-frame)))
-        result (update (engine/advance (subscribers/with-frame-overlays engine-model engine-ramps) frame-input compile-step
-                                       (if (or audition? (:serial-effects? runtime))
-                                         mapv
-                                         (executor/mapper (:executor runtime))))
-                       :model subscribers/without-frame-overlays model engine-ramps)
-        _ (release-pure-bindings! runtime (set used-bindings))
+        result (try
+                 (update (engine/advance (subscribers/with-frame-overlays engine-model engine-ramps) frame-input compile-step
+                                         (if (or audition? (:serial-effects? runtime))
+                                           mapv
+                                           (executor/mapper (:executor runtime))))
+                         :model subscribers/without-frame-overlays model engine-ramps)
+                 (catch Throwable error
+                   ;; A worker can still be sampling when the executor cancels it.
+                   (when-let [programs (:pure-bindings runtime)]
+                     (swap! programs into used-program-bindings))
+                   (throw error)))
+        _ (release-pure-bindings! runtime (set used-program-bindings))
         manual-aim (surface-aim/contribution model patch)
         pause-layer (pause-layer! runtime model)
         meter-opts (get-in model [:settings :lighting-capacity])
@@ -5223,7 +5209,8 @@
     ;; No cleanup waits while holding the owner lock: a closing device or agent
     ;; may synchronously dispatch, and must receive its stopped receipt promptly.
     (when stop?
-      (doseq [cleanup (concat (map :close! (vals (first (swap-vals! (:observers runtime) (constantly {})))))
+      (doseq [cleanup (concat [#(release-pure-bindings! runtime #{})]
+                             (map :close! (vals (first (swap-vals! (:observers runtime) (constantly {})))))
                              (map #(fn [] (connections/abort-prepared! %)) @candidates)
                              [#(some-> (:recovery runtime) deref recovery/close!)
                               #(waveforms/forget-frames! (:state runtime))
@@ -5453,6 +5440,29 @@
                                         (agent-inspection runtime state #(agent-snapshot runtime state))))
                          :dispatch! #(dispatch-tool! runtime %1 %2 (merge %3 admission))
                          :emit! emit! :done! done!})))
+
+(defn- block-assignment-index [runtime {:keys [fixtures pixel-layouts] :as rig}]
+  (let [owner (:patch runtime)
+        cached @owner
+        current? (identical? fixtures (:fixtures cached))
+        existing (:block-assignment-index cached)]
+    (if (and current? existing (identical? pixel-layouts (:layouts existing)))
+      (:index existing)
+      (let [index (delay (block-assignment/target-index rig (when current? (:compiled cached))))]
+        (when current?
+          (compare-and-set! owner cached
+                            (assoc cached :block-assignment-index {:layouts pixel-layouts :index index})))
+        index))))
+
+(defn block-assignment-query
+  "Inspect saved cue assignments against one installed destination snapshot.
+  For example, (block-assignment-query runtime {:source saved-show :cue-id :steps
+  :target-layouts {:wash-5 :tube-5}}). Supply saved-show as export text. Studio
+  Rig & space uses the same query. The result is a routing preflight."
+  [runtime request]
+  (let [model (:model @(:state runtime))]
+    (block-assignment/query (assoc model :runtime-id (:id runtime)) request
+                            (block-assignment-index runtime (:rig model)))))
 
 (defn cue-variation-preview
   "Read the running cue's two variation layouts and saved row from one commit.

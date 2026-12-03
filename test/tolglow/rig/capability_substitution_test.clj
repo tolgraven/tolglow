@@ -47,7 +47,7 @@
     (let [ack (deref receipt 1000 {:status :timeout})]
       (is (= :accepted (:status ack)) (pr-str ack)))))
 
-(defn- capture-cues [model effects-and-cues]
+(defn- capture-cue-output [model effects-and-cues]
   (let [commands (mapcat (fn [[definition cue]]
                            [[:definition {:kind :effects :definition definition}]
                             [:command {:op :cue/put :cue cue}]
@@ -60,13 +60,19 @@
       (doseq [[tick [type payload]] (map-indexed vector commands)]
         (accepted! rt tick type payload))
       (show/tick! rt (count commands))
-      (let [{:keys [universe address channels]} (get-in model [:rig :fixtures 0])
-            ^bytes packet (get @packets universe)]
-        (into {} (keep (fn [[attribute offset]]
-                         (when (integer? offset)
-                           [attribute (bit-and 255 (aget packet (- (+ address offset) 2)))])))
-              channels))
+      (let [{:keys [id universe address channels]} (get-in model [:rig :fixtures 0])
+            ^bytes packet (get @packets universe)
+            native-values (get-in (show/snapshot rt) [:output :values id])]
+        {:channels (into {} (keep (fn [[attribute offset]]
+                                    (when (integer? offset)
+                                      [attribute (bit-and 255 (aget packet (- (+ address offset) 2)))])))
+                         channels)
+         :aim (:aim native-values)
+         :packet (vec packet)})
       (finally (show/stop! rt)))))
+
+(defn- capture-cues [model effects-and-cues]
+  (:channels (capture-cue-output model effects-and-cues)))
 
 (defn- capture [model definition cue]
   (capture-cues model [[definition cue]]))
@@ -856,14 +862,24 @@
 (deftest saturation-leaves-authored-aim-for-the-renderer-to-report
   (let [aim (fx/aim [100 3.5 -1.5])
         definition (effect 1.0 aim)
-        model (target-model (assoc target-mover :zoom-range-deg [35 15]))
+        target (assoc target-mover :zoom-range-deg [35 15])
+        model (update-in (target-model target) [:rig :fixtures] conj (second (demo/fixtures)))
         {:keys [effect cue report predicted-look]} (first (:candidates (propose model definition)))
-        captured (capture model effect cue)]
-    (is (= [{:output-index 1 :requested-deg 50.0 :target-deg 35.0 :saturated? true}] report))
+        direct (capture-cue-output model [[definition cue]])
+        translated (capture-cue-output model [[effect cue]])
+        {:keys [pan tilt]} (:channels target)
+        movement-offsets (mapv #(- (+ (:address target) %) 2) (into pan tilt))
+        movement-bytes (fn [{:keys [packet]}] (mapv #(bit-and 255 (nth packet %)) movement-offsets))
+        requested-aim [100.0 3.5 -1.5]]
+    (is (= [{:output-index 1 :requested-deg 50.0 :target-deg 35.0 :saturated? true
+             :aim-report {:fixture-id (:id target) :aim-point requested-aim :aim-reachable? false}}]
+           report))
     (is (= aim (last (:outputs effect))))
-    (is (= [100.0 3.5 -1.5] (:aim predicted-look)))
+    (is (= requested-aim (:aim direct) (:aim translated) (:aim predicted-look)))
     (is (false? (:aim-reachable? predicted-look)))
-    (is (= 0 (:zoom captured)))
+    (is (= [255 255 128 0] (movement-bytes direct) (movement-bytes translated)))
+    (is (= 255 (get-in direct [:channels :zoom])))
+    (is (= 0 (get-in translated [:channels :zoom])))
     (is (= 35.0 (:beam-angle-deg predicted-look)))))
 
 (deftest missing-zoom-drops-that-write-and-reports-declared-fixed-angle
@@ -1011,6 +1027,7 @@
         (is (= :preserve-footprint (:default result)))
         (is (= [:preserve-footprint :preserve-degrees] (mapv :id (:candidates result))))
         (is (= 40.0 (:source-deg (first report))))
+        (is (not (contains? (peek report) :aim-report)))
         (is (< (abs (- 30.536943262765096 (:beam-angle-deg predicted-look))) 1.0e-9))
         (is (= 171 (:zoom actual)))
         (is (= (last (get-in request [:effect :outputs])) (last (:outputs effect))))
@@ -1046,7 +1063,11 @@
              [(assoc request :effect (effect 0.75 (fx/aim [100 3.5 -1.5]))) :footprint-aim-unreachable]]]
       (let [result (substitution/zoom-candidates model variant)]
         (is (= :preserve-degrees (:default result)))
-        (is (= reason (get-in result [:rejected 0 :reason])))))
+        (is (= reason (get-in result [:rejected 0 :reason])))
+        (when (= :footprint-aim-unreachable reason)
+          (is (= {:fixture-id (:id typed-target) :aim-point [100.0 3.5 -1.5] :aim-reachable? false}
+                 (-> result :rejected first :report peek :aim-report)
+                 (-> result :candidates first :report peek :aim-report))))))
     ;; An explicit aim takes precedence over a direct pan write in the renderer.
     (let [with-pan-layer (assoc-in request [:effect :layer :transforms] [{:attribute :pan :value 0.25}])]
       (is (= :preserve-footprint (:default (substitution/zoom-candidates model with-pan-layer)))))))

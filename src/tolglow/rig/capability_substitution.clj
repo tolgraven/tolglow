@@ -152,14 +152,20 @@
     (if (seq errors)
       {:reason :invalid-candidate :errors errors}
       (try
-        (let [{:keys [reason predicted-look] :as result} (predict model patch budget-context target cue effect)]
-          (cond
-            reason result
-            (and (= :preserve-footprint id) (not (true? (:aim-reachable? predicted-look))))
-            {:reason :footprint-aim-unreachable}
-            :else (or (when (#{:preserve-degrees :preserve-footprint} id)
-                        (zoom-mismatch proposal predicted-look))
-                      (merge proposal result {:cue cue}))))
+        (let [{:keys [reason predicted-look] :as result} (predict model patch budget-context target cue effect)
+              {:keys [aim aim-reachable?]} predicted-look
+              report (:report proposal)
+              outcome (cond
+                        reason result
+                        (and (= :preserve-footprint id) (not (true? aim-reachable?)))
+                        {:reason :footprint-aim-unreachable}
+                        :else (or (when (#{:preserve-degrees :preserve-footprint} id)
+                                    (zoom-mismatch proposal predicted-look))
+                                  (merge proposal result {:cue cue})))]
+          (cond-> outcome
+            (and (#{:preserve-degrees :preserve-footprint :fixed-beam} id) aim (false? aim-reachable?))
+            (assoc :report (update report (dec (count report)) assoc :aim-report
+                                   {:fixture-id (:id target) :aim-point aim :aim-reachable? false}))))
         (catch clojure.lang.ExceptionInfo error
           (if-let [ack (:ack (ex-data error))]
             {:reason :launch-rejected :ack ack}
@@ -198,6 +204,9 @@
   returned effect and cue is scoped to the matched head for standalone
   audition, retaining the supplied IDs and
   revisions. Only admitted candidates with a hypothetical look are offered.
+  An unreachable aim in the sampled frame adds :aim-report to the last zoom
+  report row, with the matched fixture ID, requested point and reachability.
+  Read it with (-> candidate :report peek :aim-report).
   Lookup, publication and physical output remain the caller's responsibility."
   [model {:keys [source-head target-id effect cue normalized-throws]}]
   (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
@@ -597,10 +606,9 @@
      [(density-proposal model patch (budget/planning-context model patch)
                         id effect cue entries target-ids by-source report)])))
 
-(defn- density-block-candidates
-  [model {:keys [source-heads target-layouts effect cue]}]
-  (let [base (dissoc (result-base :density nil) :target-id)
-        fail #(assoc base :reason %)]
+(defn- block-assignment-plan
+  [model base {:keys [source-heads target-layouts effect cue]}]
+  (let [fail #(assoc base :reason %)]
     (cond
       (not (and (vector? source-heads) (block-mapping? source-heads target-layouts)))
       (fail :invalid-block-mapping)
@@ -626,11 +634,31 @@
                   blocks (pixel-blocks rig ids target-layouts)]
               (if-not (every? some? blocks)
                 (fail :incompatible-pixel-layout)
-                (audition-density model base :blocks effect cue entries
-                                  (into [] (mapcat :target-ids) blocks)
-                                  (into {} (map (juxt :source-id :target-ids)) blocks) blocks)))))
+                {:entries entries :blocks blocks :target-ids (into [] (mapcat :target-ids) blocks)}))))
         (catch clojure.lang.ExceptionInfo error
           (candidate-error base error))))))
+
+(defn prepare-block-assignment
+  "Check named-head to whole-layout assignment and return its target IDs.
+  Preparation is structural. Use candidates to audition a mapped effect."
+  [model request]
+  (let [base (dissoc (result-base :density nil) :target-id)
+        {:keys [blocks target-ids] :as plan} (block-assignment-plan model base request)]
+    (if blocks
+      (candidate-results (assoc base :target-ids target-ids) [{:id :blocks :report blocks}])
+      plan)))
+
+(defn- density-block-candidates
+  [model {:keys [effect cue] :as request}]
+  (let [base (dissoc (result-base :density nil) :target-id)
+        {:keys [entries blocks target-ids] :as plan} (block-assignment-plan model base request)]
+    (if blocks
+      (try
+        (audition-density model base :blocks effect cue entries target-ids
+                          (into {} (map (juxt :source-id :target-ids)) blocks) blocks)
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error)))
+      plan)))
 
 (defn- pixel-sample? [point]
   (and (map? point) (= #{:layout-id :pixel-index} (set (keys point)))
