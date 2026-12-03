@@ -15,8 +15,12 @@
             [tolglow.event-subscribers :as subscribers]
             [tolglow.json-schema :as schema]
             [tolglow.perf.mixed-rig :as mixed]
+            [tolglow.rig.geometry :as geometry]
+            [tolglow.rig.reference :as reference]
+            [tolglow.rig.roles :as roles]
             [tolglow.show :as show]
             [tolglow.signal-tracks :as tracks]
+            [tolglow.spatial.targets :as targets]
             [tolglow.studio :as studio]
             [tolglow.transit :as transit])
   (:import [java.io ByteArrayInputStream]
@@ -416,6 +420,111 @@
           (is (= (get (show/agent-observation rt {:profile :compact :session "page-check"}) "blocks") (get page "blocks")))))
       (finally (show/stop! rt)))))
 
+(deftest observation-uses-the-canonical-descriptor-and-role-groups
+  (doseq [id reference/classes]
+    (testing (name id)
+      (let [rt (runtime {:model (reference/model id)})
+            opts {:session "canonical-rig" :profile :compact}]
+        (try
+          (show/tick! rt 0.0)
+          (let [model (:model @(:state rt))
+                rig (:rig model)
+                snap (show/agent-observation rt opts)
+                page-opts (assoc opts :base (get snap "token") :limit 128)
+                metadata (show/agent-observation-page rt ["rig"] page-opts)
+                fixtures (show/agent-observation-page rt ["rig" "fixtures"] page-opts)
+                groups (show/agent-observation-page rt ["rig" "groups"] page-opts)
+                sig (get-in metadata ["rows" "sig" 0])
+                box (roles/bounds (:fixtures rig))]
+            (is (every? #(empty? (schema-errors %)) [snap metadata fixtures groups]))
+            (is (<= (ao/utf8-size (ao/canonical-json (get snap "rig"))) (ao/section-budget :compact "rig")))
+            (is (= (get snap "blocks") (get groups "blocks") (get fixtures "blocks") (get metadata "blocks")))
+            (is (= 2 (get sig "v")))
+            (is (= (name id) (get sig "class")))
+            (is (= (count reference/signature-fields) (count (get sig "x"))))
+            (is (every? (fn [[expected actual]] (< (abs (- expected actual)) 0.000501))
+                        (map vector (:x (reference/signature rig)) (get sig "x"))))
+            (is (= ["n" "ncentroid" "nextent" "role"] (get groups "legend")))
+            (is (= (count (:fixtures rig)) (count (get fixtures "rows"))))
+            (is (= (set (map name (keys (roles/groups rig))))
+                   (into #{} (keep (fn [[wire row]] (when (= true (last row)) wire))) (get groups "rows"))))
+            (doseq [[role members] (roles/groups rig)]
+              (let [wire (name role)]
+                (is (= {:id role} (ao/resolve-id model :group wire)))
+                (is (= members (targets/resolve-ids model {:group-id role})))
+                (is (= (set (map ao/wire-id members))
+                       (into #{} (keep (fn [[id [_ group-ids]]] (when (some #{wire} group-ids) id)))
+                             (get fixtures "rows"))))
+                (is (= (count members) (get-in groups ["rows" wire 0])))))
+            (doseq [{:keys [id position]} (:fixtures rig)]
+              (is (every? (fn [[expected actual]] (< (abs (- expected actual)) 0.00501))
+                          (map vector (roles/npos box position)
+                               (get-in fixtures ["rows" (ao/wire-id id) 3]))))))
+          (finally (show/stop! rt)))))))
+
+(deftest a-patch-group-with-a-role-name-stays-a-patch-group-without-a-declaration
+  (let [rig {:fixtures [{:id :one :groups [:front.wash] :position [0.0 2.0 1.0]}]}
+        rig-block (ao/rig-section rig {})]
+    (is (= ["n" "ncentroid" "nextent"] (get-in rig-block ["groups" "legend"])))
+    (is (= #{"front.wash"} (set (keys (get-in rig-block ["groups" "rows"])))))
+    (is (= ["front.wash"] (get-in rig-block ["fixtures" "rows" "one" 1])))
+    (is (= {:id :front.wash} (ao/resolve-id {:rig rig} :group "front.wash")))))
+
+(deftest older-patch-and-role-key-collisions-follow-selector-precedence
+  (let [base {:fixtures [{:id :one :position [0.0 2.0 1.0] :groups [:front.wash]}
+                         {:id :two :position [0.0 2.0 2.0] :groups [:front.wash "front.wash"]}]}
+        roles (:roles (roles/assign (update base :fixtures #(mapv (fn [f] (dissoc f :groups)) %))
+                                    {:front.wash [:one]}))
+        rig (assoc base :roles roles)
+        model {:rig rig}
+        names (:group (ao/id-names model))
+        block (ao/rig-section rig {})]
+    (is (some #(= :role-group-collision (:code %)) (roles/errors rig))
+        "new rig edits reject both spellings of the conflicting patch key")
+    (doseq [[group fixture] [[:front.wash :one] ["front.wash" :two]]
+            :let [wire (get names group)]]
+      (is (= {:id group} (ao/resolve-id model :group wire)))
+      (is (= [fixture] (targets/resolve-ids model {:group-id group})))
+      (is (= [wire] (get-in block ["fixtures" "rows" (name fixture) 1])))
+      (is (= 1 (get-in block ["groups" "rows" wire 0])))
+      (is (= (keyword? group) (get-in block ["groups" "rows" wire 3]))))))
+
+(deftest a-role-only-edit-replaces-the-committed-observation-and-expires-its-pages
+  (let [model (reference/model :pars)
+        rig (:rig model)
+        changed (roles/assign rig {:front.wash.1 (roles/members rig :back.wash)})
+        rt (runtime {:model model})
+        opts {:profile :compact :session "role-edit"}
+        request {:uri "/api/agent/observation/page" :request-method :get
+                 :headers {"host" "localhost" "accept" "application/json"}}]
+    (try
+      (show/tick! rt 0.0)
+      (let [original (show/agent-observation rt opts)
+            base (assoc opts :base (get original "token"))
+            app (studio/handler rt)
+            rig-page (fn [snapshot]
+                       (app (assoc request :query-string
+                                   (str "path=rig.groups&profile=compact&session=role-edit&base=" (get snapshot "token")))))
+            before (rig-page original)]
+        (is (= 200 (:status before)))
+        (is (= 4 (get-in (json/read-str (:body before)) ["rows" "front.wash" 0])))
+        (is (= :accepted (:status (submit! rt frame-ms :rig changed))))
+        (let [delta (show/agent-observation rt base)
+              after (rig-page delta)
+              response (json/read-str (:body after))
+              current (:model @(:state rt))]
+          (is (= "delta" (get delta "kind")))
+          (is (some #{"block:rig"} (get delta "wake")))
+          (is (not= (get-in original ["blocks" "rig"]) (get-in delta ["blocks" "rig"])))
+          (is (= 409 (:status (rig-page original))))
+          (is (= 200 (:status after)))
+          (is (= (wire (show/agent-observation-page rt ["rig" "groups"] (assoc opts :base (get delta "token"))))
+                 response))
+          (is (= 2 (get-in response ["rows" "front.wash" 0]) (get-in response ["rows" "front.wash.1" 0])))
+          (is (nil? (get-in response ["rows" "back.wash"])))
+          (is (= [:back-par-1 :back-par-2] (targets/resolve-ids current (roles/selector :front.wash))))))
+      (finally (show/stop! rt)))))
+
 (deftest the-rig-block-is-linear-and-shared-across-profiles
   (let [fixtures (mapv (fn [i] {:id (format "f-%04d" i) :position [(double (mod i 40)) (* 0.1 (mod i 7)) (double (quot i 40))]
                                 :channels {:red 1 :green 2 :blue 3}})
@@ -440,11 +549,11 @@
   (let [rig {:fixtures (mapv (fn [id x] {:id (str "f-" id) :position [x 0.0 0.0]
                                          :channels {:dimmer 1}})
                             (range) [0.0 30.0 60.0 90.0 125.0 165.0])}
-        offsets @#'ao/ring-offsets
-        section (with-redefs-fn {#'ao/ring-offsets (fn [r]
-                                                   (when (>= r 8)
-                                                     (throw (ex-info "Unbounded grid expansion" {:ring r})))
-                                                   (offsets r))}
+        offsets @#'geometry/ring-offsets
+        section (with-redefs-fn {#'geometry/ring-offsets (fn [r]
+                                                         (when (>= r 8)
+                                                           (throw (ex-info "Unbounded grid expansion" {:ring r})))
+                                                         (offsets r))}
                   #(ao/rig-section rig {}))]
     (is (= 30.0 (get-in section ["density" "nn_median_m"])))))
 

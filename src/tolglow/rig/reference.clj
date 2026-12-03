@@ -25,6 +25,7 @@
   (:require [afterglow.control.model :as control-model]
             [tolglow.fixtures.patch :as patch]
             [tolglow.registry :as registry]
+            [tolglow.rig.geometry :as geometry]
             [tolglow.rig.pixel-layout :as pixel-layout]
             [tolglow.rig.roles :as roles]
             [tolglow.showcase.rig :as showcase-rig]))
@@ -57,31 +58,18 @@
 
 (defn- share [pred xs] (if (empty? xs) 0.0 (/ (double (count (filter pred xs))) (count xs))))
 
-(defn- dist [a b] (Math/sqrt (reduce + (map #(let [d (- (double %1) (double %2))] (* d d)) a b))))
-
-(defn- median [xs]
-  (when (seq xs)
-    (let [v (vec (sort xs)) n (count v)]
-      (if (odd? n) (nth v (quot n 2)) (/ (+ (nth v (dec (quot n 2))) (nth v (quot n 2))) 2.0)))))
-
 (defn signature
   "rig.sig for rig: {:v signature-version :x [numbers in 0…1]} in the order of
   signature-fields."
   [rig]
   (let [fixtures (:fixtures rig)
         units (filterv :position (roles/units fixtures))
+        positions (mapv :position units)
         kinds (mapv roles/kind units)
         {:keys [min max]} (or (roles/bounds fixtures) {:min [0 0 0] :max [0 0 0]})
         [w h d] (map - max min)
         centre-x (/ (+ (double (first min)) (double (first max))) 2.0)
-        nearest (for [u units]
-                  (reduce clojure.core/min Double/MAX_VALUE
-                          (for [o units :when (not= (:id o) (:id u))] (dist (:position u) (:position o)))))
-        spacing (or (median (remove #(= Double/MAX_VALUE %) nearest)) 0.0)
-        mirrored? (fn [u]
-                    (let [[x y z] (:position u)
-                          mirror [(- (* 2.0 centre-x) x) y z]]
-                      (some #(and (= (roles/kind u) (roles/kind %)) (<= (dist mirror (:position %)) 0.5)) units)))
+        spacing (or (geometry/nearest-neighbour-median positions) 0.0)
         channels (fn [k] #(contains? (:channels %) k))]
     {:v signature-version
      :x [(log-scale (count units) 64)
@@ -95,7 +83,7 @@
          (log-scale d 40)
          (/ spacing (+ spacing 2.0))
          (clojure.core/min 1.0 (/ (count (distinct (map #(Math/floor (/ (double (second (:position %))) 0.75)) units))) 4.0))
-         (share mirrored? units)
+         (geometry/mirrored-share positions kinds centre-x 0.5)
          (share #(every? (:channels %) [:red :green :blue]) units)
          (share (channels :white) units)
          (share #(or (contains? (:channels %) :strobe) (contains? (:channels %) :shutter)) units)
@@ -219,14 +207,18 @@
 
 (def ^:private signatures (delay (into {} (map (fn [id] [id (signature (rig id))])) classes)))
 
+(defn classify-signature
+  "The nearest canonical rig and its class, with distances for a rig.sig."
+  [sig]
+  (let [distances (into (sorted-map) (map (fn [[id s]] [id (distance sig s)])) @signatures)
+        [nearest d] (apply min-key val distances)]
+    {:class (get-in rigs [nearest :class]) :nearest nearest :distance d :distances distances}))
+
 (defn classify
   "The class of rig: the class of the nearest reference rig by rig.sig, with
   its distance and the distance to every reference rig."
   [rig]
-  (let [sig (signature rig)
-        distances (into (sorted-map) (map (fn [[id s]] [id (distance sig s)])) @signatures)
-        [nearest d] (apply min-key val distances)]
-    {:class (get-in rigs [nearest :class]) :nearest nearest :distance d :distances distances}))
+  (classify-signature (signature rig)))
 
 (defn distance-table
   "Pairwise rig.sig distances for named rigs: {[a b] distance}."
