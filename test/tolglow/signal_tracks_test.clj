@@ -83,6 +83,21 @@
         "each row is resolved by the frame whose beat it was recorded at")
     (is (= [:accepted :accepted] (keep #(when (re-find #"^Signal track" (:label %)) (:status %)) (:gestures replay))))))
 
+(deftest unpaced-takes-evaluate-effects-without-the-live-worker-deadline
+  (let [p (control-passage :level [0.7 0.35])
+        timed-mappings (atom 0)]
+    (with-redefs [executor/map-work (fn [_ _ jobs]
+                                     (when (seq jobs)
+                                       (swap! timed-mappings inc)
+                                       (throw (ex-info "Timed worker unavailable" {:type ::executor/timeout})))
+                                     [])]
+      (let [take (rehearsal/run-take p {:record-signals? true})
+            replay (rehearsal/run-take p {:signal-tracks (:signal-tracks take)})]
+        (is (zero? @timed-mappings))
+        (is (some (comp seq :lit) (:frames take)))
+        (is (= {} (:status take) (:status replay)))
+        (is (= (digests take) (digests replay)))))))
+
 (defn- run-with-rehearsal-worker-deadline [at-ms run]
   (let [tick! show/tick!
         map-work executor/map-work
@@ -112,7 +127,7 @@
   (let [p (control-passage :level [0.7 0.35])
         bundle (:signal-tracks (rehearsal/run-take p {:record-signals? true}))
         [replay {:keys [model status]}]
-        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:signal-tracks bundle}))
+        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:signal-tracks bundle :worker-timeout-ms 500}))
         {:keys [delivered undelivered]} (:signal-replay replay)
         track "control/push-3/chorus-wash/level@push-3-rehearsal"]
     (is (= ::executor/timeout (get-in status [:error :details :type])))
@@ -128,7 +143,7 @@
                  :onsets [{:beat 0.125 :stem :kick}]
                  :levels [{:beat 0.125 :stem :bass :level 0.45}])
         [{bundle :signal-tracks} {:keys [model status]}]
-        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:record-signals? true}))
+        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:record-signals? true :worker-timeout-ms 500}))
         track #(signal-tracks/track bundle %)
         onset (track "event/stem/kick/onset")
         level (track "stem/bass/level")

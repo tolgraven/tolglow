@@ -455,8 +455,10 @@
   "Play passage through a fresh show owner with captured output, ticking it
   in logical time. Returns the frames, the agent log, gesture and transport
   receipts, and the scheduler's recent outcomes. A failed tick retains the
-  latest owner error, count and first/last logical times in :status. Options:
-  :frame-ms (default 125), :max-frames, and for a retargeted take
+  latest owner error, count and first/last logical times in :status. Effects
+  evaluate synchronously by default. Supply :worker-timeout-ms to exercise
+  the timed effect executor. Other options: :frame-ms (default 125),
+  :max-frames, and for a retargeted take
   (tolglow.rehearsal.retarget) :model in place of the passage's own and :decide,
   applied to each recorded agent suggestion before it is delivered. A
   retargeted rehearsal can supply :recorded-auto-turns by decision identity.
@@ -472,15 +474,16 @@
   The rows delivered are returned under :signal-replay."
   ([passage] (run-take passage {}))
   ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches recorded-auto-turns
-                    record-signals? max-rows signal-tracks]
+                    record-signals? max-rows signal-tracks worker-timeout-ms]
              :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
    (let [passage (cond-> passage signal-tracks signal-input-passage)
          model (or model (passage/model (:bpm passage)))
          start-time (double (or (get-in model [:transport :time-ms]) (:time-ms model) 0.0))
          captured (atom nil)
-         rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil
-                                  :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
-                                  :recorded-auto-turns recorded-auto-turns})
+         rt (show/create-runtime (cond-> {:model model :sink (capture-sink captured) :workspace-options nil
+                                         :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
+                                         :recorded-auto-turns recorded-auto-turns :serial-effects? (nil? worker-timeout-ms)}
+                                   (some? worker-timeout-ms) (assoc :worker-timeout-ms worker-timeout-ms)))
          status (volatile! {})
          turns (volatile! [])
          tick! (fn [t]
