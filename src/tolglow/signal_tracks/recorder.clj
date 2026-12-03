@@ -173,16 +173,16 @@
        (finally (when watch ((:release! watch))))))
 
 (defn- finish-run-bundle! [{:keys [runtime state window watch launch-command-id ^AtomicLong refused] :as recorder}]
-  (let [{:keys [phase ack]} @window]
+  (let [{:keys [phase ack instance-id]} @window]
     (when-not (= :ended phase)
       (when (#{:rejected :invalidated} phase) (cancel! recorder))
       (throw (ex-info "No completed run signal recording is ready"
                       {:signal-tracks/error phase :launch-command-id launch-command-id :ack ack})))
     (show/live-runs-record runtime)
     (let [take (deref (:completion watch) 5000 nil)]
-      (when-not take
-        (throw (ex-info "The run record did not confirm the take was completed"
-                        {:signal-tracks/error :missing-run-take :launch-command-id launch-command-id})))
+      (when-not (= instance-id (:instance-id take))
+        (throw (ex-info "The run record did not confirm the selected instance's take was completed"
+                        {:signal-tracks/error :missing-run-take :launch-command-id launch-command-id :instance-id instance-id})))
       (cancel! recorder)
       (when (seq (:errors (progress recorder)))
         (throw (ex-info "The run signal writer could not fold a frame" (progress recorder))))

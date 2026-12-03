@@ -231,8 +231,12 @@
         run (inc (get-in record [:channels cue-id :runs]))
         instance (get-in model [:instances instance-id])
         assigned (get instance manual-group-key)
-        group-lineage (or (get groups assigned) (get lineages cue-id []))]
+        group-lineage (or (get groups assigned) (get lineages cue-id []))
+        watch-key [(:epoch record) (:command-id command)]]
     (-> record
+        (cond-> (and (contains? (::watched-commands record) watch-key)
+                     (nil? (get (::watched-commands record) watch-key)))
+          (assoc-in [::watched-commands watch-key] instance-id))
         (assoc :serial serial)
         (update-in [:channels cue-id] #(-> % (assoc :runs run) (update :lanes max (inc lane))))
         (hold-lane cue-id lane take-id)
@@ -275,7 +279,7 @@
         take (get-in ended [:takes take-id])
         watch-key ((juxt :epoch :command-id) take)]
     (cond-> ended
-      (contains? (::watched-commands record) watch-key)
+      (= instance-id (get (::watched-commands record) watch-key))
       (assoc-in [::completed-takes watch-key]
                 (select-keys take [:take-id :cue-id :instance-id :start-beat :end-beat :interrupted])))))
 
@@ -442,11 +446,12 @@
 
 (defn observe-with-completions
   "Fold the run record and return a small completion receipt for each watched
-  launch that ended in this model, even if the bounded record then evicted it."
+  launch that ended in this model, even if the bounded record then evicted it.
+  Bind each watch to its first instance before processing later commands."
   [record model watched-commands]
   (let [observed (observe-model (assoc record ::watched-commands watched-commands) model)]
     {:record (dissoc observed ::watched-commands ::completed-takes)
-     :completed (::completed-takes observed)}))
+     :bound (::watched-commands observed) :completed (::completed-takes observed)}))
 
 ;; ---------------------------------------------------------------------------
 ;; Reading the record

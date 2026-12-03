@@ -663,8 +663,9 @@
               (is (zero? (get-in replay [:signal-replay :undelivered])))))))
       (finally (show/stop! restored) (show/stop! rt)))))
 
-(deftest a-run-recorder-follows-its-launch-among-overlapping-instances
-  (let [rt (show/create-runtime {:model (passage/model 120.0) :workers 1 :workspace-options nil
+(deftest a-run-recorder-stays-with-the-selected-instance-when-its-launch-id-is-reused
+  (let [model (assoc-in (passage/model 120.0) [:control :history-limit] 1)
+        rt (show/create-runtime {:model model :workers 1 :workspace-options nil
                                  :live-runs {:record-id "overlap" :max-takes 1}})
         command! (fn [t payload]
                    (let [receipt (show/submit! rt :command (assoc payload :source passage/push))]
@@ -675,24 +676,41 @@
         end (fn [id] {:op :instance/end :instance-id id :force? true})]
     (try
       (show/tick! rt 0.0)
-      (let [first-id (:instance-id (command! 125.0 (assoc launch :command-id "earlier")))
-            capture (recorder/attach-run! rt {:id "overlap" :launch-command-id "later" :max-rows 1})
-            selected-id (:instance-id (command! 250.0 (assoc launch :command-id "later")))]
-        (is (and first-id selected-id (not= first-id selected-id)))
-        (is (= :accepted (:status (command! 375.0 (write first-id 0.1)))))
-        (is (= :accepted (:status (command! 500.0 (write selected-id 0.4)))))
-        (is (= :accepted (:status (command! 625.0 (write selected-id 0.6)))))
-        (is (= :accepted (:status (command! 750.0 (end selected-id)))))
-        (let [bundle (recorder/finish! capture)
-              track (signal-tracks/track bundle "control/push-3/chorus-wash/level@push-3-rehearsal")]
-          (is (= "overlap.2" (get-in bundle [:recording :attached-to :take-id])))
-          (is (= [[0.4 selected-id]] (mapv (fn [[_ _ value _ instance]] [value instance]) (:rows track))))
-          (is (= [1 true] ((juxt :dropped :truncated?) track)))
-          (is (= :accepted (:status (command! 875.0 (end first-id)))))
-          (let [next-id (:instance-id (command! 1000.0 launch))]
-            (is (= :accepted (:status (command! 1125.0 (end next-id))))))
-          (is (nil? (get-in (show/live-runs-record rt) [:takes "overlap.2"])))
-          (is (= bundle (recorder/finish! capture)) "a finished bundle outlives the bounded run record")))
+      (let [capture (recorder/attach-run! rt {:id "overlap" :launch-command-id "selected" :max-rows 1})
+            selected-id (:instance-id (command! 125.0 (assoc launch :command-id "selected")))]
+        (doseq [t [250.0 375.0 500.0 625.0]]
+          (is (= :accepted (:status (command! t {:op :master/set :value 1.0})))))
+        (let [other-id (:instance-id (command! 750.0 (assoc launch :command-id "selected")))]
+          (is (and selected-id other-id (not= selected-id other-id)))
+          (is (= :accepted (:status (command! 875.0 (write other-id 0.1)))))
+          (is (= :accepted (:status (command! 1000.0 (write selected-id 0.4)))))
+          (is (= :accepted (:status (command! 1125.0 (write selected-id 0.6)))))
+          (is (= :accepted (:status (command! 1250.0 (end other-id)))))
+          (is (= :running (try (recorder/finish! capture)
+                               (catch clojure.lang.ExceptionInfo error (:signal-tracks/error (ex-data error))))))
+          (is (= :accepted (:status (command! 1375.0 (end selected-id)))))
+          (let [bundle (recorder/finish! capture)
+                track (signal-tracks/track bundle "control/push-3/chorus-wash/level@push-3-rehearsal")]
+            (is (= ["overlap.1" selected-id] ((juxt :take-id :instance-id) (get-in bundle [:recording :attached-to]))))
+            (is (= [[0.4 selected-id]] (mapv (fn [[_ _ value _ instance]] [value instance]) (:rows track))))
+            (is (= [1 true] ((juxt :dropped :truncated?) track)))
+            (is (= :accepted (:status (command! 1500.0 launch))))
+            (is (nil? (get-in (show/live-runs-record rt) [:takes "overlap.1"])))
+            (is (= bundle (recorder/finish! capture)) "a finished bundle outlives the bounded run record"))))
+      (finally (show/stop! rt)))))
+
+(deftest a-launch-and-end-in-one-frame-complete-the-selected-take
+  (let [rt (show/create-runtime {:model (passage/model 120.0) :workers 1 :workspace-options nil
+                                 :live-runs {:record-id "same-frame"}})]
+    (try
+      (show/tick! rt 0.0)
+      (let [capture (recorder/attach-run! rt {:id "same-frame" :launch-command-id "selected"})
+            launch (show/submit! rt :command {:op :cue/launch :cue-id :chorus-wash :command-id "selected"})
+            end (show/submit! rt :command {:op :instance/end :instance-id "0:1" :force? true})]
+        (show/tick! rt 125.0)
+        (is (= [:accepted :accepted] (mapv #(-> (deref % 3000 nil) :status) [launch end])))
+        (is (= ["same-frame.1" "0:1"] ((juxt :take-id :instance-id)
+                                      (get-in (recorder/finish! capture) [:recording :attached-to])))))
       (finally (show/stop! rt)))))
 
 (deftest a-run-recorder-keeps-its-end-fence-when-the-writer-refuses-the-ending-frame

@@ -3161,17 +3161,20 @@
         (try
           (let [{:keys [record take-watches]} @state
                 watches (some-> take-watches deref)
-                {:keys [record completed]} (if (seq watches)
-                                             (live-runs/observe-with-completions record model (set (keys watches)))
-                                             {:record (live-runs/observe-model record model)})
+                {:keys [record bound completed]} (if (seq watches)
+                                                   (live-runs/observe-with-completions record model
+                                                                                       (update-vals watches #(deref (:instance %))))
+                                                   {:record (live-runs/observe-model record model)})
                 ns (- (System/nanoTime) start)]
             (swap! state (fn [s] (-> s (assoc :record record)
                                      (update :cost #(-> % (update :samples inc) (update :total-ns + ns)
                                                         (update :max-ns max ns) (assoc :last-ns ns))))))
+            (doseq [[watch-key instance-id] bound :when instance-id]
+              (vreset! (:instance (get watches watch-key)) instance-id))
             (doseq [[watch-key take] completed
-                    :let [completion (get watches watch-key)]]
-              (deliver completion take)
-              (swap! take-watches #(if (identical? completion (get % watch-key)) (dissoc % watch-key) %)))
+                    :let [watch (get watches watch-key)]]
+              (deliver (:completion watch) take)
+              (swap! take-watches #(if (identical? watch (get % watch-key)) (dissoc % watch-key) %)))
             (advance-run-player! runtime state model)
             (advance-live-devices! runtime state model))
           (catch Exception error
@@ -6268,17 +6271,17 @@
         watches (or (:take-watches @state) (:take-watches (swap! state update :take-watches #(or % fresh))))
         epoch (get-in @(:state runtime) [:model :epoch])
         watch-key [epoch launch-command-id]
-        completion (promise)
+        watch {:completion (promise) :instance (volatile! nil)}
         [before after] (swap-vals! watches (fn [entries]
                                             (if (or (contains? entries watch-key)
                                                     (>= (count entries) signal-tracks/max-stored-recordings))
                                               entries
-                                              (assoc entries watch-key completion))))]
+                                              (assoc entries watch-key watch))))]
     (when (identical? before after)
       (throw (ex-info "A run take watch is already armed or the watch limit is full"
                       {:signal-tracks/error :run-watch-unavailable :launch-command-id launch-command-id})))
-    {:epoch epoch :completion completion
-     :release! (fn [] (swap! watches #(if (identical? completion (get % watch-key)) (dissoc % watch-key) %)))}))
+    {:epoch epoch :completion (:completion watch)
+     :release! (fn [] (swap! watches #(if (identical? watch (get % watch-key)) (dissoc % watch-key) %)))}))
 
 (declare sync-live-runs! live-parameter-devices)
 
