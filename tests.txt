@@ -1,0 +1,31 @@
+Tolglow f5302c65795188c37baa59774fed0ac479b42783
+Afterglow 0258712873bd04bc8aeced2a44b0ad29095fee27
+Debian OpenJDK 21.0.13+9-1-deb13u2 / Jetty 12.1.14
+
+lein -o test tolglow.studio.state-stream-test
+Ran 39 tests containing 382 assertions.
+0 failures, 0 errors.
+
+clojure.test/test-vars, tolglow.studio.output-isolation-test/a-blocked-remote-query-leaves-output-untouched
+{:test 1, :pass 13, :fail 0, :error 0}
+48 baseline and blocked-timeline capture-sink packets compared equal, including frame IDs, sample/send time, and bytes.
+
+java -Djava.awt.headless=true -cp "$(lein -o classpath)" clojure.main probe.clj 10
+Exit 0. 10 warm and 10 cold runs, 60 applied while-blocked wire observations, 20 verified teardowns.
+
+Hosted Java 21 pure at that revision
+https://github.com/tolgraven/tolglow/actions/runs/47056937697/job/144082834485
+Hosted Java 21 parity at that revision
+https://github.com/tolgraven/tolglow/actions/runs/47056937697/job/144082834549
+
+Tolglow 6f8342973b28aa8f3b33e015154ccbd8be52eb8c
+Same Afterglow pin, JDK and Jetty. The probe completed one warm and one cold run.
+
+clojure.test/test-vars, six focused regressions
+- state-stream-test/a-blocked-sampler-delays-only-the-clients-that-lease-its-query
+- state-stream-test/blocked-samplers-hold-a-bounded-number-of-threads
+- state-stream-test/a-client-that-drops-a-blocked-query-keeps-receiving-frames
+- state-stream-test/grouped-and-capped-surfaces-leave-the-pool-to-the-others
+- state-stream-test/a-late-lease-is-awaited-again-after-several-on-time-samples
+- output-isolation-test/a-blocked-remote-query-leaves-output-untouched
+{:test 6, :pass 62, :fail 0, :error 0}

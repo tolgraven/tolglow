@@ -1,0 +1,18 @@
+{:attempt 1}
+{:scenario :warm, :started "tolglow-query-sample"}
+{:frame 1, :spectator 1, :holder-other-field [:committed 1], :holder-fast {:value 1}, :holder-slow {:value 0, :stale {:reason :late, :frame-number 0}}, :active-slow 1}
+{:frame 2, :spectator 2, :holder-other-field [:committed 2], :holder-fast {:value 2}, :holder-slow {:value 0, :stale {:reason :late, :frame-number 0}}, :active-slow 1}
+{:frame 3, :spectator 3, :holder-other-field [:committed 3], :holder-fast {:value 3}, :holder-slow {:value 0, :stale {:reason :late, :frame-number 0}}, :active-slow 1}
+{:while-blocked {:counts {:completed 1, :failed 0, :late 1, :skipped 2, :busy 0}, :in-flight? true, :frame 0, :stale {:reason :late, :frame-number 0}}, :totals {:completed 5, :failed 0, :late 1, :skipped 2, :busy 0}, :threads {:active 1, :live 2, :max 8}}
+{:fresh {:value 3}, :calls [0 1 3], :peak-concurrent-samples 1, :sample-status {:counts {:completed 3, :failed 0, :late 1, :skipped 2, :busy 0}, :in-flight? false, :frame 3}}
+{:teardown {:opened 1, :detached 1, :closed 1}, :sockets [[1001 "Studio stopped"] [1001 "Studio stopped"]], :status {:totals {:completed 7, :failed 0, :late 1, :skipped 2, :busy 0}, :threads {:active 0, :live 0, :max 8}, :queries {}, :closing #{}}}
+{:jetty-state "STOPPED"}
+{:scenario :cold, :started "tolglow-query-sample"}
+{:frame 1, :spectator 1, :holder-other-field [:committed 1], :holder-fast {:value 1}, :holder-slow {:error :unavailable, :stale {:reason :late}}, :active-slow 1}
+{:frame 2, :spectator 2, :holder-other-field [:committed 2], :holder-fast {:value 2}, :holder-slow {:error :unavailable, :stale {:reason :late}}, :active-slow 1}
+{:frame 3, :spectator 3, :holder-other-field [:committed 3], :holder-fast {:value 3}, :holder-slow {:error :unavailable, :stale {:reason :late}}, :active-slow 1}
+{:while-blocked {:counts {:completed 0, :failed 0, :late 1, :skipped 2, :busy 0}, :in-flight? true, :stale {:reason :late}}, :totals {:completed 3, :failed 0, :late 1, :skipped 2, :busy 0}, :threads {:active 1, :live 2, :max 8}}
+{:fresh {:value 3}, :calls [1 3], :peak-concurrent-samples 1, :sample-status {:counts {:completed 2, :failed 0, :late 1, :skipped 2, :busy 0}, :in-flight? false, :frame 3}}
+{:teardown {:opened 1, :detached 1, :closed 1}, :sockets [[1001 "Studio stopped"] [1001 "Studio stopped"]], :status {:totals {:completed 5, :failed 0, :late 1, :skipped 2, :busy 0}, :threads {:active 0, :live 0, :max 8}, :queries {}, :closing #{}}}
+{:jetty-state "STOPPED"}
+{:test 6, :pass 62, :fail 0, :error 0}
