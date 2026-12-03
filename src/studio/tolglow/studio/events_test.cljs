@@ -1856,6 +1856,26 @@
     (is (= "Replacement" (get-in payload [:midi :expected-input-name])))
     (is (nil? (get-in payload [:midi :output-index])))))
 
+(deftest coremidi-selections-use-device-ids-through-renames-and-reordering
+  (let [p1 {:index 2 :name "Surface" :port-id "coremidi:10" :input? true}
+        p2 {:index 3 :name "Surface" :port-id "coremidi:11" :input? true}
+        midi [:connections :sync-form :midi]
+        db {:connections {:ports [p1 p2]
+                          :sync-form (assoc-in connections/sync-defaults [:midi :enabled?] true)}}
+        selected (:db (transition db [:connections/select-port :input "coremidi:11"]))
+        moved (assoc-in selected [:connections :ports] [(assoc p2 :index 8 :name "Renamed") p1])
+        payload (:midi (connections/sync-payload moved))]
+    (is (= "coremidi:11" (:input-port-id payload)))
+    (is (= "Renamed" (:expected-input-name payload)))
+    (is (not (contains? payload :input-index)))
+    (is (thrown? js/Error (connections/sync-payload (assoc-in moved [:connections :ports] [p1]))))
+    (is (thrown? js/Error (connections/sync-payload (update-in db midi assoc :input-index 2 :expected-input-name "Surface"))))
+    (is (thrown? js/Error (connections/sync-payload (assoc-in db (conj midi :input-index) 2))))
+    (is (= "coremidi:11"
+           (-> moved
+               (update-in midi #(-> % (dissoc :input-port-id) (assoc :input-index 3 :expected-input-name "Renamed")))
+               connections/sync-payload :midi :input-port-id)))))
+
 (deftest migrated-audio-id-survives-either-start-acknowledgement-order
   (let [old {:mixer-index 7 :mixer-name "Loopback" :channels 1}
         original {:device-id "coreaudio:original" :name "Loopback"}

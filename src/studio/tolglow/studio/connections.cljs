@@ -65,13 +65,49 @@
     (when-not (and (not (str/blank? (str value))) (js/Number.isFinite n))
       (throw (js/Error. (str label " must be a finite number.")))) n))
 
-(defn- optional-port [ports value direction expected-name]
-  (when-not (or (nil? value) (= "" value))
-    (let [index (integer! value "MIDI port" 0 4096)
-          port (some #(when (and (= index (:index %)) (get % direction)) %) ports)]
-      (when-not port (throw (js/Error. "Refresh ports and choose an available MIDI port.")))
-      (when (and expected-name (not= expected-name (:name port)))
-        (throw (js/Error. "The selected MIDI port name changed. Select the device again."))) port)))
+(def ^:private midi-fields
+  {:input {:id :input-port-id :index :input-index :name :expected-input-name :capability :input?}
+   :output {:id :output-port-id :index :output-index :name :expected-output-name :capability :output?}})
+
+(defn- midi-port-value [{:keys [port-id index]}] (or port-id (str index)))
+
+(defn- midi-selection? [midi {:keys [id index]}]
+  (or (seq (get midi id)) (seq (str (get midi index)))))
+
+(defn- selected-midi-port [ports midi {:keys [id index name capability]}]
+  (let [port-id (get midi id) ordinal (get midi index) expected (get midi name)
+        candidates (filter capability ports)]
+    (cond
+      (seq port-id) (some #(when (= port-id (:port-id %)) %) candidates)
+      (not (seq (str ordinal))) nil
+      (some :port-id candidates)
+      (let [matches (when (seq expected) (filter #(= expected (:name %)) candidates))]
+        (when (= 1 (count matches)) (first matches)))
+      :else (some #(when (and (= (str ordinal) (str (:index %)))
+                              (or (nil? expected) (= expected (:name %)))) %) candidates))))
+
+(defn- set-midi-port [midi {:keys [id index name]} port]
+  (let [midi (dissoc midi id index name)]
+    (cond-> midi
+      port (assoc name (:name port))
+      (:port-id port) (assoc id (:port-id port))
+      (and port (nil? (:port-id port))) (assoc index (:index port)))))
+
+(defn- midi-payload [{:keys [ports sync-form]}]
+  (let [{:keys [enabled?] :as midi} (:midi sync-form)]
+    (if enabled?
+      (let [selected (mapv (fn [fields]
+                             (let [port (selected-midi-port ports midi fields)]
+                               (when (and (nil? port) (midi-selection? midi fields))
+                                 (throw (js/Error. "Refresh ports and choose the saved MIDI port again.")))
+                               [fields port])) [(midi-fields :input) (midi-fields :output)])]
+        (when-not (some second selected)
+          (throw (js/Error. "Choose at least one MIDI input or output before enabling it.")))
+        (reduce (fn [result [fields port]] (set-midi-port result fields port)) midi selected))
+      (reduce (fn [result key]
+                (let [value (get result key)]
+                  (if (seq (str value)) (assoc result key (integer! value "MIDI port" 0 4096)) (dissoc result key))))
+              midi [:input-index :output-index]))))
 
 (defn- duration-parts [mapping]
   (if-let [[unit value] (first (:duration mapping))] [(str value) (name unit)]
@@ -113,15 +149,7 @@
 
 (defn sync-payload [db]
   (let [s (state db) form (:sync-form s)
-        input (when (get-in form [:midi :enabled?])
-                (optional-port (:ports s) (get-in form [:midi :input-index]) :input? (get-in form [:midi :expected-input-name])))
-        output (when (get-in form [:midi :enabled?])
-                 (optional-port (:ports s) (get-in form [:midi :output-index]) :output? (get-in form [:midi :expected-output-name])))
-        midi (cond-> (reduce (fn [m key]
-                                (if (or (nil? (get m key)) (= "" (get m key))) (dissoc m key)
-                                  (update m key #(integer! % "MIDI port" 0 4096)))) (:midi form) [:input-index :output-index])
-               input (assoc :input-index (:index input) :expected-input-name (:name input))
-               output (assoc :output-index (:index output) :expected-output-name (:name output)))
+        midi (midi-payload s)
         live (:live form) pairing (:pairing live)
         pairing (when pairing
                   (cond-> {:track-index (integer! (:track-index pairing 0) "Live track index" 0 9999)
@@ -131,7 +159,6 @@
                     (assoc :rack-device-index (integer! (:rack-device-index pairing) "Rack device index" 0 9999))
                     (seq (:expected-track-name pairing)) (assoc :expected-track-name (:expected-track-name pairing))
                     (seq (:expected-clip-name pairing)) (assoc :expected-clip-name (:expected-clip-name pairing))))]
-    (when (and (:enabled? midi) (nil? input) (nil? output)) (throw (js/Error. "Choose at least one MIDI input or output before enabling it.")))
     (assoc form :midi midi :link (update (:link form) :port #(integer! % "Carabiner port" 1 65535))
            :live (assoc (dissoc live :paired?) :pairing pairing
                                       :channel (integer! (:channel live) "MIDI channel" 1 16)
@@ -530,9 +557,9 @@
          (catch :default error {:db (assoc-in db [:connections :errors :audio-start] (events/error-message error))}))))
 (rf/reg-event-db :connections/select-port
   (fn [db [_ direction value]]
-    (let [port (some #(when (= value (str (:index %))) %) (:ports (state db)))]
-      (-> db (assoc-in [:connections :sync-form :midi (if (= direction :input) :input-index :output-index)] value)
-          (assoc-in [:connections :sync-form :midi (if (= direction :input) :expected-input-name :expected-output-name)] (:name port))
+    (let [{:keys [capability] :as fields} (midi-fields direction)
+          port (some #(when (and (capability %) (= value (midi-port-value %))) %) (:ports (state db)))]
+      (-> db (update-in [:connections :sync-form :midi] set-midi-port fields port)
           (assoc-in [:connections :sync-dirty?] true)))))
 (rf/reg-event-db :connections/select-audio-input
   (fn [db [_ value]]
@@ -843,20 +870,22 @@
    [:div.form-body
     [:div.form-row
      (for [[direction title capability] [[:input "Input port" :input?] [:output "Output port" :output?]]
-           :let [key (if (= direction :input) :input-index :output-index)
-                 value (str (or (get-in s [:sync-form :midi key]) ""))
-                 expected (get-in s [:sync-form :midi (if (= direction :input) :expected-input-name :expected-output-name)])
-                 port (some #(when (and (= value (str (:index %))) (get % capability)) %) (:ports s))
-                 missing? (and (seq value) (or (nil? port) (and expected (not= expected (:name port)))))]]
+           :let [midi (get-in s [:sync-form :midi])
+                 fields (midi-fields direction)
+                 port (selected-midi-port (:ports s) midi fields)
+                 missing? (and (midi-selection? midi fields) (nil? port))]]
        ^{:key direction} [:label title
-                           [:select {:id (str "midi-" (name direction)) :value (if missing? "missing" value) :disabled disabled?
+                           [:select {:id (str "midi-" (name direction))
+                                     :value (cond missing? "missing" port (midi-port-value port) :else "")
+                                     :disabled disabled?
                                      :on-change #(rf/dispatch-sync [:connections/select-port direction (text %)])}
                             [:option {:value ""} "Not connected"]
                             (when missing? [:option {:value "missing" :disabled true} "Saved port unavailable · choose again"])
                             (for [port (filter capability (:ports s))]
-                              ^{:key (:index port)} [:option {:value (str (:index port))} (str (:index port) " · " (:name port))])]])]
+                              ^{:key (midi-port-value port)} [:option {:value (midi-port-value port)}
+                                                            (str (:index port) " · " (:name port))])]])]
     [checkbox s [:sync-form :midi :control?] "Use mapped notes and controllers to perform cues" disabled?]
-    [:p.small.muted "Port selections include a name guard. If enumeration changes, reconnecting requires choosing the device again."]]])
+    [:p.small.muted "CoreMIDI selections keep their device identity. A missing saved port requires reselection."]]])
 
 (defn- beat-link-panel [s disabled?]
   (let [peers (get-in s [:sync :peers]) selected (get-in s [:sync-form :beat-link :peer])
