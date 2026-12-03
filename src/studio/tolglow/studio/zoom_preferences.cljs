@@ -1,6 +1,7 @@
 (ns tolglow.studio.zoom-preferences
   "Edit the saved zoom candidate order over Studio's typed show projection."
   (:require [re-frame.core :as rf]
+            [reagent.core :as r]
             [tolglow.rig.capability-rules :as rules]
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.projection :as projection]))
@@ -17,7 +18,7 @@
 (def ^:private panel-paths
   (into [[::editor] [:connection :connected?]]
         (map #(into view-path %))
-        [[:runtime-id] [:show-id] [:epoch] [:revision] [:settings rules/settings-scope]
+        [[:runtime-id] [:show-id] [:epoch] [:settings rules/settings-scope]
          [:fixture-types] [:rig :fixtures]]))
 
 (defn- view [db] (get-in db view-path))
@@ -44,21 +45,27 @@
          (sort-by (juxt :label :key))
          vec)))
 
-(defn model [db]
-  (let [{:keys [identity pair draft request error]} (editor db)
-        options (type-options db)
-        ids (into #{} (map :id) options)
-        saved (get-in (saved-overrides db) [pair :zoom])
-        base-order (or saved default-order)
-        pending? (and request (or (nil? (:revision request))
-                                  (< (:revision (view db) 0) (:revision request))))
-        draft (when-not (and request (not pending?)) draft)
-        stale? (and draft (not= saved (:base draft)))
-        order (if (and draft (not stale?)) (:order draft) base-order)]
-    {:identity identity :pair pair :options options :ready? (every? ids pair)
-     :order order :saved saved :dirty? (not= order base-order) :stale? stale?
-     :pending? pending? :error error
-     :online? (and (:runtime-id identity) (true? (get-in db [:connection :connected?])))}))
+(defn- awaiting-revision? [db]
+  (when-let [request (:request (editor db))]
+    (or (nil? (:revision request)) (< (:revision (view db) 0) (:revision request)))))
+
+(rf/reg-sub ::awaiting-revision? (fn [db _] (awaiting-revision? db)))
+
+(defn model
+  ([db] (model db (awaiting-revision? db)))
+  ([db pending?]
+   (let [{:keys [identity pair draft request error]} (editor db)
+         options (type-options db)
+         ids (into #{} (map :id) options)
+         saved (get-in (saved-overrides db) [pair :zoom])
+         base-order (or saved default-order)
+         draft (when-not (and request (not pending?)) draft)
+         stale? (and draft (not= saved (:base draft)))
+         order (if (and draft (not stale?)) (:order draft) base-order)]
+     {:identity identity :pair pair :options options :ready? (every? ids pair)
+      :order order :saved saved :dirty? (not= order base-order) :stale? stale?
+      :pending? pending? :error error
+      :online? (and (:runtime-id identity) (true? (get-in db [:connection :connected?])))})))
 
 (defn select-type [db index key]
   (let [{:keys [options pending?]} (model db)
@@ -135,7 +142,8 @@
                         :on-click #(rf/dispatch-sync [::move candidate 1])} "Down"]]])])
 
 (defn- editor-fields [db]
-  (let [{:keys [options pair ready? order online? pending? saved dirty? stale? error]} (model db)]
+  (let [pending? @(rf/subscribe [::awaiting-revision?])
+        {:keys [options pair ready? order online? saved dirty? stale? error]} (model db pending?)]
     [:div.zoom-preference-fields
      [:p.small.muted "Translation tries the candidates in order and uses the first one eligible for the cue and fixtures."]
      [:div.zoom-preference-types
@@ -164,6 +172,7 @@
          [:p.small.muted "Publish a fixture type in the library to start a preference."]))]))
 
 (defn panel []
-  [:details.panel.zoom-preferences
-   [:summary "Zoom fallback order"]
-   [db-slice/view panel-paths editor-fields]])
+  (r/with-let [open? (r/atom false)]
+    [:details.panel.zoom-preferences {:on-toggle #(reset! open? (.. % -currentTarget -open))}
+     [:summary "Zoom fallback order"]
+     (when @open? [db-slice/view panel-paths editor-fields])]))

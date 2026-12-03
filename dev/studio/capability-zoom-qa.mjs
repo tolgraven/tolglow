@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 
-const [origin, output, ready] = process.argv.slice(2);
+const [origin, output, handshake] = process.argv.slice(2);
 const source = ':qa/touring-spot';
 const target = '"qa/venue-spot"';
 const defaults = ['preserve-degrees', 'preserve-footprint', 'fixed-beam'];
@@ -15,7 +16,8 @@ async function open(page) {
   await page.locator('#connection-dot.connected').waitFor({ state: 'attached' });
   const panel = page.locator('.zoom-preferences');
   const summary = panel.locator('summary');
-  if (await panel.getAttribute('open') === null) await summary.click();
+  assert.equal(await panel.locator('.zoom-preference-fields').count(), 0, 'Collapsed controls do not mount');
+  await summary.click();
   await panel.getByLabel('Source fixture type').selectOption(source);
   await panel.getByLabel('Target fixture type').selectOption(target);
   return panel;
@@ -24,6 +26,16 @@ async function open(page) {
 async function checkOrder(panel, order) {
   await panel.locator(`li[data-candidate="${order[0]}"]:first-child`).waitFor();
   assert.deepEqual(await panel.locator('li[data-candidate]').evaluateAll(rows => rows.map(row => row.dataset.candidate)), order);
+}
+
+async function waitForReplCommit() {
+  const committed = join(handshake, 'repl-committed');
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    if (await access(committed).then(() => true, () => false)) return;
+    await delay(50);
+  }
+  throw new Error('The REPL clear did not commit');
 }
 
 async function checkLayout(page, panel) {
@@ -67,13 +79,18 @@ try {
       if (device === 'desktop') {
         await checkOrder(panel, defaults);
         assert.ok(await panel.getByRole('button', { name: 'Restore default' }).isDisabled());
-        await writeFile(ready, 'ready\n');
+        await writeFile(join(handshake, 'browser-ready'), 'ready\n');
         await checkOrder(panel, replOrder);
+        const summary = panel.locator('summary');
+        await summary.click();
+        await panel.locator('.zoom-preference-fields').waitFor({ state: 'detached' });
+        await writeFile(join(handshake, 'browser-closed'), 'closed\n');
+        await waitForReplCommit();
+        await summary.click();
+        await checkOrder(panel, defaults);
         const move = panel.getByRole('button', { name: 'Move Preserve beam footprint earlier' });
         await move.focus();
         await page.keyboard.press('Enter');
-        await page.keyboard.press('Enter');
-        await panel.getByRole('button', { name: 'Move Keep the fixed beam later' }).click();
         await checkOrder(panel, footprint);
         const save = panel.getByRole('button', { name: 'Save order' });
         await save.focus();
@@ -89,6 +106,7 @@ try {
         await capture(panel, `zoom-order-${device}-default.png`);
         await panel.getByRole('button', { name: 'Move Preserve beam footprint earlier' }).tap();
         await checkOrder(panel, footprint);
+        await capture(panel, `zoom-order-${device}-edited.png`);
         await panel.getByRole('button', { name: 'Save order' }).tap();
         await panel.getByRole('status').filter({ hasText: 'Custom order saved' }).waitFor();
         panel = await open(page);
@@ -97,6 +115,9 @@ try {
       }
       metrics[device] = await checkLayout(page, panel);
       assert.deepEqual(errors, []);
+    } catch (error) {
+      await page.screenshot({ path: join(output, `failed-${device}.png`), timeout: 5000 }).catch(() => {});
+      throw error;
     } finally {
       await page.close();
     }

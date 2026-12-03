@@ -39,7 +39,7 @@
                                                      :normalized-throws [0.6 0.8]})]
     {:candidate (:default result) :angle (get-in result [:candidates 0 :predicted-look :beam-angle-deg])}))
 
-(defn- repl-edit! [runtime ^java.io.File ready]
+(defn- repl-edit! [runtime ^java.io.File ready order]
   (let [deadline (+ (System/nanoTime) 60000000000)]
     (while (and (not (.exists ready)) (< (System/nanoTime) deadline))
       (Thread/sleep 50))
@@ -47,7 +47,7 @@
     (let [ack @(show/submit! runtime :settings
                              {:scope rules/settings-scope
                               :values {:fixture-pair [source-id target-id] :attribute :zoom
-                                       :order [:fixed-beam :preserve-degrees :preserve-footprint]}})]
+                                       :order order}})]
       (when-not (= :accepted (:status ack)) (throw (ex-info "REPL edit failed" ack))))))
 
 (defn -main [& [directory]]
@@ -62,11 +62,18 @@
         origin (str "http://127.0.0.1:" (get-in runtime [:application :modules :web-server :port]))
         handshake (.toFile (Files/createTempDirectory "zoom-preferences-qa" (make-array java.nio.file.attribute.FileAttribute 0)))
         ready (io/file handshake "browser-ready")
-        repl (future (repl-edit! runtime ready))]
+        closed (io/file handshake "browser-closed")
+        committed (io/file handshake "repl-committed")
+        repl (future
+               (repl-edit! runtime ready [:fixed-beam :preserve-degrees :preserve-footprint])
+               (repl-edit! runtime closed nil)
+               (spit committed "cleared"))]
     (try
-      (let [{:keys [exit out err]} (shell/sh "node" "dev/studio/capability-zoom-qa.mjs" origin directory (.getPath ready))]
+      (let [{:keys [exit out err]} (shell/sh "node" "dev/studio/capability-zoom-qa.mjs" origin directory (.getPath handshake))]
         (print out)
-        (when-not (zero? exit) (throw (ex-info "Studio zoom preference browser check failed" {:output err})))
+        (when-not (zero? exit)
+          (binding [*out* *err*] (print err) (flush))
+          (throw (ex-info "Studio zoom preference browser check failed" {:exit exit})))
         @repl
         (let [committed (translated (:model (show/export-show runtime)))
               restored (translated (persistence/thaw model (persistence/read-string (show/export-show-source runtime))))]
@@ -79,6 +86,5 @@
       (finally
         (future-cancel repl)
         (app/stop! runtime)
-        (io/delete-file ready true)
-        (io/delete-file handshake true)
+        (doseq [file [ready closed committed handshake]] (io/delete-file file true))
         (shutdown-agents)))))
