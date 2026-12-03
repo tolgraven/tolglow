@@ -66,7 +66,7 @@
 ;; Store and frame loop -----------------------------------------------------------------
 
 (def ^:private parts
-  [:window :meter :grid :events :ramps :sections :audio :audio-status :meters :feel :clock])
+  [:request :window :meter :grid :events :ramps :sections :audio :audio-status :meters :feel :clock])
 
 (defn new-store []
   {:parts (into {} (map (fn [key] [key (r/atom nil)])) parts)
@@ -494,17 +494,12 @@
        [:span.timeline-status-full text]
        [:span.timeline-status-compact {:aria-hidden true} compact]])))
 
+(defn- selected-window [store settings]
+  (or (part store :request) (window-request settings)))
+
 (defn- zoom! [store steps]
-  (let [current (window-request @(rf/subscribe [::settings]))
-        meter (part store :meter)
-        direction (if (pos? steps) :in :out)
-        target (loop [window current, remaining (abs steps)]
-                 (if (zero? remaining)
-                   window
-                   (if-let [next-window (model/zoom window meter direction)]
-                     (recur next-window (dec remaining))
-                     window)))]
-    (when (not= current target) (set-ui! :zoom-window target))))
+  (when (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))
+    (rf/dispatch [:studio/command "timeline/zoom" {:steps steps}])))
 
 (defn- toolbar [store {:keys [open?] :as settings}]
   [:div.panel-top.timeline-top
@@ -513,16 +508,17 @@
     (when open? [status-line store])]
    [:div.timeline-tools
     (when open?
-      (let [request (window-request settings)
+      (let [request (selected-window store settings)
+            ready? (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))
             meter (part store :meter)
             closer (model/zoom request meter :in)
             wider (model/zoom request meter :out)]
         [:<>
          [:button.icon-button {:type "button" :aria-label "Zoom in: show fewer bars" :title "Show fewer bars"
-                               :disabled (nil? closer) :on-click #(zoom! store 1)} "+"]
+                               :disabled (or (not ready?) (nil? closer)) :on-click #(zoom! store 1)} "+"]
          [:output.timeline-zoom {:aria-label "Visible window"} (str "±" (model/window-label request))]
          [:button.icon-button {:type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
-                               :disabled (nil? wider) :on-click #(zoom! store -1)} "−"]]))
+                               :disabled (or (not ready?) (nil? wider)) :on-click #(zoom! store -1)} "−"]]))
     [:button.text-button {:type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
      (if open? "Hide" "Show")]]])
 
@@ -544,14 +540,11 @@
     [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))]))
 
 (defn- track-window! [store]
-  ;; A zoom change leases a new window. The lanes keep the previous
-  ;; one until the first sample of the new window arrives. The
-  ;; playhead comes from the same samples and never passes the
-  ;; newest one, so it holds still while the old events show.
+  ;; Each visible client follows the same committed operator window. Keep
+  ;; this lease stable when another controller changes magnification.
   (r/track!
    (fn []
-     (let [request (window-request @(rf/subscribe [::settings]))
-           result @(rf/subscribe [:studio/remote-result [query-id request] :fresh])
+     (let [result @(rf/subscribe [:studio/remote-result [query-id {:follow? true}] :fresh])
            status (cond (socket/behind? result) :stale
                         (:error result) :error
                         (nil? result) :loading
@@ -577,7 +570,7 @@
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
        [:div.timeline-body
-        [:div.timeline-lanes {:ref zoom-ref :role "group" :aria-label (str "Timeline, " (model/window-label (window-request settings)) " either side of now")}
+        [:div.timeline-lanes {:ref zoom-ref :role "group" :aria-label (str "Timeline, " (model/window-label (selected-window store settings)) " either side of now")}
          [:div.timeline-viewport {:ref viewport} [guides store]]
          [lane store collapsed :events "Events" [events-lane store selected select!]]
          [lane store collapsed :audio "Audio" [audio-lane store]]
