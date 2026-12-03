@@ -73,8 +73,7 @@
 (defn extractor-spec [config] (select-keys (merge default-config config) spec-keys))
 
 (defn spec-digest
-  "Identity of an extractor spec. Extractions carry it, so a shape measured
-  under an older band or window never lands after a reconfiguration."
+  "Fingerprint of an extractor spec's settings."
   [config]
   (hash (extractor-spec config)))
 
@@ -191,22 +190,38 @@
           (update :commits (fnil inc 0)))
       lfo)))
 
-(defn- newer? [lfo extraction]
-  (let [{:keys [run-id seq]} (:source-seq lfo)]
-    (or (not= run-id (:run-id extraction)) (nil? seq) (> (:seq extraction) seq))))
+(defn- newer? [{:keys [run-id seq]} extraction]
+  (or (not= run-id (:run-id extraction)) (nil? seq) (> (:seq extraction) seq)))
+
+(defn- current-extraction? [lfo extraction]
+  (and lfo (map? extraction) (integer? (:seq extraction))
+       (= (:extractor-generation extraction) (:extractor-generation lfo 0))
+       (= (:spec-digest extraction) (spec-digest (:config lfo)))))
+
+(defn collect-extractions
+  "Coalesce worker results before admission. An obsolete result must never
+  displace a pending window from the current extractor."
+  [model pending shapes]
+  (reduce-kv (fn [pending id extraction]
+               (let [lfo (get-in model [:audio-lfos :lfos id])
+                     queued (get pending id)]
+                 (if (and (current-extraction? lfo extraction)
+                          (newer? (:source-seq lfo) extraction)
+                          (or (not (current-extraction? lfo queued)) (newer? queued extraction)))
+                   (assoc pending id extraction)
+                   pending)))
+             (or pending {}) (or shapes {})))
 
 (defn admit
   "Commit the latest extraction per LFO from the capture worker. Extractions
-  for removed LFOs, an older extractor spec or an already committed sequence
-  are ignored. Republishes a waveform whose target changed."
+  for removed LFOs, an older extractor generation or an already committed
+  sequence are ignored. Republishes a waveform whose target changed."
   [model shapes]
   (let [beat (get-in model [:transport :beat])
         model-meter (meter model)]
     (reduce-kv (fn [model id extraction]
                  (let [lfo (get-in model [:audio-lfos :lfos id])]
-                   (if (and lfo (map? extraction) (integer? (:seq extraction))
-                            (= (:spec-digest extraction) (spec-digest (:config lfo)))
-                            (newer? lfo extraction))
+                   (if (and (current-extraction? lfo extraction) (newer? (:source-seq lfo) extraction))
                      (let [updated (commit lfo extraction beat model-meter)
                            model (assoc-in model [:audio-lfos :lfos id] updated)]
                        (if (= (:to updated) (:to lfo)) model (publish-waveform model updated)))
@@ -214,14 +229,16 @@
                model (or shapes {}))))
 
 (defn extractor-specs
-  "{lfo-id spec} for the capture worker, each with its :digest."
+  "{lfo-id spec} for the capture worker, each with its digest and generation."
   [model]
-  (into {} (map (fn [[id lfo]] [id (assoc (extractor-spec (:config lfo)) :digest (spec-digest (:config lfo)))]))
+  (into {} (map (fn [[id {:keys [config] :as lfo}]]
+                  [id (assoc (extractor-spec config)
+                             :digest (spec-digest config) :extractor-generation (:extractor-generation lfo 0))]))
         (get-in model [:audio-lfos :lfos])))
 
 ;; Commands ----------------------------------------------------------------------
 
-(defn new-state [] {:schema-version schema-version :lfos {}})
+(defn new-state [] {:schema-version schema-version :extractor-generation 0 :lfos {}})
 
 (defn- new-lfo [id config]
   (let [shape (rest-shape (:rest-shape config) (:points config))]
@@ -245,14 +262,19 @@
                       config)
         errors (config-errors config)
         _ (check (empty? errors) (str "Invalid audio LFO: " (:message (first errors))) {:errors errors})
+        ;; Allocate at the show level so removing and recreating an ID also
+        ;; invalidates any work still queued for the original LFO.
+        reconfigured? (or (nil? existing) (not= (extractor-spec config) (extractor-spec (:config existing))))
+        state (cond-> state reconfigured? (update :extractor-generation (fnil inc' 0)))
         lfo (if existing
               (cond-> (assoc existing :config config)
                 (not= (:points config) (count (:to existing)))
                 (-> (update :from resample (:points config)) (update :to resample (:points config))
-                    (update :history #(mapv (fn [t] (resample t (:points config))) %)))
-                (not= (spec-digest config) (spec-digest (:config existing)))
-                (assoc :status :waiting :source-seq nil))
+                    (update :history #(mapv (fn [t] (resample t (:points config))) %))))
               (new-lfo lfo-id config))
+        lfo (cond-> lfo
+              reconfigured? (assoc :extractor-generation (:extractor-generation state)
+                                   :status :waiting :source-seq nil))
         taken (get-in model [:waveforms :waveforms (:waveform-id lfo)])]
     (check (or (nil? taken) (= {:type :audio-lfo :lfo-id lfo-id} (select-keys (:source taken) [:type :lfo-id])))
            "Another waveform already uses this audio LFO's waveform ID" {:waveform-id (:waveform-id lfo)})
@@ -290,14 +312,18 @@
 (defn validate-state
   "Validate saved audio LFO data without consulting the show."
   [state]
-  (when-not (and (map? state) (= schema-version (:schema-version state)) (map? (:lfos state)) (registry/data? state))
-    (throw (ex-info "Invalid saved audio LFO state" {:path [:audio-lfos]})))
-  (doseq [[id {:keys [config from to history] :as lfo}] (:lfos state)]
-    (let [errors (config-errors config)
-          points (:points config)]
-      (when-not (and (keyword? id) (= id (:id lfo)) (empty? errors) (= (waveform-id id) (:waveform-id lfo))
-                     (table? from points) (table? to points) (vector? history) (every? #(table? % points) history))
-        (throw (ex-info "Invalid saved audio LFO" {:path [:audio-lfos :lfos id] :errors errors})))))
+  (let [last-generation (:extractor-generation state 0)]
+    (when-not (and (map? state) (= schema-version (:schema-version state)) (map? (:lfos state)) (registry/data? state)
+                   (integer? last-generation) (<= 0 last-generation))
+      (throw (ex-info "Invalid saved audio LFO state" {:path [:audio-lfos]})))
+    (doseq [[id {:keys [config from to history] :as lfo}] (:lfos state)]
+      (let [errors (config-errors config)
+            points (:points config)
+            generation (:extractor-generation lfo 0)]
+        (when-not (and (keyword? id) (= id (:id lfo)) (empty? errors) (= (waveform-id id) (:waveform-id lfo))
+                       (integer? generation) (<= 0 generation last-generation)
+                       (table? from points) (table? to points) (vector? history) (every? #(table? % points) history))
+          (throw (ex-info "Invalid saved audio LFO" {:path [:audio-lfos :lfos id] :errors errors}))))))
   state)
 
 (defn restore

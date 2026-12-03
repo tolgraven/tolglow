@@ -2564,8 +2564,7 @@
                       (when (= epoch (:epoch @(:audio-input runtime)))
                         (swap! (:audio-input runtime) assoc :features features
                                :arrived-at-ms ((get-in runtime [:publisher :now-ms])))))))
-     ;; Audio-shaped LFOs (#676): the worker reads the specs and returns the
-     ;; newest extraction per LFO. The mailbox keeps the newest per LFO.
+     ;; Audio-shaped LFOs (#676): keep the latest current window per LFO.
      :shape-specs! (fn []
                      (let [model (get-in @(:state runtime) [:model])]
                        (when (and @(:running runtime) (= epoch (:epoch model)))
@@ -2573,8 +2572,10 @@
      :shapes! (fn [shapes]
                 (when (current?)
                   (locking (:audio-input runtime)
-                    (when (= epoch (:epoch @(:audio-input runtime)))
-                      (swap! (:audio-input runtime) update :shapes merge shapes)))))
+                    (let [model (:model @(:state runtime))]
+                      (when (= epoch (:epoch model) (:epoch @(:audio-input runtime)))
+                        (swap! (:audio-input runtime) update :shapes
+                               #(audio-lfo/collect-extractions model % shapes)))))))
      :done! (fn [result]
               (when (current?)
                 (swap! (:state runtime)
