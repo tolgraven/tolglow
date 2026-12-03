@@ -732,9 +732,9 @@
 (defn- layout-candidate-order [model source target forward?]
   (let [types (mapv homogeneous-layout-type [source target])
         {:keys [path grid]} rules/layout-type-ids
-        [source-type target-type] (if (every? rules/fixture-type-id? types) types
-                                     (if forward? [path grid] [grid path]))]
-    (rules/candidate-order model :density {:fixture-type-id source-type} {:fixture-type-id target-type})))
+        pair (if (every? rules/fixture-type-id? types) types
+                 (if forward? [path grid] [grid path]))]
+    (rules/candidate-order model :density pair)))
 
 (defn- matrix-row [{:keys [spec heads]} row]
   (mapv #(nth heads (pixel-layout/grid-wire-index spec row %)) (range (:columns spec))))

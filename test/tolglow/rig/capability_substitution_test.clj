@@ -1020,44 +1020,74 @@
                    (get-in (show/snapshot runtime) [:settings rules/settings-scope :overrides])))
             (finally (show/stop! runtime))))))))
 
-(deftest density-preference-chooses-serpentine-unroll-through-owner-settings
+(deftest generic-layout-preferences-and-real-fixture-preferences-have-independent-ownership
   (let [source (pixel-layout-model strip-spec)
         matrix (pixel-layout-model matrix-spec)
-        layout-pair [:pixel-layout/path :pixel-layout/grid]
-        typed-pair [:fixture/rgb-strip :fixture/rgb-panel]
+        layout-pair [[:pixel-layout :path] [:pixel-layout :grid]]
+        typed-pair [:pixel-layout/path :pixel-layout/grid]
         preferred [:unroll :extrude :blocks :sample-point :sample-row]
+        typed-order [:blocks :extrude :sample-point :unroll :sample-row]
         definition (fx/effect :preferred-layout-look {} (fx/color [1 0 0]))
         request (layout-request source :strip :matrix definition {:group-id :strip-pixels})
         typed (fn [model id type]
                 (update-in model [:rig :fixtures]
                            (fn [fixtures] (mapv #(cond-> % (= id (:pixel-layout-id %))
                                                  (assoc :fixture-type-id type)) fixtures))))
+        typed-request (assoc request :source-rig (:rig (typed source :strip (first typed-pair))))
         runtime (show/create-runtime {:model matrix :recovery false})
         preference (fn [pair expected order]
                      (settings-message {:fixture-pair pair :attribute :density
                                         :expected-order expected :order order}))
         current #(:model (show/export-show runtime))
-        decide #(substitution/candidates (current) request)]
+        saved #(get-in (current) [:settings rules/settings-scope :overrides])
+        default-pair (fn []
+                       (let [target (current)]
+                         [(:default (substitution/candidates target request))
+                          (:default (substitution/candidates (typed target :matrix (second typed-pair))
+                                                             typed-request))]))]
     (try
-      (is (= :extrude (:default (decide))))
+      (is (= [:extrude :extrude] (default-pair)))
       (accepted! runtime 1 :settings (preference layout-pair nil preferred))
-      (is (= [:unroll :extrude] (mapv :id (:candidates (decide)))))
-      (is (= :unroll (:default (decide))))
-      (let [restored (show/export-show-source runtime)]
-        (accepted! runtime 2 :import {:source restored})
-        (is (= :unroll (:default (decide)))))
-      (let [typed-matrix (typed (current) :matrix (second typed-pair))
-            typed-request (assoc request :source-rig (:rig (typed source :strip (first typed-pair))))
-            typed-settings (rules/edit-settings (get-in typed-matrix [:settings rules/settings-scope])
-                                                {:fixture-pair typed-pair :attribute :density
-                                                 :order preferred})]
-        (is (= :extrude (:default (substitution/candidates typed-matrix typed-request))))
-        (is (= :unroll (:default (substitution/candidates
-                                  (assoc-in typed-matrix [:settings rules/settings-scope] typed-settings)
-                                  typed-request)))))
-      (accepted! runtime 3 :settings (preference layout-pair preferred nil))
-      (is (= :extrude (:default (decide))))
+      (is (= [:unroll :extrude]
+             (mapv :id (:candidates (substitution/candidates (current) request)))))
+      (is (= [:unroll :extrude] (default-pair)))
+      (accepted! runtime 2 :settings (preference typed-pair nil typed-order))
+      (let [checkpoint (show/export-show-source runtime)]
+        (accepted! runtime 3 :import {:source checkpoint})
+        (is (= {typed-pair {:density typed-order} layout-pair {:density preferred}} (saved)))
+        (is (= [:unroll :extrude] (default-pair))))
+      (accepted! runtime 4 :settings (preference layout-pair preferred nil))
+      (is (= {typed-pair {:density typed-order}} (saved)))
+      (is (= [:extrude :extrude] (default-pair)))
+      (accepted! runtime 5 :settings (preference typed-pair typed-order preferred))
+      (is (= [:extrude :unroll] (default-pair)))
+      (accepted! runtime 6 :settings (preference layout-pair nil preferred))
+      (accepted! runtime 7 :settings (preference typed-pair preferred nil))
+      (is (= {layout-pair {:density preferred}} (saved)))
+      (is (= [:unroll :extrude] (default-pair)))
       (finally (show/stop! runtime)))))
+
+(deftest only-directed-strip-matrix-pairs-support-generic-density-preferences
+  (let [path [:pixel-layout :path]
+        grid [:pixel-layout :grid]
+        order (get-in rules/table [:rows :density])
+        edit (fn [pair attr candidate-order]
+               {:fixture-pair pair :attribute attr :order candidate-order})
+        refused (fn [f]
+                  (try (f) nil
+                       (catch clojure.lang.ExceptionInfo error (ex-data error))))]
+    (doseq [pair [[path grid] [grid path] ["pixel-layout/path" "pixel-layout/grid"]]]
+      (is (= order (get-in (rules/edit-settings nil (edit pair :density order))
+                          [:overrides pair :density]))))
+    (doseq [pair [[path path] [grid grid] [path :pixel-layout/grid]
+                  [[:pixel-layout :helix] grid] [(seq path) grid]]]
+      (is (= {:code :invalid-capability-rules :path [:fixture-pair]}
+             (refused #(rules/edit-settings nil (edit pair :density order))))))
+    (let [pair [path grid]]
+      (is (= [:attribute] (:path (refused #(rules/edit-settings nil (edit pair :zoom footprint-order))))))
+      (is (= [:settings rules/settings-scope :overrides pair :zoom]
+             (:path (refused #(rules/settings {:schema "xrig-rules/1"
+                                               :overrides {pair {:zoom footprint-order}}}))))))))
 
 (defn- cameo-head [fixture-type]
   (first (filter #(= fixture-type (:fixture-type-id %)) (gig/fixtures))))
