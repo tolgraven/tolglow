@@ -1,0 +1,23 @@
+Test deleting-during-a-held-immediate-launch-reaches-the-owner-first
+Tolglow master 6f8342973b28aa8f3b33e015154ccbd8be52eb8c
+Afterglow CI pin 0258712873bd04bc8aeced2a44b0ad29095fee27
+OpenJDK 21.0.13
+
+The owner holds the immediate stage launch behind an unrelated effect publication.
+The publication worker finishes preparing that definition before the operator presses Delete.
+Both Push 2 and Push 3 use the real MIDI codec, session, held queue and show owner.
+
+Original f6b8bf2fcd58
+Delete waited for the pending Launch receipt. Ember started on both models.
+
+Intermediate aa303ef36609 with the stricter prior-cycle replay
+Delete reached the queue, but the owner processed the previous cycle's held Launch first.
+Both cancellations were rejected and Ember started on both models.
+Four assertions failed across the two devices.
+
+Candidate 49dff5d95f07
+Both cancellations were accepted, the unrelated publication committed, and no instance started.
+Eight focused namespaces, including Studio state stream and owner publication, passed.
+
+Ran 112 tests containing 1684 assertions.
+0 failures, 0 errors.

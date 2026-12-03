@@ -9,3 +9,5 @@ Push 2 uses the native Wayang-compatible AWT renderer with an owned image. Push 
 Run `java -cp "<test-classpath>" clojure.main capture.clj` against the stated source revisions and paired dependencies, using the test and development source paths. An optional output path follows the script name.
 
 The separate grid-cancel replay stages and edits the cue, releases it to the next bar, and sends Delete while it waits. Its command traces record a pending launch at beat 4.0, an accepted cancellation, and zero instances after crossing the boundary. Run `grid-cancel.clj` in the same way as the display replay.
+
+The held-launch test records the final owner ordering at `49dff5d95f0728311d6c279d7013fcf4741f8ccf`. It qualifies Delete after an immediate release has been held by an unrelated publication.
