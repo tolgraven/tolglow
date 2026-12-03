@@ -1,0 +1,635 @@
+(ns tolglow.rig.capability-substitution
+  "Build and audition portable effect/cue candidates for matched fixture heads."
+  (:require [afterglow.render.frame :as render]
+            [afterglow.render.optics :as optics]
+            [afterglow.render.photometry :as photometry]
+            [tolglow.automation.prediction :as prediction]
+            [tolglow.compiler :as compiler]
+            [tolglow.compiler.capability :as capability]
+            [tolglow.effects :as fx]
+            [tolglow.lighting-budget :as budget]
+            [tolglow.registry :as registry]
+            [tolglow.rig.capability-rules :as rules]
+            [tolglow.rig.pixel-layout :as pixel-layout]
+            [tolglow.rig.reflections :as reflections]
+            [tolglow.rig.surfaces :as surfaces]))
+
+(def table
+  "Ordered candidate IDs by attribute. New transforms are added as data here
+  and implemented against the same validation, admission and audition path."
+  rules/table)
+
+(defn- result-base [attribute target-id]
+  {:schema (:schema table) :attribute attribute :target-id target-id
+   :candidates [] :default nil})
+
+(defn- candidate-results [base tried]
+  (let [offered (filterv (complement :reason) tried)]
+    (assoc base :candidates offered :default (:id (first offered))
+           :rejected (filterv :reason tried))))
+
+(defn- candidate-error [base error]
+  (let [{:keys [code errors path]} (ex-data error)]
+    (merge base {:message (ex-message error)}
+           (if (= :invalid-capability-rules code)
+             {:reason code :path path}
+             {:reason :invalid-effect :errors errors}))))
+
+(defn- measured-range [fixture]
+  (when (and (map? (:channels fixture)) (capability/capable? fixture :zoom)
+             (empty? (photometry/errors (select-keys fixture [:zoom-range-deg]))))
+    (:zoom-range-deg fixture)))
+
+(defn- unit-level [level]
+  (min 1.0 (max 0.0 level)))
+
+(defn- zoom-replacement [target requested-deg]
+  (let [[start end] (map double (:zoom-range-deg target))
+        low (min start end)
+        high (max start end)
+        deg (max low (min high requested-deg))
+        zoom (if (== start end) 0.0 (unit-level (/ (- deg start) (- end start))))]
+    {:value {:op :const :value zoom}
+     :report {:requested-deg requested-deg :target-deg deg
+              :saturated? (not (== deg requested-deg))}}))
+
+(defn- footprint-replacement [target source-deg [source-throw target-throw :as throws]]
+  (let [source-slope (Math/tan (Math/toRadians (/ source-deg 2.0)))
+        scale (double (max source-throw target-throw))
+        rise (* (/ source-throw scale) source-slope)
+        run (/ target-throw scale)
+        target-deg (Math/toDegrees (* 2.0 (Math/atan2 rise run)))]
+    (update (zoom-replacement target target-deg) :report assoc
+            :source-deg source-deg :normalized-throws throws)))
+
+(defn- valid-throws? [throws]
+  (and (vector? throws) (= 2 (count throws))
+       (every? #(and (registry/finite-number? %) (pos? (double %))) throws)))
+
+(defn- addressed? [target-id {:keys [targets]}]
+  (or (nil? targets) (some #{target-id} targets)))
+
+(defn- constant-output? [{:keys [evaluate inputs frame-only?]}]
+  (and evaluate (empty? inputs) (not frame-only?)))
+
+(defn- footprint-problem [effect outputs target-id throws]
+  (let [aim (last (filter #(and (= :aim (:attribute %)) (addressed? target-id %)) outputs))]
+    (cond
+      (not (valid-throws? throws)) :invalid-footprint-geometry
+      (some #(= :aim (:attribute %)) (get-in effect [:layer :transforms]))
+      :footprint-layered-aim
+      (not (constant-output? aim)) :footprint-needs-constant-aim)))
+
+(defn- fixed-writes [outputs target-id]
+  (into []
+        (keep-indexed (fn [index {:keys [attribute evaluate blend] :as output}]
+                        (when (and (= :zoom attribute) (addressed? target-id output))
+                          (let [level (when (and (= :replace blend) (constant-output? output))
+                                        (evaluate {}))]
+                            {:index index
+                             :level (when (and (registry/finite-number? level) (<= 0 level 1))
+                                      (double level))}))))
+        outputs))
+
+(defn- rewrite [candidate effect target writes throws]
+  (let [replacements (into {}
+                           (map (fn [{:keys [index requested-deg]}]
+                                  [index (case candidate
+                                           :preserve-degrees (zoom-replacement target requested-deg)
+                                           :preserve-footprint (footprint-replacement target requested-deg throws)
+                                           :fixed-beam {:report {:requested-deg requested-deg
+                                                                 :target-deg (:beam-angle target)
+                                                                 :dropped? true}})]))
+                           writes)
+        outputs (into []
+                      (keep-indexed (fn [index output]
+                                      (when (addressed? (:id target) output)
+                                        (if-let [{:keys [value]} (get replacements index)]
+                                          (when (some? value) (assoc output :value value))
+                                          output))))
+                      (registry/output-entries (:outputs effect)))]
+    {:id candidate :effect (assoc effect :outputs outputs :targets [(:id target)])
+     :report (mapv (fn [{:keys [index]}] (assoc (:report (get replacements index)) :output-index index))
+                   writes)}))
+
+(defn- predict-frame [model patch budget-context cue effect]
+  (let [isolated (cond-> (assoc model :instances {} :assignments [])
+                   cue (assoc-in [:registry :effects (:id effect)] effect)
+                   cue (assoc-in [:registry :versions [:effects (:id effect) (:version effect)]] effect)
+                   cue (assoc-in [:registry :cues (:id cue)] cue))
+        launches (if cue [(select-keys cue [:id :effect-id])] [])
+        frame (prediction/frame isolated patch launches (:time-ms model 0.0)
+                                (:standby-block budget-context))]
+    (cond
+      (::prediction/failed? frame) {:reason :prediction-failed}
+      budget-context (budget/apply-frame budget-context frame)
+      :else frame)))
+
+(defn- fixture-look [frame target]
+  (let [row (get-in frame [:values (:id target)])
+        look (select-keys row [:color :emitted-color :intensity :aim :aim-reachable? :zoom :channels])
+        angle (if (measured-range target) (:beam-angle (optics/fixture-beam target row))
+                  (:beam-angle target))]
+    (cond-> look (some? angle) (assoc :beam-angle-deg angle))))
+
+(defn- predict [model patch budget-context target cue effect]
+  (let [frame (predict-frame model patch budget-context cue effect)]
+    (if (:reason frame) frame {:predicted-look (fixture-look frame target)})))
+
+(defn- zoom-mismatch [proposal look]
+  (let [{:keys [dropped? target-deg]} (peek (:report proposal))
+        predicted-deg (:beam-angle-deg look)]
+    (when (and (not dropped?)
+               (or (not (contains? look :zoom)) (not (number? predicted-deg))
+                   (> (abs (- predicted-deg target-deg)) 1.0e-9)))
+      {:reason :zoom-prediction-mismatch :target-deg target-deg :predicted-deg predicted-deg})))
+
+(defn- audition [model patch budget-context target cue {:keys [id effect] :as proposal}]
+  (let [errors (compiler/definition-errors :effects effect {:publication? true})]
+    (if (seq errors)
+      {:reason :invalid-candidate :errors errors}
+      (try
+        (let [{:keys [reason predicted-look] :as result} (predict model patch budget-context target cue effect)]
+          (cond
+            reason result
+            (and (= :preserve-footprint id) (not (true? (:aim-reachable? predicted-look))))
+            {:reason :footprint-aim-unreachable}
+            :else (or (when (#{:preserve-degrees :preserve-footprint} id)
+                        (zoom-mismatch proposal predicted-look))
+                      (merge proposal result {:cue cue}))))
+        (catch clojure.lang.ExceptionInfo error
+          (if-let [ack (:ack (ex-data error))]
+            {:reason :launch-rejected :ack ack}
+            {:reason :prediction-failed :message (ex-message error)}))))))
+
+(defn- output-bound? [effect]
+  (let [bindings (:blocks effect)]
+    (and (map? bindings)
+         (some #(and (vector? %) (= :outputs (first %))) (keys bindings)))))
+
+(defn- layer-uses? [attributes effect]
+  (some #(and (map? %) (contains? attributes (:attribute %)))
+        (tree-seq coll? seq (get-in effect [:layer :transforms]))))
+
+(defn- scope-problem [target-id effect cue]
+  (let [errors (compiler/definition-errors :cues cue {:publication? true})]
+    (cond
+      (seq errors) {:reason :invalid-cue :errors errors}
+      (or (not= (:id effect) (:effect-id cue))
+          (and (:effect-version cue) (not= (:version effect) (:effect-version cue))))
+      {:reason :cue-effect-mismatch}
+      (not (addressed? target-id effect)) {:reason :target-outside-effect})))
+
+(defn zoom-candidates
+  "Audition static normalized zoom writes on one already matched target head.
+  Supply the target model (e.g. (:model (show/export-show runtime))) and
+  {:source-head source-fixture :target-id head-id :effect definition :cue cue}.
+  Optionally supply :normalized-throws [source target] for known aim points.
+  The footprint alternative preserves cone width in those room units when
+  the translated output has a constant, reachable aim. Effect targets must use
+  target IDs. Effects with direct output block bindings, reactive inputs or
+  layer transforms that read or write zoom are outside this slice. Each
+  returned effect and cue is scoped to the matched head for standalone
+  audition, retaining the supplied IDs and
+  revisions. Only admitted candidates with a hypothetical look are offered.
+  Lookup, publication and physical output remain the caller's responsibility."
+  [model {:keys [source-head target-id effect cue normalized-throws]}]
+  (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
+        target (get-in patch [:by-id target-id])
+        base (result-base :zoom target-id)
+        fail #(assoc base :reason %)
+        source-range (measured-range source-head)
+        scope-error (scope-problem target-id effect cue)]
+    (cond
+      (nil? target) (fail :unknown-target)
+      (nil? source-range) (fail :source-zoom-range-unavailable)
+      scope-error (merge base scope-error)
+      ;; A binding can replace the authored zoom or address another row after a drop.
+      (output-bound? effect) (fail :output-block-bindings)
+      (:reactive effect) (fail :reactive-effect)
+      (layer-uses? #{:zoom} effect) (fail :layer-uses-zoom)
+      :else
+      (try
+        (let [{:keys [outputs]} (compiler/compile-plan effect)
+              writes (fixed-writes outputs target-id)
+              target-zoom? (capability/capable? target :zoom)]
+          (cond
+            (empty? writes) (fail :no-zoom-write)
+            (some #(nil? (:level %)) writes) (fail :unsupported-zoom-write)
+            (and target-zoom? (not (measured-range target))) (fail :target-zoom-range-unavailable)
+            :else
+            (let [writes (mapv #(assoc % :requested-deg (:beam-angle (optics/fixture-beam source-head {:zoom (:level %)}))) writes)
+                  cue (assoc cue :selector {:fixture-ids [target-id]})
+                  budget-context (budget/planning-context model patch)
+                  candidates (into []
+                                   (comp (filter #(case %
+                                                    :preserve-degrees target-zoom?
+                                                    :preserve-footprint (and target-zoom? (some? normalized-throws))
+                                                    :fixed-beam (not target-zoom?)))
+                                         (map (fn [id]
+                                                (let [problem (when (= :preserve-footprint id)
+                                                                (footprint-problem effect outputs target-id normalized-throws))]
+                                                  (if problem
+                                                    {:id id :reason problem}
+                                                    (assoc (audition model patch budget-context target cue
+                                                                     (rewrite id effect target writes normalized-throws))
+                                                           :id id))))))
+                                   (rules/candidate-order model :zoom source-head target))]
+              (candidate-results base candidates))))
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error))))))
+
+(def ^:private rgb [:red :green :blue])
+
+(def ^:private color-fields (into #{:color :white} rgb))
+
+(def ^:private white-to-rgb-ratio
+  ;; Match the photopic response of one unit of white with equal drive on each
+  ;; RGB emitter under the same per-emitter optical power reference.
+  (/ (first (:white photometry/emitter-spectrum))
+     (transduce (map #(first (get photometry/emitter-spectrum %))) + rgb)))
+
+(defn- normalized-level? [level]
+  (and (registry/finite-number? level) (<= 0.0 level 1.0)))
+
+(defn- static-replacement [{:keys [attribute blend evaluate] :as output}]
+  (when (and (= :replace blend) (constant-output? output))
+    (let [value (evaluate {})]
+      (when (if (= :color attribute)
+              (and (vector? value) (= 3 (count value)) (every? normalized-level? value))
+              (normalized-level? value))
+        value))))
+
+(defn- add-emitter [attribute field amount]
+  {:attribute attribute :value {:op :saturating-add :args [field amount]}})
+
+(defn- white-additions [amount]
+  (into [(add-emitter :color {:op :field :attribute :color :default [0.0 0.0 0.0]} amount)]
+        (map (fn [attribute]
+               (assoc (add-emitter attribute {:op :field :attribute attribute} amount) :when-present? true)))
+        rgb))
+
+(defn- rgb-proposal [id effect target-id outputs levels]
+  (let [base-rgb (or (:color levels) (mapv #(get levels % 0.0) rgb))
+        addition (* white-to-rgb-ratio (:white levels))
+        requested (mapv #(+ addition %) base-rgb)
+        target-rgb (mapv unit-level requested)
+        outputs (filterv #(not= :white (:attribute %)) outputs)
+        authored-layer (get-in effect [:layer :transforms] [])
+        transforms (cond
+                     (pos? addition) (into authored-layer (white-additions addition))
+                     (and (empty? outputs) (empty? authored-layer))
+                     [{:attribute :color :when-present? true :value {:op :field :attribute :color}}]
+                     :else authored-layer)]
+    {:id id
+     :effect (cond-> (assoc effect :targets [target-id] :outputs outputs)
+               (seq transforms) (assoc-in [:layer :transforms] transforms))
+     :report [{:white-level (:white levels) :rgb-drive-per-white white-to-rgb-ratio
+               :base-rgb base-rgb :requested-rgb requested :target-rgb target-rgb
+               :clipped-channels (into [] (keep (fn [[attribute level]] (when (> level 1.0) attribute)))
+                                       (map vector rgb requested))}]}))
+
+(defn- white-proposals [model source target effect outputs]
+  (cond
+    (or (not (map? (:channels source))) (not (capability/capable? source :white)))
+    {:reason :source-white-unavailable}
+    (capability/capable? target :white) {:reason :target-has-white}
+    (output-bound? effect) {:reason :output-block-bindings}
+    (= :previous (get-in effect [:layer :targets])) {:reason :inherited-layer-targets}
+    (layer-uses? color-fields effect) {:reason :layer-uses-color}
+    (some color-fields (get-in effect [:envelope :attributes])) {:reason :color-envelope}
+    :else
+    (let [compiled (compiler/compile-plan effect)
+          affected (filterv #(and (addressed? (:id target) %) (color-fields (:attribute %))) (:outputs compiled))
+          levels (into {} (map (juxt :attribute static-replacement)) affected)]
+      (cond
+        (not (contains? levels :white)) {:reason :no-white-write}
+        (:shader compiled) {:reason :shader-effect}
+        (or (not= (count affected) (count levels)) (some nil? (vals levels)))
+        {:reason :unsupported-color-write}
+        (and (contains? levels :color) (some levels rgb)) {:reason :mixed-color-writes}
+        :else {:proposals (mapv #(rgb-proposal % effect (:id target) outputs levels)
+                                (rules/candidate-order model :white source target))}))))
+
+(defn- color-proposals [effect target-id outputs]
+  (if (some #(= :color (:attribute %)) outputs)
+    {:proposals [{:id :unchanged-color :effect (assoc effect :targets [target-id]) :report []}]}
+    {:reason :no-color-write}))
+
+(defn- emitter-candidates [model {:keys [attribute source-head target-id effect cue]}]
+  (let [base (result-base attribute target-id)
+        patch (render/compile-patch (get-in model [:rig :fixtures]))
+        target (get-in patch [:by-id target-id])
+        scope-error (scope-problem target-id effect cue)]
+    (cond
+      (nil? target) (assoc base :reason :unknown-target)
+      scope-error (merge base scope-error)
+      (not (capability/capable? target :color)) (assoc base :reason :target-rgb-unavailable)
+      (:reactive effect) (assoc base :reason :reactive-effect)
+      :else
+      (try
+        (let [outputs (filterv (partial addressed? target-id) (registry/output-entries (:outputs effect)))
+              {:keys [reason proposals]} (if (= :white attribute)
+                                           (white-proposals model source-head target effect outputs)
+                                           (color-proposals effect target-id outputs))]
+          (if reason
+            (assoc base :reason reason)
+            (let [cue (assoc cue :selector {:fixture-ids [target-id]})
+                  budget-context (budget/planning-context model patch)]
+              (candidate-results base
+                                 (mapv (fn [proposal]
+                                         (assoc (audition model patch budget-context target cue proposal)
+                                                :id (:id proposal)))
+                                       proposals)))))
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error))))))
+
+(defn linear-aim-sweep
+  "Author world-space motion along X at fixed Y and Z. The motion starts at
+  cue launch and holds its endpoint after the given elapsed beats."
+  [start-x end-x y z beats]
+  (when-not (and (registry/finite-number? beats) (pos? beats))
+    (throw (ex-info "Sweep duration must be positive, finite beats" {:beats beats})))
+  (fx/aim (fx/xyz (fx/mix start-x end-x (fx/clamp (fx/divide {:op :beat :clock :elapsed} beats))) y z)))
+
+(defn- linear-sweep [value]
+  (let [[x y z] (:args value)
+        [start end phase] (:args x)
+        [ratio] (:args phase)
+        [_ duration] (:args ratio)
+        [a b y z beats :as values] (mapv :value [start end y z duration])]
+    (when (and (every? registry/finite-number? values) (not= a b) (pos? beats)
+               (= value (:value (apply linear-aim-sweep values))))
+      {:x x :start [a y z] :end [b y z]})))
+
+(defn- full-pan? [fixture]
+  ;; A full signed circle avoids undetected gaps between sampled yaw wraps.
+  (let [calibration (get-in fixture [:calibration :pan])]
+    (cond
+      (nil? calibration) true
+      (map? calibration) (let [{lo :min-deg hi :max-deg} calibration]
+                           (and (every? registry/finite-number? [lo hi]) (<= lo -180 180 hi)))
+      (vector? calibration) (let [[center width] calibration]
+                              (and (every? registry/finite-number? [center width])
+                                   (not (zero? width))
+                                   (<= 0 (- center (abs width)) (+ center (abs width)) 255))))))
+
+(defn- reachability-problem [source {:keys [start end]}]
+  (let [[rx yaw rz :as rotation] (:rotation-deg source [0 0 0])
+        [origin-x] (:position source)
+        [a y z] start
+        [b] end]
+    (if-not (and (surfaces/xyz? rotation) (surfaces/xyz? (:position source))
+                 (zero? rx) (zero? rz) (zero? (mod yaw 180)) (full-pan? source))
+      {:reason :unsupported-sweep-calibration}
+      ;; For this mount and path, elevation is monotonic on either side of
+      ;; the closest point. Testing its extremum also catches a pass at the lens.
+      (let [points (cond-> [start end] (< (min a b) origin-x (max a b)) (conj [origin-x y z]))]
+        (when-let [point (first (remove #(render/aim-reachable? source %) points))]
+          {:reason :source-aim-unreachable :aim-point point})))))
+
+(defn- wash-spots [model targets receiver-id {:keys [start end]}]
+  (let [rig (:rig model)
+        width (get-in rig [:room :width])
+        receivers (surfaces/receivers rig)
+        receiver (some #(when (= receiver-id (:id %)) %) receivers)]
+    (when (and (registry/finite-number? width) (pos? width) receiver
+               (every? (fn [{:keys [beam-angle channels]}]
+                         (and (registry/finite-number? beam-angle) (< 0 beam-angle 180)
+                              (not (contains? channels :zoom))))
+                       targets)
+               (every? (partial surfaces/on-surface? receiver) [start end]))
+      (let [spots (mapv #(reflections/footprint % {} receivers) targets)]
+        (when (every? (fn [{:keys [center major-radius-m minor-radius-m surface-id]}]
+                        (and (= receiver-id surface-id) center (pos? major-radius-m)
+                             (every? #(< (abs %) 1.0e-6)
+                                     [(- major-radius-m minor-radius-m)
+                                      (- (nth center 1) (nth start 1))
+                                      (- (nth center 2) (nth start 2))])))
+                      spots)
+          (mapv (fn [{:keys [center major-radius-m]}]
+                  {:center-x (/ (first center) width) :radius (/ major-radius-m width) :width width})
+                spots))))))
+
+(defn- travel-dimmer [dimmer path-x {:keys [center-x radius width]}]
+  (let [offset (fx/divide (fx/subtract (fx/divide path-x width) center-x) radius)]
+    (fx/multiply dimmer (fx/clamp (fx/subtract 1 (fx/multiply offset offset))))))
+
+(defn- colour-plan [effect targets path-x gradient-key]
+  (if-not (= :gradient (get-in effect [:params gradient-key :type]))
+    {:reason :motion-needs-travel-gradient}
+    (let [xs (mapv (comp first :position) targets)
+          span (when (every? registry/finite-number? xs) (- (apply max xs) (apply min xs)))]
+      (if-not (and (registry/finite-number? span) (pos? span))
+        {:reason :motion-needs-colour-span}
+        {:outputs (mapv (fn [target x]
+                          (let [u (fx/add 0.5 (fx/divide (fx/subtract x path-x) span))]
+                            (fx/color (fx/gradient gradient-key u) {:targets [(:id target)]})))
+                        targets xs)}))))
+
+(defn- motion-proposal [id effect cue target-ids authored sweep spots colour-outputs]
+  (if (= id :drop)
+    {:id id :operation :omit-cue}
+    (let [dimmer (dissoc (:dimmer authored) :targets)
+          colour (dissoc (:color authored) :targets)
+          outputs (case id
+                    :travel-to-level
+                    (into [colour] (map (fn [target-id spot]
+                                          (fx/intensity (travel-dimmer (:value dimmer) (:x sweep) spot)
+                                                        {:targets [target-id]}))
+                                        target-ids spots))
+                    :travel-to-colour (conj colour-outputs dimmer)
+                    :static [colour dimmer])]
+      {:id id
+       :effect (fx/effect (:id effect)
+                          (-> effect (dissoc :capabilities :categories :outputs)
+                              (assoc :targets target-ids :outputs outputs)))
+       :cue (assoc cue :selector {:fixture-ids target-ids})})))
+
+(defn- audition-group [model patch budget-context targets {:keys [effect cue] :as proposal}]
+  (if-let [errors (seq (when effect (compiler/definition-errors :effects effect {:publication? true})))]
+    {:reason :invalid-candidate :errors (vec errors)}
+    (try
+      (let [frame (predict-frame model patch budget-context cue effect)]
+        (if (:reason frame)
+          frame
+          (assoc proposal :predicted-look (into {} (map (juxt :id #(fixture-look frame %))) targets))))
+      (catch clojure.lang.ExceptionInfo error
+        (if-let [ack (:ack (ex-data error))]
+          {:reason :launch-rejected :ack ack}
+          {:reason :prediction-failed :message (ex-message error)})))))
+
+(defn- motion-targets? [targets]
+  (and (every? some? targets)
+       (apply = (map :fixture-type-id targets))
+       (every? #(and (map? (:channels %)) (capability/capable? % :color)
+                     (not-any? (partial contains? (:channels %)) [:pan :tilt]))
+               targets)))
+
+(defn- motion-candidates
+  [model {:keys [source-head target-ids receiver-id travel-gradient effect cue]}]
+  (let [base (assoc (dissoc (result-base :aim nil) :target-id) :target-ids target-ids)
+        fail #(assoc base :reason %)]
+    (cond
+      (not (and (vector? target-ids) (<= 1 (count target-ids) 32)
+                (= (count target-ids) (count (distinct target-ids)))))
+      (fail :invalid-motion-targets)
+      (not (and (map? (:channels source-head)) (capability/capable? source-head :aim))) (fail :source-has-no-aim)
+      (or (:reactive effect) (:layer effect) (seq (:blocks effect))) (fail :unsupported-motion-effect)
+      :else
+      (try
+        (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
+              targets (mapv (:by-id patch) target-ids)
+              source-id (:id source-head)
+              entries (registry/output-entries (:outputs effect))
+              authored (into {} (map (juxt :attribute identity)) entries)
+              scope-error (scope-problem source-id effect cue)]
+          (cond
+            scope-error (merge base scope-error)
+            (not (contains? #{nil {:fixture-ids [source-id]}} (:selector cue)))
+            (fail :unsupported-motion-selector)
+            (not (motion-targets? targets)) (fail :incompatible-motion-targets)
+            (or (not= #{:aim :color :dimmer} (set (keys authored))) (not= 3 (count entries))
+                (not-every? #(and (= :replace (:blend % :replace))
+                                  (contains? #{nil [source-id]} (:targets %)))
+                            (conj (vec entries) (assoc effect :blend :replace))))
+            (fail :unsupported-motion-outputs)
+            (and (nil? (:targets effect)) (nil? (:selector cue)) (some #(nil? (:targets %)) entries))
+            (fail :motion-needs-single-source)
+            :else
+            (let [plan (compiler/compile-plan effect)
+                  lights (remove #(= :aim (:attribute %)) (:outputs plan))
+                  sweep (linear-sweep (:value (:aim authored)))]
+              (cond
+                (nil? sweep) (fail :unsupported-aim-path)
+                (not-every? constant-output? lights) (fail :motion-needs-constant-look)
+                :else
+                (let [physical-dimmers? (every? #(contains? (:channels %) :dimmer) targets)
+                      spots (when physical-dimmers? (wash-spots model targets receiver-id sweep))
+                      colour (colour-plan effect targets (:x sweep) travel-gradient)
+                      reachability (delay (reachability-problem source-head sweep))
+                      budget-context (budget/planning-context model patch)]
+                  (candidate-results
+                   base
+                   (mapv (fn [id]
+                           (let [problem (case id
+                                           :travel-to-level (cond
+                                                              (not physical-dimmers?) {:reason :motion-needs-physical-dimmers}
+                                                              (nil? spots) {:reason :motion-needs-receiver-spots}
+                                                              :else @reachability)
+                                           :travel-to-colour (if-let [reason (:reason colour)] {:reason reason}
+                                                                    @reachability)
+                                           nil)]
+                             (assoc (or problem
+                                        (audition-group model patch budget-context targets
+                                                        (motion-proposal id effect cue target-ids authored sweep spots
+                                                                         (:outputs colour))))
+                                    :id id)))
+                         (rules/candidate-order model :aim source-head (first targets)))))))))
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error))))))
+
+(defn- rgb-head? [fixture]
+  (and (:id fixture) (map? (:channels fixture)) (capability/capable? fixture :color)))
+
+(defn- block-mapping? [source-heads layouts]
+  (let [ids (mapv :id source-heads)]
+    (and (map? layouts) (seq ids)
+         (= (count ids) (count layouts) (count (set ids)) (count (set (vals layouts))))
+         (= (set ids) (set (keys layouts)))
+         (every? #(and (rgb-head? %) (nil? (:pixel-layout-id %))) source-heads))))
+
+(defn- pixel-blocks [rig source-ids layouts]
+  (let [specs (into {} (map (juxt :id identity)) (:pixel-layouts rig))
+        fixtures (group-by :pixel-layout-id (:fixtures rig))]
+    (mapv (fn [id]
+            (let [layout (get layouts id)
+                  spec (get specs layout)
+                  pixels (get fixtures layout)
+                  expected-count (when spec (pixel-layout/pixel-count spec))]
+              (when (and expected-count (= expected-count (count pixels))
+                         (= (set (range expected-count)) (set (map :pixel-index pixels)))
+                         (every? rgb-head? pixels))
+                {:source-id id :target-layout-id layout
+                 :target-ids (mapv :id (sort-by :pixel-index pixels))})))
+          source-ids)))
+
+(defn- block-outputs? [source-ids entries]
+  (and (seq entries)
+       (every? (fn [{:keys [attribute targets]}]
+                 (and (#{:color :dimmer} attribute) (vector? targets) (seq targets)
+                      (every? source-ids targets)))
+               entries)))
+
+(defn- fixture-independent? [effect]
+  (let [{:keys [outputs block-plan shader]} (compiler/compile-plan effect)]
+    (and (nil? block-plan) (nil? shader)
+         (not-any? :video outputs)
+         (not-any? #{:position :surface-uv}
+                   (map first (mapcat :inputs outputs))))))
+
+(defn- density-candidates
+  [model {:keys [source-heads target-layouts effect cue]}]
+  (let [base (dissoc (result-base :density nil) :target-id)
+        fail #(assoc base :reason %)]
+    (cond
+      (not (and (vector? source-heads) (block-mapping? source-heads target-layouts)))
+      (fail :invalid-block-mapping)
+      (some #(get effect %) [:reactive :layer :modulation :scene-owner])
+      (fail :unsupported-block-effect)
+      :else
+      (try
+        (let [ids (mapv :id source-heads)
+              id-set (set ids)
+              entries (registry/output-entries (:outputs effect))
+              selector (:selector cue)
+              scope-error (scope-problem (first ids) effect cue)]
+          (cond
+            scope-error (merge base scope-error)
+            (or (and (:targets effect) (not= id-set (set (:targets effect))))
+                (and selector (or (not= #{:fixture-ids} (set (keys selector)))
+                                  (not= id-set (set (:fixture-ids selector))))))
+            (fail :unsupported-block-scope)
+            (not (block-outputs? id-set entries)) (fail :blocks-need-explicit-rgb-outputs)
+            (not (fixture-independent? effect)) (fail :blocks-need-fixture-independent-outputs)
+            :else
+            (let [rig (:rig model)
+                  blocks (pixel-blocks rig ids target-layouts)]
+              (if-not (every? some? blocks)
+                (fail :incompatible-pixel-layout)
+                (let [patch (render/compile-patch (:fixtures rig))
+                      by-source (into {} (map (juxt :source-id :target-ids)) blocks)
+                      target-ids (into [] (mapcat :target-ids) blocks)
+                      proposal {:id :blocks :report blocks
+                                :effect (assoc effect :targets target-ids
+                                               :outputs (mapv #(update % :targets
+                                                                      (fn [targets]
+                                                                        (into [] (mapcat by-source) (distinct targets))))
+                                                              entries))
+                                :cue (assoc cue :selector {:fixture-ids target-ids})}
+                      budget-context (budget/planning-context model patch)]
+                  (candidate-results
+                   (assoc base :target-ids target-ids)
+                   [(assoc (audition-group model patch budget-context (mapv (:by-id patch) target-ids) proposal)
+                           :id :blocks)]))))))
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error))))))
+
+(defn candidates
+  "Build and audition effect/cue candidates for already matched targets.
+  Takes the same request as zoom-candidates plus :attribute. XR6 :white
+  replaces a static normalized white write with a saturating addition to
+  the effective RGB drives, retaining the existing color writes. :color keeps the authored outputs verbatim.
+  :aim uses :target-ids for a linear-aim-sweep in shared room coordinates with
+  constant :color and :dimmer. Travel to level uses :receiver-id. Travel to
+  colour uses :travel-gradient, a gradient parameter ID on the authored
+  effect. A drop candidate omits the cue. :density expands explicit color and
+  dimmer writes from :source-heads into whole pixel layouts. :target-layouts
+  maps each source fixture ID to its pre-matched layout ID in the target rig."
+  [model {:keys [attribute target-id] :as request}]
+  (case attribute
+    :zoom (zoom-candidates model request)
+    (:white :color) (emitter-candidates model request)
+    :aim (motion-candidates model request)
+    :density (density-candidates model request)
+    (assoc (result-base attribute target-id) :reason :unsupported-attribute)))

@@ -1,0 +1,791 @@
+(ns tolglow.rig.capability-substitution-test
+  (:require [afterglow.control.model :as control]
+            [afterglow.render.frame :as render]
+            [afterglow.runtime.replay :as replay]
+            [clojure.test :refer [deftest is testing]]
+            [tolglow.compiler :as compiler]
+            [tolglow.demo :as demo]
+            [tolglow.effects :as fx]
+            [tolglow.effects.authoring :as authoring]
+            [tolglow.lighting-budget :as budget]
+            [tolglow.persistence :as persistence]
+            [tolglow.rig.capability-rules :as rules]
+            [tolglow.rig.capability-substitution :as substitution]
+            [tolglow.show :as show]
+            [tolglow.showcase :as showcase-show]
+            [tolglow.showcase.rig :as showcase]
+            [tolglow.studio.web :as web]
+            [tolglow.transit :as transit]
+            [tolglow.venues.gig-2023 :as gig])
+  (:import [java.io ByteArrayInputStream]))
+
+(def source-head (assoc (first (demo/fixtures)) :zoom-range-deg [10 50]))
+
+(def target-mover
+  (assoc (first (demo/fixtures)) :id :target :zoom-range-deg [52 20]
+         :calibration {:pan {:min-deg -15 :max-deg 15} :tilt {:min-deg -25 :max-deg 25}}))
+
+(def fixed-par (first (filter #(= :wash-1 (:id %)) (showcase/fixtures))))
+
+(def cue {:id :zoom-cue :effect-id :zoom-effect :effect-version 1 :version 1})
+
+(defn- effect [zoom & layers]
+  (apply fx/effect :zoom-effect {} (fx/color [0.8 0.1 0.0]) (fx/zoom zoom) layers))
+
+(defn- target-model [head]
+  (assoc (control/new-show {:show-id :zoom-show}) :rig {:fixtures [head]}))
+
+(defn- propose [model definition]
+  (substitution/zoom-candidates model {:source-head source-head
+                                      :target-id (get-in model [:rig :fixtures 0 :id])
+                                      :effect definition :cue cue}))
+
+(defn- accepted! [runtime tick type payload]
+  (let [receipt (show/submit! runtime type payload)]
+    (show/tick! runtime tick)
+    (let [ack (deref receipt 1000 {:status :timeout})]
+      (is (= :accepted (:status ack)) (pr-str ack)))))
+
+(defn- capture-cues [model effects-and-cues]
+  (let [commands (mapcat (fn [[definition cue]]
+                           [[:definition {:kind :effects :definition definition}]
+                            [:command {:op :cue/put :cue cue}]
+                            [:command {:op :cue/launch :cue-id (:id cue)}]])
+                         effects-and-cues)
+        packets (atom nil)
+        rt (show/create-runtime {:model model :recovery false :worker-timeout-ms 10000
+                                 :sink {:send! (fn [universes _] (reset! packets universes))}})]
+    (try
+      (doseq [[tick [type payload]] (map-indexed vector commands)]
+        (accepted! rt tick type payload))
+      (show/tick! rt (count commands))
+      (let [{:keys [universe address channels]} (get-in model [:rig :fixtures 0])
+            ^bytes packet (get @packets universe)]
+        (into {} (keep (fn [[attribute offset]]
+                         (when (integer? offset)
+                           [attribute (bit-and 255 (aget packet (- (+ address offset) 2)))])))
+              channels))
+      (finally (show/stop! rt)))))
+
+(defn- capture [model definition cue]
+  (capture-cues model [[definition cue]]))
+
+(defn- predicted-bytes [look attributes]
+  (into {} (map (fn [attribute]
+                  [attribute (Math/round (* 255.0 (double (get-in look [:channels attribute]))))]))
+        attributes))
+
+(def ^:private wash-ids [:wash-5 :wash-6 :wash-7])
+
+(def ^:private moving-id :moving-mini-4)
+
+(def ^:private motion-cue
+  {:id :travel :version 1 :effect-id :travel-motion :effect-version 1
+   :selector {:fixture-ids [moving-id]}})
+
+(defn- motion-effect [start-x end-x]
+  (fx/effect :travel-motion {:targets [moving-id]}
+             (fx/color [1.0 0.25 0.0]) (fx/intensity 0.6)
+             (substitution/linear-aim-sweep start-x end-x 0.42 -2.0 2)))
+
+(defn- motion-request [source definition]
+  {:source-head source :target-ids wash-ids :receiver-id :stage
+   :attribute :aim :effect definition :cue motion-cue})
+
+(defn- varied-tempo-capture
+  ([model bpm launches] (varied-tempo-capture model bpm launches [0 1 2]))
+  ([model bpm launches elapsed-beats]
+   (let [packets (atom nil)
+         runtime (show/create-runtime {:model model :sink {:send! (fn [universes _] (reset! packets universes))}
+                                       :worker-timeout-ms 10000 :recovery false})
+         launch-times (mapv (fn [i launch] (:launch-ms launch (+ 3 (* 10 i)))) (range) launches)]
+     (try
+       (accepted! runtime 0 :command {:op :transport/set :transport {:bpm bpm :playing? true}})
+       (doseq [[launch-ms {:keys [effect cue]}] (map vector launch-times launches)
+               [delta type payload] [[-2 :definition {:kind :effects :definition effect}]
+                                     [-1 :command {:op :cue/put :cue cue}]
+                                     [0 :command {:op :cue/launch :cue-id (:id cue)}]]]
+         (accepted! runtime (+ launch-ms delta) type payload))
+       (mapv (fn [beat]
+               (show/tick! runtime (+ (peek launch-times) (* beat (/ 60000.0 bpm))))
+               (let [snapshot (show/snapshot runtime)
+                     raw @packets
+                     ^bytes universe (get raw 1)
+                     bytes-by-universe (update-vals raw #(mapv (fn [value] (bit-and 255 value)) %))
+                     output (get-in snapshot [:output :values])]
+                 {:packet (get bytes-by-universe 1)
+                  :packets bytes-by-universe
+                  :beat (get-in snapshot [:transport :beat])
+                  :instance-cues (into #{} (map :cue-id) (:instances snapshot))
+                  :aim (get-in output [moving-id :aim])
+                  :movement (mapv #(bit-and 255 (aget universe (dec %))) [142 143 144 145])
+                  :dimmers (mapv #(bit-and 255 (aget universe (dec %))) [329 336 343])
+                  :red (mapv #(bit-and 255 (aget universe (dec %))) [332 339 346])}))
+             elapsed-beats)
+       (finally (show/stop! runtime))))))
+
+(deftest travel-to-level-preserves-the-gig-sweep-on-the-beat
+  (let [model (gig/model)
+        source (some #(when (= moving-id (:id %)) %) (get-in model [:rig :fixtures]))
+        definition (motion-effect 0.6 3.0)
+        request (motion-request source definition)
+        result (substitution/candidates model request)
+        [travel static drop] (:candidates result)
+        preceding {:effect (fx/effect :blue-look {:targets wash-ids} (fx/color [0 0 1]) (fx/intensity 0.1))
+                   :cue {:id :look :version 1 :effect-id :blue-look :effect-version 1
+                         :selector {:fixture-ids wash-ids}}}
+        expected [[153 143 113] [143 153 143] [113 143 153]]]
+    (is (= :travel-to-level (:default result)) (pr-str (dissoc result :candidates)))
+    (is (= [:travel-to-level :static :drop] (mapv :id (:candidates result))))
+    (is (= [{:reason :motion-needs-travel-gradient :id :travel-to-colour}] (:rejected result)))
+    (doseq [candidate [travel static drop]]
+      (is (= (set wash-ids) (set (keys (:predicted-look candidate))))))
+    (is (= [0.0 0.0 0.0] (get-in drop [:predicted-look :wash-5 :emitted-color])))
+    (is (= {:id :drop :operation :omit-cue} (dissoc drop :predicted-look)))
+    (when travel
+      (doseq [bpm [60 120]]
+        (testing (str bpm " BPM")
+          (let [source-samples (varied-tempo-capture model bpm [{:effect definition :cue motion-cue}])
+                travel-samples (varied-tempo-capture model bpm [travel])
+                static-samples (varied-tempo-capture model bpm [static])
+                untouched (varied-tempo-capture model bpm [preceding])
+                dropped (varied-tempo-capture model bpm (cond-> [preceding] (:cue drop) (conj drop)))]
+            (is (every? #(render/aim-reachable? source (:aim %)) source-samples))
+            (is (= 3 (count (distinct (map :movement source-samples)))))
+            (is (every? #(< (abs %) 1.0e-8)
+                        (map - [0.6 1.8 3.0] (map (comp first :aim) source-samples))))
+            (is (every? #{[0 0 0]} (map :red source-samples)))
+            (is (= expected (mapv :dimmers travel-samples)))
+            (is (every? #{[255 255 255]} (map :red travel-samples)))
+            (is (every? #{[153 153 153]} (map :dimmers static-samples)))
+            (is (= [26 26 26] (:dimmers (first untouched))))
+            (is (= (mapv :packet untouched) (mapv :packet dropped)))))))
+    (testing "A committed REPL preference is used by the same candidate entry point"
+      (let [runtime (show/create-runtime {:model model :recovery false})
+            pair [(:fixture-type-id source) :cameo-thunder-wash-600-rgbw]
+            row {:fixture-pair pair :attribute :aim :order [:static :travel-to-level :drop :travel-to-colour]}]
+        (try
+          (accepted! runtime 1 :settings {:scope rules/settings-scope :values row})
+          (let [committed (:model (show/export-show runtime))]
+            (is (= (:order row) (get-in committed [:settings rules/settings-scope :overrides pair :aim])))
+            (is (= :static (:default (substitution/candidates committed request))))
+            (is (= committed (:model (show/export-show runtime))))
+            (is (= :travel-to-level (:default (substitution/candidates model request)))))
+          (finally (show/stop! runtime)))))))
+
+(deftest unsupported-or-unreachable-motion-preserves-the-authored-aim
+  (let [model (gig/model)
+        source (some #(when (= moving-id (:id %)) %) (get-in model [:rig :fixtures]))
+        definition (motion-effect 0.6 3.0)
+        request (motion-request source definition)
+        narrow-tilt (assoc-in source [:calibration :tilt] {:min-deg 0 :max-deg 10})
+        extreme-tilt (-> source (assoc :position [1.8 0 -4])
+                         (assoc-in [:calibration :tilt] {:min-deg 0 :max-deg 11}))
+        rejected (substitution/candidates model (assoc request :source-head narrow-tilt))]
+    (is (= :static (:default rejected)))
+    (is (= {:id :travel-to-level :reason :source-aim-unreachable :aim-point [0.6 0.42 -2.0]}
+           (first (:rejected rejected))))
+    (is (= (substitution/linear-aim-sweep 0.6 3.0 0.42 -2.0 2) (last (:outputs definition))))
+    (is (every? #(render/aim-reachable? extreme-tilt %) [[0.6 0.42 -2.0] [3.0 0.42 -2.0]]))
+    (is (= {:id :travel-to-level :reason :source-aim-unreachable :aim-point [1.8 0.42 -2.0]}
+           (first (:rejected (substitution/candidates model (assoc request :source-head extreme-tilt))))))
+    (is (= :motion-needs-receiver-spots
+           (get-in (substitution/candidates model (assoc request :receiver-id :floor)) [:rejected 0 :reason])))
+    (is (= :incompatible-motion-targets
+           (:reason (substitution/candidates model (assoc request :target-ids [:wash-5 :moving-1])))))
+    (is (= :unsupported-motion-selector
+           (:reason (substitution/candidates model (assoc-in request [:cue :selector :fixture-ids] [:moving-mini-2])))))
+    (is (= :unsupported-aim-path
+           (:reason (substitution/candidates model (assoc-in request [:effect :outputs 2 :value]
+                                                             (:value (fx/aim [0.6 0.42 -2.0])))))))))
+
+(deftest implicit-role-scope-and-occluded-receivers-are-refused
+  (let [model (gig/model)
+        source (some #(when (= moving-id (:id %)) %) (get-in model [:rig :fixtures]))
+        definition (motion-effect 0.6 3.0)
+        broad-effect (dissoc definition :targets)
+        broad-cue (dissoc motion-cue :selector)
+        request (motion-request source definition)
+        broad-request (assoc request :effect broad-effect :cue broad-cue)
+        baffle {:id :first-surface :point [0 1.0 -2.0] :normal [0.0 1.0 0.0]
+                :u-axis [1.0 0.0 0.0] :size [12.0 2.0]}
+        occluded (update-in model [:rig :surfaces] (fnil conj []) baffle)
+        result (substitution/candidates occluded request)]
+    (is (every? #(= 255 (nth (:packet %) (dec 325)))
+                (varied-tempo-capture model 60 [{:effect broad-effect :cue broad-cue}])))
+    (is (= :motion-needs-single-source (:reason (substitution/candidates model broad-request))))
+    (is (= :travel-to-level
+           (:default (substitution/candidates model (assoc broad-request :cue motion-cue)))))
+    (is (= :static (:default result)))
+    (is (= [:static :drop] (mapv :id (:candidates result))))
+    (is (= {:id :travel-to-level :reason :motion-needs-receiver-spots}
+           (first (:rejected result))))))
+
+(def ^:private travel-palette
+  [{:position 0.0 :color [0.8 0.0 0.0]} {:position 1.0 :color [0.0 0.0 0.8]}])
+
+(defn- colour-motion-request [model]
+  (let [source (some #(when (= moving-id (:id %)) %) (get-in model [:rig :fixtures]))
+        definition (assoc-in (motion-effect 0.6 3.0) [:params :palette] (fx/parameter travel-palette))]
+    (assoc (motion-request source definition) :travel-gradient :palette)))
+
+(defn- captured-rgb [model ids samples]
+  (let [fixtures (into {} (map (juxt :id identity)) (get-in model [:rig :fixtures]))]
+    (mapv (fn [{:keys [packets]}]
+            (mapv (fn [{:keys [address universe channels]}]
+                    (mapv #(get-in packets [universe (- (+ address (get channels %)) 2)])
+                          [:red :green :blue]))
+                  (mapv fixtures ids)))
+          samples)))
+
+(deftest travel-to-colour-translates-the-authored-ramp-at-the-original-beats
+  (let [model (gig/model)
+        request (colour-motion-request model)
+        result (substitution/candidates model request)
+        [_ colour static] (:candidates result)
+        expected [[[102 0 102] [0 0 204] [0 0 204]]
+                  [[204 0 0] [102 0 102] [0 0 204]]
+                  [[204 0 0] [204 0 0] [102 0 102]]]
+        pair [:rgbw-7-12-moving :cameo-thunder-wash-600-rgbw]
+        reorder [:travel-to-colour :travel-to-level :static :drop]
+        preferred (assoc-in model [:settings rules/settings-scope]
+                            (rules/edit-settings nil {:fixture-pair pair :attribute :aim :order reorder}))]
+    (is (= [:travel-to-level :travel-to-colour :static :drop] (mapv :id (:candidates result))))
+    (is (= :travel-to-level (:default result)))
+    (is (= :travel-to-colour (:default (substitution/candidates preferred request))))
+    (is (= (set wash-ids) (set (keys (:predicted-look colour)))))
+    (is (= 0.6 (get-in colour [:predicted-look :wash-5 :intensity])))
+    (doseq [bpm [60 120]]
+      (testing (str bpm " BPM")
+        (let [samples (varied-tempo-capture model bpm [colour])
+              baseline (varied-tempo-capture model bpm [static])]
+          (is (= expected (captured-rgb model wash-ids samples)))
+          (is (every? #{[153 153 153]} (map :dimmers samples)))
+          (is (every? #{[[255 64 0] [255 64 0] [255 64 0]]}
+                      (captured-rgb model wash-ids baseline))))))
+    (testing "The cue can override the authored palette"
+      (let [palette [{:position 0.0 :color [0.0 0.8 0.0]}
+                     {:position 1.0 :color [0.0 0.0 0.8]}]
+            updated (assoc-in request [:cue :params :palette] palette)
+            colour (second (:candidates (substitution/candidates model updated)))]
+        (is (= palette (get-in colour [:cue :params :palette])))
+        (is (pos? (get-in colour [:predicted-look :wash-5 :color 1] 0.0)))
+        (is (= [[0 204 0] [0 204 0] [0 102 102]]
+               (peek (captured-rgb model wash-ids (varied-tempo-capture model 120 [colour])))))))))
+
+(deftest colour-only-fixtures-use-the-existing-virtual-dimmer
+  (let [model (control/new-show {:show-id :colour-only-room :rig (showcase/rig)})
+        ids [:tube-5-head-1 :tube-6-head-1 :tube-7-head-1]
+        fixtures (into {} (map (juxt :id identity)) (get-in model [:rig :fixtures]))
+        request (-> (colour-motion-request (gig/model))
+                    (assoc :target-ids ids)
+                    (dissoc :receiver-id))
+        result (substitution/candidates model request)
+        [colour static] (:candidates result)
+        close-ids [:tube-5-head-1 :tube-5-head-2]
+        invalid-span (substitution/candidates model (assoc request :target-ids close-ids))
+        expected [[[61 0 61] [0 0 122] [0 0 122]]
+                  [[122 0 0] [61 0 61] [0 0 122]]
+                  [[122 0 0] [122 0 0] [61 0 61]]]]
+    (is (every? #(not (contains? (:channels (fixtures %)) :dimmer)) ids))
+    (is (= :travel-to-colour (:default result)))
+    (is (= [:travel-to-colour :static :drop] (mapv :id (:candidates result))))
+    (is (= [{:reason :motion-needs-physical-dimmers :id :travel-to-level}] (:rejected result)))
+    (is (= :static (:default invalid-span)))
+    (is (= :motion-needs-colour-span (get-in invalid-span [:rejected 1 :reason])))
+    (is (= :incompatible-motion-targets
+           (:reason (substitution/candidates model (assoc request :target-ids [:blinder-1])))))
+    (let [samples (varied-tempo-capture model 120 [colour])
+          baseline (varied-tempo-capture model 120 [static])]
+      (is (= expected (captured-rgb model ids samples)))
+      (is (every? #{[[153 38 0] [153 38 0] [153 38 0]]}
+                  (captured-rgb model ids baseline))))))
+
+(def ^:private step-cue {:id :wash-steps :version 1 :effect-id :wash-step-effect :effect-version 1
+                         :selector {:fixture-ids wash-ids}})
+
+(def ^:private tube-layout-ids [:tube-5 :tube-6 :tube-7])
+
+(defn- head-step-effect []
+  (apply fx/effect :wash-step-effect {:targets wash-ids}
+         (fx/color [1.0 0.0 0.0] {:targets wash-ids})
+         (map-indexed (fn [i id]
+                        (fx/intensity (fx/pulse {:period {:beats 4} :duty 0.25
+                                                 :phase (- (/ i 4.0)) :high 0.6})
+                                      {:targets [id]}))
+                      wash-ids)))
+
+(defn- blocks-case []
+  (let [source (gig/model)
+        destination (showcase-show/model)
+        heads (into {} (map (juxt :id identity)) (get-in source [:rig :fixtures]))]
+    {:source source
+     :destination destination
+     :request {:attribute :density :source-heads (mapv heads wash-ids)
+               :target-layouts (zipmap wash-ids tube-layout-ids)
+               :effect (head-step-effect) :cue step-cue}}))
+
+(defn- layout-heads [model layout-id]
+  (into [] (comp (filter #(= layout-id (:pixel-layout-id %))) (map :id)) (get-in model [:rig :fixtures])))
+
+(deftest head-steps-expand-to-complete-pixel-blocks
+  (let [{:keys [source destination request]} (blocks-case)
+        beats [0.25 0.75 1.25 1.75 2.25 2.75 3.25]
+        blocks (mapv (partial layout-heads destination) tube-layout-ids)
+        target-ids (into [] cat blocks)
+        adjacent (layout-heads destination :tube-4)
+        ambient {:effect (fx/effect :adjacent-look {:targets adjacent}
+                                    (fx/color [0 0 1]) (fx/intensity 0.5))
+                 :cue {:id :adjacent-cue :version 1 :effect-id :adjacent-look :effect-version 1}}
+        source-levels [[153 0 0] [153 0 0] [0 153 0] [0 153 0] [0 0 153] [0 0 153] [0 0 0]]
+        output (substitution/candidates destination request)]
+    (is (= :blocks (:default output)) (pr-str (dissoc output :candidates)))
+    (is (= source-levels (mapv :dimmers (varied-tempo-capture source 120 [request] beats))))
+    (when-let [{:keys [effect cue report predicted-look] :as proposal} (first (:candidates output))]
+      (is (= target-ids (:targets effect)))
+      (is (= {:fixture-ids target-ids} (:selector cue)))
+      (is (= (cons target-ids blocks) (map :targets (:outputs effect))))
+      (is (= (map :value (get-in request [:effect :outputs])) (map :value (:outputs effect))))
+      (is (= (set target-ids) (set (keys predicted-look))))
+      (is (= (mapv (fn [head layout ids] {:source-id head :target-layout-id layout :target-ids ids})
+                   wash-ids tube-layout-ids blocks)
+             report))
+      (doseq [bpm [60 120]]
+        (testing (str bpm " BPM")
+          (let [source-samples (varied-tempo-capture source bpm [request] beats)
+                target-samples (varied-tempo-capture destination bpm
+                                                   [ambient (assoc proposal :launch-ms 3003)]
+                                                   beats)]
+            (is (= source-levels (mapv :dimmers source-samples)))
+            (is (> (:beat (first target-samples)) 3.0))
+            (is (every? #{#{:adjacent-cue :wash-steps}} (map :instance-cues target-samples)))
+            (is (= (mapv (fn [levels] (into [] (mapcat #(repeat 10 [% 0 0])) levels)) source-levels)
+                   (captured-rgb destination target-ids target-samples)))
+            (is (every? #{(vec (repeat 10 [0 0 128]))}
+                        (captured-rgb destination adjacent target-samples)))))))))
+
+(deftest pixel-blocks-refuse-ambiguous-mappings-and-fixture-dependent-outputs
+  (let [{:keys [destination request]} (blocks-case)
+        incomplete (update-in destination [:rig :fixtures]
+                              (fn [fixtures] (filterv #(not= :tube-5-head-1 (:id %)) fixtures)))]
+    (is (= :invalid-block-mapping
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:target-layouts :wash-5] :tube-6)))))
+    (is (= :incompatible-pixel-layout
+           (:reason (substitution/candidates incomplete request))))
+    (is (= :unsupported-block-scope
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:cue :selector :fixture-ids] [:wash-5])))))
+    (is (= :blocks-need-explicit-rgb-outputs
+           (:reason (substitution/candidates destination
+                                                (update-in request [:effect :outputs 0] dissoc :targets)))))
+    (is (= :blocks-need-explicit-rgb-outputs
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:effect :outputs 0 :targets] [:wash-4])))))
+    (is (= :blocks-need-explicit-rgb-outputs
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:effect :outputs 0]
+                                                          (fx/output :red 1 {:targets wash-ids}))))))
+    (is (= :blocks-need-fixture-independent-outputs
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:effect :outputs 1 :value] (fx/position :x))))))))
+
+(deftest pixel-blocks-check-the-compiled-inputs-of-gradient-outputs
+  (let [{:keys [destination request]} (blocks-case)
+        with-palette (assoc-in request [:effect :params :palette] (fx/parameter travel-palette))
+        pick-gradient (fn [position]
+                        (substitution/candidates destination
+                          (assoc-in with-palette [:effect :outputs 0 :value]
+                                    (:value (fx/color (fx/gradient :palette position))))))]
+    (is (= :blocks (:default (pick-gradient (fx/saw {:period {:beats 4}})))))
+    (is (= :blocks-need-fixture-independent-outputs
+           (:reason (pick-gradient (fx/position :x)))))))
+
+(deftest calibrated-zoom-translates-degrees-in-dmx-order
+  (let [definition (effect 0.75)
+        model (target-model target-mover)
+        proposal (propose model definition)
+        {:keys [effect cue report predicted-look]} (first (:candidates proposal))
+        authored (capture model definition cue)
+        translated (capture model effect cue)]
+    (is (= "xrig-rules/1" (:schema proposal)))
+    (is (= [:preserve-degrees] (mapv :id (:candidates proposal))))
+    (is (= :preserve-degrees (:default proposal)))
+    (is (= [{:output-index 1 :requested-deg 40.0 :target-deg 40.0 :saturated? false}] report))
+    (is (= 191 (:zoom authored)))
+    (is (= 96 (:zoom translated)))
+    (is (= 40.0 (:beam-angle-deg predicted-look)))
+    (is (= translated (predicted-bytes predicted-look (keys translated))))
+    (is (= (dissoc authored :zoom) (dissoc translated :zoom)))))
+
+(deftest saturation-leaves-authored-aim-for-the-renderer-to-report
+  (let [aim (fx/aim [100 3.5 -1.5])
+        definition (effect 1.0 aim)
+        model (target-model (assoc target-mover :zoom-range-deg [35 15]))
+        {:keys [effect cue report predicted-look]} (first (:candidates (propose model definition)))
+        captured (capture model effect cue)]
+    (is (= [{:output-index 1 :requested-deg 50.0 :target-deg 35.0 :saturated? true}] report))
+    (is (= aim (last (:outputs effect))))
+    (is (= [100.0 3.5 -1.5] (:aim predicted-look)))
+    (is (false? (:aim-reachable? predicted-look)))
+    (is (= 0 (:zoom captured)))
+    (is (= 35.0 (:beam-angle-deg predicted-look)))))
+
+(deftest missing-zoom-drops-that-write-and-reports-declared-fixed-angle
+  (let [model (target-model fixed-par)
+        proposal (propose model (effect 0.75))
+        {:keys [effect cue report predicted-look]} (first (:candidates proposal))
+        channels [:red :green :blue :white]]
+    (is (= :fixed-beam (:default proposal)))
+    (is (= [{:output-index 1 :requested-deg 40.0 :target-deg 44 :dropped? true}] report))
+    (is (= [:color] (mapv :attribute (:outputs effect))))
+    (is (= 44 (:beam-angle-deg predicted-look)))
+    (is (= (predicted-bytes predicted-look channels)
+           (select-keys (capture model effect cue) channels)))))
+
+(deftest candidates-must-compile-and-be-admitted
+  (let [model (target-model fixed-par)]
+    (testing "A second effect attribute is still subject to normal capability admission"
+      (let [result (propose model (effect 0.75 (fx/aim [1 2 3])))]
+        (is (empty? (:candidates result)))
+        (is (= :launch-rejected (get-in result [:rejected 0 :reason])))
+        (is (= :incapable-target (get-in result [:rejected 0 :ack :code])))))
+    (testing "Results without remaining outputs cannot be launched"
+      (let [result (propose model (fx/effect :zoom-effect {} (fx/zoom 0.75)))]
+        (is (empty? (:candidates result)))
+        (is (= :invalid-candidate (get-in result [:rejected 0 :reason])))))
+    (testing "This row does not invent an optical calibration or freeze a signal as a constant"
+      (is (= :target-zoom-range-unavailable
+             (:reason (propose (target-model (dissoc target-mover :zoom-range-deg)) (effect 0.75)))))
+      (is (= :unsupported-zoom-write (:reason (propose model (effect (fx/sine {:period {:beats 1}})))))))))
+
+(deftest output-bindings-require-a-block-aware-substitution
+  (let [override (assoc (effect 0.25) :blocks {[:outputs :zoom] {:base 0.75 :stages []}})
+        shifted (assoc (effect 0.75 (fx/intensity 0.2) (fx/output :white 0.7))
+                       :blocks {[:outputs 2] {:base 0.3 :stages []}})]
+    (doseq [[head definition] [[target-mover override] [fixed-par shifted]]]
+      (is (empty? (compiler/definition-errors :effects definition)))
+      (let [result (propose (target-model head) definition)]
+        (is (= :output-block-bindings (:reason result)))
+        (is (empty? (:candidates result)))))))
+
+(deftest native-layers-that-use-zoom-require-a-layer-aware-substitution
+  (let [write {:transforms [{:attribute :zoom :value 0.75}]}
+        read-zoom {:transforms [{:attribute :dimmer :value {:op :field :attribute :zoom :default 0.0}}]}
+        layer-only (assoc (fx/effect :zoom-effect {} (fx/color [0.8 0.1 0])) :layer write)]
+    (doseq [[head definition] [[target-mover (assoc (effect 0.25) :layer write)]
+                               [fixed-par (assoc (effect 0.75) :layer read-zoom)]
+                               [fixed-par layer-only]]]
+      (is (empty? (compiler/definition-errors :effects definition)))
+      (let [result (propose (target-model head) definition)]
+        (is (= :layer-uses-zoom (:reason result)))
+        (is (empty? (:candidates result)))))))
+
+(deftest reactive-zoom-cannot-be-auditioned-without-live-dependencies
+  (let [definition (assoc (effect 0.75) :targets [:target]
+                          :reactive {:inputs {:signal [:source :live-signal]}})
+        result (propose (target-model target-mover) definition)]
+    (is (empty? (compiler/definition-errors :effects definition)))
+    (is (= :reactive-effect (:reason result)))
+    (is (empty? (:candidates result)))))
+
+(deftest audition-leaves-the-live-model-and-following-output-alone
+  (let [head target-mover
+        values (atom [])
+        live (fx/effect :live {} (fx/color [1.0 0.0 0.0])
+                        (fx/intensity (fx/sine {:period {:beats 1}})))
+        live-cue {:id :live :effect-id :live :version 1}
+        model (-> (target-model head)
+                  (assoc-in [:registry :effects :live] live)
+                  (assoc-in [:registry :cues :live] live-cue))
+        run (fn [predict?]
+              (let [rt (show/create-runtime {:model model :recovery false :worker-timeout-ms 10000
+                                             :sink {:send! (fn [universes _]
+                                                             (swap! values conj (vec (get universes 1))))}})]
+                (try
+                  (let [receipt (show/submit! rt :command {:op :cue/launch :cue-id :live})]
+                    (show/tick! rt 0)
+                    (is (= :accepted (:status (deref receipt 1000 {})))))
+                  (show/tick! rt 125)
+                  (when predict?
+                    (let [before (:model (show/export-show rt))
+                          a (propose before (effect 0.75))
+                          b (propose before (effect 0.75))]
+                      (is (= :preserve-degrees (:default a)))
+                      (is (= a b))
+                      (is (= (replay/digest before) (replay/digest (:model (show/export-show rt)))))))
+                  (let [at-125 (peek @values)]
+                    (show/tick! rt 250)
+                    {:at-125 at-125 :at-250 (peek @values)})
+                  (finally (show/stop! rt)))))
+        baseline (run false)
+        auditioned (run true)]
+    (is (not= (:at-125 baseline) (:at-250 baseline)) "The live oscillator changes the captured frame")
+    (is (= baseline auditioned))))
+
+(deftest standalone-look-uses-the-existing-lighting-budget
+  (let [model (assoc-in (target-model target-mover) [:settings :lighting-budget]
+                        (budget/settings {:enabled? true :global {:limit 0.0}}))
+        {:keys [effect cue predicted-look]} (first (:candidates (propose model (effect 0.75))))
+        captured (capture model effect cue)]
+    (is (= 0 (:dimmer captured)))
+    (is (= 96 (:zoom captured)))
+    (is (= [0.0 0.0 0.0] (:emitted-color predicted-look)))
+    (is (= captured (predicted-bytes predicted-look (keys captured))))))
+
+(def footprint-order [:preserve-footprint :preserve-degrees :fixed-beam])
+
+(def typed-source (assoc source-head :fixture-type-id :profile-a))
+
+(def typed-target (assoc target-mover :fixture-type-id :profile-b))
+
+(def pair-edit {:fixture-pair [:profile-a :profile-b] :attribute :zoom :order footprint-order})
+
+(defn- footprint-input [definition]
+  {:source-head typed-source :target-id (:id typed-target) :effect definition :cue cue
+   :normalized-throws [0.6 0.8]})
+
+(defn- footprint-effect []
+  (effect 0.75 (fx/aim (update (:position typed-target) 2 + 5.0))))
+
+(defn- settings-message [edit]
+  {:scope rules/settings-scope :values edit})
+
+(deftest a-repl-fixture-pair-edit-changes-the-default-and-survives-a-show-save
+  (let [model (target-model typed-target)
+        rt (show/create-runtime {:model model :recovery false})
+        request (footprint-input (footprint-effect))
+        propose! #(substitution/zoom-candidates (:model (show/export-show rt)) request)
+        other-pair (assoc pair-edit :fixture-pair [:profile-c :profile-b])]
+    (try
+      (let [before (propose!)]
+        (is (= :preserve-degrees (:default before)))
+        (is (= [:preserve-degrees :preserve-footprint] (mapv :id (:candidates before))))
+        (let [{:keys [effect cue]} (first (:candidates before))]
+          (is (= 96 (:zoom (capture model effect cue))))))
+      (accepted! rt 1 :settings (settings-message other-pair))
+      (accepted! rt 2 :settings (settings-message pair-edit))
+      (let [saved (persistence/read-string (show/export-show-source rt))
+            restored (persistence/thaw model saved)
+            result (propose!)
+            {:keys [effect cue report predicted-look]} (first (:candidates result))
+            actual (capture restored effect cue)]
+        (is (= "xrig-rules/1" (get-in restored [:settings rules/settings-scope :schema])))
+        (is (= (:fixtures (:rig model)) (get-in restored [:rig :fixtures])))
+        (is (= result (substitution/zoom-candidates restored request)))
+        (is (= :preserve-footprint (:default result)))
+        (is (= [:preserve-footprint :preserve-degrees] (mapv :id (:candidates result))))
+        (is (= 40.0 (:source-deg (first report))))
+        (is (< (abs (- 30.536943262765096 (:beam-angle-deg predicted-look))) 1.0e-9))
+        (is (= 171 (:zoom actual)))
+        (is (= (last (get-in request [:effect :outputs])) (last (:outputs effect))))
+        (is (= actual (predicted-bytes predicted-look (keys actual))))
+        (is (= :preserve-degrees
+               (:default (substitution/zoom-candidates restored (assoc-in request [:source-head :fixture-type-id] :else)))))
+        (is (= :preserve-degrees
+               (:default (substitution/zoom-candidates restored (update request :source-head dissoc :fixture-type-id))))))
+      (accepted! rt 3 :settings (settings-message (assoc pair-edit :order nil)))
+      (is (= :preserve-degrees (:default (propose!))))
+      (is (= :preserve-footprint
+             (:default (substitution/zoom-candidates (:model (show/export-show rt))
+                                                     (assoc-in request [:source-head :fixture-type-id] :profile-c)))))
+      (finally (show/stop! rt)))))
+
+(deftest an-ineligible-footprint-preference-falls-through-to-degrees
+  (let [model (assoc-in (target-model typed-target) [:settings rules/settings-scope]
+                        (rules/edit-settings nil pair-edit))
+        request (footprint-input (footprint-effect))
+        aim (update (:position typed-target) 2 + 5.0)
+        layered (assoc (effect 0.75 (fx/aim aim) (fx/intensity (fx/sine {:period {:beats 1}})))
+                       :layer {:transforms [{:attribute :aim
+                                             :value {:op :add
+                                                     :args [{:op :incoming :attribute :aim}
+                                                            {:op :multiply
+                                                             :args [{:op :incoming :attribute :dimmer} [1.0 0.0 1.0]]}]}}]})]
+    (is (empty? (compiler/definition-errors :effects layered)))
+    (doseq [[variant reason]
+            [[(dissoc request :normalized-throws) nil]
+             [(assoc request :normalized-throws [0.6 0.0]) :invalid-footprint-geometry]
+             [(assoc request :effect (effect 0.75)) :footprint-needs-constant-aim]
+             [(assoc request :effect layered) :footprint-layered-aim]
+             [(assoc request :effect (effect 0.75 (fx/aim [100 3.5 -1.5]))) :footprint-aim-unreachable]]]
+      (let [result (substitution/zoom-candidates model variant)]
+        (is (= :preserve-degrees (:default result)))
+        (is (= reason (get-in result [:rejected 0 :reason])))))
+    ;; An explicit aim takes precedence over a direct pan write in the renderer.
+    (let [with-pan-layer (assoc-in request [:effect :layer :transforms] [{:attribute :pan :value 0.25}])]
+      (is (= :preserve-footprint (:default (substitution/zoom-candidates model with-pan-layer)))))))
+
+(deftest a-footprint-request-saturates-to-the-target-optics
+  (let [request (assoc (footprint-input (footprint-effect)) :normalized-throws [1.0 0.5])
+        proposal (substitution/zoom-candidates (target-model typed-target) request)
+        footprint (some #(when (= :preserve-footprint (:id %)) %) (:candidates proposal))
+        {:keys [requested-deg target-deg saturated?]} (first (:report footprint))]
+    (is (> requested-deg 52.0))
+    (is (= 52.0 target-deg (get-in footprint [:predicted-look :beam-angle-deg])))
+    (is (true? saturated?))))
+
+(deftest table-edits-reject-invalid-and-agent-writes-before-changing-the-model
+  (let [model (target-model typed-target)
+        rt (show/create-runtime {:model model :recovery false})
+        invalid (settings-message (assoc pair-edit :order [:preserve-footprint :preserve-degrees]))]
+    (try
+      (accepted! rt 1 :settings (settings-message pair-edit))
+      (let [before (get-in (show/export-show rt) [:model :settings rules/settings-scope])
+            invalid-order (show/submit! rt :settings invalid)
+            agent (show/submit! rt :settings (assoc (settings-message (assoc pair-edit :order nil))
+                                                   :source {:adapter :agent :id :actor}))]
+        (show/tick! rt 2)
+        (is (= :rejected (:status (deref invalid-order 1000 {}))))
+        (is (= :rejected (:status (deref agent 1000 {}))))
+        (is (= before (get-in (show/export-show rt) [:model :settings rules/settings-scope]))))
+      (finally (show/stop! rt))))
+  (let [saved (rules/edit-settings nil pair-edit)
+        complete (reduce (fn [settings i]
+                           (rules/edit-settings settings (assoc pair-edit :fixture-pair [(str i) :profile-b])))
+                         nil (range rules/max-overrides))]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"version 1"
+                          (persistence/freeze (assoc-in (target-model typed-target)
+                                                       [:settings rules/settings-scope] (assoc saved :schema "xrig-rules/2")))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"up to"
+                          (rules/edit-settings complete pair-edit)))
+    (is (= rules/max-overrides (count (:overrides complete))))))
+
+(deftest a-conditional-pair-edit-rejects-a-newer-order-on-the-show-owner
+  (let [runtime (show/create-runtime {:model (target-model typed-target) :recovery false})
+        pair (:fixture-pair pair-edit)
+        other-pair [:profile-c :profile-b]
+        studio-edit (assoc pair-edit :expected-order nil)
+        committed #(get-in (show/snapshot runtime) [:settings rules/settings-scope :overrides])]
+    (try
+      (accepted! runtime 1 :settings (settings-message (assoc pair-edit :fixture-pair other-pair)))
+      (accepted! runtime 2 :settings (settings-message studio-edit))
+      (let [newer [:fixed-beam :preserve-degrees :preserve-footprint]
+            repl (show/submit! runtime :settings (settings-message (assoc pair-edit :order newer)))
+            stale (show/submit! runtime :settings (settings-message (assoc studio-edit :expected-order footprint-order :order nil)))]
+        (show/tick! runtime 3)
+        (is (= :accepted (:status (deref repl 1000 {}))))
+        (let [ack (deref stale 1000 {})]
+          (is (= :rejected (:status ack)))
+          (is (= :stale-capability-rule (get-in ack [:details :code]))))
+        (is (= {pair {:zoom newer} other-pair {:zoom footprint-order}} (committed)))
+        (accepted! runtime 4 :settings (settings-message (assoc studio-edit :expected-order newer :order nil)))
+        (is (= {other-pair {:zoom footprint-order}} (committed))))
+      (finally (show/stop! runtime)))))
+
+(deftest studio-settings-uses-the-same-fixture-pair-edit
+  (let [rt (show/create-runtime {:model (target-model typed-target) :recovery false})
+        app (web/app {:snapshot! (fn [_] (show/snapshot rt))
+                      :heartbeat! (constantly nil)
+                      :submit! (fn [type payload]
+                                 (let [reply (show/submit! rt type payload)]
+                                   (show/tick! rt 1)
+                                   reply))})
+        uri "/api/settings"
+        headers {"host" "localhost" "accept" "application/transit+json"}
+        payload (transit/encode (settings-message pair-edit))]
+    (try
+      (let [response (app {:request-method :post :uri uri
+                           :headers (assoc headers "content-type" "application/transit+json")
+                           :body (ByteArrayInputStream. (.getBytes ^String payload "UTF-8"))})
+            snapshot (:model (show/export-show rt))]
+        (is (= 200 (:status response)))
+        (is (= :preserve-footprint
+               (:default (substitution/zoom-candidates snapshot (footprint-input (footprint-effect))))))
+        (accepted! rt 2 :settings (settings-message (assoc pair-edit :order nil)))
+        (let [state (app {:request-method :get :uri uri :headers headers})]
+          (is (= 200 (:status state)))
+          (is (= {} (get-in (transit/decode (:body state)) [rules/settings-scope :overrides])))))
+      (finally (show/stop! rt)))))
+
+(defn- cameo-head [fixture-type]
+  (first (filter #(= fixture-type (:fixture-type-id %)) (gig/fixtures))))
+
+(def ^:private venue-rgbw (cameo-head :cameo-thunder-wash-600-rgbw))
+
+(def ^:private venue-rgb (cameo-head :cameo-thunder-wash-600-rgb))
+
+(def ^:private emitter-cue {:id :venue-emitter :version 1 :effect-id :venue-emitter :effect-version 1})
+
+(defn- venue-candidates [attribute definition]
+  (substitution/candidates (target-model venue-rgb)
+                           {:attribute attribute :source-head venue-rgbw :target-id (:id venue-rgb)
+                            :effect definition :cue (assoc emitter-cue :effect-id (:id definition))}))
+
+(deftest direct-white-adds-the-documented-neutral-rgb-on-the-venue-pair
+  (let [definition (fx/effect :venue-emitter {} (fx/color [0.2 0.1 0.0]) (fx/output :white 0.5))
+        authored (capture (target-model venue-rgbw) definition emitter-cue)
+        result (venue-candidates :white definition)
+        {:keys [effect cue report predicted-look]} (first (:candidates result))
+        channels [:red :green :blue]
+        translated (select-keys (capture (target-model venue-rgb) effect cue) channels)
+        {:keys [white-level rgb-drive-per-white base-rgb target-rgb clipped-channels]} (first report)]
+    (is (= {:schema "xrig-rules/1" :attribute :white :default :white-to-rgb}
+           (select-keys result [:schema :attribute :default])))
+    (is (= 128 (:white authored)))
+    (is (= 0.5 white-level))
+    (is (< (abs (- 0.3697295058934883 rgb-drive-per-white)) 1.0e-12))
+    (is (= [0.2 0.1 0.0] base-rgb))
+    (is (= (mapv #(+ % (* 0.5 rgb-drive-per-white)) base-rgb) target-rgb))
+    (is (empty? clipped-channels))
+    (is (= {:red 98 :green 73 :blue 47} translated))
+    (is (= translated (predicted-bytes predicted-look channels)))))
+
+(deftest a-color-effect-retains-its-authored-output-and-captured-rgb
+  (let [definition (first (filter #(= :ice (:id %)) (demo/definitions)))
+        authored-cue (assoc emitter-cue :effect-id (:id definition))
+        result (venue-candidates :color definition)
+        {:keys [effect cue predicted-look]} (first (:candidates result))
+        channels [:red :green :blue]
+        direct (capture (target-model venue-rgb) definition authored-cue)
+        translated (capture (target-model venue-rgb) effect cue)]
+    (is (= :unchanged-color (:default result)))
+    (is (= (:outputs definition) (:outputs effect)))
+    (is (= {:red 51 :green 166 :blue 184} (select-keys direct channels)))
+    (is (= direct translated))
+    (is (= (select-keys translated channels) (predicted-bytes predicted-look channels)))))
+
+(deftest an-existing-procedural-white-effect-keeps-dimmer-and-clips-its-rgb
+  (let [definition (assoc (authoring/procedural {:domain :brightness :serial 0 :amount 0.6}
+                                               [(assoc venue-rgbw :id (:id venue-rgb))])
+                          :id :venue-emitter :version 1)
+        result (venue-candidates :white definition)
+        {:keys [effect cue report]} (first (:candidates result))
+        captured (capture (target-model venue-rgb) effect cue)]
+    (is (= :white-to-rgb (:default result)))
+    (is (= [:red :green :blue] (:clipped-channels (first report))))
+    (is (= {:red 255 :green 255 :blue 255 :dimmer 153}
+           (select-keys captured [:red :green :blue :dimmer])))))
+
+(deftest white-substitution-refuses-write-forms-it-cannot-preserve
+  (let [white (fx/output :white 0.5)
+        effect (fx/effect :venue-emitter {} white)]
+    (doseq [[definition reason]
+            [[(fx/effect :venue-emitter {} (fx/output :white (fx/sine {:period {:beats 1}}))) :unsupported-color-write]
+             [(fx/effect :venue-emitter {} (assoc white :blend :max)) :unsupported-color-write]
+             [(assoc effect :envelope {:attributes [:white] :attack {:ms 20}}) :color-envelope]
+             [(assoc effect :layer {:transforms [{:attribute :color :value [0.2 0.3 0.4]}]}) :layer-uses-color]
+             [(fx/effect :venue-emitter {} white (fx/color [0.5 0.5 0.5]) (fx/output :red 0.1)) :mixed-color-writes]]]
+      (let [result (venue-candidates :white definition)]
+        (is (= reason (:reason result)))
+        (is (empty? (:candidates result)))))))
+
+(defn- capture-stacked-rgb [base white-effect]
+  (let [result (venue-candidates :white white-effect)
+        {:keys [effect cue]} (first (:candidates result))
+        captured (capture-cues (target-model venue-rgb)
+                               [[base {:id :venue-base-cue :effect-id (:id base) :version 1}]
+                                [effect (assoc cue :priority 10)]])]
+    (is (= :white-to-rgb (:default result)))
+    (mapv captured [:red :green :blue])))
+
+(deftest white-only-preserves-a-lower-look-and-saturates-the-sum
+  (let [red (fx/effect :venue-base {} (fx/color [1.0 0.0 0.0]))]
+    (doseq [[white expected] [[0.0 [255 0 0]] [0.5 [255 47 47]]]]
+      (let [white-only (fx/effect :venue-emitter {} (fx/output :white white))]
+        (is (= expected (capture-stacked-rgb red white-only)))))))
+
+(deftest partial-direct-rgb-preserves-other-fields-of-a-lower-look
+  (let [base (fx/effect :venue-base {} (fx/color [0.2 0.1 0.3]) (fx/output :green 0.5))
+        white-with-red (fx/effect :venue-emitter {} (fx/output :red 0.4) (fx/output :white 0.5))]
+    (is (= [149 175 124] (capture-stacked-rgb base white-with-red)))))

@@ -243,6 +243,71 @@
                                 :touched-parameters [{:instance-id "a" :param "level" :encoder 2}]))))
     (is (= 8 (count (:touched-parameters (display/normalize-view {:touched-parameters (repeat 20 {:param "x"})})))))))
 
+(deftest room-shows-current-readouts-and-expands-only-the-matching-encoders
+  (let [offset {:id "offset" :name "Motion offset" :value [0.6 -0.123456]
+                :schema {:type "vector" :size 2 :bounds [-1 1] :dmx-bits 16 :component-labels ["Pan" "Tilt"]}}
+        view {:display-mode "simulator" :room-parameter-overlay? true :instance-id "ember"
+              :scene {:camera "audience" :rig {:fixtures [:fixture]} :fixture-count 3}
+              :parameters [{:id "level" :name "Level" :value 0.9 :effective-value 0.123456
+                            :schema {:bounds [0 1] :dmx-bits 16}}
+                           (assoc offset :component 0) (assoc offset :component 1) nil
+                           {:id "tint" :name "Tint" :value [51 102 204] :component 0 :component-label "hue"
+                            :schema {:type "color" :bounds [0 255]}}
+                           {:id "period" :name "Period" :value (/ 4 3) :ratio-label "4/3"
+                            :schema {:type "number" :semantic/type "beat-ratio" :unit "beats"}}
+                           {:id "gate" :name "Gate" :value true :effective-value false :schema {:type "boolean"}}]
+              :touched-parameter {:instance-id "ember" :param "level" :encoder 0}
+              :touched-parameters [{:instance-id "ember" :param "offset" :component 1}
+                                   {:instance-id "prior-cue" :param "tint" :encoder 4}
+                                   {:instance-id "ember" :param "old-bank" :encoder 5}]}
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)]))]
+    (is (= [0 2] (mapv :index (filter :touched? (display/encoder-slots view true)))))
+    (is (= 8 (count (re-seq #"data-encoder=" html))))
+    (is (= 2 (count (re-seq #"push-room-parameter touched" html))))
+    (is (str/includes? html "Cue parameter overlay"))
+    (is (str/includes? html "push-scene-canvas"))
+    (is (str/includes? html "1 / 3 fixtures"))
+    (doseq [text ["Level" "0.12346" "Tilt" "-0.12346" "hue" "0.611" "4/3" "beats" "Off"]]
+      (is (str/includes? html (str ">" text "<")) text))
+    (is (str/includes? html "rgb(51,102,204)"))))
+
+(deftest room-overlay-is-optional-and-local-to-the-room
+  (let [view {:display-mode :simulator :room-parameter-overlay? true
+              :scene {:camera :panorama} :parameters [{:id :level :value 0.5}]}
+        html (fn [snapshot] (renderToStaticMarkup (r/as-element [display/display (display/normalize-view snapshot)])))]
+    (doseq [snapshot [(assoc view :room-parameter-overlay? false)
+                      (dissoc view :room-parameter-overlay?)
+                      (dissoc view :parameters)
+                      (assoc view :display-mode :rig)]]
+      (let [shown (html snapshot)]
+        (is (str/includes? shown "push-scene-canvas"))
+        (is (not (str/includes? shown "push-room-parameters")))))
+    (let [shown (html (assoc view :display-mode :parameters))]
+      (is (str/includes? shown "Eight encoder parameters"))
+      (is (not (str/includes? shown "push-room-parameters")))
+      (is (not (str/includes? shown "push-scene-canvas"))))))
+
+(deftest audio-footer-shows-the-value-of-each-encoder-without-a-touch
+  (let [offset {:id "offset" :name "Motion offset" :value [1 1 1 1]
+                :effective-value [0.123456 -0.5 0 0.75]
+                :schema {:type "vector" :size 4 :bounds [-1 1]
+                         :component-labels ["Pan" "Tilt" "Roll" "Spread"]
+                         :component-schemas [{:dmx-bits 16} {} {} {}]}}
+        view {:display-mode "audio" :instance-id "ember"
+              :parameters (into [{:id "level" :value 0.8 :schema {:type "number"}}
+                                 {:id "mode" :value "smooth"
+                                  :schema {:choices [{:value "smooth" :label "Smooth"}]}}]
+                                (concat (map #(assoc offset :component %) (range 4))
+                                        [{:id "period" :value (/ 7 6) :ratio-label "7/6"
+                                          :schema {:type "number" :semantic/type "beat-ratio" :unit "beats"}}
+                                         {:id "gate" :value true :effective-value false :schema {:type "boolean"}}]))}
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)]))]
+    (is (= ["0.8" "Smooth" "0.12346" "-0.5" "0" "0.75" "7/6" "Off"]
+           (mapv second (re-seq #"\bclass=\"push-compact-value\"[^>]*>([^<]+)" html))))
+    (is (str/includes? html "7/6<small>beats</small>"))
+    (is (str/includes? html ">Roll</span>"))
+    (is (not (str/includes? html "push-parameter touched")))))
+
 (deftest touched-compound-values-extend-only-into-free-adjacent-slots
   (let [color {:id "tint" :param "tint" :schema {:type "color"}}
         level {:id "level" :param "level" :schema {:type "number" :bounds [0 1]}}
@@ -271,6 +336,19 @@
     (is (str/includes? html "Offset components"))
     (is (= 4 (count (re-seq #"ring-component ring-" html))))))
 
+(deftest a-vector-panel-keeps-its-encoder-slots-between-touches
+  (let [with-blank-tail (update vector-takeover :parameters #(assoc % 6 nil 7 nil))
+        released (dissoc with-blank-tail :touched-parameter :touched-parameters)
+        next-touch (assoc released :touched-parameters
+                          [{:instance-id "i1" :param "offset" :component 2 :encoder 4}])]
+    (doseq [snapshot [with-blank-tail released next-touch]
+            :let [view (display/normalize-view snapshot)
+                  html (renderToStaticMarkup (r/as-element [display/display view]))]]
+      (is (= [{:start 2 :width 4}]
+             (mapv #(select-keys % [:start :width]) (display/compound-areas (display/encoder-slots view)))))
+      (is (= 4 (count (re-seq #"ring-component ring-" html))))
+      (is (not (str/includes? html "typed-rings"))))))
+
 (deftest the-push-display-draws-each-colour-layout-in-its-own-space
   ;; A device snapshot carries its schema through JSON, so the layout is text.
   (doseq [[layout value css letters] [["rgb" [1 0.5 0] "rgb(255,128,0)" ["R" "G" "B"]]
@@ -290,6 +368,28 @@
     (is (= letters (mapv second (re-seq #"<span class=\"color-channel-name\">([^<]+)</span>" html)))
         where)
     (is (= (contains? #{"rgba" "hsla"} layout) (str/includes? html "α")) where)))
+
+(deftest the-push-display-shows-the-palette-and-rendered-draft-in-pad-order
+  (let [red [1 0 0] blue [0 0 1]
+        ramp [{:position 0 :color red} {:position 1 :color blue}]
+        cells [{:position [7 0] :color red :order 1} {:position [0 7] :color blue :order 2}]
+        html (fn [kind draft]
+               (let [view (display/normalize-view {:pad-overlay {:layout "color-pads" :title "Ember · Fade"
+                                                                 :kind kind :draft draft :cells cells}})]
+                 (renderToStaticMarkup (r/as-element [display/display view]))))
+        gradient (html "gradient" ramp)
+        color (html "color" red)]
+    (is (str/includes? gradient "linear-gradient(90deg,rgb(255,0,0) 0%,rgb(0,0,255) 100%)"))
+    (is (str/includes? gradient "Gradient with 2 stops"))
+    (is (< (str/index-of gradient "Pad 1, 1, rgb(0,0,255), stop 2")
+           (str/index-of gradient "Pad 8, 8, rgb(255,0,0), stop 1")))
+    (is (str/includes? color "Color preview"))
+    (is (str/includes? color "background:rgb(255,0,0)"))
+    (let [long-ramp (conj (mapv #(hash-map :position (/ % 64) :color [0 0 0]) (range 64))
+                          {:position 1 :color [1 1 1]})
+          long-preview (html "gradient" long-ramp)]
+      (is (str/includes? long-preview "Gradient with 65 stops"))
+      (is (str/includes? long-preview "rgb(255,255,255) 100%)")))))
 
 (deftest a-touched-knob-shows-its-links-in-the-encoder-area
   ;; Transit/JSON delivery turns keywords into strings; both spellings render.

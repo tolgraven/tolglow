@@ -91,21 +91,46 @@
   []
   (get-in (frame-stream/baseline :remote) [:value :results]))
 
+(defn behind?
+  "Whether the server marked a remote query result :stale (#906) because its
+  sampler is still running past the delivery deadline or waiting for a free
+  sampler thread. A stale :error whose marker names a frame is a failed last
+  sample, not one still being taken, so it is not behind."
+  [{:keys [stale error]}]
+  (boolean (and stale (not (and error (:frame-number stale))))))
+
+(defn stale-note
+  "What to say about a result that is behind: it shows an earlier sample, or
+  nothing yet. nil otherwise. The REPL reads the same marker with
+  (tolglow.studio/query-sampling runtime)."
+  [subject {:keys [stale value] :as result}]
+  (when (behind? result)
+    (str subject " " (if (= :busy (:reason stale)) "is waiting for a free sampler" "is still being sampled")
+         (if (some? value) "; showing an earlier sample" "; nothing sampled yet") ".")))
+
 (rf/reg-cofx :studio/remote (fn [cofx _] (assoc cofx :remote (remote-results))))
 
 (rf/reg-sub-raw :studio/remote-result
   ;; Results arrive on the :remote frame lane, outside app-db, so a changing
   ;; result re-renders only its own readers.
-  (fn [_ [_ query]]
+  (fn [_ [_ query mode]]
     (let [active? (volatile! false)
+          cached-entry (volatile! nil)
           lane (frame-stream/published-ref :remote)]
       (ratom/make-reaction
         (fn []
-          (when-not @active?
-            (vreset! active? true)
-            (swap! demand update query (fnil inc 0))
-            (update-interest!))
-          (get-in @lane [:value :results query]))
+          (let [result (get-in @lane [:value :results query])]
+            (when-not @active?
+              (vreset! active? true)
+              ;; A new lease receives a full response even if the show is
+              ;; paused. Ignore the old entry, allowing an equal new entry.
+              (when (and (= :fresh mode) (not (contains? @demand query)))
+                (vreset! cached-entry result))
+              (swap! demand update query (fnil inc 0))
+              (update-interest!))
+            (when-not (identical? @cached-entry result)
+              (when (and @cached-entry result) (vreset! cached-entry nil))
+              result)))
         :on-dispose (fn [_] (when @active? (release! query)))))))
 
 (rf/reg-sub :studio/remote

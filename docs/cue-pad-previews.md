@@ -88,6 +88,18 @@ starts where it ended and reuses its last prediction, so a cue costs one
 prediction per window rather than two. A chained window resyncs to the
 transport when its extrapolated beat drifts by 0.02 beat.
 
+When a constant-period millisecond saw's period is at least as long as the
+governed keyframe interval, the worker ends an interval that crosses a saw
+wrap at the edge. It predicts the last color just before the wrap and
+refreshes with two predictions on the next visible frame. This preserves the
+ramp and the reset when the keyframe interval matches the saw period. A
+shorter millisecond dimmer saw with constant color, full opacity, unity gain
+and no envelope can follow its private phase using two samples across
+one wrap for the whole interval. Cues with changing color, envelopes or HDR
+stay on ordinary keyframes. If a stop lands on a wrap, the zero-prediction
+hold uses the pre-wrap preview color. Play picks up from the held clock
+position.
+
 All readers of one committed frame (the Studio grids and the Push) share a
 budget of 32 predictions (`(cue-pads/manager {:samples-per-frame n})`). The
 first reader of a frame brings every leased cue up to date in one order; later
@@ -115,9 +127,10 @@ from the colour shown, so launching, pausing, releasing or ending a whole page
 at once keeps every pad lit. A held cue is normally
 refreshed on the next frame. If deferrals or drops continue for 16 frames, the
 sampler slows its keyframes one level (doubling the interval). It speeds up
-again after 32 calm frames when the steady demand, one prediction per cue per
-window, fits the budget at the faster level. Two full pages fit up to
-150 BPM (32 predictions per frame) and settle one level down above that;
+again after 32 calm frames when the estimated demand fits the budget at the
+faster level. The estimate counts one prediction per chained window, two
+per replayed window, and up to two additional predictions per eligible wrap.
+Two full pages fit up to 150 BPM (32 predictions per frame) and settle one level down above that;
 opening them can raise the level for about a second.
 
 Stopping the transport pauses every pad at the colour it shows, with no
