@@ -1,0 +1,8 @@
+Tolglow fixture d7e38a797dd16bce3c00e7599dd9ab3594f194e6
+Paired Afterglow b80b3452fd36fa34712bffc4abcf3521f6c6c5ee
+cd7790c6d28f9642bd88ed6b279a4c678122f7c27988952b0c9c84dd1eadff5c  resources/studio/js/main.js
+0a2e40918ab0f4ac72a340b882b302c374643841be59d0a334669ab7d0c85f64  resources/studio/timeline.css
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)

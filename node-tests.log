@@ -1,0 +1,27 @@
+✔ the observer tracks the shared window even with a separate eight-bar query (6.181627ms)
+✔ an ACK identifies its baseline when a subscription queues two full envelopes (0.830471ms)
+✔ an observer follows acknowledged full/patch tokens and records stale owner sources (5.001389ms)
+✔ an acknowledged patch replaces entries in large owner maps (7.202567ms)
+✔ the observer refuses to attribute a patch to the wrong base (0.670459ms)
+✔ a correctly positioned owner boundary can fail the phrase oracle by 118.875 pixels (1.193278ms)
+✔ both section lanes follow their acknowledged starts and reject a one-bar shift (0.835273ms)
+✔ motion diagnostics distinguish interpolation, hold and overshoot (0.95965ms)
+✔ stale acknowledgements alone cannot qualify motion below an owner beat (0.446571ms)
+✔ a duplicate ACK cannot renew the interpolation window (0.433624ms)
+✔ a nonfinite or repeated display frame cannot qualify a moved fraction (0.447255ms)
+✔ sum callbacks sharing a display timestamp across microtasks and exclude the edge frames (6.332392ms)
+✔ matched sampling catches brief control and document-focus changes without charging the observer (1.230203ms)
+✔ match the hidden / open / hidden bracket and average the two hidden statistics (1.975287ms)
+✔ withhold added time when a control or the fixture workload does not match (7.014375ms)
+✔ use the observed software replay as a layout smoke without attributing added time (0.676475ms)
+✔ compare owner and rendered beat progress using the measured read skew (0.562994ms)
+✔ report a slower open arm or an open stall with healthy hidden controls (0.46518ms)
+✔ require an independent owned foreground display receipt and allow a slower display than the tier (0.667799ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 150.920665
