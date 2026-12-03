@@ -1,0 +1,8 @@
+Production build and replay on Tolglow 407879273c21721b6db00a8c8104f606b8f5d759 and Afterglow 8c4cb0646dbf185c70d39b3b1cd267f87eb602e9
+[:studio] Build completed. (291 files, 209 compiled, 0 warnings, 259.79s)
+[:compute-worker] Build completed. (66 files, 12 compiled, 0 warnings, 44.23s)
+60ce7871424ea7a08cc81d6d8023c7f55f3bfb8250473ea78734bc9e9ec8bbfc  resources/studio/js/main.js
+ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69  resources/studio/compute/runtime/transport.js
+Validation input Tolglow base 89f3016ef8da53ec5ed237bcd6f33f3b02276576 and head 407879273c21721b6db00a8c8104f606b8f5d759, merged tree 55254c9ca50dd25ce25d20df955769add33a2b75, Afterglow 8c4cb0646dbf185c70d39b3b1cd267f87eb602e9
+Ran 129 tests containing 1995 assertions.
+0 failures, 0 errors.
