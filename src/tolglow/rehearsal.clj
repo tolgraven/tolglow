@@ -264,6 +264,16 @@
       (cond-> (assoc audio :time-ms t :capture {:run-id run-id})
         (seq stems) (assoc :stems stems)))))
 
+(defn- replay-control-value [model instance-id param value]
+  ;; The original version-one recorder stored every controller value as a
+  ;; double. Convert only integers whose original value is unambiguous.
+  (if (and (double? value)
+           (= :integer (get-in model [:instances instance-id :definition :params param :type]))
+           (< (Math/abs (double value)) 9007199254740992.0)
+           (== value (Math/rint (double value))))
+    (long value)
+    value))
+
 (defn- deliver!
   "Deliver what the recording holds up to beat at host time t: the agent's
   suggestion when a section line has passed (wait! blocks for it), stem
@@ -336,7 +346,11 @@
         [gesture-entries taken]
         (reduce (fn [[entries taken] {:keys [track row track-data] :as entry}]
                   (let [row-beat (first row)
-                        {:keys [value instance-id] :as command} (signal-tracks/replay-command entry)
+                        {:keys [value instance-id param] :as command} (signal-tracks/replay-command entry)
+                        value (if (= :ordered (get-in replay [:cursor :layout]))
+                                value
+                                (replay-control-value model instance-id param value))
+                        command (assoc command :value value)
                         address (:address track-data)
                         auto? (= :auto (get-in model [:instances instance-id :source :adapter]))]
                     [(conj entries {:label (str "Signal track " track) :beat row-beat :op :param/set

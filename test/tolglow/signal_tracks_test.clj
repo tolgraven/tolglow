@@ -182,11 +182,32 @@
       (let [take (rehearsal/run-take passage {:record-signals? true})
             bundle (:signal-tracks take)
             replay (rehearsal/run-take passage {:signal-tracks bundle})
-            rows (:rows (signal-tracks/track bundle track-id))
-            receipts (filter #(= (str "Signal track " track-id) (:label %)) (:gestures replay))]
+            track (signal-tracks/track bundle track-id)
+            rows (:rows track)
+            receipts (fn [take] (filter #(= (str "Signal track " track-id) (:label %)) (:gestures take)))
+            with-track (fn [hash track]
+                         {:recording (-> (:recording bundle)
+                                         (assoc :signal-tracks/version 1)
+                                         (dissoc :max-rows)
+                                         (assoc-in [:tracks track-id] hash))
+                          :tracks {hash track}})
+            ;; The archived producer used the Double row below for this same
+            ;; accepted command. Keep the digest emitted by that producer.
+            archived-track (assoc-in (dissoc track :row-order) [:rows 0 2] 0.0)
+            archived (with-track "sha256:7dc3ab582a005e29b50c899070f11ede4ad87ccc3bff4a00578519821805b926"
+                                 archived-track)
+            archived-replay (rehearsal/run-take passage {:signal-tracks archived})
+            rejected-track (assoc archived-track :rows [(assoc (first rows) 2 0.25)
+                                                        (assoc (first rows) 2 9007199254740992.0)])
+            rejected-replay (rehearsal/run-take passage
+                                               {:signal-tracks (with-track (signal-tracks/content-hash rejected-track)
+                                                                            rejected-track)})]
         (is (= [0] (mapv #(nth % 2) rows)))
-        (is (= [:accepted] (mapv :status receipts)))
-        (is (= (digests take) (digests replay)))))))
+        (is (= [[:accepted 0]] (mapv (juxt :status :value) (receipts replay))))
+        (is (= [[:accepted 0]] (mapv (juxt :status :value) (receipts archived-replay))))
+        (is (= (digests take) (digests replay) (digests archived-replay)))
+        (is (= [[:rejected 0.25] [:rejected 9007199254740992.0]]
+               (mapv (juxt :status :value) (receipts rejected-replay))))))))
 
 (deftest across-a-transport-stop-tracks-gain-no-beats-and-the-replay-holds-and-resumes
   (let [stopped (assoc (passage/concert 670 :b) :stops [{:beat 66.0 :hold-ms 2000.0}])
@@ -448,7 +469,16 @@
         (is (= :accepted (:status (deref reply 5000 nil))))
         (let [restored (recorder/bundle rt "archived")]
           (is (= bundle restored))
-          (is (instance? clojure.lang.PersistentQueue (get-in restored [:recording :attached-to :cue-order])))))
+          (is (instance? clojure.lang.PersistentQueue (get-in restored [:recording :attached-to :cue-order])))
+          (let [put (recorder/store! rt restored)]
+            ;; The caller can change its Date after off-owner preparation.
+            (.setTime ^java.util.Date (get-in restored [:recording :attached-to :captured-at]) 0)
+            (show/tick! rt 250.0)
+            (is (= :accepted (:status (deref put 5000 nil))))
+            (is (= bundle (recorder/bundle rt "archived"))))
+          (let [summary (first (recorder/recordings rt))]
+            (.setTime ^java.util.Date (get-in summary [:attached-to :captured-at]) 1)
+            (is (= bundle (recorder/bundle rt "archived"))))))
       (finally (show/stop! rt)))))
 
 (defn- version-one-fixture [layout]

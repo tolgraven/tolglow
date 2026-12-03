@@ -32,7 +32,7 @@
             [tolglow.transit :as wire])
   (:import (java.nio.charset StandardCharsets)
            (java.security MessageDigest)
-           (java.util HexFormat)))
+           (java.util Date HexFormat)))
 
 (def version 2)
 
@@ -501,17 +501,34 @@
            :control (id? (nth payload 4))
            :port (or (not archived-order?) (boolean? (nth payload 4)))))))
 
-(defn- portable-data? [value depth archived?]
+(defn- portable-data? [value depth mode]
   (and (< depth 128)
        (cond
          (or (nil? value) (string? value) (keyword? value) (boolean? value) (char? value) (uuid? value)) true
-         (and archived? (or (instance? java.util.Date value) (bytes? value))) true
+         (instance? Date value) (#{:archive :attachment} mode)
+         (bytes? value) (= :archive mode)
          (number? value) (finite? value)
-         (and (map? value) (or (not (record? value)) (and archived? (wire/color-value? value))))
-         (every? (fn [[key child]] (and (portable-data? key (inc depth) archived?)
-                                       (portable-data? child (inc depth) archived?))) value)
-         (or (vector? value) (set? value) (list? value)) (every? #(portable-data? % (inc depth) archived?) value)
+         (and (map? value) (or (not (record? value)) (and (= :archive mode) (wire/color-value? value))))
+         (every? (fn [[key child]] (and (portable-data? key (inc depth) mode)
+                                       (portable-data? child (inc depth) mode))) value)
+         (or (vector? value) (set? value) (list? value)) (every? #(portable-data? % (inc depth) mode) value)
          :else false)))
+
+(defn- copy-attachment [value]
+  (cond
+    (instance? Date value) (.clone ^Date value)
+    (map? value) (reduce-kv (fn [copied k v] (assoc copied (copy-attachment k) (copy-attachment v)))
+                            (if (record? value) value (empty value)) value)
+    (vector? value) (mapv copy-attachment value)
+    (instance? clojure.lang.PersistentQueue value) (into (empty value) (map copy-attachment) value)
+    (list? value) (apply list (map copy-attachment value))
+    (set? value) (into (empty value) (map copy-attachment) value)
+    :else value))
+
+(defn copy-recording-attachment
+  "Detach the attachment's legacy Date values from a signal-store boundary."
+  [recording]
+  (update recording :attached-to copy-attachment))
 
 (defn- valid-track-data? [track layout archived?]
   (boolean
@@ -531,7 +548,7 @@
           :control (let [{:keys [adapter param]} (:address track)] (and (id? adapter) (id? param)))
           :event (and (map? (:template track)) (keyword? (get-in track [:template :type])))
           :port (or (nil? (:address track)) (map? (:address track))))
-        (portable-data? (dissoc track :rows :row-order) 0 archived?))))
+        (portable-data? (dissoc track :rows :row-order) 0 (if archived? :archive :put)))))
 
 (defn valid-track? [track]
   (and (map? track) (valid-track-data? track (track-layout track) true)))
@@ -544,11 +561,14 @@
   (and (string? hash) (re-matches #"sha256:[0-9a-f]{64}" hash)))
 
 (defn- check-recording! [recording tracks archived?]
-  (let [{:keys [id tempo max-rows] refs :tracks} recording]
+  (let [{:keys [id tempo max-rows] refs :tracks} recording
+        mode (if archived? :archive :put)]
     (when-not (and (map? recording) (#{1 version} (:signal-tracks/version recording))
                    (recording-id? id) (attachment? (:attached-to recording))
                    (every? #(nat-int? (get recording %)) [:frames :frames-dropped :tempo-dropped :sources-dropped])
-                   (boolean? (:truncated? recording)) (portable-data? (dissoc recording :tracks :tempo) 0 archived?))
+                   (boolean? (:truncated? recording))
+                   (portable-data? (dissoc recording :tracks :tempo :attached-to) 0 mode)
+                   (portable-data? (:attached-to recording) 1 (if archived? :archive :attachment)))
       (fail! "Expected a supported signal recording version" {:id id}))
     (when-not (and (map? refs) (<= (count refs) max-tracks))
       (fail! "A recording holds at most 256 tracks" {:id id}))
@@ -558,7 +578,7 @@
         (fail! "A recording names a track the bundle does not hold" {:track track-id :hash hash})))
     (let [layout (recording-layout recording tracks)]
       (when-not (and (vector? tempo) (<= (count tempo) max-tempo-segments)
-                     (every? tempo-segment? tempo) (portable-data? tempo 0 archived?)
+                     (every? tempo-segment? tempo) (portable-data? tempo 0 mode)
                      (or (= :beat layout)
                          (and (pos-int? max-rows) (<= max-rows max-max-rows)
                               (or (seq tempo) (empty? refs))
@@ -630,7 +650,8 @@
   [model id]
   (let [{:keys [recordings tracks]} (stored model)]
     (when-let [recording (get recordings id)]
-      {:recording recording :tracks (select-keys tracks (vals (:tracks recording)))})))
+      {:recording (copy-recording-attachment recording)
+       :tracks (select-keys tracks (vals (:tracks recording)))})))
 
 (defn- check-saved-state! [{:keys [recordings tracks] :as state}]
   (when-not (and (map? state) (every? #{:recordings :tracks} (keys state))
@@ -681,7 +702,8 @@
     (update-in model [:extensions state-key]
                (fn [state]
                  (check-saved-state! state)
-                 (with-meta state {::entry-sizes (measure-store state false)})))
+                 (let [state (update state :recordings update-vals copy-recording-attachment)]
+                   (with-meta state {::entry-sizes (measure-store state false)}))))
     model))
 
 (defn put-operation? [operation]
@@ -694,6 +716,7 @@
   (case op
     (:put "put") (do (check-bundle! bundle false)
                      (let [{:keys [recording tracks]} bundle
+                           recording (copy-recording-attachment recording)
                            sizes (measure-store {:recordings {(:id recording) recording} :tracks tracks} true)]
                        (check-order! recording tracks)
                        (verify-hashes! tracks)

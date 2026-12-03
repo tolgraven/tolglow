@@ -126,7 +126,8 @@
   (let [model (committed-model runtime)
         {:keys [recordings tracks]} (signal-tracks/stored model)]
     (mapv (fn [[id recording]]
-            (assoc (select-keys recording [:id :attached-to :frames :frames-dropped :truncated?])
+            (assoc (signal-tracks/copy-recording-attachment
+                    (select-keys recording [:id :attached-to :frames :frames-dropped :truncated?]))
                    :tracks (mapv (fn [[track-id hash]]
                                    (let [track (get tracks hash)]
                                      (assoc (select-keys track [:kind :unit :range :dropped :truncated?])
