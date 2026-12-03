@@ -1,0 +1,13 @@
+:edge {:cases 10080, :duplicate-distance-cases 2880, :probe-cases 6488}
+:replay {:matched [{:frame 0, :packets 18, :events 0, :material-blocks 1, :compact-bytes 272448} {:frame 1, :packets 18, :events 26, :material-blocks 1, :compact-bytes 272448} {:frame 2, :packets 18, :events 28, :material-blocks 1, :compact-bytes 272448} {:frame 3, :packets 18, :events 26, :material-blocks 1, :compact-bytes 272448} {:frame 4, :packets 18, :events 23, :material-blocks 1, :compact-bytes 272448} {:frame 5, :packets 18, :events 27, :material-blocks 1, :compact-bytes 272448} {:frame 6, :packets 18, :events 30, :material-blocks 1, :compact-bytes 272448} {:frame 7, :packets 18, :events 49, :material-blocks 1, :compact-bytes 272448} {:frame 8, :packets 18, :events 31, :material-blocks 1, :compact-bytes 272448} {:frame 9, :packets 18, :events 27, :material-blocks 1, :compact-bytes 272448} {:frame 10, :packets 18, :events 32, :material-blocks 1, :compact-bytes 272448} {:frame 11, :packets 18, :events 27, :material-blocks 1, :compact-bytes 272448} {:frame 12, :packets 18, :events 31, :material-blocks 1, :compact-bytes 272448} {:frame 13, :packets 18, :events 27, :material-blocks 1, :compact-bytes 272448} {:frame 14, :packets 18, :events 42, :material-blocks 1, :compact-bytes 272448} {:frame 15, :packets 18, :events 35, :material-blocks 1, :compact-bytes 272448}], :counts {:radial-pairs 118272, :duplicate-distance-pairs 52053, :duplicate-hits 17381, :duplicate-probes 0}, :packet-sha256 "a73a8ba1d1ca09b1b6e49e23e0da124bf97d8d193d5770f77d79bdf8cc5dd811"}
+
+Testing afterglow.spatial-test
+
+Testing afterglow.spatial-field-test
+
+Testing afterglow.spatial.beam-test
+
+Testing afterglow.render.hdr-test
+
+Ran 68 tests containing 1144 assertions.
+0 failures, 0 errors.
