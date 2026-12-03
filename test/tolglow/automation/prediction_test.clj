@@ -559,7 +559,8 @@
           (is (= :unresolved-id (:code refused)))
           (is (= (json/read-str (json/write-str refused)) (json/read-str (:body (preview-post invalid))))))
         (is (= "unavailable" (get (json/read-str (:body (preview-post (assoc controls :cue-id "unknown-cue")))) "status")))
-        (is (= "invalid-look-preview" (get (json/read-str (:body (preview-post (assoc controls :extra true))) "code")))
+        (let [invalid (json/read-str (:body (preview-post (assoc controls :extra true))))]
+          (is (= "invalid-look-preview" (get invalid "code"))))
         (is (= "ok" (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [{:ms 125}]) {}) "status")))
         (with-redefs-fn {#'observation/max-look-preview-bytes 128}
           #(let [result (inspect)]
