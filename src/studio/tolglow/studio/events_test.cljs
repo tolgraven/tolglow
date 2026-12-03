@@ -116,7 +116,7 @@
         id "1700000000000-c8e35707-2d38-4f2c-a01f-e1c03df9ca54"
         entry {:id id :captured-at-ms 1700000000000 :bytes 8192}
         db (assoc-in db [:show-checkpoints :catalog :timeline]
-                     {:enabled? true :entries [entry] :retain 3 :interval-ms 60000 :restorable? true})
+                     {:enabled? true :entries [entry] :retain 3 :interval-ms 60000})
         confirming (transition db [:checkpoints/confirm :restore id])
         requested (transition (:db confirming) [:checkpoints/submit])
         markup (renderToStaticMarkup (r/as-element [checkpoints/panel (checkpoints/view-props db)]))]
@@ -126,8 +126,6 @@
     (is (nil? (:studio/http confirming)))
     (is (= (assoc checkpoint-owner :kind :timeline :checkpoint-id id) (get-in requested [:studio/http :body])))
     (is (nil? (:studio/http (transition (assoc-in (:db confirming) [:show-checkpoints :catalog :timeline :entries] [])
-                                       [:checkpoints/submit]))))
-    (is (nil? (:studio/http (transition (assoc-in (:db confirming) [:show-checkpoints :catalog :timeline :restorable?] false)
                                        [:checkpoints/submit]))))))
 
 (def show-folder {:id "5f0c3c1e-0000-4000-8000-000000000001" :file ".tolglow-folder-id"

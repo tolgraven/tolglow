@@ -258,25 +258,25 @@
     (catch Exception error
       (when @open? (swap! status assoc :last-error (ex-message error))))))
 
-(def ^:private timeline-directory-name "timeline")
-
-(def ^:private timeline-id-pattern #"([0-9]{1,15})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+(def ^:private timeline-file-pattern
+  #"timeline-(([0-9]{1,15})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.transit")
 
 (def ^:private no-follow-links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 
-(defn- timeline-directory [directory show-id]
-  (io/file (show-directory directory show-id) timeline-directory-name))
+(defn- local-timeline-directory [directory show-id]
+  (let [^java.io.File file (show-directory directory show-id)]
+    (when (Files/isDirectory (.toPath file) no-follow-links) file)))
 
 (defn- timeline-entry [^java.io.File file]
-  (when-let [[_ id] (re-matches #"(.+)\.transit" (.getName file))]
-    (when-let [[_ timestamp] (re-matches timeline-id-pattern id)]
-      (when (Files/isRegularFile (.toPath file) no-follow-links)
-        {:id id :captured-at-ms (Long/parseLong timestamp) :bytes (.length file) :file file}))))
+  (when-let [[_ id timestamp] (re-matches timeline-file-pattern (.getName file))]
+    (when (Files/isRegularFile (.toPath file) no-follow-links)
+      {:id id :captured-at-ms (Long/parseLong timestamp) :bytes (.length file) :file file})))
 
 (defn- timeline-entries [directory show-id]
-  (->> (.listFiles ^java.io.File (timeline-directory directory show-id))
-       (keep timeline-entry)
-       (sort-by (juxt :captured-at-ms :id) #(compare %2 %1))))
+  (when-let [^java.io.File local (local-timeline-directory directory show-id)]
+    (->> (.listFiles local)
+         (keep timeline-entry)
+         (sort-by (juxt :captured-at-ms :id) #(compare %2 %1)))))
 
 (defn timeline-status [{:keys [directory timeline status]} show-id]
   (merge {:enabled? (some? timeline)
@@ -286,19 +286,26 @@
          (when-let [error (:timeline-error @status)] {:last-error error})))
 
 (defn timeline-file [{:keys [directory]} show-id id]
-  (when (and (string? id) (re-matches timeline-id-pattern id))
-    (some-> (io/file (timeline-directory directory show-id) (str id ".transit")) timeline-entry :file)))
+  (let [name (when (string? id) (str "timeline-" id ".transit"))]
+    (when (and name (re-matches timeline-file-pattern name))
+      (when-let [local (local-timeline-directory directory show-id)]
+        (:file (timeline-entry (io/file local name)))))))
 
 (defn- capture-timeline! [{:keys [directory status open? active? timeline]} capture! publish!]
   (try
     (when (and @open? @active?)
       (let [captured-at-ms (System/currentTimeMillis)]
         (when-let [{:keys [show-id source] :as captured} (capture!)]
-          (let [file (io/file (timeline-directory directory show-id)
-                              (str captured-at-ms "-" (UUID/randomUUID) ".transit"))]
+          (let [^java.io.File folder (show-directory directory show-id)
+                _ (Files/createDirectories (.toPath folder) (make-array FileAttribute 0))
+                local (or (local-timeline-directory directory show-id)
+                          (throw (ex-info "Checkpoint timeline requires a local recovery directory" {})))
+                file (io/file local (str "timeline-" captured-at-ms "-" (UUID/randomUUID) ".transit"))]
             (when (write-source! file source
-                    (fn [replace!] (publish! captured #(when @open? (replace!)))))
-              (doseq [{:keys [^java.io.File file]} (drop (:retain timeline) (timeline-entries directory show-id))]
+                    (fn [replace!]
+                      (publish! captured #(when (and @open? (local-timeline-directory directory show-id)) (replace!)))))
+              (doseq [{:keys [^java.io.File file]} (drop (:retain timeline) (timeline-entries directory show-id))
+                      :while (local-timeline-directory directory show-id)]
                 (Files/deleteIfExists (.toPath file)))
               (swap! status dissoc :timeline-error))))))
     (catch Exception error
@@ -340,18 +347,13 @@
 (defn status [owner]
   (merge (select-keys owner [:enabled? :interval-ms]) (some-> owner :status deref)))
 
-(defn- fixed-checkpoint-path? [directory ^java.io.File file]
+(defn- reserved-checkpoint-path? [directory ^java.io.File file]
   (when-let [^java.io.File parent (some-> file .getParentFile)]
-    (and (contains? #{"recovery.transit" "manual.edn" prior-name} (.getName file))
-         (re-matches #"[0-9a-f]{64}" (.getName parent))
-         (= directory (.getParentFile parent)))))
-
-(defn- timeline-path? [directory ^java.io.File file]
-  (let [^java.io.File parent (.getParentFile file)
-        ^java.io.File show-directory (some-> parent .getParentFile)]
-    (and show-directory (= timeline-directory-name (.getName parent))
-         (re-matches #"[0-9a-f]{64}" (.getName show-directory))
-         (= directory (.getParentFile show-directory)))))
+    (let [name (.getName file)]
+      (and (or (contains? #{"recovery.transit" "manual.edn" prior-name} name)
+               (re-matches timeline-file-pattern name))
+           (re-matches #"[0-9a-f]{64}" (.getName parent))
+           (= directory (.getParentFile parent))))))
 
 (defn manual-path! [{:keys [directory]} path]
   (let [file (.getAbsoluteFile (io/file path))
@@ -359,8 +361,8 @@
         ;; An atomic move replaces the final directory entry, even if it is a symlink.
         destination (when-let [parent (.getParentFile file)]
                       (io/file (.getCanonicalFile parent) (.getName file)))]
-    (when (some #(or (fixed-checkpoint-path? directory %) (timeline-path? directory %))
-                (keep identity [destination (.getCanonicalFile file)]))
+    (when (or (reserved-checkpoint-path? directory destination)
+              (reserved-checkpoint-path? directory (.getCanonicalFile file)))
       (throw (ex-info "This path is reserved for show recovery" {:code :reserved-recovery-path}))))
   path)
 

@@ -458,11 +458,15 @@
 (deftest timeline-restores-exact-offline-state-and-retains-later-checkpoints
   (with-directory
     (fn [directory]
-      (let [audio-opens (atom 0)
+      (let [input-opens (atom [])
             options {:workspace-options nil :workers 1 :defer-recovery? true
-                     :model (assoc-in (demo/model) [:integrations :audio-capture]
-                                      {:version 1 :config {:default? true} :capture-wanted? true})
-                     :audio-options {:open-source! (fn [_] (swap! audio-opens inc) nil)}
+                     :model (assoc (demo/model) :integrations
+                                   {:audio-capture {:version 1 :config {:default? true} :capture-wanted? true}
+                                    :sync {:version 1 :wanted? true :config {:selected-source :midi-clock
+                                                                         :midi {:enabled? true :input-index 0
+                                                                                :expected-input-name "Injected MIDI"}}}})
+                     :audio-options {:open-source! (fn [_] (swap! input-opens conj :audio) nil)}
+                     :sync-options {:midi-factory (fn [& _] (swap! input-opens conj :sync) nil)}
                      :recovery {:directory directory :enabled? false :timeline {:interval-ms 450 :retain 3}}}
             runtime (show/start! options (constantly nil))
             identity #(select-keys (show/recovery-status runtime) [:runtime-id :show-id :epoch])
@@ -508,6 +512,7 @@
                                                                            (:id (first (entries))))
                                               model (some-> file recovery/read-source persistence/read-string :model)]
                                           (= 0.8 (get-in model [:instances ice :params :level]))))))
+                (reset! (:active? @(:recovery runtime)) false)
                 (let [later-id (:id (first (entries)))
                       handler (studio/handler runtime)
                       headers {"accept" "application/transit+json" "content-type" "application/transit+json"}
@@ -516,7 +521,7 @@
                                 (let [response (handler {:request-method :post :uri "/api/show/checkpoints/restore" :headers headers
                                                          :body (java.io.StringReader. (wire/encode (assoc owner :kind :timeline :checkpoint-id id)))})]
                                   [(:status response) (wire/decode (:body response))]))]
-                  (is (= {:enabled? true :interval-ms 450 :retain 3 :restorable? true}
+                  (is (= {:enabled? true :interval-ms 450 :retain 3}
                          (dissoc (:timeline (catalog)) :entries)))
                   (is (empty? (:checkpoints (catalog))))
                   (is (= [0.6 0.8] [(level :ember) (level :ice)]))
@@ -529,20 +534,61 @@
                   (is (= :accepted (:status (deref (show/load-timeline-checkpoint! runtime later-id) 5000 {}))))
                   (is (= [0.6 0.8] [(level :ember) (level :ice)]))
                   (is (connections/restart-requested? (:connections runtime) :audio))
-                  (is (= 0 @audio-opens))
+                  (is (connections/restart-requested? (:connections runtime) :sync))
+                  (is (empty? @input-opens))
+                  (show/activate-recovery! runtime)
                   (is (await-result #(and (= 3 (count (entries))) (not-any? (comp #{first-id} :id) (entries)))))
                   (is (apply >= (map :captured-at-ms (entries))))
                   (reset! later-ids (set (map :id (entries))))))))
           (finally (show/stop! runtime)))
         (let [options (-> options (assoc-in [:recovery :timeline] nil) (dissoc :model))
-              preview (show/start! options (constantly nil))
-              live (show/start! options (constantly {:send! (fn [& _]) :close! (fn [])}))]
+              packets (atom [])
+              runtime (show/start! options
+                                   (constantly {:send! (fn [universes _]
+                                                         (when-let [^bytes packet (get universes 1)]
+                                                           (swap! packets conj (bit-and 255 (aget packet 0)))))
+                                                :close! (fn [])}))]
           (try
-            (let [{:keys [enabled? entries]} (:timeline (show/recovery-status preview))]
+            (let [{:keys [timeline show-id]} (show/recovery-status runtime)
+                  {:keys [enabled? entries]} timeline
+                  id (:id (first entries))
+                  file (recovery/timeline-file @(:recovery runtime) show-id id)
+                  {:keys [model frame-output]} (persistence/read-string (recovery/read-source file))
+                  saved-dimmer (get-in frame-output [:universes 1 0])]
               (is (false? enabled?))
               (is (= 3 (count entries)))
               (is (some @later-ids (map :id entries)))
-              (is (false? (get-in (show/recovery-status live) [:timeline :restorable?])))
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without a lighting output"
-                                    (show/load-timeline-checkpoint! live (:id (first entries))))))
-            (finally (show/stop! preview) (show/stop! live))))))))
+              ;; Mark the archived packet to distinguish it from a fresh render.
+              (recovery/write-source! file (persistence/write-string model (assoc-in frame-output [:universes 1 0] 253)))
+              (is (= :accepted (:status (deref (show/load-timeline-checkpoint! runtime id) 5000 {}))))
+              (is (await-result #(some #{saved-dimmer} @packets)))
+              (is (pos? saved-dimmer))
+              (is (not-any? #{253} @packets))
+              (is (empty? @input-opens)))
+            (finally (show/stop! runtime))))))))
+
+(deftest timeline-never-scans-or-prunes-a-symlinked-show-directory
+  (with-directory
+    (fn [root]
+      (let [directory (io/file root "recovery")
+            show-id :timeline-test
+            slot (recovery/show-directory directory show-id)
+            outside (io/file root "outside")
+            id "1700000000000-c8e35707-2d38-4f2c-a01f-e1c03df9ca54"
+            archived (io/file outside (str "timeline-" id ".transit"))
+            options (recovery/options {:enabled? false :directory directory :timeline {:interval-ms 25 :retain 1}})]
+        (io/make-parents archived)
+        (io/make-parents slot)
+        (spit archived "keep these bytes")
+        (Files/createSymbolicLink (.toPath slot) (.toPath outside) (make-array FileAttribute 0))
+        (let [owner (recovery/start! options true (constantly {:show-id show-id :source "new snapshot"})
+                                     (fn [_ publish!] (publish!)))]
+          (try
+            (is (await-result #(:last-error (recovery/timeline-status owner show-id))))
+            (is (empty? (:entries (recovery/timeline-status owner show-id))))
+            (is (nil? (recovery/timeline-file owner show-id id)))
+            (is (= [(.getName archived)] (vec (.list outside))))
+            (is (= "keep these bytes" (slurp archived)))
+            (finally
+              (recovery/close! owner)
+              (io/delete-file slot))))))))

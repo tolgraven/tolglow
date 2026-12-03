@@ -170,7 +170,7 @@
     (catch clojure.lang.ExceptionInfo error
       (let [code (:code (ex-data error))]
         (if (#{:legacy-busy :legacy-resolved :legacy-unavailable :show-stopped
-               :timeline-preview-only :timeline-unavailable} code)
+               :timeline-unavailable} code)
           {:status :rejected :code code :message (ex-message error)}
           (throw error))))
     (catch java.io.IOException error

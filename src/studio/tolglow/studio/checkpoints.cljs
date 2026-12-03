@@ -151,9 +151,7 @@
        (nil? (get-in db [:show-checkpoints :operation]))
        (or (and (= :restore action) (checkpoint-name kind))
            (and (= :discard action) (contains? dismissible kind)))
-       (let [current (catalog db)]
-         (and (or (not (string? kind)) (get-in current [:timeline :restorable?]))
-              (checkpoint-entry current kind)))))
+       (checkpoint-entry (catalog db) kind)))
 
 (rf/reg-event-db :checkpoints/confirm
   (fn [db [_ action kind]]
@@ -285,7 +283,8 @@
          "active show, including unsaved changes, and no other show folder will offer it.")
     (if (string? kind)
       [:<> "Restore the timeline checkpoint from " (timestamp (:captured-at-ms entry))
-       "? This replaces the active show and its edit history, including unsaved changes."]
+       "? This replaces the active show and its edit history, including unsaved changes. "
+       "Lighting output follows the restored show on its next rendered frame."]
       (str "Restore " (checkpoint-name kind) "? This replaces the active show, including unsaved changes."))))
 
 (defn folder-explanation
@@ -367,7 +366,7 @@
              [:button.button {:type "button" :on-click #(rf/dispatch [:show-folder/close-notice (notice-key folder :legacy)])}
               "Later"]]])]))))
 
-(defn- timeline-view [{:keys [enabled? entries retain interval-ms restorable? capture-error?]} busy?]
+(defn- timeline-view [{:keys [enabled? entries retain interval-ms capture-error?]} busy?]
   [:section.show-folder-info {:aria-labelledby "checkpoint-timeline-title"}
    [:h3#checkpoint-timeline-title "Checkpoint timeline"]
    (if enabled?
@@ -380,8 +379,6 @@
                          (str (.toFixed (/ kib 1024) 1) " MiB on disk"))]))
    (when capture-error?
      [:p.small.checkpoint-error {:role "status"} "The latest checkpoint could not be saved."])
-   (when-not restorable?
-     [:p.small.muted "Open the show in preview to restore a timeline checkpoint."])
    (when (seq entries)
      [:ol.checkpoint-list
       (for [{:keys [id captured-at-ms]} entries]
@@ -389,7 +386,7 @@
         [:li.checkpoint-row
          [:div (timestamp captured-at-ms)]
          [:button.button {:type "button" :aria-label (str "Restore checkpoint from " (.toLocaleString (js/Date. captured-at-ms)))
-                          :disabled (or (boolean busy?) (not restorable?))
+                          :disabled (boolean busy?)
                           :on-click #(rf/dispatch [:checkpoints/confirm :restore id])} "Restore"]])])])
 
 (defn view-props [db]

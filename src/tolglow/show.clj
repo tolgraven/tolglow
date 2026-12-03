@@ -4655,6 +4655,7 @@
    (let [frame-start-ns (System/nanoTime)
          retired (volatile! []) candidates (volatile! []) retired-devices (volatile! [])
          restored-generation (volatile! nil) restarted-generation (volatile! nil)
+         timeline-restored? (volatile! false)
          restoring-device (volatile! nil)
          committed-fault-events (volatile! [])
          author-request (volatile! nil)
@@ -4731,7 +4732,8 @@
                                             (first (filter (comp #{:param/changed} :type) (:events result))))]
                         (when-let [candidate (:candidate result)]
                           (vswap! retired conj (connections/commit-restore! (:connections runtime) candidate))
-                          (when-not (get-in message [:payload :timeline-restore?])
+                          (if (get-in message [:payload :timeline-restore?])
+                            (vreset! timeline-restored? true)
                             (vreset! restored-generation (:generation (connections/status (:connections runtime)))))
                           (let [{:keys [session-id lease after-restore!]} authority]
                             (vreset! restoring-device (when after-restore! (assoc authority :receipt reply)))
@@ -4899,17 +4901,20 @@
                                            (:events committed) fired-outcomes)
                     (catch Exception error
                       (swap! (:state runtime) assoc-in [:status :sync-error] (error-data error)))))
-             (try (if (:independent-output? runtime)
-                    (when-not (get-in next-state [:status :error])
-                      (output-scheduler/complete! (:publisher runtime)
-                                                  (cond-> presentation-token
-                                                    output-slot (assoc :show-time-ms (get-in next-state [:model :time-ms])
-                                                                       :beat (get-in next-state [:model :transport :beat])))
-                                                  (assoc (:output next-state) :safety-state (get-in next-state [:output :fog-demands]))))
-                    (send-output! runtime (get-in next-state [:output :universes]) (get-in next-state [:model :frame-number] 0)
-                                  (get-in next-state [:output :fog-demands])))
-                  (catch Exception error
-                    (swap! (:state runtime) assoc-in [:status :output-error] (error-data error))))
+             ;; The restored snapshot can supply a preview. The next regular
+             ;; frame renders fresh data for the current physical output owner.
+             (when-not @timeline-restored?
+               (try (if (:independent-output? runtime)
+                      (when-not (get-in next-state [:status :error])
+                        (output-scheduler/complete! (:publisher runtime)
+                                                    (cond-> presentation-token
+                                                      output-slot (assoc :show-time-ms (get-in next-state [:model :time-ms])
+                                                                         :beat (get-in next-state [:model :transport :beat])))
+                                                    (assoc (:output next-state) :safety-state (get-in next-state [:output :fog-demands]))))
+                      (send-output! runtime (get-in next-state [:output :universes]) (get-in next-state [:model :frame-number] 0)
+                                    (get-in next-state [:output :fog-demands])))
+                    (catch Exception error
+                      (swap! (:state runtime) assoc-in [:status :output-error] (error-data error)))))
              ;; After the frame is handed to output, so the fold never delays it.
              (when-not restored? (observe-committed! runtime (:model next-state)))
              (let [observers (vals @(:observers runtime))
@@ -5043,7 +5048,9 @@
                                _ (venue-fog/validate-saved! (:model document))
                                restored-before (persistence/thaw before document)
                                restored (calibration/disarm-restored restored-before)
-                               frame-output (when-not calibration-armed? (:frame-output document))
+                               frame-output (when-not (or calibration-armed?
+                                                          (and timeline-restore? (get-in runtime [:sink :send!])))
+                                              (:frame-output document))
                                prepared (connections/prepare-restore (:connections runtime) restored)
                                _ (vreset! candidate prepared)
                                {model :model result :result}
@@ -6202,8 +6209,7 @@
                             (into [:recovery :named :prior] (keys recovery/legacy-kinds)))]
       (cond-> (assoc (merge status identity) :runtime-id (:id runtime)
                      :checkpoints checkpoints :available (set (keys checkpoints))
-                     :timeline (assoc (recovery/timeline-status owner show-id)
-                                      :restorable? (nil? (get-in runtime [:sink :send!]))))
+                     :timeline (recovery/timeline-status owner show-id))
         (not= show-id (get-in status [:last-saved :show-id])) (dissoc :last-saved)
         (:show-folder runtime) (assoc :folder (:show-folder runtime))))))
 
@@ -6320,15 +6326,13 @@
          (import-checkpoint! runtime show-id epoch checkpoint receipt-id))))))
 
 (defn load-timeline-checkpoint!
-  "Restore an exact retained snapshot in preview, including its committed edit
-  tree. The normal import validation and epoch fence apply. Saved audio and sync
-  requests stay stopped. The selected file and newer snapshots remain available
-  under the usual retention limit. See recovery-status for IDs and identity."
+  "Restore an exact retained snapshot and its committed edit tree. The normal
+  import validation and epoch fence apply. Saved audio and sync requests stay
+  stopped. A live sink receives newly rendered frames from the restored model.
+  See recovery-status for retained IDs and identity."
   ([runtime id] (load-timeline-checkpoint! runtime id nil nil))
   ([runtime id expected receipt-id]
    (require-off-owner-import! runtime)
-   (when (get-in runtime [:sink :send!])
-     (throw (ex-info "Restore timeline checkpoints in a preview show without a lighting output" {:code :timeline-preview-only})))
    (let [{:keys [show-id epoch]} (capture-checkpoint-identity runtime expected)
          owner (some-> (:recovery runtime) deref)
          selected (when owner
