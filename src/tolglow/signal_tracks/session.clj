@@ -124,6 +124,7 @@
                    (= cue-id (:id (cue runtime (:cue-id command)))) (= identity (identity-of runtime)))
             (let [launch-id (:command-id command)
                   writer (try (recorder/attach-run! runtime {:id id :launch-command-id launch-id :sources (:sources capture)
+                                                            :record-gestures? (contains? (:sources capture) :control)
                                                             ::recorder/abandon (abandon-writer runtime state id)})
                               (catch Exception error (end-capture! state capture :failed (ex-message error)) nil))]
               (if writer

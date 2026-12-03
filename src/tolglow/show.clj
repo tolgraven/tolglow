@@ -4743,6 +4743,7 @@
                  draft-view (atom draft-initial)
                  video-admissions (volatile! (:video-admissions before))
                  owner-runtime (assoc runtime ::draft-view draft-view)
+                 record-gestures? (some :record-gestures? (vals @(:observers runtime)))
                  [model receipts restored? restored-output processed held]
                  (reduce
                   (fn [[model receipts restored? restored-output processed held :as acc] {:keys [reply authority] :as message}]
@@ -4764,7 +4765,19 @@
                       (let [command (when (= :command (:type message)) (:payload message))
                             ;; The reducer supplies the committed edit or rollback value.
                             gesture-write (when (#{:gesture/sample :gesture/cancel :history/set-vector} (:op command))
-                                            (first (filter (comp #{:param/changed} :type) (:events result))))]
+                                            (first (filter (comp #{:param/changed} :type) (:events result))))
+                            gesture-write (if (and record-gestures? gesture-write (:operator-id authority)
+                                                   (#{:gesture/sample :gesture/cancel} (:op command))
+                                                   (nil? (:component command)))
+                                            (let [{:keys [cue-id definition]} (get-in model [:instances (:instance-id gesture-write)])
+                                                  schema (get-in definition [:params (:param gesture-write)])
+                                                  accepted (get-in result [:model :control :history (get-in result [:ack :command-id])])]
+                                              (if (and (:operator-id accepted) (#{:number :integer} (:type schema)))
+                                                (assoc gesture-write
+                                                       ::signal-tracks/target {:cue-id cue-id :schema (select-keys schema [:type :bounds :unit])}
+                                                       ::signal-tracks/owner (select-keys accepted [:command :operator-id]))
+                                                gesture-write))
+                                            gesture-write)]
                         (when-let [candidate (:candidate result)]
                           (vswap! retired conj (connections/commit-restore! (:connections runtime) candidate))
                           (if (get-in message [:payload :timeline-restore?])
@@ -4973,8 +4986,18 @@
                   (:events committed) (:deliveries committed) trace)))
              (when @reactive-error
                (swap! (:state runtime) assoc-in [:status :reactive-error] @reactive-error))
-             (doseq [observer (vals @(:observers runtime))]
-               ((:frame! observer) @(:state runtime)))
+             (let [gesture-writes (when record-gestures?
+                                    (into {} (keep (fn [[_ ack _ replayed? write]]
+                                                     (when (and (not replayed?) (::signal-tracks/target write)
+                                                                (= :accepted (:status ack))
+                                                                (= (:epoch ack) (get-in next-state [:model :epoch])))
+                                                       [(:command-id ack) (assoc (::signal-tracks/owner write)
+                                                                                 :ack ack :write (dissoc write ::signal-tracks/owner))])))
+                                          receipts))]
+               (doseq [observer (vals @(:observers runtime))]
+                 ((:frame! observer) (cond-> @(:state runtime)
+                                       (and (:record-gestures? observer) (seq gesture-writes))
+                                       (assoc ::signal-tracks/gesture-writes gesture-writes)))))
              (let [elapsed (/ (- (System/nanoTime) frame-start-ns) 1.0e6)
                    defer? (cue-pads/govern! (:cue-pad-previews runtime) elapsed (/ 1000.0 (:frame-rate runtime)))]
                (when-let [sampling @sampling-session]

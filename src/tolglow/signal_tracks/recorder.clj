@@ -12,8 +12,8 @@
     (tracks/summary runtime \"set-2026-11-28\" \"stem/bass/level\" {:grid {:beats 1}})
 
   The recorder is a show frame observer. Under the owner lock it only offers
-  the committed model, an immutable value, to a bounded queue; it never
-  waits. One owned thread folds the queue with
+  the committed model and optional gesture writes to a bounded queue; it
+  never waits. One owned thread folds the queue with
   `tolglow.signal-tracks/observe`. A frame the full queue refuses is counted
   and marks the recording truncated; a blocked writer never delays a frame."
   (:require [tolglow.show :as show]
@@ -24,7 +24,8 @@
 (def default-queue-capacity 1024)
 
 (defn- attach-writer!
-  [runtime {:keys [id queue-capacity before-fold ::abandon] :or {queue-capacity default-queue-capacity}}
+  [runtime {:keys [id queue-capacity before-fold record-gestures? sources ::abandon]
+            :or {queue-capacity default-queue-capacity sources signal-tracks/track-sources}}
    start fold project]
   (let [queue (ArrayBlockingQueue. (int queue-capacity))
         state (atom nil)
@@ -41,10 +42,10 @@
                   (loop []
                     (if-let [discard! (when (and abandon (not @stopping)) (abandon))]
                       (do @detached (discard!))
-                      (let [model (.poll queue 20 TimeUnit/MILLISECONDS)]
+                      (let [[model gesture-writes] (.poll queue 20 TimeUnit/MILLISECONDS)]
                         (cond
                           model (do (try (when before-fold (before-fold))
-                                         (swap! state fold model)
+                                         (swap! state fold model gesture-writes)
                                          (catch Throwable error
                                            (swap! errors #(vec (take-last 16 (conj % (ex-message error)))))))
                                     (.incrementAndGet folded)
@@ -53,9 +54,10 @@
                           (and @stopping (.isEmpty queue)) nil
                           :else (recur))))))
                 (str "tolglow-signal-tracks-" id))
-        observer {:frame! (fn [committed]
-                            (when-let [frame (project (:model committed))]
-                              (if (.offer queue frame)
+        observer {:record-gestures? (and (true? record-gestures?) (contains? sources :control))
+                  :frame! (fn [{:keys [model ::signal-tracks/gesture-writes]}]
+                            (when-let [frame (project model)]
+                              (if (.offer queue [frame gesture-writes])
                                 (.incrementAndGet offered)
                                 (.incrementAndGet refused))))
                   :events! (fn [& _])
@@ -77,14 +79,15 @@
 
 (defn attach!
   "Start recording runtime's committed frames. Options as
-  signal-tracks/new-recording (:id, :attached-to, :max-rows), plus
+  signal-tracks/new-recording (:id, :attached-to, :max-rows, :record-gestures?), plus
   :queue-capacity (default 1024 frames) and :before-fold, a function the
   writer thread calls before folding each frame (tests use it to stall the
   writer). Returns the recorder for finish!. A second attachment with the
   same ID is rejected until the active recorder is detached."
   [runtime options]
-  (let [recording (signal-tracks/new-recording options)]
-    (attach-writer! runtime options #(signal-tracks/start recording %) signal-tracks/observe identity)))
+  (let [recording (signal-tracks/new-recording options)
+        fold (fn [state model gesture-writes] (signal-tracks/observe state model nil gesture-writes))]
+    (attach-writer! runtime options #(signal-tracks/start recording %) fold identity)))
 
 (defn- run-active? [model instance-id]
   (let [phase (get-in model [:instances instance-id :phase])]
@@ -142,9 +145,10 @@
                                   {:signal-tracks/error :launch-already-seen :launch-command-id launch-command-id})))
                 (vreset! window {:phase :armed :epoch (:epoch model) :baseline model})
                 recording)
-        fold (fn [state model]
+        fold (fn [state model gesture-writes]
                (let [{:keys [baseline instance-id]} @window]
-                 (signal-tracks/observe (cond-> state (nil? (:show state)) (signal-tracks/start baseline)) model instance-id)))]
+                 (signal-tracks/observe (cond-> state (nil? (:show state)) (signal-tracks/start baseline))
+                                        model instance-id gesture-writes)))]
     (try
       (assoc (attach-writer! runtime options start fold #(select-run-frame! window launch-command-id %))
              :launch-command-id launch-command-id :watch watch :window window :finished (atom nil))
