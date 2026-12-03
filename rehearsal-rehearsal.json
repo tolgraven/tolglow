@@ -1,0 +1,18 @@
+{
+  "status": "Stopped · club · seed 670 · bar 3 beat 1.59 of 48 (transport stopped)",
+  "moods": [
+    "groove groove from bar 0 — wash-color, sweep, head-glow, accent, spot, strobe-hit · every 1 beats · one-shot · plan drive/lift",
+    "breakdown breakdown from bar 16 — wash-color, sweep, head-glow · every 1 bars · timed · at most 6 lit",
+    "return return from bar 24 — wash-color, sweep, head-glow, accent, spot, strobe-hit · every 1 beats · one-shot · plan drive/hit",
+    "quiet quiet from bar 40 — spot, sweep · every 1 bars · timed · at most 1 lit · darkness"
+  ],
+  "outcomes": [
+    "applied",
+    "applied",
+    "agent timed out",
+    "agent timed out"
+  ],
+  "replies": [
+    "groovebar 0bar 0configure_auto acceptedcompleted · 230.27 ms"
+  ]
+}
