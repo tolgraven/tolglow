@@ -34,6 +34,7 @@
             [tolglow.personalities :as personalities]
             [tolglow.signals :as signals]
             [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.timeline :as timeline]
             [tolglow.composition.response :as response]
             [tolglow.composition.sequence :as sequence]
             [tolglow.composition :as composition]
@@ -610,17 +611,18 @@
     (cond-> document (get-in document [:frame-output :universes])
       (update-in [:frame-output :universes] unpack-universes))))
 
-(defn- prepare-edit-history [model]
-  (if-let [history (control/edit-history-snapshot model)]
-    (let [receipts (get-in model [:control :history])
-          gesture-ids (into #{} (keep (fn [[id receipt]]
-                                        (when (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
-                                                (get-in receipt [:command :op])) id))) receipts)]
-      (cond-> (assoc-in model [:control :edit-history] history)
-        (:modulation model) (update-in [:modulation :holds] modulation/portable-holds)
-        (seq gesture-ids) (update-in [:control :history] #(apply dissoc % gesture-ids))
-        (seq gesture-ids) (update-in [:control :history-order] #(filterv (complement gesture-ids) %))))
-    model))
+(defn- prepare-control-history [model]
+  (let [history (control/edit-history-snapshot model)
+        transient-ops (cond-> #{:timeline/zoom}
+                        history (into #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}))
+        receipts (get-in model [:control :history])
+        transient-ids (into #{} (keep (fn [[id receipt]]
+                                      (when (transient-ops (get-in receipt [:command :op])) id))) receipts)]
+    (cond-> model
+      history (assoc-in [:control :edit-history] history)
+      (and history (:modulation model)) (update-in [:modulation :holds] modulation/portable-holds)
+      (seq transient-ids) (update-in [:control :history] #(apply dissoc % transient-ids))
+      (seq transient-ids) (update-in [:control :history-order] #(filterv (complement transient-ids) %)))))
 
 (defn- make-document [model frame-output validate?]
   (let [{:keys [model settled]} (control/settle-temporary-gestures-for-save model)
@@ -636,7 +638,9 @@
                   (cond-> (:knobs model) (update :knobs knobs/saved-state))
                   cue-timing/without-queue
                   cue-staging/without-stages
-                  prepare-edit-history
+                  prepare-control-history
+                  (cond-> (contains? (:extensions model) (peek timeline/window-path))
+                    (update :extensions dissoc (peek timeline/window-path)))
                   save-auto)
         model ((if validate? validate-model normalize-model) model)]
     ;; A sampled temporary value may already be in the captured frame or

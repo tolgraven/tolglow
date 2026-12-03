@@ -5863,8 +5863,6 @@
 (defn- save-model [model output atmosphere integration-state]
   (let [model (merge (surface/detach-all (fog-scan/disarm model)) integration-state)]
     (cond-> (fog-deadline/save-ids model output)
-      (contains? (:extensions model) (peek timeline/window-path))
-      (update :extensions dissoc (peek timeline/window-path))
       atmosphere (assoc-in venue-fog/saved-path atmosphere))))
 
 (defn- show-save-model [runtime model output atmosphere]
