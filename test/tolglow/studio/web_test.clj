@@ -179,7 +179,7 @@
         app (web/app {:rehearsal! (fn [op payload]
                                    (reset! received [op payload])
                                    {:status :arming})})
-        arm {:mode "club" :seed 670 :runtime-id "room" :expected-epoch 4 :replace-show? true}
+        arm {:mode :club :seed 670 :runtime-id "room" :expected-epoch 4 :replace-show? true}
         caller-options {:checkpoint-path "another-show.edn" :wait-ms 20000}]
     (is (= 200 (:status (app (request :post "/api/rehearsal/arm" (merge arm caller-options))))))
     (is (= [:arm arm] @received))))

@@ -211,9 +211,9 @@
     :gesture/begin :gesture/update :gesture/end :master/set :blackout/set :instance/opacity-set
     :knob/set :variable/set :macro/run :macro/stop :schedule/post :schedule/cancel :schedule/move})
 
-(def ^:private rehearsal-session-ids
-  "The sources a rehearsal itself speaks as: its transport and its recorded Push gestures."
-  #{"rehearsal" (:session-id passage/push)})
+(def ^:private rehearsal-sources
+  "The adapter and session pairs used by rehearsal transport and recorded Push gestures."
+  #{[:repl "rehearsal"] [(:adapter passage/push) (:session-id passage/push)]})
 
 (defn- operator-edits
   "How many accepted messages edited the show other than the rehearsal's own:
@@ -223,7 +223,7 @@
   auto plan, macros, knob looks and whatever the show saves next."
   [counts]
   (reduce-kv (fn [n [adapter session-id type op] k]
-               (if (or (#{:auto :agent} adapter) (rehearsal-session-ids session-id)
+               (if (or (#{:auto :agent} adapter) (rehearsal-sources [adapter session-id])
                        (performance-ops op) (#{:import :cue-cancel} type))
                  n (+ n k)))
              0 counts))

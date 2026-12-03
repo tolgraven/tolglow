@@ -267,9 +267,11 @@
         (is (wait-for #(> (:beat (session/status rt)) 3.0) 5000))
         (session/action! rt :stop {})
         (is (false? (edited?))))
-      (testing "an operator's auto plan edit"
-        (is (= :accepted (:status @(show/submit! rt :auto-plan {:plan {:max-lit 2}}))))
-        (is (wait-for edited? 2000)))
+      (testing "an auto plan edit from Studio with the same session label as the rehearsal"
+        (is (= :accepted (:status @(show/submit! rt :auto-plan {:plan {:max-lit 2}
+                                                              :source {:adapter :web :session-id "rehearsal"}}))))
+        (is (wait-for edited? 2000))
+        (is (= :discard-edits-required (:code (session/action! rt :restore {})))))
       (rearm!)
       (testing "a knob, and a knob look saved from Push or Studio"
         (let [studio {:adapter :web :session-id "studio"}
