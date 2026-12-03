@@ -1,0 +1,27 @@
+SHA-256 of the two Chromium captures and encoded replay
+dc9261561c82b64ef401bc59ad9df36f1a6039c8017866a81dc438c24b8c2e32  studio-spatial-look.png
+6822b2479fbb76a9558396950a6f46a1b5a0882641945842614f4a0daf254575  studio-spatial-look-after-edit.png
+5fac0310eea97a764f5757359f563bd1341dcf4d015487fa78b3fceaa2098776  studio-spatial-look-replay.gif
+
+Decoded RGB24 frame hashes, in order. They match the independently palette-quantized captures.
+d63a0f9d0ee612db0fe35bfa4a65a362
+2192e9cad83880ce2eea3c175826ae0a
+
+FFprobe
+{
+    "programs": [
+
+    ],
+    "stream_groups": [
+
+    ],
+    "streams": [
+        {
+            "codec_name": "gif",
+            "width": 1440,
+            "height": 1050,
+            "duration": "4.200000",
+            "nb_read_frames": "2"
+        }
+    ]
+}
