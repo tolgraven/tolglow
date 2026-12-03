@@ -1,0 +1,176 @@
+{
+  "browser": "156.0.8078.79",
+  "renderer": "ANGLE SwiftShader",
+  "visibility": {
+    "attempts": {
+      "foregroundReceiver": {
+        "hidden": false,
+        "visibility": "visible",
+        "focused": true,
+        "visible": true,
+        "ready": true,
+        "thread": "worker",
+        "presentation": "worker",
+        "failed": null,
+        "workerOwned": true,
+        "generation": 1,
+        "outerFrames": 12,
+        "reader": true,
+        "demand": true,
+        "sourceError": null
+      },
+      "minimizedSourceWindow": {
+        "hidden": false,
+        "visibility": "visible",
+        "focused": true,
+        "visible": true,
+        "ready": true,
+        "thread": "worker",
+        "presentation": "worker",
+        "failed": null,
+        "workerOwned": true,
+        "generation": 1,
+        "outerFrames": 14,
+        "reader": true,
+        "demand": true,
+        "sourceError": null
+      },
+      "applicationBoundary": {
+        "hidden": true,
+        "visibility": "hidden",
+        "focused": true,
+        "visible": true,
+        "ready": true,
+        "thread": "worker",
+        "presentation": "worker",
+        "failed": null,
+        "workerOwned": true,
+        "generation": 1,
+        "outerFrames": 14,
+        "reader": true,
+        "demand": true,
+        "sourceError": null
+      }
+    },
+    "mode": "simulated-document"
+  },
+  "visible": {
+    "hidden": false,
+    "visibility": "visible",
+    "focused": true,
+    "visible": true,
+    "ready": true,
+    "thread": "worker",
+    "presentation": "worker",
+    "failed": null,
+    "workerOwned": true,
+    "generation": 1,
+    "outerFrames": 9,
+    "reader": true,
+    "demand": true,
+    "sourceError": null
+  },
+  "hidden": {
+    "drawn": true,
+    "hidden": true,
+    "visibility": "hidden",
+    "focused": true,
+    "visible": true,
+    "ready": true,
+    "thread": "worker",
+    "presentation": "worker",
+    "failed": null,
+    "workerOwned": true,
+    "generation": 1,
+    "outerFrames": 15,
+    "reader": true,
+    "demand": true,
+    "sourceError": null
+  },
+  "stopped": {
+    "hidden": true,
+    "visibility": "hidden",
+    "focused": true,
+    "visible": false,
+    "ready": true,
+    "thread": "worker",
+    "presentation": "worker",
+    "failed": null,
+    "workerOwned": true,
+    "generation": 2,
+    "outerFrames": 30,
+    "reader": false,
+    "demand": false,
+    "sourceError": null
+  },
+  "received": {
+    "visible": {
+      "segment": "segment-1-1.ts",
+      "rgb": [
+        42,
+        39,
+        35
+      ],
+      "mode": "native",
+      "image": "visible-decoded.png",
+      "codec": "h264",
+      "width": 320,
+      "height": 180,
+      "uploadStage": "visible"
+    },
+    "hidden": {
+      "segment": "segment-1-4.ts",
+      "rgb": [
+        126,
+        123,
+        118
+      ],
+      "mode": "simulated-document",
+      "image": "hidden-decoded.png",
+      "codec": "h264",
+      "width": 320,
+      "height": 180,
+      "uploadStage": "hidden-look"
+    }
+  },
+  "ownedHiddenFrames": 16,
+  "firstOwnedHidden": {
+    "hidden": true,
+    "visibility": "hidden",
+    "generation": 1,
+    "frameId": 15,
+    "showFrame": 2,
+    "actionThrough": 2,
+    "owned": true
+  },
+  "lastOwnedHidden": {
+    "hidden": true,
+    "visibility": "hidden",
+    "generation": 1,
+    "frameId": 30,
+    "showFrame": 2,
+    "actionThrough": 2,
+    "owned": true
+  },
+  "observations": [
+    {
+      "segment": "segment-1-3.ts",
+      "rgb": [
+        42,
+        39,
+        35
+      ],
+      "uploadStage": "hidden-look"
+    },
+    {
+      "segment": "segment-1-4.ts",
+      "rgb": [
+        126,
+        123,
+        118
+      ],
+      "uploadStage": "hidden-look"
+    }
+  ],
+  "tolglow": "43eb62b454bd747dea78df3dfa52fac23cf2075d"
+}
