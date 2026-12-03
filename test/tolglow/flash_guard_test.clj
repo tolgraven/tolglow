@@ -3,6 +3,8 @@
             [afterglow.render.frame :as render]
             [clojure.test :refer [deftest is]]
             [tolglow.effects :as fx]
+            [tolglow.flash-guard :as guard]
+            [tolglow.lighting-capacity :as capacity]
             [tolglow.registry :as registry]
             [tolglow.rig.capability-substitution :as substitution]
             [tolglow.rig.pixel-layout :as layouts]
@@ -232,3 +234,19 @@
     (is (> (peak-rises (bytes-at off source-id :red)) 3))
     (is (= (:packets off) (:packets on)))
     (is (not-any? #(get-in % [:flash-guard :limiting?]) (:reports on)))))
+
+(deftest repatch-discards-partial-area-crossings-from-the-retired-plan
+  (let [model {:instances {:launch {:source agent-source}}}
+        replacement :replacement
+        repatched (update heads 0 assoc :id replacement :fixture-id replacement)
+        rise (fn [history fixtures id now]
+               (let [patch (render/compile-patch fixtures)
+                     blocks [{:kind :assignments :source {:instance-id :launch}
+                              :assignments [{:target-id id :attribute :color :value [1 1 1]}]}]
+                     frame (render/resolve-contributions patch blocks {})]
+                 (guard/advance history model patch (capacity/prepare patch) nil frame blocks now)))
+        before (rise nil heads source-id 25)
+        after (rise (:state before) repatched replacement 50)]
+    (is (= [[25 [source-id]]] (get-in before [:state :recent-crossings])))
+    (is (= [[50 [replacement]]] (get-in after [:state :recent-crossings])))
+    (is (= 0 (get-in after [:report :rate-hz])))))

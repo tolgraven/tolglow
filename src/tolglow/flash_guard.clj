@@ -106,7 +106,9 @@
         crossed (into [] (keep (fn [[id _ crossed?]] (when crossed? id))) entries)
         step-ms (when-let [before (:step-time history)] (- now before))
         times (expired-timestamps (:times history) now (if (and step-ms (< 0 step-ms 50)) step-ms nominal-frame-ms))
-        recent (into [] (drop-while #(<= (first %) (- now concurrent-ms))) (:recent-crossings history))
+        recent (if same-plan?
+                 (into [] (drop-while #(<= (first %) (- now concurrent-ms))) (:recent-crossings history))
+                 [])
         flash? (and (seq crossed)
                     (>= (transduce (comp (distinct) (map weights)) + 0.0 (concat (mapcat second recent) crossed)) area))
         hold? (and flash? (>= (count times) limit-hz))
