@@ -8,6 +8,7 @@
 (def query [:run-signals/status])
 
 (def sources [[:port "Routed signals"] [:event "Audio events"] [:control "Parameter moves"]])
+
 (def active-phases #{:armed :launching :queued :recording :ending :ready :saving :save-failed})
 
 (defn- show-identity [db] (select-keys (:show db) [:runtime-id :epoch]))
