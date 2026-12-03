@@ -1239,19 +1239,26 @@
       (when-let [writer (line-writer model run destination)]
         {:reason :superseded :by (:event-id writer) :destination (destination-key destination)}))))
 
+(defn- ending-destination [destination]
+  ;; A performer editing a parameter or opacity owns the instance against
+  ;; termination as well, even when its release grace is zero.
+  (when (#{:param :opacity} (:target destination))
+    (-> destination (dissoc :param) (assoc :target :instance))))
+
 (defn- note-writer
   "Record a scheduled run's write to destination on its line."
   [model run destination]
   (if-not (and destination (:scheduled run))
     model
     (let [due (double (:due-beat run))
-          line (get-in model [:event-subscribers :line])]
+          line (get-in model [:event-subscribers :line])
+          writers (if (and (some? (:beat line)) (== due (:beat line))) (:writers line) {})
+          writer (select-keys (:scheduled run) [:event-id :source])
+          key (destination-key destination)
+          end (when (human-source? (:source writer)) (ending-destination key))]
       (assoc-in model [:event-subscribers :line]
-                {:beat due
-                 :writers (assoc (if (and (some? (:beat line)) (== due (:beat line))) (:writers line) {})
-                                 (destination-key destination)
-                                 {:event-id (get-in run [:scheduled :event-id])
-                                  :source (get-in run [:scheduled :source])})}))))
+                {:beat due :writers (cond-> (assoc writers key writer)
+                                      end (assoc end writer))}))))
 
 (defn- human-through
   "The beat a human's scheduled ramp ends, for the hold it starts: the
@@ -1487,6 +1494,11 @@
       [[(double due-beat) (dissoc destination :instance-id)]
        (when (and (= 1 (count ids)) (exact-instance? id)) id)])))
 
+(defn- add-human-write [lines line instance-id id]
+  (-> lines
+      (update-in [line :last-human] (fnil max 0) id)
+      (update-in [line :humans instance-id] (fnil max 0) id)))
+
 (defn- precedence-lines [runs beat exact-instance?]
   (reduce (fn [lines {:keys [id due-beat scheduled] :as run}]
             (if-let [[[_ destination :as line] instance-id] (when (and scheduled (<= due-beat beat))
@@ -1494,9 +1506,10 @@
               (let [source (:source scheduled)]
                 (cond
                   (human-source? source)
-                  (-> lines
-                      (update-in [line :last-human] (fnil max 0) id)
-                      (update-in [line :humans instance-id] (fnil max 0) id))
+                  (let [lines (add-human-write lines line instance-id id)]
+                    (if-let [end (ending-destination destination)]
+                      (add-human-write lines [(first line) end] instance-id id)
+                      lines))
                   (and (nil? instance-id) (not= :variable (:target destination)) (agent-source? source))
                   (assoc-in lines [line :agent-selection?] true)
                   :else lines))

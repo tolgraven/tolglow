@@ -341,6 +341,36 @@
             (is (empty? (:upcoming (show/schedule rt)))))
           (finally (show/stop! rt)))))))
 
+(deftest a-same-beat-performer-write-protects-the-instance-from-ending
+  (doseq [[op control] [[:instance/kill {:op :param/set :param :level}]
+                        [:instance/end {:op :instance/opacity}]]
+          selection? [false true]
+          grace-bars [0 1]]
+    (testing (str op " after " (:op control) ", selector " selection? ", grace " grace-bars)
+      (let [{:keys [rt packets]} (harness)]
+        (try
+          (let [id (launch! rt)
+                post! (fn [t source event]
+                        (at! rt t {:op :schedule/post :source source
+                                   :events [(assoc event :at {:beat 4})]}))
+                targets (if selection? {:cue-id :wash} {:instance-id id})]
+            (let [settings (show/submit! rt :settings {:scope :agent-holds :values {:grace-bars grace-bars} :source repl})]
+              (show/tick! rt 200)
+              (is (= :accepted (:status (deref settings 1000 nil)))))
+            (is (= :accepted (:status (post! 250 agent-a (merge {:id "end" :op op} targets)))))
+            (is (= :accepted (:status (post! 500 repl (assoc control :id "performer" :instance-id id :value 0.9)))))
+            (show/tick! rt 2000)
+            (is (contains? (get-in @(:state rt) [:model :instances]) id))
+            (is (= :fired (:status (outcome rt "performer"))))
+            (let [end (outcome rt "end")]
+              (is (= :cancelled (:status end)))
+              (if (zero? grace-bars)
+                (is (= [:superseded "performer"] ((juxt :reason :by) end)))
+                (is (= [:human-held repl] ((juxt :reason :held-by) end)))))
+            (when (= :param/set (:op control))
+              (is (= 230 (dimmer packets)))))
+          (finally (show/stop! rt)))))))
+
 (deftest same-beat-precedence-preserves-other-destinations-and-agent-selection-order
   (doseq [selection? [false true]]
     (let [{:keys [rt]} (harness)]
