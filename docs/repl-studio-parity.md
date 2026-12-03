@@ -1688,6 +1688,12 @@ has no projection. Close these when Studio reads `tracks/recordings` and
 `tracks/summary` through the same operations
 ([issue #885](https://github.com/tolgraven/tolglow/issues/885)).
 
+## Navigate operator history from Push
+
+Press **Undo** to move back one committed edit in the same show history Studio displays. **Shift + Undo** moves forward when the current step has one redo branch. At a fork, the Undo button lights briefly. A connected display says **Choose a redo branch in Studio**. Open **Operator history** in Studio, preview a step, then choose **Apply to show** to switch branches.
+
+Push 2 uses the native Undo CC 119 when the connection leaves it free. Push 3 uses a free `:undo` button in its captured User Mode aftertouch layout, or the configured staged Undo button. Set `:history-button` on `show/connect-device!` to a free Push 2 button CC or a captured Push 3 button ID to move this binding. Set it to `false` to disable general Show history navigation on that connection. A shared staged Undo button keeps its staged behavior while the cue is staged, through the button lift. [Operator history](https://github.com/tolgraven/tolglow/issues/510)
+
 ## Stage a cue before launching it
 
 A staged cue waits with its own parameter values and renders nothing until it launches. In Studio, open a cue's actions (long press, or Shift + F10 on a focused cell) and choose **Stage and adjust**. The staged card appears under the cue grid in **Perform → Cues**. Each slider release records one edit. Colour, choice and unbounded parameters use the shared parameter controls and are set without a history step, as on a running cue. **Undo** and **Redo** on the card move only through that cue's own steps in the shared operator history, the same tree that **Operator history** shows. **Launch now** launches immediately. When the launch grid is set, **Launch on bar** (or the chosen grid) launches at the boundary. **Cancel** discards the stage without launching. [Issue #477](https://github.com/tolgraven/tolglow/issues/477) · [Operator history](https://github.com/tolgraven/tolglow/issues/510)

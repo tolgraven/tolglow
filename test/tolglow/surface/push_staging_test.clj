@@ -29,7 +29,7 @@
          (case kind
            :push-2 {:staged-cue-launch true :timeout-ms 60000}
            :push-3 {:user-mode? true :expression-mode :poly-aftertouch
-                    :encoder-bindings {:encoder-1 {:param :level}}
+                    :encoder-bindings {:encoder-1 {:param :level :step 0.125}}
                     :staged-cue-launch {:cancel-button :delete :undo-button :undo}
                     :layout {:pads {[0 0] {:channel 0 :note 36}}
                              :buttons {:shift {:channel 0 :controller 49}
@@ -46,11 +46,12 @@
          time (atom 0)
          receive! (atom nil)
          views (atom [])
+         midi-sent (atom [])
          commands (atom [])
          delay-next (atom nil)
          refuse-next (atom nil)
          midi {:open! (fn [receive] (reset! receive! receive) :capture)
-               :send! (fn [_ _])
+               :send! (fn [_ messages] (swap! midi-sent into messages))
                :close! (fn [_])}
          display (cond-> {:open! (constantly :capture)
                           :render! (fn [_ view] (swap! views conj view))
@@ -58,7 +59,7 @@
                    (= :push-3 kind) (assoc :device :push-3 :input :view))
          submit! show/submit!]
      (try
-       (with-redefs [show/now-ms (constantly @time)
+       (with-redefs [show/now-ms (fn [_] (if (:capture-clock? overrides) @time 0))
                      show/submit! (fn submit-and-tick
                                     ([owner command] (submit-and-tick owner :command command nil))
                                     ([owner type command] (submit-and-tick owner type command nil))
@@ -75,14 +76,15 @@
                                        receipt)))]
          (let [connect! (fn []
                           (let [device (show/connect-device! runtime kind
-                                                             (merge (options kind grid) (dissoc overrides :runtime-options)
+                                                             (merge (options kind grid)
+                                                                    (dissoc overrides :runtime-options :capture-clock?)
                                                                     {:midi midi :display display}))]
                             (when (= :push-2 kind)
                               (doseq [index (range 128)]
                                 (@receive! (assoc (push-2-midi/palette-write 0 index [0 0 0 0]) 6 4))))
                             device))]
            (run {:runtime runtime :device (connect!) :receive! receive! :time time
-                 :commands commands :views views :delay-next delay-next :refuse-next refuse-next
+                 :commands commands :views views :midi-sent midi-sent :delay-next delay-next :refuse-next refuse-next
                  :enqueue! #(submit! runtime %1 %2 nil)
                  :reconnect! (fn [] (show/disconnect-device! runtime "staging") (connect!))})))
        (finally (show/stop! runtime))))))
@@ -122,19 +124,130 @@
 
 (defn- owner-ops [commands] (mapv (comp :op :command) @commands))
 
-(defn- studio-history! [runtime choice]
-  (let [{:keys [current-id position nodes]} (show/operator-history runtime)
-        node-id (:id (last (filter #(= current-id (:parent-id %)) nodes)))
+(defn- studio-history!
+  ([runtime choice]
+   (let [{:keys [current-id nodes]} (show/operator-history runtime)
+         node-id (:id (last (filter #(= current-id (:parent-id %)) nodes)))]
+     (studio-history! runtime choice node-id)))
+  ([runtime choice node-id]
+   (let [{:keys [current-id position]} (show/operator-history runtime)
         request (cond-> {:op choice :runtime-id (:id runtime) :expected-epoch 0
                          :expected-cursor current-id :expected-history-position position
                          :command-id (str "studio-" choice "-" position)}
-                  (= "history/redo" choice) (assoc :node-id node-id))
+                  (#{"history/redo" "history/select"} choice) (assoc :node-id node-id))
         app (access/listener-handler (studio/handler runtime) {})
         response (app {:request-method :post :uri "/api/command"
                        :headers {"host" "localhost" "content-type" "application/json"
                                  "x-tolglow-form" "studio-v1" "accept" "application/transit+json"}
                        :body (ByteArrayInputStream. (.getBytes ^String (json/write-str request) "UTF-8"))})]
-    [(:status response) (transit/decode (:body response))]))
+     [(:status response) (transit/decode (:body response))])))
+
+(defn- with-dimmer-capture [kind overrides run]
+  (let [packets (atom [])
+        fixture {:id :left :universe 1 :address 1 :channels {:dimmer 1}}
+        model (assoc-in (model) [:rig :fixtures] [fixture])
+        sink {:send! (fn [universes _]
+                       (when-let [^bytes packet (get universes 1)]
+                         (swap! packets conj (bit-and 255 (aget packet 0)))))}]
+    (with-capture kind :off (assoc overrides :capture-clock? true :runtime-options {:model model :sink sink})
+      #(run (assoc % :packets packets)))))
+
+(defn- live-level [runtime] (get-in (first (instances runtime)) [:params :level]))
+
+(deftest both-pushes-travel-running-history-and-defer-a-redo-fork-to-studio
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-dimmer-capture kind {:staged-cue-launch nil}
+        (fn [{:keys [runtime device time commands views midi-sent packets] :as capture}]
+          (send! capture pad-down pad-up touch-down detent touch-up)
+          (is (= [0.375 96] [(live-level runtime) (peek @packets)]))
+          (send! capture undo-down undo-down undo-up)
+          (is (= [0.25 64] [(live-level runtime) (peek @packets)]))
+          (let [undos (filter #(= :history/undo (get-in % [:command :op])) @commands)]
+            (is (= 1 (count undos)))
+            (is (= [1 1 :accepted] (let [{:keys [command ack]} (first undos)]
+                                    [(:expected-cursor command) (:expected-history-position command) (:status ack)])))
+            (is (str/starts-with? (get-in (first undos) [:authority :operator-id]) (name kind))))
+          (send! capture shift-down undo-down undo-up shift-up)
+          (is (= [0.375 96] [(live-level runtime) (peek @packets)]))
+          (send! capture undo-down undo-up touch-down detent detent touch-up)
+          (is (= [0.5 128] [(live-level runtime) (peek @packets)]))
+          (send! capture undo-down undo-up)
+          (let [count-before (count @commands)
+                tree (show/operator-history runtime)]
+            (send! capture shift-down undo-down undo-up shift-up)
+            (is (= count-before (count @commands)))
+            (is (= tree (show/operator-history runtime)))
+            (is (= [0.25 64] [(live-level runtime) (peek @packets)]))
+            (is (= "Choose a redo branch in Studio" (:title (peek @views))))
+            (is (some #{[0xb0 119 127]} @midi-sent))
+            (is (= 200 (first (studio-history! runtime "history/select" 1))))
+            (is (= [0.375 96] [(live-level runtime) (peek @packets)])))
+          (show/tick! runtime (swap! time + 1600))
+          (session/refresh! device)
+          (is (not= "Choose a redo branch in Studio" (:title (peek @views))))
+          (is (= [[0xb0 119 127] [0xb0 119 0]]
+                 (into [] (filter #(= [0xb0 119] (vec (take 2 %)))) @midi-sent)))
+          (is (empty? (:errors (session/snapshot device)))))))))
+
+(deftest staged-undo-keeps-its-lift-and-general-navigation-resumes-afterward
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-capture kind :off
+        (fn [{:keys [runtime commands] :as capture}]
+          (send! capture pad-down pad-up touch-down detent touch-up undo-down)
+          (is (= 0.25 (live-level runtime)))
+          (is (:stage-id (open-stage! capture)))
+          ;; The lift is still owned by the earlier general press.
+          (send! capture undo-up touch-down detent touch-up undo-down)
+          (is (= 0.25 (stage-level runtime)))
+          (send! capture delete-down delete-up undo-down undo-up pad-up)
+          (is (empty? (show/staged-cues runtime)))
+          (is (= 2 (count (filter #{:history/undo} (owner-ops commands)))))
+          (send! capture shift-down undo-down undo-up shift-up)
+          (is (= 0.375 (live-level runtime)))
+          (is (= :history/redo (peek (owner-ops commands)))))))))
+
+(deftest custom-history-bindings-preserve-existing-undo-address-owners
+  (with-capture :push-2 :off {:staged-cue-launch nil :history-button 120 :temporary-encoder-modifier 119}
+    (fn [{:keys [runtime commands] :as capture}]
+      (send! capture pad-down pad-up touch-down detent touch-up undo-down touch-down detent)
+      (is (= 0.5 (live-level runtime)))
+      (send! capture touch-up undo-up)
+      (is (= 0.375 (live-level runtime)))
+      (is (= :gesture/cancel (peek (owner-ops commands))))
+      (is (not-any? #{:history/undo} (owner-ops commands)))
+      (send! capture [0xb0 120 127] [0xb0 120 0])
+      (is (= 0.25 (live-level runtime)))
+      (is (= :history/undo (peek (owner-ops commands))))))
+  (let [layout (-> (:layout (options :push-3 :off))
+                   (assoc-in [:buttons :custom-undo] {:channel 3 :controller 110})
+                   (assoc-in [:buttons :fine] {:channel 0 :controller 75}))
+        overrides {:staged-cue-launch nil :layout layout :history-button :custom-undo
+                   :button-bindings {:undo :transport :fine :shift}}]
+    (with-capture :push-3 :off overrides
+      (fn [{:keys [runtime commands] :as capture}]
+        (send! capture pad-down pad-up touch-down detent touch-up undo-down undo-up)
+        (is (= :transport/set (peek (owner-ops commands))))
+        (is (= 0.375 (live-level runtime)))
+        (send! capture [0xb3 110 127] [0xb3 110 0])
+        (is (= 0.25 (live-level runtime)))
+        (send! capture [0xb0 75 127] [0xb3 110 127] [0xb3 110 0] [0xb0 75 0])
+        (is (= 0.375 (live-level runtime)))
+        (is (= [:history/undo :history/redo] (vec (take-last 2 (owner-ops commands)))))))))
+
+(deftest occupied-defaults-and-opt-out-do-not-claim-a-history-button
+  (doseq [[kind overrides] [[:push-2 {:capture-button 119}]
+                             [:push-3 {:button-bindings {:undo :transport}}]
+                             [:push-2 {:history-button false}]
+                             [:push-3 {:history-button false}]]]
+    (with-capture kind :off (assoc overrides :staged-cue-launch nil)
+      (fn [{:keys [runtime commands] :as capture}]
+        (send! capture pad-down pad-up touch-down detent touch-up undo-down undo-up)
+        (is (= 0.375 (live-level runtime)))
+        (is (not-any? #{:history/undo} (owner-ops commands)))
+        (when (:button-bindings overrides)
+          (is (= :transport/set (peek (owner-ops commands)))))))))
 
 (deftest both-pushes-edit-and-travel-the-same-stage-as-studio
   (doseq [kind [:push-2 :push-3]]

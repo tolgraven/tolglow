@@ -54,6 +54,7 @@
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
+            [tolglow.surface.push-history :as history]
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.vector-encoders :as vectors]))
 
@@ -134,6 +135,20 @@
 (defn- modifier-cc [{:keys [temporary-encoder-modifier]}]
   (if (integer? temporary-encoder-modifier) temporary-encoder-modifier 57))
 
+(defn- history-button! [{:keys [history-button staged-cue-launch cue-variations? encoder-overlay] :as options}
+                         occupied]
+  (when-not (false? history-button)
+    (let [button (or history-button 119)
+          free? (and (integer? button) (<= 0 button 127)
+                     (not (or (profile-ccs button) (occupied button) (= button (modifier-cc options))
+                              (= button (:button encoder-overlay))
+                              (and staged-cue-launch (= button 118))
+                              (and cue-variations? (#{50 58} button)))))]
+      (when (and (some? history-button) (not free?))
+        (throw (ex-info "Push 2 history needs a free button CC"
+                        {:push-2/error :invalid-history-button :history-button history-button})))
+      (when free? button))))
+
 (defn vector-options
   "The vector takeover options, normalized to {:linger-ms :buttons :leds},
   or nil when off. :buttons are eight CCs, one under each track encoder,
@@ -164,7 +179,7 @@
   which keep their profile use while the grid is closed); the knob page
   and Capture buttons are free and distinct from the grid's, and so are
   the vector takeover's LED buttons. Returns {:grid :capture :knob-button
-  :vectors}."
+  :vectors :history-button}."
   [{:keys [knob-page capture-button cue-variations?] :as options}]
   (let [grid (grid-options options)
         {:keys [buttons columns]} grid
@@ -200,16 +215,20 @@
                      (not (and (true? cue-variations?) (#{50 58} capture-button))))
         (throw (ex-info "The Push 2 Capture button must be a button CC no other Push 2 control uses"
                         {:push-2/error :invalid-capture-button :capture-button capture-button}))))
-    {:grid grid :capture capture-button :knob-button knob-button
-     :vectors (vector-options options (cond-> (into taken (keys buttons))
-                                        knob-button (conj knob-button)
-                                        capture-button (conj capture-button)
-                                        (true? cue-variations?) (into #{50 58})))}))
+    (let [vectors (vector-options options (cond-> (into taken (keys buttons))
+                                           knob-button (conj knob-button)
+                                           capture-button (conj capture-button)
+                                           (true? cue-variations?) (into #{50 58})))
+          history-button (history-button! options (into (hash-set capture-button knob-button)
+                                                        (concat (keys buttons) (:buttons vectors))))]
+      {:grid grid :capture capture-button :knob-button knob-button
+       :vectors vectors :history-button history-button})))
 
 (defn surface?
   "Whether these Push 2 options need this namespace's profile."
   [options]
-  (boolean (or (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
+  (boolean (or (not (false? (:history-button options)))
+               (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
                (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))
 
@@ -639,15 +658,20 @@
         (and cc? (#{118 119} controller))
         {:kind (if (= 118 controller) :cancel :history) :down? (pos? raw-value) :shift? (:shift? state)}))))
 
+(defn- history-event [button state {:keys [type controller raw-value]}]
+  (when (and (= :control-change type) (= button controller))
+    {:down? (pos? raw-value) :redo? (:shift? state)
+     :ready? (and (:ready? state) (nil? (:fault state)))}))
+
 (defn profile
   "The Afterglow Push 2 profile for options with this namespace's parts. The
   Afterglow active cue grid is never enabled; :cue-grid or :active-cue-grid?
   runs the Tolglow grid instead."
   [options]
-  (let [{:keys [grid capture knob-button vectors]} (validate-options! options)
+  (let [{:keys [grid capture knob-button vectors history-button]} (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
-        afterglow-options (cond-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch)
+        afterglow-options (cond-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch :history-button)
                             grid (assoc :pad-overlay (pad-overlay grid-config (:pad-overlay options))))]
     (cond-> (push/isolate own-keys (push-2/profile afterglow-options))
       vectors (with-vector-encoders vectors)
@@ -655,7 +679,10 @@
       knob-button (with-knob-page-led knob-button default-leds)
       capture (with-capture-button capture)
       (:staged-cue-launch options) (staging/with-staging staging-event {:grid (launch/grid options)
-                                                                          :requires-held-launch? (:requires-held-launch? options)}))))
+                                                                      :requires-held-launch? (:requires-held-launch? options)})
+      history-button (history/with-navigation (partial history-event history-button)
+                                              (partial button-message default-leds history-button)
+                                              (and (:staged-cue-launch options) (= 119 history-button))))))
 
 (def grid-state push/grid-state)
 

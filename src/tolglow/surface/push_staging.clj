@@ -22,6 +22,11 @@
         stage (staging/stage model stage-id)]
     (when (= stage-sequence (:sequence stage)) stage)))
 
+(defn owns-history?
+  "Keep the stage's history button until its physical lift, even if the stage closes."
+  [state]
+  (or (::stage state) (contains? (::buttons state) :history)))
+
 (defn parameter-bank
   "The Push 2 bank of staged parameters shared by input and display."
   [state stage]
@@ -203,7 +208,7 @@
                   (update :state #(-> % clear-touches
                                       (update ::stage dissoc :pad :release :error)
                                       (update ::stage assoc :cancel? true :cancel-retries 2)))))
-      :history (when (or stage-id (contains? (::buttons state) kind))
+      :history (when (owns-history? state)
                  (press-action state kind down? (when (and down? stage-id) (travel model stage-id shift?))))
       nil)))
 
