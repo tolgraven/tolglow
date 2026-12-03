@@ -3,6 +3,7 @@
             [afterglow.control.devices.session :as session]
             [afterglow.control.model :as control]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.demo :as demo]
             [tolglow.show :as show]
             [tolglow.surface.push-2 :as push-2]
             [tolglow.surface.push-3 :as push-3]))
@@ -77,7 +78,7 @@
    :close! (fn [_])})
 
 (deftest paired-controller-input-updates-one-committed-timeline
-  (let [runtime (show/create-runtime {:model (control/new-show {}) :workspace-options nil})
+  (let [runtime (show/create-runtime {:model (demo/model) :workspace-options nil})
         receiver-2 (atom nil)
         receiver-3 (atom nil)
         time (atom 0)
