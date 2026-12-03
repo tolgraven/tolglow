@@ -96,7 +96,7 @@
 (deftest selects-layout-types-and-edits-density-through-the-shared-owner
   (let [layout-pair (mapv rules/layout-type-ids [:path :grid])
         [strip matrix] layout-pair
-        density (-> base (zoom/select-attribute :density) (zoom/select-type 0 (pr-str strip)) (zoom/select-type 1 (pr-str matrix)))
+        density (-> base (zoom/select-attribute :density) (zoom/select-type 0 "layout/path") (zoom/select-type 1 "layout/grid"))
         order (get-in rules/table [:rows :density])
         legacy-order [:blocks :sample-point :extrude :sample-row]
         legacy (assoc-in density scope {:schema (:schema rules/table)
@@ -120,3 +120,46 @@
     (is (= #{source target} (set (map :id (zoom/type-options other-row)))))
     (is (not (:ready? (zoom/model other-row))))
     (is (= moved (:order (zoom/model (zoom/select-attribute other-row :density)))))))
+
+(deftest generated-layout-selections-only-offer-a-compatible-counterpart
+  (let [density (zoom/select-attribute base :density)
+        strip (zoom/select-type density 0 "layout/path")
+        matrix (zoom/select-type density 1 "layout/grid")
+        typed (zoom/select-type density 0 (pr-str source))
+        choices (fn [db index] (mapv :key (nth (:choices (zoom/model db)) index)))]
+    (is (= ["layout/grid"] (choices strip 1)))
+    (is (= ["layout/path"] (choices matrix 0)))
+    (is (= (set (map pr-str [source target])) (set (choices typed 1))))
+    (is (= strip (zoom/select-type strip 1 "layout/path")))
+    (is (= strip (zoom/select-type strip 1 (pr-str target))))
+    (is (= typed (zoom/select-type typed 1 "layout/grid")))
+    (is (nil? (zoom/save strip :save "incomplete")))
+    (doseq [keys [[(pr-str source) "layout/grid"] ["layout/path" "layout/path"]]]
+      (let [order (get-in rules/table [:rows :density])
+            invalid (assoc density ::zoom/editor {:identity show-owner :attribute :density :type-keys keys
+                                                  :draft {:base nil :order (vec (reverse order))}})]
+        (is (:dirty? (zoom/model invalid)))
+        (is (not (:ready? (zoom/model invalid))))
+        (is (nil? (zoom/save invalid :save "invalid")))))
+    (is (:ready? (zoom/model (zoom/select-type typed 1 (pr-str target)))))
+    (let [reverse (-> strip (zoom/select-type 0 "") (zoom/select-type 1 "layout/path")
+                      (zoom/select-type 0 "layout/grid"))]
+      (is (:ready? (zoom/model reverse)))
+      (is (= (mapv rules/layout-type-ids [:grid :path]) (:pair (zoom/model reverse)))))))
+
+(deftest actual-and-saved-fixture-ids-remain-available-under-aim-and-zoom
+  (let [[strip matrix] (mapv rules/layout-type-ids [:path :grid])
+        db (-> base
+               (update-in [:server-projection :view :fixture-types] conj {:id strip :name "Real strip type"})
+               (assoc-in scope {:schema (:schema rules/table)
+                                :overrides {[source matrix] {:aim (get-in rules/table [:rows :aim])}
+                                            [strip matrix] {:density (get-in rules/table [:rows :density])}}}))
+        explicit (-> db (zoom/select-attribute :density)
+                     (zoom/select-type 0 (pr-str strip)) (zoom/select-type 1 (pr-str target)))]
+    (is (= #{source target strip} (set (map :id (zoom/type-options db)))))
+    (is (= #{source target strip matrix} (set (map :id (zoom/type-options (zoom/select-attribute db :aim))))))
+    (is (= [strip target] (:pair (zoom/model explicit))))
+    (is (:ready? (zoom/model explicit)))
+    (is (= #{(pr-str strip) "layout/path"}
+           (into #{} (comp (filter #(= strip (:id %))) (map :key))
+                 (zoom/type-options (zoom/select-attribute db :density)))))))
