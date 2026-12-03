@@ -30,3 +30,25 @@ and 0 in the first committed frame after the patch edit.
 
 [First Studio read](studio-spatial-look.png) · [After the edit](studio-spatial-look-after-edit.png) ·
 [Captured values and asset digests](browser-look.json) · [Exact browser environment](browser-source.txt)
+
+## Show owner cost
+
+The local comparison used the show owner’s ordinary `show/tick!` path
+with 512 pixels, 64 movers, two effect workers, activity enabled and
+an in-memory sink. Linux OpenJDK 21.0.13 ran at C1. Each take warmed
+72 ticks before measuring 144 unpaced ticks on an advancing virtual clock.
+Baseline `d7d549bf1617` already had grouping and lacked the mover buffer.
+The reader stayed idle during the timed interval.
+
+| Take | Owner CPU p50 | Wall p95 | Allocated bytes p50 | Ticks over 25 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline 1 | 6.197 ms | 12.472 ms | 1,853,816 | 1 |
+| Baseline 2 | 5.333 ms | 7.861 ms | 1,853,800 | 0 |
+| Final 1 | 6.272 ms | 11.314 ms | 1,856,352 | 1 |
+| Final 2 | 5.201 ms | 7.657 ms | 1,856,152 | 0 |
+
+Both final takes retained 64 movement scalars. Final owner allocation
+rose by 2,352–2,536 bytes at p50. The last full DMX packet and public
+activity report digests matched in all four takes. CPU and wall times
+varied between takes. [Baseline result](show-cost-baseline.log) ·
+[Final result](show-cost-final.log) · [Runner](show-cost.clj)
