@@ -193,7 +193,9 @@ fader write to a boolean, enum or component binding.
 Numeric cue, group and master faders queue absolute positions while held.
 The lift closes one entry in operator history. For a group or the master,
 the release can commit the final position after queue saturation. Motor
-feedback resumes at the committed position when the fader is released.
+feedback resumes at the committed position after the owner acknowledges the
+release. A quick retouch keeps its latest absolute position while the
+preceding release settles.
 
 **Scribble strips.** Row 1 names the strip (or the encoder item in PLUG-IN
 and USER), row 2 shows the value the encoder controls, else the fader's.

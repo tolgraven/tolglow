@@ -107,6 +107,14 @@
 
 (defn- fader-control-id [strip] (keyword "x-touch" (str "fader-" strip)))
 
+(defn- active-fader-path [state control-id]
+  (let [path [:encoder-gestures control-id]]
+    (cond-> path (:released? (get-in state path)) (conj :retouch))))
+
+(defn- fader-motor-suppressed? [state strip]
+  (let [gesture (get-in state [:encoder-gestures (fader-control-id strip)])]
+    (or (contains? (:touches state) strip) (:pending-end gesture) (:end-retry gesture))))
+
 (defn- live-scalar-param? [model {:keys [kind instance-id schema component]}]
   (and (= :param kind) (nil? component) (#{:number :integer} (:type schema))
        (= :running (get-in model [:instances instance-id :phase]))))
@@ -133,8 +141,15 @@
         (changed state)))))
 
 (defn- release-fader [state envelope strip]
-  (gesture/release (-> state (update :touches dissoc strip) (update :sent dissoc [:fader strip]))
-                   (fader-control-id strip) (:time-ms envelope) (contains? (:touches state) strip)))
+  (let [control-id (fader-control-id strip)
+        path (active-fader-path state control-id)
+        active (get-in state path)]
+    (if (::buffered-write active)
+      ;; Keep the captured target until the deferred position and its lift
+      ;; can follow the previous edit. Incoming motor echoes are ignored.
+      (changed (assoc-in state (conj path ::buffered-lift) (:time-ms envelope)))
+      (gesture/release (-> state (update :touches dissoc strip) (update :sent dissoc [:fader strip]))
+                       control-id (:time-ms envelope) (contains? (:touches state) strip)))))
 
 (defn- sample-fader-position [state {:keys [control-id] :as active} write]
   ;; Absolute positions do not depend on the result of the preceding sample.
@@ -152,14 +167,34 @@
       (and sequence (:edit-target active))
       (assoc-in [:state :encoder-gestures control-id :final-sample] (select-keys sample [:sequence :value])))))
 
+(defn- drain-fader-positions [{:keys [state] :as result}]
+  (reduce (fn [{:keys [state] :as result} control-id]
+            (let [path (active-fader-path state control-id)
+                  {:keys [status encoder] ::keys [buffered-write buffered-lift] :as active} (get-in state path)]
+              (if (and buffered-write (#{:accepted :pass-through :rejected} status))
+                (let [state (update-in state path dissoc ::buffered-write ::buffered-lift)
+                      sample (sample-fader-position state active #(changed state buffered-write))
+                      lift (when buffered-lift
+                             (release-fader (:state sample) {:time-ms buffered-lift} encoder))]
+                  (-> result
+                      (assoc :state (or (:state lift) (:state sample)))
+                      (update :commands (fnil into []) (into (vec (:commands sample)) (:commands lift)))))
+                result)))
+          result (sort (keys (:encoder-gestures state)))))
+
 (defn- move-fader [state model envelope strip value]
   (let [target (some->> (get-in state [:touches strip]) (mixer/hydrate model))
-        position (when target (mixer/value-at target value))]
+        control-id (fader-control-id strip)
+        active (when (gesture-target model target) (gesture/active state control-id))
+        position (when (and target (not (::buffered-lift active))) (mixer/value-at target value))]
     (if (some? position)
       (let [write #(with-envelope envelope (changed state (mixer/write target position)))]
-        (if-let [active (when (gesture-target model target) (gesture/active state (fader-control-id strip)))]
-          (sample-fader-position state active write)
-          (write)))
+        (cond
+          (nil? active) (write)
+          (contains? #{nil :waiting :pending} (:status active))
+          (changed (assoc-in state (conj (active-fader-path state control-id) ::buffered-write)
+                             (first (:commands (write)))))
+          :else (sample-fader-position state active write)))
       (changed state))))
 
 ;; ---------------------------------------------------------------------------
@@ -336,7 +371,7 @@
                        :colors (codec/colors extender? (mapv :color projected))}
                       (mapcat (fn [[x {:keys [fader ring rec solo mute select]}]]
                                 (concat
-                                 (when (and (some? fader) (not (contains? (:touches state) x)))
+                                 (when (and (some? fader) (not (fader-motor-suppressed? state x)))
                                    [[[:fader x] (codec/fader x fader)]])
                                  [[[:ring x] (ring-bytes x ring)]
                                   [[:led x] (codec/button-led x rec)]
@@ -348,7 +383,7 @@
                   desired
                   (cond-> (into desired (map (fn [[k v]] (let [note (led-notes k)] [[:led note] (codec/button-led note (led v))])))
                                 (main-leds options state model layout ctx))
-                    (not (contains? (:touches state) master-strip))
+                    (not (fader-motor-suppressed? state master-strip))
                     (assoc [:fader master-strip] (codec/fader master-strip (min 1.0 (max 0.0 (double (:master model 1.0))))))))
         messages (mapv val (filter (fn [[k message]] (not= message (get-in state [:sent k])))
                                    (sort-by (comp pr-str key) desired)))
@@ -461,14 +496,20 @@
      :input (partial input options)
      :feedback (partial feedback options)
      :advance (fn [state _model envelope] (gesture/retry-due {:state state} (:time-ms envelope)))
-     :reconcile (fn [state _model] (gesture/reconcile state))
+     :reconcile (fn [state _model]
+                  (let [result (gesture/reconcile state)]
+                    (if (identical? state (:state result))
+                      result
+                      (assoc (drain-fader-positions result) :refresh-model? true))))
      :resume-gesture-begins (fn [state model ending-controls {:keys [type strip pressed?]}]
-                              (let [lifting (when (and (= :touch type) (not pressed?)) (fader-control-id strip))]
+                              (let [lifting (when (and (= :touch type) (not pressed?)) (fader-control-id strip))
+                                    lifting (when-not (::buffered-write (gesture/active state lifting)) lifting)]
                                 (gesture/resume-begins state model ending-controls lifting)))
      :ack (fn [state command ack]
             (cond
               (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel} (:op command))
-              (gesture/acknowledge state command ack)
+              (let [result (gesture/acknowledge state command ack)]
+                (if (= :gesture/begin (:op command)) (drain-fader-positions result) result))
 
               (:gesture-id command)
               (let [result (bindings/acknowledge-hold (:holds state) (:gesture-id command) ack)]

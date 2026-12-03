@@ -399,6 +399,49 @@
           (finally (show/stop! (:runtime restored)))))
       (finally (show/stop! runtime)))))
 
+(deftest pending-mixer-lift-keeps-the-motor-quiet-until-the-owner-commits
+  (doseq [[note bend] [[104 0xe0] [112 0xe8]]]
+    (let [{:keys [runtime input! receive! tick!] :as h} (harness)]
+      (try
+        (let [{:keys [refresh!]} (desk! h)
+              motors #(filterv (fn [bytes] (= bend (first bytes))) (take-sent! h :main))]
+          (input! :main [0x90 note 127])
+          (motors)
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            #(receive! :main [bend 0 80] [0x90 note 0]))
+          (is (empty? (motors)) "While lift is pending the old level is never sent")
+          (tick!)
+          (refresh!)
+          (is (= [[bend 0 80]] (motors))))
+        (finally (show/stop! runtime))))))
+
+(deftest mixer-retouch-retains-the-first-move-while-the-prior-lift-is-pending
+  (doseq [[note bend level-index] [[104 0xe0 0] [112 0xe8 1]]
+          early-lift? [false true]]
+    (testing (str "strip " note ", the second lift arrives " (if early-lift? "before" "after") " settlement")
+      (let [{:keys [runtime input! receive! tick!] :as h} (harness)]
+        (try
+          (let [{:keys [refresh!]} (desk! h)
+                motors #(filterv (fn [bytes] (= bend (first bytes))) (take-sent! h :main))]
+            (input! :main [0x90 note 127])
+            (motors)
+            (with-redefs-fn {#'show/device-command-wait-ms 1}
+              (fn []
+                (receive! :main [bend 0 80] [0x90 note 0] [0x90 note 127] [bend 0 24])
+                (when early-lift?
+                  (receive! :main [0x90 note 0] [bend 0 80]))))
+            (tick!)
+            (refresh!)
+            (when-not early-lift?
+              (is (empty? (motors)) "A retouched motor must stay quiet")
+              (input! :main [0x90 note 0]))
+            (refresh!)
+            (is (= (/ 3072.0 16383.0) (nth (mixer-levels h) level-index)))
+            (is (= [(/ 10240.0 16383.0) (/ 3072.0 16383.0)]
+                   (mapv :after (rest (:nodes (show/operator-history runtime))))))
+            (is (= [[bend 0 24]] (motors))))
+          (finally (show/stop! runtime)))))))
+
 (deftest removed-group-history-cannot-claim-a-recreated-channel
   (let [{:keys [runtime input!] :as h} (harness)
         configure (fn [manual] {:op :effect-groups/configure :config {:manual manual}})]
