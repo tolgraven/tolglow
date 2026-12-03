@@ -65,8 +65,8 @@ tracks sit beside it under those hashes. `validate-bundle` checks a restored
 bundle against its hashes.
 
 A recording is attached to a `:rehearsal-take`, a `:run-take` or a
-`:command-recording` (`:attached-to`). This first slice records rehearsal
-takes; run record takes and command recordings take the same recorder.
+`:command-recording` (`:attached-to`). Rehearsal and selected run-record takes
+use the same bounded recorder.
 
 ## Writing off the frame thread
 
@@ -125,20 +125,44 @@ A row left behind at a segment boundary is counted as undelivered. A
 different initial transport or transition leaves the remaining rows
 undelivered. The rehearsal must recreate the recorded instance IDs. `:signal-replay` in the result lists what was delivered.
 
-## On a running show
+## Record a selected run take from the REPL
+
+The runtime's run record gives each cue activation its own take ID. Arm the
+signal recorder with a fresh launch command ID before submitting the normal
+cue launch. The worker starts at the launch's committed frame and keeps
+recording until the instance ends, including any release tail. Human
+parameter writes are limited to that instance, even when two runs of the
+same cue overlap. Source observations come from the show's committed inputs.
 
 ```clojure
-(require '[tolglow.signal-tracks.recorder :as tracks])
+(require '[tolglow.show :as show]
+         '[tolglow.signal-tracks.recorder :as tracks])
 
-(def recorder (tracks/attach! runtime {:id "set-2026-11-28"
-                                       :attached-to {:kind :run-take :take-id "run-12"}}))
+(def capture (tracks/attach-run! runtime {:id "verse-signals" :launch-command-id "verse-record-1"}))
+(def launch @(show/submit! runtime :command {:op :cue/launch :command-id "verse-record-1" :cue-id :verse-wash}))
 ;; ... perform ...
-(def bundle (tracks/finish! recorder))
-@(tracks/store! runtime bundle)        ; message type :signal-tracks, op :put
+@(show/submit! runtime :command {:op :instance/end :instance-id (:instance-id launch)})
+;; Once the run record reports the take ended:
+(def bundle (tracks/finish! capture))
+@(tracks/store! runtime bundle)
 (tracks/recordings runtime)
-(tracks/summary runtime "set-2026-11-28" "stem/bass/level" {:grid {:beats 1}})
-@(tracks/remove! runtime "set-2026-11-28")
 ```
+
+`:attached-to` contains the ID and start/end beats of the take in
+`show/live-runs-record`. `finish!` can be retried if the instance is still
+active. `(tracks/cancel! capture)` releases a recorder you armed and decided
+to abandon. The same row and queue bounds apply. The run record confirms
+completion even when its bounded history has already evicted the take. If the
+signal queue refuses the ending frame, the recording reports that drop and
+still excludes inputs that arrived after the take ended.
+
+For capture-only playback, give the stored bundle to `rehearsal/run-take`
+with the starting model and a passage that recreates the recorded launch,
+instance identity and transport. Playback starts at that model's show time,
+so the passage can describe a take that began later in the show. For example, the run-take test starts the
+chorus wash in a normal runtime, records bass pitch and its gate closure,
+then replays those inputs in a rehearsal after restoring the full show backup.
+Live clip playback continues to use the run record's existing parameter moves.
 
 ## Backups and sharing
 
@@ -216,6 +240,9 @@ to recover the rows. [Executable archived checkpoint fixture](https://github.com
 - The concert test compares all 512 output digests and frame records from
   a six-track take and its replay. Earlier runs of that test intermittently
   showed a one-frame difference. [Recorded concert investigation](https://github.com/tolgraven/tolglow/issues/885#issuecomment-7357920679)
+- A selected ordinary run saves its signal attachment in a full show backup.
+  The restored recording reproduces the captured wash, including its pitch
+  release. An overlapping run of the same cue keeps its own parameter moves.
 - A same-track rehearsal restores its recording and replays both writes on
   the same beat. The crossed-session test restores both version 1 samples
   and a version 2 recording, then submits their writes to fresh show owners.
@@ -234,9 +261,9 @@ to recover the rows. [Executable archived checkpoint fixture](https://github.com
 
 ## Not yet
 
-- Only rehearsal takes attach a recording. Run record takes (#683) and the
-  command and frame recording of show replay (#856) need the same `attach!`
-  wired to their lifetimes.
+- Run-take signal capture is armed for a selected launch. Automatic capture
+  of every run, signal-track replay from a Live clip and the command/frame
+  recording of show replay (#856) remain separate integration work.
 - Replay rebuilds stem levels, audio features and stem onset events. MIDI,
   automation and sensor ports are recorded but no harness feeds them back
   yet, and Push encoder gesture streams (`:gesture/sample`) are not tracked;

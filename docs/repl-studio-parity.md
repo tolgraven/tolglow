@@ -1671,14 +1671,12 @@ Recording itself is a frame observer on the same runtime, so whatever Studio
 or the REPL sends while it runs (a Push grab, a stem route, a stop) is
 recorded the same way. [Signal tracks](signal-tracks.md)
 
-```clojure
-(require '[tolglow.signal-tracks.recorder :as tracks])
-(def recorder (tracks/attach! runtime {:id "set-1" :attached-to {:kind :run-take :take-id "run-1"}}))
-;; perform from Studio, Push or the REPL
-@(tracks/store! runtime (tracks/finish! recorder))
-(tracks/recordings runtime)
-@(tracks/remove! runtime "set-1")   ; refused for an unknown ID, with its message
-```
+For a selected cue launch, arm `tracks/attach-run!` with the launch command
+ID, submit the usual `show/submit! :command`, then call `tracks/finish!`
+after the instance ends. The recorder attaches the signals to the actual
+`show/live-runs-record` take. `tracks/store!`, `tracks/recordings`, and
+`tracks/summary` use the same show storage as rehearsal recordings.
+[Record a selected run take](signal-tracks.md#record-a-selected-run-take-from-the-repl)
 
 A stored recording survives a show save, checkpoint and restore made from
 either side, since both save through the same show file.

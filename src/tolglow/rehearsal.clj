@@ -476,6 +476,7 @@
              :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
    (let [passage (cond-> passage signal-tracks signal-input-passage)
          model (or model (passage/model (:bpm passage)))
+         start-time (double (or (get-in model [:transport :time-ms]) (:time-ms model) 0.0))
          captured (atom nil)
          rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil
                                   :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
@@ -493,9 +494,9 @@
          categories (cue-categories model)
          end-beat (passage/length-beats passage)]
      (try
-       (tick! 0.0)
+       (tick! start-time)
        (observe!)
-       (route-stems! rt (:routes passage) #(tick! 0.0))
+       (route-stems! rt (:routes passage) #(tick! start-time))
        (observe!)
        (let [callbacks (show/audio-callbacks rt)
              signals (when record-signals?
@@ -503,7 +504,7 @@
                                                      :attached-to {:kind :rehearsal-take :passage (:id passage)
                                                                    :take (:take passage) :seed (:seed passage)}}
                                               max-rows (assoc :max-rows max-rows))))]
-         (loop [t 0.0
+         (loop [t start-time
                 progress (cond-> (initial-progress passage)
                            signal-tracks (assoc :signal-replay {:cursor (-> (signal-tracks/validate-bundle signal-tracks)
                                                                              signal-tracks/replay-cursor
