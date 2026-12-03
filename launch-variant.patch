@@ -1,0 +1,15 @@
+--- a/src/afterglow/control/model.clj
++++ b/src/afterglow/control/model.clj
+@@ -375,9 +375,9 @@
+             (system/validate-options (:system source)))
+         instance (system/initialize instance
+                                     (merge {} (:system effect) (:system cue) (:system launch)) clock)]
+-    {:model (-> model (assoc-in [:instances id] instance)
+-                (assoc-in [:control :next-instance] next-id)
+-                (update-in [:control :next-order] inc))
++    {:model (assoc model
++                   :instances (assoc (:instances model) id instance)
++                   :control (assoc (:control model) :next-instance next-id :next-order (inc order)))
+      :events [{:type :instance/launched :instance instance}]
+      :result {:instance-id id}}))
+ 
