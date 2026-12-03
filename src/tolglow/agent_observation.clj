@@ -783,7 +783,7 @@
         names (merge (event-names model view) (instance-names model))]
     {"legend" {"upcoming" ["due_beat" "id" "op" "owner"]
                "ramps" ["id" "dest" "progress" "value" "to" "end_beat" "owner" "end_ms"]
-               "recent" ["id" "status" "reason"]}
+               "recent" ["id" "status" "reason" "code"]}
      "upcoming" (mapv (fn [{:keys [due-beat event-id op source]}]
                         [(qb due-beat) (wid names :event event-id) (wire-id op) (owner source reader)])
                       upcoming)
@@ -795,8 +795,11 @@
                         (owner (:source r) reader)
                         (when (= :ms (:unit r)) (qn (:end r)))]))
                    (get-in model [:event-subscribers :ramps]))
-     "recent" (mapv (fn [{:keys [event-id status reason]}]
-                      [(wid names :event event-id) (wire-id status) (when (keyword? reason) (wire-id reason))])
+     "recent" (mapv (fn [{:keys [event-id status reason code]}]
+                      (let [reason (when (keyword? reason) reason)
+                            code (when (keyword? code) code)]
+                        (cond-> [(wid names :event event-id) (wire-id status) (wire-id (or reason code))]
+                          (and reason code) (conj (wire-id code)))))
                     (take-last 8 recent))}))
 
 ;; Audio -----------------------------------------------------------------------------------

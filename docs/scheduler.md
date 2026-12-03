@@ -523,15 +523,19 @@ a low-token view:
 ```clojure
 {:legend {:upcoming [:due-beat :event-id :op :label]
           :ramps [:event-id :destination :progress :value :to :end]
-          :recent [:event-id :status :reason]
+          :recent [:event-id :status :reason :yielded :code]
           :holds [:destination :until-beat]}
  :beat 130.25 :bar 32 :beats-per-bar 4 :bpm 124.0
  :upcoming [[256.0 "drop" :cue/launch "Drop"] [256.0 "swell" :param/ramp]]
  :ramps [["swell" "1:3/level" 0.313 0.41 0.8 288.0]]
  :recent [["outro" :missed :clock-discontinuity]
-          ["all" :fired nil ["1:4/level"]]]       ; targets that yielded
+          ["all" :fired nil ["1:4/level"]]
+          ["fade" :cancelled :commit-refused nil :agent-budget-loosening]]
  :holds [["1:4/level" 136.0] ["1:5/opacity" :touched]]}  ; at most 64; :holds-total when more
 ```
+
+The compact view uses the refusal code as `:reason` when that is the only
+detail. When a lifecycle reason also applies, `:code` follows `:yielded`.
 
 ## Agent example: plan the next phrase
 
