@@ -459,8 +459,13 @@
   (with-directory
     (fn [directory]
       (let [input-opens (atom [])
+            model (-> (demo/model)
+                      (assoc-in [:registry :effects :ember :targets] [:head-1])
+                      (assoc-in [:registry :effects :ember :envelope :attack] {:beats 0})
+                      (assoc-in [:registry :effects :ice :targets] [:head-2])
+                      (assoc-in [:registry :effects :ice :envelope :attack] {:beats 0}))
             options {:workspace-options nil :workers 1 :defer-recovery? true
-                     :model (assoc (demo/model) :integrations
+                     :model (assoc model :integrations
                                    {:audio-capture {:version 1 :config {:default? true} :capture-wanted? true}
                                     :sync {:version 1 :wanted? true :config {:selected-source :midi-clock
                                                                          :midi {:enabled? true :input-index 0
