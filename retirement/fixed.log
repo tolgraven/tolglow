@@ -1,0 +1,33 @@
+
+Testing tolglow.surface.push-staging-test
+
+Testing tolglow.surface.push-2-cue-grid-test
+2026-12-03T12:34:50.151Z 919b4af0a527 WARN [tolglow.surface.push:68] - Push surface add-on teardown failed; the profile's teardown still runs
+                                        ...
+                        clojure.core/map/fn                  core.clj:2774
+                                        ...
+                     clojure.test/test-vars                  test.clj: 731
+                                        ...
+                  clojure.test/test-vars/fn                  test.clj: 735
+                                        ...
+              clojure.test/test-vars/fn{x2}                  test.clj: 735
+                      clojure.test/test-var                  test.clj: 717
+                   clojure.test/test-var/fn                  test.clj: 717
+    tolglow.surface.push-2-cue-grid-test/fn  push_2_cue_grid_test.clj: 357
+       tolglow.surface.push/guarded-stop/fn                  push.clj:  66
+tolglow.surface.push-2-cue-grid-test/fn{x2}  push_2_cue_grid_test.clj: 355
+clojure.lang.ExceptionInfo: add-on teardown failed
+
+
+
+Testing tolglow.surface.push-vector-encoders-test
+
+Testing tolglow.surface.push-capture-test
+2026-12-03T12:34:54.287Z 919b4af0a527 WARN [tolglow.show:5687] - Push Capture refused push2-off Phrase capture is disabled for this show
+
+Testing tolglow.surface.descriptor-test
+
+Ran 47 tests containing 1023 assertions.
+0 failures, 0 errors.
+:release-recovery-test-result "fixed" {:test 47, :pass 1023, :fail 0, :error 0, :type :summary}
+Captured both devices fixed

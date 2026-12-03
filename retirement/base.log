@@ -1,0 +1,122 @@
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:577)
+push-2 external-cancel
+expected: (= :staged status)
+  actual: (not (= :staged nil))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:578)
+push-2 external-cancel
+expected: (and (string? new-id) (not= old-id new-id))
+  actual: false
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:579)
+push-2 external-cancel
+expected: (= [:cue-stage/open] (subvec (owner-ops commands) prior-count))
+  actual: (not (= [:cue-stage/open] []))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:580)
+push-2 external-cancel
+expected: (= "Staged Ember" (:title (peek (clojure.core/deref views))))
+  actual: (not (= "Staged Ember" "Tolglow"))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:577)
+push-2 grid-fire
+expected: (= :staged status)
+  actual: (not (= :staged nil))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:578)
+push-2 grid-fire
+expected: (and (string? new-id) (not= old-id new-id))
+  actual: false
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:579)
+push-2 grid-fire
+expected: (= [:cue-stage/open] (subvec (owner-ops commands) prior-count))
+  actual: (not (= [:cue-stage/open] []))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:580)
+push-2 grid-fire
+expected: (= "Staged Ember" (:title (peek (clojure.core/deref views))))
+  actual: (not (= "Staged Ember" "Tolglow"))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:577)
+push-3 external-cancel
+expected: (= :staged status)
+  actual: (not (= :staged nil))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:578)
+push-3 external-cancel
+expected: (and (string? new-id) (not= old-id new-id))
+  actual: false
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:579)
+push-3 external-cancel
+expected: (= [:cue-stage/open] (subvec (owner-ops commands) prior-count))
+  actual: (not (= [:cue-stage/open] []))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:580)
+push-3 external-cancel
+expected: (= "Staged Ember" (:title (peek (clojure.core/deref views))))
+  actual: (not (= "Staged Ember" "Tolglow"))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:577)
+push-3 grid-fire
+expected: (= :staged status)
+  actual: (not (= :staged nil))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:578)
+push-3 grid-fire
+expected: (and (string? new-id) (not= old-id new-id))
+  actual: false
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:579)
+push-3 grid-fire
+expected: (= [:cue-stage/open] (subvec (owner-ops commands) prior-count))
+  actual: (not (= [:cue-stage/open] []))
+
+FAIL in (the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback) (push_staging_test.clj:580)
+push-3 grid-fire
+expected: (= "Staged Ember" (:title (peek (clojure.core/deref views))))
+  actual: (not (= "Staged Ember" "Tolglow"))
+
+FAIL in (a-held-pad-lift-after-outside-cancel-does-not-submit-a-launch) (push_staging_test.clj:605)
+push-2
+expected: (= [] (subvec (owner-ops commands) prior-count))
+  actual: (not (= [] [:cue-stage/launch]))
+
+FAIL in (a-held-pad-lift-after-outside-cancel-does-not-submit-a-launch) (push_staging_test.clj:605)
+push-3
+expected: (= [] (subvec (owner-ops commands) prior-count))
+  actual: (not (= [] [:cue-stage/launch]))
+
+FAIL in (fresh-staged-pad-keeps-ownership-while-the-retired-pad-and-encoder-lift) (push_staging_test.clj:630)
+push-2
+expected: (= :pearl cue-id)
+  actual: (not (= :pearl nil))
+
+FAIL in (fresh-staged-pad-keeps-ownership-while-the-retired-pad-and-encoder-lift) (push_staging_test.clj:631)
+push-2
+expected: (and (string? new-id) (not= old-id new-id))
+  actual: false
+
+FAIL in (fresh-staged-pad-keeps-ownership-while-the-retired-pad-and-encoder-lift) (push_staging_test.clj:630)
+push-3
+expected: (= :pearl cue-id)
+  actual: (not (= :pearl nil))
+
+FAIL in (fresh-staged-pad-keeps-ownership-while-the-retired-pad-and-encoder-lift) (push_staging_test.clj:631)
+push-3
+expected: (and (string? new-id) (not= old-id new-id))
+  actual: false
+
+FAIL in (a-lift-queued-before-open-admission-does-not-launch-a-retired-stage) (push_staging_test.clj:660)
+push-2
+expected: (= [:cue-stage/open] (owner-ops commands))
+  actual: (not (= [:cue-stage/open] [:cue-stage/open :cue-stage/launch]))
+
+FAIL in (a-lift-queued-before-open-admission-does-not-launch-a-retired-stage) (push_staging_test.clj:660)
+push-3
+expected: (= [:cue-stage/open] (owner-ops commands))
+  actual: (not (= [:cue-stage/open] [:cue-stage/open :cue-stage/launch]))
+:release-recovery-test-result "base" {:test 5, :pass 68, :fail 24, :error 0}
+Captured both devices base
