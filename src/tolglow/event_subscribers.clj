@@ -1975,9 +1975,17 @@
 ;; Clock discontinuities, restart and restore -------------------------------
 
 (def phase-tolerance
-  "A forward clock correction at most this many beats (a Link phase nudge)
-  is continuous: absolute events it crosses fire now instead of being missed."
+  "A same-source clock correction of at most this many beats in either direction
+  is continuous: absolute and grid events keep their musical targets, and those
+  a forward one crosses fire now instead of being missed."
   1/4)
+
+(defn phase-nudge?
+  "Whether a clock offset is within phase tolerance in either direction."
+  [offset]
+  ;; Subtracting two sampled beats can round a quarter-beat offset slightly up.
+  (let [tolerance (if (float? offset) (+ phase-tolerance 1.0e-9) phase-tolerance)]
+    (<= (- tolerance) offset tolerance)))
 
 (defn- rebase-outcome
   "Move one recent outcome's beat coordinates by a clock rebase offset."
@@ -1996,8 +2004,13 @@
   "Apply a seek, loop or clock-source change. Relative waits and beat ramps keep
   their remaining musical time. :grid steps re-quantize to the next boundary
   from the new position. Absolute (:at) events before the new beat are
-  reported missed and dropped, so a later return cannot fire them twice. A
-  small forward correction (<= phase-tolerance) leaves them due now.
+  reported missed and dropped, so a later return cannot fire them twice.
+
+  Unless the owner marks a known :discontinuity?, a phase nudge (phase-nudge?,
+  either direction) keeps the due beats of :grid and :at events. A forward
+  nudge leaves crossed events due now; after a backward nudge each still fires
+  once, when the transport reaches it again. Re-quantizing after a backward
+  nudge just past a bar line would move a next-bar event onto that bar (#936).
 
   Recent outcomes are history on the old timeline. Their beat coordinates
   (:at-beat, :due-beat and a beat ramp's :start/:end) take the same shared
@@ -2007,14 +2020,14 @@
   Their :time-ms and millisecond ramp spans keep their original instants. Each
   shifted entry accumulates the offset in :rebased-beats. The missed outcomes
   recorded here happen at the new position, at the transport's time."
-  [model offset new-beat]
+  [model offset new-beat & {:keys [discontinuity?]}]
   (let [runs (get-in model [:event-subscribers :runs] [])
         meter (get-in model [:transport :meter])
         now (get-in model [:transport :time-ms] (:time-ms model))
-        small? (<= 0 offset phase-tolerance)
+        nudge? (and (not discontinuity?) (phase-nudge? offset))
         step #(get (:steps %) (:index %))
         grid? #(and (= :absolute (:anchor %)) (contains? (step %) :grid))
-        missed? #(and (= :absolute (:anchor %)) (not (grid? %)) (not small?) (< (:due-beat %) new-beat))
+        missed? #(and (= :absolute (:anchor %)) (not (grid? %)) (not nudge?) (< (:due-beat %) new-beat))
         model (cond-> model
                 (and (seq (get-in model [:event-subscribers :recent])) (not (zero? offset)))
                 (update-in [:event-subscribers :recent] (partial mapv #(rebase-outcome % offset))))
@@ -2024,7 +2037,7 @@
         (assoc-in [:event-subscribers :runs]
                   (into [] (comp (remove missed?)
                                  (map #(cond
-                                         (and (grid? %) (not small?))
+                                         (and (grid? %) (not nudge?))
                                          (assoc % :due-beat (grid-beat (:grid (step %)) new-beat meter))
                                          (= :absolute (:anchor %)) %
                                          :else (cond-> (update % :due-beat + offset)

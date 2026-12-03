@@ -830,6 +830,9 @@
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
+      ;; Owner only: counts the clock discontinuities that move grid launches,
+      ;; every presentation-clock step except a phase nudge (#936).
+      :grid-clock (volatile! 0)
       ;; Owner only: pure bindings of the programs the last frame ran (#875).
       :pure-bindings (atom #{})
       :independent-output? (boolean (:independent-output? options))
@@ -1322,9 +1325,12 @@
                              :receipts (if evicted (subvec receipts 1) receipts)})
            :ack ack})))))
 
-(defn- cue-clock-identity [runtime {:keys [show-id epoch transport]}]
+(defn- cue-clock-identity
+  "The clock a pending grid launch or scheduled Room apply belongs to. A seek,
+  loop or source change replaces it; a phase nudge does not (#936)."
+  [runtime {:keys [show-id epoch transport]}]
   [show-id epoch (:source transport) (:source-epoch transport)
-   (:source-selection-epoch transport) @(:presentation-clock runtime)])
+   (:source-selection-epoch transport) @(:grid-clock runtime)])
 
 (defn- device-gesture-terminal? [payload {::keys [push-source x-touch-source]}]
   (and (#{:gesture/end :gesture/cancel} (:op payload))
@@ -2837,13 +2843,15 @@
 (defn- source-clock-model [runtime model time-ms]
   (let [{:keys [selected-source selection-epoch clock follow-transport?]}
         (session/clock-at (connections/sync (:connections runtime)) time-ms)
+        local-fallback? (and (false? follow-transport?) (or (nil? clock) (:stale? clock)))
+        before (:transport model)
         model (assoc-in model [:transport :source-selection-epoch] selection-epoch)]
     (if-let [captured (cond
                         (= :manual selected-source)
                         (assoc (:transport (advance-transport model time-ms))
                                :source :manual :source-epoch 0 :confidence 1.0)
 
-                        (and (false? follow-transport?) (or (nil? clock) (:stale? clock)))
+                        local-fallback?
                         ;; Tempo-only Link must never change local playback just
                         ;; because a peer has not arrived or has disconnected.
                         (assoc (:transport (advance-transport model time-ms))
@@ -2854,27 +2862,41 @@
                           (false? follow-transport?) (assoc :playing? (get-in model [:transport :playing?]))
                           (and (false? follow-transport?) (false? (get-in model [:transport :playing?])))
                           (assoc :beat (get-in model [:transport :beat]))))]
-      (let [before (:transport model)
-            discontinuity? (or (not= (:source before :manual) (:source captured))
-                               (not= (:source-epoch before 0) (:source-epoch captured))
-                               (< (:beat captured) (:beat before))
-                               (and (some? follow-transport?) (:playing? captured)
-                                    (or (false? (:playing? before)) (:link-phase-held? before))))
+      (let [source-changed? (or (not= (:source before :manual) (:source captured))
+                                (not= (:source-selection-epoch before 0) selection-epoch))
+            source-discontinuity? (or source-changed?
+                                      (not= (:source-epoch before 0) (:source-epoch captured))
+                                      (and (some? follow-transport?) (not local-fallback?) (:playing? captured)
+                                           (or (false? (:playing? before)) (:link-phase-held? before))))
+            backward? (< (:beat captured) (:beat before))
+            discontinuity? (or source-discontinuity? backward?)
+            ;; A small backward correction from the same running source is a
+            ;; phase nudge (#936): it rebases, but grid launches keep their target.
+            nudge? (and backward? (not source-discontinuity?)
+                        (subscribers/phase-nudge? (- (:beat captured) (:beat before))))
             confidence (:confidence captured)
             captured (select-keys captured [:time-ms :beat :bpm :playing? :meter :source :source-epoch])
+            ;; Entering tempo-only fallback advances the local beat. Fence the
+            ;; former peer's work, but keep the scheduler's phase tolerance.
+            explicit-seek? (and source-discontinuity? (or source-changed? (not local-fallback?)))
+            clock-rebase (when discontinuity?
+                           (assoc captured :discontinuity? (boolean explicit-seek?)))
             ;; Rebase from the original model once, before applying the captured beat.
-            model (if discontinuity? (show-clock/rebase model captured) (update model :transport merge captured))]
+            model (if clock-rebase
+                    (show-clock/rebase model clock-rebase)
+                    (update model :transport merge captured))]
         (when discontinuity? (vswap! (:presentation-clock runtime) inc))
+        (when (and discontinuity? (not nudge?)) (vswap! (:grid-clock runtime) inc))
         ;; A local Play command may already have flipped :playing? before the
         ;; subsequent Link sample arrives. Remember that musical anchors were
         ;; frozen until we have the resumed peer phase to rebase them against.
         [(if (and (false? follow-transport?) (false? (:playing? captured)))
            (assoc-in model [:transport :link-phase-held?] true)
            (update model :transport dissoc :link-phase-held?))
-         confidence])
+         confidence clock-rebase])
       [(update model :transport assoc :time-ms time-ms :playing? false
                :source selected-source :source-epoch nil)
-       nil])))
+       nil nil])))
 
 (defn- consume-sync! [runtime model]
   (let [captured (locking (:sync-input runtime)
@@ -4135,7 +4157,7 @@
   Steps commit at the boundary's logical time and beat when the cycle allows
   it, otherwise at the earliest consistent time and beat after it; the
   sampled transport is then restored. A clock change or a backward beat jump
-  misses the boundary. Edits go to the cycle's draft view."
+  misses the boundary; a phase nudge keeps it. Edits go to the cycle's draft view."
   [runtime state model time-ms]
   (let [{:keys [draft pending-apply]} @state
         {:keys [command due-beat clock grid last-beat]} pending-apply
@@ -4151,7 +4173,8 @@
 
       (not= clock (cue-clock-identity runtime model)) (missed :clock-changed)
 
-      (and (number? last-beat) (< beat last-beat)) (missed :clock-moved-back)
+      (and (number? last-beat) (< beat last-beat) (not (subscribers/phase-nudge? (- beat last-beat))))
+      (missed :clock-moved-back)
 
       (or (not playing?) (< beat due-beat))
       (do (swap! state assoc-in [:pending-apply :last-beat] beat) model)
@@ -4513,8 +4536,7 @@
                  physical-now ((:now-ms (:publisher runtime)))
                  frame-reference (when-let [input (get-in runtime [:section-reference :input])]
                                    (assoc @input :frame-at-ms (or (:deadline-ms output-slot) physical-now)))
-                 clock-generation @(:presentation-clock runtime)
-                 [clock-model audio-clock-confidence] (source-clock-model runtime (:model before) time-ms)
+                 [clock-model audio-clock-confidence clock-rebase] (source-clock-model runtime (:model before) time-ms)
                  ;; Millisecond show progress stands still over an interval that
                  ;; began stopped, as beat progress does (#699).
                  held-ms (let [previous (:model before)]
@@ -4756,10 +4778,11 @@
                                    ;; A transport discontinuity rebased the live model by this beat
                                    ;; step; a stopped interval held its millisecond progress.
                                    (cond-> []
-                                     (not= clock-generation @(:presentation-clock runtime))
+                                     clock-rebase
                                      (conj {:timeline (:timeline draft-initial)
                                             :from-beat (get-in before [:model :transport :beat])
-                                            :beat (get-in next-state [:model :transport :beat])})
+                                            :beat (get-in next-state [:model :transport :beat])
+                                            :discontinuity? (:discontinuity? clock-rebase)})
                                      (pos? held-ms) (conj {:timeline (:timeline draft-initial) :held-ms held-ms})))))))
        (finally
          (when @committed-bound? (pop-thread-bindings))

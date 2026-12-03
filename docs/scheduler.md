@@ -23,8 +23,8 @@ the same action vocabulary. Each step accepts one timing key:
 | --- | --- | --- |
 | `:delay {:beats 2}` | After the preceding step of the same sequence | Keeps its remaining musical wait |
 | `:in {:bars 4}` | After the triggering event, or after the posting beat for a scheduled event | Keeps its remaining musical wait |
-| `:at {:bar 64}` | At an absolute transport position: `:beat`, `:bar` and/or `:phrase`, added together. A position already behind the transport is rejected when posted | Reported as missed if the new position is past it. It is then dropped and never fires twice. A forward correction of at most 1/4 beat, such as a Link phase nudge, leaves it due now instead |
-| `:grid {:phrases 1}` | At the next boundary at or after the preceding step. An exact boundary is due now, as in `cue_timing` | Re-quantized to the next boundary from the new position |
+| `:at {:bar 64}` | At an absolute transport position: `:beat`, `:bar` and/or `:phrase`, added together. A position already behind the transport is rejected when posted | Reported as missed if the new position is past it. It is then dropped and never fires twice. A phase nudge of at most 1/4 beat either way on the same source and epoch keeps it. After a forward nudge crosses it, it is due now. After a backward nudge, it fires once when the transport reaches it |
+| `:grid {:phrases 1}` | At the next boundary at or after the preceding step. An exact boundary is due now, as in `cue_timing` | Re-quantized to the next boundary from the new position. A phase nudge keeps its boundary, so a backward nudge just past a bar line does not move a next-bar event onto the bar just crossed |
 
 Positions are **zero-based** transport coordinates, matching
 `[:clock/bar]` in [reactive clock subscriptions](reactive.md#musical-subscriptions-and-effect-watchers):
@@ -618,8 +618,9 @@ real owner tick and captures ArtDmx packets from the output sink:
   or blackout, cannot cancel a human's event and cannot move it. Cancelling by
   source withdraws all 16.
 - A position already behind the transport is rejected with a zero-based hint.
-  A small phase correction leaves a crossed bar due now, and `:grid` steps
-  re-quantize after a seek.
+  A small same-source phase correction leaves a bar it crosses going forward
+  due now. `:grid` steps re-quantize after a seek, including an explicit source
+  epoch change of at most 1/4 beat.
 - A show restored into a runtime whose clock then sits at beat 100 keeps its
   relative wait and beat ramp progress, reports the passed bar as missed and
   keeps the remaining milliseconds of an `:ms` ramp.
