@@ -1,0 +1,17 @@
+e73decbeb269b10dde4d1e6b89b6c6d749f5f25f
+7cb560a92686aab8e034f15b3aa77c69efe76ddf
+Leiningen 2.13.1 on Java 21.0.13 OpenJDK 64-Bit Server VM
+
+lein test tolglow.audio-lfo-test
+
+lein test tolglow.audio.shape-test
+
+lein test tolglow.audio.capture-test
+
+lein test tolglow.qa.audio-lfo-studio-test
+
+lein test tolglow.persistence-test
+
+Ran 84 tests containing 955 assertions.
+0 failures, 0 errors.
+Checked definition spacing in 897 Clojure files.

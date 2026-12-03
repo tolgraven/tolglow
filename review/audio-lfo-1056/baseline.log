@@ -1,0 +1,47 @@
+53380b550a044f70187c98bc6c1502f643601fad
+7cb560a92686aab8e034f15b3aa77c69efe76ddf
+ M test/tolglow/audio_lfo_test.clj
+?? test/tolglow/audio_lfo_packet_receipt_test.clj
+Leiningen 2.13.1 on Java 21.0.13 OpenJDK 64-Bit Server VM
+
+lein test tolglow.audio-lfo-packet-receipt-test
+TOL1056_PACKET control 159 191 waiting 1 191 1
+TOL1056_PACKET delayed 159 120 ok 2 120 2
+
+lein test tolglow.audio-lfo-test
+
+lein test :only tolglow.audio-lfo-test/switching-back-to-an-earlier-band-refuses-its-delayed-window
+
+FAIL in (switching-back-to-an-earlier-band-refuses-its-delayed-window) (audio_lfo_test.clj:380)
+[{:resumed 191, :received {:status :waiting, :commits 1}} {:resumed 120, :received {:status :ok, :commits 2}}]
+expected: (= 191 (:resumed control) (:resumed delayed))
+  actual: (not (= 191 191 120))
+
+lein test :only tolglow.audio-lfo-test/switching-back-to-an-earlier-band-refuses-its-delayed-window
+
+FAIL in (switching-back-to-an-earlier-band-refuses-its-delayed-window) (audio_lfo_test.clj:382)
+expected: (= {:status :waiting, :commits 1} (:received control) (:received delayed))
+  actual: (not (= {:status :waiting, :commits 1} {:status :waiting, :commits 1} {:status :ok, :commits 2}))
+
+lein test :only tolglow.audio-lfo-test/switching-back-to-an-earlier-band-refuses-its-delayed-window
+
+FAIL in (switching-back-to-an-earlier-band-refuses-its-delayed-window) (audio_lfo_test.clj:384)
+the fresh morph starts at the value showing
+expected: (= 191 (:fresh-start result))
+  actual: (not (= 191 120))
+
+lein test :only tolglow.audio-lfo-test/switching-back-to-an-earlier-band-refuses-its-delayed-window
+
+FAIL in (switching-back-to-an-earlier-band-refuses-its-delayed-window) (audio_lfo_test.clj:385)
+expected: (= {:status :ok, :commits 2, :to ramp} (dissoc (:fresh result) :last))
+  actual: (not (= {:status :ok, :commits 2, :to [0.0 0.25 0.5 0.75 1.0 0.75 0.5 0.25]} {:status :ok, :commits 2, :to [0.0 1.0 1.0 0.0 0.0 1.0 1.0 0.0]}))
+
+lein test :only tolglow.audio-lfo-test/switching-back-to-an-earlier-band-refuses-its-delayed-window
+
+FAIL in (switching-back-to-an-earlier-band-refuses-its-delayed-window) (audio_lfo_test.clj:386)
+expected: (= 1 (get-in result [:fresh :last :seq]))
+  actual: (not (= 1 2))
+
+Ran 2 tests containing 45 assertions.
+5 failures, 0 errors.
+Subprocess failed (exit code: 1)
