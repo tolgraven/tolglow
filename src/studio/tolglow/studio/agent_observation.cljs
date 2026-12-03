@@ -4,6 +4,7 @@
             [goog.crypt.Sha256]
             [re-frame.core :as rf]
             [reagent.core :as r]
+            [tolglow.studio.candidate-look :as candidate-look]
             [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]))
 
@@ -317,10 +318,14 @@
     (let [offset (if (str/blank? @bars) js/NaN (js/Number @bars))
           ready? (and (:runtime-id owner) (not preview-request) (not (str/blank? @cue))
                       (js/Number.isFinite offset) (<= 0 offset))
-          changes (get preview "changes")]
-      [:section.debug-inspector {:aria-label "Candidate look"}
+          measured (when (some? (get preview "changes")) preview)
+          notice (cond
+                   preview-request "Measuring candidate…"
+                   preview-error preview-error
+                   (= "unavailable" (get preview "status")) (str "Preview unavailable · " (get preview "reason")))]
+      [:section.debug-inspector.debug-look {:aria-label "Candidate look"}
        [:h2 "Candidate look"]
-       [:form.debug-observation-tools
+       [:form.debug-look-form
         {:on-submit (fn [event]
                       (.preventDefault event)
                       (when ready? (rf/dispatch [::preview (random-uuid) (str/trim @cue) offset])))}
@@ -330,20 +335,7 @@
          [:input {:type "number" :min 0 :step "any" :value @bars :required true
                   :on-change #(reset! bars (.. % -target -value))}]]
         [:button.button {:type "submit" :disabled (not ready?)} "Preview cue"]]
-       (cond
-         preview-request [:p {:role "status"} "Measuring candidate…"]
-         preview-error [:p {:role "status"} preview-error]
-         (= "unavailable" (get preview "status")) [:p {:role "status"} "Preview unavailable · " (get preview "reason")]
-         (some? changes)
-         [:<>
-          [:p.debug-count "Baseline frame " (get-in preview ["id" "frame"]) " · Look v" (get preview "v")
-           " · " (count changes) (if (= 1 (count changes)) " change" " changes")]
-          [:pre {:aria-label "Candidate look changes" :tab-index 0}
-           (js/JSON.stringify (clj->js changes) nil 2)]
-          [:details
-           [:summary "Measured looks"]
-           [:pre {:aria-label "Measured looks JSON" :tab-index 0}
-            (js/JSON.stringify (clj->js (select-keys preview ["baseline" "candidate"])) nil 2)]]])])))
+       [candidate-look/comparison measured notice]])))
 
 (defn- watch-page! [session]
   (let [page-active? (volatile! true)
