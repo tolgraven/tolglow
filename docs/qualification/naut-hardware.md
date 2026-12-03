@@ -541,16 +541,23 @@ a nonzero exit status even if the firmware responds afterwards.
 
 ```sh
 naut rate x-touch
-naut rate x-touch-ext
+naut rate x-touch-ext --display-only
 ```
 
-The kit sends top-row LCD text at 10, 25 and 50 Hz for 5 s each, on fixed deadlines.
+The kit sends top-row LCD text at 10, 25 and 50 Hz for 5 s each on fixed deadlines.
 It then runs a 5 s red/blue native-color alternation every 20 ms, the reference
-script's default, and finishes at rest (blank, white). The firmware query runs
-before, after each stage and at the end; each send is timed. Answer y/n whether the alternation looked
-stable. Receipt: achieved message rates, both probe latencies, the answer and
-`:responsive`/`:unresponsive`. This is the bounded, explicitly started experiment
-that [X-Touch](../xtouch.md) requires. The normal adapter never cycles colors.
+script's default. Cleanup uses the full rest state by default. With
+`--display-only`, cleanup writes a blank top row and steady white. The entire
+display-only run sends LCD, color and firmware messages to the selected unit.
+
+A firmware query runs before the first burst, midway through each burst and
+after each burst. Missing the reply during a burst makes the receipt
+`:unresponsive` even if a fresh query succeeds afterward. The receipt includes
+the measured host send rates and firmware round trips. Answer y/n to record the
+visual result, or use `--unattended` to collect timing only. Visible flicker
+still requires observing the unit. This is the bounded, explicitly started
+experiment that [X-Touch](../xtouch.md) requires. The normal adapter uses
+stable native colors.
 
 ### 7. Tethered display chart and descriptor receipt (#219)
 
