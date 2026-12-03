@@ -1114,6 +1114,11 @@
     (reduce (fn [m ramp] (:model (hold-ramp m ramp now))) model
             (filter #(wanted (destination-key (:destination %))) (get-in model [:event-subscribers :ramps])))))
 
+(defn- commit-refusal [ack]
+  (merge {:reason :commit-refused
+          :message (:message ack "The destination refused the ramp's target")}
+         (select-keys ack [:code])))
+
 (defn- settle-ramps
   "Settle the lifecycles of the running ramps pred selects, at the frame clock
   (transport beat, or now for :ms ramps). A removed destination or a committed
@@ -1166,10 +1171,7 @@
                            (remember committed (ramp-entry model ramp :completed
                                                            {:value (second (sample-ramp model ramp (:end ramp) (:end ramp)))}
                                                            now))
-                           (remember settled (ramp-entry model ramp :cancelled
-                                                         {:reason :commit-refused
-                                                          :message (:message ack "The destination refused the ramp's target")}
-                                                         now)))
+                           (remember settled (ramp-entry model ramp :cancelled (commit-refusal ack) now)))
                          more kept))
 
                 ;; A restored stepped ramp plans its crossings again (#667).
@@ -2104,7 +2106,7 @@
 (defn- round3 [x] (if (number? x) (/ (Math/round (* 1000.0 (double x))) 1000.0) x))
 
 (defn- compact-outcome [{:keys [event-id status reason code yielded]}]
-  (let [why (or reason code)]
+  (let [why (or code reason)]
     (cond-> [event-id status]
       (or why (seq yielded)) (conj why)
       (seq yielded) (conj (mapv #(short-destination (:destination %)) yielded)))))

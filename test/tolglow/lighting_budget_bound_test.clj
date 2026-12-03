@@ -194,8 +194,18 @@
         (let [id (operator-limit! h)
               set-agent-level! #(tool! h "set_parameter" {:instance-id id :param "level" :value %})]
           (is (= :accepted (:status (set-agent-level! 0.2))))
+          (schedule! h {:id "recover-level" :op "param/ramp" :instance-id id :param "level"
+                        :to 0.5 :over {:beats 4}})
+          (is (= ["recover-level"] (mapv :event-id (get-in (model h) [:event-subscribers :ramps]))))
           (set-limit! intermediate)
           (set-limit! bound)
+          (dotimes [_ 85] ((:tick! h)))
+          (let [cancelled (last (filter #(= "recover-level" (:event-id %))
+                                        (:recent (show/schedule (:rt h)))))]
+            (is (= [:cancelled :commit-refused :agent-budget-loosening]
+                   ((juxt :status :reason :code) cancelled)))
+            (is (contains? (set (:recent (tool! h "inspect_schedule" {})))
+                           ["recover-level" :cancelled :agent-budget-loosening])))
           (is (refused? (set-agent-level! 0.5)))
           (is (= 0.2 (effective h)))
           (is (= :accepted (:status (set-agent-level! 0.1))))
