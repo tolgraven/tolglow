@@ -415,11 +415,13 @@
   subscriber and cue launches. A stale player cannot stop its replacement.
   Returns the player's status."
   [runtime player]
-  (let [observer (get @(:observers runtime) ::timeline)]
-    (when (and (identical? player (:player observer))
-               (show/detach-observer! runtime ::timeline observer))
-      (swap! player update :receipts conj
-             (show/submit! runtime :showcase-stop (select-keys (:prepared @player) [:source :subscriber-ids])))))
+  (show/detach-observer! runtime ::timeline
+                         (fn [observer]
+                           (when (identical? player (:player observer))
+                             (let [reply (show/submit! runtime :showcase-stop
+                                                       (select-keys (:prepared @player) [:source :subscriber-ids]))]
+                               (swap! player update :receipts conj reply)
+                               (not (and (realized? reply) (= :rejected (:status @reply))))))))
   (status player))
 
 ;; --------------------------------------------------------------------- replay

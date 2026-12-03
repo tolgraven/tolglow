@@ -274,12 +274,15 @@
   (let [{:keys [model events]} (command model payload time-ms)]
     (-> result (assoc :model model) (update :events into events))))
 
+(defn- owner [source]
+  (when (map? source) (select-keys source [:adapter :session-id])))
+
 (defn stop-owned
   "Withdraw one player's work on the show owner after its last enqueued command."
   [model {:keys [source subscriber-ids]} time-ms command]
   (let [sources (into #{source} (map #(hash-map :adapter :event-subscriber :session-id (str %))) subscriber-ids)
-        own? #(contains? sources (select-keys % [:adapter :session-id]))
-        ramp-sources (into #{} (comp (map :source) (filter own?) (map #(select-keys % [:adapter :session-id])))
+        own? #(contains? sources (owner %))
+        ramp-sources (into #{} (comp (map :source) (filter own?) (map owner))
                            (get-in model [:event-subscribers :ramps]))
         cancel (fn [result source]
                  (after-command result command time-ms {:op :schedule/cancel :source source :posted-by source}))

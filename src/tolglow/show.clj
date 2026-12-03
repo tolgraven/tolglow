@@ -553,13 +553,14 @@
 
 (defn detach-observer!
   "Remove a registered observer from future frame commits and close it once.
-  Pass the expected observer returned by attach-observer! to detach only that
-  registration. The conditional form returns true when it removed it."
+  The conditional form calls `detach?` with the current observer under the
+  owner lock. It can check identity and enqueue final operations. It returns
+  true when the observer was removed."
   ([runtime id]
    (when-let [observer (take-observer! runtime id (constantly true))]
      ((:close! observer))))
-  ([runtime id expected]
-   (when-let [observer (take-observer! runtime id #(identical? expected %))]
+  ([runtime id detach?]
+   (when-let [observer (take-observer! runtime id detach?)]
      ((:close! observer))
      true)))
 
