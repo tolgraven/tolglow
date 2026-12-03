@@ -789,6 +789,9 @@
       :clock clock :sink sink :pause-layer-cache (volatile! nil)
       :adaptive-keyframes (:adaptive-keyframes options) :cue-pad-previews (cue-pads/manager)
       :capture-effect-samples? (:capture-effect-samples? options)
+      :recorded-auto-launches (:recorded-auto-launches options)
+      :recorded-auto-turns (:recorded-auto-turns options)
+      :capture-auto-turns? (or (:capture-auto-turns? options) (some? (:recorded-auto-turns options)))
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
@@ -1530,14 +1533,16 @@
   "Install an auto request now: end the looks the previous session still
   owns, then start a new session named owner-id. Returns the model with the
   installed :config, :enabled? and :state."
-  [model request time-ms owner-id]
+  [model request time-ms owner-id replay-session]
   (let [{:keys [config enabled?]} (auto-request model request)
         old-state (get-in model [:auto :state])
         model (if old-state
                 (reduce (fn [m c] (:model (command m c time-ms))) model
                         (:commands (policy/stop-plan model old-state time-ms)))
                 model)
-        state (when enabled? (policy/initial-state (:seed request 0) time-ms owner-id))]
+        state (when enabled?
+                (cond-> (policy/initial-state (:seed request 0) time-ms owner-id)
+                  replay-session (assoc ::policy/replay-session replay-session)))]
     {:config config :enabled? enabled? :state state
      :model (assoc model :auto (cond-> {:enabled? enabled? :config config :state state}
                                  ;; Settings another build wrote travel with a kept plan.
@@ -1646,7 +1651,9 @@
     (let [fixtures (get-in model [:rig :fixtures])
           ;; An earlier queued rig edit may still be provisional. Validation
           ;; can reuse a matching cache without changing the output patch.
-          plans (when (and runtime (= fixtures (:fixtures @(:patch runtime)))) (auto-plans runtime fixtures))]
+          plans (if (and runtime (= fixtures (:fixtures @(:patch runtime))))
+                  (auto-plans runtime fixtures)
+                  (select-keys runtime [:recorded-auto-launches :recorded-auto-turns]))]
       (policy/advance (assoc model :fixtures fixtures) (get-in model [:auto :config]) (get-in model [:auto :state])
                       time-ms plans))))
 
@@ -1661,11 +1668,12 @@
   planner, is rejected and recorded in the schedule's recent outcomes,
   leaving auto mode and its looks as they were. The step's command ID names
   the new session, so a replay is deterministic."
-  [runtime model {:keys [request command-id time-ms]}]
+  [runtime model {:keys [request command-id time-ms ::subscribers/auto-post]}]
   (try
-    (let [{:keys [model enabled?]} (configure-auto model request time-ms command-id)
+    (let [replay-session (when auto-post [:schedule (:command-id auto-post) (:event-id auto-post)])
+          {:keys [model enabled?]} (configure-auto model request time-ms command-id replay-session)
           planned (trial-auto-plan runtime model time-ms)
-          model (if planned (advance-auto-plan model time-ms planned) model)]
+          model (if planned (advance-auto-plan runtime model time-ms planned) model)]
       {:model model :events [] :result {:enabled? enabled?}})
     (catch InterruptedException error
       (.interrupt (Thread/currentThread))
@@ -1677,7 +1685,8 @@
 (defn- scheduler-host
   "Host operations the beat scheduler applies through the show owner."
   [runtime]
-  {:auto/configure #(scheduled-auto-configure runtime %1 %2)})
+  {:auto/configure #(scheduled-auto-configure runtime %1 %2)
+   :capture-auto-turns? (:capture-auto-turns? runtime)})
 
 (def ^:private edit-history-ops
   #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select})
@@ -2170,7 +2179,9 @@
       (let [request (apply dissoc payload auto-envelope-keys)
             ;; The epoch and revision name the session: unique within a show
             ;; session and the same on replay.
-            {:keys [model enabled?]} (configure-auto model request time-ms (str "auto/" (:epoch model) "/" (:revision model)))
+            owner-id (str "auto/" (:epoch model) "/" (:revision model))
+            replay-session (when (:capture-auto-turns? runtime) [:configure (or (:command-id payload) owner-id)])
+            {:keys [model enabled?]} (configure-auto model request time-ms owner-id replay-session)
             ;; Stop auto means stop: a change still waiting on its line would start it again.
             {model :model withdrawn :event-ids} (if enabled? {:model model}
                                                   (subscribers/withdraw model #{:auto/configure} :auto-stopped
@@ -2296,27 +2307,33 @@
   (delay
     (let [patch (patch! runtime fixtures)]
       {:patch patch :meter (delay (capacity-plan! runtime patch))
-       :previous-budget (get-in @(:state runtime) [:lighting-history :budget])})))
+       :previous-budget (get-in @(:state runtime) [:lighting-history :budget])
+       :recorded-auto-launches (:recorded-auto-launches runtime)
+       :recorded-auto-turns (:recorded-auto-turns runtime)})))
 
-(defn- advance-auto-plan [model time-ms {:keys [state commands reasons]}]
+(defn- advance-auto-plan [runtime model time-ms {:keys [state commands reasons]}]
   (let [fixtures (get-in model [:rig :fixtures])
-        [model state rejected]
-        (reduce (fn [[m s rejected] c]
+        before (get-in model [:auto :state])
+        capture? (and (:capture-auto-turns? runtime) (not= (:tick before) (:tick state)))
+        [model state rejected launches]
+        (reduce (fn [[m s rejected launches] c]
                   (let [{:keys [model ack]} (command m c time-ms)
                         launch? (= :cue/launch (:op c))]
                     (cond
                       (and launch? (= :accepted (:status ack)) (:instance-id ack))
-                      [model (policy/record-launch s (:instance-id ack) (get-in model [:instances (:instance-id ack)])) rejected]
+                      [model (policy/record-launch s (:instance-id ack) (get-in model [:instances (:instance-id ack)])) rejected
+                       (cond-> launches capture? (conj {:cue-id (:cue-id c) :params (get-in c [:launch :params])}))]
                       ;; A launch the show refuses at dispatch is remembered too (#217).
                       (and launch? (= :rejected (:status ack)))
                       [model (policy/record-refusal s (assoc model :fixtures fixtures) (:cue-id c) ack (get-in c [:launch :params]))
-                       (conj rejected {:cue-id (:cue-id c) :code (:code ack) :message (:message ack)})]
-                      :else [model s rejected])))
-                [model state []] commands)
+                       (conj rejected {:cue-id (:cue-id c) :code (:code ack) :message (:message ack)}) launches]
+                      :else [model s rejected launches])))
+                [model state [] []] commands)
         reasons (cond-> reasons (seq rejected) (conj {:reason :launch-refused :refused rejected}))]
     ;; Keep the last decision's reasons visible between decisions.
     (cond-> (assoc-in model [:auto :state] state)
-      (seq reasons) (assoc-in [:auto :reasons] reasons))))
+      (seq reasons) (assoc-in [:auto :reasons] reasons)
+      capture? (update ::auto-turns (fnil conj []) {:key (policy/replay-turn-key before time-ms) :launches launches}))))
 
 (defn- stop-failed-auto
   "Switch auto mode off after a planner failure and end the looks it still
@@ -2348,7 +2365,7 @@
                          {:failed {:reason :planner-failed :message (or (.getMessage e) (.getName (class e)))}}))]
       (if-let [failure (:failed planned)]
         (stop-failed-auto model time-ms failure)
-        (advance-auto-plan model time-ms planned)))
+        (advance-auto-plan runtime model time-ms planned)))
     model))
 
 (defn- output-retirement [runtime {:keys [compiled retirement] :as context}]
@@ -4585,6 +4602,11 @@
                                    :transport-generation @(:presentation-clock runtime)
                                    :audio-clock-confidence (when-not (or restored? @restarted-generation) audio-clock-confidence))
                  next-state (cond-> next-state frame-reference (assoc :timeline-reference frame-reference))
+                 next-state (if (:capture-auto-turns? runtime)
+                              (-> next-state
+                                  (assoc :auto-turns (get-in next-state [:model ::auto-turns] []))
+                                  (update :model dissoc ::auto-turns))
+                              next-state)
                  fired-outcomes (cue-timing/fired-outcomes (:model next-state))
                  next-state (if (seq fired-outcomes) (update next-state :model cue-timing/clear-fired-outcomes) next-state)
                  next-state (advance-section-patterns runtime before next-state (or restored? @restarted-generation))

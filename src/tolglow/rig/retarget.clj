@@ -410,6 +410,11 @@
   (if (= (label source-id) (label target-id)) source-id
       (if (string? source-id) (label target-id) target-id)))
 
+(defn destination-cue-id
+  "Return the registered target ID for a carried or held-dark source cue."
+  [ctx cue-id]
+  (get (:cue-targets ctx) (label cue-id)))
+
 (defn- place
   "How cue-id plays on the target under limit: [:carried id], [:dark id],
   [:twin id] (over the cap), [:unavailable id] (unavailable source forecast)
@@ -418,7 +423,7 @@
   (let [l (label cue-id)
         carried? (contains? (:carried ctx) l)
         twin (get-in ctx [:twins l :cue :id])
-        target (get-in ctx [:cue-targets l])
+        target (destination-cue-id ctx cue-id)
         capped? (and carried? (some? limit))
         source-count (when capped?
                        (let [count-source (get-in ctx [:source-counts l])]
@@ -449,17 +454,19 @@
                   (and converted? (seq kept)) (conj (assoc where :reason :scope-listed)))]
     [(when (seq kept) {:cue-ids kept}) reports (boolean (seq (of :carried)))]))
 
-(defn- configure-auto [ctx where {:keys [configuration] :as arguments}]
+(defn retarget-auto
+  "Retarget auto configuration arguments, returning [arguments reports]."
+  [ctx where {:keys [configuration] :as arguments}]
   (if (false? (:enabled? configuration))
     [arguments []]
-    (let [cap (source-cap configuration)
+    (let [cap (when-not (:captured-auto? ctx) (source-cap configuration))
           source-scope (:scope configuration)
           [scope top-reports top-lit?] (retarget-scope ctx where cap source-scope)
           sections (:sections configuration)
           results (mapv (fn [i {:keys [config] :as section}]
                           (let [where (assoc where :section (:id section i))
                                 effective (sections/effective-config configuration section)
-                                section-cap (source-cap effective)]
+                                section-cap (when-not (:captured-auto? ctx) (source-cap effective))]
                             (if (or (contains? config :scope) (not= section-cap cap))
                               (let [[s r lit?] (retarget-scope ctx where section-cap (:scope effective))]
                                 [(when s (assoc-in section [:config :scope] s)) r lit? (nil? s)])
@@ -611,7 +618,7 @@
     (cond
       (= :auto/configure op)
       (if (map? (:request event))
-        (let [[args reports] (configure-auto ctx where {:configuration (:request event)})]
+        (let [[args reports] (retarget-auto ctx where {:configuration (:request event)})]
           [(assoc event :request (:configuration args)) reports])
         [nil [(assoc where :reason :invalid-auto-request)]])
 
@@ -634,7 +641,7 @@
   (let [where {:kind :call :decision decision-id :call (or id name) :tool name}
         [arguments reports]
         (case name
-          "configure_auto" (configure-auto ctx where arguments)
+          "configure_auto" (retarget-auto ctx where arguments)
           "schedule_events" (let [results (mapv #(scheduled-event ctx where source %) (:events arguments))
                                   kept (into [] (keep first) results)
                                   reports (vec (mapcat second results))]

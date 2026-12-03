@@ -7,9 +7,11 @@
   record carries no fixture ID, address or position."
   (:require [clojure.edn :as edn]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.automation.policy :as policy]
             [tolglow.event-subscribers :as events]
             [tolglow.registry :as registry]
             [tolglow.rehearsal :as rehearsal]
+            [tolglow.rehearsal.agent-script :as script]
             [tolglow.rehearsal.passage :as passage]
             [tolglow.rehearsal.retarget :as rr]
             [tolglow.rig.reference :as reference]
@@ -364,6 +366,182 @@
             (auto :groove :reason :all-slots-dark)]
            (:report record)))
     (assert-private record source)))
+
+(defn- captured-choices [take]
+  (mapv #(select-keys % [:cue-id :params :started-at-beat]) (:auto-launches take)))
+
+(defn- captured-source-model [p rig]
+  (assoc (reference/model rig) :transport (:transport (rr/source-model p))))
+
+(defn- eight-par-source [p]
+  (-> (captured-source-model p :pars-strip)
+      (update :rig dissoc :pixel-layouts)
+      (update-in [:rig :fixtures] #(filterv (complement roles/pixel-head?) %))
+      (update-in [:rig :roles :assignment] dissoc :back.pixel)
+      (with-global-wash :all)))
+
+(deftest captured-replay-distinguishes-auto-decisions-on-the-same-frame
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})
+        source (update (eight-par-source p) :registry registry/publish :effects
+                       {:id :unpublished-look :version 1 :outputs {:dimmer 0.1}})
+        target (assoc-in (captured-source-model p :pars) [:event-subscribers :next-run] 20)
+        config {:enabled? true :scope {:cue-ids [:global-wash]} :interval {:beats 1}
+                :launch {:mode :timed :duration {:beats 1} :params {:level 0.75}}}
+        event (fn [cap] {:op "auto/configure" :at {:bar 0} :request (assoc config :max-lit cap)})
+        ;; This effect has no portable cue. Its removal must not renumber the
+        ;; two source events that used scheduler-generated IDs.
+        uncarried {:op "effect/launch" :effect-id :unpublished-look :at {:bar 2}}
+        decide #(assoc % :calls [{:id "configure" :name "schedule_events"
+                                  :arguments {:events [uncarried (event 6) (event 8)]}}])
+        take (rr/run-captured-take p target {:model source :decide decide})
+        fired (fn [rig] (mapv :event-id (filter #(= :fired (:status %)) (get-in take [rig :schedule :recent]))))
+        at-zero (fn [rig] (filterv #(zero? (:time-ms %)) (get-in take [rig :auto-launches])))]
+    (is (= {} (get-in take [:source :status]) (get-in take [:target :status])))
+    (is (= (fired :source) (fired :target)))
+    (is (= ["1" "2"] (mapv #(str (last %)) (fired :source))))
+    (doseq [rig [:source :target]]
+      (is (= [:global-wash] (mapv :cue-id (at-zero rig)))))
+    (is (not= (mapv :session (at-zero :source)) (mapv :session (at-zero :target))))
+    (doseq [rig [:source :target]
+            :let [turns (filterv #(zero? (peek (:key %))) (get-in take [rig :auto-turns]))]]
+      (is (= [[] [{:cue-id :global-wash :params {:level 0.75}}]] (mapv :launches turns))))
+    (is (= (captured-choices (:source take)) (captured-choices (:target take))))))
+
+(deftest captured-replay-carries-startup-auto-before-agent-configuration
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})
+        config {:scope {:cue-ids [:global-wash]} :interval {:beats 16}
+                :launch {:mode :persistent :params {:level 0.75}}}
+        source (-> (eight-par-source p)
+                   (assoc :auto {:enabled? true :config config :state (policy/initial-state 7 0.0 "source-start")}))
+        target (-> (captured-source-model p :pars) (with-global-wash :all)
+                   (assoc :auto {:enabled? true :config (assoc config :max-lit 1)
+                                 :state (policy/initial-state 8 0.0 "target-start")}))
+        take (rr/run-captured-take p target {:model source :decide #(assoc % :calls [])})
+        launches (fn [rig] (mapv (juxt (comp double :time-ms) :cue-id #(get-in % [:params :level]))
+                                 (get-in take [rig :auto-launches])))]
+    (is (= {} (get-in take [:source :status]) (get-in take [:target :status])))
+    (is (= [[0.0 :global-wash 0.75]] (launches :source) (launches :target)))
+    (is (= 8 (captured-max-lit (get-in take [:source :frames]))))
+    (is (= 6 (captured-max-lit (get-in take [:target :frames]))))))
+
+(deftest captured-immediate-auto-decisions-ignore-destination-model-revision
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})
+        source (eight-par-source p)
+        target (assoc (captured-source-model p :pars) :revision 85)
+        config {:enabled? true :scope {:cue-ids [:global-wash]} :interval {:beats 16}
+                :launch {:mode :persistent :params {:level 0.6}}}
+        decide #(assoc % :calls [{:id "immediate" :name "configure_auto" :arguments {:configuration config}}])
+        take (rr/run-captured-take p target {:model source :decide decide})]
+    (is (= {} (get-in take [:source :status]) (get-in take [:target :status])))
+    (is (= 1 (count (get-in take [:source :auto-launches])) (count (get-in take [:target :auto-launches]))))
+    (is (not= (get-in take [:source :auto-launches 0 :session]) (get-in take [:target :auto-launches 0 :session])))
+    (is (= (get-in take [:source :auto-turns]) (get-in take [:target :auto-turns])))))
+
+(deftest captured-replay-launches-the-carried-cue-when-the-destination-name-is-taken
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})
+        source (with-global-wash (captured-source-model p :pars) :all)
+        destination (-> (captured-source-model p :pars)
+                        (update :registry registry/publish :effects
+                                {:id :venue-black :version 1 :outputs {:dimmer 0.0}})
+                        (update :registry registry/publish :cues
+                                {:id :global-wash :effect-id :venue-black}))
+        config {:enabled? true :scope {:cue-ids [:global-wash]} :interval {:beats 1}
+                :launch {:mode :timed :duration {:beats 1} :params {:level 0.75}}}
+        take (rr/run-captured-take p destination
+                                   {:model source :decide #(assoc-in % [:calls 0 :arguments :configuration] config)})
+        launches #(get-in take [% :auto-launches])
+        values #(mapv (fn [launch] (select-keys launch [:started-at-beat :params])) (launches %))]
+    (is (= {} (get-in take [:source :status]) (get-in take [:target :status])))
+    (is (seq (launches :source)))
+    (is (= #{:global-wash-retarget} (set (map :cue-id (launches :target)))))
+    (is (= (values :source) (values :target)))
+    (is (= 6 (captured-max-lit (get-in take [:target :frames]))))))
+
+(deftest captured-replay-preserves-combined-source-admission
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 2}]})
+        show-model (fn [rig]
+                     (reduce (fn [model [id role color]]
+                               (-> model
+                                   (update :registry registry/publish :effects
+                                           {:id id :version 1 :outputs {:dimmer 1.0 :color color}})
+                                   (update :registry registry/publish :cues
+                                           {:id id :effect-id id :selector {:group-id role}})))
+                             (captured-source-model p rig)
+                             [[:front-look :front.wash [1.0 0.0 0.0]]
+                              [:back-look :back.wash [0.0 1.0 0.0]]]))
+        settings {:enabled? true :seed 670 :count 2 :scope {:cue-ids [:front-look :back-look]}
+                  :interval {:beats 1} :launch {:mode :timed :duration {:beats 1}}}]
+    (doseq [[source-rig target-rig cap source-lit target-lit launches]
+            [[:pars-strip :pars 6 4 4 9] [:pars-strip :pars 8 8 6 18] [:pars :pars-strip 6 6 0 0]]]
+      (testing (pr-str [source-rig target-rig cap])
+        (let [decisions (volatile! 0)
+              configure (fn [suggestion]
+                          (vswap! decisions inc)
+                          (assoc-in suggestion [:calls 0 :arguments :configuration] (assoc settings :max-lit cap)))
+              {:keys [source target]} (rr/run-captured-take p target-rig
+                                                          {:model (show-model source-rig) :decide configure})]
+          (is (= 1 @decisions) "the source suggestion is reused on the target")
+          (is (= {} (:status source) (:status target)))
+          (is (= source-lit (captured-max-lit (:frames source))))
+          (is (= target-lit (captured-max-lit (:frames target))))
+          (is (= launches (count (:auto-launches target))))
+          (if (pos? launches)
+            (is (= (captured-choices source) (captured-choices target)))
+            (is (= 18 (count (:auto-launches source))) "the target still enforces its own cap")))))))
+
+(deftest captured-replay-reuses-seeded-launch-values-and-dark-turns
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 2}]})
+        model (-> (captured-source-model p :pars-strip)
+                  (update :registry registry/publish :effects
+                          {:id :patch-look :version 1 :params {:color {:type :color :default [0.0 0.0 0.0]}}
+                           :outputs {:dimmer 1.0 :color {:op :param :key :color}}})
+                  (update :registry registry/publish :cues {:id :patch-look :effect-id :patch-look :selector :all}))
+        settings {:enabled? true :seed 670 :scope {:cue-ids [:patch-look]} :max-lit 6
+                  :interval {:beats 1} :launch {:mode :timed :duration {:beats 1}}}
+        palette {:palette [{:color [0.0 0.0 0.0]} {:color [1.0 1.0 1.0]}]}]
+    (doseq [[configuration expected-beats]
+            [[(assoc settings :randomize palette) [0.0 3.0 5.0 7.0 8.0]] [settings (mapv double (range 9))]]]
+      (let [configure #(assoc-in % [:calls 0 :arguments :configuration] configuration)
+            replay #(rr/run-captured-take p :pars {:model model :decide configure})
+            {:keys [source target]} (replay)
+            repeated (replay)]
+        (is (= {} (:status source) (:status target)))
+        (is (= expected-beats (mapv :started-at-beat (:auto-launches source))))
+        (is (= (captured-choices source) (captured-choices target) (captured-choices (:target repeated))))
+        (is (= 0 (captured-max-lit (:frames source)) (captured-max-lit (:frames target))))
+        (is (= (rr/output-digest target) (rr/output-digest (:target repeated))))))))
+
+(deftest captured-replay-distinguishes-section-occurrences-with-the-same-name
+  (is (= [] (script/anchor-events {:sections []})))
+  (doseq [section-ids [[:groove :groove] [:first/groove :second/groove]]]
+    (let [p (passage/club 670 {:bpm 120 :sections (mapv #(hash-map :id % :kind :groove :bars 1) section-ids)})
+          model (with-global-wash (captured-source-model p :pars) :all)
+          requested (volatile! [])
+          configure (fn [suggestion]
+                      (let [beat (:beat suggestion)]
+                        (vswap! requested conj beat)
+                        (assoc-in suggestion [:calls 0 :arguments :configuration]
+                                  {:enabled? true :seed 670 :scope {:cue-ids [:global-wash]} :max-lit 6
+                                   :interval {:beats 1}
+                                   :launch {:mode :timed :duration {:beats 1}
+                                            :params {:level (if (zero? beat) 0.25 0.75)}}})))
+          replay #(rr/run-captured-take p :pars {:model model :decide configure})
+          {:keys [source target]} (replay)
+          second-take (replay)
+          anchor-events (script/anchor-events (update p :sections #(mapv (fn [section]
+                                                                          (assoc section :anchor :chorus-wash :kind :chorus))
+                                                                        %)))]
+      (is (= [0.0 4.0 0.0 4.0] @requested) "each source occurrence is configured once")
+      (is (= 4 (count (set (map :id anchor-events)))) "anchor and ramp IDs also distinguish the occurrences")
+      (doseq [take [source target]]
+        (is (= {} (:status take)))
+        (is (= section-ids (mapv :section (:agent take))))
+        (is (= 2 (count (set (map :run-id (:agent take))))))
+        (is (= [:accepted :accepted] (mapv #(get-in % [:receipts "configure_auto" :status]) (:agent take))))
+        (is (= [0.25 0.25 0.25 0.25 0.75 0.75 0.75 0.75 0.75]
+               (mapv #(get-in % [:params :level]) (:auto-launches take)))))
+      (is (= (captured-choices source) (captured-choices target) (captured-choices (:target second-take))))
+      (is (= (rr/output-digest target) (rr/output-digest (:target second-take)))))))
 
 (deftest a-role-the-target-lacks-is-reported-and-left-dark
   (let [target (assoc (reference/model :movers-pars) :rig (roles/assign (showcase-rig/rig) {:side.wash [:wash-1 :wash-2]}))
