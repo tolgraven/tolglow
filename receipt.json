@@ -1,0 +1,180 @@
+{
+  "browser": "156.0.8078.79",
+  "input": "JVM-projected vector fixture and injected browser snapshots",
+  "before": {
+    "touch": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 712,
+        "height": 89
+      },
+      "duplicateRings": 0,
+      "dialCentres": [
+        332.25,
+        510.75,
+        689.25,
+        867.75
+      ],
+      "assignedCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1"
+      ],
+      "touched": [
+        2
+      ]
+    },
+    "linger": {
+      "panel": null,
+      "duplicateRings": 4,
+      "dialCentres": [],
+      "assignedCentres": [],
+      "values": [],
+      "touched": []
+    },
+    "retouch": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 712,
+        "height": 89
+      },
+      "duplicateRings": 0,
+      "dialCentres": [
+        332.25,
+        510.75,
+        689.25,
+        867.75
+      ],
+      "assignedCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        "0.25",
+        "0.5",
+        "0.9",
+        "1"
+      ],
+      "touched": [
+        4
+      ]
+    },
+    "expired": {
+      "panel": null,
+      "duplicateRings": 1,
+      "dialCentres": [],
+      "assignedCentres": [],
+      "values": [],
+      "touched": []
+    }
+  },
+  "after": {
+    "touch": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 472,
+        "height": 89
+      },
+      "duplicateRings": 0,
+      "dialCentres": [
+        302.25,
+        420.75,
+        539.25,
+        657.75
+      ],
+      "assignedCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1"
+      ],
+      "touched": [
+        2
+      ]
+    },
+    "linger": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 472,
+        "height": 89
+      },
+      "duplicateRings": 0,
+      "dialCentres": [
+        302.25,
+        420.75,
+        539.25,
+        657.75
+      ],
+      "assignedCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        "0.25",
+        "0.5",
+        "0.75",
+        "1"
+      ],
+      "touched": []
+    },
+    "retouch": {
+      "panel": {
+        "x": 244,
+        "y": 48,
+        "width": 472,
+        "height": 89
+      },
+      "duplicateRings": 0,
+      "dialCentres": [
+        302.25,
+        420.75,
+        539.25,
+        657.75
+      ],
+      "assignedCentres": [
+        300,
+        420,
+        540,
+        660
+      ],
+      "values": [
+        "0.25",
+        "0.5",
+        "0.9",
+        "1"
+      ],
+      "touched": [
+        4
+      ]
+    },
+    "expired": {
+      "panel": null,
+      "duplicateRings": 1,
+      "dialCentres": [],
+      "assignedCentres": [],
+      "values": [],
+      "touched": []
+    }
+  }
+}
