@@ -8,6 +8,7 @@
   {:schema "xrig-rules/1"
    :rows {:zoom [:preserve-degrees :preserve-footprint :fixed-beam]
           :aim [:travel-to-level :travel-to-colour :static :drop]
+          :density [:blocks]
           :white [:white-to-rgb]}})
 
 (def max-overrides 128)
