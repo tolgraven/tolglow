@@ -72,6 +72,18 @@
     (is (thrown? clojure.lang.ExceptionInfo (audio/start! manager config {:events! identity})))
     (is (zero? @opened))))
 
+(deftest stable-input-is-exclusive-and-the-default-source-refuses-it-before-discovery
+  (let [config {:device-id "coreaudio:opaque-input" :channels 2}]
+    (is (= (:device-id config) (:device-id (audio/validate-config config))))
+    (doseq [selection [{:mixer-index 1} {:default? true} {:file "fixture.wav"}]
+            :let [mixed (merge config selection)]]
+      (is (thrown? clojure.lang.ExceptionInfo (audio/validate-config mixed))))
+    (doseq [id ["" " " 1]]
+      (is (thrown? clojure.lang.ExceptionInfo (audio/validate-config {:device-id id}))))
+    (is (= :unsupported-device-id
+           (try (audio/open-java-sound! config)
+                (catch clojure.lang.ExceptionInfo error (:audio/error (ex-data error))))))))
+
 (deftest partial-reads-produce-sample-counter-timestamps-and-close-on-eof
   (let [closed (atom 0) done (atom []) events (atom []) features (atom []) ticks (atom 0)
         values (repeat 1200 8192)

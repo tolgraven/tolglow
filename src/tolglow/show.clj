@@ -6243,7 +6243,7 @@
   (case operation
     :status (assoc (audio/status (connections/audio (:connections runtime)))
                    :received-event-count (get-in @(:state runtime) [:model :variables :audio :event-count] 0))
-    :inputs (audio/list-inputs)
+    :inputs (audio/list-inputs (connections/audio (:connections runtime)))
     :return-mixers (duplex/mixers)
     :return-status (duplex/status (:audio-returns runtime))
     :return-start (session-operation! runtime payload
