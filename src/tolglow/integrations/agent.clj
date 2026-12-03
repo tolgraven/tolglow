@@ -3,7 +3,8 @@
   tool data; a supplied dispatcher owns the shared show-control operations.
   Calling run! is an explicit I/O boundary, never a fixture rendering step."
   (:refer-clojure :exclude [run!])
-  (:require [clojure.string :as str]
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
             [clojure.walk :as walk]
             [tolglow.integrations.providers :as providers])
   (:import [java.util UUID]))
@@ -211,9 +212,42 @@
          (throw (ex-info "Agent event consumer disconnected" {:agent/error :cancelled} exception)))))
 
 (def max-logged-reply-chars
-  "Raw reply text a round keeps for its decision record (#856). A reply past
-  this is kept up to it, and decision replay then refuses it as incomplete."
+  "An upper bound on the raw reply's UTF-16 units before the log measures
+  its UTF-8 bytes. Overflow discards the capture and keeps the live reply."
   4194304)
+
+(defn reply-channels
+  "Strings from the raw reply, joined in stream order by field path and the
+  provider's stream indices. Choices, tool calls and content blocks have
+  independent channels even when their fragments arrive interleaved. Paths
+  for non-string scalars remain available for name-based redaction."
+  [raw]
+  (let [frames (str/split (str/replace (str raw) "\r\n" "\n") #"\n\n")
+        append (fn [acc path ^String s]
+                 (if-let [^StringBuilder channel (get acc path)]
+                   (do (.append channel s) acc)
+                   (assoc acc path (StringBuilder. s))))
+        add (fn add [acc path x]
+              (cond (string? x) (append acc path x)
+                    (map? x) (let [index (get x "index")
+                                   indexed-path (cond-> path (integer? index) (conj [:index index]))]
+                               (reduce-kv (fn [a k v]
+                                            (add a (conj indexed-path (if (and (empty? path) (= k "content_block")) "delta" k)) v))
+                                          acc x))
+                    (vector? x) (reduce-kv (fn [a i v]
+                                             (add a (cond-> path
+                                                      (not (and (map? v) (integer? (get v "index")))) (conj [:index i])) v))
+                                           acc x)
+                    :else (if (contains? acc path) acc (assoc acc path nil))))]
+    (update-vals (reduce (fn [acc frame]
+                           (let [data (->> (str/split-lines frame) (filter #(str/starts-with? % "data:"))
+                                           (map #(str/triml (subs % 5))) (str/join "\n"))]
+                             (if (or (str/blank? data) (= "[DONE]" data))
+                               acc
+                               (try (add acc [] (json/read-str data))
+                                    (catch Exception _ (append acc ["unparsed"] data))))))
+                         {} frames)
+                 str)))
 
 (defn decode-reply
   "Decode one provider's complete raw streamed reply exactly as a live round
@@ -240,6 +274,7 @@
         stream (atom (providers/new-stream (:provider config)))
         text (StringBuilder.)
         raw (StringBuilder.)
+        raw-overflow? (volatile! false)
         errors (atom [])
         consume! (fn [events]
                    (doseq [event events]
@@ -249,8 +284,10 @@
         response (transport req
                             (fn [chunk]
                               (require-running! cancelled?)
-                              (when (and (:on-decision options) (< (.length raw) max-logged-reply-chars))
-                                (.append raw ^String chunk))
+                              (when (and (:on-decision options) (not @raw-overflow?))
+                                (if (<= (+ (.length raw) (count chunk)) max-logged-reply-chars)
+                                  (.append raw ^String chunk)
+                                  (do (.setLength raw 0) (vreset! raw-overflow? true))))
                               (let [parsed (providers/stream-feed @stream chunk)]
                                 (reset! stream (:state parsed))
                                 (consume! (remove #(= :done (:type %)) (:events parsed)))))
@@ -263,7 +300,7 @@
       (reset! stream (:state finished))
       (consume! (:events finished)))
     (when (seq @errors) (throw (ex-info "Provider stream failed" {:agent/error :provider-stream :errors @errors})))
-    {:text (str text) :raw (when (:on-decision options) (str raw))
+    {:text (str text) :raw (when (and (:on-decision options) (not @raw-overflow?)) (str raw))
      ;; Accumulated argument JSON per call, whole even when streamed in fragments.
      :argument-texts (mapv #(str (:arguments %)) (vals (:tools @stream)))
      :tools (providers/completed-tools @stream)}))
@@ -297,10 +334,12 @@
 
 (defn- log-decision!
   "Hand one round's decision to the caller's :on-decision (#856). The
-  credential is replaced in every string. Streamed text can split it across
-  events, where no string holds it whole: when the reply's assembled text or
-  tool arguments contain it, the raw reply is dropped (:reply-redacted?).
-  :redacted? marks any replacement. A failing logger never changes the run."
+  credential is replaced in every string and keyword, map keys included.
+  Streamed text can split it across events, where no string holds it whole:
+  when the reply's assembled text, tool arguments or any streamed channel
+  (thinking and reasoning deltas too) contain it, the raw reply is dropped
+  (:reply-redacted?). :redacted? marks any replacement. A failing logger
+  never changes the run."
   [on-decision credential decision response]
   (when on-decision
     (try
@@ -309,12 +348,18 @@
          decision
          (let [^String credential credential
                in-reply? (some #(str/includes? (str %) credential)
-                               (into [(:text response) (:raw response)] (:argument-texts response)))
-               anywhere? (or in-reply? (str/includes? (pr-str (dissoc decision :raw)) credential))]
-           (cond-> (walk/postwalk #(if (string? %) (str/replace % credential "[REDACTED]") %) (dissoc decision :raw))
+                               (concat [(:text response) (:raw response)] (:argument-texts response)
+                                       (vals (reply-channels (:raw response)))))
+               replace (fn [x] (cond (string? x) (str/replace x credential "[REDACTED]")
+                                     (and (keyword? x) (str/includes? (str x) credential))
+                                     (keyword (str/replace (subs (str x) 1) credential "[REDACTED]"))
+                                     :else x))
+               portable (dissoc decision :raw)
+               scrubbed (walk/postwalk replace portable)]
+           (cond-> scrubbed
              (not in-reply?) (assoc :raw (:raw decision))
              in-reply? (assoc :raw nil :reply-redacted? true)
-             anywhere? (assoc :redacted? true)))))
+             (or in-reply? (not= portable scrubbed)) (assoc :redacted? true)))))
       (catch Throwable _ nil))))
 
 (defn run!

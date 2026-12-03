@@ -34,13 +34,13 @@
 (def schema-id "tolglow-agent-log/1")
 
 (def limits
-  "Bounds on one record. :record-chars is the whole JSON line; a value that
+  "Bounds on one record. :record-bytes is the whole UTF-8 JSON line; a value that
   would push it past the bound goes to a blob or the record is refused.
-  :blob-chars bounds one blob; a larger value is left out and named in
+  :blob-bytes bounds one UTF-8 blob; a larger value is left out and named in
   :omitted."
-  {:record-chars 65536
-   :blob-chars 4194304
-   :inline-arguments-chars 1024
+  {:record-bytes 65536
+   :blob-bytes 4194304
+   :inline-arguments-bytes 1024
    :errors 16
    :message-chars 240
    :receipt-items 64
@@ -64,6 +64,11 @@
   (let [bytes (.digest (MessageDigest/getInstance "SHA-256") (.getBytes text StandardCharsets/UTF_8))]
     (str "sha256:" (apply str (map #(format "%02x" (bit-and 255 %)) bytes)))))
 
+(defn utf8-size
+  "The byte count when written as UTF-8."
+  [^String text]
+  (alength (.getBytes text StandardCharsets/UTF_8)))
+
 (defn blob-ref
   "The content address of text: blob:sha256:<hex>."
   [text]
@@ -71,47 +76,71 @@
 
 ;; Private data -----------------------------------------------------------------
 
-(def ^:private secret-key?
-  #{"authorization" "proxyauthorization" "xapikey" "apikey" "password" "passwd" "secret" "clientsecret"
-    "credential" "credentials" "accesstoken" "refreshtoken" "bearertoken" "idtoken" "privatekey" "sessiontoken"})
+(def ^:private secret-key-suffixes
+  "A map key whose letters, without separators and case, end with one of these
+  names a secret: api_key, openai_api_key, x-api-key, auth_token,
+  secret_key, aws_secret_access_key, client_secret, password and so on."
+  ["authorization" "apikey" "apitoken" "secret" "secretkey" "secretaccesskey" "password" "passwd"
+   "credential" "credentials" "authtoken" "accesstoken" "refreshtoken" "bearertoken" "idtoken"
+   "sessiontoken" "privatekey"])
+
+(defn- key-text [k] (str/lower-case (str/replace (if (keyword? k) (name k) (str k)) #"[-_ .]" "")))
+
+(defn- secret-key? [k]
+  (let [text (key-text k)] (some #(str/ends-with? text %) secret-key-suffixes)))
 
 (def ^:private secret-patterns
-  "Provider-key and bearer-token shapes. Each starts at a word boundary, so a
-  cue named dusk-fade-to-blue-wash is not a key."
-  [#"(?<![A-Za-z0-9_\-])sk-ant-[A-Za-z0-9_\-]{8,}"
-   #"(?<![A-Za-z0-9_\-])sk-(?:proj-|or-v1-)?[A-Za-z0-9_\-]{16,}"
-   #"(?i)(?<![A-Za-z0-9_\-])bearer\s+[A-Za-z0-9._~+/\-]{8,}=*"
-   #"(?<![A-Za-z0-9_\-])AIza[0-9A-Za-z_\-]{35}"
-   #"(?<![A-Za-z0-9_\-])gh[pousr]_[A-Za-z0-9]{20,}"
-   #"(?<![A-Za-z0-9_\-])xox[abprs]-[A-Za-z0-9\-]{10,}"])
+  "Provider-key and token shapes. A key starts at a word boundary (an
+  underscore may precede it), so a cue named dusk-fade-to-blue-wash is not a
+  key. Bearer tokens may be URL-encoded."
+  [#"(?<![A-Za-z0-9\-])sk-ant-[A-Za-z0-9_\-]{8,}"
+   #"(?<![A-Za-z0-9\-])sk-(?:proj-|or-v1-)?[A-Za-z0-9_\-]{16,}"
+   #"(?i)(?<![A-Za-z0-9_\-])bearer(?:\s+|%20)[A-Za-z0-9._~+/\-]{8,}=*"
+   #"(?<![A-Za-z0-9\-])AIza[0-9A-Za-z_\-]{35}"
+   #"(?<![A-Za-z0-9\-])gh[pousr]_[A-Za-z0-9]{20,}"
+   #"(?<![A-Za-z0-9\-])xox[abprs]-[A-Za-z0-9\-]{10,}"])
 
 (def redacted "[REDACTED]")
 
-(def ^:private secret-field
-  "A JSON string field with a secret name, plain or escaped inside another
-  JSON string, up to its value."
-  #"(?i)(\\?\"(?:authorization|proxy[-_]?authorization|x[-_]?api[-_]?key|api[-_]?key|password|passwd|secret|client[-_]?secret|credentials?|access[-_]?token|refresh[-_]?token|bearer[-_]?token|id[-_]?token|private[-_]?key|session[-_]?token)\\?\"\s*:\s*\\?\")([^\"\\]*)")
+(def ^:private secret-name
+  "authorization|api[-_]?key|api[-_]?token|secret(?:[-_]?access)?(?:[-_]?key)?|password|passwd|credentials?|auth[-_]?token|access[-_]?token|refresh[-_]?token|bearer[-_]?token|id[-_]?token|session[-_]?token|private[-_]?key")
+
+(def ^:private secret-fields
+  "Text forms whose value names a secret, each with the part to keep as $1:
+  a JSON field, a JSON field escaped inside another JSON string (values may
+  hold escaped quotes), a query or form parameter, and an Authorization
+  header with its scheme."
+  [(re-pattern (str "(?i)(\"[A-Za-z0-9_\\-]*?(?:" secret-name ")\"\\s*:\\s*\")((?:[^\"\\\\]|\\\\.)*+)"))
+   (re-pattern (str "(?i)(\\\\\"[A-Za-z0-9_\\-]*?(?:" secret-name ")\\\\\"\\s*:\\s*\\\\\")"
+                    "((?:\\\\\\\\\\\\\"|\\\\\\\\\\\\\\\\|\\\\[^\"\\\\]|[^\"\\\\])*+)"))
+   (re-pattern (str "(?i)((?<![A-Za-z0-9])[A-Za-z0-9_\\-]*?(?:" secret-name "|token)=)[^&\\s\"'\\\\]+"))
+   #"(?i)(authorization\s*:\s*)[^\s\",}\\]+(?:\s+[^\s\",}\\]+)?"])
 
 (defn scrub-text
-  "Replace provider-key and bearer-token shaped text, and the value of a
-  secret-named JSON field written in the text, with [REDACTED]. It needs
-  contiguous text: decision-record also checks the decoded reply, and leaves
-  out a raw reply whose decoded content needed scrubbing."
+  "Replace secret-shaped text (provider keys, bearer tokens) and the value of
+  every secret-named field, parameter or header written in the text with
+  [REDACTED]. It needs contiguous text: decision-record also checks every
+  streamed channel of a reply, and leaves out a raw reply that needed it."
   [^String text]
-  (str/replace (reduce (fn [t pattern] (str/replace t pattern redacted)) text secret-patterns)
-               secret-field (str "$1" redacted)))
+  (let [fields (reduce (fn [t pattern] (str/replace t pattern (str "$1" redacted))) text secret-fields)]
+    (reduce (fn [t pattern] (str/replace t pattern redacted)) fields secret-patterns)))
 
-(defn- key-text [k] (str/lower-case (str/replace (if (keyword? k) (name k) (str k)) #"[-_ ]" "")))
+(defn- scrub-item [x]
+  (cond
+    (string? x) (scrub-text x)
+    (keyword? x) (let [text (subs (str x) 1)
+                       scrubbed (scrub-text text)]
+                   (if (= text scrubbed) x (keyword scrubbed)))
+    :else x))
 
 (defn scrub
-  "value with secret-named entries (authorization, api keys, passwords,
-  access tokens and the like) and secret-shaped strings replaced.
-  Observation tokens and other plain IDs are kept."
+  "value with secret-named entries replaced, and secret-shaped text replaced
+  in strings and keywords, including map keys. Observation tokens and other plain IDs are
+  kept."
   [value]
-  (walk/prewalk (fn [x]
-                  (cond (map-entry? x) (if (secret-key? (key-text (key x))) [(key x) redacted] x)
-                        (string? x) (scrub-text x)
-                        :else x))
+  (walk/prewalk (fn [x] (if (and (map-entry? x) (secret-key? (key x)))
+                         [(key x) redacted]
+                         (scrub-item x)))
                 value))
 
 (defn- needs-redaction?
@@ -144,18 +173,21 @@
 
 (defn- bounded-receipt
   "The receipt fields a reader needs, each a scalar or a short list of
-  scalars, and the digest of the whole result."
+  scalars, and the digest of the whole result. Report redaction separately
+  so it also marks records that spill the receipt to a blob."
   [result]
-  (if-not (map? result)
-    {:digest (digest result)}
-    (let [{:keys [message-chars receipt-items]} limits]
-      (into {:digest (digest result)}
-            (keep (fn [k]
-                    (let [v (get result k)]
-                      (cond (string? v) [k (clip (scrub-text v) message-chars)]
-                            (portable-item? v) (when (some? v) [k v])
-                            (and (sequential? v) (every? portable-item? v)) [k (vec (take receipt-items v))]))))
-            receipt-keys))))
+  (let [{:keys [message-chars receipt-items]} limits
+        selected (when (map? result)
+                   (into {}
+                         (keep (fn [[k v]]
+                                 (cond
+                                   (and (some? v) (portable-item? v)) [k v]
+                                   (sequential? v) (let [items (vec (take receipt-items v))]
+                                                     (when (every? portable-item? items) [k items])))))
+                         (select-keys result receipt-keys)))
+        safe (scrub selected)]
+    {:value (assoc (walk/postwalk #(clip % message-chars) (or safe {})) :digest (digest result))
+     :redacted? (not= selected safe)}))
 
 (defn- rejected? [result]
   (and (map? result) (or (= :rejected (:status result)) (= "rejected" (:status result)) (false? (:ok? result)))))
@@ -165,37 +197,53 @@
   bound and the bounded receipt in the record; stage 1 moves every argument
   map to a blob; stage 2 also moves each receipt to a blob, keeping status,
   code and digest."
-  [run stage i {:keys [id name arguments command-id problems result replayed?]}]
+  [run stage i {:keys [name arguments command-id problems result replayed?]}]
   (let [scrubbed (scrub arguments)
         text (json/write-str scrubbed)
-        inline? (and (zero? stage) (<= (count text) (:inline-arguments-chars limits)))
+        text-bytes (utf8-size text)
+        inline? (and (zero? stage) (<= text-bytes (:inline-arguments-bytes limits)))
         valid? (empty? problems)
-        receipt (when (and valid? (some? result)) (json-data (bounded-receipt result)))
-        receipt-text (when (and receipt (= 2 stage)) (json/write-str receipt))]
-    {:entry (cond-> {:command-id (or (clip command-id 256) (str run "/invalid-" i))
-                     :type "tool" :op (clip (str name) 128) :valid valid?
+        projection (when (and valid? (some? result)) (bounded-receipt result))
+        receipt (some-> projection :value json-data)
+        receipt-text (when (and receipt (= 2 stage)) (json/write-str receipt))
+        id (or command-id (str run "/invalid-" i))
+        safe-id (scrub-text id)
+        op (str name)
+        safe-op (scrub-text op)
+        reason (cond (not valid?) "invalid-tool-call"
+                     (rejected? result) (or (label (:code result)) (label (:error result)) "rejected"))
+        safe-reason (some-> reason scrub-text)
+        redacted-arguments? (or (not= arguments scrubbed) (str/includes? text redacted))
+        arguments-omitted? (and (not inline?) (> text-bytes (:blob-bytes limits)))
+        receipt-omitted? (and receipt-text (> (utf8-size receipt-text) (:blob-bytes limits)))
+        arguments-ref (when-not inline? (blob-ref text))
+        receipt-ref (when receipt-text (blob-ref receipt-text))]
+    {:entry (cond-> {:command-id (clip safe-id 256)
+                     :type "tool" :op (clip safe-op 128) :valid valid?
                      :arguments_digest (digest scrubbed)}
               replayed? (assoc :replayed true)
-              (needs-redaction? arguments) (assoc :redacted true)
+              redacted-arguments? (assoc :redacted true)
               inline? (assoc :arguments scrubbed)
-              (not inline?) (assoc :arguments_ref (blob-ref text))
+              arguments-ref (assoc :arguments_ref arguments-ref)
               (and receipt (not receipt-text)) (assoc :receipt receipt)
-              receipt-text (assoc :receipt (assoc (select-keys receipt [:status :code :digest]) :ref (blob-ref receipt-text))))
-     :blobs (cond-> [] (not inline?) (conj text) receipt-text (conj receipt-text))
-     :errors (for [{:keys [path message]} problems]
-               {:call (str id) :path (mapv label path) :message (clip (str message) (:message-chars limits))})
-     :outcome (cond (not valid?) {:event (or command-id (str run "/invalid-" i)) :status "rejected" :reason "invalid-tool-call"}
-                    (rejected? result) {:event command-id :status "rejected"
-                                        :reason (clip (or (label (:code result)) (label (:error result)) "rejected")
-                                                      (:message-chars limits))})}))
+              receipt-ref (assoc :receipt (assoc (select-keys receipt [:status :code :digest]) :ref receipt-ref)))
+     :blobs (cond-> []
+              (and arguments-ref (not arguments-omitted?)) (conj [arguments-ref text])
+              (and receipt-ref (not receipt-omitted?)) (conj [receipt-ref receipt-text]))
+     :arguments-omitted? arguments-omitted?
+     :receipt-omitted? receipt-omitted?
+     :redacted? (or redacted-arguments? (:redacted? projection) (not= id safe-id) (not= op safe-op) (not= reason safe-reason))
+     :outcome (when safe-reason
+                {:event (clip safe-id 256) :status "rejected" :reason (clip safe-reason (:message-chars limits))})}))
 
 (defn- add-blob
   "Assoc text under its ref unless it passes the blob bound. Returns
   [blobs ref omitted?]."
   [blobs text]
-  (if (> (count text) (:blob-chars limits))
-    [blobs (blob-ref text) true]
-    (let [ref (blob-ref text)] [(assoc blobs ref text) ref false])))
+  (let [ref (blob-ref text)]
+    (if (> (utf8-size text) (:blob-bytes limits))
+      [blobs ref true]
+      [(assoc blobs ref text) ref false])))
 
 (defn- drop-nils [m] (into {} (remove (comp nil? val)) m))
 
@@ -214,25 +262,31 @@
   (delay (-> (io/resource "schemas/agent-log-1.schema.json") slurp json/read-str (dissoc "$schema" "$id"))))
 
 (defn- oversize [record]
-  (let [chars (count (json/write-str record))]
-    (when (> chars (:record-chars limits))
-      {:path [] :message (str "The record is " chars " characters, over the bound of " (:record-chars limits))})))
+  (let [bytes (inc (utf8-size (json/write-str record)))]
+    (when (> bytes (:record-bytes limits))
+      {:path [] :message (str "The record is " bytes " bytes, over the bound of " (:record-bytes limits))})))
 
 (defn validate-record
   "Path errors for record against the schema, the live and offline rule and
   the record-size bound. Empty when the record may be written."
   [record]
-  (cond-> (into (agent/validate-arguments @schema record) (live-shape-errors record))
-    (oversize record) (conj (oversize record))))
+  (let [problems (into (agent/validate-arguments @schema record) (live-shape-errors record))]
+    (if-let [problem (oversize record)] (conj problems problem) problems)))
 
 (defn- reply-needs-redaction?
-  "True when the decoded reply's text or tool arguments needed scrubbing, or
-  the reply does not decode. Secret text split across stream events is only
-  whole once decoded, so the raw bytes cannot be scrubbed in place."
+  "True when any streamed channel of the reply (agent/reply-channels: text,
+  thinking, reasoning, tool argument fragments and the rest), its decoded
+  text or tool arguments needed scrubbing, or the reply does not decode.
+  Secret text split across stream events is only whole once joined, so the
+  raw bytes cannot be scrubbed in place."
   [provider raw]
   (or (not= (scrub-text raw) raw)
-      (try (let [{:keys [text tools]} (agent/decode-reply (keyword provider) raw)]
-             (or (needs-redaction? text)
+      (some (fn [[path channel]]
+              (or (some #(and (string? %) (secret-key? %)) path)
+                  (not= (scrub-text channel) channel)))
+            (agent/reply-channels raw))
+      (try (let [{:keys [errors text tools]} (agent/decode-reply (keyword provider) raw)]
+             (or (seq errors) (needs-redaction? text)
                  (needs-redaction? (mapv #(or (:input %) {}) tools))))
            (catch Exception _ true))))
 
@@ -242,8 +296,8 @@
   :runtime :conversation} :actor :policy :observation {:token :kind :base
   :digest :snapshot_ref} :clock {:observed_beat :frame :rev} :window}. The
   decision's :basis, which run! captured before the round's request
-  (:decision-basis), overrides it; without one, only round 0 can claim the
-  context's clock as its basis (clock.basis \"round\", otherwise \"run\").
+  (:decision-basis), overrides it. clock.basis is \"round\" only when that
+  basis carries a revision; a clock from the fixed context alone is \"run\".
   Without an observation from a resolver, the request messages are the
   observation: their digest, their blob as snapshot_ref. A raw reply whose
   decoded content needed redaction is left out (omitted \"raw-redacted\").
@@ -258,22 +312,29 @@
         raw (some-> raw str)
         raw-state (cond (:reply-redacted? decision) :redacted
                         (nil? raw) :missing
+                        (> (utf8-size raw) (:blob-bytes limits)) :too-large
                         (reply-needs-redaction? (label provider) raw) :redacted
                         :else :kept)
         reply-redacted? (= :redacted raw-state)
-        parsed-text (json/write-str (scrub {:text text :tool-calls (mapv #(select-keys % [:id :name :arguments]) results)}))
+        parsed {:text text :tool-calls (mapv #(select-keys % [:id :name :arguments]) results)}
+        safe-parsed (scrub parsed)
+        parsed-text (json/write-str safe-parsed)
         [blobs request-ref request-omitted?] (add-blob {} request-text)
         [blobs raw-ref raw-omitted?] (case raw-state
-                                       :kept (add-blob blobs raw)
+                                       :kept (let [ref (blob-ref raw)] [(assoc blobs ref raw) ref false])
                                        :redacted [blobs "omitted:raw-redacted" false]
+                                       :too-large [blobs "omitted:raw" true]
                                        :missing [blobs "omitted:raw" true])
         [blobs parsed-ref parsed-omitted?] (add-blob blobs parsed-text)
         errors (vec (take (:errors limits)
                           (concat (when error [{:path [] :message (str "The reply was rejected before dispatch: " (label error))}])
                                   (mapcat (fn [{:keys [id problems]}]
                                             (for [{:keys [path message]} problems]
-                                              {:call (str id) :path (mapv label path) :message (clip (str message) (:message-chars limits))}))
+                                              {:call (str id) :path (mapv label path) :message (str message)}))
                                           results))))
+        safe-errors (scrub errors)
+        validation {:status (if (or error (seq errors)) "rejected" "accepted")
+                    :errors (mapv #(update % :message clip (:message-chars limits)) safe-errors)}
         observation (merge {:token (or (get-in context [:observation :token]) (decision-id run round))
                             :kind "snapshot"
                             :digest (digest request)
@@ -284,7 +345,9 @@
                                   {:run run :conversation conversation-id}))
         offline? (true? (:offline session))
         omitted (cond-> [] request-omitted? (conj "request") raw-omitted? (conj "raw")
-                        reply-redacted? (conj "raw-redacted") parsed-omitted? (conj "parsed"))
+                        reply-redacted? (conj "raw-redacted") parsed-omitted? (conj "parsed")
+                        (and (not offline?) (not error) (< (:commands limits) (bounded-count (inc (:commands limits)) results)))
+                        (conj "commands"))
         base (cond-> {:schema schema-id
                       :decision (decision-id run round)
                       :round round
@@ -295,26 +358,30 @@
                       :observation observation
                       :request (drop-nils {:digest (digest {:provider (label provider) :model model :messages (:messages request)})
                                            :ref request-ref :tools (tools-digest tools) :chars (count request-text)})
-                      :output {:raw raw-ref :parsed parsed-ref :chars (count (str raw))}
-                      :validation {:status (if (or error (seq errors)) "rejected" "accepted") :errors errors}}
+                      :output {:raw raw-ref :parsed parsed-ref :chars (count (str raw))}}
                (:policy context) (assoc :policy (:policy context))
                (:window context) (assoc :window (:window context))
                (not offline?) (assoc :clock (merge {:observed_beat 0.0 :frame 0 :rev 0}
                                                    (select-keys (:clock context) [:observed_beat :frame :rev :decided_beat
                                                                                   :admitted_beat :admitted_frame])
-                                                   {:basis (if (or basis (= 0 round)) "round" "run")
+                                                   {:basis (if (integer? (get-in basis [:clock :rev])) "round" "run")
                                                     :latency_ms (drop-nils {:policy (:policy-ms timing) :admit (:admit-ms timing)})}))
-               (seq omitted) (assoc :omitted omitted)
-               (or reply-redacted? (:redacted? decision) (needs-redaction? messages)) (assoc :redacted true))
+               (seq omitted) (assoc :omitted omitted))
+        safe-base (scrub base)
+        redacted? (or reply-redacted? (:redacted? decision) (not= messages (:messages request))
+                      (str/includes? request-text redacted) (not= base safe-base)
+                      (not= parsed safe-parsed) (not= errors safe-errors))
         attempt (fn [stage]
                   (let [built (if error [] (vec (take (:commands limits) (map-indexed #(command run stage %1 %2) results))))
-                        record (json-data (cond-> base
+                        record (json-data (cond-> (assoc safe-base :validation validation)
+                                            (some :arguments-omitted? built) (update :omitted (fnil conj []) "arguments")
+                                            (some :receipt-omitted? built) (update :omitted (fnil conj []) "receipts")
+                                            (or redacted? (some :redacted? built)) (assoc :redacted true)
                                             (not offline?) (assoc :commands (mapv :entry built))
                                             (and (not offline?) (seq (keep :outcome built)))
                                             (assoc :outcomes (vec (keep :outcome built)))))]
                     {:record record
-                     :blobs (into blobs (keep (fn [text] (when (<= (count text) (:blob-chars limits)) [(blob-ref text) text])))
-                                  (mapcat :blobs built))}))
+                     :blobs (into blobs (mapcat :blobs) built)}))
         {:keys [record] :as result} (or (some #(let [r (attempt %)] (when-not (oversize (:record r)) r)) [0 1 2])
                                         (attempt 2))
         problems (validate-record record)]
@@ -335,11 +402,12 @@
               (update extra :session #(merge (select-keys extra [:runtime]) %))))
 
 (defn model-basis
-  "The basis a replay compares with a record: the show epoch and revision of
-  model, plus an observation :digest or :token when the caller has one."
+  "The destination show identity, epoch and revision for replay, plus an
+  observation :digest or :token when the caller has one."
   ([model] (model-basis model {}))
   ([model observation]
    (merge {:epoch (or (:epoch model) 0) :rev (long (get model :revision 0))}
+          (select-keys model [:show-id])
           (select-keys observation [:digest :token]))))
 
 (defn decision-hook
@@ -385,10 +453,11 @@
 (defn replay-decision
   "Reproduce record's commands without a model. options: :blob (ref to text,
   e.g. writer/blob-loader), :tools (the declarations, default
-  agent/default-tools) and :basis {:epoch :rev :digest :token} of the show it
-  would be applied to; :epoch and :rev are required. Refuses, in this order:
-  an invalid record (:invalid-record), an offline record (:offline), another
-  show epoch (:epoch-mismatch), a basis without a revision or a record whose
+  agent/default-tools) and :basis {:show-id :epoch :rev :digest :token} of the
+  destination; :epoch and :rev are required. model-basis includes :show-id.
+  Explicit legacy bases may omit it. Refuses, in this order: an invalid
+  record (:invalid-record), an offline record (:offline), another show
+  (:show-mismatch) or epoch (:epoch-mismatch), a basis without a revision or a record whose
   clock is the run's rather than the round's (:basis-missing), a revision,
   observation digest or token that differs (:basis-mismatch), other tool
   declarations (:tools-mismatch), a reply left out because it needed redaction
@@ -400,6 +469,7 @@
   [record {:keys [blob tools basis] :or {tools agent/default-tools}}]
   (let [record (json-data record)
         problems (validate-record record)
+        show (get-in record [:session :show])
         epoch (get-in record [:session :epoch])
         recorded {:rev (get-in record [:clock :rev]) :digest (get-in record [:observation :digest])
                   :token (get-in record [:observation :token])}
@@ -412,6 +482,8 @@
     (cond
       (seq problems) (refuse :invalid-record "The record is not a valid tolglow-agent-log/1 record" {:errors problems})
       (true? (get-in record [:session :offline])) (refuse :offline "An offline record has no commands to replay")
+      (and (contains? basis :show-id) (not= show (str (or (:show-id basis) ""))))
+      (refuse :show-mismatch "The record belongs to a different show" {:expected show :actual (:show-id basis)})
       (not= epoch (:epoch basis))
       (refuse :epoch-mismatch (str "The record belongs to show epoch " epoch ", not " (pr-str (:epoch basis))))
       (not (integer? (:rev basis))) (refuse :basis-missing "The basis needs the show revision to compare")
@@ -424,7 +496,7 @@
       (refuse :tools-mismatch "The tool declarations differ from those the decision was made with")
       (omitted "raw-redacted")
       (refuse :redacted-reply "The reply needed redaction and was not kept; a replay never asks a model")
-      (not (and (string? raw) (= raw-ref (blob-ref raw)) (< (count raw) agent/max-logged-reply-chars)))
+      (not (and (string? raw) (<= (utf8-size raw) (:blob-bytes limits)) (= raw-ref (blob-ref raw))))
       (refuse :missing-reply "The logged reply is missing, altered or incomplete; a replay never asks a model")
       :else
       (let [{:keys [errors commands text]} (try (rederived-commands record raw tools)
@@ -445,54 +517,129 @@
                  :commands (mapv (fn [c l] (cond-> (dissoc c :redacted) (:replayed l) (assoc :replayed true)))
                                  commands logged)})))))
 
-(def ^:private owner-command-tools
+(def ^:private guarded-tools
   "Tools that reach the owner as :command messages, where Afterglow's control
   model refuses a command whose :expected-revision is not the current one."
   #{"launch_cue" "stop_instance" "set_parameter" "knob_candidate" "schedule_events" "cancel_scheduled"})
+
+(def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting"})
+
+(defn- tool-class [op]
+  (cond (guarded-tools op) :guarded (read-only-tools op) :read-only :else :unguarded))
+
+(defn- receipt-revision [receipt]
+  (when (and (map? receipt) (integer? (:revision receipt))) (:revision receipt)))
+
+(defn- stale-receipt?
+  "True when receipt shows the show moved off expected: the owner refused
+  the revision, or a receipt that does not commit reports another revision."
+  [class expected receipt]
+  (let [revision (receipt-revision receipt)]
+    (or (= :stale-revision (when (map? receipt) (keyword (:code receipt))))
+        (and revision (integer? expected)
+             (case class
+               :guarded (and (rejected? receipt) (not= revision expected))
+               :read-only (not= revision expected)
+               :unguarded false)))))
+
+(defn- next-expected
+  "The revision the next guarded command expects after receipt. A read-only
+  tool carries it unchanged; a refused command leaves it; an accepted
+  command moves it to its receipt's revision, or to unknown without one."
+  [class expected receipt]
+  (let [revision (receipt-revision receipt)]
+    (case class
+      :read-only expected
+      :guarded (cond (nil? revision) nil (rejected? receipt) expected :else revision)
+      :unguarded revision)))
+
+(defn- recorded-receipts
+  "Verify the receipt projections in dispatch order before the first write."
+  [commands load-blob]
+  (reduce (fn [verified {:keys [command-id logged-receipt]}]
+            (if-let [ref (:ref logged-receipt)]
+              (let [projection (try
+                                 (when (and (string? ref) (re-matches #"blob:sha256:[0-9a-f]{64}" ref))
+                                   (let [text (load-blob ref)]
+                                     (when (and (string? text) (<= (utf8-size text) (:blob-bytes limits))
+                                                (= ref (blob-ref text)))
+                                       (json/read-str text :key-fn keyword))))
+                                 (catch Exception _ nil))
+                    summary-keys [:status :code :digest]]
+                (if (and (map? projection) (= (select-keys logged-receipt summary-keys)
+                                              (select-keys projection summary-keys)))
+                  (conj verified projection)
+                  (reduced (refuse :invalid-receipt-blob "A recorded receipt blob could not be verified"
+                                   {:command-id command-id}))))
+              (conj verified logged-receipt)))
+          [] commands))
 
 (defn replay!
   "Re-apply record's decision through dispatch! [tool arguments metadata]
   (show/dispatch-tool! on a runtime) after replay-decision passes. Each valid
   command that the live round dispatched is sent again with its logged
-  command ID, run, conversation and :expected-epoch. A command the owner
-  applies as a :command also carries :expected-revision: the basis revision
-  for the first, then the revision the previous replayed command left, so
-  the owner refuses atomically if anything else committed in between
-  (:stale-revision). Other tool types are checked against the basis only,
-  before dispatch. Stops at the first stale refusal. Returns replay-
-  decision's refusal, {:ok? false :code :stale-revision :receipts}, or
-  {:ok? true :commands :receipts :receipts-match?}, comparing the bounded
-  receipts with the logged ones (loaded from :blob when spilled)."
+  command ID, run, conversation and :expected-epoch. The destination
+  :show-id is carried when the basis supplies it.
+
+  The revision is guarded from the basis on. A tool the owner applies as a
+  :command also carries :expected-revision, which the owner checks
+  atomically. Read-only tools carry the expected revision unchanged, a
+  refused command leaves it, and an accepted one moves it to its receipt's
+  revision. Replay stops with :stale-revision when the owner refuses the
+  revision or a receipt reports another one, and with :revision-unknown
+  when a mutating command leaves no revision and commands remain.
+
+  Mutating tools the owner cannot guard (publish_effect, put_cue,
+  configure_auto, scene, budget and autopilot settings) are refused before
+  anything is sent (:unguarded-tools) unless options has :allow-unguarded?
+  true; then they are sent without an atomic revision check.
+
+  Spilled receipt projections must pass content and format checks before
+  anything is sent; otherwise replay returns :invalid-receipt-blob.
+  Returns a refusal or {:ok? true :commands :receipts :receipts-match?},
+  comparing the bounded receipts with the recorded projections."
   [record options dispatch!]
   (let [checked (replay-decision record options)]
     (if-not (:ok? checked)
       checked
       (let [record (json-data record)
             {:keys [run conversation epoch]} (:session record)
-            sent (filterv #(and (:valid %) (not (:replayed %))) (:commands checked))
-            receipts (loop [remaining sent expected (get-in options [:basis :rev]) receipts []]
-                       (if-let [{:keys [command-id op arguments]} (first remaining)]
-                         (let [guarded? (and (owner-command-tools op) (integer? expected))
-                               receipt (dispatch! op arguments
-                                                  (cond-> {:run-id run :round (:round record) :command-id command-id
-                                                           :tool-call-id (subs command-id (inc (count run)))
-                                                           :expected-epoch epoch :epoch epoch}
-                                                    guarded? (assoc :expected-revision expected)
-                                                    conversation (assoc :conversation-id conversation)))
-                               receipts (conj receipts receipt)
-                               revision (when (map? receipt) (:revision receipt))]
-                           (if (= :stale-revision (when (map? receipt) (:code receipt)))
-                             receipts
-                             (recur (next remaining) (when (and (integer? revision) (not (rejected? receipt))) revision) receipts)))
-                         receipts))
-            logged (into {} (map (fn [{:keys [command-id receipt]}]
-                                   [command-id (if-let [ref (:ref receipt)]
-                                                 (some-> ((:blob options) ref) (json/read-str :key-fn keyword))
-                                                 receipt)]))
-                         (:commands record))
-            strip #(dissoc % :digest)]
-        (if (= :stale-revision (:code (peek receipts)))
-          (refuse :stale-revision "The show revision moved during the replay; the owner refused the rest" {:receipts receipts})
-          (assoc checked :receipts receipts
-                 :receipts-match? (= (mapv #(strip (get logged (:command-id %))) sent)
-                                     (mapv (comp strip json-data bounded-receipt) receipts))))))))
+            show-id (get-in options [:basis :show-id])
+            sent (filterv #(and (:valid %) (not (:replayed %)))
+                          (map #(assoc %1 :logged-receipt (:receipt %2)) (:commands checked) (:commands record)))
+            unguarded (filterv #(= :unguarded (tool-class (:op %))) sent)
+            unguarded? (and (seq unguarded) (not (true? (:allow-unguarded? options))))
+            verified (when-not unguarded? (recorded-receipts sent (:blob options)))]
+        (cond
+          unguarded?
+          (refuse :unguarded-tools "These tools cannot be guarded by the show revision; pass :allow-unguarded? to send them"
+                  {:command-ids (mapv :command-id unguarded)})
+          (map? verified) verified
+          :else
+          (let [{:keys [receipts stop]}
+                (loop [remaining sent expected (get-in options [:basis :rev]) receipts []]
+                  (if-let [{:keys [command-id op arguments]} (first remaining)]
+                    (let [class (tool-class op)
+                          receipt (dispatch! op arguments
+                                             (cond-> {:run-id run :round (:round record) :command-id command-id
+                                                      :tool-call-id (subs command-id (inc (count run)))
+                                                      :expected-epoch epoch :epoch epoch}
+                                               (and (= :guarded class) (integer? expected)) (assoc :expected-revision expected)
+                                               (some? show-id) (assoc :show-id show-id)
+                                               conversation (assoc :conversation-id conversation)))
+                          receipts (conj receipts receipt)
+                          expected' (next-expected class expected receipt)]
+                      (cond
+                        (stale-receipt? class expected receipt) {:receipts receipts :stop :stale-revision}
+                        (and (nil? expected') (next remaining)) {:receipts receipts :stop :revision-unknown}
+                        :else (recur (next remaining) expected' receipts)))
+                    {:receipts receipts}))
+                strip #(dissoc % :digest)]
+            (case stop
+              :stale-revision (refuse :stale-revision "The show revision moved during the replay; the rest was not sent"
+                                      {:receipts receipts})
+              :revision-unknown (refuse :revision-unknown "A command left no show revision to guard the rest by; the rest was not sent"
+                                        {:receipts receipts})
+              (assoc checked :receipts receipts
+                     :receipts-match? (= (mapv strip verified)
+                                         (mapv (comp strip json-data :value bounded-receipt) receipts))))))))))

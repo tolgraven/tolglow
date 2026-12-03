@@ -29,11 +29,13 @@ The implemented schema is
 | `validation` | `accepted`, or `rejected` with per-call path errors (at most 16) |
 | `commands` | Each call's command ID, tool, validity, argument digest and arguments. Arguments over 1 KiB go to a blob. Each dispatched call also has a bounded receipt (status, code, message, event IDs, due beats) with the digest of its full result. `redacted: true` marks arguments that needed redaction |
 | `outcomes` | Outcomes known at once: invalid calls and owner refusals. Later scheduled-event fates are not joined yet |
-| `clock` | Beat, frame and revision the round was requested on. `run!` calls `:decision-basis` before each round's request, so a later round records the show after the earlier rounds' commands. `basis` is `round` when the clock was taken that way (or for round 0), and `run` when only the host's pre-run context was available; replay refuses `run`. `latency_ms.policy` is the provider round; `latency_ms.admit` is validation and dispatch. Both are kept apart from frame timing |
+| `clock` | Beat, frame and revision the round was requested on. `run!` calls `:decision-basis` before each round's request, so a later round records the show after the earlier rounds' commands. `basis` is `round` only when that basis carried a revision, and `run` when only the host's fixed context was available, round 0 included; replay refuses `run`. `latency_ms.policy` is the provider round; `latency_ms.admit` is validation and dispatch. Both are kept apart from frame timing |
 
-Bounds: one JSON line is at most 64 KiB and one blob at most 4 MiB. A blob
-over its bound is not written and is named in `omitted`. A record over the
-line bound first moves every argument map to a blob, then every receipt
+Each JSON line including its newline is limited to 64 KiB of UTF-8. Each
+blob is limited to 4 MiB of UTF-8. `omitted` names dropped blobs, including
+`arguments` and `receipts` for those spills. A round with more than 128 calls
+records its first 128 commands and marks `omitted` with `commands`. A record
+over the line bound first moves every argument map to a blob, then every receipt
 (keeping status, code, digest and the blob's `ref`). Only then is it refused,
 never truncated: the hook counts it as `refused` on the writer and the run
 goes on unchanged. Any other failure while building a record is counted the
@@ -46,35 +48,46 @@ the exact UTF-8 bytes.
 
 ## Private data
 
-- `run!` replaces the provider credential in every whole string before the
-  hook sees the decision, and marks the decision `:redacted?`. A streamed
-  reply can split the credential across events, where no string holds it
-  whole, so when the reply's assembled text or tool arguments contain it,
-  `run!` drops the raw reply. Provider headers never reach the log. The raw
-  reply is only captured when `:on-decision` is given.
-- `scrub` replaces map entries with secret names (authorization, API keys,
-  passwords, access tokens and similar) and secret-shaped text (provider key
-  prefixes and bearer tokens, each starting at a word boundary, so a cue named
-  `dusk-fade-to-blue-wash` is kept).
-- The raw reply is never scrubbed in place. `decision-record` decodes it and
-  leaves it out (`omitted: ["raw-redacted"]`) when the decoded text or tool
-  arguments needed scrubbing, including a secret-named field split across
-  argument fragments. The parsed reply blob keeps the scrubbed text and calls.
+- `run!` replaces the provider credential in every whole string and keyword,
+  map keys included, before the hook sees the decision, and marks the
+  decision `:redacted?`. A streamed reply can split the credential across
+  events. `agent/reply-channels` keeps choices, tool calls and content blocks
+  separate as it joins fragments by JSON field and stream index. This includes
+  thinking and reasoning deltas the decoder ignores. `run!` drops the raw
+  reply when a channel contains the credential. Provider request headers stay
+  at the transport boundary. Raw capture requires `:on-decision` and keeps
+  only complete replies within the capture limit.
+- `scrub` replaces map entries whose key names a secret (any key ending in
+  api key, secret, secret key, secret access key, password, auth, access or
+  session token, private key, credential or authorization), and
+  secret-shaped text in strings and keywords, including map keys. It recognizes provider key prefixes (an
+  underscore may precede one, a letter may not, so a cue named
+  `dusk-fade-to-blue-wash` is kept), bearer tokens (URL-encoded too), JSON
+  fields with secret names (escaped quotes included, plain or nested in
+  another JSON string), query and form parameters, and Authorization headers.
+  The log also scrubs validation messages and paths, projected receipt values
+  and rejection reasons.
+- The raw reply is never scrubbed in place. `decision-record` leaves it out
+  (`omitted: ["raw-redacted"]`) when any of its channels, or its decoded text
+  or tool arguments, needed scrubbing. This includes secret-named scalar
+  fields in provider metadata and secret fields split across argument fragments.
+  The parsed reply blob keeps the scrubbed text and calls.
 - A record with anything replaced has `redacted: true`. Replay refuses a
   record whose reply was left out (`:redacted-reply`) or any command to be
   sent with redacted arguments (`:redacted-arguments`): a replay never writes
   `[REDACTED]` into a show.
-- The log stays local and keeps full fidelity apart from secrets: goal text,
-  show names and the request messages are kept, as in a backup. Writing a log
-  shares nothing. The training export (an explicit selection, with provenance
-  and removal) is not built yet.
+- The local log stores goal text, show names and request messages within
+  these limits. Training export would share an explicit selection with
+  provenance and removal controls.
 
 ## The writer
 
 `writer/open!` starts one daemon thread that drains a bounded queue (default
-256 records). `writer/log!` uses `offer` and never blocks: when the queue is
-full, the writer is closed or its thread has stopped, the record is dropped
-and counted. Blobs are
+256 records). `writer/log!` uses `offer` to hand off a record without waiting
+on storage. The default UTF-8 budget is 64 MiB across queued and in-flight
+records and blobs. The writer drops and counts records that exceed either
+limit or arrive after closure. The check and the offer share a lock with
+`close!` so accepted records precede the stop marker. Blobs are
 written once to a temporary file, then moved atomically to
 `blobs/sha256/<hex>` beside the log. Then the line is appended. Nothing runs
 inside `swap!`. An append after a torn line starts on a fresh line, and
@@ -107,6 +120,8 @@ command ID, tool, validity and argument digest. Replay refuses, in this order:
 | Code | When |
 | --- | --- |
 | `:invalid-record` | The record fails `validate-record` |
+| `:offline` | The record describes an offline decision |
+| `:show-mismatch` | The destination show identity differs from the recorded show |
 | `:epoch-mismatch` | The show is in another epoch |
 | `:basis-missing` | The basis has no revision, or the record's clock is the run's rather than the round's |
 | `:basis-mismatch` | The supplied revision, observation digest or token differs from the record |
@@ -117,25 +132,46 @@ command ID, tool, validity and argument digest. Replay refuses, in this order:
 | `:commands-differ` | The reply no longer yields the logged commands |
 | `:redacted-arguments` | A command to be sent has redacted arguments |
 
-`replay!` then sends each valid, first-time command through a dispatcher.
-Each command keeps its logged command ID, run, conversation and
-`:expected-epoch`, so the show owner refuses another epoch as well. A tool
-the owner applies as a `:command` (launch, stop, parameter set, knob
-candidate, schedule post and cancel) also carries `:expected-revision`.
-`show/dispatch-tool!` passes it to the owner, which refuses the command as
-`:stale-revision` if anything else committed since. The first command
-expects the basis revision, and each later one the revision the previous
-replayed command left. `replay!` stops at that refusal and returns
-`:stale-revision`. Other tools (`publish_effect`, `put_cue`, `configure_auto`,
-scene, budget and autopilot settings) are checked against the basis only,
-before dispatch, so a commit between that check and their dispatch is not
-caught. It returns the receipts and whether they match the logged ones, read
-from their blobs when the record spilled them.
+`model-basis` supplies the destination show ID, epoch and revision. Explicit
+epoch/revision-only bases remain supported for callers that manage show
+identity themselves. `replay!` sends each valid, first-time command through
+a dispatcher with its logged command ID, run, conversation and
+`:expected-epoch`, plus the destination `:show-id` when supplied.
+
+Before the first dispatch, `replay!` verifies each spilled receipt against
+its content address and summary. A missing or corrupt receipt blob returns
+`:invalid-receipt-blob` with the command ID.
+
+The revision is guarded from the basis on:
+
+- A tool the owner applies as a `:command` (launch, stop, parameter set,
+  knob candidate including Room auditions, schedule post and cancel) carries
+  `:expected-revision`.
+  `show/dispatch-tool!` passes it to the owner, which refuses atomically as
+  `:stale-revision` if anything else committed since.
+- An accepted command moves the expected revision to its receipt's
+  revision; a refused one leaves it (the owner reports it unchanged); a
+  read-only tool (`inspect_show`, `inspect_schedule`, `inspect_lighting`)
+  carries it unchanged.
+- Replay stops with `:stale-revision` when the owner refuses the revision or
+  a receipt reports a revision other than the expected one, and with
+  `:revision-unknown` when a mutating command leaves no revision while
+  commands remain.
+- Mutating tools the owner cannot guard (`publish_effect`, `put_cue`,
+  `configure_auto`, scene, energy scene, budget and autopilot settings) are
+  refused before anything is sent (`:unguarded-tools`) unless the caller
+  passes `:allow-unguarded? true`. That option permits sending those
+  operations without an atomic revision check.
+
+It returns the actual receipts and compares their bounded fields with the
+verified projections. Each projection
+also carries the digest of the full result.
 
 ```clojure
 (log/replay! (first (writer/read-records "target/agent-log/night-1.jsonl"))
              {:blob (writer/blob-loader "target/agent-log/night-1.jsonl")
-              :basis (log/model-basis (:model @(:state rt)))}
+              :basis (log/model-basis (:model @(:state rt)))
+              :allow-unguarded? false}
              #(show/dispatch-tool! rt %1 %2 %3))
 ```
 
@@ -161,4 +197,7 @@ retention).
   export.
 - A round cancelled during its tool calls, or failed by its provider stream,
   logs no decision.
-- A decision whose reply needed redaction cannot be replayed.
+- A decision whose reply needed redaction cannot be replayed. Innocent text
+  that looks like a key (`sk-fade-…`, "flag bearer spotlight") is scrubbed
+  too, which only costs that decision its replay.
+- Replaying a decision with unguarded tools needs the explicit opt-in.

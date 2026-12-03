@@ -54,10 +54,10 @@
   :on-decision and the commands dispatched. Each round's basis is taken
   before its request from a revision counter that the dispatched commands
   advance, as an owner's would."
-  [& [{:keys [credential messages rounds on-decision max-tool-calls dispatch basis?] :or {basis? true}}]]
+  [& [{:keys [credential messages rounds on-decision max-tool-calls dispatch basis? provider] :or {basis? true}}]]
   (let [decisions (atom []) sent (atom []) revision (atom 1844)
         dispatch (or dispatch (capture-dispatch sent))
-        outcome (agent/run! config credential (or messages [{:role :user :content "Lift the wash."}]) agent/default-tools
+        outcome (agent/run! (if provider (assoc config :provider provider) config) credential (or messages [{:role :user :content "Lift the wash."}]) agent/default-tools
                             (fn [tool arguments metadata] (swap! revision inc) (dispatch tool arguments metadata)) (fn [_])
                             (cond-> {:transport (rehearsal/recorded-transport (or rounds [(sse-round "Lifting." calls) (sse-round "Done." [])]))
                                      :run-id "night-1:r1" :conversation-id "night-1" :max-tool-calls (or max-tool-calls 32)
@@ -153,6 +153,11 @@
         dispatched (atom 0)
         replay! #(log/replay! record % (fn [& _] (swap! dispatched inc) {:status :accepted}))]
     (is (= :epoch-mismatch (:code (replay! {:blob blob :basis (assoc basis :epoch 3)}))))
+    (testing "a model basis identifies its show even when the epoch and revision coincide"
+      (let [model {:show-id "main" :epoch 2 :revision 1844}]
+        (is (:ok? (log/replay-decision record {:blob blob :basis (log/model-basis model)})))
+        (is (= :show-mismatch (:code (replay! {:blob blob :basis (log/model-basis (assoc model :show-id "other"))}))))
+        (is (:ok? (log/replay-decision record {:blob blob :basis basis})) "explicit epoch/revision bases remain supported")))
     (let [refusal (replay! {:blob blob :basis (assoc basis :rev 1845)})]
       (is (= :basis-mismatch (:code refusal)))
       (is (= {:expected {:rev 1844} :actual {:rev 1845}} (select-keys refusal [:expected :actual]))))
@@ -174,7 +179,8 @@
     (let [{:keys [decisions]} (run-recorded! {:basis? false})
           {:keys [path]} (write-log decisions)
           [first-round later] (writer/read-records path)]
-      (is (= ["round" "run"] (mapv #(get-in % [:clock :basis]) [first-round later])))
+      (is (= ["run" "run"] (mapv #(get-in % [:clock :basis]) [first-round later])) "even round 0 has only the pre-run clock")
+      (is (= :basis-missing (:code (log/replay-decision first-round {:blob (writer/blob-loader path) :basis basis}))))
       (is (= :basis-missing (:code (log/replay-decision later {:blob (writer/blob-loader path) :basis basis})))))))
 
 (deftest replay-never-writes-a-redaction-into-the-show
@@ -262,14 +268,15 @@
         {:keys [record blobs]} (log/decision-record context (first decisions))
         line (json/write-str record)
         command (first (:commands record))]
-    (is (<= (count line) (:record-chars log/limits)))
+    (is (<= (log/utf8-size line) (:record-bytes log/limits)))
     (is (not (contains? command :arguments)) "large arguments are not inline")
     (is (= {:cue {:id "big" :note big}} (json/read-str (get blobs (:arguments_ref command)) :key-fn keyword)))
     (is (not (str/includes? line big))))
   (testing "a normal 20-call round with full receipts spills arguments and receipts, and still replays"
     (let [twenty (vec (for [i (range 20)] {:id (str "t" i) :name "set_parameter"
                                            :arguments {:instance-id (str "inst-" i (apply str (repeat 900 "i"))) :param "p" :value i}}))
-          receipt (fn [i] {:status :accepted :event-ids (vec (for [j (range 64)] (str "event-" i "-" j (apply str (repeat 50 "e")))))})
+          receipt (fn [i] {:status :accepted :revision (+ 1845 i)
+                           :event-ids (vec (for [j (range 64)] (str "event-" i "-" j (apply str (repeat 50 "e")))))})
           dispatch (fn [_ arguments _] (receipt (:value arguments)))
           path (temp-log) w (writer/open! path)
           {:keys [outcome]} (run-recorded! {:rounds [(sse-round "Twenty." twenty) (sse-round "Done." [])]
@@ -281,7 +288,16 @@
       (is (every? #(and (:arguments_ref %) (get-in % [:receipt :ref])) (:commands record)))
       (let [result (log/replay! record {:blob (writer/blob-loader path) :basis basis} dispatch)]
         (is (:ok? result))
-        (is (true? (:receipts-match? result)) "the spilled receipts are read back from their blobs"))))
+        (is (true? (:receipts-match? result)) "the spilled receipts are read back from their blobs"))
+      (testing "a corrupt later receipt prevents even the first command from dispatching"
+        (let [last-command (peek (:commands record))
+              sent (atom [])
+              _ (spit (writer/blob-file path (get-in last-command [:receipt :ref])) "Corrupt synthetic receipt")
+              refused (log/replay! record {:blob (writer/blob-loader path) :basis basis}
+                                   (fn [& call] (swap! sent conj call)))]
+          (is (= {:ok? false :code :invalid-receipt-blob :command-id (:command-id last-command)}
+                 (select-keys refused [:ok? :code :command-id])))
+          (is (empty? @sent))))))
   (testing "a decision that cannot be bounded is refused, counted and never thrown into the run"
     (let [long-id (apply str (repeat 240 "z"))
           many (vec (for [i (range 128)] {:id (str long-id i) :name "no_such_tool" :arguments {}}))
@@ -301,7 +317,7 @@
       (is (= 2 (:refused stats)))))
   (testing "an oversized reply is left out, named, and cannot be replayed"
     (let [{:keys [decisions]} (run-recorded!)]
-      (with-redefs [log/limits (assoc log/limits :blob-chars 32)]
+      (with-redefs [log/limits (assoc log/limits :blob-bytes 32)]
         (let [{:keys [record blobs]} (log/decision-record context (first decisions))]
           (is (= ["request" "raw" "parsed"] (:omitted record)))
           (is (not (contains? blobs (get-in record [:output :raw]))))
@@ -362,6 +378,202 @@
     (let [record (json/read-str (slurp (io/file "docs/research/native-agent/examples" example)) :key-fn keyword)]
       (is (empty? (log/validate-record record)) example))))
 
+(defn- owner-dispatch
+  "A capture dispatcher that keeps a revision the way the show owner does:
+  a :command tool with :expected-revision is refused unless it matches, an
+  accepted command increments it, a refusal reports it unchanged and
+  inspect_show reports it. foreign! runs before each dispatch, as another
+  source committing at that moment would."
+  [revision sent foreign!]
+  (fn [tool arguments metadata]
+    (foreign! tool)
+    (swap! sent conj [tool (:expected-revision metadata)])
+    (cond
+      (and (contains? metadata :expected-revision) (not= (:expected-revision metadata) @revision))
+      {:status :rejected :code :stale-revision :revision @revision}
+      (= "inspect_show" tool) {:revision @revision :cues []}
+      (= "inspect_schedule" tool) {:upcoming []}
+      (= "missing" (:instance-id arguments)) {:status :rejected :code :unknown-instance :revision @revision}
+      (= "pending" (:instance-id arguments)) {:status :pending :message "Command remains queued"}
+      :else {:status :accepted :revision (swap! revision inc)})))
+
+(defn- replay-sequence
+  "Log one round of tool calls against an owner-like dispatcher starting at
+  revision 10, then replay it from revision 10 with foreign! injecting
+  commits. Returns the replay result and [tool expected-revision] sent."
+  [round-calls foreign & [options]]
+  (let [revision (atom 10)
+        live (owner-dispatch revision (atom []) (fn [_]))
+        {:keys [record blob]} (logged-record {:rounds [(sse-round "Go." round-calls) (sse-round "Done." [])] :dispatch live})
+        record (assoc-in record [:clock :rev] 10)
+        _ (reset! revision 10)
+        sent (atom [])
+        result (log/replay! record (merge {:blob blob :basis {:epoch 2 :rev 10}} options)
+                            (owner-dispatch revision sent #(foreign % revision)))]
+    {:result result :sent @sent}))
+
+(defn- set-param [id instance value] {:id id :name "set_parameter" :arguments {:instance-id instance :param "p" :value value}})
+
+(deftest the-revision-guard-survives-read-only-tools-and-refusals
+  (testing "a commit during a read-only tool stops the replay instead of resetting the guard"
+    (let [{:keys [result sent]} (replay-sequence [(set-param "a" "i" 1) {:id "b" :name "inspect_show" :arguments {}} (set-param "c" "i" 2)]
+                                                 (fn [tool revision] (when (= "inspect_show" tool) (swap! revision inc))))]
+      (is (= :stale-revision (:code result)))
+      (is (= [["set_parameter" 10] ["inspect_show" nil]] sent) "the second set_parameter was never sent")))
+  (testing "a read-only tool without a revision carries the guard, so the owner refuses the moved revision"
+    (let [{:keys [result sent]} (replay-sequence [(set-param "a" "i" 1) {:id "b" :name "inspect_schedule" :arguments {}} (set-param "c" "i" 2)]
+                                                 (fn [tool revision] (when (= "inspect_schedule" tool) (swap! revision inc))))]
+      (is (= :stale-revision (:code result)))
+      (is (= [["set_parameter" 10] ["inspect_schedule" nil] ["set_parameter" 11]] sent))))
+  (testing "a refused command keeps the guard at its unchanged revision"
+    (let [{:keys [result sent]} (replay-sequence [(set-param "a" "missing" 1) (set-param "c" "i" 2)] (fn [_ _]))]
+      (is (:ok? result) (pr-str result))
+      (is (= [["set_parameter" 10] ["set_parameter" 10]] sent))))
+  (testing "a mutating command that leaves no revision ends guarded replay while commands remain"
+    (let [{:keys [result sent]} (replay-sequence [(set-param "a" "pending" 1) (set-param "c" "i" 2)] (fn [_ _]))]
+      (is (= :revision-unknown (:code result)))
+      (is (= [["set_parameter" 10]] sent))))
+  (testing "tools the owner cannot guard are refused unless the caller opts in"
+    (let [calls [(set-param "a" "i" 1) {:id "q" :name "put_cue" :arguments {:cue {:id "c"}}}]
+          refused (replay-sequence calls (fn [_ _]))
+          allowed (replay-sequence calls (fn [_ _]) {:allow-unguarded? true})]
+      (is (= {:code :unguarded-tools :command-ids ["night-1:r1/q"]} (select-keys (:result refused) [:code :command-ids])))
+      (is (= [] (:sent refused)))
+      (is (:ok? (:result allowed)))
+      (is (= [["set_parameter" 10] ["put_cue" nil]] (:sent allowed))))))
+
+(defn- anthropic-thinking-round
+  "An Anthropic stream that thinks in 4-character thinking deltas, then says OK."
+  [thinking]
+  (str (sse-event {:type "message_start" :message {:id "m1" :usage {}}})
+       (sse-event {:type "content_block_start" :index 0 :content_block {:type "thinking" :thinking ""}})
+       (apply str (map #(sse-event {:type "content_block_delta" :index 0 :delta {:type "thinking_delta" :thinking (apply str %)}})
+                       (partition-all 4 thinking)))
+       (sse-event {:type "content_block_stop" :index 0})
+       (sse-event {:type "content_block_delta" :index 1 :delta {:type "text_delta" :text "OK."}})
+       (sse-event {:type "message_delta" :delta {:stop_reason "end_turn"} :usage {}})
+       (sse-event {:type "message_stop"})))
+
+(defn- log-dir-text [path]
+  (apply str (map slurp (filter #(.isFile %) (file-seq (.getParentFile (io/file path)))))))
+
+(deftest secrets-in-ignored-deltas-and-in-keys-are-not-kept
+  (let [credential "sk-ant-api03-live-credential-0123456789"]
+    (testing "a credential split across Anthropic thinking deltas"
+      (let [path (temp-log) w (writer/open! path)
+            round (anthropic-thinking-round (str "The key is " credential " so I should not repeat it."))]
+        (run-recorded! {:credential credential :provider :anthropic :rounds [round]
+                        :on-decision (log/decision-hook w context)})
+        (is (= 1 (:written (writer/close! w))) "a reply without tool calls ends the run")
+        (is (not (str/includes? (log-dir-text path) "sk-ant-")))
+        (is (= ["raw-redacted"] (:omitted (first (writer/read-records path)))))))
+    (testing "an OpenRouter reasoning delta carrying a secret-shaped key"
+      (let [path (temp-log) w (writer/open! path)
+            key "sk-or-v1-abcdefghijklmnopqrstuvwxyz"
+            round (str (apply str (map #(sse-event {:choices [{:index 0 :delta {:reasoning (apply str %)}}]}) (partition-all 4 key)))
+                       (sse-event {:choices [{:index 0 :delta {:content "OK."}}]}) "data: [DONE]\n\n")]
+        (run-recorded! {:rounds [round (sse-round "Done." [])] :on-decision (log/decision-hook w context)})
+        (writer/close! w)
+        (is (not (str/includes? (log-dir-text path) "abcdefghijklmnop")))
+        (is (= ["raw-redacted"] (:omitted (first (writer/read-records path)))))))
+    (testing "interleaved reasoning choices keep their own fragment order"
+      (let [reasoning (fn [index text] (sse-event {:choices [{:index index :delta {:reasoning text}}]}))
+            raw (str (reasoning 0 "sk-proj-ab") (reasoning 1 " A separate choice. ")
+                     (reasoning 0 "cdefghijklmnopqrstuv") (sse-round "Okay." []))
+            {:keys [decisions]} (run-recorded! {:rounds [raw]})
+            {:keys [record blobs]} (log/decision-record context (first decisions))]
+        (is (= ["raw-redacted"] (:omitted record)))
+        (is (not-any? #(= raw %) (vals blobs)))))
+    (testing "numeric values under secret-named provider metadata are omitted"
+      (let [raw (str (sse-event {:choices [{:index 0 :delta {:provider_metadata {:credential 687321}}}]})
+                     (sse-round "Okay." []))
+            {:keys [decisions]} (run-recorded! {:rounds [raw]})
+            {:keys [record blobs]} (log/decision-record context (first decisions))]
+        (is (= ["raw-redacted"] (:omitted record)))
+        (is (not-any? #(str/includes? % "687321") (vals blobs)))))
+    (testing "a credential used as a JSON object key, in arguments and in validation paths"
+      (let [path (temp-log) w (writer/open! path)
+            keyed [{:id "k" :name "put_cue" :arguments {:cue {:id "c" (keyword credential) 1}}}
+                   {:id "k2" :name "launch_cue" :arguments {:cue-id "x" (keyword credential) 1}}]]
+        (run-recorded! {:credential credential :rounds [(sse-round "Keys." keyed) (sse-round "Done." [])]
+                        :on-decision (log/decision-hook w context)})
+        (writer/close! w)
+        (let [[record] (writer/read-records path)]
+          (is (not (str/includes? (log-dir-text path) credential)))
+          (is (= [{:call "k2" :path ["[REDACTED]"] :message "Unknown tool argument"}] (get-in record [:validation :errors])))
+          (is (true? (:redacted record))))))))
+
+(deftest the-scrubber-covers-common-secret-forms
+  (doseq [[text expected] [["{\"openai_api_key\":\"abc\"}" "{\"openai_api_key\":\"[REDACTED]\"}"]
+                           ["{\"auth_token\":\"t\",\"secret_key\":\"s\",\"aws_secret_access_key\":\"a\"}"
+                            "{\"auth_token\":\"[REDACTED]\",\"secret_key\":\"[REDACTED]\",\"aws_secret_access_key\":\"[REDACTED]\"}"]
+                           ["{\"password\":\"pa\\\"ss\",\"next\":\"keep\"}" "{\"password\":\"[REDACTED]\",\"next\":\"keep\"}"]
+                           ["https://x?api_key=abc123&ok=1" "https://x?api_key=[REDACTED]&ok=1"]
+                           ["Authorization: Basic dXNlcjpwYXNz" "Authorization: [REDACTED]"]
+                           ["curl -H Bearer%20abcdefghijk" "curl -H [REDACTED]"]
+                           ["MY_sk-proj-abcdefghijklmnopqrstuv" "MY_[REDACTED]"]
+                           ["dusk-fade-to-blue-wash" "dusk-fade-to-blue-wash"]]]
+    (is (= expected (log/scrub-text text)) text))
+  (is (= {:cue {:openai_api_key "[REDACTED]" "Secret_Key" "[REDACTED]" :id "c"}}
+         (log/scrub {:cue {:openai_api_key "x" "Secret_Key" "y" :id "c"}})))
+  (is (= "{\"password\":\"[REDACTED]\"}"
+         (log/scrub-text (json/write-str {:password (apply str (repeat 12000 "x"))}))))
+  (testing "receipt and outcome projections scrub values before persisting them"
+    (let [sample "sk-proj-abcdefghijklmnopqrstuv"
+          {:keys [decisions]} (run-recorded! {:dispatch (fn [& _] {:status :rejected :revision 1844 :code sample
+                                                                   :event-ids ["ok" sample (keyword sample)]
+                                                                   :provider-detail "never persisted"})})
+          {:keys [record]} (log/decision-record context (first decisions))]
+      (is (= ["ok" log/redacted log/redacted] (get-in record [:commands 0 :receipt :event-ids])))
+      (is (= log/redacted (get-in record [:commands 0 :receipt :code])))
+      (is (= log/redacted (get-in record [:outcomes 0 :reason])))
+      (is (nil? (get-in record [:commands 0 :receipt :provider-detail])))
+      (is (true? (:redacted record))))))
+
+(deftest storage-bounds-use-utf8-and-name-omitted-blobs
+  (let [{:keys [decisions]} (run-recorded!)
+        entry (log/decision-record context (first decisions))
+        release (promise)
+        w (writer/open! (temp-log) {:max-queued-bytes 1 :append! (fn [_ _] @release)})]
+    (try
+      (is (false? (writer/log! w entry)) "an entry larger than the byte bound is dropped")
+      (is (= {:accepted 0 :dropped 1 :queued-bytes 0} (select-keys (writer/stats w) [:accepted :dropped :queued-bytes])))
+      (finally (deliver release nil) (writer/close! w))))
+  (testing "an argument blob over the blob bound is left out and named"
+    (let [big (apply str (repeat 300 "x"))
+          {:keys [decisions]} (run-recorded! {:rounds [(sse-round "Big." [{:id "b1" :name "put_cue" :arguments {:cue {:id "big" :note big}}}])
+                                                      (sse-round "Done." [])]})]
+      (with-redefs [log/limits (assoc log/limits :blob-bytes 200 :inline-arguments-bytes 100)]
+        (let [{:keys [record blobs]} (log/decision-record context (first decisions))]
+          (is (some #{"arguments"} (:omitted record)))
+          (is (not (contains? blobs (get-in record [:commands 0 :arguments_ref]))))))))
+  (testing "a round above the command cap is recorded as incomplete"
+    (let [{:keys [decisions]} (run-recorded!)]
+      (with-redefs [log/limits (assoc log/limits :commands 1)]
+        (let [{:keys [record blobs]} (log/decision-record context (first decisions))]
+          (is (= ["commands"] (:omitted record)))
+          (is (= 1 (count (:commands record))))
+          (is (= :commands-differ (:code (log/replay-decision record {:blob blobs :basis basis}))))))))
+  (testing "a raw reply within the character count can exceed the blob and queue byte budgets"
+    (let [raw (str/replace (sse-round "sample-utf8" []) "sample-utf8" (apply str (repeat 136 "界")))
+          {:keys [decisions]} (run-recorded! {:rounds [raw]})
+          {:keys [record blobs] :as entry} (log/decision-record context (first decisions))
+          char-budget (+ (inc (count (json/write-str record))) (reduce + (map count (vals blobs))))
+          w (writer/open! (temp-log) {:max-queued-bytes char-budget})]
+      (is (= raw (get blobs (get-in record [:output :raw]))))
+      (try
+        (is (false? (writer/log! w entry)))
+        (is (zero? (:queued-bytes (writer/stats w))))
+        (finally (writer/close! w)))
+      (with-redefs [log/limits (assoc log/limits :blob-bytes (count raw))]
+        (let [{:keys [record blobs]} (log/decision-record context (first decisions))]
+          (is (some #{"raw"} (:omitted record)))
+          (is (not-any? #(= raw %) (vals blobs)))))
+      (with-redefs [agent/max-logged-reply-chars (dec (count raw))]
+        (let [decision (first (:decisions (run-recorded! {:rounds [raw]})))]
+          (is (nil? (:raw decision)) "overflow keeps no partial raw capture")
+          (is (= 136 (count (:text decision))) "the live decoded reply is intact"))))))
+
 ;; Through the real show owner ---------------------------------------------------
 
 (defn- capture-sink [captured] {:send! (fn [universes _] (reset! captured universes))})
@@ -385,7 +597,7 @@
 
 (defn- show-dispatch [rt]
   (fn [tool arguments metadata]
-    (show/dispatch-tool! rt tool arguments (merge metadata (select-keys (:model @(:state rt)) [:epoch :show-id])))))
+    (show/dispatch-tool! rt tool arguments (merge (select-keys (:model @(:state rt)) [:epoch :show-id]) metadata))))
 
 (deftest a-show-decision-replays-onto-the-same-epoch-and-is-refused-on-another
   (let [p (passage/concert 670 :a {})
@@ -414,7 +626,13 @@
             (let [fresh (runtime model)]
               (try
                 (is (= observed (log/model-basis (:model @(:state fresh)))))
-                (let [result (on-owner! fresh #(log/replay! record {:blob (writer/blob-loader path)
+                (is (= {:code :unguarded-tools :command-ids [(str run-id "/auto")]}
+                       (select-keys (log/replay! record {:blob (writer/blob-loader path)
+                                                         :basis (log/model-basis (:model @(:state fresh)))}
+                                                 (fn [& _] (throw (ex-info "dispatched" {}))))
+                                    [:code :command-ids]))
+                    "configure_auto has no owner revision guard, so replay refuses it by default")
+                (let [result (on-owner! fresh #(log/replay! record {:blob (writer/blob-loader path) :allow-unguarded? true
                                                                      :basis (log/model-basis (:model @(:state fresh)))}
                                                             (show-dispatch fresh)))]
                   (is (:ok? result) (pr-str (dissoc result :commands)))
@@ -426,7 +644,7 @@
             (let [fresh (runtime model)
                   dispatch (show-dispatch fresh)]
               (try
-                (let [result (on-owner! fresh #(log/replay! record {:blob (writer/blob-loader path)
+                (let [result (on-owner! fresh #(log/replay! record {:blob (writer/blob-loader path) :allow-unguarded? true
                                                                      :basis (log/model-basis (:model @(:state fresh)))}
                                                             (fn [tool arguments metadata]
                                                               (deref (show/submit! fresh :command {:op :transport/set :source {:adapter :repl}

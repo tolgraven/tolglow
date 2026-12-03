@@ -11,6 +11,7 @@
             [clojure.string :as str]
             [tolglow.agent-log :as agent-log])
   (:import [java.io File RandomAccessFile]
+           [java.nio ByteBuffer]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files StandardCopyOption StandardOpenOption OpenOption CopyOption]
            [java.util.concurrent ArrayBlockingQueue TimeUnit]
@@ -61,13 +62,18 @@
 
 (defn open!
   "Open the log at path (a .jsonl file) and start its writer thread.
-  options: :capacity of the queue (default 256 records), and the boundary
-  functions :append! [path line] and :put-blob! [path ref text], which
-  default to the file system. Returns the writer; close! it."
+  options: :capacity of the queue (default 256 records), :max-queued-bytes
+  (default 64 MiB): the UTF-8 bytes held in queued or in-flight records and blobs, so
+  a stalled disk cannot pin unbounded memory; and the boundary functions
+  :append! [path line] and :put-blob! [path ref text], which default to the
+  file system. Returns the writer; close! it."
   ([path] (open! path {}))
-  ([path {:keys [capacity append! put-blob!] :or {capacity 256 append! append-line! put-blob! write-blob!}}]
+  ([path {:keys [capacity max-queued-bytes append! put-blob!]
+          :or {capacity 256 max-queued-bytes 67108864 append! append-line! put-blob! write-blob!}}]
    (when-not (and (pos-int? capacity) (<= capacity 65536)) (throw (ex-info "Queue capacity is 1 to 65536 records" {:capacity capacity})))
+   (when-not (pos-int? max-queued-bytes) (throw (ex-info "The queued byte bound must be positive" {:max-queued-bytes max-queued-bytes})))
    (let [queue (ArrayBlockingQueue. (int capacity))
+         queued-bytes (AtomicLong.)
          counters (into {} (map (fn [k] [k (AtomicLong.)])) [:accepted :written :dropped :refused :failed])
          last-error (atom nil)
          thread (Thread.
@@ -79,28 +85,41 @@
                        (when-not (identical? entry stop)
                          (try
                            (doseq [[ref text] (:blobs entry)] (put-blob! path ref text))
-                           (append! path (str (json/write-str (:record entry)) "\n"))
+                           (append! path (:line entry))
                            (.incrementAndGet ^AtomicLong (:written counters))
                            (catch Throwable t
                              (.incrementAndGet ^AtomicLong (:failed counters))
-                             (reset! last-error (.getMessage t))))
+                             (reset! last-error (.getMessage t)))
+                           (finally (.addAndGet queued-bytes (- (long (:bytes entry))))))
                          (recur)))))
                  (str "tolglow-agent-log " (.getName (io/file path))))]
      (.setDaemon thread true)
      (.start thread)
-     {:path (str path) :queue queue :counters counters :last-error last-error :thread thread :closed? (atom false)})))
+     {:path (str path) :queue queue :counters counters :last-error last-error :thread thread :closed? (atom false)
+      :queued-bytes queued-bytes :max-queued-bytes max-queued-bytes :lock (Object.)})))
 
 (defn log!
   "Queue entry ({:record :blobs}, from agent-log/decision-record) for the
   writer thread. Returns true when queued, false when the writer is closed,
-  its thread has stopped or its queue is full; never blocks."
-  [writer entry]
-  (let [{:keys [queue counters closed? ^Thread thread last-error]} writer
-        alive? (.isAlive thread)]
-    (when-not (or alive? @closed?) (reset! last-error "The writer thread stopped"))
-    (if (and (not @closed?) alive? (.offer ^ArrayBlockingQueue queue entry))
-      (do (.incrementAndGet ^AtomicLong (:accepted counters)) true)
-      (do (.incrementAndGet ^AtomicLong (:dropped counters)) false))))
+  its thread has stopped, or its queue is full by count or bytes;
+  never waits on the disk. The check and the offer hold the writer's lock,
+  which close! takes only to mark it closed, so nothing is queued behind the
+  stop marker."
+  [writer {:keys [record blobs]}]
+  (let [{:keys [queue counters closed? ^Thread thread last-error ^AtomicLong queued-bytes max-queued-bytes lock]} writer
+        line (str (json/write-str record) "\n")
+        bytes (+ (agent-log/utf8-size line) (reduce + 0 (map agent-log/utf8-size (vals blobs))))
+        queued? (locking lock
+                  (let [alive? (.isAlive thread)]
+                    (when-not (or alive? @closed?) (reset! last-error "The writer thread stopped"))
+                    (and (not @closed?) alive?
+                         (<= (+ (.get queued-bytes) bytes) max-queued-bytes)
+                         (do (.addAndGet queued-bytes bytes)
+                             (if (.offer ^ArrayBlockingQueue queue {:line line :blobs blobs :bytes bytes})
+                               (do (.incrementAndGet ^AtomicLong (:accepted counters)) true)
+                               (do (.addAndGet queued-bytes (- bytes)) false))))))]
+    (when-not queued? (.incrementAndGet ^AtomicLong (:dropped counters)))
+    queued?))
 
 (defn refuse!
   "Count a decision that made no valid record (agent-log/decision-hook)."
@@ -115,6 +134,7 @@
   [writer]
   (assoc (update-vals (:counters writer) #(.get ^AtomicLong %))
          :queued (.size ^ArrayBlockingQueue (:queue writer))
+         :queued-bytes (.get ^AtomicLong (:queued-bytes writer))
          :last-error @(:last-error writer)))
 
 (defn close!
@@ -122,7 +142,7 @@
   to timeout-ms (default 5000) for it. Returns stats and :drained?."
   ([writer] (close! writer 5000))
   ([writer timeout-ms]
-   (reset! (:closed? writer) true)
+   (locking (:lock writer) (reset! (:closed? writer) true))
    (let [^Thread thread (:thread writer)
          deadline (+ (System/nanoTime) (* 1000000 (long timeout-ms)))]
      ;; The stop marker waits for room behind queued records, up to the deadline.
@@ -151,13 +171,18 @@
 
 (defn blob-loader
   "A function from blob ref to its text for the log at path. It returns nil
-  for a missing blob and refuses one whose content no longer matches its
-  address."
+  for a missing blob. It rejects oversized files, malformed UTF-8 and
+  content that differs from its address."
   [path]
   (fn [ref]
     (let [file (blob-file path ref)]
       (when (.exists file)
-        (let [text (String. (Files/readAllBytes (.toPath file)) StandardCharsets/UTF_8)]
-          (when-not (= ref (agent-log/blob-ref text))
-            (throw (ex-info "A blob no longer matches its content address" {:ref ref})))
-          text)))))
+        (with-open [input (Files/newInputStream (.toPath file) (make-array OpenOption 0))]
+          (let [limit (:blob-bytes agent-log/limits)
+                bytes (.readNBytes input (int (inc limit)))]
+            (when (> (alength bytes) limit)
+              (throw (ex-info "A blob exceeds the byte limit" {:ref ref :limit limit})))
+            (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap bytes)))]
+              (when-not (= ref (agent-log/blob-ref text))
+                (throw (ex-info "A blob no longer matches its content address" {:ref ref})))
+              text)))))))

@@ -1306,6 +1306,8 @@
       (not= [(:show-id model) (:epoch model)]
             [(:show-id payload (:show-id model)) (:epoch payload (:epoch model))])
       (reject :stale-epoch "The audition belongs to another show session")
+      (and (contains? payload :expected-revision) (not= (:expected-revision payload) (:revision model)))
+      (reject :stale-revision "Show revision changed")
       (nil? (knob-candidates/candidate model)) (reject :no-candidate "Generate a candidate first")
       (not (and (number? value) (Double/isFinite (double value)) (<= 0 value 1)))
       (reject :invalid-value "An audition value is between 0 and 1")
@@ -4339,13 +4341,14 @@
   [runtime tool arguments metadata]
   (let [state @(:state runtime)
         model (:model state)
-        _ (when (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model)))
+        _ (when (or (and (contains? metadata :show-id) (not= (:show-id metadata) (:show-id model)))
+                    (and (:expected-epoch metadata) (not= (:expected-epoch metadata) (:epoch model))))
             (throw (ex-info "Agent run belongs to a previous show session" {})))
         ;; The envelope below names the agent; a tool argument cannot.
         arguments (apply dissoc (if (= "set_lighting_scene" tool)
                                   (venue-tools/scene-request model arguments)
                                   (data/normalize-json arguments))
-                         [:source :command-id :epoch :show-id :expected-epoch])
+                         [:source :command-id :epoch :show-id :expected-epoch :expected-revision])
         ;; An agent owns what its conversation posted, across runs (turns), so it
         ;; can cancel or stop a change it scheduled in an earlier turn (#767).
         ;; :expected-revision carries a proposer reply's basis revision (#863):
