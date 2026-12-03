@@ -1759,6 +1759,43 @@ can confirm a proposal and see each fixture's role in the rig editor
 ([issue #858](https://github.com/tolgraven/tolglow/issues/858); review in
 #889 for translation).
 
+## Audition a zoom substitution
+
+From the trusted REPL, take a committed target model and supply the source head and
+its matched target ID. This XR7 slice takes static `:replace` zoom writes on an
+effect whose target IDs have already been assigned. The returned definitions are
+scoped to the chosen target head. They can be inspected before publishing through
+the ordinary effect and cue operations. The example uses a target fixture with a
+calibrated `:zoom-range-deg` and a demo source with an illustrative calibration.
+
+```clojure
+(require '[tolglow.demo :as demo]
+         '[tolglow.effects :as fx]
+         '[tolglow.rig.capability-substitution :as substitute]
+         '[tolglow.show :as show])
+
+(let [model (:model (show/export-show runtime))
+      target (first (filter :zoom-range-deg (get-in model [:rig :fixtures])))
+      source (assoc (first (demo/fixtures)) :zoom-range-deg [10 50])
+      effect (fx/effect :zoom-wash {} (fx/color [0.8 0.1 0.0]) (fx/zoom 0.75))
+      cue {:id :zoom-wash :version 1 :effect-id :zoom-wash}]
+  (substitute/zoom-candidates model {:source-head source :target-id (:id target)
+                                    :effect effect :cue cue}))
+```
+
+A source setting of `0.75` requests `40°`. A target range of `[52 20]` in
+DMX order uses `0.375` for the same angle. A target range of `[35 15]`
+saturates at `35°`. For a fixture without zoom, such as a showcase wash par,
+pass that fixture's ID to see the fixed-angle report with the other writes
+retained. A predicted look comes from a hypothetical standalone cue launch
+and includes the target's lighting budget where enabled. If the cue aims at
+an unreachable point, the look includes the authored `:aim` and the renderer's
+`:aim-reachable?` result.
+
+Studio can use the ordinary publish and launch operations on the candidate
+definitions. Its candidate controls and the remaining substitution rules are
+tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
+
 ## Tell the agent what the night should feel like
 
 Operator goals are show data the agent reads as content
