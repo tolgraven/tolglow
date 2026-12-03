@@ -328,11 +328,12 @@
         (recur)
         (assert result "the test did not resume the cache miss")))))
 
-(deftest cancelled-deferred-samples-retain-nothing-after-program-retirement
+(deftest cancelled-samples-retain-nothing-after-program-retirement
   (let [evaluator reuse/evaluator
         map-work executor/map-work]
-    (doseq [termination [:first-frame-release :resumed-release :stop]
-            :let [previous-frame? (not= :first-frame-release termination)]]
+    (doseq [backend [:cpu :distributed]
+            termination (if (= :cpu backend) [:first-frame-release :stop] [:first-frame-release :resumed-release :stop])
+            :let [previous-frame? (and (= :distributed backend) (not= :first-frame-release termination))]]
       (testing (case termination
                  :first-frame-release "the launch's first frame misses its deadline"
                  :resumed-release "a paused frame previously used the program"
@@ -366,7 +367,7 @@
                                     jobs))]
             (let [runtime (show/create-runtime {:model (predictive-wave-model) :workspace-options nil
                                                 :sink (bench/capture-sink) :workers 2 :worker-timeout-ms 2000
-                                                :compute-backend :distributed :physical-now-ms #(deref clock)})
+                                                :compute-backend backend :physical-now-ms #(deref clock)})
                   frame! (fn [time-ms command]
                            (vreset! clock (double time-ms))
                            (let [reply (show/submit! runtime :command command)]

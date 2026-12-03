@@ -415,6 +415,14 @@
       (let [{:keys [retired? bindings]} @program]
         (when retired? (clear-bindings! bindings))))))
 
+(defn- with-retirement [program step]
+  (if program
+    (with-meta (fn [ctx]
+                 (try (step ctx)
+                      (finally (clear-retired-sample! program))))
+      (meta step))
+    step))
+
 (defn compile-effect
   "Compile the live backend. Future keyframes retain owned numeric samples. A
   deferred GPU rig uses its equivalent CPU field evaluator for predictive
@@ -434,21 +442,21 @@
                                          (let [bound (bind-pure declaration calculate)]
                                            (swap! program update :bindings conj bound)
                                            bound))))
-           step (build-effect definition fixtures options)
+           built (build-effect definition fixtures options)
+           eager-bindings? (and program (seq (:bindings @program)))
+           step (if eager-bindings? (with-retirement program built) built)
            backend (:backend (meta step))
            compiled (cond
                       (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)
                       (not (compiler/predictable-outputs? definition)) step
                       (= :deferred backend)
                       (let [cpu (delay (build-effect definition fixtures (dissoc options :prepare-group)))]
-                        (keyframes/predictable step (fn [ctx]
-                                                      (try (@cpu ctx)
-                                                           (finally (clear-retired-sample! program))))))
+                        (keyframes/predictable step (with-retirement program (fn [ctx] (@cpu ctx)))))
                       :else (keyframes/predictable step))]
        ;; Empty eager programs have no fields to retire. Only a deferred
        ;; sampler can still add bindings after compilation has returned.
        (cond-> compiled
-         (and program (or (seq (:bindings @program))
+         (and program (or eager-bindings?
                           (and (= :deferred backend) (keyframes/predictable? compiled))))
          (vary-meta assoc ::pure-bindings program))))))
 
