@@ -6,7 +6,8 @@ const field = (map, key) => map?.get?.(transit.keyword(key));
 const word = value => transit.isKeyword(value) ? String(value).slice(1) : value;
 const read = payload => transit.reader('json').read(String(payload));
 
-const timelineQuery = query => Array.isArray(query) && word(query[0]) === 'timeline/view' && field(query[1], 'bars') === 8;
+const timelineQuery = query => Array.isArray(query) && word(query[0]) === 'timeline/view' &&
+  (field(query[1], 'follow?') === true || field(query[1], 'bars') === 8);
 const viewFields = new Set(['runtime-id', 'show-id', 'epoch', 'frame-number', 'subscriptions']);
 const sampleFields = new Set(['beat', 'time-ms', 'playing?', 'sections', 'grid']);
 
@@ -53,7 +54,7 @@ function applyChange(view, [op, path, value]) {
 function timelineSample(view, token) {
   let result;
   field(view, 'subscriptions')?.forEach((entry, query) => {
-    if (timelineQuery(query)) result = entry;
+    if (timelineQuery(query) && (!result || field(query[1], 'follow?') === true)) result = entry;
   });
   const sample = field(result, 'value');
   const stale = field(result, 'stale');
