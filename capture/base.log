@@ -1,0 +1,103 @@
+tolglow base 60cf62606a5339b6d6739d9fec0b4e6b8fbf828c
+afterglow baf6c3687ebb41400236971a99435c530fb2a937
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:708)
+push-2, stale read false
+expected: (= 0.375 (stage-level runtime))
+  actual: (not (= 0.375 0.25))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:709)
+push-2, stale read false
+expected: (= 0.375 (get-in (peek (clojure.core/deref views)) [:parameters 0 :value]))
+  actual: (not (= 0.375 0.25))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:711)
+push-2, stale read false
+expected: (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch] (owner-ops commands))
+  actual: (not (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch] [:cue-stage/open :cue-stage/launch]))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:713)
+push-2, stale read false
+expected: (= [0.375] (mapv (fn* [p1__81900#] (get-in p1__81900# [:params :level])) (instances runtime)))
+  actual: (not (= [0.375] [0.25]))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:714)
+push-2, stale read false
+expected: (= [{:before 0.25, :after 0.375}] (into [] (comp (filter :parameter) (map (fn* [p1__81901#] (select-keys p1__81901# [:before :after])))) (:nodes (show/operator-history runtime))))
+  actual: (not (= [{:before 0.25, :after 0.375}] []))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:708)
+push-2, stale read true
+expected: (= 0.375 (stage-level runtime))
+  actual: (not (= 0.375 0.25))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:709)
+push-2, stale read true
+expected: (= 0.375 (get-in (peek (clojure.core/deref views)) [:parameters 0 :value]))
+  actual: (not (= 0.375 0.25))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:711)
+push-2, stale read true
+expected: (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch] (owner-ops commands))
+  actual: (not (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch] [:cue-stage/open :cue-stage/launch]))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:713)
+push-2, stale read true
+expected: (= [0.375] (mapv (fn* [p1__81900#] (get-in p1__81900# [:params :level])) (instances runtime)))
+  actual: (not (= [0.375] [0.25]))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:714)
+push-2, stale read true
+expected: (= [{:before 0.25, :after 0.375}] (into [] (comp (filter :parameter) (map (fn* [p1__81901#] (select-keys p1__81901# [:before :after])))) (:nodes (show/operator-history runtime))))
+  actual: (not (= [{:before 0.25, :after 0.375}] []))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:708)
+push-3, stale read false
+expected: (= 0.375 (stage-level runtime))
+  actual: (not (= 0.375 0.25))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:709)
+push-3, stale read false
+expected: (= 0.375 (get-in (peek (clojure.core/deref views)) [:parameters 0 :value]))
+  actual: (not (= 0.375 0.25))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:711)
+push-3, stale read false
+expected: (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch] (owner-ops commands))
+  actual: (not (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch] [:cue-stage/open :cue-stage/launch]))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:713)
+push-3, stale read false
+expected: (= [0.375] (mapv (fn* [p1__81900#] (get-in p1__81900# [:params :level])) (instances runtime)))
+  actual: (not (= [0.375] [0.25]))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:714)
+push-3, stale read false
+expected: (= [{:before 0.25, :after 0.375}] (into [] (comp (filter :parameter) (map (fn* [p1__81901#] (select-keys p1__81901# [:before :after])))) (:nodes (show/operator-history runtime))))
+  actual: (not (= [{:before 0.25, :after 0.375}] []))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:708)
+push-3, stale read true
+expected: (= 0.375 (stage-level runtime))
+  actual: (not (= 0.375 0.25))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:709)
+push-3, stale read true
+expected: (= 0.375 (get-in (peek (clojure.core/deref views)) [:parameters 0 :value]))
+  actual: (not (= 0.375 0.25))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:711)
+push-3, stale read true
+expected: (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch] (owner-ops commands))
+  actual: (not (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch] [:cue-stage/open :cue-stage/launch]))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:713)
+push-3, stale read true
+expected: (= [0.375] (mapv (fn* [p1__81900#] (get-in p1__81900# [:params :level])) (instances runtime)))
+  actual: (not (= [0.375] [0.25]))
+
+FAIL in (a-held-touch-can-edit-after-delayed-stage-admission) (push_staging_test.clj:714)
+push-3, stale read true
+expected: (= [{:before 0.25, :after 0.375}] (into [] (comp (filter :parameter) (map (fn* [p1__81901#] (select-keys p1__81901# [:before :after])))) (:nodes (show/operator-history runtime))))
+  actual: (not (= [{:before 0.25, :after 0.375}] []))
+:pre-admission-encoder-tests "base" {:test 3, :pass 96, :fail 20, :error 0}
