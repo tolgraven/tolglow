@@ -313,17 +313,20 @@
                   (reduce (fn [groups group]
                             (let [[sum n] (groups group [0.0 0])]
                               (assoc groups group [(+ sum (:global-maximum meter)) (inc n)])))
-                          groups (distinct (get-in patch [:by-id id :groups])))) {} levels)]
-    {:groups (keys groups) :count-weight (/ 1.0 (max 1 (count levels)))
-     :rows (mapv (fn [[id {:keys [global-maximum]}]]
-                   (let [fixture (get-in patch [:by-id id])]
-                     {:id id :fixture fixture :index (::frame/index fixture) :meter-index (some-> (get indices id) first)
-                      :moving? (some (:channels fixture) [:pan :tilt])
-                      :shutter? (some (:channels fixture) [:strobe :shutter]) :weight (if (pos? total) (/ global-maximum total) 0.0)
-                      :groups (mapv (fn [id]
-                                      (let [[sum n] (groups id)]
-                                        [id (if (pos? sum) (/ global-maximum sum) 0.0) (/ 1.0 n)]))
-                                    (distinct (:groups fixture)))})) levels)}))
+                          groups (distinct (get-in patch [:by-id id :groups])))) {} levels)
+        rows (mapv (fn [[id {:keys [global-maximum]}]]
+                     (let [fixture (get-in patch [:by-id id])]
+                       {:id id :fixture fixture :index (::frame/index fixture) :meter-index (some-> (get indices id) first)
+                        :moving? (some (:channels fixture) [:pan :tilt])
+                        :shutter? (some (:channels fixture) [:strobe :shutter]) :weight (if (pos? total) (/ global-maximum total) 0.0)
+                        :groups (mapv (fn [id]
+                                        (let [[sum n] (groups id)]
+                                          [id (if (pos? sum) (/ global-maximum sum) 0.0) (/ 1.0 n)]))
+                                      (distinct (:groups fixture)))}))
+                   levels)]
+    (cond-> {:groups (keys groups) :count-weight (/ 1.0 (max 1 (count levels))) :rows rows}
+      (not-any? #(seq (:groups %)) (:fixtures patch))
+      (assoc :movement-indices (zipmap (map :id (filter :moving? rows)) (range))))))
 
 (deftype GroupShare [id ^double weight ^double fraction])
 
@@ -419,6 +422,11 @@
         ^doubles before (:levels prior)
         poses (object-array n)
         ^objects old-poses (:poses prior)
+        ;; The look reader can regroup the movement already measured here.
+        ;; Only the full activity meter on an ungrouped rig needs mover samples.
+        movement-indices (when mixes (:movement-indices layout))
+        ^doubles movement-values (when (seq movement-indices)
+                                   (double-array (count movement-indices)))
         writers (when mixes (object-array n))
         ^objects old-writers (:writers prior)
         fade (if dt (Math/exp (/ (- (double dt)) 0.18)) 0.0)
@@ -459,6 +467,8 @@
         (aset samples (+ j 3) b)
         (aset samples (+ j 4) flash)
         (aset poses i pose)
+        (when (and movement-values moving?)
+          (aset-double movement-values (int (movement-indices id)) movement))
         (add! scene weight count-weight light flash movement strobe)
         (when mixes
           (let [^SourceMix mix (aget mixes (.-recipe row))
@@ -483,7 +493,8 @@
                       (reduce (fn [m [[id version] values]]
                                 (if (and (contains? m id) (< (or version 0) (or (get-in m [id :version]) 0))) m
                                   (assoc m id (assoc (summary values) :version version)))) {} effects))]
-      {:samples {:levels samples :poses poses :writers writers}
+      {:samples (cond-> {:levels samples :poses poses :writers writers}
+                  movement-indices (assoc :movement {:indices movement-indices :values movement-values}))
        :report (cond-> {:scene (summary scene)}
                  mixes (assoc :groups (update-vals group-totals summary) :effects by-effect))})))
 

@@ -848,7 +848,9 @@
   "The versioned measured look. A full observation includes fixture rows."
   ([model output profile] (look-section model output profile (rig-index (:rig model))))
   ([model output profile index]
-   (look/project (get model :frame-number 0) output index (= :full profile))))
+   (look-section model output profile index nil))
+  ([model output profile index movement]
+   (look/project (get model :frame-number 0) output index (= :full profile) movement)))
 
 ;; Budgets and humans -------------------------------------------------------------------------
 
@@ -1041,12 +1043,13 @@
 (defn- look-plan [cache rig]
   (memo cache [:look-rig-plan look-version] [rig] #(rig-index rig)))
 
-(defn- state-look [cache {:keys [model output status]} profile]
+(defn- state-look [cache {:keys [model output status lighting-history]} profile]
   ;; A failed owner cycle can accept a rig edit while retaining its last
   ;; packet. The old addresses and poses cannot be read through the new rig.
   (if (:error status)
     (look/unavailable (get model :frame-number 0) (= :full profile))
-    (look-section model output profile (look-plan cache (:rig model)))))
+    (look-section model output profile (look-plan cache (:rig model))
+                  (get-in lighting-history [:activity :samples :movement]))))
 
 (defn committed-look
   "Project unpaged L0 and L1 from the same read path as a Studio observation."

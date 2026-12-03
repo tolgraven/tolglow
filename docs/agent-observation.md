@@ -187,14 +187,16 @@ and empty meters and rows until a successful frame.
   1.0. `aim` averages calibrated world-space beam directions of lit moving
   heads. `spread` is one minus the length of that mean direction.
   `zoom` and `strobe` use the decoded 0–1 channel controls.
-  `motion` uses the stage activity meter's movement report for the group,
-  when available.
+  `motion` uses the stage activity meter, when enabled. Spatial rows average
+  the measured movement with the same fixture-capacity weights as patched groups.
 - **Spatial fallback** applies when the rig has no patched groups. The look
   splits visible fixtures at their lateral midpoint in X and by height in Y.
   Height bands start at the lowest visible fixture and span at least 0.5 m,
-  widening as needed to fit eight bands. IDs such as `spatial-left-1` count
+  widening as needed to fit seven bands. IDs such as `spatial-left-1` count
   bands from the bottom. A fixture on the midpoint belongs to the right side.
-  The look shows only occupied buckets, up to sixteen, and keeps their
+  Fixtures with omitted positions share `spatial-unpositioned`. The bounds use
+  only authored positions, including an explicitly patched origin. The look
+  shows only occupied buckets, up to fifteen, and keeps their
   membership fixed until the rig changes. These IDs describe the look.
 - **L5 fixtures** (`full` only) gives paged `[level, rgb, strobe]` rows per
   lit head.

@@ -7,6 +7,7 @@
             [tolglow.agent-observation :as observation]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.show :as show]
+            [tolglow.show.look :as look]
             [tolglow.studio :as studio]))
 
 (def ^:private rgb {:red 1 :green 2 :blue 3})
@@ -95,11 +96,28 @@
                          {:id (str "emitter-" i) :position [x y 0] :channels {:dimmer 1}
                           :universe 1 :address (inc i)})
                        (range) (for [x [-1 1] y (range 10)] [x y]))
-        groups (show-groups fixtures)]
-    (is (= 16 (count groups)))
+        groups (show-groups fixtures)
+        with-missing (show-groups (conj fixtures {:id :missing :universe 1 :address 21
+                                                  :channels {:dimmer 1}}))]
+    (is (= 14 (count groups)))
     (is (= 20 (reduce + (map first (vals groups)))))
-    (is (contains? groups "spatial-left-8"))
-    (is (contains? groups "spatial-right-8"))))
+    (is (contains? groups "spatial-left-7"))
+    (is (contains? groups "spatial-right-7"))
+    (is (= 15 (count with-missing)))
+    (is (= 21 (reduce + (map first (vals with-missing)))))
+    (is (= groups (dissoc with-missing "spatial-unpositioned")))))
+
+(deftest unpositioned-heads-stay-out-of-spatial-bounds
+  (let [fixture {:channels {:dimmer 1} :universe 1}
+        heads [(assoc fixture :id :left :address 1 :position [2 1 0])
+               (assoc fixture :id :right :address 2 :position [4 1 0])
+               (assoc fixture :id :unknown :address 3)]
+        counts (fn [fs] (update-vals (show-groups fs) first))]
+    (is (= {"spatial-left-1" 1 "spatial-right-1" 1 "spatial-unpositioned" 1}
+           (counts heads)))
+    (is (= {"spatial-left-1" 1 "spatial-right-3" 2}
+           (counts (assoc-in heads [2 :position] [0 0 0]))))
+    (is (= {"spatial-unpositioned" 3} (counts (mapv #(dissoc % :position) heads))))))
 
 (def ^:private level {:type :number :default 0.7 :bounds [0.25 1.0]})
 
@@ -148,7 +166,8 @@
             (testing "the REPL and Studio use the same committed output and stage meters"
               (with-redefs [engine/advance fail
                             parameter-sources/sample fail
-                            frame/resolve-contributions fail]
+                            frame/resolve-contributions fail
+                            look/prepare fail]
                 (let [response ((studio/handler rt) {:request-method :get :uri "/api/agent/observation"
                                                      :query-string "profile=compact"
                                                      :headers {"host" "localhost" "accept" "application/json"}})]
@@ -180,13 +199,21 @@
     (is (= serial (capture-take model 2 false)) "Parallel evaluation commits the same layers and bytes")))
 
 (deftest spatial-look-is-stable-across-readers-replays-and-workers
-  (let [model (update-in (capture-model) [:rig :fixtures] #(mapv (fn [f] (dissoc f :groups)) %))
+  (let [patched (capture-model)
+        model (update-in patched [:rig :fixtures] #(mapv (fn [f] (dissoc f :groups)) %))
         serial (capture-take model 1 true)
+        authored (capture-take patched 1 false)
         groups (get-in (first serial) [:value "groups" "rows"])
+        movement (mapv #(get (row (:value %) "spatial-left-5") "motion") serial)
         ids (keys groups)]
     (is (= 143 (reduce + (map first (vals groups)))))
     (is (= ["spatial-left-1" "spatial-left-3" "spatial-left-5" "spatial-right-1"] (vec ids)))
     (is (every? #(= ids (keys (get-in % [:value "groups" "rows"]))) serial))
+    (is (= (mapv #(get-in % [:value "meters"]) authored) (mapv #(get-in % [:value "meters"]) serial)))
+    (is (= (mapv #(row (:value %) "moving") authored)
+           (mapv #(row (:value %) "spatial-left-5") serial)))
+    (is (some #(and (number? %) (pos? %)) movement))
+    (is (every? #(zero? (get (row (:value %) "spatial-right-1") "motion")) serial))
     (is (= serial (capture-take model 1 false)))
     (is (= serial (capture-take model 2 false)))))
 
