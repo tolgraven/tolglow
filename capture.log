@@ -1,0 +1,22 @@
+Tolglow 4c99f6e94e52e42f12c8c833dc4b9559b20469eb · Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-884-xr8.gJCoS1/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-884-xr8.gJCoS1/tmp
+{:drive 0.0, :address 330, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgbw, :function :shutter-open, :duration-byte 0, :byte 0, :id :wash-5, :universe 1, :documented-band-hz nil}
+{:drive 0.0, :address 358, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgb, :function :shutter-open, :duration-byte 0, :byte 0, :id :wash-2-1, :universe 1, :documented-band-hz nil}
+{:drive 0.0196078431372549, :address 330, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgbw, :function :shutter-open, :duration-byte 0, :byte 5, :id :wash-5, :universe 1, :documented-band-hz nil}
+{:drive 0.0196078431372549, :address 358, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgb, :function :shutter-open, :duration-byte 0, :byte 5, :id :wash-2-1, :universe 1, :documented-band-hz nil}
+{:drive 0.023529411764705882, :address 330, :shutter-transmits-light? false, :type :cameo-thunder-wash-600-rgbw, :function :shutter-closed, :duration-byte 0, :byte 6, :id :wash-5, :universe 1, :documented-band-hz nil}
+{:drive 0.023529411764705882, :address 358, :shutter-transmits-light? false, :type :cameo-thunder-wash-600-rgb, :function :shutter-closed, :duration-byte 0, :byte 6, :id :wash-2-1, :universe 1, :documented-band-hz nil}
+{:drive 0.0392156862745098, :address 330, :shutter-transmits-light? false, :type :cameo-thunder-wash-600-rgbw, :function :shutter-closed, :duration-byte 0, :byte 10, :id :wash-5, :universe 1, :documented-band-hz nil}
+{:drive 0.0392156862745098, :address 358, :shutter-transmits-light? false, :type :cameo-thunder-wash-600-rgb, :function :shutter-closed, :duration-byte 0, :byte 10, :id :wash-2-1, :universe 1, :documented-band-hz nil}
+{:drive 0.043137254901960784, :address 330, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgbw, :function :strobe, :duration-byte 0, :byte 11, :id :wash-5, :universe 1, :documented-band-hz [1 30]}
+{:drive 0.043137254901960784, :address 358, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgb, :function :strobe, :duration-byte 0, :byte 11, :id :wash-2-1, :universe 1, :documented-band-hz [0 30]}
+{:drive 0.6, :address 330, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgbw, :function :strobe, :duration-byte 0, :byte 153, :id :wash-5, :universe 1, :documented-band-hz [1 30]}
+{:drive 0.6, :address 358, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgb, :function :strobe, :duration-byte 0, :byte 153, :id :wash-2-1, :universe 1, :documented-band-hz [0 30]}
+{:drive 0.9803921568627451, :address 330, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgbw, :function :strobe, :duration-byte 0, :byte 250, :id :wash-5, :universe 1, :documented-band-hz [1 30]}
+{:drive 0.9803921568627451, :address 358, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgb, :function :strobe, :duration-byte 0, :byte 250, :id :wash-2-1, :universe 1, :documented-band-hz [0 30]}
+{:drive 0.984313725490196, :address 330, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgbw, :function :shutter-open-2, :duration-byte 0, :byte 251, :id :wash-5, :universe 1, :documented-band-hz nil}
+{:drive 0.984313725490196, :address 358, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgb, :function :shutter-open-2, :duration-byte 0, :byte 251, :id :wash-2-1, :universe 1, :documented-band-hz nil}
+{:drive 1.0, :address 330, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgbw, :function :shutter-open-2, :duration-byte 0, :byte 255, :id :wash-5, :universe 1, :documented-band-hz nil}
+{:drive 1.0, :address 358, :shutter-transmits-light? true, :type :cameo-thunder-wash-600-rgb, :function :shutter-open-2, :duration-byte 0, :byte 255, :id :wash-2-1, :universe 1, :documented-band-hz nil}
+{:status :passed, :owner-frames 9, :fixture-observations 18}
