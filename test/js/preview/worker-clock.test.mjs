@@ -423,6 +423,50 @@ test('one requested readback copies the fenced source image while presentation c
   assert.equal(w.observationCopies.length, 2);
 });
 
+test('the first video readback waits for the intended paused draw, then transfers its fenced image', async t => {
+  const w = worker(); t.after(() => w.dispose());
+  const identity = '["runtime","show",1]';
+  const snapshot = number => ({'runtime-id': 'runtime', 'show-id': 'show', epoch: 1, revision: number,
+    'time-ms': number * 25, 'frame-number': number, rig: {fixtures: []}, output: {values: {}}});
+
+  w.state.snapshot = snapshot(41); w.update();
+  await w.refresh(1000 / 60);
+  const shown = surfaceFor(w, identity);
+  assert.deepEqual(w.observationCopies, [], 'ordinary presentation does not copy an image');
+
+  w.fenceReady = false;
+  w.state.snapshot = snapshot(42); w.update(); await w.refresh(2000 / 60);
+  w.send({type: 'video-request', requestId: 1, actionThrough: 1, generation: 1, identity});
+  w.state.snapshot = snapshot(43); w.state.paused = true; w.state.actions = [{id: 1, type: 'draw'}]; w.update();
+  w.completeThrough(2); await w.advance(50);
+  assert.equal(shown.at(-1).sourceFrame, 42);
+  assert.deepEqual(w.observationCopies, [], 'the older draw on the GPU cannot satisfy the first reader');
+
+  await w.refresh(4000 / 60);
+  assert.deepEqual(w.observationCopies, [], 'the intended draw cannot be sampled before its fence completes');
+  w.fenceReady = true; await w.advance(85);
+  const capture = w.frames().at(-1);
+  assert.deepEqual([capture.showFrame, capture.actionThrough, capture.video?.requestId, capture.video?.bitmap?.sourceFrame],
+    [43, 1, 1, 43]);
+  assert.equal(shown.at(-1).sourceFrame, 43);
+  assert.equal(shown.at(-1).closed, true, 'the display consumed its own image');
+  assert.equal(capture.video.bitmap.closed, false, 'the reader owns a separate image');
+  capture.video.bitmap.close();
+
+  w.state.snapshot = snapshot(44); w.state.actions = [{id: 2, type: 'draw'}]; w.update();
+  await w.refresh(6000 / 60);
+  assert.equal(shown.at(-1).sourceFrame, 44, 'publication never waits for the video reader');
+  assert.equal(w.frames().at(-1).video, undefined, 'one request produces only one image');
+
+  w.send({type: 'video-request', requestId: 2, actionThrough: 3, generation: 1, identity});
+  w.send({type: 'video-cancel', requestId: 2});
+  w.state.snapshot = snapshot(45); w.state.actions = [{id: 3, type: 'draw'}]; w.update();
+  await w.refresh(7000 / 60);
+  assert.equal(shown.at(-1).sourceFrame, 45);
+  assert.equal(w.frames().at(-1).video, undefined, 'a reader that stopped no longer needs a copy');
+  assert.equal(w.observationCopies.length, 1);
+});
+
 test('a handed-over surface presents every completed frame without a page acknowledgement', async t => {
   const w = worker(); t.after(() => w.dispose());
   await w.refresh(1000 / 60);

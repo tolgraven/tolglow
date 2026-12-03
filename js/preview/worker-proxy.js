@@ -35,7 +35,7 @@ export class WorkerRoomPreview {
     this.filmSettings = {}; this.lightingMode = 'hold'; this.fogOverride = null; this.workLight = .12; this.qualityChoice = 'auto'; this.lightBudgetChoice = null; this.actions = []; this.actionId = 0;
     this.lastFrame = 0; this.discardedFrames = 0; this.telemetry = {}; this.rendering = false;
     this.surfaceAllowed = options.surface !== false; this.surface = false;
-    this.observationId = 0;
+    this.observationId = 0; this.videoId = 0;
     this.readers = new CommittedFrames(frames => this.readCommitted(frames));
     this.navigationListeners = new Set();
     this.abort = new AbortController(); this.whenReady = new Promise(resolve => {this.resolveReady = resolve;});
@@ -45,7 +45,7 @@ export class WorkerRoomPreview {
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)'); this.coarsePointer = matchMedia('(pointer: coarse)');
     const signal = this.abort.signal;
     canvas.ownerDocument?.addEventListener('visibilitychange', () => {
-      if (canvas.ownerDocument.hidden) this.cancelObservation();
+      if (canvas.ownerDocument.hidden) {this.cancelObservation(); this.cancelVideo();}
     }, {signal});
     this.reducedMotion.addEventListener('change', () => {this.navigation?.notify(); this.sendState();}, {signal});
     this.coarsePointer.addEventListener('change', () => this.sendState(), {signal});
@@ -95,6 +95,7 @@ export class WorkerRoomPreview {
     this.refresh.setActive(active && !this.paused);
     if (this.disposed || this.fallback) return;
     this.cancelObservation();
+    this.video = null;
     this.visible = active; ++this.generation;
     this.navigation.refreshActivity(); clearTimeout(this.startupTimer);
     // Out-of-band cancellation also invalidates work already waiting on a GPU fence.
@@ -127,7 +128,7 @@ export class WorkerRoomPreview {
   }
   receive(message) {
     if (message.type === 'observation-frame') {this.completeObservation(message); return;}
-    if (this.disposed || this.fallback) {message.bitmap?.close(); return;}
+    if (this.disposed || this.fallback) {message.bitmap?.close(); message.video?.bitmap?.close(); return;}
     if (message.type === 'ready') this.channel.open();
     else if (message.type === 'state-ack') {
       this.actions = this.actions.filter(action => action.id > message.actionThrough); this.channel.acknowledge(message.id);
@@ -156,6 +157,7 @@ export class WorkerRoomPreview {
           this.lastFrame = Math.max(this.lastFrame, message.frameId);
           const bitmap = current ? message.bitmap : null;
           if (!current) {message.bitmap.close(); this.discardedFrames++; this.retryDraw();}
+          this.requestVideo();
           // The worker shows this first image itself and reports it like every later one.
           this.worker.postMessage({type: 'surface', canvas, identity: this.identity, frameId: message.frameId, bitmap},
             bitmap ? [canvas, bitmap] : [canvas]);
@@ -199,25 +201,37 @@ export class WorkerRoomPreview {
   retryDraw() {
     if (!this.drawRequest) return;
     this.drawRequest.id = ++this.actionId;
+    this.requestVideo();
     this.actions.push({id: this.actionId, type: 'draw'}); this.sendState();
   }
   // The worker already placed this frame on the canvas, or closed it. Record
   // the outcome here; nothing in this path can delay the next presentation.
   presentedByWorker(message) {
+    const {video} = message;
     this.lastFrame = Math.max(this.lastFrame, message.frameId);
-    if (!this.visible || message.generation !== this.generation) {this.discardedFrames++; return;}
-    if (!message.presented || this.frameIdentity(message) !== this.identity) {
-      this.discardedFrames++; this.retryDraw(); return;
-    }
-    this.presented = true; this.accepted(message);
-    // Video reads the latest compositor canvas. Observation readers receive
-    // only a report and may ask for an exact, owned image from the worker.
-    if (this.canvas.tolglowCaptureVideo || this.observedFrame) this.readers.add(message);
+    try {
+      if (!this.visible || message.generation !== this.generation) {this.discardedFrames++; return;}
+      if (!message.presented || this.frameIdentity(message) !== this.identity) {
+        this.discardedFrames++; this.retryDraw(); return;
+      }
+      this.presented = true; this.accepted(message);
+      if (video && this.video?.requestId === video.requestId) {
+        const {reader} = this.video;
+        this.video = null;
+        if (video.bitmap && reader === this.canvas.tolglowCaptureVideo && !this.canvas.ownerDocument?.hidden)
+          reader(video.bitmap);
+      }
+      this.requestVideo();
+      if (this.observedFrame) {
+        const {generation, runtimeId, showId, epoch, showFrame} = message;
+        this.readers.add({generation, runtimeId, showId, epoch, showFrame});
+      }
+    } catch (error) {this.fail(error);}
+    finally {video?.bitmap?.close();}
   }
   readCommitted(frames) {
     if (this.disposed || this.error || !this.visible) return;
     try {
-      this.canvas.tolglowCaptureVideo?.(this.canvas);
       for (const frame of frames) {
         const identity = this.frameIdentity(frame);
         if (frame.generation === this.generation && identity === this.identity) {
@@ -227,6 +241,26 @@ export class WorkerRoomPreview {
         }
       }
     } catch (error) {this.fail(error);}
+  }
+  // Keep one sample in flight for the reader. A draw upgrades the demand so
+  // a frame already on the GPU cannot supply its first sample.
+  requestVideo() {
+    const reader = this.canvas.tolglowCaptureVideo;
+    if (!reader || !this.surface || !this.worker || !this.visible || this.disposed || this.canvas.ownerDocument?.hidden) {
+      this.cancelVideo();
+      return;
+    }
+    const actionThrough = this.drawRequest?.id ?? 0;
+    if (this.video?.reader === reader && this.video.actionThrough >= actionThrough) return;
+    const requestId = ++this.videoId;
+    this.video = {requestId, actionThrough, reader};
+    this.worker.postMessage({type: 'video-request', requestId, actionThrough, generation: this.generation, identity: this.identity});
+  }
+  cancelVideo() {
+    if (!this.video) return;
+    const {requestId} = this.video;
+    this.video = null;
+    this.worker?.postMessage({type: 'video-cancel', requestId});
   }
   canObserve() {
     return this.surface && this.worker && this.visible && !this.paused && !this.disposed &&
@@ -276,6 +310,7 @@ export class WorkerRoomPreview {
     const nextIdentity = showIdentity(snapshot);
     if (this.identity !== nextIdentity) {
       this.cancelObservation();
+      this.video = null;
       this.identity = nextIdentity; this._ready = false;
       if (this.surface) this.worker?.postMessage({type: 'identity', identity: nextIdentity});
       else if (this.bitmapPresenter) this.presenter.transferFromImageBitmap(null);
@@ -367,9 +402,10 @@ export class WorkerRoomPreview {
     if (this.disposed || this.error) return Promise.resolve(false);
     if (this.fallback) return Promise.resolve(this.fallback.draw() !== false);
     if (!this.visible) return Promise.resolve(false);
-    if (this.drawRequest) return this.drawRequest.promise;
+    if (this.drawRequest) {this.requestVideo(); return this.drawRequest.promise;}
     const id = ++this.actionId; let resolve; const promise = new Promise(done => {resolve = done;});
-    this.drawRequest = {id, promise, resolve}; this.actions.push({id, type: 'draw'}); this.sendState(); return promise;
+    this.drawRequest = {id, promise, resolve}; this.requestVideo();
+    this.actions.push({id, type: 'draw'}); this.sendState(); return promise;
   }
   getTelemetry() {
     if (this.fallback) return {...this.fallback.getTelemetry(), thread: 'main', fallbackReason: this.fallbackReason};
@@ -380,6 +416,7 @@ export class WorkerRoomPreview {
   }
   stopProxy(clear = false) {
     this.cancelObservation();
+    this.video = null;
     this.refresh?.setActive(false);
     this.editorInput?.dispose(); this.editorInput = null;
     clearTimeout(this.startupTimer); this.navigation?.dispose(); this.abort.abort();

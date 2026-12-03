@@ -8,9 +8,8 @@ export function presentFrame(message, identity, lastFrame, present) {
   } finally {message.bitmap.close();}
 }
 
-// Delay page video capture and report callbacks until the second animation
-// frame. The first can still see the previous image. A starved page can hold
-// a newer image, so these reports cannot identify the compositor's pixels.
+// Batch observation reports on page animation frames. A report identifies
+// the worker's presentation, independent of the compositor's current pixels.
 export class CommittedFrames {
   constructor(read, host = globalThis, limit = 240) {
     this.read = read; this.host = host; this.limit = limit;

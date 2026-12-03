@@ -5,7 +5,7 @@ import {createServer} from 'node:http';
 import {build} from 'esbuild';
 import {chromium} from 'playwright-core';
 
-test('a real worker returns the exact observation image after an older page report', {timeout: 90000}, async t => {
+test('a real worker returns fenced observation and video images independently of the compositor', {timeout: 90000}, async t => {
   const executablePath = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
   if (!existsSync(executablePath)) return t.skip('Chromium is required for worker canvas readback');
   const bundle = await build({entryPoints: {preview: new URL('../../../js/preview/index.js', import.meta.url).pathname,
@@ -33,9 +33,11 @@ test('a real worker returns the exact observation image after an older page repo
         engine.setFilm({bloom: 0, exposure: 0, grain: 0});
         const snapshot = {'show-id': 'observation-test', epoch: 1, revision: 1, 'frame-number': 41,
           'time-ms': 0, rig: {room: {width: 12, height: 5, depth: 10}, fixtures: [], trusses: []}, output: {values: {}}};
-        const pixel = canvas => {
+        const pixel = (source, center = false) => {
           const check = document.createElement('canvas'); check.width = check.height = 1;
-          const context = check.getContext('2d'); context.drawImage(canvas, 0, 0);
+          const x = center ? Math.floor(source.width / 2) : 0;
+          const y = center ? Math.floor(source.height / 2) : 0;
+          const context = check.getContext('2d'); context.drawImage(source, x, y, 1, 1, 0, 0, 1, 1);
           return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
         };
         const reported = new Promise(resolve => {
@@ -66,18 +68,31 @@ test('a real worker returns the exact observation image after an older page repo
         const sample = await capture(true);
         if (!sample) throw new Error('The visible observation request returned no image');
         engine.update({...snapshot, epoch: 2, revision: 3, 'frame-number': 44});
+        const retired = await capture(true) === null;
+
+        engine.pause(); engine.setFilm({exposure: 0}); await engine.draw();
+        const video = new Promise(resolve => {
+          engine.canvas.tolglowCaptureVideo = source => {
+            // Hold the previous image at the page compositor boundary. The
+            // intended paused draw is already available in the worker.
+            const compositor = source === engine.canvas;
+            resolve({owned: source instanceof ImageBitmap, rgb: pixel(compositor ? dark.canvas : source, !compositor)});
+          };
+        });
+        engine.setFilm({exposure: 1}); await engine.draw();
+        const firstVideo = await video; delete engine.canvas.tolglowCaptureVideo;
         return {reported: frame, sampled: sample.showFrame, show: sample.showId, epoch: sample.epoch,
           size: [sample.canvas.width, sample.canvas.height], detached: sample.canvas !== engine.canvas,
-          darkFrame: dark.showFrame, darkRgb: pixel(dark.canvas), litRgb: pixel(sample.canvas),
-          retired: await capture(true) === null};
+          darkFrame: dark.showFrame, darkRgb: pixel(dark.canvas), litRgb: pixel(sample.canvas), retired, firstVideo};
       } finally {engine.dispose();}
     });
-    const {darkRgb, litRgb, ...sample} = result;
+    const {darkRgb, litRgb, firstVideo, ...sample} = result;
     assert.deepEqual(sample, {reported: 41, sampled: 43, show: 'observation-test', epoch: 1,
       size: [1, 1], detached: true, darkFrame: 41, retired: true});
     assert.deepEqual(darkRgb, [0, 0, 0]);
     assert.ok(litRgb.every(channel => channel > 12), `frame 43 should show the lit room but returned ${litRgb}`);
-    t.diagnostic(`Frame 41 RGB [${darkRgb}] and frame 43 RGB [${litRgb}]`);
+    assert.deepEqual(firstVideo, {owned: true, rgb: litRgb}, 'the first paused video sample is the lit worker frame');
+    t.diagnostic(`Frame 41 RGB [${darkRgb}], frame 43 RGB [${litRgb}], first paused video RGB [${firstVideo.rgb}]`);
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

@@ -17,6 +17,7 @@ function previewProbe() {
   const preview = Object.assign(Object.create(WorkerRoomPreview.prototype), {
     canvas, visible: true, generation: 1, identity: showIdentity(identity),
     disposed: false, lastFrame: 0, discardedFrames: 0, surfaceAllowed: false, observationId: 0,
+    videoId: 0, actions: [], actionId: 0,
     resolveReady() {}, fail(error) {throw error;},
     worker: {postMessage(message) {messages.push(message);}},
     refresh: {setActive() {}}, navigation: {refreshActivity() {}}, sendState() {}
@@ -35,6 +36,34 @@ test('page-owned presentation pairs every bitmap with its own show frame', () =>
   assert.deepEqual(pairs, [41, 42, 43].map(frame => [frame, colors[frame]]));
   assert.deepEqual(messages.map(x => x.frameId), [141, 142, 143]);
   assert.deepEqual(closed, [41, 42, 43]);
+});
+
+test('a paused draw replaces older video demand and reads the intended image while the DOM canvas is stale', async () => {
+  const {preview, canvas, bitmap, messages, closed} = previewProbe();
+  preview.surface = true;
+  preview.paused = true;
+  canvas.rgb = colors[41];
+  const samples = [];
+  canvas.tolglowCaptureVideo = source => {
+    samples.push(source.rgb);
+    delete canvas.tolglowCaptureVideo;
+  };
+
+  preview.receive(report(41));
+  const older = messages.at(-1);
+  const draw = preview.draw();
+  const requested = messages.at(-1);
+  assert.deepEqual(messages.map(x => [x.type, x.actionThrough]), [['video-request', 0], ['video-request', 1]]);
+
+  preview.receive({...report(42), actionThrough: 0, video: {requestId: older.requestId, bitmap: bitmap(42)}});
+  assert.deepEqual(samples, [], 'an earlier frame cannot reach the first reader');
+  assert.deepEqual(closed, [42]);
+  preview.receive({...report(43), actionThrough: 1, video: {requestId: requested.requestId, bitmap: bitmap(43)}});
+  assert.equal(await draw, true);
+  assert.deepEqual(canvas.rgb, colors[41]);
+  assert.deepEqual(samples, [colors[43]]);
+  assert.deepEqual(closed, [42, 43]);
+  assert.equal(messages.length, 2, 'removing the reader ends demand');
 });
 
 test('a delayed worker report requests the exact source image independently of the compositor canvas', async () => {
