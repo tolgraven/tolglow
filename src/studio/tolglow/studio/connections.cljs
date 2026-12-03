@@ -926,24 +926,30 @@
            ^{:key [cue-id param]} [:p.small (str cue-id (when param (str " / " param)) " · " reason)])])
       [mapping-editor s :notes cues disabled?] [mapping-editor s :parameters cues disabled?]]]))
 
-(defn- clock-drift-text [{:keys [tracking? state ppm correction-ms]}]
-  (let [state (some-> state name)
-        invalid (case state
-                  "behind" "catching up · timing invalid"
-                  "out-of-bound" "out of bound · timing invalid"
-                  nil)
-        estimate (when (and (js/Number.isFinite ppm) (js/Number.isFinite correction-ms))
-                   (let [ppm-text (value-text ppm)
-                         rounded-ppm (js/Number ppm-text)
-                         correction-text (value-text correction-ms 2)]
-                     (str (when (pos? rounded-ppm) "+") (if (zero? rounded-ppm) "0" ppm-text)
-                          " ppm · " (if (= "-0.00" correction-text) "0.00" correction-text) " ms")))]
-    (cond
-      (false? tracking?) "host clock"
-      (and tracking? (= "measuring" state)) "measuring"
-      (and tracking? invalid) (str (when estimate (str estimate " · ")) invalid)
-      (and tracking? estimate) estimate
-      :else "—")))
+(defn- clock-estimate [ppm correction-ms]
+  (when (and (js/Number.isFinite ppm) (js/Number.isFinite correction-ms))
+    (let [ppm-text (value-text ppm)
+          rounded-ppm (js/Number ppm-text)
+          correction (value-text correction-ms 2)]
+      (str (when (pos? rounded-ppm) "+") (if (zero? rounded-ppm) "0" ppm-text)
+           " ppm · " (if (= "-0.00" correction) "0.00" correction) " ms"))))
+
+(defn- clock-drift-text [audio]
+  (let [{:keys [tracking? state ppm correction-ms]} (get-in audio [:metrics :clock-drift])
+        state (some-> state name)
+        reason (when tracking?
+                 (case state
+                   "behind" "catching up"
+                   "out-of-bound" "out of bound"
+                   nil))
+        reading (cond
+                  (false? tracking?) "host clock"
+                  (not tracking?) nil
+                  (= state "measuring") "measuring"
+                  :else (clock-estimate ppm correction-ms))
+        invalid? (or reason (false? (:timing-valid? audio)))
+        parts (keep identity [reading reason (when invalid? "timing invalid")])]
+    (if (seq parts) (str/join " · " parts) "—")))
 
 (defn- audio-level []
   (let [features (:features (:audio (with-live {:audio {}} @(rf/subscribe [:connections/live]))))]
@@ -955,7 +961,7 @@
   [audio]
   (let [audio (:audio (with-live {:audio audio} @(rf/subscribe [:connections/live])))
         features (:features audio) metrics (:metrics audio)
-        clock-drift (clock-drift-text (:clock-drift metrics))]
+        clock-drift (clock-drift-text audio)]
     [:<>
      [:div.connection-metrics
       [:div [:span "Level"] [:strong (value-text (:energy-dbfs features) 1) [:small " dBFS"]]]

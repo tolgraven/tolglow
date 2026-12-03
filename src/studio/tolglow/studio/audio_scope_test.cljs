@@ -112,6 +112,16 @@
         (let [audio (assoc audio :state state :running? false)
               markup (renderToStaticMarkup (r/as-element [@#'connections/audio-readouts audio]))]
           (is (.includes markup "<span>Last clock drift</span><strong>out of bound · timing invalid</strong>") state)))
+      (doseq [[drift expected] [[{:tracking? true :state :locked :ppm 12.0 :correction-ms 0.5}
+                                 "+12 ppm · 0.50 ms · timing invalid"]
+                                [{:tracking? false} "host clock · timing invalid"]
+                                [{:tracking? true :state :behind} "catching up · timing invalid"]
+                                [nil "timing invalid"]]]
+        (frame-stream/install! :connections {:token expected :value {:audio-metrics {:clock-drift drift}}})
+        (frame-stream/notify! :connections)
+        (let [invalid-audio (assoc audio :timing-valid? false)
+              markup (renderToStaticMarkup (r/as-element [@#'connections/audio-readouts invalid-audio]))]
+          (is (.includes markup (str "<span>Clock drift</span><strong>" expected "</strong>")) expected)))
       (let [markup (renderToStaticMarkup (r/as-element [@#'connections/audio-readouts nil]))]
         (is (.includes markup "<span>Clock drift</span><strong>—</strong>") "a disconnected view ignores the retained lane"))
       (is (= audio (get-in @db/app-db [:connections :audio]))
