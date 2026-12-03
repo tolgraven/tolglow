@@ -1,0 +1,9 @@
+Look backend 6bf94d7ebd4525d9cd00f70eb5049d907bbff197
+Tree eb59c0bbcbf641ddcd82dbcf0704e3986156d977
+Unchanged Studio frontend from master 32bf838d1a07ad1b6d64787e194678f6264791b3
+Paired Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+Picked up JAVA_TOOL_OPTIONS: -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Xmx1000m -Djava.io.tmpdir=/tmp/tolglow-850-spatial-browser.GPdEIg/tmp -Duser.home=/tmp/tolglow-850-spatial-browser.GPdEIg/home
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, emulated-client, sharing)

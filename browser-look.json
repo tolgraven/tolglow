@@ -1,0 +1,252 @@
+{
+  "assets": {
+    "/studio/js/main.js": "b85972affa805186e8b4a11bf1a238e46f874b56d144ed3fa2ea0a306bb0942f",
+    "/studio/compute/runtime/transport.js": "ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69"
+  },
+  "reads": [
+    {
+      "frame": 6,
+      "token": "o-a1f322e509804d95",
+      "look": {
+        "v": 3,
+        "frame": 6,
+        "meters": {
+          "coverage": 1,
+          "brightness": 0.468,
+          "activity": 0.135,
+          "budget_use_w": 945.862,
+          "level": 0.467,
+          "flashing": 0.016,
+          "strobe": 0,
+          "movement": 0.03,
+          "budget_limit_w": 950,
+          "budget_active": 143,
+          "lit": 1,
+          "global_level": 0.123
+        },
+        "groups": {
+          "legend": [
+            "n",
+            "lit",
+            "level",
+            "rgb",
+            "aim",
+            "spread",
+            "zoom",
+            "strobe",
+            "motion",
+            "global_level"
+          ],
+          "rows": {
+            "spatial-left-1": [
+              69,
+              1,
+              0.469,
+              [
+                0,
+                1,
+                0
+              ],
+              null,
+              null,
+              null,
+              0,
+              0,
+              0.117
+            ],
+            "spatial-left-3": [
+              1,
+              1,
+              0.086,
+              [
+                0,
+                0.251,
+                1
+              ],
+              null,
+              null,
+              null,
+              0,
+              0,
+              0.043
+            ],
+            "spatial-left-5": [
+              2,
+              1,
+              0.557,
+              [
+                1,
+                1,
+                1
+              ],
+              [
+                0.345,
+                0,
+                -0.617
+              ],
+              0.293,
+              0.251,
+              0,
+              0.557,
+              0.557
+            ],
+            "spatial-right-1": [
+              70,
+              1,
+              0.469,
+              [
+                0,
+                1,
+                0
+              ],
+              null,
+              null,
+              null,
+              0,
+              0,
+              0.117
+            ],
+            "spatial-unpositioned": [
+              1,
+              1,
+              0.469,
+              [
+                0,
+                1,
+                0
+              ],
+              null,
+              null,
+              null,
+              0,
+              0,
+              0.117
+            ]
+          }
+        }
+      }
+    },
+    {
+      "frame": 7,
+      "token": "o-555bb053e7bc5cbf",
+      "look": {
+        "v": 3,
+        "frame": 7,
+        "meters": {
+          "coverage": 1,
+          "brightness": 0.463,
+          "activity": 0.106,
+          "budget_use_w": 945.307,
+          "level": 0.458,
+          "flashing": 0,
+          "strobe": 0,
+          "movement": 0,
+          "budget_limit_w": 950,
+          "budget_active": 143,
+          "lit": 1,
+          "global_level": 0.121
+        },
+        "groups": {
+          "legend": [
+            "n",
+            "lit",
+            "level",
+            "rgb",
+            "aim",
+            "spread",
+            "zoom",
+            "strobe",
+            "motion",
+            "global_level"
+          ],
+          "rows": {
+            "spatial-left-1": [
+              69,
+              1,
+              0.458,
+              [
+                0,
+                1,
+                0
+              ],
+              null,
+              null,
+              null,
+              0,
+              0,
+              0.115
+            ],
+            "spatial-left-5": [
+              2,
+              1,
+              0.643,
+              [
+                1,
+                1,
+                1
+              ],
+              [
+                -0.267,
+                0,
+                -0.655
+              ],
+              0.293,
+              0.251,
+              0,
+              0,
+              0.643
+            ],
+            "spatial-right-1": [
+              70,
+              1,
+              0.458,
+              [
+                0,
+                1,
+                0
+              ],
+              null,
+              null,
+              null,
+              0,
+              0,
+              0.115
+            ],
+            "spatial-right-3": [
+              1,
+              1,
+              0.088,
+              [
+                0,
+                0.251,
+                1
+              ],
+              null,
+              null,
+              null,
+              0,
+              0,
+              0.044
+            ],
+            "spatial-unpositioned": [
+              1,
+              1,
+              0.458,
+              [
+                0,
+                1,
+                0
+              ],
+              null,
+              null,
+              null,
+              0,
+              0,
+              0.115
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
