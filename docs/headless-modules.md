@@ -9,6 +9,7 @@ A show file, a MIDI surface and the web controller work with the same show model
 | Configure capture and process sample blocks | `tolglow.audio.capture` | `validate-config`, `create-manager`, `start!`, `stop!` |
 | Sample authored waveforms or summarize PCM | `tolglow.waveforms` | `preview`, `new-capture`, `capture-block`, `capture-view` |
 | Inspect expressive mappings for a device and cue | `tolglow.show` | `expressive-preview` uses the active show's device profiles and cue registry |
+| Forecast registered cue launches | `tolglow.show` | `hypothetical-frame` uses one committed show snapshot |
 | Read and write complete show documents | `tolglow.persistence` | `freeze`, `write-string`, `read-string`, `thaw` |
 | Start an agent chat on the active show | `tolglow.show` | `start-chat!` binds agent tools to the current show session |
 | Configure providers, review conversation history and manage credentials | `tolglow.agents`, `tolglow.agents.credentials` | `configure!`, `history`, `cancel-all!` |
@@ -35,6 +36,11 @@ Use the device's mapping ID, or its session ID when no mapping ID is configured.
 
 A connected device supplies its axes and mapping defaults. For an offline model,
 use `tolglow.expressive/preview` with a declared device kind.
+
+`(show/hypothetical-frame runtime [{:id :ember :effect-id :ember}])` previews
+the proposed launch with the last committed revisions, parameters and layer
+priorities held for already running cues. The preview samples the effect clocks and
+returns the resolved frame before output response and lighting budget.
 
 With a provider configured on the active show, start a chat with the same tool
 access as Studio. The returned handle has a `:result` promise and a `:cancel!`

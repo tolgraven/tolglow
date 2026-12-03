@@ -93,6 +93,7 @@
             [tolglow.authoring.variation-control :as variations]
             [tolglow.waveforms :as waveforms]
             [tolglow.automation.policy :as policy]
+            [tolglow.automation.prediction :as prediction]
             [tolglow.demo :as demo]
             [tolglow.composition :as composition]
             [tolglow.output :as output]
@@ -405,6 +406,15 @@
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
+
+(defn hypothetical-frame
+  "Forecast registered cue launches over a copy of the last committed show.
+  Existing instances keep their committed revisions, resolved parameters and
+  layer priorities.
+  The result is a hypothetical render before output response or lighting budget.
+  No live state or output is changed. Pass [] to sample the existing cues."
+  [runtime cues]
+  (prediction/committed-frame @(:state runtime) cues @(:patch runtime)))
 
 (defn- agent-observation-input [runtime state]
   {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})

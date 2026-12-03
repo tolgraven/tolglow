@@ -25,6 +25,7 @@
     tolglow.composition.handover-test tolglow.ramp-handover-test
     tolglow.composition.follower-test tolglow.knob-follower-test
     tolglow.automation.random-test tolglow.automation.policy-test tolglow.automation.launch-params-test
+    tolglow.automation.prediction-test
     tolglow.automation.sections-test tolglow.automation.r1o-scenario-test tolglow.automation.configure-at-test
     tolglow.rehearsal.review-test tolglow.rehearsal-test tolglow.signal-tracks-test
     tolglow.rig.roles-test tolglow.rig.reference-test tolglow.rig.retarget-test tolglow.rig.cue-intent-test
