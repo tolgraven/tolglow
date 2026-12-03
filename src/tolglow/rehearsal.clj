@@ -207,30 +207,29 @@
    :onset-counts {} :taken {} :stopped nil :pending-stops (:stops passage)})
 
 (defn- replay-due
-  "Signal track rows (tolglow.signal-tracks) the next frame resolves: those
-  recorded at or before the beat that frame will have. A running transport
-  advances one frame's beats at its tempo; a stopped one holds, so a replay
-  delivers nothing new while stopped and resumes without catching up.
-  Returns [rows replay]."
+  "Select the rows for the next resolving owner frame."
   [replay model]
   (if-not replay [[] nil]
     (let [{:keys [beat bpm playing?]} (:transport model)
           next-beat (if (false? playing?) beat (+ beat (/ (* (:frame-ms replay) bpm) 60000.0)))
-          [rows cursor] (signal-tracks/due (:cursor replay) next-beat)]
-      [(mapv #(assoc % :track-data (signal-tracks/track (:bundle replay) (:track %))) rows)
-       (-> replay
-           (assoc :cursor cursor)
-           ;; What each frame delivered: track, recorded beat and the beat it was replayed at.
-           (update :delivered into (map (fn [{:keys [track row]}] [track (first row) next-beat])) rows))])))
+          next-time (+ (:time-ms model) (:frame-ms replay))
+          cursor (signal-tracks/replay-observe (:cursor replay) model)
+          [rows cursor] (signal-tracks/due cursor (if (= :beat (:layout cursor)) next-beat next-time))]
+      [rows (-> replay
+                (assoc :cursor cursor)
+                (update :delivered into (map (fn [{:keys [track row]}] [track (first row) next-beat])) rows))])))
 
 (defn- replay-events
   "The audio events of replayed event rows, captured at host time t."
   [rows t]
-  (vec (for [{:keys [source row track-data]} rows :when (= :event source)
-             :let [[_ _ value confidence event-beat] row
-                   template (:template track-data)]]
-         (cond-> (assoc (dissoc template :signal-tracks/valued?) :time-ms t :beat event-beat :confidence confidence)
-           (:signal-tracks/valued? template) (assoc :value value)))))
+  (vec (for [{:keys [source row track-data archived-order?]} rows :when (= :event source)
+             :let [[_ _ value confidence event-beat fields] row
+                   template (:template track-data)
+                   event (if archived-order?
+                           (merge template fields)
+                           (cond-> (dissoc template :signal-tracks/valued?)
+                             (:signal-tracks/valued? template) (assoc :value value)))]]
+         (assoc event :time-ms t :beat event-beat :confidence confidence))))
 
 (defn- replay-features
   "One capture feature block from replayed stem level and audio feature
@@ -316,13 +315,10 @@
                 [[] taken] gestures)
         ;; Replayed controller writes, after the frame's other gestures.
         [gesture-entries taken]
-        (reduce (fn [[entries taken] {:keys [track index row track-data]}]
-                  (let [{:keys [address]} track-data
-                        [row-beat _ value _ instance-id] row
-                        command {:op :param/set :param (:param address) :value value :instance-id instance-id
-                                 :source (cond-> {:adapter (:adapter address)}
-                                           (:session-id address) (assoc :session-id (:session-id address)))
-                                 :command-id (str "signal-replay:" track ":" index)}
+        (reduce (fn [[entries taken] {:keys [track row track-data] :as entry}]
+                  (let [row-beat (first row)
+                        {:keys [value instance-id] :as command} (signal-tracks/replay-command entry)
+                        address (:address track-data)
                         auto? (= :auto (get-in model [:instances instance-id :source :adapter]))]
                     [(conj entries {:label (str "Signal track " track) :beat row-beat :op :param/set
                                     :cue-id (:cue-id address) :param (:param address) :value value :target instance-id
@@ -431,8 +427,8 @@
   :signal-tracks; :max-rows bounds each track. :signal-tracks bundle replays
   the take with that bundle as its only signal input: the passage's stem
   onsets, levels and Push parameter writes are left out (signal-input-passage)
-  and each recorded row is delivered for the frame whose beat it was
-  recorded at. The rows delivered are returned under :signal-replay."
+  and recorded rows are placed on their resolving frames in recorded order.
+  The rows delivered are returned under :signal-replay."
   ([passage] (run-take passage {}))
   ([passage {:keys [frame-ms max-frames record-signals? max-rows signal-tracks]
              :or {frame-ms default-frame-ms max-frames 20000}}]
@@ -455,8 +451,9 @@
                                               max-rows (assoc :max-rows max-rows))))]
          (loop [t 0.0
                 progress (cond-> (initial-progress passage)
-                           signal-tracks (assoc :signal-replay {:bundle (signal-tracks/validate-bundle signal-tracks)
-                                                                :cursor (signal-tracks/replay-cursor signal-tracks)
+                           signal-tracks (assoc :signal-replay {:cursor (-> (signal-tracks/validate-bundle signal-tracks)
+                                                                             signal-tracks/replay-cursor
+                                                                             (signal-tracks/replay-start (:model @(:state rt))))
                                                                 :frame-ms frame-ms :delivered []}))
                 frames [] n 0]
            (let [beat (get-in @(:state rt) [:model :transport :beat])]
@@ -467,7 +464,8 @@
                         (when signal-tracks
                           {:signal-replay (-> (:signal-replay progress)
                                               (select-keys [:delivered])
-                                              (assoc :undelivered (count (get-in progress [:signal-replay :cursor :pending]))))})
+                                              (assoc :undelivered (let [{:keys [pending skipped]} (get-in progress [:signal-replay :cursor])]
+                                                                   (+ skipped (count pending)))))})
                         {:passage passage :frame-ms frame-ms :frames frames
                          ;; From receipts, so a launch ended in its own tick counts too.
                          :auto-launches (observe!)

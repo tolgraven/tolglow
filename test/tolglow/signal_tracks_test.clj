@@ -46,7 +46,7 @@
              "control/push-3/chorus-wash/level@push-3-rehearsal" "control/push-3/sweep/span@push-3-rehearsal"}
            (set (keys (:tracks recording)))))
     (is (= {:kind :rehearsal-take :passage :concert :take :b :seed 670} (:attached-to recording)))
-    (is (= [{:beat 0.0 :time-ms 0.0 :bpm 120.0 :playing? true}] (:tempo recording)) "one tempo segment at 120 BPM")
+    (is (= [{:beat 0.0 :time-ms 0.0 :bpm 120.0 :playing? true :epoch 0}] (:tempo recording)) "one tempo segment at 120 BPM")
     (is (false? (:truncated? recording)))
     (is (= bundle (signal-tracks/validate-bundle bundle)) "every track matches its content hash")
     (testing "each source keeps its kind, unit, range and rows of beat, time, value and confidence"
@@ -83,13 +83,26 @@
   (let [passage (control-passage :level [0.7 0.35])
         take (rehearsal/run-take passage {:record-signals? true})
         bundle (:signal-tracks take)
+        id (get-in bundle [:recording :id])
         track-id "control/push-3/chorus-wash/level@push-3-rehearsal"
-        rows (:rows (signal-tracks/track bundle track-id))
-        replay (rehearsal/run-take passage {:signal-tracks bundle})
-        receipts (filter #(= (str "Signal track " track-id) (:label %)) (:gestures replay))]
-    (is (= [0.75 0.75] (mapv first rows)))
-    (is (= [[0.7 :accepted] [0.35 :accepted]] (mapv (juxt :value :status) receipts)))
-    (is (= (frames take) (frames replay)))))
+        rt (show/create-runtime {:workers 1 :workspace-options nil})
+        restored (show/create-runtime {:workers 1 :workspace-options nil})]
+    (try
+      (let [put (recorder/store! rt bundle)]
+        (show/tick! rt 0.0)
+        (is (= :accepted (:status (deref put 5000 nil)))))
+      (let [restore (show/submit! restored :import {:source (show/export-show-source rt)})]
+        (show/tick! restored 0.0)
+        (is (= :accepted (:status (deref restore 5000 nil)))))
+      (let [parsed (recorder/bundle restored id)
+            rows (:rows (signal-tracks/track parsed track-id))
+            replay (rehearsal/run-take passage {:signal-tracks parsed})
+            receipts (filter #(= (str "Signal track " track-id) (:label %)) (:gestures replay))]
+        (is (= bundle parsed))
+        (is (= [0.75 0.75] (mapv first rows)))
+        (is (= [[0.7 :accepted] [0.35 :accepted]] (mapv (juxt :value :status) receipts)))
+        (is (= (frames take) (frames replay))))
+      (finally (show/stop! restored) (show/stop! rt)))))
 
 (deftest replay-preserves-an-integer-parameter-write
   (let [effects (mapv (fn [effect]
@@ -305,13 +318,14 @@
   (let [bundle (:bundle (counted-run true))
         [hash track] (first (:tracks bundle))]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"content hash"
-          (signal-tracks/validate-bundle (assoc-in bundle [:tracks hash] (update track :rows pop)))))
+          (signal-tracks/validate-bundle (assoc-in bundle [:tracks hash] (update-in track [:rows 0 2] + 0.01)))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"does not hold"
           (signal-tracks/validate-bundle (update bundle :tracks dissoc hash))))))
 
 (defn- example-bundle [recording-id track-id row-count]
-  (let [recording (:recording (signal-tracks/finish
-                               (signal-tracks/new-recording {:id recording-id :attached-to {:kind :rehearsal-take}})))
+  (let [recording {:signal-tracks/version 1 :id recording-id :attached-to {:kind :rehearsal-take}
+                   :tempo [] :show nil :frames 0 :frames-dropped 0 :tempo-dropped 0 :sources-dropped 0
+                   :truncated? false}
         track {:id track-id :source :port :kind :audio :unit :normalized :range [0.0 1.0]
                :address {:signal :rms :transport :audio} :dropped 0 :truncated? false
                :rows (mapv (fn [n] [(/ n 4.0) (* n 125.0) (/ n row-count 1.0) 1.0]) (range row-count))}
@@ -374,6 +388,121 @@
           (is (instance? clojure.lang.PersistentQueue (get-in restored [:recording :attached-to :cue-order])))))
       (finally (show/stop! rt)))))
 
+(defn- version-one-fixture [layout]
+  (wire/decode (slurp (io/resource (str "tolglow/signal_tracks/version-one-" (name layout) ".transit.json")))))
+
+(defn- owner-commands! [rt t commands]
+  (let [replies (mapv #(show/submit! rt :command %) commands)]
+    (show/tick! rt t)
+    (mapv #(deref % 5000 nil) replies)))
+
+(defn- ember! [rt]
+  (:instance-id (first (owner-commands! rt 0.0 [{:op :cue/launch :cue-id :ember}]))))
+
+(defn- controller-write [instance-id session-id value]
+  {:op :param/set :param :level :value value :instance-id instance-id
+   :source {:adapter :push-3 :session-id session-id}})
+
+(deftest crossed-controller-writes-survive-transit-and-full-restore-in-committed-order
+  ;; Raw bundles captured by the two different version one writers in #885.
+  (let [rt (show/create-runtime {:workers 1 :workspace-options nil})
+        restored (show/create-runtime {:workers 1 :workspace-options nil})]
+    (try
+      (let [instance (ember! rt)
+            capture (recorder/attach! rt {:id "current" :attached-to {:kind :rehearsal-take}})
+            writes (mapv #(controller-write instance %1 %2) ["z" "a"] [0.7 0.35])
+            receipts (owner-commands! rt 125.0 writes)
+            live-value #(get-in @(:state %1) [:model :instances %2 :params :level])
+            current (wire/decode (wire/encode (recorder/finish! capture)))
+            ordered (assoc-in (version-one-fixture :ordered) [:recording :id] "version-one-ordered")
+            beat (assoc-in (version-one-fixture :beat) [:recording :id] "version-one-beat")]
+        (is (= [:accepted :accepted] (mapv :status receipts)))
+        (is (= 0.35 (live-value rt instance)))
+        (is (= 2 (get-in current [:recording :signal-tracks/version])))
+        (doseq [[i bundle] (map-indexed vector [current ordered beat])]
+          (is (= bundle (signal-tracks/validate-bundle bundle)))
+          (let [reply (recorder/store! rt bundle)]
+            (show/tick! rt (+ 250.0 (* 125.0 i)))
+            (is (= :accepted (:status (deref reply 5000 nil))))))
+        (let [reply (show/submit! restored :import {:source (show/export-show-source rt)})]
+          (show/tick! restored 0.0)
+          (is (= :accepted (:status (deref reply 5000 nil)))))
+        (doseq [[bundle next-position expected-sessions expected-value]
+                [[current 125.0 ["z" "a"] (live-value rt instance)]
+                 [ordered 125.0 ["z" "a"] (live-value rt instance)]
+                 [beat 0.25 ["a" "z"] 0.7]]]
+          (let [replay (show/create-runtime {:workers 1 :workspace-options nil})]
+            (try
+              (let [id (get-in bundle [:recording :id])
+                    bundle' (recorder/bundle restored id)
+                    instance' (ember! replay)
+                    cursor (-> (signal-tracks/replay-cursor bundle')
+                               (signal-tracks/replay-start (:model @(:state replay))))
+                    [rows cursor] (signal-tracks/due cursor next-position)
+                    commands (mapv signal-tracks/replay-command rows)
+                    receipts (owner-commands! replay 125.0 commands)]
+                (is (= bundle bundle') "The raw rows and their content hashes survive restore")
+                (is (= expected-sessions (mapv #(get-in % [:source :session-id]) commands)))
+                (is (= [:accepted :accepted] (mapv :status receipts)))
+                (is (empty? (:pending cursor)))
+                (is (= expected-value (live-value replay instance'))))
+              (finally (show/stop! replay))))))
+      (finally (show/stop! restored) (show/stop! rt)))))
+
+(deftest sequenced-rows-stay-in-their-segments-through-a-stop-seek-and-epoch-change
+  (let [model (fn [epoch t beat playing?]
+                {:epoch epoch :show-id :main :time-ms t :transport {:beat beat :bpm 120 :playing? playing?}})
+        port (fn [m n]
+               (assoc-in m [:routing :ports :rms]
+                         {:observed-at-ms (:time-ms m) :value n :kind :audio :range [0 1]}))
+        initial (model 0 0.0 0.0 true)
+        stop (port (model 0 125.0 0.25 false) 0.1)
+        held (port (model 0 250.0 0.25 false) 0.2)
+        seek (port (model 0 375.0 0.0 true) 0.3)
+        before-restore (port (model 0 500.0 0.25 true) 0.4)
+        restore (port (model 1 0.0 0.0 true) 0.9)
+        after-restore (port (model 1 125.0 0.25 true) 0.5)
+        bundle (-> (reduce signal-tracks/observe
+                           (signal-tracks/start
+                            (signal-tracks/new-recording {:id "with-seeks" :attached-to {:kind :run-take}}) initial)
+                           [stop held seek before-restore restore after-restore])
+                   signal-tracks/finish signal-tracks/validate-bundle)
+        track (signal-tracks/track bundle "rms")
+        cursor (signal-tracks/replay-start (signal-tracks/replay-cursor bundle) initial)
+        [stopped cursor] (signal-tracks/due cursor 125.0)
+        cursor (signal-tracks/replay-observe cursor stop)
+        [held-early _] (signal-tracks/due cursor 249.0)
+        [held-rows cursor] (signal-tracks/due cursor 250.0)
+        [seek-rows cursor] (signal-tracks/due cursor 375.0)
+        cursor (signal-tracks/replay-observe cursor seek)
+        ;; Skip the last old-epoch tick. Its row cannot carry across restore.
+        cursor (signal-tracks/replay-observe cursor restore)
+        [restored cursor] (signal-tracks/due cursor 125.0)]
+    (is (= [[0 0 0.25] [1 1 125.0] [2 1 250.0] [3 2 0.25] [4 3 0.25]] (:row-order track)))
+    (is (= [0 0 0 1] (mapv :epoch (get-in bundle [:recording :tempo]))))
+    (is (= [[0.1] [] [0.2] [0.3] [0.5]]
+           (mapv (fn [rows] (mapv #(nth (:row %) 2) rows)) [stopped held-early held-rows seek-rows restored])))
+    (is (= [4 1 0] ((juxt :delivered :skipped (comp count :pending)) cursor)))))
+
+(deftest both-version-one-layouts-and-version-two-validate-their-own-row-shapes
+  (let [ordered (version-one-fixture :ordered)
+        beat (version-one-fixture :beat)
+        [beat-id beat-hash] (first (get-in beat [:recording :tracks]))
+        mixed (-> ordered
+                  (assoc-in [:recording :tracks beat-id] beat-hash)
+                  (assoc-in [:tracks beat-hash] (get-in beat [:tracks beat-hash])))
+        bundle (:bundle (counted-run true))
+        [hash track] (first (:tracks bundle))
+        bad-row-order (assoc-in bundle [:tracks hash :row-order 1] (first (:row-order track)))
+        wrong-segment (assoc-in bundle [:tracks hash :row-order 0 1] 2000)
+        invalid [(assoc-in ordered [:recording :max-rows] 0)
+                 (assoc-in ordered [:recording :signal-tracks/version] 2)
+                 (assoc-in bundle [:recording :signal-tracks/version] 1)
+                 mixed bad-row-order wrong-segment]]
+    (with-redefs [signal-tracks/content-hash (fn [_] (is false "Layout and order errors precede hashing"))]
+      (doseq [candidate invalid]
+        (is (thrown? clojure.lang.ExceptionInfo (signal-tracks/validate-bundle candidate)))))))
+
 (deftest the-signal-budget-covers-wider-transit-cache-references
   (let [tracks (into {} (map (fn [n]
                                (let [id (str "control/push-3/cue/level@" n)
@@ -396,8 +525,18 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"signal budget"
             (signal-tracks/prepare-operation {:op :put :bundle bundle}))))))
 
+(defn- ordered-example-bundle [id track-id row-count]
+  (let [{:keys [recording] :as legacy} (example-bundle id track-id row-count)
+        track (assoc (signal-tracks/track legacy track-id)
+                     :row-order (mapv (fn [i] [i 0 (/ i 4.0)]) (range row-count)))
+        hash (signal-tracks/content-hash track)]
+    {:recording (assoc recording :signal-tracks/version 2 :max-rows row-count
+                       :tempo [{:beat 0.0 :time-ms 0.0 :bpm 120.0 :playing? true :epoch 0}]
+                       :tracks {track-id hash})
+     :tracks {hash track}}))
+
 (deftest a-scheduled-show-continues-publishing-while-signal-preparation-is-suspended
-  (let [bundle (example-bundle "large" "audio/rms" 4096)
+  (let [bundle (ordered-example-bundle "large" "audio/rms" 4096)
         entered (promise)
         release (promise)
         published (promise)

@@ -15,8 +15,9 @@
 
   Every row is `[beat time-ms value confidence & extra]`: the transport beat
   of the frame that resolved the value, the capture (show) time in
-  milliseconds, the value and its confidence. The tempo segments the
-  recording was made under turn beats back into time (`beat->time-ms`).
+  milliseconds, the value and its confidence. A version 2 track also keeps
+  one [sequence segment offset] entry per row under :row-order. The
+  sequence spans all tracks and the segment gives the row its frame time.
   A track is bounded: rows past `:max-rows` are counted under `:dropped`
   and the track is marked `:truncated? true`.
 
@@ -33,7 +34,7 @@
            (java.security MessageDigest)
            (java.util HexFormat)))
 
-(def version 1)
+(def version 2)
 
 (def default-max-rows 4096)
 
@@ -127,7 +128,7 @@
   {:signal-tracks/version version :id id :attached-to attached-to :max-rows max-rows
    :show nil :tempo [] :tempo-dropped 0 :frames 0 :frames-dropped 0
    :tracks {} :track-order [] :sources-dropped 0
-   ::last nil})
+   ::last nil ::sequence 0})
 
 (defn- history-tail
   "Accepted command entries after last-id in the bounded history order."
@@ -145,32 +146,58 @@
    :event-count (get-in model [:variables :audio :event-count] 0)
    :history-id (peek (get-in model [:control :history-order] []))})
 
-(defn start
-  "Begin recording from model, the committed model before the first frame
-  to record. Inputs it already holds make no rows."
-  [recording model]
-  (assoc recording ::last (baseline model)
-         :show (select-keys model [:show-id :epoch])))
+(defn- tempo-segment [model]
+  (let [{:keys [beat bpm playing?]} (:transport model)]
+    {:beat (double (or beat 0.0)) :time-ms (double (:time-ms model 0.0)) :bpm (double (or bpm 120.0))
+     :playing? (not (false? playing?)) :epoch (:epoch model 0)}))
 
-(defn- append-row [track max-rows row]
+(defn- segment-offset [{:keys [time-ms bpm playing?]} t]
+  (let [elapsed (- t time-ms)]
+    (if playing? (/ (* elapsed bpm) 60000.0) elapsed)))
+
+(defn- continues? [segment next]
+  (and (= (:epoch segment) (:epoch next)) (= (:bpm segment) (:bpm next)) (= (:playing? segment) (:playing? next))
+       (<= (:time-ms segment) (:time-ms next))
+       (let [expected (if (:playing? segment) (+ (:beat segment) (segment-offset segment (:time-ms next))) (:beat segment))]
+         (< (Math/abs (double (- expected (:beat next)))) epsilon))))
+
+(defn- note-tempo [recording segment]
+  (cond
+    (and (::segment recording) (continues? (::segment recording) segment)) recording
+    (>= (count (:tempo recording)) max-tempo-segments)
+    (-> recording (assoc ::segment segment ::segment-index nil) (update :tempo-dropped inc))
+    :else (-> recording
+              (assoc ::segment segment ::segment-index (count (:tempo recording)))
+              (update :tempo conj segment))))
+
+(defn start
+  "Begin recording from the committed model before the first frame to
+  record. Its transport opens the first segment; its inputs make no rows."
+  [recording model]
+  (-> recording
+      (assoc ::last (baseline model) :show (select-keys model [:show-id :epoch]))
+      (note-tempo (tempo-segment model))))
+
+(defn- append-row [track max-rows row position]
   (if (< (count (:rows track)) max-rows)
-    (update track :rows conj row)
+    (-> track (update :rows conj row) (update :row-order conj position))
     (-> track (update :dropped inc) (assoc :truncated? true))))
 
 (defn- add-row
-  "Append row to track id, creating it from meta. A source past max-tracks
-  keeps no track; its rows are counted under :sources-dropped."
+  "Append a row and its recording-wide sequence and segment position."
   [recording id meta row]
-  (cond
-    (contains? (:tracks recording) id)
-    (update-in recording [:tracks id] append-row (:max-rows recording) row)
-    (>= (count (:tracks recording)) max-tracks)
-    (update recording :sources-dropped inc)
-    :else
-    (-> recording
-        (update :track-order conj id)
-        (assoc-in [:tracks id] (append-row (assoc meta :id id :rows [] :dropped 0 :truncated? false)
-                                           (:max-rows recording) row)))))
+  (let [position (into [(::sequence recording)] (::position recording))
+        recording (update recording ::sequence inc)]
+    (cond
+      (contains? (:tracks recording) id)
+      (update-in recording [:tracks id] append-row (:max-rows recording) row position)
+      (>= (count (:tracks recording)) max-tracks)
+      (update recording :sources-dropped inc)
+      :else
+      (-> recording
+          (update :track-order conj id)
+          (assoc-in [:tracks id] (append-row (assoc meta :id id :rows [] :row-order [] :dropped 0 :truncated? false)
+                                             (:max-rows recording) row position))))))
 
 (defn- port-unit [port]
   (or (get-in port [:port :unit]) (if (= :midi (:kind port)) :midi-value :normalized)))
@@ -231,42 +258,29 @@
                            [beat (double (:time-ms model 0.0)) value 1.0 instance-id])))))
           recording (history-tail model last-id)))
 
-(defn- tempo-segment [model]
-  (let [{:keys [beat bpm playing?]} (:transport model)]
-    {:beat (double (or beat 0.0)) :time-ms (double (:time-ms model 0.0)) :bpm (double (or bpm 120.0))
-     :playing? (not (false? playing?))}))
-
-(defn- continues? [segment next]
-  (and (= (:bpm segment) (:bpm next)) (= (:playing? segment) (:playing? next))
-       (let [expected (if (:playing? segment)
-                        (+ (:beat segment) (/ (* (- (:time-ms next) (:time-ms segment)) (:bpm segment)) 60000.0))
-                        (:beat segment))]
-         (< (Math/abs (double (- expected (:beat next)))) epsilon))))
-
-(defn- note-tempo [recording model]
-  (let [segment (tempo-segment model)
-        last-segment (peek (:tempo recording))]
-    (cond (and last-segment (continues? last-segment segment)) recording
-          (>= (count (:tempo recording)) max-tempo-segments) (update recording :tempo-dropped inc)
-          :else (update recording :tempo conj segment))))
-
 (defn observe
-  "Fold one committed model into the recording. Models must arrive in commit
-  order; a model from another show epoch starts a new baseline. Reads only
-  what the frame already resolved."
+  "Fold a committed model. Rows are positioned in the segment the frame
+  interval began in. A clock discontinuity opens the next segment after
+  the frame. A new show epoch starts with fresh input baselines."
   [recording model]
-  (let [last (::last recording)]
+  (let [last (::last recording)
+        segment (tempo-segment model)]
     (cond
       (nil? last) (start recording model)
-      (not= (:epoch last) (:epoch model)) (assoc (note-tempo recording model) ::last (baseline model))
+      (not= (:epoch last) (:epoch model)) (assoc (note-tempo recording segment) ::last (baseline model))
       :else
-      (let [beat (double (get-in model [:transport :beat] 0.0))]
+      (let [index (::segment-index recording)
+            beat (:beat segment)
+            recording (if (some? index)
+                        (-> recording
+                            (assoc ::position [index (segment-offset (::segment recording) (:time-ms segment))])
+                            (event-rows model beat (:event-count last))
+                            (port-rows model beat (:ports last))
+                            (control-rows model beat (:history-id last)))
+                        recording)]
         (-> recording
-            (note-tempo model)
             (update :frames inc)
-            (event-rows model beat (:event-count last))
-            (port-rows model beat (:ports last))
-            (control-rows model beat (:history-id last))
+            (note-tempo segment)
             (assoc ::last (baseline model)))))))
 
 (defn finish
@@ -280,7 +294,7 @@
          hashed (mapv (juxt content-hash identity) tracks)
          frames-dropped (+ (:frames-dropped recording 0) frames-dropped)]
      {:recording (-> recording
-                     (dissoc ::last :track-order :max-rows)
+                     (dissoc ::last ::sequence ::position ::segment ::segment-index :track-order)
                      (assoc :frames-dropped frames-dropped
                             :truncated? (boolean (or (pos? frames-dropped) (pos? (:sources-dropped recording))
                                                      (pos? (:tempo-dropped recording)) (some :truncated? tracks)))
@@ -292,23 +306,36 @@
   [{:keys [recording tracks]} id]
   (get tracks (get-in recording [:tracks id])))
 
+(def ^:private archived-columns
+  {:port (into [:seq :segment :offset] (conj base-columns :gate?))
+   :event (into [:seq :segment :offset] (conj base-columns :event-beat :fields))
+   :control (into [:seq :segment :offset] (:control columns))})
+
+(defn- archived-row? [source row]
+  (and (vector? row) (= (count row) (count (get archived-columns source)))))
+
+(defn- logical-row [source row]
+  (if (archived-row? source row) (subvec row 3) row))
+
 (defn row-map
-  "A row as a map keyed by its track's columns."
-  [track row]
-  (zipmap (get columns (:source track) base-columns) row))
+  "A row as a map keyed by its stored columns."
+  [{:keys [source]} row]
+  (zipmap (if (archived-row? source row) (archived-columns source) (get columns source base-columns)) row))
 
 ;; ---------------------------------------------------------------------------
 ;; Time and summaries
 
 (defn beat->time-ms
-  "The show time at beat under the recording's tempo segments: the last
-  playing segment at or before beat, extended at its tempo. A beat inside a
-  stop maps to the time the stop began."
-  [{:keys [tempo]} beat]
-  (when-let [segment (last (filter #(<= (:beat %) (+ beat epsilon)) tempo))]
-    (if (:playing? segment)
-      (+ (:time-ms segment) (/ (* (- beat (:beat segment)) 60000.0) (:bpm segment)))
-      (:time-ms segment))))
+  "Show time at beat, using the last tempo segment at or before beat.
+  Supply a segment index to identify a particular pass through a beat."
+  ([{:keys [tempo] :as recording} beat]
+   (when-let [segment (last (keep-indexed (fn [i s] (when (<= (:beat s) (+ beat epsilon)) i)) tempo))]
+     (beat->time-ms recording segment beat)))
+  ([{:keys [tempo]} index beat]
+   (when-let [{:keys [time-ms bpm playing?] :as segment} (get tempo index)]
+     (if playing?
+       (+ time-ms (/ (* (- beat (:beat segment)) 60000.0) bpm))
+       time-ms))))
 
 (defn summary
   "Derive the per-grid summary of a track on demand: one cell per grid step
@@ -320,7 +347,8 @@
   {:beats 1/4}."
   ([track] (summary track {}))
   ([{:keys [rows range source] :as track} {:keys [grid from to onset-rise] :or {grid {:beats 1/4} onset-rise 0.2}}]
-   (let [step (double (or (:beats grid) (some-> (:bars grid) (* 4)) (fail! "A grid is {:beats n} or {:bars n}" {:grid grid})))
+   (let [rows (sort-by first (map #(logical-row source %) rows))
+         step (double (or (:beats grid) (some-> (:bars grid) (* 4)) (fail! "A grid is {:beats n} or {:bars n}" {:grid grid})))
          _ (when-not (pos? step) (fail! "A grid step must be positive" {:grid grid}))
          beats (map first rows)
          from (double (or from (if (seq beats) (* step (Math/floor (/ (apply min beats) step))) 0.0)))
@@ -348,38 +376,121 @@
 ;; ---------------------------------------------------------------------------
 ;; Replay
 
+(defn- track-layout [{:keys [source rows] :as track}]
+  (cond (contains? track :row-order) :ordered
+        (and (vector? rows) (archived-row? source (first rows))) :archived-order
+        :else :beat))
+
+(defn- recording-layout [recording tracks]
+  (case (:signal-tracks/version recording)
+    2 :ordered
+    1 (if (or (some #(= :archived-order (track-layout (get tracks %))) (vals (:tracks recording)))
+              ;; Only the archived writer save includes both the row bound and segment epochs.
+              (and (contains? recording :max-rows) (vector? (:tempo recording))
+                   (every? #(and (map? %) (contains? % :epoch)) (:tempo recording))))
+        :archived-order
+        :beat)
+    nil))
+
 (defn replay-cursor
-  "A cursor over a bundle's rows for replay: every row, in beat order, then
-  events, ports and controls, then track ID and row order."
-  [{:keys [recording] :as bundle}]
-  (let [order {:event 0 :port 1 :control 2}
+  "Prepare the rows of a validated bundle. Sequenced layouts replay in
+  committed order. Beat-only version 1 ties use source, track ID, row index."
+  [{:keys [recording tracks] :as bundle}]
+  (let [layout (recording-layout recording tracks)
+        source-order {:event 0 :port 1 :control 2}
         rows (for [[id _] (:tracks recording)
-                   :let [track (track bundle id)]
-                   [index row] (map-indexed vector (:rows track))]
-               {:track id :source (:source track) :index index :row row})]
-    {:pending (vec (sort-by (fn [{:keys [track source index row]}] [(first row) (order source) track index]) rows))
-     :delivered 0}))
+                   :let [{:keys [source rows row-order] :as track} (track bundle id)
+                         track-data (dissoc track :rows :row-order)]
+                   [index row] (map-indexed vector rows)]
+               {:track id :source source :index index :track-data track-data
+                :row (logical-row source row)
+                :position (case layout
+                            :ordered (nth row-order index)
+                            :archived-order (subvec row 0 3)
+                            nil)
+                :archived-order? (= :archived-order layout)})
+        order (if (= :beat layout)
+                (fn [{:keys [track source index row]}] [(first row) (source-order source) (str track) (keyword? track) index])
+                (comp first :position))]
+    {:layout layout :tempo (:tempo recording) :pending (vec (sort-by order rows)) :delivered 0 :skipped 0}))
+
+(defn replay-start
+  "Start replay from the committed model before its first resolving frame."
+  [cursor model]
+  (assoc cursor :segment 0 :start (tempo-segment model)))
+
+(defn- skip-rows [cursor n]
+  (-> cursor (update :pending subvec n) (update :skipped + n)))
+
+(defn- matching-segment? [start next previous recorded]
+  (and recorded
+       (= (= (:epoch start) (:epoch next)) (= (:epoch previous) (:epoch recorded)))
+       (= (:playing? next) (:playing? recorded))
+       (< (Math/abs (double (- (:beat next) (:beat recorded)))) epsilon)))
+
+(defn replay-observe
+  "Observe the committed model after a replay tick. For an ordered
+  recording, follow its next segment after a matching discontinuity.
+  Count undelivered rows left behind by a discontinuity as skipped."
+  [{:keys [layout tempo pending segment start] :as cursor} model]
+  (if (empty? pending)
+    cursor
+    (let [next (tempo-segment model)]
+      (cond
+        (= :beat layout)
+        (if (= (:epoch start) (:epoch next)) cursor (skip-rows cursor (count pending)))
+        (continues? start next) cursor
+        (matching-segment? start next (get tempo segment) (get tempo (inc segment)))
+        (let [skipped (count (take-while #(<= (get-in % [:position 1]) segment) pending))]
+          (-> cursor (skip-rows skipped) (assoc :start next) (update :segment inc)))
+        :else (skip-rows cursor (count pending))))))
 
 (defn due
-  "Split the cursor at beat: [rows due at or before beat, the advanced
-  cursor]. Replay asks with the beat of the frame about to be resolved, so
-  each row is resolved by the frame whose beat it was recorded at."
-  [{:keys [pending] :as cursor} beat]
-  (let [[now later] (split-with #(<= (first (:row %)) (+ beat epsilon)) pending)
-        now (vec now)]
-    [now (-> cursor (assoc :pending (vec later)) (update :delivered + (count now)))]))
+  "Split the cursor before the next resolving frame. For a sequenced
+  recording pass the next show time in milliseconds, after replay-start.
+  For beat-only version 1 pass the next transport beat."
+  [{:keys [layout pending segment start] :as cursor} next-position]
+  (let [due? (if (= :beat layout)
+               #(<= (first (:row %)) (+ next-position epsilon))
+               (let [offset (+ (segment-offset start next-position) epsilon)]
+                 (fn [{[_ row-segment row-offset] :position}]
+                   (and (= segment row-segment) (<= row-offset offset)))))
+        now (into [] (take-while due?) pending)]
+    [now (-> cursor
+             (assoc :pending (subvec pending (count now)))
+             (update :delivered + (count now)))]))
+
+(defn replay-command
+  "Rebuild a controller row as a shared show command."
+  [{:keys [track index row track-data]}]
+  (let [{:keys [adapter session-id param]} (:address track-data)
+        [_ _ value _ instance-id] row]
+    {:op :param/set :param param :value value :instance-id instance-id
+     :source (cond-> {:adapter adapter} session-id (assoc :session-id session-id))
+     :command-id (str "signal-replay:" track ":" index)}))
 
 ;; ---------------------------------------------------------------------------
 ;; Validation
 
-(defn- valid-row? [track row]
-  (let [n (count (get columns (:source track) base-columns))]
-    (and (vector? row) (= n (count row))
-         (every? finite? (take 4 row))
-         (case (:source track)
-           :event (finite? (nth row 4))
-           :control (id? (nth row 4))
-           true))))
+(defn- position? [position]
+  (and (vector? position) (= 3 (count position))
+       (let [[sequence segment offset] position]
+         (and (nat-int? sequence) (nat-int? segment) (finite? offset) (not (neg? offset))))))
+
+(defn- valid-row? [source row archived-order?]
+  (let [layout (if archived-order? archived-columns columns)
+        payload (logical-row source row)]
+    (and (vector? row) (= (count row) (count (layout source)))
+         (or (not archived-order?) (position? (subvec row 0 3)))
+         (every? finite? (take 4 payload))
+         (case source
+           :event (and (finite? (nth payload 4))
+                       (or (not archived-order?)
+                           (let [fields (nth payload 5)]
+                             (and (map? fields) (<= (count fields) 16)
+                                  (every? keyword? (keys fields)) (every? finite? (vals fields))))))
+           :control (id? (nth payload 4))
+           :port (or (not archived-order?) (boolean? (nth payload 4)))))))
 
 (defn- portable-data? [value depth archived?]
   (and (< depth 128)
@@ -393,12 +504,17 @@
          (or (vector? value) (set? value) (list? value)) (every? #(portable-data? % (inc depth) archived?) value)
          :else false)))
 
-(defn- valid-track-data? [track archived?]
+(defn- valid-track-data? [track layout archived?]
   (boolean
    (and (map? track) (id? (:id track)) (#{:port :event :control} (:source track))
         (id? (:kind track)) (id? (:unit track))
         (vector? (:rows track)) (<= (count (:rows track)) max-max-rows)
-        (every? #(valid-row? track %) (:rows track))
+        (case layout
+          :ordered (let [positions (:row-order track)]
+                     (and (vector? positions) (= (count positions) (count (:rows track)))
+                          (every? position? positions)))
+          (not (contains? track :row-order)))
+        (every? #(valid-row? (:source track) % (= :archived-order layout)) (:rows track))
         (nat-int? (:dropped track)) (boolean? (:truncated? track))
         (vector? (:range track)) (= 2 (count (:range track)))
         (let [[low high] (:range track)] (and (finite? low) (finite? high) (<= low high)))
@@ -406,9 +522,10 @@
           :control (let [{:keys [adapter param]} (:address track)] (and (id? adapter) (id? param)))
           :event (and (map? (:template track)) (keyword? (get-in track [:template :type])))
           :port (or (nil? (:address track)) (map? (:address track))))
-        (portable-data? (dissoc track :rows) 0 archived?))))
+        (portable-data? (dissoc track :rows :row-order) 0 archived?))))
 
-(defn valid-track? [track] (valid-track-data? track true))
+(defn valid-track? [track]
+  (and (map? track) (valid-track-data? track (track-layout track) true)))
 
 (defn- tempo-segment? [segment]
   (and (map? segment) (finite? (:beat segment)) (finite? (:time-ms segment))
@@ -418,29 +535,59 @@
   (and (string? hash) (re-matches #"sha256:[0-9a-f]{64}" hash)))
 
 (defn- check-recording! [recording tracks archived?]
-  (let [id (:id recording)
-        refs (:tracks recording)
-        tempo (:tempo recording)]
-    (when-not (and (map? recording) (= version (:signal-tracks/version recording))
+  (let [{:keys [id tempo max-rows] refs :tracks} recording]
+    (when-not (and (map? recording) (#{1 version} (:signal-tracks/version recording))
                    (recording-id? id) (attachment? (:attached-to recording))
                    (every? #(nat-int? (get recording %)) [:frames :frames-dropped :tempo-dropped :sources-dropped])
                    (boolean? (:truncated? recording)) (portable-data? (dissoc recording :tracks :tempo) 0 archived?))
-      (fail! "Expected a version 1 signal recording" {:id id}))
-    (when-not (and (vector? tempo) (<= (count tempo) max-tempo-segments)
-                   (every? tempo-segment? tempo) (portable-data? tempo 0 archived?))
-      (fail! "Invalid signal recording tempo segments" {:id id}))
+      (fail! "Expected a supported signal recording version" {:id id}))
     (when-not (and (map? refs) (<= (count refs) max-tracks))
       (fail! "A recording holds at most 256 tracks" {:id id}))
     (doseq [[track-id hash] refs
             :let [track (get tracks hash)]]
-      (when-not (and (id? track-id) (track-hash? hash) track (= track-id (:id track)))
-        (fail! "A recording names a track the bundle does not hold" {:track track-id :hash hash})))))
+      (when-not (and (id? track-id) (track-hash? hash) (map? track) (= track-id (:id track)))
+        (fail! "A recording names a track the bundle does not hold" {:track track-id :hash hash})))
+    (let [layout (recording-layout recording tracks)]
+      (when-not (and (vector? tempo) (<= (count tempo) max-tempo-segments)
+                     (every? tempo-segment? tempo) (portable-data? tempo 0 archived?)
+                     (or (= :beat layout)
+                         (and (pos-int? max-rows) (<= max-rows max-max-rows)
+                              (or (seq tempo) (empty? refs))
+                              (every? #(nat-int? (:epoch %)) tempo))))
+        (fail! "Invalid signal recording tempo segments or row bound" {:id id}))
+      (doseq [hash (vals refs)
+              :let [track (get tracks hash)]]
+        (when-not (and (vector? (:rows track))
+                       (or (= layout (track-layout track))
+                           (and (= :archived-order layout) (empty? (:rows track)) (not (contains? track :row-order))))
+                       (or (= :beat layout) (<= (count (:rows track)) max-rows)))
+          (fail! "Track layout or row bound does not match its recording" {:id id :hash hash}))))))
 
 (defn- check-tracks! [recordings tracks archived?]
   (when-not (= (set (keys tracks)) (into #{} (mapcat (comp vals :tracks)) recordings))
     (fail! "A signal bundle contains unreferenced tracks" {}))
   (doseq [[hash track] tracks]
-    (when-not (valid-track-data? track archived?) (fail! "Invalid signal track" {:hash hash :track (:id track)}))))
+    (when-not (valid-track-data? track (track-layout track) archived?)
+      (fail! "Invalid signal track" {:hash hash :track (:id track)}))))
+
+(defn- increasing-position? [[sequence segment offset] [next-sequence next-segment next-offset]]
+  (and (< sequence next-sequence)
+       (or (< segment next-segment)
+           (and (= segment next-segment) (<= offset next-offset)))))
+
+(defn- check-order! [recording tracks]
+  (let [layout (recording-layout recording tracks)
+        segments (count (:tempo recording))]
+    (when (#{:ordered :archived-order} layout)
+      (let [positions (mapv (fn [hash]
+                              (let [{:keys [rows row-order]} (get tracks hash)]
+                                (if (= :ordered layout) row-order (map #(subvec % 0 3) rows))))
+                            (vals (:tracks recording)))
+            all (sort-by first (mapcat identity positions))]
+        (when-not (and (every? (fn [[_ segment]] (< segment segments)) all)
+                       (every? #(every? (partial apply increasing-position?) (partition 2 1 %)) positions)
+                       (every? (partial apply increasing-position?) (partition 2 1 all)))
+          (fail! "Invalid signal row sequence or tempo position" {:id (:id recording)}))))))
 
 (defn- verify-hashes! [tracks]
   (doseq [[hash track] tracks]
@@ -449,14 +596,15 @@
 
 (defn- check-bundle! [{:keys [recording tracks] :as bundle} archived?]
   (when-not (and (map? bundle) (map? tracks) (<= (count tracks) max-tracks))
-    (fail! "Expected a version 1 signal track bundle with at most 256 tracks" {}))
+    (fail! "Expected a signal track bundle with at most 256 tracks" {}))
   (check-recording! recording tracks archived?)
   (check-tracks! [recording] tracks archived?))
 
 (defn validate-bundle
-  "Check and return a version 1 bundle, including its track content hashes."
-  [{:keys [tracks] :as bundle}]
+  "Check and return a bundle without changing its rows or content hashes."
+  [{:keys [recording tracks] :as bundle}]
   (check-bundle! bundle true)
+  (check-order! recording tracks)
   (verify-hashes! tracks)
   bundle)
 
@@ -484,6 +632,7 @@
     (when-not (= id (:id recording)) (fail! "Signal recording ID does not match its store entry" {:id id}))
     (check-recording! recording tracks true))
   (check-tracks! (vals recordings) tracks true)
+  (doseq [recording (vals recordings)] (check-order! recording tracks))
   (verify-hashes! tracks))
 
 (defn valid-saved-state? [state]
@@ -537,6 +686,7 @@
     (:put "put") (do (check-bundle! bundle false)
                      (let [{:keys [recording tracks]} bundle
                            sizes (measure-store {:recordings {(:id recording) recording} :tracks tracks} true)]
+                       (check-order! recording tracks)
                        (verify-hashes! tracks)
                        {:op :put :bundle {:recording recording :tracks tracks} :sizes sizes}))
     (:remove "remove") (do (when-not (recording-id? id) (fail! "Invalid signal recording ID" {:id id}))
@@ -609,7 +759,7 @@
        (fail! "Select tracks the recording holds" {:tracks selected}))
      (let [chosen (select-keys (:tracks recording) selected)
            data (into (sorted-map) (map (fn [[_ hash]] [hash (get (:tracks bundle) hash)])) chosen)]
-       {:type :tolglow/signal-tracks :version version
+       {:type :tolglow/signal-tracks :version (:signal-tracks/version recording)
         :recording (assoc recording :tracks (into (sorted-map) chosen)
                           :omitted (vec (sort (remove (set selected) (keys (:tracks recording))))))
         :tracks data

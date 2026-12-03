@@ -35,16 +35,24 @@ the capture time on the show clock. An event track also keeps the template of
 its events (everything but time, beat, confidence and value), so a replay
 rebuilds the same event.
 
-The recording keeps the tempo segments it was made under,
-`{:beat :time-ms :bpm :playing?}`, one per tempo, play state or position
-change. `signal-tracks/beat->time-ms` turns a beat back into show time; a
-beat after a stop maps from where play resumed.
+New recordings use format 2. Each track keeps one `[sequence segment offset]`
+entry per row in `:row-order`. The sequence spans the recording, including
+controller writes from different sessions on the same beat. The offset gives
+the time of the resolving frame within its segment. It uses beats while the
+transport plays and show milliseconds while it is stopped. The track hash
+covers both the data rows and their order.
+
+Each tempo segment keeps its start beat, show time, BPM, play state and show
+epoch. A stop, seek, tempo change or epoch change opens a new segment.
+`signal-tracks/beat->time-ms` accepts an optional segment index to select a
+particular visit to a beat.
 
 Bounds, as a take's parameter moves have them: a track keeps at most
 `:max-rows` rows (default 4096, up to 65,536); later rows are counted under
 `:dropped` and the track is marked `:truncated? true`. A recording keeps at
 most 256 tracks (`:sources-dropped` counts rows of the sources past that) and
-1,024 tempo segments. Any dropped frame, row or source marks the recording
+1,024 tempo segments. Rows whose segment falls past that bound are omitted.
+Any dropped frame, row, source or tempo segment marks the recording
 `:truncated? true`.
 
 `signal-tracks/finish` gives a bundle, `{:recording r :tracks {hash track}}`.
@@ -77,9 +85,9 @@ A stopped transport holds the beat, so nothing recorded while stopped
 advances in beats. Stems are held while stopped (their onsets launch nothing
 and their levels stop feeding routes), so a stop adds no stem row at all: the
 same take with and without a two-second stop has the same rows at the same
-beats, and only the capture times after the stop carry the hold. A replay
-delivers rows by beat, so it delivers nothing new while stopped and, once
-play resumes, the rows of the next frame only.
+beats, and only the capture times after the stop carry the hold. Ordered
+recordings can also pace rows from controllers during a stop using their
+offsets in the stopped segment.
 
 ## Replay a rehearsal take from its tracks
 
@@ -104,12 +112,14 @@ play resumes, the rows of the next frame only.
 With `:signal-tracks`, the passage's stem onsets, stem levels and Push
 parameter writes are left out (`rehearsal/signal-input-passage`); section
 lines, the agent, Push launches and ends, stops and stem routes stay. Each
-row is delivered for the frame whose beat it was recorded at: events through
-the capture callbacks' event queue, port rows as one capture feature block,
-controller rows as the same `:param/set` command with the recorded source and
-instance. Each command ID includes its row's position in the track, so two
-writes on that track at the same beat both apply in order. `:signal-replay`
-in the result lists what was delivered.
+row is delivered for its resolving frame. Events enter the capture callbacks'
+event queue, port rows form one capture feature block, and controller rows
+become `:param/set` commands with their recorded sources and instances.
+Ordered recordings follow matching transport segments. A row left behind
+when replay crosses a segment boundary is counted as undelivered. A
+different transport transition leaves the remaining rows undelivered.
+The rehearsal must reproduce the transport transitions and instance IDs used
+by the recording. `:signal-replay` in the result lists what was delivered.
 
 ## On a running show
 
@@ -133,7 +143,7 @@ Stored bundles live in the show model under
 tracks, each track kept once by hash. The store reserves up to 8 MiB of the
 16 MiB show file for encoded signal data, including recording metadata. A put
 must fit both the signal budget and the 16 MiB UTF-8 size limit for the complete
-backup. A complete version 1 backup within the file limit can still be restored.
+backup. A complete inline backup within the file limit can still be restored.
 A removal always frees unreferenced tracks.
 
 `store!` prepares immutable data on the submitting thread and returns a receipt.
@@ -152,14 +162,38 @@ Each audio-derived track it carries is listed under `:privacy` with
 `:identifies-music? true`, since stem and feature tracks can identify the
 piece of music they were recorded from.
 
+## Existing version 1 recordings
+
+Two historical writers both used version 1. Bundles from either writer
+with portable immutable metadata can be submitted with `tracks/store!`
+and retained in a full inline backup with their original rows and hashes. [Version 1 captures and owner replay results](https://github.com/tolgraven/tolglow/issues/885#issuecomment-7362657684)
+
+| Writer | Stored replay position |
+| --- | --- |
+| Draft #971 | Beat. Equal-beat rows use source, track ID and row index. Original order between different tracks at the same beat is unavailable. |
+| Recovered commit `03eb78d2` | A sequence, segment index and offset at the start of each row. Replay follows those positions. |
+
+The recovered writer's full saves put references at
+`[:extensions :tolglow.signal-tracks/recordings :recordings]` and write the
+bundles separately to `<save-path>.signal-tracks/<bundle-sha256>.edn`.
+This reader accepts the individual bundle data, including the original
+per-track digests. Automatic conversion of those reference-based checkpoints
+requires reading the named files, verifying each file against its reference
+and checking the whole import against the current store and backup bounds
+before adopting it. The sidecar store allowed 256 MiB by default. Bundles
+moved into the inline store must fit the current 8 MiB signal budget and
+16 MiB complete backup limit.
+
 ## Verification
 
 `tolglow.signal-tracks-test`, real show owner, captured output:
 
-- A concert take (stems routed to cues and a parameter, two Push parameter
-  grabs) writes six tracks. Replaying it with the tracks as its only signal
-  input reproduces every frame's output digest and frame record; without the
-  tracks it does not.
+- The concert test compares all 512 output digests and frame records from
+  a six-track take and its replay. Earlier runs of that test intermittently
+  showed a one-frame difference. [Recorded concert investigation](https://github.com/tolgraven/tolglow/issues/885#issuecomment-7357920679)
+- A same-track rehearsal restores its recording and replays both writes on
+  the same beat. The crossed-session test restores both version 1 samples
+  and a version 2 recording, then submits their writes to fresh show owners.
 - A counting stem source is read once per frame with recording on and off,
   the frame's waveform sampler runs as often, and the track holds each
   resolved value once, in order.
@@ -182,8 +216,8 @@ piece of music they were recorded from.
   automation and sensor ports are recorded but no harness feeds them back
   yet, and Push encoder gesture streams (`:gesture/sample`) are not tracked;
   `:param/set` writes are.
-- Rows recorded while stopped replay on the first stopped frame at that beat;
-  their capture times are kept but not used to pace them.
+- Beat-only version 1 has no per-row segment or timing position for a
+  stop or a return to an earlier beat.
 - Translating a track to another tempo or rig (#886) and the per-grid summary's
   use there are later work.
 - Studio has no view of stored tracks (see
