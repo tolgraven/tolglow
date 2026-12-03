@@ -1,0 +1,13 @@
+Picked up JAVA_TOOL_OPTIONS: -Xmx900m -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=/dev/shm/tol850-look.Qr5ita/tmp -Duser.home=/dev/shm/tol850-look.Qr5ita/user
+Picked up JAVA_TOOL_OPTIONS: -Xmx900m -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=/dev/shm/tol850-look.Qr5ita/tmp -Duser.home=/dev/shm/tol850-look.Qr5ita/user
+
+lein test tolglow.show.look-test
+
+lein test tolglow.lighting-capacity-test
+
+lein test tolglow.lighting-activity-test
+
+lein test tolglow.agent-observation-test
+
+Ran 74 tests containing 1681 assertions.
+0 failures, 0 errors.
