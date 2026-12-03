@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {emittedColor} from './math.js';
+import {pixelOrder, washedComponent} from './pixel-frame.js';
 
-function sleeve(pixels, parent) {
+function sleeve(pixels, parent, start) {
   if (pixels.length < 2) return null;
   const last = pixels.length - 1;
   const samples = Math.min(256, last);
@@ -33,11 +34,18 @@ function sleeve(pixels, parent) {
   const rows = pixels.map(fixture => ({id: String(fixture.id), fixture}));
   return {
     rows,
-    update(output) {
-      const colors = rows.map(({id}) => emittedColor(output[id]));
+    update(output, packed) {
+      const colors = packed ? null : rows.map(({id}) => emittedColor(output[id]));
       for (let ring = 0; ring <= rings; ring++) {
         const at = last * ring / rings;
         const lower = Math.floor(at), mix = at - lower;
+        if (packed) {
+          const r = washedComponent(packed, start, lower, mix, last, 0);
+          const g = washedComponent(packed, start, lower, mix, last, 1);
+          const b = washedComponent(packed, start, lower, mix, last, 2);
+          for (let side = 0; side <= sides; side++) color.setXYZ(ring * (sides + 1) + side, r, g, b);
+          continue;
+        }
         // A small three-tap diffusion kernel softens every LED before
         // interpolation across the continuous sleeve.
         const a = colors[Math.max(0, lower - 1)], b = colors[lower];
@@ -54,13 +62,5 @@ function sleeve(pixels, parent) {
 }
 
 export function createDiffuserTubes(fixtures, parent) {
-  const groups = new Map();
-  for (const pixel of fixtures) {
-    const id = pixel['pixel-layout-id'];
-    const list = groups.get(id);
-    if (list) list.push(pixel);
-    else groups.set(id, [pixel]);
-  }
-  return [...groups.values()].map(group =>
-    sleeve(group.sort((a, b) => a['pixel-index'] - b['pixel-index']), parent)).filter(Boolean);
+  return pixelOrder(fixtures).map(({pixels, start}) => sleeve(pixels, parent, start)).filter(Boolean);
 }

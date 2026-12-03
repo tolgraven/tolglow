@@ -212,3 +212,24 @@
            @(:delivered perform))
         "each frame reaches the engine once, with its own audition and increasing frame numbers")
     (is (every? #(= {:h :live} (nth % 2)) @(:delivered rig)) "every other Room keeps the live frame")))
+
+(deftest a-room-uses-pixels-only-at-the-acknowledged-live-frame
+  (let [rgba (js/Float32Array. 4)
+        shutters (js/Float64Array. 2)
+        identity {:show-id :room :epoch 2}
+        frame {:token "token-8" :identity identity :revision 4 :frame-number 8}
+        packet (assoc identity :revision 4 :frame-number 8 :rgba rgba :shutters shutters)
+        remote (fn [token result] (frame-stream/install! :remote {:token token
+                                                                 :value {:results {[:room/pixels] result}}}))]
+    (remote "token-8" {:value packet})
+    (let [actual (interop/room-pixels :perform frame)]
+      (is (identical? rgba (aget actual "rgba")))
+      (is (identical? shutters (aget actual "shutters"))))
+    (is (nil? (interop/room-pixels :perform (assoc frame :value {:audition {:head {:intensity 1}}}))))
+    (is (some? (interop/room-pixels :rig (assoc frame :value {:audition {:head {:intensity 1}}}))))
+    (remote "token-7" {:value packet})
+    (is (nil? (interop/room-pixels :perform frame)))
+    (remote "token-8" {:value packet :stale {:frame-number 7}})
+    (is (nil? (interop/room-pixels :perform frame)))
+    (remote "token-8" {:value (assoc packet :frame-number 7)})
+    (is (nil? (interop/room-pixels :perform frame)))))

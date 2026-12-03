@@ -5,6 +5,7 @@
             [tolglow.studio.frame-stream :as frame-stream]
             [tolglow.studio.observations :as observations]
             [tolglow.studio.projection :as projection]
+            [tolglow.studio.state-socket :as state-socket]
             [tolglow.transit :as transit]
             [reagent.core :as r]
             [re-frame.core :as rf]))
@@ -128,6 +129,18 @@
   [owner lane-frame]
   (let [{:keys [values audition]} (:value lane-frame)]
     (if (and audition (= :perform owner)) audition values)))
+
+(defn room-pixels
+  "Use the packed query result only for its matching live Room frame."
+  [owner lane-frame]
+  (when-not (and (= :perform owner) (get-in lane-frame [:value :audition]))
+    (let [remote (frame-stream/baseline :remote)
+          {:keys [value stale]} (get-in remote [:value :results [:room/pixels]])]
+      (when (and value (not stale) (= (:token lane-frame) (:token remote))
+                 (= (:frame-number lane-frame) (:frame-number value))
+                 (= (:revision lane-frame) (:revision value))
+                 (= (select-keys (:identity lane-frame) [:show-id :epoch]) (select-keys value [:show-id :epoch])))
+        (js-obj "rgba" (:rgba value) "shutters" (:shutters value))))))
 
 (defn room-feed
   "Own one Room's consumer of the :room frame lane. (deliver! input lane-frame)
@@ -261,6 +274,7 @@
     (aset frame "rig" js-rig)
     (let [output (preview-output {:output (cond-> {} (some? (:atmosphere lane-frame)) (assoc :atmosphere (:atmosphere lane-frame)))})]
       (when values (aset output "values" values))
+      (when-let [pixels (room-pixels owner lane-frame)] (aset output "pixels" pixels))
       (aset frame "output" output))
     (aset frame "cut?" (boolean (or (:cut? lane-frame)
                                     (some #(#{"effect/reloaded" "instance/finished" :effect/reloaded :instance/finished}
@@ -344,6 +358,12 @@
                          (let [active? (boolean (.-detail event))]
                            (when-not active? ((:clear! cadence)))
                            ;; Frames pause on the same gates as the GPU.
+                           (if active?
+                             (when-not (aget this "pixelQueryRelease")
+                               (aset this "pixelQueryRelease" (state-socket/retain-query! [:room/pixels])))
+                             (when-let [release! (aget this "pixelQueryRelease")]
+                               (release!)
+                               (aset this "pixelQueryRelease" nil)))
                            (feed-activity! (aget this "feed") active?)
                            (when changed (changed active?))))]
            (aset this "bitmapCadence" cadence)
@@ -390,6 +410,7 @@
      (fn [this]
        (aset this "alive" false)
        (feed-stop! (aget this "feed"))
+       (when-let [release! (aget this "pixelQueryRelease")] (release!))
        (when-let [unsubscribe (aget this "navigation-unsubscribe")] (unsubscribe))
        (when-let [handler (aget this "fullscreen-handler")]
          (.removeEventListener js/document "fullscreenchange" handler)
