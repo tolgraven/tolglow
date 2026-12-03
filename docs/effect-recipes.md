@@ -245,6 +245,54 @@ X positions, choose **Aim** under **Fixture fallback order** to prefer Travel
 to colour for the fixture pair. The built-in order tries Travel to level first
 when the group has physical dimmers and usable receiver spots.
 
+### Carry a single-head chase onto pixel blocks
+
+Use the density candidate when a destination pixel layout should act as one
+block for each source head. In this example, the 2023 gig washes step one at a
+time. Each wash maps to all ten pixels of one showcase tube.
+
+```clojure
+(require '[tolglow.effects :as fx]
+         '[tolglow.rig.capability-substitution :as fallback]
+         '[tolglow.showcase :as showcase]
+         '[tolglow.venues.gig-2023 :as gig])
+
+(def wash-ids [:wash-5 :wash-6 :wash-7])
+
+(def chase
+  (apply fx/effect :wash-step {:targets wash-ids}
+    (fx/color [1.0 0.0 0.0] {:targets wash-ids})
+    (map-indexed (fn [i id]
+                   (fx/intensity (fx/pulse {:period {:beats 4} :duty 0.25
+                                            :phase (- (/ i 4.0)) :high 0.6})
+                                 {:targets [id]}))
+                 wash-ids)))
+
+(fallback/candidates (showcase/model)
+  {:attribute :density
+   :source-heads (mapv (into {} (map (juxt :id identity)) (gig/fixtures)) wash-ids)
+   :target-layouts {:wash-5 :tube-5 :wash-6 :tube-6 :wash-7 :tube-7}
+   :effect chase
+   :cue {:id :three-steps :version 1 :effect-id :wash-step :effect-version 1
+         :selector {:fixture-ids wash-ids}}})
+```
+
+Give each color and dimmer output an explicit set of source head IDs.
+The rule carries its value, blend and timing expressions over to every RGB
+head in the matching layout. The report lists each source ID, the layout ID
+and its expanded target IDs in pixel order. For this launch-relative chase,
+a fresh destination launch starts the pattern at that launch time. Other
+cues keep playing. Publish the chosen portable effect and cue through ordinary
+authoring. Use fresh IDs or a new definition version for an existing entry.
+
+The scope is fixture-independent color and dimmer expressions. Use a distinct,
+fully patched layout for each source head. In the REPL, pass the target’s
+exported show model to `fallback/candidates`. Studio’s **Rig & space → Fixture
+fallback order** edits the Aim and Zoom preferences. The Studio workflow for
+assigning target layouts belongs to [cross-rig translation #883](https://github.com/tolgraven/tolglow/issues/883).
+Reverse pixel sampling, spatial resampling and strip/matrix remapping are
+tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
+
 ### Sample a gradient parameter
 
 A `:gradient` parameter holds ordered `{:position p :color [r g b]}` stops. An

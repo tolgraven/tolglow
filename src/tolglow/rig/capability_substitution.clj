@@ -10,6 +10,7 @@
             [tolglow.lighting-budget :as budget]
             [tolglow.registry :as registry]
             [tolglow.rig.capability-rules :as rules]
+            [tolglow.rig.pixel-layout :as pixel-layout]
             [tolglow.rig.reflections :as reflections]
             [tolglow.rig.surfaces :as surfaces]))
 
@@ -445,7 +446,7 @@
                               (assoc :targets target-ids :outputs outputs)))
        :cue (assoc cue :selector {:fixture-ids target-ids})})))
 
-(defn- audition-motion [model patch budget-context targets {:keys [effect cue] :as proposal}]
+(defn- audition-group [model patch budget-context targets {:keys [effect cue] :as proposal}]
   (if-let [errors (seq (when effect (compiler/definition-errors :effects effect {:publication? true})))]
     {:reason :invalid-candidate :errors (vec errors)}
     (try
@@ -520,11 +521,97 @@
                                                                     @reachability)
                                            nil)]
                              (assoc (or problem
-                                        (audition-motion model patch budget-context targets
-                                                         (motion-proposal id effect cue target-ids authored sweep spots
-                                                                          (:outputs colour))))
+                                        (audition-group model patch budget-context targets
+                                                        (motion-proposal id effect cue target-ids authored sweep spots
+                                                                         (:outputs colour))))
                                     :id id)))
                          (rules/candidate-order model :aim source-head (first targets)))))))))
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error))))))
+
+(defn- rgb-head? [fixture]
+  (and (:id fixture) (map? (:channels fixture)) (capability/capable? fixture :color)))
+
+(defn- block-mapping? [source-heads layouts]
+  (let [ids (mapv :id source-heads)]
+    (and (map? layouts) (seq ids)
+         (= (count ids) (count layouts) (count (set ids)) (count (set (vals layouts))))
+         (= (set ids) (set (keys layouts)))
+         (every? #(and (rgb-head? %) (nil? (:pixel-layout-id %))) source-heads))))
+
+(defn- pixel-blocks [rig source-ids layouts]
+  (let [specs (into {} (map (juxt :id identity)) (:pixel-layouts rig))
+        fixtures (group-by :pixel-layout-id (:fixtures rig))]
+    (mapv (fn [id]
+            (let [layout (get layouts id)
+                  spec (get specs layout)
+                  pixels (get fixtures layout)
+                  expected-count (when spec (pixel-layout/pixel-count spec))]
+              (when (and expected-count (= expected-count (count pixels))
+                         (= (set (range expected-count)) (set (map :pixel-index pixels)))
+                         (every? rgb-head? pixels))
+                {:source-id id :target-layout-id layout
+                 :target-ids (mapv :id (sort-by :pixel-index pixels))})))
+          source-ids)))
+
+(defn- block-outputs? [source-ids entries]
+  (and (seq entries)
+       (every? (fn [{:keys [attribute targets]}]
+                 (and (#{:color :dimmer} attribute) (vector? targets) (seq targets)
+                      (every? source-ids targets)))
+               entries)))
+
+(defn- fixture-independent? [effect]
+  (let [{:keys [outputs block-plan shader]} (compiler/compile-plan effect)]
+    (and (nil? block-plan) (nil? shader)
+         (not-any? :video outputs)
+         (not-any? #{:position :surface-uv}
+                   (map first (mapcat :inputs outputs))))))
+
+(defn- density-candidates
+  [model {:keys [source-heads target-layouts effect cue]}]
+  (let [base (dissoc (result-base :density nil) :target-id)
+        fail #(assoc base :reason %)]
+    (cond
+      (not (and (vector? source-heads) (block-mapping? source-heads target-layouts)))
+      (fail :invalid-block-mapping)
+      (some #(get effect %) [:reactive :layer :modulation :scene-owner])
+      (fail :unsupported-block-effect)
+      :else
+      (try
+        (let [ids (mapv :id source-heads)
+              id-set (set ids)
+              entries (registry/output-entries (:outputs effect))
+              selector (:selector cue)
+              scope-error (scope-problem (first ids) effect cue)]
+          (cond
+            scope-error (merge base scope-error)
+            (or (and (:targets effect) (not= id-set (set (:targets effect))))
+                (and selector (or (not= #{:fixture-ids} (set (keys selector)))
+                                  (not= id-set (set (:fixture-ids selector))))))
+            (fail :unsupported-block-scope)
+            (not (block-outputs? id-set entries)) (fail :blocks-need-explicit-rgb-outputs)
+            (not (fixture-independent? effect)) (fail :blocks-need-fixture-independent-outputs)
+            :else
+            (let [rig (:rig model)
+                  blocks (pixel-blocks rig ids target-layouts)]
+              (if-not (every? some? blocks)
+                (fail :incompatible-pixel-layout)
+                (let [patch (render/compile-patch (:fixtures rig))
+                      by-source (into {} (map (juxt :source-id :target-ids)) blocks)
+                      target-ids (into [] (mapcat :target-ids) blocks)
+                      proposal {:id :blocks :report blocks
+                                :effect (assoc effect :targets target-ids
+                                               :outputs (mapv #(update % :targets
+                                                                      (fn [targets]
+                                                                        (into [] (mapcat by-source) (distinct targets))))
+                                                              entries))
+                                :cue (assoc cue :selector {:fixture-ids target-ids})}
+                      budget-context (budget/planning-context model patch)]
+                  (candidate-results
+                   (assoc base :target-ids target-ids)
+                   [(assoc (audition-group model patch budget-context (mapv (:by-id patch) target-ids) proposal)
+                           :id :blocks)]))))))
         (catch clojure.lang.ExceptionInfo error
           (candidate-error base error))))))
 
@@ -536,10 +623,13 @@
   :aim uses :target-ids for a linear-aim-sweep in shared room coordinates with
   constant :color and :dimmer. Travel to level uses :receiver-id. Travel to
   colour uses :travel-gradient, a gradient parameter ID on the authored
-  effect. A drop candidate omits the cue."
+  effect. A drop candidate omits the cue. :density expands explicit color and
+  dimmer writes from :source-heads into whole pixel layouts. :target-layouts
+  maps each source fixture ID to its pre-matched layout ID in the target rig."
   [model {:keys [attribute target-id] :as request}]
   (case attribute
     :zoom (zoom-candidates model request)
     (:white :color) (emitter-candidates model request)
     :aim (motion-candidates model request)
+    :density (density-candidates model request)
     (assoc (result-base attribute target-id) :reason :unsupported-attribute)))

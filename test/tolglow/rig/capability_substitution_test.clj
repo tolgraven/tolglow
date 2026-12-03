@@ -12,6 +12,7 @@
             [tolglow.rig.capability-rules :as rules]
             [tolglow.rig.capability-substitution :as substitution]
             [tolglow.show :as show]
+            [tolglow.showcase :as showcase-show]
             [tolglow.showcase.rig :as showcase]
             [tolglow.studio.web :as web]
             [tolglow.transit :as transit]
@@ -91,35 +92,37 @@
   {:source-head source :target-ids wash-ids :receiver-id :stage
    :attribute :aim :effect definition :cue motion-cue})
 
-(defn- varied-tempo-capture [model bpm launches]
-  (let [packets (atom nil)
-        runtime (show/create-runtime {:model model :sink {:send! (fn [universes _] (reset! packets universes))}
-                                      :worker-timeout-ms 10000 :recovery false})]
-    (try
-      (accepted! runtime 0 :command {:op :transport/set :transport {:bpm bpm :playing? true}})
-      (doseq [[i {:keys [effect cue]}] (map-indexed vector launches)
-              [delta type payload] [[1 :definition {:kind :effects :definition effect}]
-                                    [2 :command {:op :cue/put :cue cue}]
-                                    [3 :command {:op :cue/launch :cue-id (:id cue)}]]]
-        (accepted! runtime (+ (* 10 i) delta) type payload))
-      (let [launched-at (+ (* 10 (dec (count launches))) 3)
-            samples (mapv #(+ launched-at (* % (/ 60000.0 bpm))) [0 1 2])]
-        (mapv (fn [ms]
-                (show/tick! runtime ms)
-                (let [snapshot (show/snapshot runtime)
-                      raw @packets
-                      ^bytes universe (get raw 1)
-                      bytes-by-universe (update-vals raw #(mapv (fn [value] (bit-and 255 value)) %))
-                      output (get-in snapshot [:output :values])]
-                  {:packet (get bytes-by-universe 1)
-                   :packets bytes-by-universe
-                   :beat (get-in snapshot [:transport :beat])
-                   :aim (get-in output [moving-id :aim])
-                   :movement (mapv #(bit-and 255 (aget universe (dec %))) [142 143 144 145])
-                   :dimmers (mapv #(bit-and 255 (aget universe (dec %))) [329 336 343])
-                   :red (mapv #(bit-and 255 (aget universe (dec %))) [332 339 346])}))
-              samples))
-      (finally (show/stop! runtime)))))
+(defn- varied-tempo-capture
+  ([model bpm launches] (varied-tempo-capture model bpm launches [0 1 2]))
+  ([model bpm launches elapsed-beats]
+   (let [packets (atom nil)
+         runtime (show/create-runtime {:model model :sink {:send! (fn [universes _] (reset! packets universes))}
+                                       :worker-timeout-ms 10000 :recovery false})
+         launch-times (mapv (fn [i launch] (:launch-ms launch (+ 3 (* 10 i)))) (range) launches)]
+     (try
+       (accepted! runtime 0 :command {:op :transport/set :transport {:bpm bpm :playing? true}})
+       (doseq [[launch-ms {:keys [effect cue]}] (map vector launch-times launches)
+               [delta type payload] [[-2 :definition {:kind :effects :definition effect}]
+                                     [-1 :command {:op :cue/put :cue cue}]
+                                     [0 :command {:op :cue/launch :cue-id (:id cue)}]]]
+         (accepted! runtime (+ launch-ms delta) type payload))
+       (mapv (fn [beat]
+               (show/tick! runtime (+ (peek launch-times) (* beat (/ 60000.0 bpm))))
+               (let [snapshot (show/snapshot runtime)
+                     raw @packets
+                     ^bytes universe (get raw 1)
+                     bytes-by-universe (update-vals raw #(mapv (fn [value] (bit-and 255 value)) %))
+                     output (get-in snapshot [:output :values])]
+                 {:packet (get bytes-by-universe 1)
+                  :packets bytes-by-universe
+                  :beat (get-in snapshot [:transport :beat])
+                  :instance-cues (into #{} (map :cue-id) (:instances snapshot))
+                  :aim (get-in output [moving-id :aim])
+                  :movement (mapv #(bit-and 255 (aget universe (dec %))) [142 143 144 145])
+                  :dimmers (mapv #(bit-and 255 (aget universe (dec %))) [329 336 343])
+                  :red (mapv #(bit-and 255 (aget universe (dec %))) [332 339 346])}))
+             elapsed-beats)
+       (finally (show/stop! runtime))))))
 
 (deftest travel-to-level-preserves-the-gig-sweep-on-the-beat
   (let [model (gig/model)
@@ -297,6 +300,106 @@
       (is (= expected (captured-rgb model ids samples)))
       (is (every? #{[[153 38 0] [153 38 0] [153 38 0]]}
                   (captured-rgb model ids baseline))))))
+
+(def ^:private step-cue {:id :wash-steps :version 1 :effect-id :wash-step-effect :effect-version 1
+                         :selector {:fixture-ids wash-ids}})
+
+(def ^:private tube-layout-ids [:tube-5 :tube-6 :tube-7])
+
+(defn- head-step-effect []
+  (apply fx/effect :wash-step-effect {:targets wash-ids}
+         (fx/color [1.0 0.0 0.0] {:targets wash-ids})
+         (map-indexed (fn [i id]
+                        (fx/intensity (fx/pulse {:period {:beats 4} :duty 0.25
+                                                 :phase (- (/ i 4.0)) :high 0.6})
+                                      {:targets [id]}))
+                      wash-ids)))
+
+(defn- blocks-case []
+  (let [source (gig/model)
+        destination (showcase-show/model)
+        heads (into {} (map (juxt :id identity)) (get-in source [:rig :fixtures]))]
+    {:source source
+     :destination destination
+     :request {:attribute :density :source-heads (mapv heads wash-ids)
+               :target-layouts (zipmap wash-ids tube-layout-ids)
+               :effect (head-step-effect) :cue step-cue}}))
+
+(defn- layout-heads [model layout-id]
+  (into [] (comp (filter #(= layout-id (:pixel-layout-id %))) (map :id)) (get-in model [:rig :fixtures])))
+
+(deftest head-steps-expand-to-complete-pixel-blocks
+  (let [{:keys [source destination request]} (blocks-case)
+        beats [0.25 0.75 1.25 1.75 2.25 2.75 3.25]
+        blocks (mapv (partial layout-heads destination) tube-layout-ids)
+        target-ids (into [] cat blocks)
+        adjacent (layout-heads destination :tube-4)
+        ambient {:effect (fx/effect :adjacent-look {:targets adjacent}
+                                    (fx/color [0 0 1]) (fx/intensity 0.5))
+                 :cue {:id :adjacent-cue :version 1 :effect-id :adjacent-look :effect-version 1}}
+        source-levels [[153 0 0] [153 0 0] [0 153 0] [0 153 0] [0 0 153] [0 0 153] [0 0 0]]
+        output (substitution/candidates destination request)]
+    (is (= :blocks (:default output)) (pr-str (dissoc output :candidates)))
+    (is (= source-levels (mapv :dimmers (varied-tempo-capture source 120 [request] beats))))
+    (when-let [{:keys [effect cue report predicted-look] :as proposal} (first (:candidates output))]
+      (is (= target-ids (:targets effect)))
+      (is (= {:fixture-ids target-ids} (:selector cue)))
+      (is (= (cons target-ids blocks) (map :targets (:outputs effect))))
+      (is (= (map :value (get-in request [:effect :outputs])) (map :value (:outputs effect))))
+      (is (= (set target-ids) (set (keys predicted-look))))
+      (is (= (mapv (fn [head layout ids] {:source-id head :target-layout-id layout :target-ids ids})
+                   wash-ids tube-layout-ids blocks)
+             report))
+      (doseq [bpm [60 120]]
+        (testing (str bpm " BPM")
+          (let [source-samples (varied-tempo-capture source bpm [request] beats)
+                target-samples (varied-tempo-capture destination bpm
+                                                   [ambient (assoc proposal :launch-ms 3003)]
+                                                   beats)]
+            (is (= source-levels (mapv :dimmers source-samples)))
+            (is (> (:beat (first target-samples)) 3.0))
+            (is (every? #{#{:adjacent-cue :wash-steps}} (map :instance-cues target-samples)))
+            (is (= (mapv (fn [levels] (into [] (mapcat #(repeat 10 [% 0 0])) levels)) source-levels)
+                   (captured-rgb destination target-ids target-samples)))
+            (is (every? #{(vec (repeat 10 [0 0 128]))}
+                        (captured-rgb destination adjacent target-samples)))))))))
+
+(deftest pixel-blocks-refuse-ambiguous-mappings-and-fixture-dependent-outputs
+  (let [{:keys [destination request]} (blocks-case)
+        incomplete (update-in destination [:rig :fixtures]
+                              (fn [fixtures] (filterv #(not= :tube-5-head-1 (:id %)) fixtures)))]
+    (is (= :invalid-block-mapping
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:target-layouts :wash-5] :tube-6)))))
+    (is (= :incompatible-pixel-layout
+           (:reason (substitution/candidates incomplete request))))
+    (is (= :unsupported-block-scope
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:cue :selector :fixture-ids] [:wash-5])))))
+    (is (= :blocks-need-explicit-rgb-outputs
+           (:reason (substitution/candidates destination
+                                                (update-in request [:effect :outputs 0] dissoc :targets)))))
+    (is (= :blocks-need-explicit-rgb-outputs
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:effect :outputs 0 :targets] [:wash-4])))))
+    (is (= :blocks-need-explicit-rgb-outputs
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:effect :outputs 0]
+                                                          (fx/output :red 1 {:targets wash-ids}))))))
+    (is (= :blocks-need-fixture-independent-outputs
+           (:reason (substitution/candidates destination
+                                                (assoc-in request [:effect :outputs 1 :value] (fx/position :x))))))))
+
+(deftest pixel-blocks-check-the-compiled-inputs-of-gradient-outputs
+  (let [{:keys [destination request]} (blocks-case)
+        with-palette (assoc-in request [:effect :params :palette] (fx/parameter travel-palette))
+        pick-gradient (fn [position]
+                        (substitution/candidates destination
+                          (assoc-in with-palette [:effect :outputs 0 :value]
+                                    (:value (fx/color (fx/gradient :palette position))))))]
+    (is (= :blocks (:default (pick-gradient (fx/saw {:period {:beats 4}})))))
+    (is (= :blocks-need-fixture-independent-outputs
+           (:reason (pick-gradient (fx/position :x)))))))
 
 (deftest calibrated-zoom-translates-degrees-in-dmx-order
   (let [definition (effect 0.75)
