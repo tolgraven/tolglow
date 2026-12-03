@@ -118,8 +118,10 @@ A reply passes, in order:
    of the instance, as the owner's `:by` names), and a clock rebase moving
    relative due beats (a Link nudge). A change is reported with its event ID:
    `:removed` when an own event or ramp destination is cancelled, overridden,
-   missed or rejected. A sibling ramp completing leaves the earlier withdrawal
-   visible. `:added` covers a new posting, including a reused event ID, even
+   missed or rejected, or a scheduled action yields a target after the request.
+   A selection that spans several owner cycles reports yields as they happen.
+   A sibling ramp completing leaves the earlier withdrawal visible.
+   `:added` covers a new posting, including a reused event ID, even
    if it already finished. `:changed` covers an explicit timing move, a pending
    event's changed action or a moved absolute due beat. The outcome retains
    the assigned absolute beat and timing revision. An own event that is

@@ -544,9 +544,10 @@
   "A plan entry as compared between two models. A relative event's due beat
   moves with every clock rebase, including a Link phase nudge, without its plan
   changing, so only an absolute event's due beat counts. The owner's timing
-  revision records explicit moves for either anchor."
+  revision records explicit moves for either anchor. A yield is checked
+  separately as a withdrawal."
   [entry]
-  (cond-> entry (not= :absolute (:anchor entry)) (dissoc :due-beat)))
+  (cond-> (dissoc entry :yielded) (not= :absolute (:anchor entry)) (dissoc :due-beat)))
 
 (defn- posting-key [{:keys [event-id posting-id]}] [event-id posting-id])
 
@@ -588,9 +589,8 @@
              (map? by) (= (source-key source) (source-key (:source by)))
              :else false)))
 
-(defn- plan-withdrawn? [source own-ids {:keys [status op yielded] :as outcome}]
-  (or (and (withdrawn status) (not (own-takeover? source own-ids outcome)))
-      (and (= :param/ramp op) (seq yielded))))
+(defn- plan-withdrawn? [source own-ids {:keys [status] :as outcome}]
+  (and (withdrawn status) (not (own-takeover? source own-ids outcome))))
 
 (defn- outcome-timing-changed? [{:keys [anchor due-beat timing-revision]} outcome]
   (or (not= timing-revision (:timing-revision outcome))
@@ -603,10 +603,9 @@
   Returns [{:event-id :change}] in event ID order, with a :reason where the
   change is not certain.
 
-  - :removed: a recorded event or running ramp destination whose outcome is
-    withdrawn (cancelled, overridden, missed, rejected, or a ramp yielding a
-    target to a performer), even if another destination remains active or has
-    completed. An own takeover still counts as progress.
+  - :removed: a recorded event or running ramp destination that is withdrawn
+    (cancelled, overridden, missed, rejected), or a recorded event yielding a
+    target since the basis was taken. An own takeover still counts as progress.
   - :added: an own posting that started after the request, even if it already
     finished or reused an earlier event ID.
   - :changed: a recorded event with an explicit timing move, a changed
@@ -647,10 +646,13 @@
                 :let [posting (posting-key entry)
                       pending (now posting)
                       outcomes (get latest posting)
-                      event-outcome (get outcomes nil)]]
+                      event-outcome (get outcomes nil)
+                      known-yields (set (:yielded entry))
+                      newly-yielded? #(some (complement known-yields) (:yielded %))]]
             (cond
               (and pending (not= (comparable entry) (comparable pending))) {:event-id event-id :change :changed}
-              (some #(and (not (settled (outcome-key %))) (withdrawn? %)) (vals outcomes)) {:event-id event-id :change :removed}
+              (or (newly-yielded? pending) (newly-yielded? event-outcome)
+                  (some #(and (not (settled (outcome-key %))) (withdrawn? %)) (vals outcomes))) {:event-id event-id :change :removed}
               (and event-outcome (outcome-timing-changed? entry event-outcome)) {:event-id event-id :change :changed}
               ;; A destination's completion cannot stand in for the missing
               ;; outcome of a ramp that still had every target pending.

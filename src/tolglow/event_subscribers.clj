@@ -2036,7 +2036,8 @@
 
 (defn- upcoming-entry [run]
   (let [action (get (:steps run) (:index run))
-        scheduled (:scheduled run)]
+        scheduled (:scheduled run)
+        yielded (get-in run [:yields :entries])]
     (merge (action-summary action)
            (cond-> {:event-id (run-event-id run) :posting-id (:id run) :origin (if scheduled :scheduled :subscriber)
                     :op (:op action) :category (get categories (:op action))
@@ -2047,6 +2048,7 @@
              (:late-beats scheduled) (assoc :late-beats (:late-beats scheduled))
              (:posted-beat scheduled) (assoc :posted-beat (:posted-beat scheduled))
              (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
+             (seq yielded) (assoc :yielded yielded)
              (:subscriber run) (assoc :subscriber-id (:subscriber run))))))
 
 (defn upcoming

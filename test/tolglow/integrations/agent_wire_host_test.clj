@@ -487,6 +487,78 @@
           (is (= [[:stale-basis "fan-out" :removed]] (changes pending (model rt))))))
       (finally (show/stop! rt)))))
 
+(deftest a-partial-performer-yield-invalidates-an-instantaneous-write
+  (doseq [[action direct-op path target]
+          [[{:op :param/set :param :level} :param/set [:params :level] :param]
+           [{:op :instance/opacity} :instance/opacity-set [:system :opacity] :opacity]]]
+    (testing (str (:op action))
+      (let [rt (runtime)]
+        (try
+          (let [launches (mapv #(human-launch! rt %) [:wash :wash-b])
+                [left :as ids] (mapv :instance-id launches)
+                values #(mapv (fn [id] (get-in (model rt) (into [:instances id] path))) ids)
+                post! (fn [id beat value]
+                        (submit-and-tick! rt (show/post-events! rt [(assoc action :id id :at {:beat beat}
+                                                                          :select {:ids ids :pick :all} :value value)]
+                                                               {:source agent-source})))
+                outcome (fn [id] (some #(when (= id (:event-id %)) %) (:recent (show/schedule rt))))]
+            (is (= [:accepted :accepted] (mapv :status launches)))
+            (is (= :accepted (:status (post! "all" 1.0 0.7))))
+            (let [before (record-now rt "before-all")]
+              (advance-to-beat! rt 1.25)
+              (is (= [0.7 0.7] (values)))
+              (is (= [:fired nil] ((juxt :status :yielded) (outcome "all"))))
+              (is (= [] (changes before (model rt)))))
+            (is (= :accepted (:status (post! "partial" 2.0 0.8))))
+            (let [before (record-now rt "before-partial")
+                  hold (show/submit! rt :command (assoc action :op direct-op :instance-id left :value 0.4
+                                                       :source {:adapter :repl :session-id "performer"}))]
+              (is (= :accepted (:status (submit-and-tick! rt hold))))
+              (advance-to-beat! rt 2.25)
+              (is (= [0.4 0.8] (values)))
+              (is (= :fired (:status (outcome "partial"))))
+              (is (= [[:human-held target left]]
+                     (mapv (juxt :reason (comp :target :destination) (comp :instance-id :destination))
+                           (:yielded (outcome "partial")))))
+              (is (= [[:stale-basis "partial" :removed]] (changes before (model rt))))
+              (evict-recent! rt)
+              (advance-to-beat! rt 2.5)
+              (is (nil? (outcome "partial")))
+              (is (= [[:stale-basis "partial" :unknown :history-overflow]] (changes+ before (model rt))))))
+          (finally (show/stop! rt)))))))
+
+(deftest a-yield-is-visible-while-a-selection-finishes-over-several-owner-cycles
+  (let [rt (runtime)]
+    (try
+      (let [launches (mapv #(human-launch! rt %) [:wash :wash-b])
+            [left :as ids] (mapv :instance-id launches)
+            post! (fn [events options] (submit-and-tick! rt (show/post-events! rt events options)))
+            levels #(mapv (fn [id] (get-in (model rt) [:instances id :params :level])) ids)
+            event-id "budget-split"]
+        (is (= [:accepted :accepted] (mapv :status launches)))
+        ;; Leave one of this cycle's 128 scheduler steps for the two-target write.
+        (doseq [batch (partition-all 64 (range 127))]
+          (is (= :accepted (:status (post! (mapv (fn [i] {:id (str "filler-" i) :op :variable/set
+                                                         :variable :section :value "verse" :at {:beat 1.0}}) batch) {})))))
+        (is (= :accepted (:status (post! [{:id event-id :op :param/set :param :level :value 0.7
+                                           :select {:ids ids :pick :all} :at {:beat 1.0}}] {:source agent-source}))))
+        (let [before (record-now rt "before-budget-split")
+              hold (show/submit! rt :command {:op :param/set :instance-id left :param :level :value 0.4
+                                               :source {:adapter :repl :session-id "performer"}})
+              expected [[:stale-basis event-id :removed]]]
+          (is (= :accepted (:status (submit-and-tick! rt hold))))
+          (advance-to-beat! rt 1.0)
+          (is (= [event-id] (mapv :event-id (:upcoming (show/schedule rt)))))
+          (is (= [0.4 0.0] (levels)))
+          (is (= expected (changes before (model rt))))
+          (let [after-yield (record-now rt "before-remaining-target")]
+            (advance-to-beat! rt 1.25)
+            (is (empty? (:upcoming (show/schedule rt))))
+            (is (= [0.4 0.7] (levels)))
+            (is (= expected (changes before (model rt))))
+            (is (= [] (changes after-yield (model rt)))))))
+      (finally (show/stop! rt)))))
+
 (deftest an-explicit-relative-move-with-the-same-duration-invalidates-the-basis
   (let [rt (runtime)]
     (try
