@@ -356,7 +356,6 @@ async function desktop() {
     const bars = shot.ticks.filter(t => t.kind !== 'beat');
     assert.ok(shot.ticks.some(t => t.kind === 'beat') && bars.length >= 16 && phraseTicks.length >= 3, 'beats, bars and phrases are ruled');
     assert.ok(shot.meters.length === 5 && shot.meters.slice(0, 3).every(m => !m.unavailable && m.now > 0), 'audio meters read a level');
-    await page.screenshot({path: join(output, 'desktop-1440.png')});
 
     // Display-rate motion between committed samples.
     const before = motion(await scroll(page, 3000));
@@ -371,6 +370,10 @@ async function desktop() {
     assert.ok(Math.abs(measuredTempo - tempoBefore) < tempoBefore * 0.03,
       `scroll speed is the transport tempo: measured ${measuredTempo} BPM at ${pixelsPerBeat} px a beat, transport ${tempoBefore}`);
     pass('the playhead is interpolated at display rate', {...before, measuredTempo, transportTempo: tempoBefore, pixelsPerBeat});
+
+    // Screen capture can delay presentation. Measure motion before taking the still.
+    await snapshotWithRunningRamp(page);
+    await page.screenshot({path: join(output, 'desktop-1440.png')});
 
     const cancelled = await cancelFromTimeline(page, false);
     pass('cancel from the timeline sends schedule/cancel and the projection updates', cancelled);
