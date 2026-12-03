@@ -292,7 +292,7 @@
       [:output.push-axis-reading
        (widgets/number-label (get (:component-schemas schema) component (if color? {:bounds [0 1]} schema)) shown)])))
 
-(defn- room-readout [{:keys [schema component component-label ratio-label effective-value value]}]
+(defn- parameter-readout [{:keys [schema component component-label ratio-label effective-value value]}]
   (let [value (if (some? effective-value) effective-value value)
         kind (widgets/parameter-kind schema)
         color? (= :color (views/color-kind schema))
@@ -336,7 +336,7 @@
        [:div.push-room-parameter {:data-encoder index
                                   :class (cond (nil? parameter) "empty" touched? "touched")}
         (when parameter
-          (let [{:keys [text numeric? component unit amount swatch]} (room-readout parameter)
+          (let [{:keys [text numeric? component unit amount swatch]} (parameter-readout parameter)
                 label (or (:name parameter) (widgets/label (parameter-id parameter)))]
             [:<>
              [:div.push-room-parameter-name
@@ -361,7 +361,8 @@
     [:section.push-parameters {:aria-label "Eight encoder parameters" :class (when compact? "compact")}
      (for [{:keys [index parameter touched?]} slots
            :let [expanded? (contains? expanded index)
-                 component (visualization/component-label parameter)]]
+                 {:keys [text unit] :as readout} (when (and compact? parameter) (parameter-readout parameter))
+                 component (if compact? (:component readout) (visualization/component-label parameter))]]
        ^{:key index}
        [:article.push-parameter {:data-encoder index
                                  :style {:grid-column (inc index)}
@@ -380,11 +381,9 @@
              [:span.push-component {:title "Encoder component"} (widgets/label component)])])
         (cond
           (nil? parameter) nil
-          compact? [:div.push-compact-value
-                    (widgets/value-label (:schema parameter)
-                                         (if (some? (:effective-value parameter))
-                                           (:effective-value parameter)
-                                           (:value parameter)))]
+          compact? [:div.push-compact-value {:title (str text (when unit (str " " unit)))}
+                    text
+                    (when unit [:small unit])]
           expanded? (when touched? [axis-reading parameter])
           :else [:div.push-slot-content
                  [visualization/push view parameter touched?]
