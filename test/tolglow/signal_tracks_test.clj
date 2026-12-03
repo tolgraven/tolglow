@@ -10,6 +10,7 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.demo :as demo]
             [tolglow.effects.parameter-sources :as parameter-sources]
+            [tolglow.integrations.live-devices :as live-devices]
             [tolglow.persistence :as persistence]
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
@@ -1045,6 +1046,64 @@
               (is (nil? (recorder/bundle rt "scratch-race")))
               (is (<= (backup-bytes (show/export-show-source rt)) limit))))))
       (finally (deliver resume true) (show/stop! rt)))))
+
+(deftest an-independent-live-layout-change-invalidates-the-save-size-proof
+  (let [bundle (padded-bundle "layout-race" (.repeat "y" 8192))
+        large-keys (mapv (fn [n] [(keyword (str "fixture-parameter-" n "-" (.repeat "x" 128))) nil]) (range 32))
+        large-layouts {:cue (assoc (live-devices/allocate nil large-keys) :seeded? true)}
+        small-layouts {:cue (assoc (live-devices/allocate nil [[:level nil]]) :seeded? true)}
+        equal-layouts (update-in small-layouts [:cue :next] bigint)
+        check-size persistence/check-prepared-signal-save!
+        basis-var (ns-resolve 'tolglow.show 'current-signal-save-basis?)
+        verify @basis-var]
+    (is (= small-layouts equal-layouts))
+    (is (not (identical? small-layouts equal-layouts)))
+    (doseq [[initial replacement expected] [[nil large-layouts :rejected]
+                                            [small-layouts equal-layouts :accepted]]]
+      (testing (if (= expected :rejected) "layout growth" "structurally equal replacement")
+        (let [rt (show/create-runtime {:workspace-options nil})
+              runs (:live-runs rt)
+              measured-layouts (atom [])
+              verified (promise)
+              resume (promise)
+              publish-layouts! (fn [layouts]
+                                 (locking (:player-lock @runs)
+                                   (swap! runs assoc-in [:devices :layouts] layouts)))]
+          (try
+            (when initial (publish-layouts! initial))
+            (show/tick! rt 0.0)
+            (let [limit (+ (backup-bytes (show/export-show-source rt)) 10240)]
+              (with-redefs-fn
+                {#'persistence/max-document-characters limit
+                 #'persistence/check-prepared-signal-save! (fn [model output cache]
+                                                             (swap! measured-layouts conj (get-in model live-devices/saved-layouts-path))
+                                                             (check-size model output cache))
+                 basis-var (fn [runtime basis]
+                             (let [matches? (verify runtime basis)]
+                               (when (and matches? (deliver verified true))
+                                 (deref resume 10000 nil))
+                               matches?))}
+                (fn []
+                  (let [receipt (recorder/store! rt bundle)]
+                    (show/tick! rt 25.0)
+                    (is (true? (deref verified 10000 false)))
+                    (is (= [initial] @measured-layouts) "The signal write fit before the layout change")
+                    ;; Live sync publishes its layout under its own lock while the
+                    ;; signal writer is between its first check and model update.
+                    (publish-layouts! replacement)
+                    (deliver resume true)
+                    (let [ack (deref receipt 10000 nil)]
+                      (is (= expected (:status ack)))
+                      (when (= expected :rejected)
+                        (is (re-find #"16 MiB UTF-8" (:message ack "")))))
+                    (is (= 2 (count @measured-layouts)))
+                    (is (identical? initial (first @measured-layouts)))
+                    (is (identical? replacement (second @measured-layouts)))
+                    (is (= (when (= expected :accepted) bundle) (recorder/bundle rt "layout-race")))
+                    (let [source (show/export-show-source rt)]
+                      (is (= replacement (get-in (persistence/read-string source) (into [:model] live-devices/saved-layouts-path))))
+                      (is (<= (backup-bytes source) limit)))))))
+            (finally (deliver resume true) (show/stop! rt))))))))
 
 (deftest deferred-signal-writes-keep-put-and-remove-order
   (let [rt (harness)

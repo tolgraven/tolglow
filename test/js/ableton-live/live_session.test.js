@@ -401,7 +401,7 @@ test("with notifications delivered later, as LiveAPI does, the value is kept ins
   // Run-track watch: the clip identity is read in the deferred task.
   const clip = { "length-beats": 2, notes: [{ pitch: 60, start: 0, duration: 2, velocity: 127 }] };
   const written = live.request("write-clip", { "track-id": "track:" + live.song.tracks[1].id, name: "A run 1 [r.1]", clip });
-  live.request("watch-run-tracks", { "track-ids": ["track:" + live.song.tracks[1].id] });
+  live.watchTracks({ "track-ids": ["track:" + live.song.tracks[1].id] });
   live.play(1, 0, 8);
   assert.equal(live.emitted.length, 0, "nothing is emitted inside the call");
   // The notification timer and the deferred Task it schedules each take one
@@ -420,7 +420,7 @@ test("watch-run-tracks reports each clip start and stop once, with the clip iden
   const clip = { "length-beats": 2, notes: [{ pitch: 60, start: 0, duration: 2, velocity: 127 }] };
   const written = live.request("write-clip", { "track-id": "track:" + a.id, name: "A run 1 [r.1]", clip });
   const writes = live.writes.length;
-  const r = live.request("watch-run-tracks", { "track-ids": ["track:" + a.id, "track:" + b.id] });
+  const r = live.watchTracks({ "track-ids": ["track:" + a.id, "track:" + b.id] });
   assert.deepEqual(r.result, { watching: 2, "watching-slots": 0 });
   assert.equal(live.writes.length, writes, "watching writes nothing");
   live.play(0, 0, 32); live.play(0, 0, 32); live.play(0, -2, 34);
@@ -428,10 +428,10 @@ test("watch-run-tracks reports each clip start and stop once, with the clip iden
     { type: "clip-started", "track-id": "track:" + a.id, "watch-session": live.session.watchSession, serial: 1, "slot-index": 0,
       "clip-id": written.result["clip-id"], "song-beat": 32 },
     { type: "clip-stopped", "track-id": "track:" + a.id, "watch-session": live.session.watchSession, serial: 2, "song-beat": 34 }]);
-  live.request("watch-run-tracks", { "track-ids": ["track:" + b.id] });
+  live.watchTracks({ "track-ids": ["track:" + b.id] });
   live.play(0, 0);
   assert.equal(live.emitted.length, 2, "a replaced watch no longer reports");
-  assert.equal(live.request("watch-run-tracks", { "track-ids": ["track:999"] }).error.code, "stale-track");
+  assert.equal(live.watchTracks({ "track-ids": ["track:999"] }).error.code, "stale-track");
 });
 
 // Cue launcher (#228): a Drum Rack after the companion on its own track,

@@ -146,6 +146,39 @@
 
 (defn new-layout [] {:layout/version 1 :slots {} :order [] :next 0})
 
+(def saved-layouts-path [:extensions ::layouts])
+
+(defn- slot-index? [x]
+  (and (integer? x) (<= 0 x (dec (* slots-per-device max-devices)))))
+
+(defn- saved-slot-key? [k slot]
+  (let [[param component] (when (vector? k) k)]
+    (and (vector? k) (= 2 (count k)) (keyword? param)
+         (or (nil? component)
+             (and (integer? component)
+                  (or (<= 0 component 3) (and (= ::reserved param) (= slot component))))))))
+
+(defn- valid-saved-layout? [layout]
+  (and (map? layout)
+       (let [{:keys [slots order next seeded?]} layout]
+         (and (= 1 (:layout/version layout))
+              (every? #{:layout/version :slots :order :next :seeded?} (keys layout))
+              (map? slots) (vector? order)
+              (= (count slots) (count order) (count (set order)) (count (set (vals slots))))
+              (= (set (keys slots)) (set order))
+              (every? (fn [[k slot]] (and (slot-index? slot) (saved-slot-key? k slot))) slots)
+              (integer? next) (= next (inc (reduce max -1 (vals slots))))
+              (or (not (contains? layout :seeded?)) (boolean? seeded?))))))
+
+(defn valid-saved-layouts?
+  "Validate slot reservations independently of today's cue definitions."
+  [layouts]
+  (and (map? layouts)
+       (every? (fn [[cue-id layout]]
+                 (and (or (keyword? cue-id) (and (string? cue-id) (not (str/blank? cue-id))))
+                      (valid-saved-layout? layout)))
+               layouts)))
+
 (defn allocate
   "Give every key without a slot the next free one; earlier keys keep theirs.
   Refuses a channel that would need more than max-devices devices."
@@ -410,9 +443,9 @@
             :else (nil? component)))))
 
 (defn ensure-layouts
-  "Allocate slots for every channel of the run record whose cue has an
-  effect, in Studio's order. A refused channel (too many slots) is reported
-  under :problems and keeps its earlier layout."
+  "Allocate slots for recorded or restored channels whose cue has an effect,
+  in Studio's order. A refused channel (too many slots) is reported under
+  :problems and keeps its earlier layout."
   [state model record catalog]
   (reduce (fn [s cue-id]
             (if-let [[cue definition] (definition-of model cue-id)]
@@ -420,19 +453,20 @@
                    (catch clojure.lang.ExceptionInfo e
                      (update s :problems (fnil conj []) {:code :too-many-slots :cue-id cue-id :message (.getMessage e)})))
               s))
-          (dissoc state :problems) (:channel-order record)))
+          (dissoc state :problems) (distinct (concat (:channel-order record) (keys (:layouts state))))))
 
 (defn seed-from-set
-  "Rebuild the layout of every channel not yet seeded from the parameter
+  "Rebuild the layout of each recorded channel not yet seeded from the parameter
   devices its run tracks show in an inspected Set (tracks named by
-  track-name-fn [cue-id lane]), then mark every layout seeded. Before its
-  first sync a layout has written nothing to Live, so replacing it is safe."
+  track-name-fn [cue-id lane]), then mark it seeded. An empty device has no
+  assignments to recover. Before its first sync a layout has written nothing
+  to Live, so replacing it with existing assignments is safe."
   [state model set-snapshot track-name-fn lanes-by-cue catalog]
   (reduce-kv
    (fn [s cue-id layout]
-     (if (:seeded? layout)
+     (if (or (:seeded? layout) (not (contains? lanes-by-cue cue-id)))
        s
-       (let [devices (vec (for [lane (range (get lanes-by-cue cue-id 1))
+       (let [devices (vec (for [lane (range (get lanes-by-cue cue-id))
                                 track (:tracks set-snapshot)
                                 :when (= (track-name-fn cue-id lane) (:name track))
                                 d (:parameter-devices track)]
@@ -447,7 +481,7 @@
                                (keep (fn [[n slots]] (when (= 1 (count slots)) [n ((juxt :param :component) (first slots))])))
                                (into {})))
              {:keys [names conflicts]} (merge-read-back devices)
-             layout (if (and (seq devices) definition)
+             layout (if (and definition (or (seq names) (seq conflicts)))
                       (try (seed-layout names->key names (set (map :slot conflicts)) keys)
                            (catch clojure.lang.ExceptionInfo _ layout))
                       layout)]
@@ -572,8 +606,10 @@
 
 (defn ingest
   "Decode parameter-device values reported by the companion into commands.
-  ctx: {:model :record :mirror :player :envelope-fn :catalog :now-ms}. An event:
+  ctx: {:model :record :mirror :player :envelope-fn :catalog :now-ms :present?},
+  where :present? confirms a device's read-back layout. An event:
     {:type :parameter-device-value :track-id t :slot n :value v
+     :parameter-layout-id layout
      :automation-state 0|1|2 :value-changed? bool :watch-session w :serial k}
   automation-state is Live's DeviceParameter.automation_state: 1 means the
   value is automation playing back. :value-changed? false reports a change of
@@ -590,7 +626,7 @@
   Returns {:state :commands :dropped}, at most one :param/set per instance
   parameter (the last value wins). A value that cannot be applied is counted
   and dropped; nothing here throws on Live's data."
-  [state {:keys [model mirror player envelope-fn catalog now-ms] :as ctx} events]
+  [state {:keys [model mirror player envelope-fn catalog now-ms present?] :as ctx} events]
   (binding [*kinds* (java.util.IdentityHashMap.) *slot-index* (java.util.IdentityHashMap.)]
   (let [lanes (track-lanes mirror)
         now (or now-ms 0)
@@ -666,13 +702,19 @@
                          (catch Exception _
                            (-> acc (update :state count! :invalid)
                                (update :dropped conj (assoc (select-keys event [:track-id :slot :serial]) :reason :invalid))))))
-        result (reduce (fn [acc {:keys [type watch-session serial] :as event}]
-                         (cond
-                           (= :clip-started type) (update acc :state clip-started (:track-id event))
-                           (not= :parameter-device-value type) (update acc :state count! :unknown-event)
-                           (and serial (not (::released event)) (contains? (:serials (:state acc)) [watch-session serial]))
-                           (update acc :state count! :repeat)
-                           :else (safe-step acc (dissoc event ::released))))
+        result (reduce (fn [acc {:keys [type track-id slot parameter-layout-id watch-session serial] :as event}]
+                         (let [[cue-id lane] (get lanes track-id)]
+                           (cond
+                             (= :clip-started type) (update acc :state clip-started track-id)
+                             (not= :parameter-device-value type) (update acc :state count! :unknown-event)
+                             (and present? cue-id (integer? slot) (<= 0 slot)
+                                  (not (and (= parameter-layout-id (:parameter-layout-id mirror))
+                                            (present? cue-id lane (quot slot slots-per-device)))))
+                             (-> acc (update :state count! :unverified-layout)
+                                 (update :dropped conj (assoc (select-keys event [:track-id :slot :serial]) :reason :unverified-layout)))
+                             (and serial (not (::released event)) (contains? (:serials (:state acc)) [watch-session serial]))
+                             (update acc :state count! :repeat)
+                             :else (safe-step acc (dissoc event ::released)))))
                        {:state state :pending {} :meta {} :dropped []}
                        (concat (map #(assoc % ::released true) released) events))]
     {:state (:state result)

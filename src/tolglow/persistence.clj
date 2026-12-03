@@ -54,6 +54,7 @@
             [tolglow.rig.pixel-storage :as pixel-storage]
             [tolglow.event-subscribers :as event-subscribers]
             [tolglow.human-holds :as human-holds]
+            [tolglow.integrations.live-devices :as live-devices]
             [tolglow.integrations.live-sync :as live-sync]
             [tolglow.repl.sessions :as repl-manager]
             [tolglow.sensors :as sensors]
@@ -409,6 +410,9 @@
   (validate-recent-cues! (:control model))
   (when (contains? (:control model) :edit-history) (validate-edit-history! model))
   (check! (map? (:extensions model {})) [:extensions] "Extensions must be an explicit map")
+  (when (contains? (:extensions model) (peek live-devices/saved-layouts-path))
+    (check! (live-devices/valid-saved-layouts? (get-in model live-devices/saved-layouts-path))
+            live-devices/saved-layouts-path "Invalid Live parameter device slot layout"))
   (when (contains? (:extensions model) variations/state-key)
     (check! (variations/valid-saved-state? (get-in model [:extensions variations/state-key]))
             [:extensions variations/state-key] "Invalid cue variation banks"))

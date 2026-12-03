@@ -2239,6 +2239,13 @@ Push, Studio and simulated Live values and compare the Ring projection with
 the REPL's ([test](../test/tolglow/integrations/live_devices_test.clj),
 [browser check](../dev/studio/live-parameter-devices-browser-qa.mjs)).
 
+Studio's full show export and `show/save-show!` save the same per-channel slot
+assignments. Studio's show import and `show/load-show!` restore them through the
+show owner. Open **Show parameter devices** or call
+`(show/live-parameter-devices runtime)` to inspect restored slots before syncing
+to Live. The same test covers two channels and the slots kept for removed
+parameters.
+
 The same panel mounts a shared parameter frame of the first running channel
 (`show/parameter-frames-action!`, `/api/parameter-frames`). A Live device or
 the Push display asking for the same instance, parameter, window and style at
