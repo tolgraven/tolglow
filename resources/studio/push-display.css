@@ -268,6 +268,16 @@ body.push-display-page,body.push-display-page #app{width:960px;height:160px;min-
 .push-ratio-pads div {display:grid;place-items:center;border:1px solid #425345;background:#212e25;color:#f2f5ec;font-size:21px;font-weight:600;font-variant-numeric:tabular-nums}
 .push-ratio-pads .selected {border-color:#d4e6b7;background:#415b3f;color:#f7ffe6}
 .push-ratio-pads .unavailable {border-color:#28362c;background:#17211a;color:#778579;font-weight:400}
+.push-targets.push-xyz {display:flex;flex-direction:row;align-items:center;gap:22px;padding:4px 18px;min-height:0}
+.push-xyz-pads {display:grid;grid-template:repeat(8,minmax(0,1fr))/repeat(8,minmax(0,1fr));width:104px;height:104px;gap:3px}
+.push-xyz-pads div {border:1px solid #627153;background:#283625}
+.push-xyz-pads .selected {border-color:#eef4cb;background:#b3c586}
+.push-xyz-pads .unavailable {border-color:#293329;background:#18211a}
+.push-xyz-readout {display:grid;gap:7px;font-size:17px;min-width:0}
+.push-xyz-readout small {color:#b3bea9;font-size:13px}
+.push-xyz-values {display:flex;gap:24px;font-size:25px;font-variant-numeric:tabular-nums}
+.push-xyz-values span {min-width:104px}
+.push-xyz-values small {margin-right:7px}
 /* Knob looks (#547) */
 .push-knob-looks .available {border-color:#1ebe6e}
 .push-knob-looks .selected {border-color:#ebebeb;background:#2a3436}
