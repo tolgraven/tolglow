@@ -1,4 +1,4 @@
-68cc4d47993b31f6ede1aedfc619a28ded5b94576a715f2e5f910c52da779ffa  ./README.md
+9d2c93d0d6e5f6d64c69cbd7421c1afbdefe4839906c6fd479d2686893289804  ./README.md
 747d7c269a2cd6bd5f069a39de4551a2fa2c0ccdf2fa4e4dd92500bc23ec8418  ./SOURCE.md
 d5f160918e3d894afc0968ba40b7d9b058f0ac73e1b72ac70ae43789e32ad3ef  ./bytecode.clj
 9662294477238ebfcaf2b6f70c4e2a6f6644263fba71e3eb6da145fd413a11d3  ./bytecode.sh
@@ -15,4 +15,7 @@ ee8765dc0e4bd19837650dea4f67113074838d11b7c82ed3e7274e49eb39fd9e  ./pace.clj
 1863a39d867a66c9b825ca8d1cef8ff6d790df119cc0ffc06a2d23200a5ea514  ./rejected-refine/rejected-refine.log
 a9608c897cdcbc1ddbc87bf905daa9b079260115784fbaa480c5808fbc513a82  ./rejected-refine/rejected-refine.patch
 921f255b90a3b233bbc3c08d5a0beedbd77ae39ceaef6f45108a8142bd348440  ./rejected-refine/rejected-refine.py
+38a6a7bf63f9733c294eb9094627c171eceb2d603c4fc8413a48de0bf50be5bb  ./render.py
 25aa51e0ac4d986cd350eafd7d39133a76e3fcf6ab76b47d5c8c9d94f2deda63  ./run.sh
+7190884be8dc449d65ad4f51114e467f66463796b80977fef6c87c12f51fda1c  ./worker-cpu.png
+fcfdf28ec1e29cfa228d4a589b16f541ea9134ac8ad82d3269e3b8f12c15bca1  ./worker-order.gif

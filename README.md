@@ -51,3 +51,10 @@ bash pace.sh capture > capture.edn
 ```
 
 The paced runner performs both arm orders at 70 and 180 BPM and checks four windows per each of six LFOs in each measured cell. The CPU runner records two 4,500-block capture-thread repetitions per arm and tempo. The #912 limits are 5.8 ms maximum handoff-to-ready and 2 ms capture CPU p99.9. Handoff-to-ready ends before the show callback. The runners open no audio or lighting device.
+
+## Figures from the observed CPU pairs
+
+The still shows the median of summed finish-call CPU for each cell. The animation advances one callback at a time through the observed pair nearest the median saving in the first repeat at each tempo. Both figures are generated from `linux-verification.log` with `python3 render.py` using Matplotlib and Pillow.
+
+- [Worker CPU medians](worker-cpu.png)
+- [Worker CPU by callback](worker-order.gif)
