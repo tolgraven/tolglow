@@ -130,7 +130,7 @@ prefix. Tables are `{legend, rows}` with rows keyed by the show's own IDs.
 | `goals` | Operator goals from #857, in `order` with `by`. This is an ordered array when it fits, or a marked first page when it exceeds the section budget |
 | `clock` | Beat, zero-based position, bpm, meter, playing, source, the next bar and phrase lines, the tempo map (one open segment) |
 | `run` | Running instances: cue, effect, version, phase, priority, opacity, start and end beat, owner, parameter values, and `operator` (true for a scene-owner, show-control or code-cue instance, which stays with the operator) |
-| `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner, end_ms]`, the last eight outcomes `[id, status, reason]` |
+| `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner, end_ms]`, the last eight outcomes `[id, status, reason]` with a fourth `code` when both a reason and a code are available |
 | `audio` | `ok: false` without fresh analysis (older than two seconds); otherwise energy, RMS, relative energy, bands, breakdown and class with their age in beats |
 | `look` | L0 meters and L1 group rows, below |
 | `budgets` | Frame deadline, instance count, schedule capacity, and the lighting budget when one is set |

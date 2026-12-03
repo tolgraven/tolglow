@@ -103,13 +103,13 @@
     }
   },
   "sched": {
-    "legend": {"upcoming": ["due_beat", "id", "op", "owner", "group", "intent", "guarded"],
-               "ramps": ["id", "dest", "progress", "value", "to", "end_beat", "owner"],
-               "recent": ["id", "status", "reason"]},
-    "upcoming": [[144.0, "p9-breath", "cue/launch", "agent:a3f9c1d", "g-p9", ["lift"], false],
-                 [144.0, "p9-swell", "param/ramp", "agent:a3f9c1d", "g-p9", ["lift"], true],
-                 [160.0, "kick-accents/41", "cue/launch", "subscriber", null, [], false]],
-    "ramps": [["p8-dim", "cat:intensity/opacity", 0.56, 0.78, 0.6, 136.0, "agent:a3f9c1d"]],
+    "legend": {"upcoming": ["due_beat", "id", "op", "owner"],
+               "ramps": ["id", "dest", "progress", "value", "to", "end_beat", "owner", "end_ms"],
+               "recent": ["id", "status", "reason", "code"]},
+    "upcoming": [[144.0, "p9-breath", "cue/launch", "agent:a3f9c1d"],
+                 [144.0, "p9-swell", "param/ramp", "agent:a3f9c1d"],
+                 [160.0, "kick-accents/41", "cue/launch", "subscriber"]],
+    "ramps": [["p8-dim", "2:17/opacity", 0.56, 0.78, 0.6, 136.0, "agent:a3f9c1d", null]],
     "recent": [["p8-drop", "cancelled", "guard"], ["p8-wash", "fired", null]]
   },
   "audio": {
