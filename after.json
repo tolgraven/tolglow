@@ -1,0 +1,85 @@
+[
+  {
+    "title": "Read back 5.375 beats",
+    "at": 16.375,
+    "before": [
+      8,
+      26
+    ],
+    "after": [
+      8,
+      26,
+      16.375
+    ],
+    "calls": 1,
+    "added": [
+      {
+        "id": 59,
+        "name": "Selected take [r.1]",
+        "length": 5.375,
+        "is_midi_clip": 1,
+        "start_time": 16.375,
+        "end_time": 21.75
+      }
+    ],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "executed"
+  },
+  {
+    "title": "Read back 0.25 beats",
+    "at": 16.375,
+    "before": [
+      8,
+      26
+    ],
+    "after": [
+      8,
+      26,
+      16.375
+    ],
+    "calls": 1,
+    "added": [
+      {
+        "id": 59,
+        "name": "Selected take [r.1]",
+        "length": 0.25,
+        "is_midi_clip": 1,
+        "start_time": 16.375,
+        "end_time": 16.625
+      }
+    ],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "indeterminate",
+    "code": "placement-unconfirmed"
+  },
+  {
+    "title": "Read back 6.375 beats",
+    "at": 16.375,
+    "before": [
+      8,
+      26
+    ],
+    "after": [
+      8,
+      26,
+      16.375
+    ],
+    "calls": 1,
+    "added": [
+      {
+        "id": 59,
+        "name": "Selected take [r.1]",
+        "length": 6.375,
+        "is_midi_clip": 1,
+        "start_time": 16.375,
+        "end_time": 22.75
+      }
+    ],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "indeterminate",
+    "code": "placement-unconfirmed"
+  }
+]

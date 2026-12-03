@@ -1,0 +1,196 @@
+[
+  {
+    "title": "exact copy flanked by abutting clips",
+    "at": 16.375,
+    "before": [
+      11,
+      21.75
+    ],
+    "after": [
+      11,
+      21.75,
+      16.375
+    ],
+    "calls": 1,
+    "added": [
+      {
+        "id": 59,
+        "name": "Selected take [r.1]",
+        "length": 5.375,
+        "is_midi_clip": 1,
+        "start_time": 16.375,
+        "end_time": 21.75
+      }
+    ],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "executed"
+  },
+  {
+    "title": "already occupied at the exact position",
+    "at": 16.375,
+    "before": [
+      11,
+      21.75,
+      16.375
+    ],
+    "after": [
+      11,
+      21.75,
+      16.375
+    ],
+    "calls": 0,
+    "added": [],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "rejected",
+    "code": "placement-overlap"
+  },
+  {
+    "title": "actual copy one nearby MIDI tick away",
+    "at": 16.375,
+    "before": [
+      11,
+      21.75
+    ],
+    "after": [
+      11,
+      21.75,
+      16.376041666666666
+    ],
+    "calls": 1,
+    "added": [
+      {
+        "id": 59,
+        "name": "Selected take [r.1]",
+        "length": 5.375,
+        "is_midi_clip": 1,
+        "start_time": 16.376041666666666,
+        "end_time": 21.751041666666666
+      }
+    ],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "indeterminate",
+    "code": "placement-unconfirmed"
+  },
+  {
+    "title": "requested copy refused while a different MIDI take appears at the exact beat",
+    "at": 16.375,
+    "before": [
+      11,
+      21.75
+    ],
+    "after": [
+      11,
+      21.75,
+      16.375
+    ],
+    "calls": 1,
+    "added": [
+      {
+        "id": 59,
+        "name": "Independent MIDI take [r.2]",
+        "length": 5.375,
+        "is_midi_clip": 1,
+        "start_time": 16.375,
+        "end_time": 21.75
+      }
+    ],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "indeterminate",
+    "code": "placement-unconfirmed"
+  },
+  {
+    "title": "right source at documented binary32 Timing",
+    "at": 512.0010416666667,
+    "before": [
+      508,
+      518
+    ],
+    "after": [
+      508,
+      518,
+      512.0010375976562
+    ],
+    "calls": 1,
+    "added": [
+      {
+        "id": 59,
+        "name": "Selected take [r.1]",
+        "length": 5.375,
+        "is_midi_clip": 1,
+        "start_time": 512.0010375976562,
+        "end_time": 517.3760375976562
+      }
+    ],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "executed"
+  },
+  {
+    "title": "right source and a second nonoverlapping same-track insertion",
+    "at": 16.375,
+    "before": [
+      11,
+      23
+    ],
+    "after": [
+      11,
+      23,
+      16.375,
+      24
+    ],
+    "calls": 1,
+    "added": [
+      {
+        "id": 59,
+        "name": "Selected take [r.1]",
+        "length": 5.375,
+        "is_midi_clip": 1,
+        "start_time": 16.375,
+        "end_time": 21.75
+      },
+      {
+        "id": 60,
+        "name": "Independent MIDI take [r.2]",
+        "length": 5.375,
+        "is_midi_clip": 1,
+        "start_time": 24,
+        "end_time": 29.375
+      }
+    ],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "indeterminate",
+    "code": "placement-unconfirmed"
+  },
+  {
+    "title": "decimal endpoint adjacency",
+    "at": 0.1,
+    "before": [
+      0,
+      0.3
+    ],
+    "after": [
+      0,
+      0.3,
+      0.1
+    ],
+    "calls": 1,
+    "added": [
+      {
+        "id": 59,
+        "name": "Selected take [r.1]",
+        "length": 0.2,
+        "is_midi_clip": 1,
+        "start_time": 0.1,
+        "end_time": 0.30000000000000004
+      }
+    ],
+    "sameIdReceipt": true,
+    "http": 200,
+    "status": "executed"
+  }
+]
