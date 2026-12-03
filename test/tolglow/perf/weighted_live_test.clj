@@ -1,10 +1,18 @@
 (ns tolglow.perf.weighted-live-test
-  (:require [clojure.edn :as edn]
+  (:require [afterglow.render.chain :as chain]
+            [afterglow.render.compute :as compute]
+            [afterglow.render.fields :as fields]
+            [afterglow.render.frame :as frame]
+            [afterglow.render.ir :as ir]
+            [clojure.edn :as edn]
             [clojure.test :refer [deftest is]]
+            [tolglow.perf.native-timing :as native-timing]
             [tolglow.perf.weighted-live :as live]
-            [tolglow.perf.weighted-live.transport :as transport])
+            [tolglow.perf.weighted-live.transport :as transport]
+            [tolglow.show :as show])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute FileAttribute]
+           [java.util.concurrent Callable CancellationException ExecutionException Future FutureTask TimeUnit TimeoutException]))
 
 (deftest a-delayed-render-never-builds-a-queue-of-move-batches
   (let [issued (atom []) send (fn [] (let [r (vec (repeatedly 4 promise))] (swap! issued conj r) r))
@@ -111,4 +119,144 @@
             (is (= (assoc observations :wire wire :receipt-error error
                                        :summary {:show-output-exercised? false})
                    (edn/read-string (slurp (.toFile file))))))))
+      (finally (Files/deleteIfExists file)))))
+
+(defn- submit-fixture!
+  ([dispatch group env] (submit-fixture! dispatch group env :expanded))
+  ([dispatch group env layout] (dispatch group env layout)))
+
+(defn- fixture-task [f]
+  (FutureTask. ^Callable (reify Callable (call [_] (f)))))
+
+(defn- thrown-by [f]
+  (try (f) nil (catch Throwable error error)))
+
+(defn- nested-in? [outer inner]
+  (<= (:start-ns outer) (:start-ns inner) (:end-ns inner) (:end-ns outer)))
+
+(deftest selected-slot-measures-native-submit-and-both-future-overloads-once
+  (let [sink (Object.)
+        foreign-sink (Object.)
+        value (Object.)
+        marker (IllegalStateException. "worker error")
+        success (doto (fixture-task (constantly value)) (.run))
+        pending (fixture-task #(throw (AssertionError. "cancelled task ran")))
+        failed (doto (fixture-task #(throw marker)) (.run))
+        spawned (atom [])
+        dispatch (fn [job env layout]
+                   (swap! spawned conj [job env layout])
+                   job)
+        original submit-fixture!
+        base {:capture :preserved}
+        report
+        (with-redefs [show/render-slot! (fn [runtime _] ((:step runtime)))]
+          (native-timing/observe {:sink sink :first-slot 2 :last-slot 3 :submit-var #'submit-fixture!}
+            (fn []
+              (let [untraced (fn [] (is (identical? success (submit-fixture! dispatch success {}))))
+                    traced (fields/frame-evaluator
+                            (fn [_ _]
+                              (let [^Future ok (submit-fixture! dispatch success {:beat 1})
+                                    ^Future slow (submit-fixture! dispatch pending {} :fixture-frame)
+                                    ^Future bad (submit-fixture! dispatch failed {} :fixture-frame)]
+                                (is (.isDone ok))
+                                (is (identical? value (.get ok)))
+                                (is (identical? value (.get ok 0 TimeUnit/NANOSECONDS)))
+                                (is (instance? TimeoutException (thrown-by #(.get slow 0 TimeUnit/NANOSECONDS))))
+                                (is (false? (.isDone slow)))
+                                (is (.cancel slow false))
+                                (is (.isCancelled slow))
+                                (is (.isDone slow))
+                                (is (instance? CancellationException (thrown-by #(.get slow))))
+                                (let [error (thrown-by #(.get bad 0 TimeUnit/NANOSECONDS))]
+                                  (is (instance? ExecutionException error))
+                                  (is (identical? marker (ex-cause error))))
+                                {:count 1 :outputs {:dimmer {:type :scalar :components 1 :values (double-array [0.5])}}})))
+                    blocks [{:kind :batch :batch {:target-ids [:pixel] :field-request {:group :fixture :env {}}}}]]
+                (show/render-slot! {:sink sink :step untraced} {:slot 1})
+                (show/render-slot! {:sink foreign-sink :step untraced} {:slot 2})
+                (show/render-slot! {:sink sink :step #(traced blocks)} {:slot 3})
+                (show/render-slot! {:sink sink :step untraced} {:slot 4})
+                base))))
+        [{:keys [slot spans]}] (get-in report [:native-material-timing :frames])
+        by-stage (group-by :stage spans)
+        [material] (:deferred-materials by-stage)
+        [host] (:render-slot by-stage)]
+    (is (identical? original submit-fixture!))
+    (is (= base (dissoc report :native-material-timing)))
+    (is (= [3] (mapv :slot (get-in report [:native-material-timing :frames]))))
+    (is (= 3 slot))
+    (is (= [:expanded :expanded :expanded :fixture-frame :fixture-frame :expanded]
+           (mapv peek @spawned)))
+    (is (= [1 2 3] (mapv :job (:native-submit by-stage))))
+    (is (= [1 1 2 2 3] (mapv :job (:native-await by-stage))))
+    (is (= [:returned :returned :timeout :cancelled :failed] (mapv :outcome (:native-await by-stage))))
+    (is (nested-in? host material))
+    (is (every? #(nested-in? material %) (concat (:native-submit by-stage) (:native-await by-stage))))))
+
+(deftest observed-native-result-and-fallback-pack-the-normal-dmx-values
+  (let [sink (Object.)
+        patch (frame/compile-patch [{:id :pixel :universe 1 :address 1 :channels {:dimmer 1}}])
+        cpu (ir/compile-batch {:dimmer {:op :const :value 0.2}})
+        gpu (ir/compile-batch {:dimmer {:op :const :value 0.6}})
+        xyz (double-array [0 0 0])
+        batch (fn [result] [{:kind :batch :batch {:target-ids [:pixel]
+                                                  :field-request {:group {:shader :fixture :cpu-plan cpu :positions xyz}
+                                                                  :env {:result result}}}}])
+        dispatch (fn [_ {:keys [result]} layout]
+                   (is (= :fixture-frame layout))
+                   (if (= result :timeout)
+                     (reify Future
+                       (get [_] (throw (AssertionError. "Expected timed get")))
+                       (get [_ _ _] (throw (TimeoutException. "injected timeout")))
+                       (cancel [_ interrupt?] (is (false? interrupt?)) true)
+                       (isCancelled [_] false)
+                       (isDone [_] false))
+                     (doto (fixture-task #(if (= result :failed)
+                                            (throw (IllegalStateException. "injected failure"))
+                                            (ir/evaluate-batch gpu {} xyz)))
+                       (.run))))
+        status (atom {:active :native-gpu :native-dispatches 0 :cpu-fallbacks 0 :deadline-fallbacks 0})
+        owner {:session dispatch :state status :chains (chain/create-cache) :budget-ns 5000000000}
+        report
+        (with-redefs-fn {#'compute/native (delay {:submit! #'submit-fixture! :status (constantly {})})
+                         #'show/render-slot!
+                         (fn [_ {:keys [result]}]
+                           (let [render (compute/frame-renderer owner (System/nanoTime))
+                                 output (render patch (batch result) {})]
+                             (bit-and 255 (aget ^bytes (get-in output [:universes 1]) 0))))}
+          #(native-timing/observe {:sink sink :first-slot 1 :last-slot 3 :submit-var #'submit-fixture!}
+             (fn []
+               {:dmx (mapv (fn [slot result] (show/render-slot! {:sink sink} {:slot slot :result result}))
+                           [1 2 3] [:success :timeout :failed])})))
+        frames (get-in report [:native-material-timing :frames])]
+    (is (= [153 51 51] (:dmx report)))
+    (is (= [1 2 3] (mapv :slot frames)))
+    (is (= {:active :native-gpu :native-dispatches 1 :cpu-fallbacks 2 :deadline-fallbacks 1}
+           (dissoc @status :last-fallback)))
+    (is (= [:returned :timeout :failed]
+           (mapv (fn [f] (:outcome (first (filter #(= :native-await (:stage %)) (:spans f))))) frames)))))
+
+(deftest native-timing-failure-saves-the-capture-and-leaves-the-default-command-alone
+  (let [file (Files/createTempFile "weighted-native-timing" ".edn" (make-array FileAttribute 0))
+        path (str file)
+        seen (atom [])
+        base {:summary {:show-output-exercised? true}}
+        frames [{:slot 161 :spans [{:stage :native-await :outcome :returned}]}]
+        partial (assoc base :native-material-timing {:frames frames}
+                            :native-material-session {:session {:draws 1}}
+                            :renders [{:slot 162 :ready-at-ms 4050}])
+        matched (update partial :renders conj {:slot 161 :ready-at-ms 4025})
+        run-native! #(live/-main path "20000" "160" "240" "--native-material-timing-ms" "60000")]
+    (try
+      (with-redefs [live/capture (fn [opts] (swap! seen conj opts) (if (seq opts) partial base))]
+        (live/-main path)
+        (is (= [{}] @seen))
+        (is (= base (edn/read-string (slurp path))))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No ready render recorded a returned native material wait"
+                             (run-native!)))
+        (is (= {:pixels 20000 :warmup 160 :slots 240 :native-material-budget-ms 60000} (peek @seen)))
+        (is (= partial (edn/read-string (slurp path)))))
+      (with-redefs [live/capture (constantly matched)]
+        (is (nil? (run-native!)))
+        (is (= matched (edn/read-string (slurp path)))))
       (finally (Files/deleteIfExists file)))))
