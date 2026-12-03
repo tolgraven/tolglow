@@ -24,30 +24,35 @@
 (def default-queue-capacity 1024)
 
 (defn- attach-writer!
-  [runtime {:keys [id queue-capacity before-fold] :or {queue-capacity default-queue-capacity}}
+  [runtime {:keys [id queue-capacity before-fold ::abandon] :or {queue-capacity default-queue-capacity}}
    start fold project]
   (let [queue (ArrayBlockingQueue. (int queue-capacity))
         state (atom nil)
         offered (AtomicLong.) folded (AtomicLong.) refused (AtomicLong.)
         stopping (volatile! false)
         errors (atom [])
+        observer-id [::recorder id]
+        detached (delay
+                   (show/detach-observer! runtime observer-id)
+                   (vreset! stopping true))
         writer (Thread.
                 ^Runnable
                 (fn []
                   (loop []
-                    (let [model (.poll queue 20 TimeUnit/MILLISECONDS)]
-                      (cond
-                        model (do (try (when before-fold (before-fold))
-                                       (swap! state fold model)
-                                       (catch Throwable error
-                                         (swap! errors #(vec (take-last 16 (conj % (ex-message error)))))))
-                                  (.incrementAndGet folded)
-                                  (recur))
-                        ;; A final offer can race the poll's timeout before detach.
-                        (and @stopping (.isEmpty queue)) nil
-                        :else (recur)))))
+                    (if-let [discard! (when (and abandon (not @stopping)) (abandon))]
+                      (do @detached (discard!))
+                      (let [model (.poll queue 20 TimeUnit/MILLISECONDS)]
+                        (cond
+                          model (do (try (when before-fold (before-fold))
+                                         (swap! state fold model)
+                                         (catch Throwable error
+                                           (swap! errors #(vec (take-last 16 (conj % (ex-message error)))))))
+                                    (.incrementAndGet folded)
+                                    (recur))
+                          ;; A final offer can race the poll's timeout before detach.
+                          (and @stopping (.isEmpty queue)) nil
+                          :else (recur))))))
                 (str "tolglow-signal-tracks-" id))
-        observer-id [::recorder id]
         observer {:frame! (fn [committed]
                             (when-let [frame (project (:model committed))]
                               (if (.offer queue frame)
@@ -68,9 +73,7 @@
                       {:signal-tracks/error :already-recording :id id})))
     {:runtime runtime :observer-id observer-id :state state :queue queue :writer writer
      :offered offered :folded folded :refused refused :errors errors
-     :detached (delay
-                 (show/detach-observer! runtime observer-id)
-                 (vreset! stopping true))}))
+     :detached detached}))
 
 (defn attach!
   "Start recording runtime's committed frames. Options as
@@ -124,6 +127,11 @@
                     {:signal-tracks/error :invalid-launch-id})))
   (let [recording (signal-tracks/new-recording (assoc options :attached-to {:kind :run-take}))
         watch (show/watch-run-take! runtime launch-command-id)
+        options (if-let [abandon (::abandon options)]
+                  (assoc options ::abandon (fn []
+                                             (when-let [discard! (abandon)]
+                                               (fn [] ((:release! watch)) (discard!)))))
+                  options)
         window (volatile! nil)
         start (fn [model]
                 (when-not (= (:epoch watch) (:epoch model))
@@ -159,6 +167,18 @@
   "Frames offered, folded and refused so far, and writer errors."
   [{:keys [^AtomicLong offered ^AtomicLong folded ^AtomicLong refused errors]}]
   {:offered (.get offered) :folded (.get folded) :refused (.get refused) :errors @errors})
+
+(defn run-status
+  "The selected recorder's committed boundary and completed run identity.
+  This read does not wait for the take or the writer."
+  [{:keys [window watch] :as recorder}]
+  (when window
+    (let [{:keys [phase instance-id ack]} @window
+          take (when (= :ended phase) (deref (:completion watch) 0 nil))]
+      (cond-> {:phase (if take :ready phase) :frames-dropped (:refused (progress recorder))}
+        instance-id (assoc :instance-id instance-id)
+        take (assoc :take-id (:take-id take))
+        (:message ack) (assoc :message (:message ack))))))
 
 (defn- stop-writer! [{:keys [detached ^Thread writer] :as recorder}]
   @detached
@@ -206,8 +226,10 @@
   "Store a finished bundle in the show, replacing a recording with the same
   ID. Prepares it on the calling thread, outside the lighting owner cycle.
   Returns a receipt promise for preparation rejection or the owner commit."
-  [runtime bundle]
-  (show/submit! runtime :signal-tracks {:op :put :bundle bundle}))
+  ([runtime bundle] (store! runtime bundle {}))
+  ([runtime bundle {:keys [expected-epoch]}]
+   (show/submit! runtime :signal-tracks (cond-> {:op :put :bundle bundle}
+                                         (some? expected-epoch) (assoc :expected-epoch expected-epoch)))))
 
 (defn remove!
   "Remove a stored recording and the tracks only it named. Returns the receipt promise."

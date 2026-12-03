@@ -751,13 +751,18 @@
        :dispatch [:studio/failure (str "Section pattern override: " message)]})))
 
 (defn launch-fx [db cue-id mode on-success & [{:keys [grid command-id gesture-id]}]]
-  (let [cue (cue db cue-id)]
+  (let [cue (cue db cue-id)
+        {:keys [identity capture]} (:run-signals db)
+        armed? (and (= :armed (:phase capture)) (current-show? (:show db) identity)
+                    (= (:session db) (:session-id capture))
+                    (= (wire-id cue-id) (wire-id (:cue-id capture))))]
     (command db "cue/launch"
              (cond-> {:cue-id cue-id
                       :launch (cond-> {:mode (if (= mode "toggle") "persistent" mode)}
                                 (and (= mode "one-shot") (:duration cue)) (assoc :duration (:duration cue))
                                 (and (= mode "one-shot") (not (:duration cue))) (assoc :duration-ms (or (:duration-ms cue) 1000)))}
                grid (assoc :grid grid :command-id command-id)
+               armed? (assoc :signal-capture-id (:id capture))
                gesture-id (assoc :gesture-id gesture-id))
              on-success)))
 (rf/reg-event-fx :studio/launch [(rf/inject-cofx :studio/unique)]

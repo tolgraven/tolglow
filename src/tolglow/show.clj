@@ -793,6 +793,7 @@
                     :output (render/resolve-frame patch [] {:include-values? (not batch?) :compact-values? batch?})
                     :status {}})
       :queue (LinkedBlockingQueue. 256) :cue-release-queue (LinkedBlockingQueue. 256)
+      :run-signal-session (atom nil)
       :signal-writes {:pending (atom #{}) :outcomes (atom [])
                       :executor (delay (Executors/newSingleThreadExecutor
                                         (reify ThreadFactory

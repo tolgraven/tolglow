@@ -125,6 +125,23 @@ A row left behind at a segment boundary is counted as undelivered. A
 different initial transport or transition leaves the remaining rows
 undelivered. The rehearsal must recreate the recorded instance IDs. `:signal-replay` in the result lists what was delivered.
 
+## Record the next launch in Studio
+
+In **Perform**, open **Signal recording**, choose a cue and select the kinds
+of signals to keep. Press **Arm next launch**, then launch that cue from its
+usual pad in the same window. Other cue launches leave the selection armed.
+With launch quantization enabled, the panel shows when the cue is queued.
+Recording begins when the cue fires and includes the end of its release.
+
+When the panel shows a completed take ID, choose **Save recording**. **Saved
+recordings** shows which take the signals belong to, row counts and a per-beat
+summary for each track. A cue that misses or is cancelled before launch reports
+the failure in the panel. You can cancel an armed or active capture there.
+
+A stored recording can be loaded by its displayed recording ID with
+`(tracks/bundle runtime recording-id)` for the capture-only rehearsal described
+below. Keep the matching starting show model and passage when preparing replay.
+
 ## Record a selected run take from the REPL
 
 The runtime's run record gives each cue activation its own take ID. Arm the
@@ -133,6 +150,8 @@ cue launch. The worker starts at the launch's committed frame and keeps
 recording until the instance ends, including any release tail. Human
 parameter writes are limited to that instance, even when two runs of the
 same cue overlap. Source observations come from the show's committed inputs.
+Pass `:sources #{:port :event :control}` with any nonempty subset to limit
+capture to routed signals, audio events or human parameter writes.
 
 ```clojure
 (require '[tolglow.show :as show]
