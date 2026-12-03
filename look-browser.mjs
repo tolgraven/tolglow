@@ -47,6 +47,9 @@ try {
     await pre.filter({hasText: '"budget_use_w"'}).waitFor();
     assert.deepEqual(JSON.parse(await pre.innerText()), expected.look);
     assert.equal(await browserPage.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+    if (screenshot === 'look-frame-next.png') {
+      await pre.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    }
     await browserPage.screenshot({path: join(output, screenshot), animations: 'disabled'});
     reports.push({frame: expected.look.frame, token: envelope.token, look: expected.look});
   }

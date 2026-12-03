@@ -1,0 +1,42 @@
+Picked up JAVA_TOOL_OPTIONS: -Xmx900m -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=/dev/shm/tol850-look.RYKjDN/tmp -Duser.home=/dev/shm/tol850-look.RYKjDN/user
+Picked up JAVA_TOOL_OPTIONS: -Xmx900m -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=/dev/shm/tol850-look.RYKjDN/tmp -Duser.home=/dev/shm/tol850-look.RYKjDN/user
+{:counts {:pixels 2048, :dimmers 48, :pars 48, :movers 64},
+ :boundary
+ "Scheduled virtual-clock owner ticks on the caller, one off-thread look read per new frame. In-memory sink. Excludes plan first compile, encoding, browser, and device IO.",
+ :cues 26,
+ :java "21.0.13+9-1-deb13u2-Debian",
+ :jvm "OpenJDK 64-Bit Server VM",
+ :runs
+ [{:reader? false,
+   :frame-owner
+   {:n 240, :p50-ms 14.130914, :p95-ms 29.794591, :max-ms 132.846932},
+   :reader nil,
+   :deadline-ms 25.0,
+   :deadline-misses 60,
+   :rendered-frame 336}
+  {:reader? true,
+   :frame-owner
+   {:n 240, :p50-ms 17.713253, :p95-ms 32.859939, :max-ms 105.518485},
+   :reader
+   {:n 234, :p50-ms 19.17374, :p95-ms 30.899762, :max-ms 115.991793},
+   :deadline-ms 25.0,
+   :deadline-misses 72,
+   :rendered-frame 336}
+  {:reader? true,
+   :frame-owner
+   {:n 240, :p50-ms 14.036794, :p95-ms 24.424464, :max-ms 89.239468},
+   :reader
+   {:n 235, :p50-ms 14.949097, :p95-ms 28.548823, :max-ms 64.199541},
+   :deadline-ms 25.0,
+   :deadline-misses 37,
+   :rendered-frame 336}
+  {:reader? false,
+   :frame-owner
+   {:n 240, :p50-ms 12.999357, :p95-ms 25.76161, :max-ms 69.76004},
+   :reader nil,
+   :deadline-ms 25.0,
+   :deadline-misses 38,
+   :rendered-frame 336}],
+ :workers 2,
+ :warmup-frames-per-show 96,
+ :universes 18}
