@@ -1208,7 +1208,8 @@
 
 (defn- cue-actions [db]
   (when-let [cell (get-in db [:ui :action-cell])]
-    (let [cue (find-id (get-in db [:server-projection :view :cues]) (:typed-cue-id cell))
+    (let [projection (get-in db [:server-projection :view])
+          cue (find-id (:cues projection) (:typed-cue-id cell))
           occupied? (some? (:typed-cue-id cell))
           clipboard (get-in db [:ui :clipboard])
           assigned (or (get-in db [:ui :assign-cue]) (:id (first (get-in db [:show :cues]))))
@@ -1246,7 +1247,7 @@
                                       :disabled (if (= action :paste) (or (nil? clipboard) occupied?) (nil? cue))
                                       :on-click #(send! [:studio/cue-action action])} [:span icon] title])]
           (when occupied? [button "add-to-saved-macro" "Add to macro" [:studio/macro-picker-open]])
-          (when (and cue (not (and (:operator-only? cue) (events/authored-held? cue))))
+          (when (and cue (not (some #{(:id cue)} (:held-blackout-cue-ids projection))))
             [cue-staging/stage-button db (:id cue)])
           (when-let [error (:error cell)] [:p {:role "alert"} error])
           [:p.small.muted "These actions are also available with Shift + F10 on a focused cell."]])])))

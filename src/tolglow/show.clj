@@ -299,6 +299,7 @@
             :effects (mapv #(assoc (get definitions [% nil]) :categories (registry/definition-categories %))
                             (sort-by (comp str :id) (vals (get-in model [:registry :effects]))))
             :cues (vec (sort-by (comp str :id) (vals (get-in model [:registry :cues]))))
+            :held-blackout-cue-ids (cue-staging/held-blackout-cue-ids model)
             :groups (categories/group-view model)
             :active-instance-order (mapv :id (instance-order/ordered model))
             :effective-instance-order (mapv :id (instance-order/ordered-with-priorities

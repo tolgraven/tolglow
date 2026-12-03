@@ -473,6 +473,20 @@
           (is (= [:rejected :held-cue] ((juxt :status :code) attempt)))
           (is (empty? (running-ids rt :under))))))))
 
+(deftest staging-projection-follows-the-cues-resolved-effect-version
+  (let [mask (post/group-blackout :blackout)
+        ordinary (wash :blackout mud :version 2)
+        pinned (cue :pinned-out 1000 :effect-id :blackout :effect-version 1
+                    :launch-mode :held :selector {:group-id :left})
+        current (cue :current-look 0 :effect-id :blackout :launch-mode :held)]
+    (with-runtime (assoc-in (model [ordinary] [pinned current]) [:registry :versions [:effects :blackout 1]] mask)
+      true
+      (fn [rt]
+        (is (= [:pinned-out] (:held-blackout-cue-ids (show/snapshot rt))))
+        (is (= [:rejected :held-cue]
+               ((juxt :status :code) (accept-or-refuse rt {:op :cue-stage/open :cue-id :pinned-out :source operator}))))
+        (is (= :accepted (:status (accept-or-refuse rt {:op :cue-stage/open :cue-id :current-look :source operator}))))))))
+
 (deftest a-macro-launches-an-owned-slot-only-for-a-human-requester
   (doseq [[origin expected] [[{:adapter :agent :session-id "run"} 0] [{:adapter :web :session-id "studio"} 1]]]
     (with-runtime (model [(wash :under mud) (post/group-blackout :blackout)]

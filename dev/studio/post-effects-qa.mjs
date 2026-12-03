@@ -125,21 +125,30 @@ try {
   assert.ok(!running(await state()), 'Releasing the mouse after the blur launches nothing');
   assert.equal(commands.filter(c => c.includes('instance/end')).length, 2, 'The blur ended the second hold');
 
-  await pad.focus();
-  await page.keyboard.press('Shift+F10');
-  const actions = page.getByRole('dialog', {name: 'Left blackout', exact: true});
-  await actions.waitFor();
-  assert.equal(await actions.getByRole('button', {name: 'Stage and adjust', exact: true}).count(), 0);
-  await page.keyboard.press('Escape');
-  await actions.waitFor({state: 'hidden'});
+  for (const [cueId, name] of [['left-out', 'Left blackout'], ['effect-only-out', 'Effect-only blackout']]) {
+    await page.locator('#cue-grid [data-cue-id="' + cueId + '"]').focus();
+    await page.keyboard.press('Shift+F10');
+    const actions = page.getByRole('dialog', {name, exact: true});
+    await actions.waitFor();
+    assert.equal(await actions.getByRole('button', {name: 'Stage and adjust', exact: true}).count(), 0, name);
+    if (cueId === 'effect-only-out') await capture('06-effect-only-blackout-actions');
+    await page.keyboard.press('Escape');
+    await actions.waitFor({state: 'hidden'});
+  }
 
   const moon = page.locator('#cue-grid [data-cue-id="moon"]');
   await moon.focus();
   await page.keyboard.press('Shift+F10');
   const ordinaryActions = page.getByRole('dialog', {name: 'Moon', exact: true});
-  await ordinaryActions.getByRole('button', {name: 'Stage and adjust', exact: true}).waitFor();
-  await page.keyboard.press('Escape');
+  await ordinaryActions.getByRole('button', {name: 'Stage and adjust', exact: true}).click();
   await ordinaryActions.waitFor({state: 'hidden'});
+  await until(snapshot => snapshot['staged-cues'].some(stage => stage['cue-id'] === 'moon'),
+              'the ordinary cue still stages through the real owner');
+  const stage = page.locator('.cue-stage[aria-label="Staged Moon"]');
+  await stage.scrollIntoViewIfNeeded();
+  await capture('07-ordinary-stage');
+  await stage.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await stage.waitFor({state: 'hidden'});
 
   const liveTab = page.locator('.perform-section-tabs').getByRole('button', {name: /^Live/});
   if (await liveTab.isVisible()) await liveTab.click();

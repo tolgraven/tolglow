@@ -28,12 +28,15 @@
                                             :priority 900 :selector {:fixture-ids right} :swatch "#d9a441"})
         (assoc-in [:registry :cues :left-out] (post/blackout-cue :left-out :blackout {:fixture-ids left}
                                                                  :name "Left blackout"))
+        (assoc-in [:registry :cues :effect-only-out] {:id :effect-only-out :version 1 :name "Effect-only blackout"
+                                                   :effect-id :blackout :launch-mode :held :selector {:fixture-ids left}})
         (update-in [:rig :fixtures] (fn [fixtures]
                                     (mapv #(cond-> % (left-ids (:id %)) (update :groups (fnil conj []) :blackout-side))
                                           fixtures)))
         (assoc-in [:settings :output-response] {:enabled? true :groups {:blackout-side {:release {:ms 2500}}}})
         (assoc-in [:pages :main :cells [0 3]] :left-out)
-        (assoc-in [:pages :main :cells [1 3]] :guard))))
+        (assoc-in [:pages :main :cells [1 3]] :guard)
+        (assoc-in [:pages :main :cells [2 3]] :effect-only-out))))
 
 (defn- operator-command! [host command]
   (let [ack (deref (show/submit! host (assoc command :source {:adapter :repl :session-id "post-effects-qa"})) 5000 {})]

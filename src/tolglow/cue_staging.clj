@@ -147,6 +147,16 @@
           (when (= version (:version current)) current)))
     (get-in model [:registry :effects (:effect-id cue)])))
 
+(defn held-blackout-cue-ids
+  "Cues whose resolved definitions require a held pad instead of staging."
+  [model]
+  (->> (vals (get-in model [:registry :cues]))
+       (keep (fn [cue]
+               (when (operator-owned/momentary-blackout? cue (effect-definition model cue))
+                 (:id cue))))
+       (sort-by str)
+       vec))
+
 (defn- current? [model {:keys [cue-id cue-version effect-version]}]
   (let [cue (get-in model [:registry :cues cue-id])]
     (and cue (= cue-version (:version cue)) (= effect-version (:version (effect-definition model cue))))))
