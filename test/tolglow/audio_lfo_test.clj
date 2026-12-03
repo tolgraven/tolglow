@@ -326,6 +326,13 @@
                 (if (zero? n) -1 (do (System/arraycopy bytes @position out offset n) (swap! position + n) n))))
      :close! #(swap! closed inc)}))
 
+(defn- gated-pcm-source [bytes blocks closed]
+  (let [source (pcm-source bytes 800 closed)]
+    (assoc source :read! (fn [buffer offset length]
+                           (if (= :eof (.take blocks))
+                             -1
+                             ((:read! source) buffer offset length))))))
+
 (def ^:private wash
   {:id :wash :version 1 :category :light
    :params {:level {:type :number :default 0.0 :bounds [0.0 1.0]}}
@@ -405,18 +412,16 @@
   (let [blocks (LinkedBlockingQueue.)
         closed (atom 0)
         bytes (fixtures/pcm16-bytes (fixtures/passage :delay-synth {:sample-rate 8000.0 :bpm 120.0 :bars 2}))
-        source (pcm-source bytes 800 closed)
-        controlled (assoc source :read! (fn [buffer offset length]
-                                         (if (= :eof (.take blocks))
-                                           -1
-                                           ((:read! source) buffer offset length))))
-        rt (capture-runtime {:audio-options {:open-source! (constantly controlled)}})
+        model (control/new-show {:time-ms 5000.0
+                                 :transport {:playing? true :bpm 120.0 :beat 18.0 :time-ms 5000.0}})
+        rt (capture-runtime {:model model
+                             :audio-options {:open-source! (fn [_] (gated-pcm-source bytes blocks closed))}})
         entered (promise)
         release (promise)
         finish-job shape/finish-job]
     (try
-      (at! rt 0.0 :command {:op :audio-lfo/configure :lfo-id :bass
-                           :config (assoc settings :band :full :window {:beats 1})})
+      (at! rt 5000.0 :command {:op :audio-lfo/configure :lfo-id :bass
+                              :config (assoc settings :band :full :window {:beats 1})})
       (with-redefs [shape/finish-job (fn [job]
                                      (deliver entered (:window job))
                                      (deref release 5000 nil)
@@ -427,19 +432,52 @@
                                                (show/audio-callbacks rt))]
           (dotimes [_ 11] (.offer blocks :block))
           (is (= 8.0 (:start-beat (deref entered 5000 nil))))
-          (at! rt 10.0 :command {:op :show/restart})
+          (at! rt 5010.0 :command {:op :show/restart})
           (is (= 1 (:epoch (show/snapshot rt))))
           (is (= (:run-id handle) (capture/active-run-id owner)))
           (deliver release true)
           (.offer blocks :eof)
-          (is (= :completed (:status (deref (:result handle) 5000 nil))))
-          (show/tick! rt 10.0)
+          (let [result (deref (:result handle) 5000 nil)]
+            (is (= :completed (:status result)) (pr-str (select-keys result [:status :error]))))
+          (show/tick! rt 5010.0)
           (is (= {:status :waiting :commits 0}
                  (select-keys (lfo/lfo-view (:model @(:state rt)) :bass) [:status :commits])))))
       (finally
         (deliver release true)
         (.offer blocks :eof)
         (show/stop! rt)))))
+
+(deftest temporarily-fenced-shape-specs-keep-the-same-captures-sequence
+  (let [blocks (LinkedBlockingQueue.)
+        closed (atom 0)
+        bytes (fixtures/pcm16-bytes (fixtures/passage :delay-synth {:sample-rate 8000.0 :bpm 120.0 :bars 2}))
+        manager (capture/create-manager {:now-ms (constantly 2000.0)
+                                         :open-source! (fn [_] (gated-pcm-source bytes blocks closed))})
+        specs (lfo/extractor-specs (configured (assoc settings :band :full :window {:beats 1})))
+        fenced? (atom false)
+        observed-fence (promise)
+        first-shape (promise)
+        results (atom [])
+        handle (capture/start! manager {:default? true :sample-rate 8000.0 :block-frames 400}
+                               {:events! identity
+                                :clock! (constantly {:playing? true :bpm 120.0 :beat 0.0 :time-ms 0.0})
+                                :shape-specs! #(if @fenced? (do (deliver observed-fence true) nil) specs)
+                                :shapes! (fn [{:keys [bass]}] (swap! results conj bass) (deliver first-shape bass))})]
+    (try
+      (dotimes [_ 11] (.offer blocks :block))
+      (is (= 1 (:seq (deref first-shape 5000 nil))))
+      (reset! fenced? true)
+      (.offer blocks :block)
+      (is (true? (deref observed-fence 5000 nil)))
+      (reset! fenced? false)
+      (dotimes [_ 20] (.offer blocks :block))
+      (.offer blocks :eof)
+      (is (= :completed (:status (deref (:result handle) 5000 nil))))
+      (is (= [1 2] (mapv :seq @results)))
+      (is (= [[0.0 1.0] [2.0 3.0]] (mapv (comp (juxt :start-beat :end-beat) :window) @results)))
+      (finally
+        (.offer blocks :eof)
+        (capture/close! manager)))))
 
 (deftest restored-shows-take-the-next-window-from-their-new-capture
   (doseq [legacy? [false true]]

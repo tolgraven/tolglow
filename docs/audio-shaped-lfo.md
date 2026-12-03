@@ -69,6 +69,8 @@ extractor spec's digest and the generation that opened its window. Changing
 extraction settings discards the open window. The owner rejects results from
 earlier generations, including after switching back to a previous band or
 removing and recreating an LFO. Morph-only edits leave the generation intact.
+A restarted show closes the old owner's open window and waits for a new one
+on the active capture.
 
 ## How it morphs
 

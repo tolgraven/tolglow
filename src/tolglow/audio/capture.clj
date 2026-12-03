@@ -400,11 +400,15 @@
                                    :discontinuity? (or possible-overflow? (pos? lost) (pos? discarded))}
                             specs (when-let [specs! (:shape-specs! callbacks)]
                                     (try (specs!) (catch Exception _ nil)))
-                            ;; End the previous owner's open window without restarting the capture.
+                            usable-specs? (map? specs)
+                            ;; A fenced callback returns nil during rebind. Keep the sequence, but
+                            ;; end the open window before the next owner supplies usable specs.
                             shape-block (cond-> block
-                                          (and shape-owner (not (identical? shape-owner callbacks)))
+                                          (and @shape-state (not (identical? shape-owner callbacks)))
                                           (assoc :discontinuity? true))
-                            [bank jobs] (advance-shapes @shape-state specs shape-block)
+                            [bank jobs] (if usable-specs?
+                                          (advance-shapes @shape-state specs shape-block)
+                                          [@shape-state []])
                             captured (waveforms/capture-block @capture-state block)
                             history (waveforms/capture-block @history-state block)
                             waveform (waveforms/capture-view captured)
@@ -455,7 +459,7 @@
                             (let [published (analysis/publish! subscriptions events)]
                               (update-public! manager run update-in [:metrics :subscriber-errors] + (count (:errors published))))))
                         (if (:eof? read) {:status :completed :analyzer-state state}
-                            (recur (+ cursor n) state timing-valid? callbacks)))))))))
+                            (recur (+ cursor n) state timing-valid? (when usable-specs? callbacks))))))))))
           (catch Throwable error
             {:status (if @(:cancelled? run) :stopped :error)
              :error (when-not @(:cancelled? run) (error-data error)) :analyzer-state @last-analyzer}))]
