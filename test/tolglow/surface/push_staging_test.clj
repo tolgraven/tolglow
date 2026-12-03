@@ -685,3 +685,95 @@
               (is (= [:cue-stage/open :cue-stage/launch] (owner-ops commands)))
               (is (= [0.25] (mapv #(get-in % [:params :level]) (instances runtime))))
               (is (empty? (:errors (session/snapshot device)))))))))))
+
+
+(deftest a-held-touch-can-edit-after-delayed-stage-admission
+  (doseq [kind [:push-2 :push-3] stale-reading? [false true]]
+    (testing (str (name kind) ", stale read " stale-reading?)
+      (with-capture kind :off {:capture-clock? true}
+        (fn [{:keys [runtime time delay-next commands device views] :as capture}]
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture touch-down detent)
+              (is (= [:cue-stage/open] (owner-ops commands)))
+              (let [stale ((get-in device [:options :model!]))]
+                (show/tick! runtime (swap! time inc))
+                (session/refresh! (cond-> device stale-reading?
+                                    (assoc-in [:options :model!] (constantly stale)))))
+              (is (= 0.25 (stage-level runtime)))
+              (is (empty? (instances runtime)))
+              (send! capture detent)
+              (is (= 0.375 (stage-level runtime)))
+              (is (= 0.375 (get-in (peek @views) [:parameters 0 :value])))
+              (send! capture pad-up touch-up)
+              (is (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch]
+                     (owner-ops commands)))
+              (is (= [0.375] (mapv #(get-in % [:params :level]) (instances runtime))))
+              (is (= [{:before 0.25 :after 0.375}]
+                     (into [] (comp (filter :parameter) (map #(select-keys % [:before :after])))
+                           (:nodes (show/operator-history runtime)))))
+              (is (empty? (:errors (session/snapshot device)))))))))))
+
+
+(deftest a-touch-before-open-cannot-edit-a-released-or-retired-stage
+  (doseq [kind [:push-2 :push-3] finish [:pad-release :encoder-release :delete :external-cancel]]
+    (testing (str (name kind) " " (name finish))
+      (with-capture kind :off {:capture-clock? true}
+        (fn [{:keys [runtime time delay-next commands device] :as capture}]
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture touch-down detent)
+              (case finish
+                :pad-release (send! capture pad-up)
+                :encoder-release (send! capture touch-up)
+                :delete (send! capture delete-down delete-up pad-up)
+                :external-cancel nil)
+              (is (= [:cue-stage/open] (owner-ops commands)))
+              (show/tick! runtime (swap! time inc))
+              (when (= :external-cancel finish)
+                (is (= :accepted (:status (cancel-from-repl! capture (first (show/staged-cues runtime)))))))
+              (session/refresh! device)
+              (send! capture detent pad-up touch-up)
+              (is (= (case finish
+                       (:pad-release :encoder-release) [:cue-stage/open :cue-stage/launch]
+                       :delete [:cue-stage/open :cue-stage/cancel]
+                       :external-cancel [:cue-stage/open])
+                     (owner-ops commands)))
+              (is (= (if (#{:pad-release :encoder-release} finish) [0.25] [])
+                     (mapv #(get-in % [:params :level]) (instances runtime))))
+              (is (empty? (show/staged-cues runtime)))
+              (is (empty? (:nodes (show/operator-history runtime))))
+              (is (empty? (:errors (session/snapshot device)))))))))))
+
+
+
+(deftest stale-cue-cannot-acquire-a-held-touch-or-launch
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-capture kind :off {:capture-clock? true}
+        (fn [{:keys [runtime time delay-next device commands enqueue!] :as capture}]
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture touch-down)
+              (show/tick! runtime (swap! time inc))
+              (let [page (get-in @(:state runtime) [:model :pages :main])
+                    envelope (select-keys (show/snapshot runtime) [:show-id :epoch])]
+                (doseq [command [{:op :page/put :page (assoc page :cells {}) :command-id "clear-page"}
+                                 {:op :cue/delete :cue-id :ember :command-id "delete-ember"}]]
+                  (let [receipt (enqueue! :command (merge envelope command {:source {:adapter :repl}}))]
+                    (show/tick! runtime (swap! time inc))
+                    (is (= :accepted (:status (deref receipt 1000 nil)))))))
+              (is (= :stale (:status (first (show/staged-cues runtime)))))
+              (session/refresh! device)
+              (send! capture detent pad-up touch-up)
+              (is (= [:cue-stage/open :cue-stage/launch] (owner-ops commands)))
+              (is (= :rejected (get-in (peek @commands) [:ack :status])))
+              (is (empty? (instances runtime)))
+              (is (empty? (:nodes (show/operator-history runtime))))
+              (is (empty? (:errors (session/snapshot device)))))))))))
