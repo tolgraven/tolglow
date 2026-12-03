@@ -1043,6 +1043,63 @@
         (is (empty? (capture-instances rt))))
       (finally (show/stop! rt)))))
 
+(deftest restart-readback-keeps-a-held-note-on-the-confirmed-capture-host
+  (let [{:keys [rt ls manager] :as f} (fixture)
+        owner-blocked (promise)
+        release-owner (promise)
+        inspect-blocked (promise)
+        release-inspect (promise)
+        emit! session/emit!]
+    (try
+      (let [[host] (sent! f)
+            run (:active @(:state manager))
+            request! (get-in @(:resources run) [:live :transport :request!])]
+        (is (= :executed (:status (show/focus-capture! rt {:handoff? true}))))
+        ;; Park periodic polling so the barrier holds only the fresh inspect
+        ;; scheduled by rebind, after invalidating the unsent Lighting handoff.
+        (reset! (:next-poll run) Long/MAX_VALUE)
+        (let [drained (promise)]
+          (is (session/enqueue-io! manager run #(deliver drained true)))
+          (is (true? (deref drained 5000 false))))
+        (swap! (:resources run) assoc-in [:live :transport :request!]
+               (fn [handle id op args]
+                 (when (and (= :inspect op) (not (realized? inspect-blocked)))
+                   (deliver inspect-blocked true)
+                   (is (true? (deref release-inspect 10000 false))))
+                 (request! handle id op args)))
+        (with-redefs [session/emit! (fn [m run event]
+                                     (when (and (identical? m manager) (= :surface/mode (:type event))
+                                                (= :lighting (:mode event)) (not (realized? owner-blocked)))
+                                       (deliver owner-blocked true)
+                                       (is (true? (deref release-owner 10000 false))))
+                                     (emit! m run event))]
+          (is (:accepted? (show/sync-action! rt :handoff {:mode :lighting})))
+          (is (true? (deref owner-blocked 5000 false)))
+          (let [reply (show/submit! rt {:op :show/restart :command-id "capture-restart"})]
+            (show/tick! rt 5000)
+            (is (= :accepted (:status (deref reply 5000 {})))))
+          (deliver release-owner true)
+          (is (true? (deref inspect-blocked 5000 false)))
+          (is (:accepted? (note! f :note-on 36)))
+          (at! f 12)
+          (at! f 13)
+          (is (= [[:red :live-capture-clip]] (capture-instances rt)))
+          (deliver release-inspect true)
+          (await-companion! f 14 #(and (= (:track-id host) (:capture-host %)) (:capture-playing? %)))
+          (at! f 15)
+          (is (= :live (:mode @ls) (get-in (sync/export-state manager) [:config :live :mode])))
+          (is (= [[:red :live-capture-clip]] (capture-instances rt))
+              "Fresh confirmed playback keeps the new epoch's held note")
+          (is (:accepted? (note! f :note-off 36)))
+          (at! f 16)
+          (at! f 17)
+          (is (empty? (capture-instances rt)) "The clip's note-off still releases it")))
+      (finally
+        (deliver release-owner true)
+        (deliver release-inspect true)
+        (show/stop! rt)))))
+
+
 (deftest setup-keeps-addresses-allocated-while-the-companion-answers
   (let [{:keys [rt] :as f} (fixture)
         entered (promise)

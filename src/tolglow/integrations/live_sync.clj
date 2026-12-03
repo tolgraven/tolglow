@@ -297,6 +297,53 @@
           max-progress (+ 1/4 (* 999 (/ elapsed-ms 60000.0)))]
       (> (- (:beat current) (:beat previous)) max-progress))))
 
+(defn- surface-changed! [manager run mode]
+  (when-let [changed! (:surface-mode! (run-callbacks run))]
+    (try
+      (changed! mode)
+      (catch Exception error
+        (let [details (error-data error)]
+          (swap! (:state manager) assoc :last-error details)
+          (emit! manager run {:type :sync/error :error details}))))))
+
+(defn- current-handoff? [run]
+  (= *input-generation* @(:binding-generation run)))
+
+(defn- with-handoff-mode [state bridge mode]
+  (-> state
+      (assoc :bridge bridge)
+      (assoc-in [:config :live :mode] mode)))
+
+(defn- commit-handoff! [manager run mode envelope]
+  (locking (:lock manager)
+    (let [state (:state manager)
+          previous @state
+          bridge (:bridge previous)
+          step (ableton/handoff bridge mode envelope)]
+      (when (current-handoff? run)
+        (swap! state with-handoff-mode (:state step) mode)
+        ;; Show publication invalidates inputs without taking the manager lock.
+        ;; Restore these two fields before the replacement binding can use them.
+        (if (current-handoff? run)
+          step
+          (do (swap! state with-handoff-mode bridge (get-in previous [:config :live :mode]))
+              nil))))))
+
+(defn- apply-handoff! [manager run mode envelope & [defer-capture-feedback?]]
+  (when-let [result (commit-handoff! manager run mode envelope)]
+    (when (and envelope (current-handoff? run))
+      (commands! manager run (:commands result)))
+    (doseq [event (:events result) :while (current-handoff? run)]
+      (emit! manager run event))
+    (when (and (not defer-capture-feedback?) (current-handoff? run))
+      (surface-changed! manager run mode))
+    result))
+
+(defn- reconcile-handoff! [manager run mode]
+  (when-not (= mode (get-in @(:state manager) [:config :live :mode]))
+    (let [envelope (when-let [envelope! (:envelope! (run-callbacks run))] (envelope!))]
+      (apply-handoff! manager run mode envelope true))))
+
 (defn- reject-handoff! [manager run id code]
   (let [receipt {:id id :status :rejected :error {:code code}}]
     (remember-handoff! manager id receipt)
@@ -315,6 +362,9 @@
        (reject-handoff! manager run id rejection)
        (try
          (swap! (:state manager) assoc :last-handoff-id id)
+         ;; A rejected enqueue did not supersede any interrupted request.
+         ;; Record admitted intent before callbacks can coincide with rebind.
+         (reset! (:pending-handoff run) id)
          (when on-admit!
            ;; An older initial status sample cannot initiate a second handoff.
            (reset! (:setup-mode? run) true)
@@ -324,9 +374,13 @@
          ;; companion opens its MIDI gate.
          (finally (deliver ready true)))))))
 
-(defn- process-status! [manager run result at-ms round-trip-ms polled?]
+(defn- process-status! [manager run result at-ms round-trip-ms request-op]
   (let [{:keys [config] previous :recording} @(:state manager) source (get-in config [:live :source-id])
         transport (:clock result)
+        mode (some-> (:mode result) keyword)
+        pending-readback? (= ::inspect-mode @(:pending-handoff run))
+        ;; Unsolicited status may have been sent before the handoff.
+        readback-mode (when (and pending-readback? (= :inspect request-op) (#{:live :lighting} mode)) mode)
         recording (assoc result :sampled-at-ms at-ms :round-trip-ms round-trip-ms)]
     (when-not (and (map? result) (finite? at-ms) (<= 0 at-ms)
                    (finite? round-trip-ms) (<= 0 round-trip-ms)
@@ -334,7 +388,7 @@
                    (or (nil? transport) (and (map? transport) (finite? (:bpm transport)) (pos? (:bpm transport)))))
       (fail! :invalid-live-status "Invalid Live status timing"))
     (when transport
-      (let [sample (when (and polled? (finite? (:beat transport)))
+      (let [sample (when (and request-op (finite? (:beat transport)))
                      {:at-ms at-ms :round-trip-ms round-trip-ms :beat (:beat transport)})
             previous @(:polled-position run)
             clock (merge transport {:type :clock :kind :ableton-live :source-id source :time-ms at-ms
@@ -342,8 +396,9 @@
         (apply-clock! manager run (cond-> clock (forward-jump? previous sample) (assoc :discontinuity? true)))
         (when (or sample (:discontinuity? transport))
           (reset! (:polled-position run) sample))))
-    (when (and (:mode result) (compare-and-set! (:setup-mode? run) false true)
-               (not= (keyword (:mode result)) (get-in config [:live :mode])))
+    (when (and (not pending-readback?) (:mode result)
+               (compare-and-set! (:setup-mode? run) false true)
+               (not= mode (get-in config [:live :mode])))
       (send-handoff! manager run (get-in config [:live :mode])))
     (when-let [rack (get-in result [:destination :rack-device-index])]
       (let [pair [(:destination-id result) rack]]
@@ -355,8 +410,18 @@
     (when (and (true? (get-in result [:capabilities :observe-parameters?]))
                (compare-and-set! (:setup-watchers? run) false true))
       (update-parameter-watchers! manager run))
-    (swap! (:state manager) (fn [state] (assoc state :previous-recording (:recording state) :recording recording
-                                              :capture-disconnected? false)))
+    (let [changed? (when readback-mode (reconcile-handoff! manager run readback-mode))]
+      (swap! (:state manager) (fn [state] (assoc state :previous-recording (:recording state) :recording recording
+                                                :capture-disconnected? false)))
+      ;; Capture's notification consults the companion status to decide
+      ;; whether an already-playing clip will still deliver its note-offs.
+      (when readback-mode
+        (when (and changed? (current-handoff? run))
+          (surface-changed! manager run readback-mode))
+        ;; Keep the readback intent if any callback triggered another restart.
+        (locking (:lock manager)
+          (when (current-handoff? run)
+            (reset! (:pending-handoff run) nil)))))
     (when (and (:capture-host previous) (contains? result :capture-host)
                (not= (:capture-host previous) (:capture-host result)))
       (emit! manager run {:type :live/capture-return-lost :reason :capture-host-changed}))
@@ -375,26 +440,6 @@
             result (bridge-step! manager #(ableton/midi->commands % event (assoc envelope :source source) instance))]
         (doseq [notice (:events result)] (emit! manager run notice))
         (commands! manager run (:commands result))))))
-
-(defn- surface-changed! [manager run mode]
-  (when-let [changed! (:surface-mode! (run-callbacks run))]
-    (try
-      (changed! mode)
-      (catch Exception error
-        (let [details (error-data error)]
-          (swap! (:state manager) assoc :last-error details)
-          (emit! manager run {:type :sync/error :error details}))))))
-
-(defn- apply-handoff! [manager run mode envelope]
-  (let [result (locking (:lock manager)
-                 (let [result (ableton/handoff (:bridge @(:state manager)) mode envelope)]
-                   (swap! (:state manager) #(-> %
-                                                (assoc :bridge (:state result))
-                                                (assoc-in [:config :live :mode] mode)))
-                   result))]
-    (when envelope (commands! manager run (:commands result)))
-    (doseq [event (:events result)] (emit! manager run event))
-    (surface-changed! manager run mode)))
 
 (defn- receive-handoff! [manager run {:keys [mode envelope request-id]}]
   (when-not (#{:lighting :live} mode)
@@ -443,7 +488,7 @@
 (defn- receive-response! [manager run {:keys [op response status-version time-ms round-trip-ms payload disconnected?]}]
   (when (and (= :executed (:status response)) (#{:inspect :configure-destination} op))
     (if (= status-version @(:status-version run))
-      (process-status! manager run (:result response) time-ms round-trip-ms true)
+      (process-status! manager run (:result response) time-ms round-trip-ms op)
       (swap! (:state manager) update-in [:metrics :stale-live-statuses] (fnil inc 0))))
   (when (= :executed (:status response))
     (case op
@@ -458,12 +503,15 @@
     ;; The companion refused or lost a handoff to Live: Tolglow takes the
     ;; surface back, so both sides agree on lighting. A lost one also tells
     ;; the companion, once.
-    (when (and (not= :executed (:status response)) (= :live (some-> (:mode payload) name keyword))
+    (when (and (current-handoff? run)
+               (not= :executed (:status response)) (= :live (some-> (:mode payload) name keyword))
                (= :live (get-in @(:state manager) [:config :live :mode]))
                (= (:id response) (:last-handoff-id @(:state manager))))
       (apply-handoff! manager run :lighting (some-> (:envelope! (run-callbacks run)) (apply [])))
-      (when (= :indeterminate (:status response))
-        (send-handoff! manager run :lighting)))))
+      (when (and (= :indeterminate (:status response)) (current-handoff? run))
+        (send-handoff! manager run :lighting)))
+    (when (and (#{:executed :rejected} (:status response)) (current-handoff? run))
+      (swap! (:pending-handoff run) #(when-not (= % (:id response)) %)))))
   (when (#{:place-in-arrangement :describe-selected-parameter :watch-parameters} op)
     (swap! (:state manager) assoc :last-execution response))
   (if (= :inspect op)
@@ -477,7 +525,7 @@
 (defn- receive! [manager run event at]
   (case (:type event)
     :midi/control (midi-control! manager run (update (:event event) :time-ms #(or % at)))
-    :live/status (do (process-status! manager run (:status event) (get event :time-ms at) (get event :round-trip-ms 0.0) false)
+    :live/status (do (process-status! manager run (:status event) (get event :time-ms at) (get event :round-trip-ms 0.0) nil)
                      (swap! (:status-version run) inc))
     (:live/parameter :live/parameter-error) (receive-parameter! manager run event)
     :live/forget-parameter (do (swap! (:state manager) update-in [:config :live :observed-parameters] dissoc (:id event))
@@ -507,7 +555,8 @@
 
 (defn- run-state []
   {:status-version (atom 0) :parameter-generation (atom nil) :setup-watchers? (atom false) :setup-mode? (atom false) :mirrored-pair (atom nil)
-   :poll-pending? (atom false) :next-poll (atom 0) :callback-ids (atom []) :polled-position (atom nil)})
+   :poll-pending? (atom false) :next-poll (atom 0) :callback-ids (atom []) :polled-position (atom nil)
+   :pending-handoff (atom nil)})
 
 (defn- tick! [manager run now]
   (when (and (:live @(:resources run)) (>= now @(:next-poll run))
@@ -524,7 +573,11 @@
                 (live-request! manager run (str (UUID/randomUUID)) :configure-destination pairing)))
     :rebind (do (reset! (:callback-ids run) []) (reset! (:poll-pending? run) false)
                 (reset! (:polled-position run) nil)
-                (reset! (:setup-watchers? run) false) (reset! (:parameter-generation run) nil))
+                (reset! (:setup-watchers? run) false) (reset! (:parameter-generation run) nil)
+                (when @(:pending-handoff run)
+                  (reset! (:pending-handoff run) ::inspect-mode)
+                  (reset! (:setup-mode? run) true)
+                  (reset! (:next-poll run) 0)))
     :stopping (do (when (:live @(:resources run))
                     (swap! (:state manager) assoc :recording nil :previous-recording nil)
                     (emit! manager run {:type :live/capture-return-lost :reason :sync-stopped}))
