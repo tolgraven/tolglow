@@ -2,6 +2,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
 const { liveSet } = require("./live_set_fixture.js");
 const { createBridge, loopbackUrl } = require("../../../resources/devices/ableton-live/node_bridge.js");
 
@@ -59,6 +61,10 @@ test("timeout is indeterminate, duplicate is not retried, and late receipt can r
 });
 
 const fractionalBeat = 512 + 1 / 960;
+const legacyContext = { module: { exports: {} } };
+const sessionSource = readFileSync(require.resolve("../../../resources/devices/ableton-live/live_session.js"), "utf8");
+runInNewContext("Math.fround = undefined;\n" + sessionSource, legacyContext);
+const LegacySession = legacyContext.module.exports.Session;
 const placementCases = [
   { label: "a missing copy", beat: 16.375, copy: () => {} },
   { label: "a neighboring MIDI tick", beat: fractionalBeat,
@@ -68,12 +74,17 @@ const placementCases = [
   { label: "two concurrent copies on the same track", beat: 16.375,
     copy: (duplicate, source, beat, other) => { duplicate(source, beat); duplicate(other, beat + 8); } },
   { label: "the requested copy with Live's float beat", beat: fractionalBeat, executed: true,
+    copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat)) },
+  { label: "a float tie that rounds down to the even value", beat: 512 + 1 / 32768, executed: true,
+    copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat)) },
+  { label: "a float tie that rounds up to the even value", beat: 512 + 3 / 32768, executed: true,
     copy: (duplicate, source, beat) => duplicate(source, Math.fround(beat)) }
 ];
 
 for (const placement of placementCases) {
   test(`place-clip checks ${placement.label} through loopback`, async () => {
     const live = liveSet({ tracks: [{ name: "Tolglow run a", clip: true }, { name: "Another track", clip: true }] });
+    Object.setPrototypeOf(live.session, LegacySession.prototype);
     const [track, otherTrack] = live.song.tracks;
     const edited = track.slots[0].clip;
     const other = otherTrack.slots[0].clip;

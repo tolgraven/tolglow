@@ -64,6 +64,20 @@
   function fault(code, message) { var e = new Error(message); e.code = code; throw e; }
   function finite(n) { return typeof n === "number" && isFinite(n); }
   function integer(n, lo, hi) { return finite(n) && Math.floor(n) === n && n >= lo && n <= hi; }
+  // LiveAPI uses binary32 beats. Legacy Max [js] uses ES5, so round here
+  // with the float's spacing and use ties-to-even at the midpoint.
+  function liveBeatFloat(beat) {
+    var upper = Math.pow(2, 128);
+    if (!finite(beat) || beat < 0 || beat >= upper) return NaN;
+    var magnitude = Math.max(beat, Math.pow(2, -126));
+    var scale = Math.pow(2, Math.floor(Math.log(magnitude) / Math.LN2));
+    if (magnitude < scale) scale /= 2;
+    else if (magnitude >= scale * 2) scale *= 2;
+    var spacing = scale / Math.pow(2, 23), units = beat / spacing, lower = Math.floor(units);
+    var fraction = units - lower;
+    var rounded = (lower + (fraction > 0.5 || (fraction === 0.5 && lower % 2 !== 0) ? 1 : 0)) * spacing;
+    return rounded < upper ? rounded : NaN;
+  }
   function scalar(value) { return Array.isArray(value) ? value[0] : value; }
   function ids(value) {
     var out = [], i;
@@ -677,7 +691,8 @@
   Session.prototype.placeClip = function (payload, mark) {
     var track = this.track(payload["track-id"], payload["expected-name"]), clip = this.clip(payload["clip-id"]), self = this;
     var beat = payload["arrangement-beat"], length = Number(this.read(clip, "length"));
-    if (!finite(beat) || beat < 0 || !finite(Math.fround(beat)) || !finite(length) || length <= 0)
+    var roundedBeat = liveBeatFloat(beat);
+    if (!finite(roundedBeat) || !finite(length) || length <= 0)
       fault("placement-range", "Use a nonnegative arrangement beat and a source clip of known length");
     var onTrack = ids(track.get("clip_slots")).some(function (id, i) {
       return !!self.read(self.object({id: id}), "has_clip") && Number(self.object(self.slotPath(track, i) + " clip").id) === Number(clip.id);
@@ -704,7 +719,7 @@
     var placed = this.object({id: added[0]});
     var start = this.read(placed, "start_time"), end = this.read(placed, "end_time");
     // LiveAPI's destination_time and start_time are 32-bit floats.
-    if (!this.read(placed, "is_midi_clip") || (start !== beat && start !== Math.fround(beat)) ||
+    if (!this.read(placed, "is_midi_clip") || (start !== beat && start !== roundedBeat) ||
         !finite(end) || end <= start || this.placementClipKey(placed) !== source)
       fault("placement-unconfirmed", unconfirmed);
     return {"arrangement-beat": beat};
