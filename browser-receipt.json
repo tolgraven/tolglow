@@ -1,0 +1,65 @@
+{
+  "tolglow": "ad05793df13c1e10b4e925a2349ed005ae5a362d",
+  "afterglow": "b191f62a1a4f48bf97af9c85d461fa2254aa32e6",
+  "bundleHash": "cbb8a262da7031a996f3d2efcbd9b5550c8fcbf07da9c6e622bd0036340e84aa",
+  "older": {
+    "id": "1796329232329-380e5c10-ce69-4422-8881-0f9397267d0d",
+    "captured-at-ms": 1796329232329,
+    "bytes": 20965
+  },
+  "newer": {
+    "id": "1796329236660-42a77f6b-5d39-44a4-8c93-49456deb292e",
+    "captured-at-ms": 1796329236660,
+    "bytes": 21641
+  },
+  "before": [
+    0.76,
+    0.78,
+    1,
+    [
+      [
+        0,
+        null
+      ],
+      [
+        1,
+        0
+      ]
+    ]
+  ],
+  "afterOlder": [
+    0.32,
+    0.25,
+    1,
+    [
+      [
+        0,
+        null
+      ],
+      [
+        1,
+        0
+      ]
+    ]
+  ],
+  "afterNewer": [
+    0.76,
+    0.78,
+    1,
+    [
+      [
+        0,
+        null
+      ],
+      [
+        1,
+        0
+      ]
+    ]
+  ],
+  "restoreRequests": 2,
+  "recordingFrames": 84,
+  "errors": [],
+  "desktopWidth": 1040,
+  "mobileWidth": 390
+}
