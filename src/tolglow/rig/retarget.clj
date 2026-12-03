@@ -190,7 +190,7 @@
                         :else :untargeted)
             role (when (sequential? heads) (role-of role-groups heads))
             lifted-effect (dissoc effect :targets)
-            lifted-cue (cond-> (dissoc cue :selector :effect-version)
+            lifted-cue (cond-> (dissoc cue :selector)
                          role (assoc :selector (roles/selector role))
                          (= :all heads) (assoc :selector :all))
             leftover (filter ids (identifier-values [lifted-cue lifted-effect]))]
@@ -230,9 +230,13 @@
                (empty? (compiler/definition-errors :cues dark-cue {:publication? true})))
       {:effect dark-effect :cue dark-cue})))
 
+(defn- suffixed-id [id suffix]
+  (let [text (str (label id) suffix)]
+    (if (string? id) text (keyword text))))
+
 (defn- unused-id [taken base]
   (some #(when-not (taken (label %)) %)
-        (cons base (map #(keyword (str (label base) "-" %)) (range 2 1000)))))
+        (cons base (map #(suffixed-id base (str "-" %)) (iterate inc 2)))))
 
 (defn- lift-definitions [{:keys [source] :as env}]
   (reduce (fn [acc source-cue]
@@ -286,6 +290,64 @@
 (defn- target-model-of [target]
   (if (keyword? target) (reference/model target) target))
 
+(defn- definition-names [registry kind]
+  (into (into #{} (map label) (keys (get registry kind)))
+        (keep (fn [[k id]] (when (= kind k) (label id)))) (keys (:versions registry))))
+
+(defn- place-definitions
+  "Keep destination definitions and their history. Reuse an equivalent current
+  definition, or allocate a stable target ID for an occupied name."
+  [registry kind definitions]
+  (let [current (group-by (comp label :id) (vals (get registry kind)))
+        occupied (definition-names registry kind)
+        equivalent (fn [id definition]
+                     (let [[existing :as entries] (get current id)]
+                       (when (and (= 1 (count entries))
+                                  (= (dissoc existing :id :version) (dissoc definition :id :version)))
+                         existing)))
+        original (into #{} (map (comp label :id)) definitions)]
+    (first
+     (reduce (fn [[placed reserved] {:keys [id] :as definition}]
+               (let [name (label id)
+                     target (or (equivalent name definition)
+                                (when (occupied name)
+                                  (let [taken? #(or (reserved %) (and (occupied %) (not (equivalent % definition))))
+                                        alias (unused-id taken? (suffixed-id id "-retarget"))]
+                                    (or (equivalent (label alias) definition) (assoc definition :id alias))))
+                                definition)]
+                 [(assoc placed id target) (conj reserved (label (:id target)))]))
+             [{} original] definitions))))
+
+(defn- place-lifted
+  [registry source-registry {:keys [effects cues dark twins]}]
+  (let [used (set (map :effect-id (vals cues)))
+        effects (vec (keep (fn [[id effect]] (when (used id) effect)) effects))
+        slots (concat (vals dark) (vals twins))
+        placed-effects (place-definitions registry :effects (into effects (map :effect) slots))
+        placed-cues (->> (into (vec (vals cues)) (map :cue) slots)
+                         (mapv (fn [{:keys [effect-id effect-version] :as cue}]
+                                 (let [effect (placed-effects effect-id)]
+                                   (cond-> (assoc cue :effect-id (:id effect))
+                                     effect-version (assoc :effect-version (:version effect))))))
+                         (place-definitions registry :cues))
+        targets (fn [placed] (into {} (map (fn [[id definition]] [(label id) (:id definition)])) placed))
+        direct-effects (keep (fn [{:keys [id version]}]
+                               (let [source (get-in source-registry [:effects id])]
+                                 ;; A bare effect launch uses the current effect and has no cue role.
+                                 (when (and (= version (:version source)) (nil? (:targets source))) id)))
+                             effects)
+        place-slot (fn [{:keys [effect cue]}]
+                     {:effect (placed-effects (:id effect)) :cue (placed-cues (:id cue))})]
+    {:definitions {:effects (mapv (comp placed-effects :id) effects)
+                   :cues (mapv placed-cues (keys cues))}
+     :cue-targets (targets placed-cues)
+     :effect-targets (targets (select-keys placed-effects (map :id effects)))
+     :effect-launch-targets (targets (select-keys placed-effects direct-effects))
+     :target-names {:cues (into (definition-names registry :cues) (map (comp label :id)) (vals placed-cues))
+                    :effects (into (definition-names registry :effects) (map (comp label :id)) (vals placed-effects))}
+     :dark (update-vals dark place-slot)
+     :twins (update-vals twins place-slot)}))
+
 (defn prepare
   "Lift source-model's cues onto target: a reference rig ID or a show model.
   Returns the context retarget-decision and target-model use."
@@ -307,25 +369,22 @@
                     check-on-target
                     (dark-slots (:registry source-model)))
         held (set (keys (:dark lifted)))
-        report (mapv #(if (and (= :cue (:kind %)) (held (label (:id %)))) (assoc % :held :dark) %) (:report lifted))
-        used-effects (set (map :effect-id (vals (:cues lifted))))]
-    {:source {:roles (:source role-map) :class (:class (reference/classify source-rig))}
+        report (mapv #(if (and (= :cue (:kind %)) (held (label (:id %)))) (assoc % :held :dark) %) (:report lifted))]
+    (merge (place-lifted (:registry target-model) (:registry source-model) lifted)
+     {:source {:roles (:source role-map) :class (:class (reference/classify source-rig))}
      :target (cond-> {:class (:class (reference/classify (:rig target-model)))}
                (keyword? target) (assoc :reference target))
      :target-model target-model
      :source-cues (into {} (map (fn [id] [(label id) id])) (keys (get-in source-model [:registry :cues])))
+     :source-effect-ids (into #{} (map label) (keys (get-in source-model [:registry :effects])))
      :source-pages (:pages source-model)
      :identifiers ids
      :positions (source-positions source-model)
      :roles {:used (vec (:roles lifted))
              :absent (vec (sort-by label (distinct (keep #(when (= :role-absent (:reason %)) (:role %)) report))))}
-     :definitions {:effects (vec (keep (fn [[id e]] (when (used-effects id) e)) (:effects lifted)))
-                   :cues (vec (vals (:cues lifted)))}
      :source-counts (:source-counts lifted)
      :carried (into #{} (map (comp label :id)) (vals (:cues lifted)))
-     :dark (:dark lifted)
-     :twins (:twins lifted)
-     :report report}))
+     :report report})))
 
 ;; Decisions -------------------------------------------------------------------
 
@@ -343,6 +402,10 @@
   (when-some [limit (:max-lit config)]
     {:limit limit :params (get-in config [:launch :params])}))
 
+(defn- wire-target [source-id target-id]
+  (if (= (label source-id) (label target-id)) source-id
+      (if (string? source-id) (label target-id) target-id)))
+
 (defn- place
   "How cue-id plays on the target under limit: [:carried id], [:dark id],
   [:twin id] (over the cap), [:unavailable id] (unavailable source forecast)
@@ -351,6 +414,7 @@
   (let [l (label cue-id)
         carried? (contains? (:carried ctx) l)
         twin (get-in ctx [:twins l :cue :id])
+        target (get-in ctx [:cue-targets l])
         capped? (and carried? (some? limit))
         source-count (when capped?
                        (let [count-source (get-in ctx [:source-counts l])]
@@ -358,8 +422,8 @@
     (cond
       (and capped? (nil? source-count)) [:unavailable twin]
       (and source-count (> source-count limit)) [:twin twin]
-      carried? [:carried cue-id]
-      (get-in ctx [:dark l]) [:dark cue-id]
+      carried? [:carried (wire-target cue-id target)]
+      (get-in ctx [:dark l]) [:dark (wire-target cue-id target)]
       :else [:dropped])))
 
 (defn- retarget-scope
@@ -411,6 +475,20 @@
                     (seq sections) (assoc :sections (mapv first results))))
            (cond-> reports (not lit?) (conj (assoc where :reason :all-slots-dark)))])))))
 
+(def ^:private instance-addressed-ops
+  #{:instance/end :instance/kill :instance/opacity :param/set :param/ramp})
+
+(defn- source-instance-reference?
+  [ctx event]
+  (or (some? (:instance-id event))
+      (when (instance-addressed-ops (keyword (:op event)))
+        ;; Canonical selectors can name either a running instance or an authored definition.
+        (some (fn [id]
+                (let [id (label id)]
+                  (and (not (contains? (:source-cues ctx) id))
+                       (not (contains? (:source-effect-ids ctx) id)))))
+              (get-in event [:select :ids])))))
+
 (defn- launch-event
   "[event reports] for one scheduled event or launch_cue arguments; event is
   nil when it is refused."
@@ -420,6 +498,8 @@
         selector (get-in event [:launch :selector])
         [placed _] (when cue-id (place ctx nil cue-id))]
     (cond
+      (#{:macro/run :macro/stop} (keyword (:op event))) [nil [(assoc where :reason :macro-not-carried)]]
+      (source-instance-reference? ctx event) [nil [(assoc where :reason :instance-reference)]]
       (= :dropped placed) [nil [(assoc where :reason :cue-not-carried :cues [cue-id])]]
       (some? (get-in event [:launch :targets])) [nil [(assoc where :reason :named-fixtures)]]
       (= :dark placed)
@@ -434,20 +514,68 @@
           [nil [(assoc where :reason (if role :role-absent :no-matching-role))]]))
       :else [event []])))
 
-(def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting" "cancel_scheduled"})
+(defn- instance-selector-target [ctx id]
+  (let [name (label id)
+        cue (get-in ctx [:cue-targets name])
+        effect (get-in ctx [:effect-targets name])]
+    (cond
+      (and cue effect (not= (label cue) (label effect))) ::ambiguous
+      (and cue (nil? effect) (contains? (get-in ctx [:target-names :effects]) (label cue))) ::ambiguous
+      (and effect (nil? cue) (contains? (get-in ctx [:target-names :cues]) (label effect))) ::ambiguous
+      :else (or cue effect))))
+
+(defn- target-event
+  "Keep the logged address on a carried definition. Canonical instance
+  selectors match both cues and effects, so refuse an ambiguous alias."
+  [ctx where source event]
+  (let [[event reports] (launch-event ctx where source event)]
+    (if-not event
+      [nil reports]
+      (let [where (cond-> where (:id event) (assoc :event (:id event)))
+            op (keyword (:op event))
+            instance? (instance-addressed-ops op)
+            cue-target (partial get (:cue-targets ctx))
+            effect-target (partial get (if instance? (:effect-targets ctx) (:effect-launch-targets ctx)))
+            cue (some-> (:cue-id event) label cue-target)
+            effect (some-> (:effect-id event) label effect-target)
+            select-ids (get-in event [:select :ids])
+            select-target (case op
+                            :cue/launch (comp cue-target label)
+                            :effect/launch (comp effect-target label)
+                            (when instance? (partial instance-selector-target ctx)))
+            mapped (when (and select-target (seq select-ids)) (mapv select-target select-ids))
+            shorthand (when instance? (or (:cue-id event) (:effect-id event)))
+            failure (cond
+                      (and (:effect-id event) (nil? effect)) :effect-not-carried
+                      (or (some #{::ambiguous} mapped)
+                          (and shorthand (= ::ambiguous (instance-selector-target ctx shorthand))))
+                      :ambiguous-destination-selector
+                      (some nil? mapped) (if (= :effect/launch op) :effect-not-carried :cue-not-carried))]
+        (if failure
+          [nil (conj reports (assoc where :reason failure))]
+          [(cond-> event
+             cue (update :cue-id wire-target cue)
+             effect (update :effect-id wire-target effect)
+             mapped (assoc-in [:select :ids] (mapv wire-target select-ids mapped)))
+           reports])))))
+
+(def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting"})
 
 (defn- retarget-call [ctx source decision-id {:keys [id name arguments] :as call}]
   (let [where {:kind :call :decision decision-id :call (or id name) :tool name}
         [arguments reports]
         (case name
           "configure_auto" (configure-auto ctx where arguments)
-          "schedule_events" (let [results (mapv #(launch-event ctx where source %) (:events arguments))
+          "schedule_events" (let [results (mapv #(target-event ctx where source %) (:events arguments))
                                   kept (into [] (keep first) results)
                                   reports (vec (mapcat second results))]
                               (if (seq kept)
                                 [(assoc arguments :events kept) reports]
                                 [nil (conj reports (assoc where :reason :no-event-carried))]))
-          "launch_cue" (launch-event ctx where source arguments)
+          "launch_cue" (target-event ctx where source arguments)
+          "cancel_scheduled" (if (some? (get-in arguments [:destination :instance-id]))
+                               [nil [(assoc where :reason :instance-reference)]]
+                               [arguments []])
           ("stop_instance" "set_parameter") [nil [(assoc where :reason :instance-reference)]]
           (if (read-only-tools name)
             (if (and (= "inspect_lighting" name) (some? (:group-id arguments)))
@@ -483,7 +611,8 @@
 
 (defn target-model
   "The target show model with the lifted effects and cues and every dark
-  slot published."
+  slot published. Existing destination definitions and their versions are
+  preserved. Occupied names use the IDs chosen in prepare."
   [ctx]
   (let [{:keys [effects cues]} (all-definitions ctx)]
     (as-> (:target-model ctx) m
