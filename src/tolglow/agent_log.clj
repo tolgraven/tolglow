@@ -193,15 +193,15 @@
   (and (map? result) (or (= :rejected (:status result)) (= "rejected" (:status result)) (false? (:ok? result)))))
 
 (defn- command
-  "One call as a logged command. stage 0 keeps arguments up to the inline
-  bound and the bounded receipt in the record; stage 1 moves every argument
-  map to a blob; stage 2 also moves each receipt to a blob, keeping status,
-  code and digest."
+  "One call as a logged command. Stage 0 keeps small argument objects and the
+  bounded receipt inline. Other JSON argument values start in blobs. Stage 1
+  moves all arguments to blobs. Stage 2 also spills receipts, keeping their
+  status, code and digest inline."
   [run stage i {:keys [name arguments command-id problems result dispatched? replayed?]}]
   (let [scrubbed (scrub arguments)
         text (json/write-str scrubbed)
         text-bytes (utf8-size text)
-        inline? (and (zero? stage) (<= text-bytes (:inline-arguments-bytes limits)))
+        inline? (and (zero? stage) (map? scrubbed) (<= text-bytes (:inline-arguments-bytes limits)))
         valid? (empty? problems)
         projection (when (and valid? (some? result)) (bounded-receipt result))
         receipt (some-> projection :value json-data)

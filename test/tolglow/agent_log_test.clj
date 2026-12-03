@@ -148,6 +148,42 @@
             "the second command expects the revision the first one left")
         (is (true? (:receipts-match? result)))))))
 
+(deftest non-object-tool-arguments-keep-their-rejections-and-valid-siblings
+  (let [path (temp-log)
+        w (writer/open! path)
+        invalid-values [[] "wash" 17 true false nil]
+        invalid-calls (mapv (fn [index arguments] {:id (str "bad-" index) :name "launch_cue" :arguments arguments})
+                            (range) invalid-values)
+        [first-call last-call] calls
+        round (sse-round "A mixed round." (into [first-call] (conj invalid-calls last-call)))
+        {:keys [outcome sent]} (run-recorded! {:rounds [round (sse-round "Done." [])]
+                                               :on-decision (log/decision-hook w context)})
+        counts (writer/close! w)
+        [record final] (writer/read-records path)
+        blob (writer/blob-loader path)]
+    (is (= :completed (:status outcome)))
+    (is (= ["night-1:r1/c1" "night-1:r1/c2"] (mapv last sent)))
+    (is (= {:written 2 :refused 0 :drained? true} (select-keys counts [:written :refused :drained?])))
+    (is (= [0 1] (mapv :round [record final])))
+    (when (= 0 (:round record))
+      (let [commands (:commands record)
+            rejected (filterv #(false? (:valid %)) commands)
+            replay-sent (atom [])
+            replay (log/replay! record {:basis basis :blob blob} (capture-dispatch replay-sent))]
+        (is (empty? (log/validate-record record)))
+        (is (= round (blob (get-in record [:output :raw]))))
+        (is (= "rejected" (get-in record [:validation :status])))
+        (is (= (mapv #(hash-map :call (:id %) :path [] :message "Expected JSON type object") invalid-calls)
+               (get-in record [:validation :errors])))
+        (is (every? #(and (false? (:dispatched %)) (not (contains? % :arguments))) rejected))
+        (is (= invalid-values (mapv (comp json/read-str blob :arguments_ref) rejected)))
+        (is (= (mapv log/digest invalid-values) (mapv :arguments_digest rejected)))
+        (is (= (mapv #(str "night-1:r1/" (:id %)) invalid-calls)
+               (mapv :event (filter #(= "invalid-tool-call" (:reason %)) (:outcomes record)))))
+        (is (:ok? replay) (pr-str replay))
+        (is (= sent @replay-sent))
+        (is (true? (:receipts-match? replay)))))))
+
 (deftest replay-keeps-tool-id-conflicts-undispatched
   (let [[first-call new-call] calls
         conflict (assoc-in first-call [:arguments :value] 0.9)
@@ -588,6 +624,38 @@
         (is (nil? (:raw (first decisions))))
         (is (some #{"raw-redacted"} (:omitted record)))
         (is (= :redacted-reply (:code (log/replay-decision record {:basis basis :blob blob}))))))))
+
+(deftest decoded-provider-metadata-keys-omit-the-original-stream
+  (let [credential "fixture-éclairage"
+        encoded-key (json/write-str credential)]
+    (doseq [[key value omit?] [[credential 687321 true] [credential {} true] [credential [] true]
+                              ["fixture-label" "ordinary metadata" false]]]
+      (let [path (temp-log)
+            w (writer/open! path)
+            raw (str (sse-event {:choices [{:index 0 :delta {:provider_metadata [{key value}]}}]})
+                     (sse-round "Done." []))
+            {:keys [outcome decisions]} (run-recorded! {:credential credential :rounds [raw]
+                                                        :on-decision (log/decision-hook w context)})
+            counts (writer/close! w)
+            [record] (writer/read-records path)
+            blob (writer/blob-loader path)
+            stored (log-dir-text path)
+            replay (log/replay-decision record {:basis basis :blob blob})]
+        (is (= :completed (:status outcome)))
+        (is (= {:written 1 :refused 0 :drained? true} (select-keys counts [:written :refused :drained?])))
+        (is (not (str/includes? raw credential)))
+        (is (= omit? (str/includes? raw encoded-key)))
+        (is (not (str/includes? stored credential)))
+        (is (not (str/includes? stored encoded-key)))
+        (is (= (when-not omit? raw) (:raw (first decisions))))
+        (if omit?
+          (do
+            (is (true? (:reply-redacted? (first decisions))))
+            (is (= ["raw-redacted"] (:omitted record)))
+            (is (= :redacted-reply (:code replay))))
+          (do
+            (is (= raw (blob (get-in record [:output :raw]))))
+            (is (:ok? replay) (pr-str replay))))))))
 
 (deftest secrets-in-ignored-deltas-and-in-keys-are-not-kept
   (let [credential "sk-ant-api03-live-credential-0123456789"]

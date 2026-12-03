@@ -27,7 +27,7 @@ The implemented schema is
 | `request` | Digest of what was sent, the messages blob, and the digest of the declared tools. Replay must use the same tools |
 | `output` | Blob of the raw streamed reply, byte for byte; blob of the parsed text and calls |
 | `validation` | `accepted`, or `rejected` with per-call path errors (at most 16) |
-| `commands` | Each call's command ID, tool, validity, dispatch status, argument digest and arguments. `dispatched: false` marks invalid calls, cached repeats and conflicting tool IDs. Arguments over 1 KiB go to a blob. Each valid call can have a bounded receipt with the digest of its full result. `redacted: true` marks arguments that needed redaction |
+| `commands` | Each call's command ID, tool, validity, dispatch status, argument digest and arguments. `dispatched: false` marks invalid calls, cached repeats and conflicting tool IDs. Non-object argument values and arguments over 1 KiB go to a blob. Each valid call can have a bounded receipt with the digest of its full result. `redacted: true` marks arguments that needed redaction |
 | `outcomes` | Outcomes known at once: invalid calls and owner refusals. Later scheduled-event fates are not joined yet |
 | `clock` | Beat, frame and revision the round was requested on. `run!` calls `:decision-basis` before each round's request, so a later round records the show after the earlier rounds' commands. `basis` is `round` only when that basis carried a revision, and `run` when only the host's fixed context was available, round 0 included; replay refuses `run`. `latency_ms.policy` is the provider round; `latency_ms.admit` is validation and dispatch. Both are kept apart from frame timing |
 
@@ -54,10 +54,11 @@ the exact UTF-8 bytes.
   events. `agent/reply-channels` keeps choices, tool calls and content blocks
   separate as it joins fragments by JSON field and stream index. This includes
   thinking and reasoning deltas the decoder ignores. `run!` drops the raw
-  reply when a channel contains the credential or a decoded tool argument
-  contains it in a value or map key. This also covers JSON-escaped text. Provider request headers stay
-  at the transport boundary. Raw capture requires `:on-decision` and keeps
-  only complete replies within the capture limit.
+  reply when the credential appears in a channel value, a decoded JSON key
+  or a decoded tool argument. This covers JSON-escaped keys in provider
+  metadata. Provider request headers stay at the transport boundary. Raw
+  capture requires `:on-decision` and keeps only complete replies within the
+  capture limit.
 - `scrub` replaces map entries whose key names a secret (any key ending in
   api key, secret, secret key, secret access key, password, auth, access or
   session token, private key, credential or authorization), and

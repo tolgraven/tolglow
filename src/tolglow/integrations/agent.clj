@@ -220,9 +220,11 @@
   "Strings from the raw reply, joined in stream order by field path and the
   provider's stream indices. Choices, tool calls and content blocks have
   independent channels even when their fragments arrive interleaved. Paths
-  for non-string scalars remain available for name-based redaction."
+  for non-string scalars remain available for name-based redaction. The
+  map's ::field-names metadata holds every original decoded JSON key."
   [raw]
   (let [frames (str/split (str/replace (str raw) "\r\n" "\n") #"\n\n")
+        field-names (volatile! #{})
         append (fn [acc path ^String s]
                  (if-let [^StringBuilder channel (get acc path)]
                    (do (.append channel s) acc)
@@ -232,22 +234,23 @@
                     (map? x) (let [index (get x "index")
                                    indexed-path (cond-> path (integer? index) (conj [:index index]))]
                                (reduce-kv (fn [a k v]
+                                            (vswap! field-names conj k)
                                             (add a (conj indexed-path (if (and (empty? path) (= k "content_block")) "delta" k)) v))
                                           acc x))
                     (vector? x) (reduce-kv (fn [a i v]
                                              (add a (cond-> path
                                                       (not (and (map? v) (integer? (get v "index")))) (conj [:index i])) v))
                                            acc x)
-                    :else (if (contains? acc path) acc (assoc acc path nil))))]
-    (update-vals (reduce (fn [acc frame]
+                    :else (if (contains? acc path) acc (assoc acc path nil))))
+        channels (reduce (fn [acc frame]
                            (let [data (->> (str/split-lines frame) (filter #(str/starts-with? % "data:"))
                                            (map #(str/triml (subs % 5))) (str/join "\n"))]
                              (if (or (str/blank? data) (= "[DONE]" data))
                                acc
                                (try (add acc [] (json/read-str data))
                                     (catch Exception _ (append acc ["unparsed"] data))))))
-                         {} frames)
-                 str)))
+                         {} frames)]
+    (with-meta (update-vals channels str) {::field-names @field-names})))
 
 (defn decode-reply
   "Decode one provider's complete raw streamed reply exactly as a live round
@@ -334,9 +337,10 @@
 
 (defn- reply-contains-credential? [^String credential response]
   (let [decoded (filter #(or (string? %) (keyword? %)) (tree-seq coll? seq (:tools response)))
-        channels (vals (reply-channels (:raw response)))]
+        channels (reply-channels (:raw response))]
     (some #(str/includes? (str %) credential)
-          (concat [(:text response) (:raw response)] (:argument-texts response) decoded channels))))
+          (concat [(:text response) (:raw response)] (:argument-texts response)
+                  decoded (::field-names (meta channels)) (vals channels)))))
 
 (defn- log-decision!
   "Hand one round's decision to the caller's :on-decision (#856). The
