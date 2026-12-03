@@ -1,0 +1,4 @@
+tolglow e066d657c4ce677a6bf11e58084fb59e41dd9da6
+afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+:below-eight-bit-resolution {:emitted-rgb-bytes :all-zero, :offered? true}
+:review-counts {:test 6, :pass 123, :fail 0, :error 0}
