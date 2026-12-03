@@ -1,0 +1,22 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=/dev/shm/tolglow-1148.qkkbqE/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=/dev/shm/tolglow-1148.qkkbqE/tmp
+live parameter devices under load: 10 cycles, mean 14966.1 us, max 69621.1 us; {:mirrored 3, :applied 500}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 10 cycles, mean 2395.2 us, max 9452.1 us; {:mirrored 3, :applied 500}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 10 cycles, mean 1790.3 us, max 9007.1 us; {:mirrored 3, :applied 500}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 10 cycles, mean 1605.7 us, max 6526.7 us; {:mirrored 3, :applied 496, :held 4}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 11 cycles, mean 1561.4 us, max 7930.3 us; {:mirrored 3, :applied 499, :held 1}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 10 cycles, mean 1450.4 us, max 6080.9 us; {:mirrored 3, :applied 499, :held 1}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 10 cycles, mean 1680.8 us, max 7394.8 us; {:mirrored 3, :applied 500}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 9 cycles, mean 3976.4 us, max 25578.9 us; {:mirrored 2, :applied 500}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 10 cycles, mean 1724.1 us, max 7997.3 us; {:mirrored 3, :applied 500}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 10 cycles, mean 1534.8 us, max 6313.2 us; {:mirrored 3, :applied 500}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 10 cycles, mean 1569.2 us, max 6610.5 us; {:mirrored 3, :applied 500}; inbox {:queued 0, :dropped 0}
+live parameter devices under load: 10 cycles, mean 1584.7 us, max 7731.3 us; {:mirrored 3, :applied 500}; inbox {:queued 0, :dropped 0}
+{:test 12, :pass 180, :fail 0, :error 0}
+
+Testing tolglow.integrations.live-devices-test
+live parameter devices owner step (report only): 21 cycles, mean 174.9 us, max 1211.4 us
+live parameter devices under load: 10 cycles, mean 1511.8 us, max 6722.7 us; {:mirrored 3, :applied 500}; inbox {:queued 0, :dropped 0}
+
+Ran 23 tests containing 273 assertions.
+0 failures, 0 errors.
