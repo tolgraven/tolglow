@@ -78,8 +78,9 @@
     (finally (frame-stream/reset-all!))))
 
 (deftest clock-drift-renders-from-the-connections-lane
-  (let [previous @db/app-db
-        committed (assoc base :connections {:visible? true :audio {:running? true :state "running"}})]
+  (let [restore (rf/make-restore-fn)
+        audio {:running? true :state "running"}
+        committed (assoc base :connections {:visible? true :audio audio})]
     (frame-stream/reset-all!)
     (try
       (reset! db/app-db committed)
@@ -96,10 +97,10 @@
                                  "+1004 ppm · -72.34 ms · out of bound · timing invalid"]]]
         (frame-stream/install! :connections {:token expected :value {:audio-metrics {:clock-drift drift}}})
         (frame-stream/notify! :connections)
-        (let [markup (renderToStaticMarkup (r/as-element [connections/connection-view committed (connections/state committed)]))]
+        (let [markup (renderToStaticMarkup (r/as-element [@#'connections/audio-readouts audio]))]
           (is (.includes markup (str "<span>Clock drift</span><strong>" expected "</strong>")) expected)))
-      (is (= (:audio (:connections committed)) (:audio (:connections @db/app-db)))
+      (is (= audio (get-in @db/app-db [:connections :audio]))
           "live drift readings stay outside app-db")
       (finally
         (frame-stream/reset-all!)
-        (reset! db/app-db previous)))))
+        (restore)))))
