@@ -34,10 +34,13 @@ page has left and clears the canvas when told the identity changed. Browsers
 without a transferable canvas keep the acknowledged bitmap path, with one
 transferred bitmap awaiting acknowledgement. Both threads sample the display
 rate. In Blink, where worker animation callbacks follow the display, the worker
-uses the higher value. Elsewhere it uses the page's. Page-side readers of a
-handed-over canvas run two animation frames after its report, when the page's
-copy holds that image. When the show identity, scene and controls stay
-the same, new light and haze samples feed the next draw while the previous
+uses the higher value. Elsewhere it uses the page's. Video capture reads the
+latest compositor canvas two page animation frames after a worker report.
+Frame-numbered observations request one owned sample when due and use the
+identity of the fenced image that supplied it. The worker does not wait for
+an observation acknowledgement or copy an image without a request. When the
+show identity, scene and controls stay the same, new light and haze samples
+feed the next draw while the previous
 frame's fence is pending. Scene or control changes drain submitted work before
 applying the new state.
 Pacing includes this GPU wait, since transfer/command submission alone can still

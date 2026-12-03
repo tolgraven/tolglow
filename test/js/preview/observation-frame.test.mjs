@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {WorkerRoomPreview} from '../../../js/preview/worker-proxy.js';
+import {CommittedFrames, showIdentity} from '../../../js/preview/presentation.js';
+
+const identity = {'runtime-id': 'runtime-1', 'show-id': 'show-1', epoch: 7};
+const colors = {41: [23, 3, 5], 42: [54, 6, 8], 43: [98, 9, 12]};
+const report = showFrame => ({type: 'frame', generation: 1, frameId: showFrame + 100,
+  runtimeId: 'runtime-1', showId: 'show-1', epoch: 7, showFrame, presented: true, telemetry: {}});
+
+function previewProbe() {
+  const messages = [], closed = [];
+  const makeCanvas = () => ({width: 1, height: 1, rgb: null,
+    getContext() {return {transferFromImageBitmap: bitmap => {this.rgb = bitmap.rgb;}};}});
+  const canvas = makeCanvas();
+  canvas.ownerDocument = {hidden: false, createElement: makeCanvas};
+  const preview = Object.assign(Object.create(WorkerRoomPreview.prototype), {
+    canvas, visible: true, generation: 1, identity: showIdentity(identity),
+    disposed: false, lastFrame: 0, discardedFrames: 0, surfaceAllowed: false, observationId: 0,
+    resolveReady() {}, fail(error) {throw error;},
+    worker: {postMessage(message) {messages.push(message);}},
+    refresh: {setActive() {}}, navigation: {refreshActivity() {}}, sendState() {}
+  });
+  const bitmap = frame => ({width: 1, height: 1, rgb: colors[frame], close() {closed.push(frame);}});
+  const observation = (frame, requestId, props) =>
+    ({...report(frame), type: 'observation-frame', requestId, bitmap: bitmap(frame), ...props});
+  return {preview, canvas, bitmap, observation, messages, closed};
+}
+
+test('page-owned presentation pairs every bitmap with its own show frame', () => {
+  const {preview, bitmap, messages, closed} = previewProbe();
+  const pairs = [];
+  preview.observedFrame = (canvas, _showId, _epoch, frame) => pairs.push([frame, canvas.rgb]);
+  for (const frame of [41, 42, 43]) preview.receive({...report(frame), bitmap: bitmap(frame)});
+  assert.deepEqual(pairs, [41, 42, 43].map(frame => [frame, colors[frame]]));
+  assert.deepEqual(messages.map(x => x.frameId), [141, 142, 143]);
+  assert.deepEqual(closed, [41, 42, 43]);
+});
+
+test('a delayed worker report requests the exact source image independently of the compositor canvas', async () => {
+  const {preview, canvas, observation, messages, closed} = previewProbe();
+  let pending = null;
+  const host = {requestAnimationFrame(callback) {assert.equal(pending, null); pending = callback; return 1;},
+    cancelAnimationFrame() {pending = null;}};
+  const nextPageFrame = () => {const callback = pending; pending = null; callback?.();};
+  preview.readers = new CommittedFrames(frames => preview.readCommitted(frames), host);
+  preview.surface = true;
+  preview.receive(report(41));
+  assert.equal(pending, null, 'no reader schedules a page callback or requests an image');
+  assert.deepEqual(messages, []);
+
+  const samples = [], reported = [];
+  preview.observedFrame = (image, _showId, _epoch, frame, capture) => {
+    assert.equal(image, null, 'the mutable compositor canvas cannot identify its pixels');
+    reported.push(frame);
+    samples.push(capture(true));
+  };
+  preview.receive(report(42));
+  nextPageFrame();
+  assert.deepEqual(reported, []);
+  canvas.rgb = [255, 255, 0];
+  preview.receive(report(43));
+  nextPageFrame(); nextPageFrame();
+  assert.deepEqual(reported, [42, 43]);
+  assert.deepEqual(messages.map(message => message.type), ['observation-request']);
+  assert.equal(samples[0], samples[1], 'only one frame sample can be in flight');
+  preview.receive(observation(43, messages[0].requestId));
+  const sampled = await samples[0];
+  assert.deepEqual([sampled.showFrame, sampled.canvas.rgb], [43, colors[43]]);
+  assert.deepEqual(canvas.rgb, [255, 255, 0]);
+  assert.deepEqual(closed, [43]);
+});
+
+test('cancelling an observation releases the request and closes stale samples', async () => {
+  const {preview, canvas, observation, messages, closed} = previewProbe();
+  preview.surface = true;
+  const withdrawn = preview.requestObservation(true);
+  preview.cancelObservation();
+  assert.equal(await withdrawn, null);
+  const epoch = preview.requestObservation(true);
+  assert.equal(await preview.requestObservation(false), null, 'an in-flight crop cannot supply a whole image');
+  preview.receive(observation(41, messages[0].requestId));
+  preview.receive(observation(42, messages[2].requestId, {epoch: 6}));
+  assert.equal(await epoch, null);
+  const paused = preview.requestObservation(true);
+  preview.pause();
+  assert.equal(await paused, null);
+  preview.receive(observation(43, messages[3].requestId));
+  assert.deepEqual(closed, [41, 42, 43]);
+  assert.equal(await preview.requestObservation(true), null);
+  preview.paused = false;
+  canvas.ownerDocument.hidden = true;
+  assert.equal(await preview.requestObservation(true), null);
+  assert.deepEqual(messages.map(message => message.type), ['observation-request', 'observation-cancel',
+    'observation-request', 'observation-request', 'observation-cancel']);
+});

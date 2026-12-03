@@ -8,12 +8,9 @@ export function presentFrame(message, identity, lastFrame, present) {
   } finally {message.bitmap.close();}
 }
 
-// Page-side readers of a canvas the worker presents. The browser commits a
-// worker canvas at the display's next frame, usually after the report for it
-// has reached the page, so the animation frame that follows a report still
-// finds the previous image. Reports are therefore read one animation frame
-// later, in order, when the page's copy normally holds exactly that image. A
-// page starved of animation frames can find the one after it instead.
+// Delay page video capture and report callbacks until the second animation
+// frame. The first can still see the previous image. A starved page can hold
+// a newer image, so these reports cannot identify the compositor's pixels.
 export class CommittedFrames {
   constructor(read, host = globalThis, limit = 240) {
     this.read = read; this.host = host; this.limit = limit;

@@ -9,6 +9,7 @@ let pendingLoad = null, lastAck = null, pollTimer = null, yielding = false;
 // A transferred presentation surface lets completed frames reach the page
 // without a main-thread task. Until it arrives, bitmaps travel to the proxy.
 let surface = null, presenter = null, expectedIdentity = null;
+let observation = null;
 let proxyHz = null, workerHz = null;
 const frames = [];
 const send = value => postMessage(value);
@@ -48,6 +49,7 @@ function closeFrame(frame) {
 }
 
 function retireFrames() {
+  finishObservation();
   clearTimeout(pollTimer); pollTimer = null;
   for (const frame of frames) closeFrame(frame);
   if (frames.length) {
@@ -123,23 +125,55 @@ function frameMessage(frame) {
       presentedAtMs: frame.presentedAt}};
 }
 
+function finishObservation(metadata, bitmap) {
+  if (!observation) return;
+  const {requestId} = observation;
+  observation = null;
+  const report = {type: 'observation-frame', requestId, ...metadata};
+  if (!bitmap) {send(report); return;}
+  try {postMessage({...report, bitmap}, [bitmap]);}
+  catch {bitmap.close(); send(report);}
+}
+
+// Copy the fenced image before the presenter consumes it. Never read the
+// compositor canvas, and never wait for the page to acknowledge the sample.
+function copyObservation(bitmap, center) {
+  try {
+    const copy = new OffscreenCanvas(center ? 1 : bitmap.width, center ? 1 : bitmap.height);
+    const context = copy.getContext('2d', {alpha: false});
+    if (center) context.drawImage(bitmap, Math.floor(bitmap.width / 2), Math.floor(bitmap.height / 2), 1, 1, 0, 0, 1, 1);
+    else context.drawImage(bitmap, 0, 0);
+    return copy.transferToImageBitmap();
+  } catch {return null;}
+}
+
 // Show the image from this thread. An image from a show the page has already
 // left is closed, exactly as the proxy would refuse it.
 function present(frame) {
   const {bitmap} = frame, presented = frameIdentity(frame.metadata) === expectedIdentity;
+  const observe = presented && observation && !state?.paused &&
+    frame.metadata.generation === observation.generation && expectedIdentity === observation.identity;
+  const sample = observe ? copyObservation(bitmap, observation.center) : null;
   frame.bitmap = null;
-  if (presented) {
-    if (surface.width !== bitmap.width || surface.height !== bitmap.height) {
-      surface.width = bitmap.width; surface.height = bitmap.height;
+  try {
+    if (presented) {
+      if (surface.width !== bitmap.width || surface.height !== bitmap.height) {
+        surface.width = bitmap.width; surface.height = bitmap.height;
+      }
+      const begun = performance.now();
+      presenter.transferFromImageBitmap(bitmap);
+      frame.presentMs = performance.now() - begun;
+      frame.presentedAt = performance.timeOrigin + begun;
     }
-    const begun = performance.now();
-    presenter.transferFromImageBitmap(bitmap);
-    frame.presentMs = performance.now() - begun;
-    frame.presentedAt = performance.timeOrigin + begun;
+  } catch (error) {
+    sample?.close();
+    throw error;
+  } finally {
+    bitmap.close();
   }
-  bitmap.close();
   completed(frame, performance.now());
   send({...frameMessage(frame), presented});
+  if (observe) finishObservation(frame.metadata, sample);
 }
 
 function publish() {
@@ -290,6 +324,7 @@ function applyState(message, outputOnly = false) {
   }
   send({type: 'state-ack', id: stateId, actionThrough});
   if (state.paused) {
+    finishObservation();
     lastDraw = 0; nextDraw = null; lastAck = null;
     engine.lighting.previous = null; engine.displayClock.cancel();
   }
@@ -300,6 +335,7 @@ self.onmessage = event => {
   try {
     const message = event.data;
     if (message.type === 'activity') {
+      finishObservation();
       active = message.active; generation = message.generation;
       refresh.setActive(active && !!state && !state.paused);
       renderOnce = false; lastDraw = 0; nextDraw = lastAck = pendingLoad = null;
@@ -339,8 +375,16 @@ self.onmessage = event => {
       } else if (first) completed(first, performance.now());
       advance();
     } else if (message.type === 'identity') {
+      finishObservation();
       expectedIdentity = message.identity;
       presenter?.transferFromImageBitmap(null);
+    } else if (message.type === 'observation-request') {
+      if (observation?.requestId === message.requestId) return;
+      if (!observation && active && presenter && !engine?.lost && !state?.paused &&
+          message.generation === generation && message.identity === expectedIdentity) observation = message;
+      else send({type: 'observation-frame', requestId: message.requestId});
+    } else if (message.type === 'observation-cancel') {
+      if (observation?.requestId === message.requestId) observation = null;
     } else if (message.type === 'dispose') {
       presenter?.transferFromImageBitmap(null); stop();
       if (presenter) afterCommit(() => close()); else close();

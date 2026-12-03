@@ -37,6 +37,7 @@ function worker({hz = 60, work = 0, software = false, quality = software ? 'auto
   yieldMs, readyAfterYields = Infinity, userAgent = BLINK, animationFrames = true} = {}) {
   let now = 0, nextId = 0, stateId = 0, readyThrough = Infinity, serial = 0, closed = false, yields = 0;
   const fences = new Set(), bitmaps = [], listeners = new Map(), resizes = [];
+  const observationCopies = [];
   const rafs = new Map(), timers = new Map(), messages = [], draws = [];
   const timer = (callback, delay) => {
     const id = ++nextId; timers.set(id, {callback, at: now + delay}); return id;
@@ -67,12 +68,22 @@ function worker({hz = 60, work = 0, software = false, quality = software ? 'auto
     cancelAnimationFrame: id => rafs.delete(id), setTimeout: timer, clearTimeout: id => timers.delete(id),
     postMessage: message => messages.push(message), close: () => {closed = true;},
     OffscreenCanvas: class {
+      constructor(width, height) {this.width = width; this.height = height;}
+      getContext(kind) {
+        assert.equal(kind, '2d');
+        return {drawImage: (bitmap, ...region) => {
+          assert.equal(bitmap.closed, false, 'copy before closing the original');
+          this.sourceFrame = bitmap.sourceFrame;
+          observationCopies.push({frame: this.sourceFrame, size: [this.width, this.height], region});
+        }};
+      }
       addEventListener(type, listener) {
         if (!listeners.has(type)) listeners.set(type, []);
         listeners.get(type).push(listener);
       }
       transferToImageBitmap() {
-        const bitmap = {closed: false, close() {
+        const bitmap = {closed: false, width: this.width, height: this.height,
+          sourceFrame: this.sourceFrame ?? graphics.engine?.snapshot?.['frame-number'], close() {
           assert.equal(this.closed, false, 'each bitmap must be closed exactly once');
           this.closed = true;
         }};
@@ -106,7 +117,7 @@ function worker({hz = 60, work = 0, software = false, quality = software ? 'auto
     now = Math.max(now, time);
   }
   send({type: 'activity', active: true, generation: 1}); update(); healthy();
-  return {draws, messages, frames, healthy, update, advance, state, bitmaps, resizes, fences, send,
+  return {draws, messages, frames, healthy, update, advance, state, bitmaps, resizes, fences, send, observationCopies,
     get engine() {return graphics.engine;},
     get closed() {return closed;},
     get yields() {return yields;},
@@ -359,6 +370,56 @@ function surfaceFor(w, identity = '[null,null,null]') {
   w.healthy();
   return shown;
 }
+
+test('one requested readback copies the fenced source image while presentation continues', async t => {
+  const w = worker(); t.after(() => w.dispose());
+  const identity = '["runtime","show",1]';
+  const frame = number => ({'runtime-id': 'runtime', 'show-id': 'show', epoch: 1, revision: number,
+    'time-ms': number * 25, 'frame-number': number, rig: {fixtures: []}, output: {values: {}}});
+  const request = (requestId, opts = {}) => w.send({type: 'observation-request', requestId,
+    center: true, generation: 1, identity, ...opts});
+  const responses = () => w.messages.filter(message => message.type === 'observation-frame');
+
+  w.state.snapshot = frame(41); w.update();
+  await w.refresh(1000 / 60);
+  const shown = surfaceFor(w, identity);
+  assert.deepEqual(w.observationCopies, [], 'presentation without demand does not copy an image');
+  w.state.snapshot = frame(42); w.update();
+  w.fenceReady = false;
+  request(1); request(2);
+  await w.refresh(2000 / 60);
+  assert.deepEqual(w.observationCopies, [], 'a submitted draw is not a sample until its fence completes');
+  w.fenceReady = true; await w.advance(50);
+  assert.equal(w.observationCopies.length, 1);
+  assert.deepEqual(w.observationCopies[0].size, [1, 1]);
+  assert.equal(w.observationCopies[0].frame, 42);
+  assert.deepEqual(responses().map(({requestId, showFrame, bitmap}) => [requestId, showFrame, bitmap?.sourceFrame]),
+    [[2, undefined, undefined], [1, 42, 42]]);
+  assert.equal(shown.at(-1).sourceFrame, 42);
+  responses()[1].bitmap.close();
+
+  w.state.snapshot = frame(43); w.update();
+  request(3);
+  w.send({type: 'observation-cancel', requestId: 3});
+  await w.refresh(4000 / 60);
+  assert.equal(w.observationCopies.length, 1);
+  assert.equal(shown.at(-1).sourceFrame, 43, 'sampling never waits for a page acknowledgement');
+  w.state.snapshot = frame(44); w.update();
+  request(4, {center: false});
+  await w.refresh(5000 / 60);
+  const whole = responses().at(-1);
+  assert.equal(whole.showFrame, 44);
+  assert.deepEqual(w.observationCopies.at(-1), {frame: 44,
+    size: [shown.at(-1).width, shown.at(-1).height], region: [0, 0]});
+  whole.bitmap.close();
+
+  request(5);
+  w.send({type: 'identity', identity: '["runtime","show",2]'});
+  await w.refresh(6000 / 60);
+  assert.equal(responses().at(-1).requestId, 5);
+  assert.equal(responses().at(-1).bitmap, undefined);
+  assert.equal(w.observationCopies.length, 2);
+});
 
 test('a handed-over surface presents every completed frame without a page acknowledgement', async t => {
   const w = worker(); t.after(() => w.dispose());
