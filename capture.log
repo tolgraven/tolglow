@@ -1,0 +1,13 @@
+Tolglow 4c99f6e94e52e42f12c8c833dc4b9559b20469eb · Afterglow b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-884-flash.H0DHUr/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-884-flash.H0DHUr/tmp
+{:translation :blocks, :source-heads 1, :mapped-heads 32, :authored-writes-match true, :strobe-dispatch :unsupported-attribute}
+{:frames 160, :selected-count 1, :capacity-share 0.125, :peak-bright-rises-per-second 5, :limiting-frames 0, :arm :small, :owner-guard-events {}}
+{:frames 160, :selected-count 32, :capacity-share 0.8205128205128205, :peak-bright-rises-per-second 5, :limiting-frames 0, :arm :large, :owner-guard-events {}}
+Tolglow c506fb6a873a9324fb58435caea46eb7df952480 · Afterglow c1e1e216f964eb74882ae6bc77d393f8455c13a9
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-884-flash.H0DHUr/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx750m -Djava.io.tmpdir=/dev/shm/tolglow-884-flash.H0DHUr/tmp
+{:frames 160, :selected-count 1, :capacity-share 0.125, :peak-bright-rises-per-second 5, :limiting-frames 0, :arm :small-off, :owner-guard-events {}}
+{:frames 160, :selected-count 1, :capacity-share 0.125, :peak-bright-rises-per-second 5, :limiting-frames 0, :arm :small-on, :owner-guard-events {}}
+{:frames 160, :selected-count 32, :capacity-share 0.8205128205128205, :peak-bright-rises-per-second 5, :limiting-frames 0, :arm :large-off, :owner-guard-events {}}
+{:frames 160, :selected-count 32, :capacity-share 0.8205128205128205, :peak-bright-rises-per-second 3, :limiting-frames 132, :arm :large-on, :owner-guard-events {:limiting 1}}
