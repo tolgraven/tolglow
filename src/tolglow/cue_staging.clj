@@ -37,7 +37,8 @@
   (:require [afterglow.control.edit-history :as edit-history]
             [afterglow.control.model :as control]
             [afterglow.control.params :as params]
-            [tolglow.cue-timing :as cue-timing]))
+            [tolglow.cue-timing :as cue-timing]
+            [tolglow.operator-owned :as operator-owned]))
 
 (def ^:private path [:control ::stages])
 
@@ -146,6 +147,16 @@
           (when (= version (:version current)) current)))
     (get-in model [:registry :effects (:effect-id cue)])))
 
+(defn held-blackout-cue-ids
+  "Cues whose resolved definitions require a held pad instead of staging."
+  [model]
+  (->> (vals (get-in model [:registry :cues]))
+       (keep (fn [cue]
+               (when (operator-owned/momentary-blackout? cue (effect-definition model cue))
+                 (:id cue))))
+       (sort-by str)
+       vec))
+
 (defn- current? [model {:keys [cue-id cue-version effect-version]}]
   (let [cue (get-in model [:registry :cues cue-id])]
     (and cue (= cue-version (:version cue)) (= effect-version (:version (effect-definition model cue))))))
@@ -241,6 +252,8 @@
         (update-in (conj path :stages stage-id) assoc :stale {:code code :message message}
                    :status (if (= :scheduled status) :scheduled :stale)))))
 
+(def ^:private held-cue-message "A momentary blackout is launched by holding its cue pad.")
+
 (defn- refresh-stage [model {:keys [id cue-id params] :as stage}]
   (let [cue (get-in model [:registry :cues cue-id])
         effect (when cue (effect-definition model cue))]
@@ -248,6 +261,7 @@
       (:stale stage) model
       (nil? cue) (stale model id :cue-deleted "The cue was deleted.")
       (nil? effect) (stale model id :effect-unavailable "The cue's effect is not published.")
+      (operator-owned/momentary-blackout? cue effect) (stale model id :held-cue held-cue-message)
       (current? model stage) model
       :else
       (let [schemas (get effect :params {})
@@ -305,6 +319,7 @@
       (fail! :too-many-stages (str "At most " stage-limit " cues can be staged at once")))
     (when-not cue (fail! :unknown-cue "Cue does not exist" {:cue-id cue-id}))
     (when-not effect (fail! :unknown-effect "Effect is not published"))
+    (when (operator-owned/momentary-blackout? cue effect) (fail! :held-cue held-cue-message))
     (when-not (and (map? launch) (map? overrides)) (fail! :invalid-launch "Launch options and parameters must be maps"))
     (when (contains? launch :params) (fail! :invalid-launch "Stage parameters go in :params"))
     (when-not (launch-modes (get launch :mode :persistent))
