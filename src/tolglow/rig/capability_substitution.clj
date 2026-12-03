@@ -6,7 +6,6 @@
             [tolglow.automation.prediction :as prediction]
             [tolglow.compiler :as compiler]
             [tolglow.compiler.capability :as capability]
-            [tolglow.effects :as fx]
             [tolglow.lighting-budget :as budget]
             [tolglow.registry :as registry]
             [tolglow.rig.capability-rules :as rules]))
@@ -250,18 +249,30 @@
               (normalized-level? value))
         value))))
 
+(defn- add-emitter [attribute field amount]
+  {:attribute attribute :value {:op :saturating-add :args [field amount]}})
+
+(defn- white-additions [amount]
+  (into [(add-emitter :color {:op :field :attribute :color :default [0.0 0.0 0.0]} amount)]
+        (map (fn [attribute]
+               (assoc (add-emitter attribute {:op :field :attribute attribute} amount) :when-present? true)))
+        rgb))
+
 (defn- rgb-proposal [id effect target-id outputs levels]
-  (let [direct? (some levels rgb)
-        base-rgb (or (:color levels) (mapv #(get levels % 0.0) rgb))
+  (let [base-rgb (or (:color levels) (mapv #(get levels % 0.0) rgb))
         addition (* white-to-rgb-ratio (:white levels))
         requested (mapv #(+ addition %) base-rgb)
         target-rgb (mapv unit-level requested)
-        replacements (if direct?
-                       (mapv fx/output rgb target-rgb)
-                       [(fx/color target-rgb)])]
+        outputs (filterv #(not= :white (:attribute %)) outputs)
+        authored-layer (get-in effect [:layer :transforms] [])
+        transforms (cond
+                     (pos? addition) (into authored-layer (white-additions addition))
+                     (and (empty? outputs) (empty? authored-layer))
+                     [{:attribute :color :when-present? true :value {:op :field :attribute :color}}]
+                     :else authored-layer)]
     {:id id
-     :effect (assoc effect :targets [target-id]
-                    :outputs (into (filterv #(not (color-fields (:attribute %))) outputs) replacements))
+     :effect (cond-> (assoc effect :targets [target-id] :outputs outputs)
+               (seq transforms) (assoc-in [:layer :transforms] transforms))
      :report [{:white-level (:white levels) :rgb-drive-per-white white-to-rgb-ratio
                :base-rgb base-rgb :requested-rgb requested :target-rgb target-rgb
                :clipped-channels (into [] (keep (fn [[attribute level]] (when (> level 1.0) attribute)))
@@ -273,6 +284,7 @@
     {:reason :source-white-unavailable}
     (capability/capable? target :white) {:reason :target-has-white}
     (output-bound? effect) {:reason :output-block-bindings}
+    (= :previous (get-in effect [:layer :targets])) {:reason :inherited-layer-targets}
     (layer-uses? color-fields effect) {:reason :layer-uses-color}
     (some color-fields (get-in effect [:envelope :attributes])) {:reason :color-envelope}
     :else
@@ -324,8 +336,8 @@
 (defn candidates
   "Build and audition effect/cue candidates for one already matched target.
   Takes the same request as zoom-candidates plus :attribute. XR6 :white
-  translates static normalized replacing white and base color writes into
-  RGB, saturating each channel. :color keeps the authored outputs verbatim.
+  replaces a static normalized white write with a saturating addition to
+  the effective RGB drives, retaining the existing color writes. :color keeps the authored outputs verbatim.
   The proposed effects and cues are scoped to one head for standalone audition."
   [model {:keys [attribute target-id] :as request}]
   (case attribute

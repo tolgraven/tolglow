@@ -44,15 +44,19 @@
     (let [ack (deref receipt 1000 {:status :timeout})]
       (is (= :accepted (:status ack)) (pr-str ack)))))
 
-(defn- capture [model definition cue]
-  (let [packets (atom nil)
+(defn- capture-cues [model effects-and-cues]
+  (let [commands (mapcat (fn [[definition cue]]
+                           [[:definition {:kind :effects :definition definition}]
+                            [:command {:op :cue/put :cue cue}]
+                            [:command {:op :cue/launch :cue-id (:id cue)}]])
+                         effects-and-cues)
+        packets (atom nil)
         rt (show/create-runtime {:model model :recovery false :worker-timeout-ms 10000
                                  :sink {:send! (fn [universes _] (reset! packets universes))}})]
     (try
-      (accepted! rt 0 :definition {:kind :effects :definition definition})
-      (accepted! rt 1 :command {:op :cue/put :cue cue})
-      (accepted! rt 2 :command {:op :cue/launch :cue-id (:id cue)})
-      (show/tick! rt 3)
+      (doseq [[tick [type payload]] (map-indexed vector commands)]
+        (accepted! rt tick type payload))
+      (show/tick! rt (count commands))
       (let [{:keys [universe address channels]} (get-in model [:rig :fixtures 0])
             ^bytes packet (get @packets universe)]
         (into {} (keep (fn [[attribute offset]]
@@ -60,6 +64,9 @@
                            [attribute (bit-and 255 (aget packet (- (+ address offset) 2)))])))
               channels))
       (finally (show/stop! rt)))))
+
+(defn- capture [model definition cue]
+  (capture-cues model [[definition cue]]))
 
 (defn- predicted-bytes [look attributes]
   (into {} (map (fn [attribute]
@@ -412,3 +419,23 @@
       (let [result (venue-candidates :white definition)]
         (is (= reason (:reason result)))
         (is (empty? (:candidates result)))))))
+
+(defn- capture-stacked-rgb [base white-effect]
+  (let [result (venue-candidates :white white-effect)
+        {:keys [effect cue]} (first (:candidates result))
+        captured (capture-cues (target-model venue-rgb)
+                               [[base {:id :venue-base-cue :effect-id (:id base) :version 1}]
+                                [effect (assoc cue :priority 10)]])]
+    (is (= :white-to-rgb (:default result)))
+    (mapv captured [:red :green :blue])))
+
+(deftest white-only-preserves-a-lower-look-and-saturates-the-sum
+  (let [red (fx/effect :venue-base {} (fx/color [1.0 0.0 0.0]))]
+    (doseq [[white expected] [[0.0 [255 0 0]] [0.5 [255 47 47]]]]
+      (let [white-only (fx/effect :venue-emitter {} (fx/output :white white))]
+        (is (= expected (capture-stacked-rgb red white-only)))))))
+
+(deftest partial-direct-rgb-preserves-other-fields-of-a-lower-look
+  (let [base (fx/effect :venue-base {} (fx/color [0.2 0.1 0.3]) (fx/output :green 0.5))
+        white-with-red (fx/effect :venue-emitter {} (fx/output :red 0.4) (fx/output :white 0.5))]
+    (is (= [149 175 124] (capture-stacked-rgb base white-with-red)))))
