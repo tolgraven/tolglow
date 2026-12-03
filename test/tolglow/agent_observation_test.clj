@@ -379,6 +379,18 @@
         (ao/inspect store input ["rig" "fixtures"] {:offset 0 :limit 20}))
       (is (= 1 @builds) "one unpaged rig for every profile and every page"))))
 
+(deftest sparse-rig-density-finds-exact-neighbours-without-large-grid-shells
+  (let [rig {:fixtures (mapv (fn [id x] {:id (str "f-" id) :position [x 0.0 0.0]
+                                         :channels {:dimmer 1}})
+                            (range) [0.0 30.0 60.0 90.0 125.0 165.0])}
+        offsets @#'ao/ring-offsets
+        section (with-redefs-fn {#'ao/ring-offsets (fn [r]
+                                                   (when (>= r 8)
+                                                     (throw (ex-info "Unbounded grid expansion" {:ring r})))
+                                                   (offsets r))}
+                  #(ao/rig-section rig {}))]
+    (is (= 30.0 (get-in section ["density" "nn_median_m"])))))
+
 (deftest paged-tables-say-so-and-inspect-reads-the-rest
   (let [rig {:fixtures (mapv (fn [i] {:id (format "f-%04d" i) :position [(double (mod i 20)) 0.0 (double (quot i 20))]
                                       :channels {:red 1 :green 2 :blue 3}}) (range 400))}
@@ -942,7 +954,7 @@
         (doseq [metadata [{:show-id :another-show} {:expected-epoch (inc epoch)}]]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"belongs to a previous show session"
                                 (show/dispatch-tool! rt "launch_cue" missing metadata))))
-        (is (= :unresolved-id (:code (show/dispatch-tool! rt "launch_cue" missing {}))))
+        (is (= :unresolved-id (:code (show/dispatch-tool! rt "launch_cue" missing {})))))
       (let [receipt (tool! rt clock "launch_cue"
                            {:cue-id "spot" :launch {:mode "persistent"} :expected-revision 1000000})]
         (is (= :accepted (:status receipt)) (pr-str receipt))

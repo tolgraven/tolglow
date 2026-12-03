@@ -397,6 +397,8 @@
     (doseq [k (vec (.keySet cells))] (.put cells k (int-array (.get cells k))))
     cells))
 
+(def ^:private max-neighbour-ring 4)
+
 (def ^:private ring-offsets
   "Cell offsets at Chebyshev distance r, as flat [dx dy dz ...] longs."
   (memoize (fn [r]
@@ -437,9 +439,19 @@
                              dx (- (aget xyz (* 3 j)) x) dy (- (aget xyz (+ 1 (* 3 j))) y) dz (- (aget xyz (+ 2 (* 3 j))) z)]
                          (recur (inc m) (if (== j i) best (Math/min best (+ (* dx dx) (* dy dy) (* dz dz)))))))))))))))
 
+(defn- scan-neighbours
+  "Exact nearest distance in a sparse rig, without visiting empty cells."
+  [^doubles xyz i best]
+  (let [n (quot (alength xyz) 3)
+        x (aget xyz (* 3 i)) y (aget xyz (+ 1 (* 3 i))) z (aget xyz (+ 2 (* 3 i)))]
+    (loop [j 0 best (double best)]
+      (if (= j n)
+        best
+        (recur (inc j) (if (= j i) best (Math/min best (double (dist2 xyz j x y z)))))))))
+
 (defn- nearest-neighbour-median
   "Median distance to the nearest other fixture, searched ring by ring in a
-  uniform grid hash: about linear in the fixture count for real rigs."
+  uniform grid hash, then by fixture position when the grid is sparse."
   [positions]
   (let [n (count positions)]
     (when (> n 1)
@@ -448,8 +460,7 @@
             volume (reduce * (map #(max 0.5 (- %2 %1)) lo hi))
             ;; About three points per cell: few lookups, few candidates.
             size (double (max 0.05 (* 1.5 (Math/cbrt (/ volume n)))))
-            cells (grid xyz size)
-            span (long (Math/ceil (/ (reduce max (map - hi lo)) size)))]
+            cells (grid xyz size)]
         (median
          (for [i (range n)]
            (let [cx (long (Math/floor (/ (aget xyz (* 3 i)) size)))
@@ -457,9 +468,10 @@
                  cz (long (Math/floor (/ (aget xyz (+ 2 (* 3 i))) size)))]
              (loop [r 0 best Double/MAX_VALUE]
                ;; After rings 0..r-1, every unseen point is at least (r-1) cells away.
-               (if (or (and (> r 1) (<= best (let [d (* (dec r) size)] (* d d)))) (> r (inc span)))
-                 (Math/sqrt best)
-                 (recur (inc r) (ring-min cells xyz i r best cx cy cz)))))))))))
+               (cond
+                 (and (> r 1) (<= best (let [d (* (dec r) size)] (* d d)))) (Math/sqrt best)
+                 (> r max-neighbour-ring) (Math/sqrt (scan-neighbours xyz i best))
+                 :else (recur (inc r) (ring-min cells xyz i r best cx cy cz)))))))))))
 
 (defn- height-layers [positions]
   (count (distinct (map #(Math/round (/ (double (second %)) 0.5)) positions))))
