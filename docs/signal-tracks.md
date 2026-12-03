@@ -207,7 +207,7 @@ Ordinary undo still records one transaction per completed edit.
 `curve/compact` compares each candidate line against the original sampled
 values. It reports `:max-error` in the parameter's native units. A bounded
 curve preserves the original row timestamps and order and stores fewer
-continuous values when the tolerance allows. Integer changes, cancellations,
+continuous values when the tolerance allows. Integers, exact ratios, cancellations,
 multiple writes at one timestamp and the endpoints of each section stay exact.
 Use the derived bundle with rehearsal playback to compare against `raw`.
 Show storage keeps the original bundle unless the operator explicitly replaces

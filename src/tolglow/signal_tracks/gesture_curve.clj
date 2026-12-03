@@ -10,7 +10,7 @@
 
 (defn- continuous-run [{:keys [rows row-order gesture-rows]} index]
   (let [[actor control gesture op type] (get gesture-rows index)]
-    (when (and (= :gesture/sample op) (= :number type))
+    (when (and (= :gesture/sample op) (= :number type) (float? (get-in rows [index 2])))
       [actor control gesture (get-in rows [index 4]) (get-in row-order [index 1])])))
 
 (defn- interior-errors [{:keys [rows row-order]} block]
@@ -27,7 +27,7 @@
 
 (defn compact
   "Keep a subset of continuous values within `tolerance` in native parameter
-  units at every recorded sample. Discrete values, cancellations, simultaneous
+  units at every recorded sample. Exact numbers, cancellations, simultaneous
   writes and run boundaries are exact. The packed track keeps all replay times
   and global ordering; use `expand` to recover ordinary signal track rows."
   [{:keys [rows] :as track} tolerance]
