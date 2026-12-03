@@ -31,10 +31,11 @@
   (if (zero? steps)
     request
     (let [closer? (pos? steps)
-          windows (choices request meter (if closer? :in :out))
-          offset (if closer? (dec steps) (- -1 steps))]
+          windows (choices request meter (if closer? :in :out))]
       (if (seq windows)
-        (nth windows (min offset (dec (count windows))))
+        (let [limit (count windows)
+              distance (if closer? (min steps limit) (- (max steps (- limit))))]
+          (nth windows (dec distance)))
         request))))
 
 (defn overview? [{:keys [bars]}]
