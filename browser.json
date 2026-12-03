@@ -1,0 +1,24 @@
+{
+  "desktop": {
+    "contentFits": true,
+    "fitsViewport": true,
+    "smallestControl": 44,
+    "order": [
+      "travel-to-colour",
+      "drop",
+      "travel-to-level",
+      "static"
+    ]
+  },
+  "phone": {
+    "contentFits": true,
+    "fitsViewport": true,
+    "smallestControl": 44,
+    "order": [
+      "travel-to-colour",
+      "travel-to-level",
+      "static",
+      "drop"
+    ]
+  }
+}
