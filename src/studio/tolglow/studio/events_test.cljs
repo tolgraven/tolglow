@@ -531,6 +531,37 @@
     (is (< (js/Math.abs (- 0.7 (get-in updated [:show :instances 0 :params :level]))) 0.000001))
     (is (< (js/Math.abs (- 0.7 (get-in updated [:drafts ["7:9" :level] :fields :value]))) 0.000001))))
 
+(deftest a-cue-authored-as-held-is-momentary-in-any-launch-mode
+  (doseq [authored [{:launch-mode :held} {:launch-mode "held"} {:held true}]
+          ui-mode ["toggle" "one-shot" "held"]]
+    (let [db (-> base (assoc-in [:ui :launch-mode] ui-mode)
+                 (update-in [:show :cues] conj (merge {:id "left-out" :effect-id "blackout"} authored)))
+          down (transition db [:studio/gesture-down {:pointer-id 5 :cue-id "left-out"}])
+          press (first-command down)
+          holding (:db (transition (:db down) (conj (:on-success press) {:instance-id "7:20"})))
+          release (first-command (transition holding [:studio/gesture-up 5]))]
+      (is (= "held" (events/press-mode db "left-out")))
+      (is (= {:cue-id "left-out" :launch {:mode "held"}} (select-keys (:fields press) [:cue-id :launch])))
+      (is (= {:op "instance/end" :fields {:instance-id "7:20"}}
+             (select-keys (update release :fields dissoc :command-id) [:op :fields]))
+          (str authored " " ui-mode))))
+  (testing "pointer-cancel and a window blur release the authored hold too"
+    (let [db (-> base (assoc-in [:ui :launch-mode] "toggle")
+                 (update-in [:show :cues] conj {:id "left-out" :effect-id "blackout" :launch-mode :held}))
+          holding (fn [pointer]
+                    (let [down (transition db [:studio/gesture-down {:pointer-id pointer :cue-id "left-out"}])]
+                      (:db (transition (:db down) (conj (:on-success (first-command down)) {:instance-id "7:21"})))))
+          cancelled (first-command (transition (holding 6) [:studio/gesture-cancel 6]))
+          blurred (transition (holding 7) [:studio/release-pointers true])]
+      (is (= {:op "instance/end" :fields {:instance-id "7:21"}}
+             (select-keys (update cancelled :fields dissoc :command-id) [:op :fields])))
+      (is (= "instance/end" (:op (first-command blurred))))
+      (is (true? (:beacon? (first-command blurred))) "A page-hide release still reaches the show")
+      (is (empty? (get-in blurred [:db :pointers])))))
+  (testing "other cues keep the selected launch mode"
+    (is (= "toggle" (events/press-mode (assoc-in base [:ui :launch-mode] "toggle") "ember")))
+    (is (= "one-shot" (events/press-mode (assoc-in base [:ui :launch-mode] "one-shot") "ember")))))
+
 (deftest reused-pointer-and-late-held-acknowledgement-stay-independent
   (let [gesture [:studio/gesture-down {:pointer-id 11 :cue-id "ember" :x 0 :y 0}]
         db (-> base (assoc-in [:ui :launch-mode] "held") (assoc-in [:show :runtime-id] "first-show"))
@@ -677,14 +708,19 @@
 
 (deftest schedule-projection-lists-events-and-ramps-with-cancel-by-id
   (let [schedule {:beat 2.0 :upcoming [{:event-id "drop" :origin :scheduled :op :cue/launch :category :cue
-                                        :label "Drop" :due-beat 8.0}
+                                        :label "Drop" :due-beat 8.0 :source {:adapter "agent" :session-id "c"}}
                                        {:event-id "subscriber/kicks/3" :origin :subscriber :op :cue/launch
                                         :category :cue :due-beat 2.5}]
                   :ramps [{:event-id "swell" :label "Swell" :to 0.8 :start 2.0 :end 10.0 :unit :beats
                            :destination {:target :param :instance-id "1:1" :param :level}}
                           {:event-id "fade" :label "Fade" :to 0 :start 120000.0 :end 124000.0 :unit :ms
                            :destination {:target :master}}]
-                  :recent []}
+                  :recent []
+                  ;; Performer holds against agents (#854), as the owner projects them.
+                  :holds [{:destination {:target :param :instance-id "1:1" :param :level} :touched? false
+                           :touched-beat 2.0 :until-beat 8.0 :source {:adapter :push-3 :session-id "push"}}
+                          {:destination {:target :opacity :instance-id "1:2"} :touched? true
+                           :touched-beat 3.0 :until-beat nil :source {:adapter :x-touch :session-id "xt"}}]}
         installed (:db (full-frame base (assoc (:show base) :show-id :main :runtime-id "host" :schedule schedule
                                                          :time-ms 121000.0
                                                          :transport (assoc (get-in base [:show :transport]) :beat 4.0))))
@@ -699,6 +735,20 @@
     (is (not (str/includes? html "beat 124000")))
     (is (str/includes? html "Cancel scheduled Drop"))
     (is (str/includes? html "Stop ramp Swell"))
+    (is (str/includes? html "Held from agents: 1:1 level · until beat 8"))
+    (is (str/includes? html "Held from agents: 1:2 opacity · while touched"))
+    (is (str/includes? html "Held from agents (2)") "holds collapse under a count")
+    (is (str/includes? html "Clear hold on 1:1 level"))
+    (let [clear (first-command (transition installed [:studio/command "holds/clear"
+                                                      {:destination {:target :param :instance-id "1:1" :param :level}}]))]
+      (is (= "holds/clear" (:op clear)))
+      (is (= {:target :param :instance-id "1:1" :param :level} (get-in clear [:fields :destination]))))
+    (let [no-agent (update-in installed [:show :schedule] assoc :upcoming [] :ramps [])]
+      (is (nil? (views/scheduled-events no-agent))
+          "with no agent working the show, holds do not open the Scheduled list")
+      (is (str/includes? (renderToStaticMarkup (r/as-element [views/scheduled-events (assoc-in no-agent [:chat :conversation-id] "c")]))
+                         "Held from agents (2)")
+          "this tab's agent chat shows them"))
     (is (= "schedule/cancel" (:op cancel)))
     (is (= {:event-ids ["drop"]} (select-keys (:fields cancel) [:event-ids])))
     (is (nil? (views/scheduled-events (assoc-in installed [:show :schedule] {:upcoming [] :ramps []}))))))

@@ -5,6 +5,7 @@
   (:require [afterglow.control.codecs.x-touch :as mcu]
             [afterglow.control.devices.session :as device-session]
             [afterglow.control.model :as control]
+            [afterglow.output.artnet :as artnet]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [tolglow.surface.descriptor :as descriptor]
@@ -35,8 +36,9 @@
                 cue-ids)
         (assoc-in [:registry :cues :c0 :color] [1 0 0]))))
 
-(defn- harness [& [initial-model]]
-  (let [runtime (show/create-runtime {:model (or initial-model (model)) :workspace-options nil})
+(defn- harness [& [initial-model runtime-options]]
+  (let [runtime (show/create-runtime (merge {:model (or initial-model (model)) :workspace-options nil}
+                                            runtime-options))
         time (atom 0)
         receivers (atom {})
         sent (atom {})
@@ -121,6 +123,84 @@
   (accepted! h {:op :cue/launch :cue-id cue-id :launch {:mode :persistent}}))
 
 (defn- layout [h] (:layout (surface/strip-placement (model-of h) "xt-main")))
+
+(deftest push-and-x-touch-hold-the-same-cue-parameter-until-lift
+  (let [packets (atom [])
+        sink {:send! (fn [universes _] (reset! packets (artnet/artdmx-packet 1 1 (get universes 1))))}
+        running-model (update (model) :transport merge {:playing? true :beat 0.0 :bpm 120.0})
+        {:keys [runtime time transport input! tick!] :as h} (harness running-model {:sink sink})
+        tick-at! (fn [ms] (reset! time ms) (show/tick! runtime ms))
+        dimmer #(bit-and 255 (nth @packets 18))]
+    (try
+      (let [id (:instance-id (launch! h :c0))
+            destination {:target :param :instance-id id :param :level}
+            ;; Synthetic User Mode layout from push-vector-encoders-test.
+            push (show/connect-device! runtime :push-3
+                                       {:session-id "push" :user-mode? true :expression-mode :poly-aftertouch
+                                        :schedule! nil :transport (transport :push)
+                                        :layout {:pads {[0 0] {:channel 0 :note 36}}
+                                                 :encoder-touches {:e0 {:channel 0 :note 0}}
+                                                 :encoders {:e0 {:channel 0 :controller 71}}}
+                                        :encoder-bindings {:e0 {:param :level}}
+                                        :display {:device :push-3 :input :view :open! (constantly :capture)
+                                                  :render! (fn [_ _]) :close! (fn [_])}})
+            x-touch (connect! h "xt" :xt {:channels [{:cue-id :c0 :fader :level}]})
+            hold #(select-keys (first (:holds (show/schedule runtime))) [:destination :touched? :until-beat :source])
+            expected (fn [adapter id until] {:destination destination :touched? (nil? until)
+                                             :until-beat until :source {:adapter adapter :session-id id}})
+            agent! #(submit! h {:op :param/set :instance-id id :param :level :value %
+                               :source {:adapter :agent :session-id "agent"}})]
+        (tick!)
+        (run! device-session/refresh! [push x-touch])
+        (testing "a Push encoder opens a hold on touch and keeps it past eight bars without turning again"
+          (tick-at! 500)
+          (input! :push [0x90 0 127])
+          (is (= (expected :push-3 "push" nil) (hold)))
+          (input! :push [0xb0 71 10])
+          (is (= 153 (dimmer)))
+          (tick-at! 16500)
+          (is (= :human-held (:code (agent! 0.8))))
+          (input! :push [0x80 0 0])
+          (is (= (expected :push-3 "push" 40.0) (hold)))
+          (tick-at! 20000)
+          (is (= {} (hold))))
+        (testing "the same destination is held from X-Touch fader touch, through lift and the ending bar line"
+          (tick-at! 20500)
+          (input! :xt [0xe0 0 32])
+          (is (= 153 (dimmer)) "An untouched motor message is ignored")
+          ;; MCU fader 1 uses touch note 0x68 and pitch bend on channel 0 (docs/xtouch.md).
+          (input! :xt [0x90 104 127])
+          (is (= (expected :x-touch "xt" nil) (hold)))
+          (is (= (:holds (show/schedule runtime)) (get-in (show/snapshot runtime) [:schedule :holds])))
+          (input! :xt [0xe0 0 32])
+          (is (= 64 (dimmer)))
+          (tick-at! 37000)
+          (is (= (expected :x-touch "xt" nil) (hold)))
+          (is (= :human-held (:code (agent! 0.8))))
+          (input! :xt [0x90 104 0])
+          (is (= (expected :x-touch "xt" 80.0) (hold)))
+          (is (= :human-held (:code (agent! 0.8))))
+          (is (= 64 (dimmer)))
+          (tick-at! 40000)
+          (is (= :accepted (:status (agent! 0.8))))
+          (is (= 204 (dimmer))))
+        (is (every? #(empty? (:errors (device-session/snapshot %))) [push x-touch])))
+      (finally (show/stop! runtime)))))
+
+(deftest cue-faders-still-write-boolean-and-colour-component-bindings
+  (let [{:keys [runtime input! tick!] :as h} (harness)]
+    (try
+      (let [device (connect! h "xt" :xt {:channels [{:cue-id :c0 :fader :enabled}
+                                                    {:cue-id :c1 :fader {:param :color :component 1}}]})]
+        (tick!)
+        (launch! h :c0)
+        (launch! h :c1)
+        (device-session/refresh! device)
+        (input! :xt [0x90 104 127] [0xe0 127 127] [0x90 104 0]
+                    [0x90 105 127] [0xe1 0 64] [0x90 105 0])
+        (is (true? (get-in (latest h :c0) [:params :enabled])))
+        (is (= [1.0 (/ 8192.0 16383.0) 0.0] (mapv double (get-in (latest h :c1) [:params :color])))))
+      (finally (show/stop! runtime)))))
 
 (deftest faders-need-a-finger-and-keep-their-target-across-banks
   (let [{:keys [runtime input!] :as h} (harness)]

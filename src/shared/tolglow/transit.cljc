@@ -317,6 +317,19 @@
      :cljs (transit/write (transit/writer :json {:handlers write-handlers}) value)))
 
 #?(:clj
+   (defn encoded-size-upper-bound
+     "Conservative UTF-8 size of compact Transit JSON in any message cache."
+     [value]
+     (let [out (ByteArrayOutputStream.)
+           _ (transit/write (transit/writer out :json-verbose {:handlers writer-handlers}) value)
+           ^bytes bytes (.toByteArray out)
+           ;; Verbose JSON has no dictionary. Compact maps can replace the
+           ;; opening brace with [\"^ \", (five extra bytes). Counting braces
+           ;; in string contents as well keeps this an upper bound.
+           braces (areduce bytes i count 0 (if (= 123 (aget bytes i)) (inc count) count))]
+       (+ (alength bytes) (* 5 braces)))))
+
+#?(:clj
    (def ^:private inbound-values
      "Numeric vectors holding the values the browser array held."
      (let [longs #(mapv long %)

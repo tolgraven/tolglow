@@ -63,6 +63,11 @@
                                 (assoc (select-keys overlay [:layout :ratio-mode :param :title :current-ratio])
                                        :cells (mapv #(select-keys % [:position :label :selected?])
                                                     (take 16 (:cells overlay))))
+                                (#{:xyz-pads "xyz-pads"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title])
+                                       :coordinates (vec (take 3 (:coordinates overlay)))
+                                       :cells (mapv #(select-keys % [:position :selected?])
+                                                    (take 64 (:cells overlay))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
                                 (#{:knob-presets "knob-presets"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
@@ -287,7 +292,7 @@
       [:output.push-axis-reading
        (widgets/number-label (get (:component-schemas schema) component (if color? {:bounds [0 1]} schema)) shown)])))
 
-(defn- room-readout [{:keys [schema component component-label ratio-label effective-value value]}]
+(defn- parameter-readout [{:keys [schema component component-label ratio-label effective-value value]}]
   (let [value (if (some? effective-value) effective-value value)
         kind (widgets/parameter-kind schema)
         color? (= :color (views/color-kind schema))
@@ -331,7 +336,7 @@
        [:div.push-room-parameter {:data-encoder index
                                   :class (cond (nil? parameter) "empty" touched? "touched")}
         (when parameter
-          (let [{:keys [text numeric? component unit amount swatch]} (room-readout parameter)
+          (let [{:keys [text numeric? component unit amount swatch]} (parameter-readout parameter)
                 label (or (:name parameter) (widgets/label (parameter-id parameter)))]
             [:<>
              [:div.push-room-parameter-name
@@ -356,7 +361,8 @@
     [:section.push-parameters {:aria-label "Eight encoder parameters" :class (when compact? "compact")}
      (for [{:keys [index parameter touched?]} slots
            :let [expanded? (contains? expanded index)
-                 component (visualization/component-label parameter)]]
+                 {:keys [text unit] :as readout} (when (and compact? parameter) (parameter-readout parameter))
+                 component (if compact? (:component readout) (visualization/component-label parameter))]]
        ^{:key index}
        [:article.push-parameter {:data-encoder index
                                  :style {:grid-column (inc index)}
@@ -375,11 +381,9 @@
              [:span.push-component {:title "Encoder component"} (widgets/label component)])])
         (cond
           (nil? parameter) nil
-          compact? [:div.push-compact-value
-                    (widgets/value-label (:schema parameter)
-                                         (if (some? (:effective-value parameter))
-                                           (:effective-value parameter)
-                                           (:value parameter)))]
+          compact? [:div.push-compact-value {:title (str text (when unit (str " " unit)))}
+                    text
+                    (when unit [:small unit])]
           expanded? (when touched? [axis-reading parameter])
           :else [:div.push-slot-content
                  [visualization/push view parameter touched?]
@@ -434,6 +438,21 @@
                :aria-label (when selected? (str label ", current"))}
          (or label "—")])]]))
 
+(defn- xyz-overlay [{:keys [title coordinates cells]}]
+  (let [by-position (into {} (map (juxt :position identity)) cells)]
+    [:section.push-targets.push-xyz {:aria-label "XYZ pad chooser"}
+     [:div.push-xyz-pads {:aria-label "X columns and Y rows"}
+      (for [y (range 7 -1 -1), x (range 8)
+            :let [{:keys [selected?] :as cell} (get by-position [x y])]]
+        ^{:key (str x "-" y)}
+        [:div {:class (cond selected? "selected" (nil? cell) "unavailable")}])]
+     [:div.push-xyz-readout
+      [:strong title]
+      [:div.push-xyz-values
+       (for [[axis value] (map vector ["X" "Y" "Z"] coordinates)]
+         ^{:key axis} [:span [:small axis] (widgets/number-label value)])]
+      [:small "Pads X/Y · Turn for Z · Lift to apply"]]]))
+
 (defn- knob-preset-overlay
   "Knob looks (#547): one column per top-row pad. Push 3 lists only the pads
   its captured layout has; the others read as not captured."
@@ -487,6 +506,7 @@
        (cond (:blackout? view) "BLACKOUT" (:releasing? cue) "RELEASE" active? "PLAYING" :else (widgets/label (:status view)))]]
      (cond
        (#{:beat-ratios "beat-ratios"} (get-in view [:pad-overlay :layout])) [ratio-overlay (:pad-overlay view)]
+       (#{:xyz-pads "xyz-pads"} (get-in view [:pad-overlay :layout])) [xyz-overlay (:pad-overlay view)]
        ;; A touched knob encoder shows its value even while knob looks are open.
        (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
        (#{:knob-presets "knob-presets"} (get-in view [:pad-overlay :layout])) [knob-preset-overlay (:pad-overlay view)]

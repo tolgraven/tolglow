@@ -116,14 +116,16 @@
   "Follow physical emitter output at the supplied show time. prior-frame is
   the previous committed output from the same patch when enabling a new scope
   mid-show. Hard blackout and the effective master take precedence over tails.
-  A rejected tracking follower goes dark immediately and resumes its attack
-  from zero when it can track again. Retain the returned runtime history only
-  for the same rig and epoch."
+  Masked heads and rejected tracking followers go dark immediately and resume
+  their attack from zero. Retain the returned runtime history only for the same
+  rig and epoch."
   ([previous model patch frame bypass?]
    (advance previous model patch frame bypass? (:master model 1.0) nil))
   ([previous model patch frame bypass? ceiling prior-frame]
    (advance previous model patch frame bypass? ceiling prior-frame nil))
   ([previous model patch frame bypass? ceiling prior-frame blocks]
+   (advance previous model patch frame bypass? ceiling prior-frame blocks nil))
+  ([previous model patch frame bypass? ceiling prior-frame blocks blackout-ids]
    (let [opts (get-in model [:settings :output-response])]
      (if (or (not (:enabled? opts)) (not-any? #(seq (get opts %)) (cons :global scopes/scopes))
              bypass? (:blackout? model) (zero? ceiling))
@@ -144,10 +146,12 @@
                             (stage-coefficients rates layout))
              [attack release exact-a exact-r] coefficients
              ramps (when (or exact-a exact-r) {:attack exact-a :release exact-r :previous (:ramps prior)})
-             suppressed (when-let [reports (:edge-tracking frame)]
-                          (not-empty (into [] (keep (fn [{:keys [follower reason]}]
-                                                     (when reason (get-in patch [:by-id follower ::frame/index]))))
-                                           reports)))
+             reports (:edge-tracking frame)
+             suppressed (when (or (seq blackout-ids) (seq reports))
+                          (let [rejected-followers (keep (fn [{:keys [follower reason]}]
+                                                           (when reason follower)) reports)]
+                            (not-empty (into [] (keep #(get-in patch [:by-id % ::frame/index]))
+                                             (concat blackout-ids rejected-followers)))))
              ;; Immediate coefficients record actual zero in the history even
              ;; for rows outside every configured scope. Keep cached rates intact.
              size (count (:target-order patch))
