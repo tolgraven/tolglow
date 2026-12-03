@@ -51,20 +51,23 @@
 
 (defn window-label
   "A musical duration such as {:bars 1} as \"1 bar\" or {:beats 2} as \"2 beats\"."
-  [duration]
-  (if-let [[unit amount] (first duration)]
-    (let [unit (events/wire-id unit)
-          singular (subs unit 0 (dec (count unit)))]
-      (str (if (wire/fraction? amount) (pr-str amount) (display/number-label amount))
-           " " (if (preset-amount? amount 1) singular unit)))
-    "—"))
+  ([duration] (window-label duration display/number-label))
+  ([duration format-number]
+   (if-let [[unit amount] (first duration)]
+     (let [unit (events/wire-id unit)
+           singular (subs unit 0 (dec (count unit)))]
+       (str (if (wire/fraction? amount) (pr-str amount) (format-number amount))
+            " " (if (preset-amount? amount 1) singular unit)))
+     "—")))
 
 (def ^:private current-duration "current")
 
 (defn duration-choices [choices duration]
   (if (duration-key choices duration)
     choices
-    (into [[current-duration (window-label duration)]] choices)))
+    (let [label (window-label duration)
+          matches-preset-label? (some (fn [[_ _ preset]] (= label (window-label preset))) choices)]
+      (into [[current-duration (if matches-preset-label? (window-label duration str) label)]] choices))))
 
 (defn- choice-value [choices key] (some (fn [[k _ value]] (when (= k key) value)) choices))
 

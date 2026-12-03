@@ -14,6 +14,7 @@
            (audio-lfo/form-of config)))
     (testing "custom periods display their actual duration"
       (is (= "current" (:window (audio-lfo/form-of {:window {:bars 3}}))))
+      (is (= ["current" "2.0001 bars"] (first (audio-lfo/duration-choices audio-lfo/morphs {:bars 2.0001}))))
       (is (= ["current" "3 bars"] (first (audio-lfo/duration-choices audio-lfo/windows {"bars" 3}))))
       (is (= audio-lfo/morphs (audio-lfo/duration-choices audio-lfo/morphs {"bars" 2}))))))
 
