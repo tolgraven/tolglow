@@ -2062,11 +2062,12 @@ same stale-page refusal after a newer frame for dynamic tables. HTTP uses
 409 for a stale page and 400 for an invalid profile, session or path. The
 REPL raises an exception in both cases.
 
-**Tracked gap.** Studio has no view of the observation yet; the endpoint
-serves it as JSON only. Close it when an operator can open a debug view in
-Studio, pick a profile and see the snapshot, the latest delta and its wake
-reasons for the same token the REPL reads
-([issue #849](https://github.com/tolgraven/tolglow/issues/849)).
+In Studio, open **Debug → Agent observation**, choose a profile, and select
+**Read snapshot**. **Read delta** cites the last received token and displays
+the new token, its base, and the server's wake reasons and change operations.
+The browser shows its session ID. Use it with the displayed profile and token
+in the REPL calls above to continue from the same observation. See the
+[Studio Debug guide](studio-debug.md#agent-observation).
 
 Observed IDs act through one step (#923). An agent's tool call goes through
 `show/dispatch-tool!` whether it came from Studio's chat, the wire proposer
