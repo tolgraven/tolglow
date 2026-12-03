@@ -5544,6 +5544,10 @@
   the step size. Override Accent with :temporary-encoder-modifier in the
   connection options, using a button CC on Push 2 or a button ID on Push 3.
   Temporary edits cover typed cue params on Push 2 and numeric params on Push 3.
+  Undo uses a free native Push 2 CC 119 or a captured Push 3 :undo button.
+  Shift + Undo redoes a single available branch. Choose between branches in
+  Studio. :history-button remaps general history to another free button CC
+  or captured button ID, or disables it with false.
   To stage a cue, enable :staged-cue-launch true on Push 2 or set
   :staged-cue-launch {:cancel-button :delete :undo-button :undo} on Push 3
   using IDs from that device's captured layout. Hold Shift and a cue pad,
@@ -5637,6 +5641,7 @@
             push-3-surface? (and (= :push-3 kind)
                                  (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))))
+            push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)
             x-touch? (= :x-touch kind)
             push-source (when (#{:push-2 :push-3} kind)
@@ -5644,7 +5649,7 @@
             gesture-source (or push-source (when x-touch? {:adapter kind :session-id id}))
             operator-id (when gesture-source (str (name kind) "/" id "/" (UUID/randomUUID)))
             open! (case kind :push-2 (if push-2-surface? push-2-surface/connect! devices/open-push-2!)
-                         :push-3 (if push-3-surface? push-3-surface/connect! devices/open-push-3!)
+                         :push-3 (if (or push-3-surface? push-3-history?) push-3-surface/connect! devices/open-push-3!)
                          :push-3-midi devices/open-push-3-midi! :seaboard devices/open-seaboard! :x-touch x-touch/connect!
                          :midi devices/open-midi! :osc devices/open-osc! :sensor devices/open-sensor!
                          (throw (ex-info "Unknown device kind" {:kind kind})))
@@ -5660,6 +5665,8 @@
                               {:type :mixer-strips :effect-group-view effect-group-view
                                :cue-strips (vec (:channels options []))})
             options (cond-> (dissoc options ::restore-lease ::reconnect-lease)
+                      (and push-3-history? (not push-3-surface?) (:display options) (not (contains? options :refresh-ms)))
+                      (assoc :refresh-ms 40)
                       ;; Push 2 keeps :knob-page for its button LED (tolglow.surface.push-2).
                       (not= :push-2 kind) (dissoc :knob-page)
                       knob-page (assoc :encoder-overlay knob-page)
