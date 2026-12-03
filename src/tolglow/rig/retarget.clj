@@ -314,6 +314,7 @@
                (keyword? target) (assoc :reference target))
      :target-model target-model
      :source-cues (into {} (map (fn [id] [(label id) id])) (keys (get-in source-model [:registry :cues])))
+     :source-effect-ids (into #{} (map label) (keys (get-in source-model [:registry :effects])))
      :source-pages (:pages source-model)
      :identifiers ids
      :positions (source-positions source-model)
@@ -411,6 +412,18 @@
                     (seq sections) (assoc :sections (mapv first results))))
            (cond-> reports (not lit?) (conj (assoc where :reason :all-slots-dark)))])))))
 
+(defn- source-instance-reference?
+  [ctx event]
+  (or (some? (:instance-id event))
+      (when (#{:instance/end :instance/kill :instance/opacity :param/set :param/ramp}
+              (keyword (:op event)))
+        ;; Canonical selectors can name either a running instance or an authored definition.
+        (some (fn [id]
+                (let [id (label id)]
+                  (and (not (contains? (:source-cues ctx) id))
+                       (not (contains? (:source-effect-ids ctx) id)))))
+              (get-in event [:select :ids])))))
+
 (defn- launch-event
   "[event reports] for one scheduled event or launch_cue arguments; event is
   nil when it is refused."
@@ -420,7 +433,7 @@
         selector (get-in event [:launch :selector])
         [placed _] (when cue-id (place ctx nil cue-id))]
     (cond
-      (some? (:instance-id event)) [nil [(assoc where :reason :instance-reference)]]
+      (source-instance-reference? ctx event) [nil [(assoc where :reason :instance-reference)]]
       (= :dropped placed) [nil [(assoc where :reason :cue-not-carried :cues [cue-id])]]
       (some? (get-in event [:launch :targets])) [nil [(assoc where :reason :named-fixtures)]]
       (= :dark placed)
