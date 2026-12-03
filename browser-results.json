@@ -1,0 +1,305 @@
+{
+  "version": "156.0.8078.79",
+  "navigation": [
+    "/perform"
+  ],
+  "sockets": [
+    "/api/state/stream"
+  ],
+  "pushed": 11,
+  "writes": [
+    [
+      "POST",
+      "/api/template-group/launch"
+    ],
+    [
+      "POST",
+      "/api/template-group/cards"
+    ],
+    [
+      "POST",
+      "/api/template-group/relaunch"
+    ],
+    [
+      "POST",
+      "/api/template-group/stop"
+    ]
+  ],
+  "beforeEdit": {
+    "id": "verse-look",
+    "name": "Verse look",
+    "roles": [
+      {
+        "id": "wash",
+        "name": "Washes",
+        "selector": {
+          "fixture-ids": [
+            "head-1",
+            "head-2"
+          ]
+        }
+      },
+      {
+        "id": "beams",
+        "name": "Beams",
+        "selector": {
+          "fixture-ids": [
+            "head-3"
+          ]
+        }
+      }
+    ],
+    "members": [
+      {
+        "id": "fill",
+        "cue-id": "ember",
+        "role": "wash"
+      },
+      {
+        "id": "pulse",
+        "cue-id": "ice",
+        "role": "beams"
+      },
+      {
+        "id": "spot",
+        "cue-id": "spot"
+      }
+    ],
+    "version": 1,
+    "cards": [
+      {
+        "slot-id": "fill",
+        "size": "small"
+      },
+      {
+        "slot-id": "pulse",
+        "size": "large"
+      },
+      {
+        "slot-id": "spot",
+        "size": "medium"
+      }
+    ],
+    "placements": [
+      {
+        "placement": "left",
+        "run-id": "template-group/verse-look/left",
+        "layer-id": "0:6:\"template-group/verse-look/left\"",
+        "member-slots": [
+          "fill",
+          "pulse",
+          "spot"
+        ],
+        "bindings": {
+          "wash": {
+            "fixture-ids": [
+              "head-5"
+            ]
+          },
+          "beams": {
+            "fixture-ids": [
+              "head-6"
+            ]
+          }
+        },
+        "resolved": {
+          "beams": {
+            "fixture-ids": [
+              "head-6"
+            ]
+          },
+          "wash": {
+            "fixture-ids": [
+              "head-5"
+            ]
+          }
+        },
+        "version": 1,
+        "stale?": false
+      },
+      {
+        "placement": "main",
+        "run-id": "template-group/verse-look/main",
+        "layer-id": "0:1:\"template-group/verse-look/main\"",
+        "member-slots": [
+          "fill",
+          "pulse",
+          "spot"
+        ],
+        "bindings": {},
+        "resolved": {
+          "beams": {
+            "fixture-ids": [
+              "head-3"
+            ]
+          },
+          "wash": {
+            "fixture-ids": [
+              "head-1",
+              "head-2"
+            ]
+          }
+        },
+        "version": 1,
+        "stale?": false
+      }
+    ]
+  },
+  "relaunched": {
+    "id": "verse-look",
+    "name": "Verse and chorus",
+    "roles": [
+      {
+        "id": "wash",
+        "name": "Washes",
+        "selector": {
+          "fixture-ids": [
+            "head-7"
+          ]
+        }
+      },
+      {
+        "id": "beams",
+        "name": "Beams",
+        "selector": {
+          "fixture-ids": [
+            "head-3"
+          ]
+        }
+      }
+    ],
+    "members": [
+      {
+        "id": "fill",
+        "cue-id": "ember",
+        "role": "wash"
+      },
+      {
+        "id": "pulse",
+        "cue-id": "ice",
+        "role": "beams"
+      }
+    ],
+    "cards": [
+      {
+        "slot-id": "fill",
+        "size": "small"
+      },
+      {
+        "slot-id": "pulse",
+        "size": "large"
+      }
+    ],
+    "version": 2,
+    "placements": [
+      {
+        "placement": "left",
+        "run-id": "template-group/verse-look/left",
+        "layer-id": "0:6:\"template-group/verse-look/left\"",
+        "member-slots": [
+          "fill",
+          "pulse",
+          "spot"
+        ],
+        "bindings": {
+          "wash": {
+            "fixture-ids": [
+              "head-5"
+            ]
+          },
+          "beams": {
+            "fixture-ids": [
+              "head-6"
+            ]
+          }
+        },
+        "resolved": {
+          "beams": {
+            "fixture-ids": [
+              "head-6"
+            ]
+          },
+          "wash": {
+            "fixture-ids": [
+              "head-5"
+            ]
+          }
+        },
+        "version": 1,
+        "stale?": true
+      },
+      {
+        "placement": "main",
+        "run-id": "template-group/verse-look/main",
+        "layer-id": "0:17:\"template-group/verse-look/main\"",
+        "member-slots": [
+          "fill",
+          "pulse"
+        ],
+        "bindings": {},
+        "resolved": {
+          "beams": {
+            "fixture-ids": [
+              "head-3"
+            ]
+          },
+          "wash": {
+            "fixture-ids": [
+              "head-7"
+            ]
+          }
+        },
+        "version": 2,
+        "stale?": false
+      }
+    ]
+  },
+  "stopped": {
+    "id": "verse-look",
+    "name": "Verse and chorus",
+    "roles": [
+      {
+        "id": "wash",
+        "name": "Washes",
+        "selector": {
+          "fixture-ids": [
+            "head-7"
+          ]
+        }
+      },
+      {
+        "id": "beams",
+        "name": "Beams",
+        "selector": {
+          "fixture-ids": [
+            "head-3"
+          ]
+        }
+      }
+    ],
+    "members": [
+      {
+        "id": "fill",
+        "cue-id": "ember",
+        "role": "wash"
+      },
+      {
+        "id": "pulse",
+        "cue-id": "ice",
+        "role": "beams"
+      }
+    ],
+    "cards": [
+      {
+        "slot-id": "fill",
+        "size": "small"
+      },
+      {
+        "slot-id": "pulse",
+        "size": "large"
+      }
+    ],
+    "version": 2,
+    "placements": []
+  }
+}
