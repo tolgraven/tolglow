@@ -1,0 +1,20 @@
+Master 1e9c9aaa81412f9cd1b3d9f3e49587438f10fee1
+Rehearsal deadline PR d35c487ff7d7b3dc4750a0a464bc82a13382cad9
+Recorded grid PR b95b69a3cd408cf62e722a0f0d7a78ea4b101409
+Combined tree 53180297edbd34aa89964c7218812ad9d92e080b
+e2f156be55e72c87d91221ce38dd0ace3ad51dbd
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx520m -Djava.io.tmpdir=/dev/shm/tolglow-886/paired-rehearsal.Hpro3O/tmp
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, emulated-client, sharing)
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx520m -Djava.io.tmpdir=/dev/shm/tolglow-886/paired-rehearsal.Hpro3O/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx520m -Djava.io.tmpdir=/dev/shm/tolglow-886/paired-rehearsal.Hpro3O/tmp
+
+lein test tolglow.recorded-signal-grid-test
+
+lein test tolglow.signal-tracks-test
+
+lein test tolglow.rehearsal-test
+
+Ran 64 tests containing 537 assertions.
+0 failures, 0 errors.

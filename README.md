@@ -25,3 +25,5 @@ To rerun only the grid namespace and capture a fresh report in the same process,
 The prospective merge of `b95b69a3` with master `56048ae6` produced tree `66e5ca37`. With the updated Afterglow pin `e2f156be`, its five focused grid tests also passed all 33 assertions. Its independent capture report matched the same JSON byte for byte. [Prospective scoped receipt](prospective-scoped.log)
 
 In the broader prospective run, the legacy raw signal replay case reused the preceding DMX packet at beat 125.25. Its two failed assertions compared the same frame and digest difference. [Prospective broad receipt](prospective-broad.txt)
+
+A local-only control combined master `1e9c9aaa`, recorded-grid head `b95b69a3` and the pending unpaced-rehearsal change `d35c487f` into tree `53180297`. The single overlapping line declares rehearsal options. The control retained both `:signal-grid` and `:worker-timeout-ms`. All 64 tests and 537 assertions passed, covering both previously held-packet cases and the explicit worker path. [Combined control receipt](paired-rehearsal.log)
