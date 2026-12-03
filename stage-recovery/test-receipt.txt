@@ -1,0 +1,3 @@
+Ran 59 tests containing 1306 assertions.
+0 failures, 0 errors.
+Captured both translated controllers, their real owner receipts, MIDI LEDs, and DMX dimmers.
