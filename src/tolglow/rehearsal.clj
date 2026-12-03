@@ -210,9 +210,9 @@
   "Select the rows for the next resolving owner frame."
   [replay model]
   (if-not replay [[] nil]
-    (let [{:keys [beat bpm playing?]} (:transport model)
+    (let [{:keys [beat bpm playing? time-ms]} (:transport model)
           next-beat (if (false? playing?) beat (+ beat (/ (* (:frame-ms replay) bpm) 60000.0)))
-          next-time (+ (:time-ms model) (:frame-ms replay))
+          next-time (+ (or time-ms (:time-ms model)) (:frame-ms replay))
           cursor (signal-tracks/replay-observe (:cursor replay) model)
           [rows cursor] (signal-tracks/due cursor (if (= :beat (:layout cursor)) next-beat next-time))]
       [rows (-> replay

@@ -147,8 +147,9 @@
    :history-id (peek (get-in model [:control :history-order] []))})
 
 (defn- tempo-segment [model]
-  (let [{:keys [beat bpm playing?]} (:transport model)]
-    {:beat (double (or beat 0.0)) :time-ms (double (:time-ms model 0.0)) :bpm (double (or bpm 120.0))
+  (let [{:keys [beat bpm playing? time-ms]} (:transport model)]
+    ;; The owner can commit transport while a render failure holds the previous frame time.
+    {:beat (double (or beat 0.0)) :time-ms (double (or time-ms (:time-ms model) 0.0)) :bpm (double (or bpm 120.0))
      :playing? (not (false? playing?)) :epoch (:epoch model 0)}))
 
 (defn- segment-offset [{:keys [time-ms bpm playing?]} t]

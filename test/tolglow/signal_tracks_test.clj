@@ -4,7 +4,8 @@
   them alone, a transport stop records and replays without catching up, the
   writer never delays a frame, tracks are bounded, and full backups and
   sharing packages keep or leave them out."
-  (:require [clojure.java.io :as io]
+  (:require [afterglow.runtime.executor :as executor]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [tolglow.demo :as demo]
             [tolglow.effects.parameter-sources :as parameter-sources]
@@ -17,7 +18,8 @@
             [tolglow.signal-tracks :as signal-tracks]
             [tolglow.signal-tracks.recorder :as recorder]
             [tolglow.stems :as stems]
-            [tolglow.transit :as wire]))
+            [tolglow.transit :as wire])
+  (:import (java.util.concurrent CountDownLatch)))
 
 (def frame-ms 125.0)
 
@@ -78,6 +80,67 @@
     (is (every? (fn [[_ recorded replayed]] (< (Math/abs (- recorded replayed)) 1e-9)) (get-in replay [:signal-replay :delivered]))
         "each row is resolved by the frame whose beat it was recorded at")
     (is (= [:accepted :accepted] (keep #(when (re-find #"^Signal track" (:label %)) (:status %)) (:gestures replay))))))
+
+(defn- run-with-rehearsal-worker-deadline [at-ms run]
+  (let [tick! show/tick!
+        map-work executor/map-work
+        fault-tick? (volatile! false)
+        injected? (volatile! false)
+        committed (volatile! nil)
+        take (with-redefs [executor/map-work
+                           (fn [pool f jobs]
+                             (if (and @fault-tick? (not @injected?) (seq jobs))
+                               (let [blocked (CountDownLatch. 1)]
+                                 (vreset! injected? true)
+                                 (try
+                                   (map-work (assoc pool :timeout-ms 500) (fn [job] (.await blocked) (f job)) jobs)
+                                   (finally (.countDown blocked))))
+                               (map-work pool f jobs)))
+                           show/tick!
+                           (fn [runtime t & [slot]]
+                             (vreset! fault-tick? (= at-ms t))
+                             (let [result (tick! runtime t slot)]
+                               (when @fault-tick?
+                                 (vreset! committed @(:state runtime)))
+                               result))]
+               (run))]
+    [take @committed]))
+
+(deftest a-render-deadline-preserves-the-following-signal-replay-rows
+  (let [p (control-passage :level [0.7 0.35])
+        bundle (:signal-tracks (rehearsal/run-take p {:record-signals? true}))
+        [replay {:keys [model status]}]
+        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:signal-tracks bundle}))
+        {:keys [delivered undelivered]} (:signal-replay replay)
+        track "control/push-3/chorus-wash/level@push-3-rehearsal"]
+    (is (= ::executor/timeout (get-in status [:error :details :type])))
+    (is (= 125.0 (:time-ms model)))
+    (is (= [0.5 250.0] ((juxt :beat :time-ms) (:transport model))))
+    (is (= [[track 0.75 0.75] [track 0.75 0.75]] delivered))
+    (is (zero? undelivered))
+    (is (= [:accepted :accepted]
+           (mapv :status (filter #(= (str "Signal track " track) (:label %)) (:gestures replay)))))))
+
+(deftest a-render-deadline-preserves-recording-positions-and-input-timestamps
+  (let [p (assoc (control-passage :level [0.7 0.35])
+                 :onsets [{:beat 0.125 :stem :kick}]
+                 :levels [{:beat 0.125 :stem :bass :level 0.45}])
+        [{bundle :signal-tracks} {:keys [model status]}]
+        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:record-signals? true}))
+        track #(signal-tracks/track bundle %)
+        onset (track "event/stem/kick/onset")
+        level (track "stem/bass/level")
+        writes (track "control/push-3/chorus-wash/level@push-3-rehearsal")
+        beat-times (fn [track] (mapv #(subvec % 0 2) (:rows track)))
+        positions (fn [track] (mapv #(subvec % 1) (:row-order track)))]
+    (is (= ::executor/timeout (get-in status [:error :details :type])))
+    (is (= 125.0 (:time-ms model)))
+    (is (= [0.5 250.0] ((juxt :beat :time-ms) (:transport model))))
+    (is (= 1 (count (get-in bundle [:recording :tempo]))))
+    (is (= [[0.5 125.0]] (beat-times onset) (beat-times level)))
+    (is (= [[0.75 375.0] [0.75 375.0]] (beat-times writes)))
+    (is (= [[0 0.5]] (positions onset) (positions level)))
+    (is (= [[0 0.75] [0 0.75]] (positions writes)))))
 
 (deftest replay-applies-distinct-writes-on-one-track-at-the-same-beat
   (let [passage (control-passage :level [0.7 0.35])
