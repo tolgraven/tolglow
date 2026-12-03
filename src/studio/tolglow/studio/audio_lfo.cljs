@@ -31,11 +31,23 @@
 
 (defn- finite? [x] (and (number? x) (js/isFinite x)))
 
+(defn- preset-amount? [amount preset]
+  (if (wire/fraction? amount)
+    ;; The small whole and half-unit presets can be checked by multiplication.
+    ;; Keep large fractions in their original form rather than rounding a ratio.
+    (let [n (js/Number (:numerator amount))
+          d (js/Number (:denominator amount))]
+      (and (js/Number.isSafeInteger n) (js/Number.isSafeInteger d) (= n (* preset d))))
+    (= amount preset)))
+
 (defn duration-key
-  "The select key of a musical duration, matched against `choices`."
+  "The select key for a preset duration. A custom duration has no preset key."
   [choices duration]
-  (let [period (-> duration (update-keys keyword) (update-vals wire/fraction-value))]
-    (some (fn [[key _ value]] (when (= value period) key)) choices)))
+  (when-let [[unit amount] (first duration)]
+    (some (fn [[key _ period]]
+            (when-let [preset (get period (keyword unit))]
+              (when (preset-amount? amount preset) key)))
+          choices)))
 
 (defn window-label
   "A musical duration such as {:bars 1} as \"1 bar\" or {:beats 2} as \"2 beats\"."
@@ -44,7 +56,7 @@
     (let [unit (events/wire-id unit)
           singular (subs unit 0 (dec (count unit)))]
       (str (if (wire/fraction? amount) (pr-str amount) (display/number-label amount))
-           " " (if (= 1 (wire/fraction-value amount)) singular unit)))
+           " " (if (preset-amount? amount 1) singular unit)))
     "—"))
 
 (def ^:private current-duration "current")
@@ -112,6 +124,15 @@
 (rf/reg-event-db ::failed (fn [db [_ message]] (assoc-in db (conj ui-path :error) (str message))))
 
 (rf/reg-event-db ::edit (fn [db [_ path value]] (assoc-in db (into ui-path path) value)))
+
+(defn edit-form [form field value]
+  (if (and (#{:window :morph} field) (= value current-duration))
+    (dissoc form field)
+    (assoc form field value)))
+
+(rf/reg-event-db ::edit-field
+  (fn [db [_ key field value]]
+    (update-in db (into ui-path [:forms key]) edit-form field value)))
 
 (rf/reg-event-fx ::apply
   (fn [{:keys [db]} [_ lfo]]
@@ -196,7 +217,7 @@
         last (:last lfo)
         config (merge (:config lfo) durations)
         form (merge (form-of config) (get-in ui [:forms key]))
-        edit! (fn [field] #(rf/dispatch [::edit [:forms key field] (input-value %)]))
+        edit! (fn [field] #(rf/dispatch [::edit-field key field (input-value %)]))
         status (events/wire-id (:status lfo))]
     [:article.audio-lfo-card {:data-lfo-id key :data-status status}
      [:div.audio-lfo-head

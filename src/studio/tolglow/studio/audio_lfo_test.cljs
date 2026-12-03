@@ -31,6 +31,13 @@
          (audio-lfo/configure-payload "guitar" {:morph "bars-2"})))
   (is (= {} (get-in (audio-lfo/configure-payload "guitar" {}) [:fields :config]))))
 
+(deftest returning-to-the-custom-period-follows-the-next-owner-update
+  (is (= {:band "sub"} (audio-lfo/edit-form {:band "sub" :morph "bars-2"} :morph "current")))
+  (let [ratio (wire/->BeatFraction "9007199254740993" "9007199254740992")]
+    (is (nil? (audio-lfo/duration-key audio-lfo/morphs {:beats ratio})))
+    (is (= "9007199254740993/9007199254740992 beats" (audio-lfo/window-label {:beats ratio}))))
+  (is (= "bars-1/2" (audio-lfo/duration-key audio-lfo/morphs {:bars (wire/->BeatFraction "1" "2")}))))
+
 (deftest window-labels-read-as-music
   (is (= "1 bar" (audio-lfo/window-label {:bars 1})))
   (is (= "4/3 beats" (audio-lfo/window-label {:beats (wire/->BeatFraction "4" "3")})))
