@@ -1,0 +1,2 @@
+2026-12-03T10:16:11.646Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@424777a8{STOPPING}[12.1.14,sto=0]
+2026-12-03T10:16:11.692Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@5f701b9d{HTTP/1.1, (http/1.1)}{127.0.0.1:18685}

@@ -182,7 +182,15 @@ try {
   }
   process.exitCode = 1;
 } finally {
-  writeFileSync(join(output, 'browser-report.json'), JSON.stringify(results, null, 2));
   writeFileSync(join(controls, 'stop'), '');
-  await browser.close();
+  try {
+    await browser.close();
+    results['Browser shutdown'] = 'complete';
+  } catch (error) {
+    results.result = 'fail';
+    results.shutdownError = String(error.stack || error);
+    console.error(error);
+    process.exitCode = 1;
+  }
+  writeFileSync(join(output, 'browser-report.json'), JSON.stringify(results, null, 2));
 }

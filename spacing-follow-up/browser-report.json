@@ -16,16 +16,16 @@
   "Studio preview and REPL inspect the same recording": {
     "recordings": [
       {
-        "id": "af447ba6-16f8-4ac6-b32f-702dd9758b06",
+        "id": "2632e7df-5726-4110-aaf6-261936df7ffd",
         "attached-to": {
           "take-id": "studio-signal-proof.2",
           "cue-id": "ember",
           "instance-id": "0:2",
-          "start-beat": 65.2625,
-          "end-beat": 72.3125,
+          "start-beat": 77.0125,
+          "end-beat": 82.8125,
           "kind": "run-take"
         },
-        "frames": 74,
+        "frames": 75,
         "frames-dropped": 0,
         "truncated?": false,
         "tracks": [
@@ -40,7 +40,7 @@
             "truncated?": false,
             "id": "audio/rms",
             "rows": 3,
-            "hash": "sha256:95846525c66551c6d3af7319170b4a442c79b72dddfac9b74148b35e9ac7c51a"
+            "hash": "sha256:23d06126d4dab8ae6282a6c55697244c9964765bd25ead5403f780ddd26fba0f"
           },
           {
             "kind": "control",
@@ -53,14 +53,14 @@
             "truncated?": false,
             "id": "control/repl/ember/level@capture-proof",
             "rows": 3,
-            "hash": "sha256:489025a4a080ecdd0403a2f84025696685d6d1e24e3ffe4c59d59fdb72a86e69"
+            "hash": "sha256:eb79760739f7bb9ec0f8ff6e3500d97ef910f02dc862b885add0259e7ae3b4f6"
           }
         ]
       }
     ],
-    "captured-dmx-packets": 1303,
-    "distinct-dmx-packets": 24,
-    "table": "Per-beat summary\nBeat\tLevel\tPeak\tOnset\n67\t0.535\t0.83\tYes\n68\t0.48\t0.48\t—"
+    "captured-dmx-packets": 1377,
+    "distinct-dmx-packets": 28,
+    "table": "Per-beat summary\nBeat\tLevel\tPeak\tOnset\n79\t0.535\t0.83\tYes\n80\t0.48\t0.48\t—"
   },
   "phone inspection fits without horizontal scrolling": {
     "pageOverflow": 0,
@@ -83,5 +83,6 @@
   "Status never uses a GET on either window": {
     "getCount": 0
   },
-  "result": "pass"
+  "result": "pass",
+  "Browser shutdown": "complete"
 }
