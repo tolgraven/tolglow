@@ -1,0 +1,4 @@
+{:arm "master", :mode "direct", :java "21.0.13", :clojure "1.12.7", :processors 2}
+{:exact-direct-difference-cases 4007, :exact-direct-refine-cases 2406}
+{:arm "guard", :mode "direct", :java "21.0.13", :clojure "1.12.7", :processors 2}
+{:exact-direct-difference-cases 4007, :exact-direct-refine-cases 2406}

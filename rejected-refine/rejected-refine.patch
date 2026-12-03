@@ -1,0 +1,25 @@
+--- a/src/tolglow/audio/shape.clj
++++ b/src/tolglow/audio/shape.clj
+@@ -210,11 +210,19 @@
+         span (long (min (- (alength values) (inc high)) (* 2 high)))]
+     (if (or (< span 16) (>= high (alength values)))
+       period
+-      (let [d (fn [lag] (difference values span lag))
+-            best (apply min-key d (range low (inc high)))]
++      (let [[best center]
++            (loop [lag (inc low) best low best-score (difference values span low)]
++              (if (> lag high)
++                [best best-score]
++                (let [score (difference values span lag)]
++                  ;; As with min-key, the later lag wins equal scores.
++                  (if (< best-score score)
++                    (recur (inc lag) best best-score)
++                    (recur (inc lag) lag score)))))]
+         (if (or (= best low) (= best high))
+           (double best)
+-          (let [left (d (dec best)) center (d best) right (d (inc best))
++          (let [left (difference values span (dec best))
++                right (difference values span (inc best))
+                 divisor (* 2.0 (- (+ left right) (* 2.0 center)))]
+             (+ best (if (zero? divisor) 0.0 (max -0.5 (min 0.5 (/ (- left right) divisor)))))))))))
+ 

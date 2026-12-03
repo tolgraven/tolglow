@@ -1,0 +1,6 @@
+{:arm "master", :mode "order", :java "21.0.13", :clojure "1.12.7", :processors 2}
+{:bpm 70.0, :exact-ordered-results-per-arm 6, :order [:bass :bass-fine :full :low-mid :mid :sub]}
+{:bpm 180.0, :exact-ordered-results-per-arm 6, :order [:bass :bass-fine :full :low-mid :mid :sub]}
+{:arm "guard", :mode "order", :java "21.0.13", :clojure "1.12.7", :processors 2}
+{:bpm 70.0, :exact-ordered-results-per-arm 6, :order [:bass :bass-fine :full :low-mid :mid :sub]}
+{:bpm 180.0, :exact-ordered-results-per-arm 6, :order [:bass :bass-fine :full :low-mid :mid :sub]}

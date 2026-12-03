@@ -1,0 +1,17 @@
+{:arm "master", :mode "verify", :java "21.0.13", :clojure "1.12.7", :processors 2}
+
+Testing tolglow.audio.shape-test
+
+Ran 12 tests containing 96 assertions.
+0 failures, 0 errors.
+
+Testing tolglow.audio.shape-test
+
+Ran 12 tests containing 96 assertions.
+0 failures, 0 errors.
+Execution error (AssertionError) at user/refine-cases (probe.clj:89).
+Assert failed: [18.0 8 ##NaN 26.0]
+(= (bitwise expected) (bitwise actual))
+
+Full report at:
+/tmp/clojure-6310062838326293131.edn

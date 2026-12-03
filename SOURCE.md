@@ -1,0 +1,1 @@
+The production draft commit is `2233c5ed1eff43a9c3171c6e731373c757b4e3c5`. The patch generator on master `2b0dbd45d3a52b8569ad0d9e6fb746122eb3946c` reproduced the production file byte for byte. The shape and worker sources for this exact base are identical to the earlier master used by the isolated Linux comparison.

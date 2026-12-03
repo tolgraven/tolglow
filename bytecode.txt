@@ -1,0 +1,26 @@
+tolglow/audio/shape$difference
+clojure/lang/Numbers minus (JJ)J
+LCMP
+IFNE
+clojure/lang/RT intCast (J)I
+DALOAD
+clojure/lang/Numbers minus (JJ)J
+clojure/lang/RT intCast (J)I
+DALOAD
+DSUB
+clojure/lang/Numbers inc (J)J
+DMUL
+DADD
+candidate/shape$difference
+LSUB
+LCMP
+IFNE
+clojure/lang/RT intCast (J)I
+DALOAD
+LSUB
+clojure/lang/RT intCast (J)I
+DALOAD
+DSUB
+LADD
+DMUL
+DADD
