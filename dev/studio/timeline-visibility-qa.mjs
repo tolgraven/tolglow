@@ -86,6 +86,7 @@ try {
   assert.equal(queries.at(-1), true, 'reacquire the timeline query');
   assert.equal(returned.visible, true);
   assert.equal(returned.zoom, zoom);
+  assert.equal(offscreenEnd.sameCanvas, true);
   assert.equal(returned.sameCanvas, true);
   assert.notEqual(returned.clock, active.clock);
   assert.equal(offscreenEnd.height, active.height);

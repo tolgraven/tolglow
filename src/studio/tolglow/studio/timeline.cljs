@@ -562,7 +562,6 @@
                select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))]
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
-       (when in-view? [live-feed store])
        [:div.timeline-body
         [:div.timeline-lanes {:role "group" :aria-label (str "Timeline, " (model/window-label (window-request settings)) " either side of now")}
          [:div.timeline-viewport {:ref viewport} [guides store]]
@@ -572,7 +571,8 @@
          [lane store collapsed :grid "Grid" [grid-lane store]]
          [:div.timeline-now-layer {:aria-hidden true} [:div.timeline-now [:span "NOW"]]]]
         [meters-panel store]]
-       [selection store selected]])))
+       [selection store selected]
+       (when in-view? [live-feed store])])))
 
 (defn panel
   "The timeline panel. Hidden, or on another view, it holds no lease and runs
