@@ -12,18 +12,21 @@
 (defn- fail! [message details]
   (throw (ex-info message (assoc details :signal-grid/error :invalid))))
 
-(defn- grid-index [beat from step count]
-  (min (dec count) (long (Math/floor (+ 0.5 (/ (- beat from) step))))))
+(defn- closest-cell [beat from to step cell-count loop?]
+  (let [index (min (dec cell-count) (long (Math/floor (+ 0.5 (/ (- beat from) step)))))
+        offset (- beat (+ from (* index step)))
+        wrapped-offset (- beat to)]
+    (if (and loop? (< (abs wrapped-offset) (abs offset)))
+      [0 wrapped-offset]
+      [index offset])))
 
-(defn- choose-grid [onsets from to error-bound]
+(defn- choose-grid [onsets from to error-bound loop?]
   (or (some (fn [division]
               (let [step (/ 4.0 division)
                     cells (Math/ceil (/ (- to from) step))]
                 (when (<= 1 cells tracks/default-max-rows)
                   (let [cell-count (long cells)
-                        offsets (into [] (map (fn [beat]
-                                                (let [index (grid-index beat from step cell-count)]
-                                                  [index (- beat (+ from (* index step)))]))) onsets)
+                        offsets (mapv #(closest-cell % from to step cell-count loop?) onsets)
                         error (transduce (map (fn [[_ offset]] (abs offset))) max 0.0 offsets)]
                     (when (and (<= error (+ error-bound epsilon))
                                (= (count offsets) (count (into {} offsets))))
@@ -37,8 +40,8 @@
   (into [] (keep (fn [[a b]] (when (>= (- (:value b) (:value a)) rise) (:beat b))))
         (partition 2 1 (cons prior rows))))
 
-(defn- cells [rows prior {:keys [from step-beats cell-count offsets groove?]}]
-  (let [by-cell (group-by #(grid-index (:beat %) from step-beats cell-count) rows)]
+(defn- cells [rows prior {:keys [from to step-beats cell-count offsets groove? loop?]}]
+  (let [by-cell (group-by #(first (closest-cell (:beat %) from to step-beats cell-count loop?)) rows)]
     (second
      (reduce (fn [[held result] index]
                (let [peak (or (some->> (get by-cell index) (apply max-key :value)) held)
@@ -78,7 +81,7 @@
             window (take-while #(< (:beat %) to) rest)
             initial (or (last before) {:value low :confidence 1.0})
             onsets (attack-beats initial window (* onset-rise (- high low)))
-            choice (choose-grid onsets from to max-error-beats)
+            choice (choose-grid onsets from to max-error-beats loop?)
             plan (merge choice {:track-id track-id :from (double from) :to (double to) :interpolation interpolation
                                 :loop? loop? :groove? groove? :error-bound-beats max-error-beats})
             points (cells window initial plan)]
@@ -99,11 +102,16 @@
     :else
     (let [length (- to from)
           offset (mod (- at from) length)
-          beat (if loop? (if (<= (- length offset) epsilon) from (+ from offset)) at)
+          phase (if (<= (- length offset) epsilon) from (+ from offset))
+          next-origin (when loop? (+ (:at-beat (first cells)) length))
+          ;; An early pickup on the next downbeat plays at the end of this period.
+          beat (cond (not loop?) at
+                     (>= (+ phase epsilon) next-origin) (- phase length)
+                     :else phase)
           index (before-index times beat)
-          point (get cells index)
+          point (or (get cells index) (when loop? (update (peek cells) :at-beat - length)))
           next (or (get cells (inc index))
-                   (if loop? (update (first cells) :at-beat + length) terminal))]
+                   (if loop? (assoc (first cells) :at-beat next-origin) terminal))]
       (cond
         (nil? point) initial
         (or (= :hold interpolation) (contains? next :onset-offset) (>= (:at-beat point) (:at-beat next))) point

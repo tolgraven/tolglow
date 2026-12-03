@@ -187,7 +187,8 @@ groove. `:groove? false` places those attacks on the grid lines.
 
 A lane can hold each value or interpolate linearly between ordinary cells.
 In either mode, a marked attack starts at its offset. The loop repeats
-`[from,to)`. Without a loop, playback holds the last recorded level after
+`[from,to)`, so a pickup can land just before its wrapped downbeat. Without
+a loop, playback holds the last recorded level after
 that window. A transport stop holds the current beat, and playback resumes
 from that beat. Inspect `[:signal-replay :grid]` for the chosen division,
 measured pre-offset error, cells and offsets. The source bundle keeps its

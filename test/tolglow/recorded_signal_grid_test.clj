@@ -104,3 +104,22 @@
     (is (= 0.2 (read-level hold 0.75)))
     (is (< (Math/abs (- 0.25 (read-level linear 0.75))) 1e-8))
     (is (= 0.4 (read-level linear 2.5)))))
+
+(deftest a-loop-pickup-uses-the-wrapped-origin-cell
+  (let [bundle (record-kick [[0.0 0.0] [0.5 0.0] [2.0 0.0] [3.98 1.0]])
+        options {:track-id source :from 0.0 :to 4.0 :loop? true}
+        groove (signal-grid/prepare bundle options)
+        straight (signal-grid/prepare bundle (assoc options :groove? false))
+        levels (fn [lane beats] (mapv #(nth (:row (signal-grid/replay-row lane % 0.0)) 2) beats))
+        passage (assoc-in (single-bar 124.0) [:sections 0 :bars] 2)
+        captured (rehearsal/run-take passage {:model (kick-model 124.0) :max-frames 768
+                                             :frame-ms (/ 60000.0 124.0 96.0) :signal-tracks bundle
+                                             :signal-grid options})
+        levels-by-beat (into {} (map (fn [{:keys [beat lit]}] [(Math/round (* 96.0 beat)) (boolean (seq lit))]))
+                             (:frames captured))]
+    (is (= 8 (:division groove)))
+    (is (< (abs (- (:max-error-beats groove) 0.02)) 1e-8))
+    (is (< (abs (+ (get-in groove [:cells 0 :onset-offset]) 0.02)) 1e-8))
+    (is (= [0.0 1.0 1.0 0.0 1.0] (levels groove [3.97 3.98 4.0 4.5 7.98])))
+    (is (= [0.0 1.0] (levels straight [3.98 4.0])))
+    (is (= [false true true false false true] (mapv levels-by-beat [382 383 384 432 766 767])))))
