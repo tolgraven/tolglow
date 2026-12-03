@@ -1,0 +1,5 @@
+Tolglow 0f954cc302f887810eee40e92b49badfde3c73cd (exact)
+Afterglow 8c4cb0646dbf185c70d39b3b1cd267f87eb602e9
+{:transition :first-frame-release, :created 2, :in-owner 0, :retained-after-worker 0}
+{:transition :stop, :created 2, :in-owner 0, :retained-after-worker 0}
+{:test 1, :pass 21, :fail 0, :error 0}
