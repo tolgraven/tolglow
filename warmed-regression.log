@@ -1,0 +1,15 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx1000m -Djava.io.tmpdir=/dev/shm/tolglow-885-studio/replay-tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx1000m -Djava.io.tmpdir=/dev/shm/tolglow-885-studio/replay-tmp
+
+lein test tolglow.rig.capability-substitution-test
+
+lein test tolglow.rig.cue-intent-test
+
+lein test tolglow.surface.push-staging-test
+
+lein test tolglow.signal-tracks-test
+
+lein test tolglow.rehearsal-test
+
+Ran 84 tests containing 815 assertions.
+0 failures, 0 errors.
