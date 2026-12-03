@@ -1,0 +1,1468 @@
+{
+  "manifest_sha256": "f15a783040d1a6819673ec8b3b7a57203127a800949bbb1f0d3d1a2f321a85fe",
+  "pilots": {
+    "mac-pilot": {
+      "id": "Qwen/Qwen2.5-Coder-7B-Instruct",
+      "revision": "c03e6d358207e414f1eca0bb1891e29f1db0e242",
+      "samples": {
+        "goals-compact": {
+          "changes": {},
+          "frame": 4,
+          "kind": "snapshot",
+          "observation_digest": "sha256:e29dba71bdaf11d6",
+          "profile": "compact",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 120,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 100,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "be538e01cafd22483de0eb397d88988e6eb0805e0d0c39e6759daadada8048bd",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 1000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 212,
+              "cap": 90,
+              "estimate": 71,
+              "fits": true,
+              "sha256": "dde1bc776042efc1443d4d978db2c490150f39239f7b23296884eae25a79e119",
+              "tokens": 84
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 145,
+              "cap": 200,
+              "estimate": 49,
+              "fits": true,
+              "sha256": "f4b58664c4963444457974c1cb33843ec2a3b0c59588c6a2c5eba785eef77f8b",
+              "tokens": 54
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 60,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 304,
+              "cap": 400,
+              "estimate": 102,
+              "fits": true,
+              "sha256": "66fefc71aa06f0c05ab0a3ca6add34e0e91bd810fd5dc59833e10c4c9223438b",
+              "tokens": 129
+            },
+            "rig": {
+              "bytes": 759,
+              "cap": 800,
+              "estimate": 253,
+              "fits": true,
+              "sha256": "6e2435bd11196f61c43b0ff6a9ed39e8aada50d3987da93aab81791b770973ad",
+              "tokens": 388
+            },
+            "run": {
+              "bytes": 120,
+              "cap": 300,
+              "estimate": 40,
+              "fits": true,
+              "sha256": "64d22eff64b6c0628ddeaa82197d39dc0326899c7456e21bbe440d43b61635d1",
+              "tokens": 34
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 250,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "start"
+          ],
+          "wire": {
+            "bytes": 3204,
+            "cap": 4000,
+            "estimate": 1068,
+            "fits": true,
+            "sha256": "1ff22a48ceda872d0a8f0d8f2247fabc6ee5be02ccff60a953087c5b6128be7a",
+            "tokens": 1312
+          }
+        },
+        "goals-compact-edit": {
+          "changes": {
+            "clock": {
+              "bytes": 67,
+              "estimate": 23,
+              "sha256": "456a372918351518d1dbb27e534ceb958c9af4ce1016021bd8a865d28bb61d57",
+              "tokens": 29
+            },
+            "goals": {
+              "bytes": 165,
+              "estimate": 55,
+              "sha256": "2f16fdffca7013b68a6bc7b40456bf4d24ef20e52a7874daf440e047291c6a86",
+              "tokens": 63
+            },
+            "look": {
+              "bytes": 28,
+              "estimate": 10,
+              "sha256": "d3f8f8c6cfcee1bac3d7d5d79dd95a95a5d20dda8d78bb17b8612f430b8e4422",
+              "tokens": 11
+            }
+          },
+          "frame": 6,
+          "kind": "delta",
+          "observation_digest": "sha256:980ff7b803c06243",
+          "profile": "compact",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 120,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 100,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "be538e01cafd22483de0eb397d88988e6eb0805e0d0c39e6759daadada8048bd",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 1000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 212,
+              "cap": 90,
+              "estimate": 71,
+              "fits": true,
+              "sha256": "c7075e6214c5256378d29e95b8725982dce39e29faf62c6b4dae9701f32f5588",
+              "tokens": 84
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 145,
+              "cap": 200,
+              "estimate": 49,
+              "fits": true,
+              "sha256": "03952a6c72b4d43b8746162d5b22c086fb6d6eda50b6963ce47160180eaa32bb",
+              "tokens": 55
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 60,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 304,
+              "cap": 400,
+              "estimate": 102,
+              "fits": true,
+              "sha256": "25294cc6f8878d17fb621932e5f45215eb224c5ac9dbe6fe1024a541cd773910",
+              "tokens": 129
+            },
+            "rig": {
+              "bytes": 759,
+              "cap": 800,
+              "estimate": 253,
+              "fits": true,
+              "sha256": "6e2435bd11196f61c43b0ff6a9ed39e8aada50d3987da93aab81791b770973ad",
+              "tokens": 388
+            },
+            "run": {
+              "bytes": 120,
+              "cap": 300,
+              "estimate": 40,
+              "fits": true,
+              "sha256": "64d22eff64b6c0628ddeaa82197d39dc0326899c7456e21bbe440d43b61635d1",
+              "tokens": 34
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 250,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "block:goals"
+          ],
+          "wire": {
+            "bytes": 674,
+            "cap": 4000,
+            "estimate": 225,
+            "fits": true,
+            "sha256": "ea0882ca947ef1f50a57851c061dc7646bd2932a796440daf3dc9c652b5a5f52",
+            "tokens": 330
+          }
+        },
+        "goals-full": {
+          "changes": {},
+          "frame": 4,
+          "kind": "snapshot",
+          "observation_digest": "sha256:e3ee6807a19af03c",
+          "profile": "full",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 120,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 360,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 300,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "be538e01cafd22483de0eb397d88988e6eb0805e0d0c39e6759daadada8048bd",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 3000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 212,
+              "cap": 270,
+              "estimate": 71,
+              "fits": true,
+              "sha256": "dde1bc776042efc1443d4d978db2c490150f39239f7b23296884eae25a79e119",
+              "tokens": 84
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 120,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 145,
+              "cap": 600,
+              "estimate": 49,
+              "fits": true,
+              "sha256": "f4b58664c4963444457974c1cb33843ec2a3b0c59588c6a2c5eba785eef77f8b",
+              "tokens": 54
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 180,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 361,
+              "cap": 1200,
+              "estimate": 121,
+              "fits": true,
+              "sha256": "f1b3f5b8255e7a766035f1d1cde98b567a681aef1201f26c32185e24873a40d1",
+              "tokens": 145
+            },
+            "rig": {
+              "bytes": 2456,
+              "cap": 2400,
+              "estimate": 819,
+              "fits": true,
+              "sha256": "d5eab96fa66a0fef7a1a30b5790435f260aa0be1ac1ee874a3a838478d3b91a6",
+              "tokens": 1217
+            },
+            "run": {
+              "bytes": 120,
+              "cap": 900,
+              "estimate": 40,
+              "fits": true,
+              "sha256": "64d22eff64b6c0628ddeaa82197d39dc0326899c7456e21bbe440d43b61635d1",
+              "tokens": 34
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 750,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 120,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "start"
+          ],
+          "wire": {
+            "bytes": 4955,
+            "cap": 12000,
+            "estimate": 1652,
+            "fits": true,
+            "sha256": "5c00d64cd9d8a9723fbce692800d529ee7ad7419c80149ab869a79975c9166b3",
+            "tokens": 2156
+          }
+        },
+        "goals-page": {
+          "changes": {},
+          "frame": 4,
+          "kind": "page",
+          "observation_digest": "sha256:e29dba71bdaf11d6",
+          "profile": null,
+          "rows": {
+            "bytes": 1267,
+            "estimate": 423,
+            "sha256": "fe6caa76955ee701922194b87cef83388aa3163a34db1313b6b9bf3fb76aee44",
+            "tokens": 622
+          },
+          "sections": {},
+          "wake": null,
+          "wire": {
+            "bytes": 1658,
+            "cap": null,
+            "estimate": 553,
+            "fits": null,
+            "sha256": "558ce77d9ef3d4cdbbc260bf3e2d4fd1a3acc56ae7f8c7085fbc2df04c02c8d0",
+            "tokens": 830
+          }
+        },
+        "goals-tick-edit": {
+          "changes": {
+            "clock": {
+              "bytes": 67,
+              "estimate": 23,
+              "sha256": "456a372918351518d1dbb27e534ceb958c9af4ce1016021bd8a865d28bb61d57",
+              "tokens": 29
+            },
+            "look": {
+              "bytes": 28,
+              "estimate": 10,
+              "sha256": "d3f8f8c6cfcee1bac3d7d5d79dd95a95a5d20dda8d78bb17b8612f430b8e4422",
+              "tokens": 11
+            }
+          },
+          "frame": 6,
+          "kind": "delta",
+          "observation_digest": "sha256:4192adbf9732f89f",
+          "profile": "tick",
+          "rows": null,
+          "sections": {},
+          "wake": [
+            "block:goals"
+          ],
+          "wire": {
+            "bytes": 507,
+            "cap": 800,
+            "estimate": 169,
+            "fits": true,
+            "sha256": "9542bc469aec964e015afda123afd8163c7a4e3bec486e984b69a202593d17b8",
+            "tokens": 268
+          }
+        },
+        "red-bar-compact": {
+          "changes": {
+            "clock": {
+              "bytes": 127,
+              "estimate": 43,
+              "sha256": "a159e36c3864a49ce87830817003578d3699b21ec0d1faf4c24cf3b812c5a9f1",
+              "tokens": 48
+            },
+            "look": {
+              "bytes": 741,
+              "estimate": 247,
+              "sha256": "6d5197654db2359c257ffcc91412052270bdfd2581cb6b271c5aff8e73573cda",
+              "tokens": 297
+            },
+            "run": {
+              "bytes": 115,
+              "estimate": 39,
+              "sha256": "ccf7c50fa6d1a4488011924fc528ba226593cce6c63963f6d48e8a97183a60ad",
+              "tokens": 49
+            }
+          },
+          "frame": 33,
+          "kind": "delta",
+          "observation_digest": "sha256:1eec6a8f711beae7",
+          "profile": "compact",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 120,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 100,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "ccc09d8f0ac83b9219b0e8d329b32481a39ea5e3072d08e9c9921055f129cdb5",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 1000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 207,
+              "cap": 90,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9a1f675d7943d0fb3885fcd06ba4472756ab78f2b6a36888689ad5eb5f35fced",
+              "tokens": 79
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 2,
+              "cap": 200,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 60,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 333,
+              "cap": 400,
+              "estimate": 111,
+              "fits": true,
+              "sha256": "c75e4841e12fcb2a710069a5c661633d0f5eaef2764d857a8b58747646936a28",
+              "tokens": 162
+            },
+            "rig": {
+              "bytes": 759,
+              "cap": 800,
+              "estimate": 253,
+              "fits": true,
+              "sha256": "6e2435bd11196f61c43b0ff6a9ed39e8aada50d3987da93aab81791b770973ad",
+              "tokens": 388
+            },
+            "run": {
+              "bytes": 178,
+              "cap": 300,
+              "estimate": 60,
+              "fits": true,
+              "sha256": "29726a001aecaea09e4fa4ea41071771399382659de1df808d6a0bb2d7be460b",
+              "tokens": 59
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 250,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "grid:bar",
+            "run"
+          ],
+          "wire": {
+            "bytes": 1402,
+            "cap": 4000,
+            "estimate": 468,
+            "fits": true,
+            "sha256": "63d8346189468b20b1fa19cb2e3e5fd4e6557f48f59cde67458b4872cd434e8f",
+            "tokens": 619
+          }
+        },
+        "red-compact": {
+          "changes": {},
+          "frame": 32,
+          "kind": "snapshot",
+          "observation_digest": "sha256:dc31e208373a16ec",
+          "profile": "compact",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 120,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 100,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "ccc09d8f0ac83b9219b0e8d329b32481a39ea5e3072d08e9c9921055f129cdb5",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 1000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 212,
+              "cap": 90,
+              "estimate": 71,
+              "fits": true,
+              "sha256": "71013504be4bfe5c93beb2b8762d553d6104749e76a3cef3cbeba1b577d2579c",
+              "tokens": 84
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 2,
+              "cap": 200,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 60,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 321,
+              "cap": 400,
+              "estimate": 107,
+              "fits": true,
+              "sha256": "de875bf6a60776768a5d60aa053d13185f38e3a3bd3a9d9d0cf65408fd9b7132",
+              "tokens": 146
+            },
+            "rig": {
+              "bytes": 759,
+              "cap": 800,
+              "estimate": 253,
+              "fits": true,
+              "sha256": "6e2435bd11196f61c43b0ff6a9ed39e8aada50d3987da93aab81791b770973ad",
+              "tokens": 388
+            },
+            "run": {
+              "bytes": 201,
+              "cap": 300,
+              "estimate": 67,
+              "fits": true,
+              "sha256": "c8b57c9e57513f418ec7940382960f44f7663778c94ebccbc16e2013e7bcacf9",
+              "tokens": 70
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 250,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "start"
+          ],
+          "wire": {
+            "bytes": 3161,
+            "cap": 4000,
+            "estimate": 1054,
+            "fits": true,
+            "sha256": "77ba145e98657818394c136b7abc6e87b8f2f47f589eb1eb86d4cc87a49f2855",
+            "tokens": 1318
+          }
+        }
+      },
+      "verified_sha256": {
+        "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+        "tokenizer_config.json": "959e7f1d9a1b7641a6d6ce05ca97b75c7894fcb66cbe5a040406458fb1128ee4"
+      }
+    },
+    "phone-pilot": {
+      "id": "Qwen/Qwen2.5-Coder-1.5B-Instruct",
+      "revision": "2e1fd397ee46e1388853d2af2c993145b0f1098a",
+      "samples": {
+        "goals-compact": {
+          "changes": {},
+          "frame": 4,
+          "kind": "snapshot",
+          "observation_digest": "sha256:e29dba71bdaf11d6",
+          "profile": "compact",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 120,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 100,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "be538e01cafd22483de0eb397d88988e6eb0805e0d0c39e6759daadada8048bd",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 1000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 212,
+              "cap": 90,
+              "estimate": 71,
+              "fits": true,
+              "sha256": "dde1bc776042efc1443d4d978db2c490150f39239f7b23296884eae25a79e119",
+              "tokens": 84
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 145,
+              "cap": 200,
+              "estimate": 49,
+              "fits": true,
+              "sha256": "f4b58664c4963444457974c1cb33843ec2a3b0c59588c6a2c5eba785eef77f8b",
+              "tokens": 54
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 60,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 304,
+              "cap": 400,
+              "estimate": 102,
+              "fits": true,
+              "sha256": "66fefc71aa06f0c05ab0a3ca6add34e0e91bd810fd5dc59833e10c4c9223438b",
+              "tokens": 129
+            },
+            "rig": {
+              "bytes": 759,
+              "cap": 800,
+              "estimate": 253,
+              "fits": true,
+              "sha256": "6e2435bd11196f61c43b0ff6a9ed39e8aada50d3987da93aab81791b770973ad",
+              "tokens": 388
+            },
+            "run": {
+              "bytes": 120,
+              "cap": 300,
+              "estimate": 40,
+              "fits": true,
+              "sha256": "64d22eff64b6c0628ddeaa82197d39dc0326899c7456e21bbe440d43b61635d1",
+              "tokens": 34
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 250,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "start"
+          ],
+          "wire": {
+            "bytes": 3204,
+            "cap": 4000,
+            "estimate": 1068,
+            "fits": true,
+            "sha256": "1ff22a48ceda872d0a8f0d8f2247fabc6ee5be02ccff60a953087c5b6128be7a",
+            "tokens": 1312
+          }
+        },
+        "goals-compact-edit": {
+          "changes": {
+            "clock": {
+              "bytes": 67,
+              "estimate": 23,
+              "sha256": "456a372918351518d1dbb27e534ceb958c9af4ce1016021bd8a865d28bb61d57",
+              "tokens": 29
+            },
+            "goals": {
+              "bytes": 165,
+              "estimate": 55,
+              "sha256": "2f16fdffca7013b68a6bc7b40456bf4d24ef20e52a7874daf440e047291c6a86",
+              "tokens": 63
+            },
+            "look": {
+              "bytes": 28,
+              "estimate": 10,
+              "sha256": "d3f8f8c6cfcee1bac3d7d5d79dd95a95a5d20dda8d78bb17b8612f430b8e4422",
+              "tokens": 11
+            }
+          },
+          "frame": 6,
+          "kind": "delta",
+          "observation_digest": "sha256:980ff7b803c06243",
+          "profile": "compact",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 120,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 100,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "be538e01cafd22483de0eb397d88988e6eb0805e0d0c39e6759daadada8048bd",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 1000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 212,
+              "cap": 90,
+              "estimate": 71,
+              "fits": true,
+              "sha256": "c7075e6214c5256378d29e95b8725982dce39e29faf62c6b4dae9701f32f5588",
+              "tokens": 84
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 145,
+              "cap": 200,
+              "estimate": 49,
+              "fits": true,
+              "sha256": "03952a6c72b4d43b8746162d5b22c086fb6d6eda50b6963ce47160180eaa32bb",
+              "tokens": 55
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 60,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 304,
+              "cap": 400,
+              "estimate": 102,
+              "fits": true,
+              "sha256": "25294cc6f8878d17fb621932e5f45215eb224c5ac9dbe6fe1024a541cd773910",
+              "tokens": 129
+            },
+            "rig": {
+              "bytes": 759,
+              "cap": 800,
+              "estimate": 253,
+              "fits": true,
+              "sha256": "6e2435bd11196f61c43b0ff6a9ed39e8aada50d3987da93aab81791b770973ad",
+              "tokens": 388
+            },
+            "run": {
+              "bytes": 120,
+              "cap": 300,
+              "estimate": 40,
+              "fits": true,
+              "sha256": "64d22eff64b6c0628ddeaa82197d39dc0326899c7456e21bbe440d43b61635d1",
+              "tokens": 34
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 250,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "block:goals"
+          ],
+          "wire": {
+            "bytes": 674,
+            "cap": 4000,
+            "estimate": 225,
+            "fits": true,
+            "sha256": "ea0882ca947ef1f50a57851c061dc7646bd2932a796440daf3dc9c652b5a5f52",
+            "tokens": 330
+          }
+        },
+        "goals-full": {
+          "changes": {},
+          "frame": 4,
+          "kind": "snapshot",
+          "observation_digest": "sha256:e3ee6807a19af03c",
+          "profile": "full",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 120,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 360,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 300,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "be538e01cafd22483de0eb397d88988e6eb0805e0d0c39e6759daadada8048bd",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 3000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 212,
+              "cap": 270,
+              "estimate": 71,
+              "fits": true,
+              "sha256": "dde1bc776042efc1443d4d978db2c490150f39239f7b23296884eae25a79e119",
+              "tokens": 84
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 120,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 145,
+              "cap": 600,
+              "estimate": 49,
+              "fits": true,
+              "sha256": "f4b58664c4963444457974c1cb33843ec2a3b0c59588c6a2c5eba785eef77f8b",
+              "tokens": 54
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 180,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 361,
+              "cap": 1200,
+              "estimate": 121,
+              "fits": true,
+              "sha256": "f1b3f5b8255e7a766035f1d1cde98b567a681aef1201f26c32185e24873a40d1",
+              "tokens": 145
+            },
+            "rig": {
+              "bytes": 2456,
+              "cap": 2400,
+              "estimate": 819,
+              "fits": true,
+              "sha256": "d5eab96fa66a0fef7a1a30b5790435f260aa0be1ac1ee874a3a838478d3b91a6",
+              "tokens": 1217
+            },
+            "run": {
+              "bytes": 120,
+              "cap": 900,
+              "estimate": 40,
+              "fits": true,
+              "sha256": "64d22eff64b6c0628ddeaa82197d39dc0326899c7456e21bbe440d43b61635d1",
+              "tokens": 34
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 750,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 120,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "start"
+          ],
+          "wire": {
+            "bytes": 4955,
+            "cap": 12000,
+            "estimate": 1652,
+            "fits": true,
+            "sha256": "5c00d64cd9d8a9723fbce692800d529ee7ad7419c80149ab869a79975c9166b3",
+            "tokens": 2156
+          }
+        },
+        "goals-page": {
+          "changes": {},
+          "frame": 4,
+          "kind": "page",
+          "observation_digest": "sha256:e29dba71bdaf11d6",
+          "profile": null,
+          "rows": {
+            "bytes": 1267,
+            "estimate": 423,
+            "sha256": "fe6caa76955ee701922194b87cef83388aa3163a34db1313b6b9bf3fb76aee44",
+            "tokens": 622
+          },
+          "sections": {},
+          "wake": null,
+          "wire": {
+            "bytes": 1658,
+            "cap": null,
+            "estimate": 553,
+            "fits": null,
+            "sha256": "558ce77d9ef3d4cdbbc260bf3e2d4fd1a3acc56ae7f8c7085fbc2df04c02c8d0",
+            "tokens": 830
+          }
+        },
+        "goals-tick-edit": {
+          "changes": {
+            "clock": {
+              "bytes": 67,
+              "estimate": 23,
+              "sha256": "456a372918351518d1dbb27e534ceb958c9af4ce1016021bd8a865d28bb61d57",
+              "tokens": 29
+            },
+            "look": {
+              "bytes": 28,
+              "estimate": 10,
+              "sha256": "d3f8f8c6cfcee1bac3d7d5d79dd95a95a5d20dda8d78bb17b8612f430b8e4422",
+              "tokens": 11
+            }
+          },
+          "frame": 6,
+          "kind": "delta",
+          "observation_digest": "sha256:4192adbf9732f89f",
+          "profile": "tick",
+          "rows": null,
+          "sections": {},
+          "wake": [
+            "block:goals"
+          ],
+          "wire": {
+            "bytes": 507,
+            "cap": 800,
+            "estimate": 169,
+            "fits": true,
+            "sha256": "9542bc469aec964e015afda123afd8163c7a4e3bec486e984b69a202593d17b8",
+            "tokens": 268
+          }
+        },
+        "red-bar-compact": {
+          "changes": {
+            "clock": {
+              "bytes": 127,
+              "estimate": 43,
+              "sha256": "a159e36c3864a49ce87830817003578d3699b21ec0d1faf4c24cf3b812c5a9f1",
+              "tokens": 48
+            },
+            "look": {
+              "bytes": 741,
+              "estimate": 247,
+              "sha256": "6d5197654db2359c257ffcc91412052270bdfd2581cb6b271c5aff8e73573cda",
+              "tokens": 297
+            },
+            "run": {
+              "bytes": 115,
+              "estimate": 39,
+              "sha256": "ccf7c50fa6d1a4488011924fc528ba226593cce6c63963f6d48e8a97183a60ad",
+              "tokens": 49
+            }
+          },
+          "frame": 33,
+          "kind": "delta",
+          "observation_digest": "sha256:1eec6a8f711beae7",
+          "profile": "compact",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 120,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 100,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "ccc09d8f0ac83b9219b0e8d329b32481a39ea5e3072d08e9c9921055f129cdb5",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 1000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 207,
+              "cap": 90,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9a1f675d7943d0fb3885fcd06ba4472756ab78f2b6a36888689ad5eb5f35fced",
+              "tokens": 79
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 2,
+              "cap": 200,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 60,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 333,
+              "cap": 400,
+              "estimate": 111,
+              "fits": true,
+              "sha256": "c75e4841e12fcb2a710069a5c661633d0f5eaef2764d857a8b58747646936a28",
+              "tokens": 162
+            },
+            "rig": {
+              "bytes": 759,
+              "cap": 800,
+              "estimate": 253,
+              "fits": true,
+              "sha256": "6e2435bd11196f61c43b0ff6a9ed39e8aada50d3987da93aab81791b770973ad",
+              "tokens": 388
+            },
+            "run": {
+              "bytes": 178,
+              "cap": 300,
+              "estimate": 60,
+              "fits": true,
+              "sha256": "29726a001aecaea09e4fa4ea41071771399382659de1df808d6a0bb2d7be460b",
+              "tokens": 59
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 250,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "grid:bar",
+            "run"
+          ],
+          "wire": {
+            "bytes": 1402,
+            "cap": 4000,
+            "estimate": 468,
+            "fits": true,
+            "sha256": "63d8346189468b20b1fa19cb2e3e5fd4e6557f48f59cde67458b4872cd434e8f",
+            "tokens": 619
+          }
+        },
+        "red-compact": {
+          "changes": {},
+          "frame": 32,
+          "kind": "snapshot",
+          "observation_digest": "sha256:dc31e208373a16ec",
+          "profile": "compact",
+          "rows": null,
+          "sections": {
+            "agents": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            },
+            "audio": {
+              "bytes": 12,
+              "cap": 120,
+              "estimate": 4,
+              "fits": true,
+              "sha256": "38667e60226bf99701916900a2a265233dcc014e1206c173ade921d608824b53",
+              "tokens": 5
+            },
+            "budgets": {
+              "bytes": 96,
+              "cap": 100,
+              "estimate": 32,
+              "fits": true,
+              "sha256": "ccc09d8f0ac83b9219b0e8d329b32481a39ea5e3072d08e9c9921055f129cdb5",
+              "tokens": 38
+            },
+            "catalog": {
+              "bytes": 806,
+              "cap": 1000,
+              "estimate": 269,
+              "fits": true,
+              "sha256": "4c77674fd9b9a7f3c6e97e35497ce6988badc481e7eaaa7ab2bec108027bb6f7",
+              "tokens": 276
+            },
+            "clock": {
+              "bytes": 212,
+              "cap": 90,
+              "estimate": 71,
+              "fits": true,
+              "sha256": "71013504be4bfe5c93beb2b8762d553d6104749e76a3cef3cbeba1b577d2579c",
+              "tokens": 84
+            },
+            "feedback": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "goals": {
+              "bytes": 2,
+              "cap": 200,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "tokens": 1
+            },
+            "humans": {
+              "bytes": 29,
+              "cap": 60,
+              "estimate": 10,
+              "fits": true,
+              "sha256": "b6604bd8fc5591f95ca2c531db01f41839ad1139edeb2d415a4c5c6360eac490",
+              "tokens": 10
+            },
+            "look": {
+              "bytes": 321,
+              "cap": 400,
+              "estimate": 107,
+              "fits": true,
+              "sha256": "de875bf6a60776768a5d60aa053d13185f38e3a3bd3a9d9d0cf65408fd9b7132",
+              "tokens": 146
+            },
+            "rig": {
+              "bytes": 759,
+              "cap": 800,
+              "estimate": 253,
+              "fits": true,
+              "sha256": "6e2435bd11196f61c43b0ff6a9ed39e8aada50d3987da93aab81791b770973ad",
+              "tokens": 388
+            },
+            "run": {
+              "bytes": 201,
+              "cap": 300,
+              "estimate": 67,
+              "fits": true,
+              "sha256": "c8b57c9e57513f418ec7940382960f44f7663778c94ebccbc16e2013e7bcacf9",
+              "tokens": 70
+            },
+            "sched": {
+              "bytes": 206,
+              "cap": 250,
+              "estimate": 69,
+              "fits": true,
+              "sha256": "9bf696b5167a7ddcc3e05e0f012d0807ba33de172d92cdffd09b6b6c187eb3db",
+              "tokens": 60
+            },
+            "signals": {
+              "bytes": 2,
+              "cap": 40,
+              "estimate": 1,
+              "fits": true,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "tokens": 1
+            }
+          },
+          "wake": [
+            "start"
+          ],
+          "wire": {
+            "bytes": 3161,
+            "cap": 4000,
+            "estimate": 1054,
+            "fits": true,
+            "sha256": "77ba145e98657818394c136b7abc6e87b8f2f47f589eb1eb86d4cc87a49f2855",
+            "tokens": 1318
+          }
+        }
+      },
+      "verified_sha256": {
+        "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+        "tokenizer_config.json": "959e7f1d9a1b7641a6d6ce05ca97b75c7894fcb66cbe5a040406458fb1128ee4"
+      }
+    }
+  },
+  "schema_sha256": "474974beb21d20444817eef127f63c0a401cd95e1bf5e83d8ad5236fdb3017af",
+  "tokenizers": "0.22.2",
+  "trace_sha256": "001a7fddf8c216e3d5fbf8cebc71306d120d85788a72e69f2d39e578ddfeaf02"
+}
