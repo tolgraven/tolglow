@@ -15,6 +15,22 @@
   and implemented against the same validation, admission and audition path."
   rules/table)
 
+(defn- result-base [attribute target-id]
+  {:schema (:schema table) :attribute attribute :target-id target-id
+   :candidates [] :default nil})
+
+(defn- candidate-results [base tried]
+  (let [offered (filterv (complement :reason) tried)]
+    (assoc base :candidates offered :default (:id (first offered))
+           :rejected (filterv :reason tried))))
+
+(defn- candidate-error [base error]
+  (let [{:keys [code errors path]} (ex-data error)]
+    (merge base {:message (ex-message error)}
+           (if (= :invalid-capability-rules code)
+             {:reason code :path path}
+             {:reason :invalid-effect :errors errors}))))
+
 (defn- measured-range [fixture]
   (when (and (map? (:channels fixture)) (capability/capable? fixture :zoom)
              (empty? (photometry/errors (select-keys fixture [:zoom-range-deg]))))
@@ -127,7 +143,9 @@
             reason result
             (and (= :preserve-footprint id) (not (true? (:aim-reachable? predicted-look))))
             {:reason :footprint-aim-unreachable}
-            :else (or (zoom-mismatch proposal predicted-look) (merge proposal result {:cue cue}))))
+            :else (or (when (#{:preserve-degrees :preserve-footprint} id)
+                        (zoom-mismatch proposal predicted-look))
+                      (merge proposal result {:cue cue}))))
         (catch clojure.lang.ExceptionInfo error
           (if-let [ack (:ack (ex-data error))]
             {:reason :launch-rejected :ack ack}
@@ -138,9 +156,18 @@
     (and (map? bindings)
          (some #(and (vector? %) (= :outputs (first %))) (keys bindings)))))
 
-(defn- layer-uses-zoom? [effect]
-  (some #(and (map? %) (= :zoom (:attribute %)))
+(defn- layer-uses? [attributes effect]
+  (some #(and (map? %) (contains? attributes (:attribute %)))
         (tree-seq coll? seq (get-in effect [:layer :transforms]))))
+
+(defn- scope-problem [target-id effect cue]
+  (let [errors (compiler/definition-errors :cues cue {:publication? true})]
+    (cond
+      (seq errors) {:reason :invalid-cue :errors errors}
+      (or (not= (:id effect) (:effect-id cue))
+          (and (:effect-version cue) (not= (:version effect) (:effect-version cue))))
+      {:reason :cue-effect-mismatch}
+      (not (addressed? target-id effect)) {:reason :target-outside-effect})))
 
 (defn zoom-candidates
   "Audition static normalized zoom writes on one already matched target head.
@@ -158,23 +185,18 @@
   [model {:keys [source-head target-id effect cue normalized-throws]}]
   (let [patch (render/compile-patch (get-in model [:rig :fixtures]))
         target (get-in patch [:by-id target-id])
-        base {:schema (:schema table) :attribute :zoom :target-id target-id
-              :candidates [] :default nil}
-        fail (fn [reason & [data]] (merge base {:reason reason} data))
+        base (result-base :zoom target-id)
+        fail #(assoc base :reason %)
         source-range (measured-range source-head)
-        cue-errors (compiler/definition-errors :cues cue {:publication? true})]
+        scope-error (scope-problem target-id effect cue)]
     (cond
       (nil? target) (fail :unknown-target)
       (nil? source-range) (fail :source-zoom-range-unavailable)
-      (seq cue-errors) (fail :invalid-cue {:errors cue-errors})
-      (or (not= (:id effect) (:effect-id cue))
-          (and (:effect-version cue) (not= (:version effect) (:effect-version cue))))
-      (fail :cue-effect-mismatch)
-      (not (addressed? target-id effect)) (fail :target-outside-effect)
+      scope-error (merge base scope-error)
       ;; A binding can replace the authored zoom or address another row after a drop.
       (output-bound? effect) (fail :output-block-bindings)
       (:reactive effect) (fail :reactive-effect)
-      (layer-uses-zoom? effect) (fail :layer-uses-zoom)
+      (layer-uses? #{:zoom} effect) (fail :layer-uses-zoom)
       :else
       (try
         (let [{:keys [outputs]} (compiler/compile-plan effect)
@@ -201,12 +223,124 @@
                                                     (assoc (audition model patch budget-context target cue
                                                                      (rewrite id effect target writes normalized-throws))
                                                            :id id))))))
-                                   (rules/candidate-order model :zoom source-head target))
-                  offered (filterv (complement :reason) candidates)]
-              (assoc base :candidates offered :default (:id (first offered))
-                     :rejected (filterv :reason candidates)))))
+                                   (rules/candidate-order model :zoom source-head target))]
+              (candidate-results base candidates))))
         (catch clojure.lang.ExceptionInfo error
-          (let [{:keys [code errors path]} (ex-data error)]
-            (if (= :invalid-capability-rules code)
-              (fail code {:path path :message (ex-message error)})
-              (fail :invalid-effect {:errors errors :message (ex-message error)}))))))))
+          (candidate-error base error))))))
+
+(def ^:private rgb [:red :green :blue])
+
+(def ^:private color-fields (into #{:color :white} rgb))
+
+(def ^:private white-to-rgb-ratio
+  ;; Match the photopic response of one unit of white with equal drive on each
+  ;; RGB emitter under the same per-emitter optical power reference.
+  (/ (first (:white photometry/emitter-spectrum))
+     (transduce (map #(first (get photometry/emitter-spectrum %))) + rgb)))
+
+(defn- normalized-level? [level]
+  (and (registry/finite-number? level) (<= 0.0 level 1.0)))
+
+(defn- static-replacement [{:keys [attribute blend evaluate] :as output}]
+  (when (and (= :replace blend) (constant-output? output))
+    (let [value (evaluate {})]
+      (when (if (= :color attribute)
+              (and (vector? value) (= 3 (count value)) (every? normalized-level? value))
+              (normalized-level? value))
+        value))))
+
+(defn- add-emitter [attribute field amount]
+  {:attribute attribute :value {:op :saturating-add :args [field amount]}})
+
+(defn- white-additions [amount]
+  (into [(add-emitter :color {:op :field :attribute :color :default [0.0 0.0 0.0]} amount)]
+        (map (fn [attribute]
+               (assoc (add-emitter attribute {:op :field :attribute attribute} amount) :when-present? true)))
+        rgb))
+
+(defn- rgb-proposal [id effect target-id outputs levels]
+  (let [base-rgb (or (:color levels) (mapv #(get levels % 0.0) rgb))
+        addition (* white-to-rgb-ratio (:white levels))
+        requested (mapv #(+ addition %) base-rgb)
+        target-rgb (mapv unit-level requested)
+        outputs (filterv #(not= :white (:attribute %)) outputs)
+        authored-layer (get-in effect [:layer :transforms] [])
+        transforms (cond
+                     (pos? addition) (into authored-layer (white-additions addition))
+                     (and (empty? outputs) (empty? authored-layer))
+                     [{:attribute :color :when-present? true :value {:op :field :attribute :color}}]
+                     :else authored-layer)]
+    {:id id
+     :effect (cond-> (assoc effect :targets [target-id] :outputs outputs)
+               (seq transforms) (assoc-in [:layer :transforms] transforms))
+     :report [{:white-level (:white levels) :rgb-drive-per-white white-to-rgb-ratio
+               :base-rgb base-rgb :requested-rgb requested :target-rgb target-rgb
+               :clipped-channels (into [] (keep (fn [[attribute level]] (when (> level 1.0) attribute)))
+                                       (map vector rgb requested))}]}))
+
+(defn- white-proposals [model source target effect outputs]
+  (cond
+    (or (not (map? (:channels source))) (not (capability/capable? source :white)))
+    {:reason :source-white-unavailable}
+    (capability/capable? target :white) {:reason :target-has-white}
+    (output-bound? effect) {:reason :output-block-bindings}
+    (= :previous (get-in effect [:layer :targets])) {:reason :inherited-layer-targets}
+    (layer-uses? color-fields effect) {:reason :layer-uses-color}
+    (some color-fields (get-in effect [:envelope :attributes])) {:reason :color-envelope}
+    :else
+    (let [compiled (compiler/compile-plan effect)
+          affected (filterv #(and (addressed? (:id target) %) (color-fields (:attribute %))) (:outputs compiled))
+          levels (into {} (map (juxt :attribute static-replacement)) affected)]
+      (cond
+        (not (contains? levels :white)) {:reason :no-white-write}
+        (:shader compiled) {:reason :shader-effect}
+        (or (not= (count affected) (count levels)) (some nil? (vals levels)))
+        {:reason :unsupported-color-write}
+        (and (contains? levels :color) (some levels rgb)) {:reason :mixed-color-writes}
+        :else {:proposals (mapv #(rgb-proposal % effect (:id target) outputs levels)
+                                (rules/candidate-order model :white source target))}))))
+
+(defn- color-proposals [effect target-id outputs]
+  (if (some #(= :color (:attribute %)) outputs)
+    {:proposals [{:id :unchanged-color :effect (assoc effect :targets [target-id]) :report []}]}
+    {:reason :no-color-write}))
+
+(defn- emitter-candidates [model {:keys [attribute source-head target-id effect cue]}]
+  (let [base (result-base attribute target-id)
+        patch (render/compile-patch (get-in model [:rig :fixtures]))
+        target (get-in patch [:by-id target-id])
+        scope-error (scope-problem target-id effect cue)]
+    (cond
+      (nil? target) (assoc base :reason :unknown-target)
+      scope-error (merge base scope-error)
+      (not (capability/capable? target :color)) (assoc base :reason :target-rgb-unavailable)
+      (:reactive effect) (assoc base :reason :reactive-effect)
+      :else
+      (try
+        (let [outputs (filterv (partial addressed? target-id) (registry/output-entries (:outputs effect)))
+              {:keys [reason proposals]} (if (= :white attribute)
+                                           (white-proposals model source-head target effect outputs)
+                                           (color-proposals effect target-id outputs))]
+          (if reason
+            (assoc base :reason reason)
+            (let [cue (assoc cue :selector {:fixture-ids [target-id]})
+                  budget-context (budget/planning-context model patch)]
+              (candidate-results base
+                                 (mapv (fn [proposal]
+                                         (assoc (audition model patch budget-context target cue proposal)
+                                                :id (:id proposal)))
+                                       proposals)))))
+        (catch clojure.lang.ExceptionInfo error
+          (candidate-error base error))))))
+
+(defn candidates
+  "Build and audition effect/cue candidates for one already matched target.
+  Takes the same request as zoom-candidates plus :attribute. XR6 :white
+  replaces a static normalized white write with a saturating addition to
+  the effective RGB drives, retaining the existing color writes. :color keeps the authored outputs verbatim.
+  The proposed effects and cues are scoped to one head for standalone audition."
+  [model {:keys [attribute target-id] :as request}]
+  (case attribute
+    :zoom (zoom-candidates model request)
+    (:white :color) (emitter-candidates model request)
+    (assoc (result-base attribute target-id) :reason :unsupported-attribute)))
