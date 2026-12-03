@@ -860,9 +860,7 @@
       (stream/publish! hub {:model {:show-id :fixture-show :epoch 0}})
       (let [first-reader (connect server "original&view=queries")]
         (try
-          (take! first-reader)
-          (send-control first-reader {:op :queries :queries [query]})
-          (is (= {:value :blue} (get-in (take! first-reader) [:view :subscriptions query])))
+          (subscribe-and-await-value! first-reader query :blue)
           (send-control first-reader {:op :queries :queries []})
           (is (= {} (get-in (take! first-reader) [:view :subscriptions])))
           (let [replacement (connect server "replacement&view=queries")]
