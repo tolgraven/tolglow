@@ -8,7 +8,7 @@
   {:schema "xrig-rules/1"
    :rows {:zoom [:preserve-degrees :preserve-footprint :fixed-beam]
           :aim [:travel-to-level :travel-to-colour :static :drop]
-          :density [:blocks :sample-point]
+          :density [:blocks :sample-point :extrude :sample-row]
           :white [:white-to-rgb]}})
 
 (def max-overrides 128)
@@ -26,8 +26,11 @@
     (and (vector? order) (= (count row) (count order)) (= (set row) (set order)))))
 
 (defn- expand-saved-order [attribute order]
-  (if (and (= :density attribute) (= [:blocks] order))
-    [:blocks :sample-point]
+  (if (= :density attribute)
+    (case order
+      [:blocks] (get-in table [:rows :density])
+      ([:blocks :sample-point] [:sample-point :blocks]) (into order [:extrude :sample-row])
+      order)
     order))
 
 (defn- refuse! [path message]

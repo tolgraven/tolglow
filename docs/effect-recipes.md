@@ -316,8 +316,57 @@ fixture-independent color and dimmer expressions, including their beat timing.
 A write that only addresses another pixel in one of the matched layouts is
 omitted. A missing point, an unpatched destination or an output addressed
 outside the matched layouts causes a refusal. The REPL returns a portable cue
-and a predicted look for the destination heads. Block averaging, spatial
-resampling and strip/matrix remapping are tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
+and a predicted look for the destination heads. Block averaging and spatial
+resampling are tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
+
+### Exchange a chase between a strip and a matrix
+
+Pass the two layout IDs and the source rig to `fallback/candidates`. Use an
+open `:path` strip with one pixel per column of the `:grid` matrix. In this
+recipe `strip-model` and `matrix-model` are exported show models, and
+`strip-chase` and `strip-cue` are the authored effect and cue on the strip.
+
+```clojure
+(def extrusion
+  (fallback/candidates matrix-model
+    {:attribute :density
+     :source-rig (:rig strip-model)
+     :source-layout :strip
+     :target-layout :matrix
+     :effect strip-chase
+     :cue strip-cue}))
+
+(def matrix-cue (first (:candidates extrusion)))
+
+(fallback/candidates strip-model
+  (merge (select-keys matrix-cue [:effect :cue])
+         {:attribute :density
+          :source-rig (:rig matrix-model)
+          :source-layout :matrix
+          :target-layout :strip
+          :sample-row 1}))
+```
+
+`:extrude` repeats each strip pixel down its logical column. `:sample-row`
+carries one logical row back to strip wire order. Both follow the grid's
+`column-step` and honor reversed wire order on odd serpentine rows. Row
+indices start at zero. Omit `:sample-row` for the unique middle row of an
+odd-height matrix. An even-height matrix requires a row choice.
+
+Scope the cue to the full source layout using its fixture IDs or patch group.
+Individual color and dimmer outputs can address subsets of that layout.
+Position and surface-UV reads retain the source pixel's coordinates. The
+translated expressions still evaluate on the new cue's beat clock. The report
+lists mapped source and destination pixels by logical column. A missing pixel,
+an unmatched column count, or an output addressed outside the layout causes a
+refusal. Unknown layout orientation remains a rig layout authoring choice.
+
+Use the REPL to derive the candidate. Its effect and cue publish and launch
+through ordinary REPL or Studio definition authoring. Version an existing
+entry before publishing revised content. Layout assignment in Studio is
+tracked in [#883](https://github.com/tolgraven/tolglow/issues/883). Other
+density projections, including resampling across unequal widths, are tracked
+in [#884](https://github.com/tolgraven/tolglow/issues/884).
 
 ### Sample a gradient parameter
 
