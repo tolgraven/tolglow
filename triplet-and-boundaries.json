@@ -1,0 +1,174 @@
+{
+  "timing": {
+    "exactTriplet": 0.6666666666666666,
+    "tripletRead": 0.6666666865348816,
+    "tripletEnd": 1.6666666269302368,
+    "endpointComputedFromTwoF32Reads": 1.6666667461395264
+  },
+  "cases": [
+    {
+      "title": "two neighbors abutting at f32",
+      "at": 512.0010416666667,
+      "before": [
+        508,
+        517.3760375976562
+      ],
+      "after": [
+        508,
+        517.3760375976562,
+        512.0010375976562
+      ],
+      "calls": 1,
+      "added": [
+        {
+          "id": 59,
+          "name": "Selected take [r.1]",
+          "length": 5.375,
+          "is_midi_clip": 1,
+          "start_time": 512.0010375976562,
+          "end_time": 517.3760375976562
+        }
+      ],
+      "sameIdReceipt": true,
+      "http": 200,
+      "status": "executed"
+    },
+    {
+      "title": "a pre-existing left clip overlaps exactly one tick",
+      "at": 512.0010416666667,
+      "before": [
+        508,
+        517.3760375976562
+      ],
+      "after": [
+        508,
+        517.3760375976562
+      ],
+      "calls": 0,
+      "added": [],
+      "sameIdReceipt": true,
+      "http": 200,
+      "status": "rejected",
+      "code": "placement-overlap"
+    },
+    {
+      "title": "a pre-existing right clip overlaps exactly one tick",
+      "at": 512.0010416666667,
+      "before": [
+        508,
+        517.375
+      ],
+      "after": [
+        508,
+        517.375
+      ],
+      "calls": 0,
+      "added": [],
+      "sameIdReceipt": true,
+      "http": 200,
+      "status": "rejected",
+      "code": "placement-overlap"
+    },
+    {
+      "title": "a copy ends exactly one tick early",
+      "at": 512.0010416666667,
+      "before": [
+        508,
+        517.3760375976562
+      ],
+      "after": [
+        508,
+        517.3760375976562,
+        512.0010375976562
+      ],
+      "calls": 1,
+      "added": [
+        {
+          "id": 59,
+          "name": "Selected take [r.1]",
+          "length": 5.375,
+          "is_midi_clip": 1,
+          "start_time": 512.0010375976562,
+          "end_time": 517.375
+        }
+      ],
+      "sameIdReceipt": true,
+      "http": 200,
+      "status": "indeterminate",
+      "code": "placement-unconfirmed"
+    },
+    {
+      "title": "a copy ends exactly one tick late",
+      "at": 512.0010416666667,
+      "before": [
+        508,
+        520
+      ],
+      "after": [
+        508,
+        520,
+        512.0010375976562
+      ],
+      "calls": 1,
+      "added": [
+        {
+          "id": 59,
+          "name": "Selected take [r.1]",
+          "length": 5.375,
+          "is_midi_clip": 1,
+          "start_time": 512.0010375976562,
+          "end_time": 517.3770751953125
+        }
+      ],
+      "sameIdReceipt": true,
+      "http": 200,
+      "status": "indeterminate",
+      "code": "placement-unconfirmed"
+    },
+    {
+      "title": "a full triplet duration with independently rounded length and end",
+      "at": 1,
+      "before": [
+        0,
+        2
+      ],
+      "after": [
+        0,
+        2,
+        1
+      ],
+      "calls": 1,
+      "added": [
+        {
+          "id": 59,
+          "name": "Selected take [r.1]",
+          "length": 0.6666666865348816,
+          "is_midi_clip": 1,
+          "start_time": 1,
+          "end_time": 1.6666666269302368
+        }
+      ],
+      "sameIdReceipt": true,
+      "http": 200,
+      "status": "executed"
+    },
+    {
+      "title": "a full triplet duration exactly abuts the following clip",
+      "at": 1,
+      "before": [
+        0,
+        1.6666666269302368
+      ],
+      "after": [
+        0,
+        1.6666666269302368
+      ],
+      "calls": 0,
+      "added": [],
+      "sameIdReceipt": true,
+      "http": 200,
+      "status": "rejected",
+      "code": "placement-range"
+    }
+  ]
+}
