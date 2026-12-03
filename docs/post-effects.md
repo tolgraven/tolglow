@@ -129,8 +129,8 @@ in a compound slot. Their fields carry the recipe's parameter names:
 `:role :show-control`, priority 1000 and the group `:selector`. Push pads read
 a cue's `:launch-mode`. A Studio pad is momentary if the cue is authored as
 held or its resolved effect is a blackout mask. Hold the pad to black the
-group out, and release it to restore the group. Pointer-cancel, a window blur
-and page-hide release it as well.
+group out, and release it to restore the group. Pointer cancellation, removal
+of the pad, window blur and page-hide also release it.
 
 Studio's **Stage and adjust** action launches a cue without a held pad. It is
 unavailable for the momentary blackout, and the same stage request from the
