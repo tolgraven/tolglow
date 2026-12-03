@@ -364,6 +364,66 @@
            (:report record)))
     (assert-private record source)))
 
+(defn- captured-choices [take]
+  (mapv #(select-keys % [:cue-id :params :started-at-beat]) (:auto-launches take)))
+
+(defn- captured-source-model [p rig]
+  (assoc (reference/model rig) :transport (:transport (rr/source-model p))))
+
+(deftest captured-replay-preserves-combined-source-admission
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 2}]})
+        show-model (fn [rig]
+                     (reduce (fn [model [id role color]]
+                               (-> model
+                                   (update :registry registry/publish :effects
+                                           {:id id :version 1 :outputs {:dimmer 1.0 :color color}})
+                                   (update :registry registry/publish :cues
+                                           {:id id :effect-id id :selector {:group-id role}})))
+                             (captured-source-model p rig)
+                             [[:front-look :front.wash [1.0 0.0 0.0]]
+                              [:back-look :back.wash [0.0 1.0 0.0]]]))
+        settings {:enabled? true :seed 670 :count 2 :scope {:cue-ids [:front-look :back-look]}
+                  :interval {:beats 1} :launch {:mode :timed :duration {:beats 1}}}]
+    (doseq [[source-rig target-rig cap source-lit target-lit launches]
+            [[:pars-strip :pars 6 4 4 9] [:pars-strip :pars 8 8 6 18] [:pars :pars-strip 6 6 0 0]]]
+      (testing (pr-str [source-rig target-rig cap])
+        (let [decisions (volatile! 0)
+              configure (fn [suggestion]
+                          (vswap! decisions inc)
+                          (assoc-in suggestion [:calls 0 :arguments :configuration] (assoc settings :max-lit cap)))
+              {:keys [source target]} (rr/run-captured-take p target-rig
+                                                          {:model (show-model source-rig) :decide configure})]
+          (is (= 1 @decisions) "the source suggestion is reused on the target")
+          (is (= {} (:status source) (:status target)))
+          (is (= source-lit (captured-max-lit (:frames source))))
+          (is (= target-lit (captured-max-lit (:frames target))))
+          (is (= launches (count (:auto-launches target))))
+          (if (pos? launches)
+            (is (= (captured-choices source) (captured-choices target)))
+            (is (= 18 (count (:auto-launches source))) "the target still enforces its own cap")))))))
+
+(deftest captured-replay-reuses-seeded-launch-values-and-dark-turns
+  (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 2}]})
+        model (-> (captured-source-model p :pars-strip)
+                  (update :registry registry/publish :effects
+                          {:id :patch-look :version 1 :params {:color {:type :color :default [0.0 0.0 0.0]}}
+                           :outputs {:dimmer 1.0 :color {:op :param :key :color}}})
+                  (update :registry registry/publish :cues {:id :patch-look :effect-id :patch-look :selector :all}))
+        settings {:enabled? true :seed 670 :scope {:cue-ids [:patch-look]} :max-lit 6
+                  :interval {:beats 1} :launch {:mode :timed :duration {:beats 1}}}
+        palette {:palette [{:color [0.0 0.0 0.0]} {:color [1.0 1.0 1.0]}]}]
+    (doseq [[configuration expected-beats]
+            [[(assoc settings :randomize palette) [0.0 3.0 5.0 7.0 8.0]] [settings (mapv double (range 9))]]]
+      (let [configure #(assoc-in % [:calls 0 :arguments :configuration] configuration)
+            replay #(rr/run-captured-take p :pars {:model model :decide configure})
+            {:keys [source target]} (replay)
+            repeated (replay)]
+        (is (= {} (:status source) (:status target)))
+        (is (= expected-beats (mapv :started-at-beat (:auto-launches source))))
+        (is (= (captured-choices source) (captured-choices target) (captured-choices (:target repeated))))
+        (is (= 0 (captured-max-lit (:frames source)) (captured-max-lit (:frames target))))
+        (is (= (rr/output-digest target) (rr/output-digest (:target repeated))))))))
+
 (deftest a-role-the-target-lacks-is-reported-and-left-dark
   (let [target (assoc (reference/model :movers-pars) :rig (roles/assign (showcase-rig/rig) {:side.wash [:wash-1 :wash-2]}))
         record (rr/record club target)]

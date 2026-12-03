@@ -384,14 +384,14 @@
 (defn- configure-auto [ctx where {:keys [configuration] :as arguments}]
   (if (false? (:enabled? configuration))
     [arguments []]
-    (let [cap (source-cap configuration)
+    (let [cap (when-not (:captured-auto? ctx) (source-cap configuration))
           source-scope (:scope configuration)
           [scope top-reports top-lit?] (retarget-scope ctx where cap source-scope)
           sections (:sections configuration)
           results (mapv (fn [i {:keys [config] :as section}]
                           (let [where (assoc where :section (:id section i))
                                 effective (sections/effective-config configuration section)
-                                section-cap (source-cap effective)]
+                                section-cap (when-not (:captured-auto? ctx) (source-cap effective))]
                             (if (or (contains? config :scope) (not= section-cap cap))
                               (let [[s r lit?] (retarget-scope ctx where section-cap (:scope effective))]
                                 [(when s (assoc-in section [:config :scope] s)) r lit? (nil? s)])

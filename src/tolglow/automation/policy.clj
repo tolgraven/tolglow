@@ -168,7 +168,7 @@
   ([state model cue-id ack launch-params]
    (remember-refusal state model cue-id (:code ack) launch-params)))
 
-(defn- candidates [model config state]
+(defn- eligible-cues [model config state]
   (let [scope (:scope config :all)
         ids (cond
               (= scope :all) nil
@@ -186,10 +186,23 @@
                        (not (:show-control? (registry/cue-effect (:registry model) %)))
                        (not (yielded (:id %)))
                        (not (refused %))
-                       (category-match? model config %)))
-         (sort-by (comp str :id))
-         (mapv #(-> (with-launch-params model config state %)
-                    (assoc :prediction-launch (launch-options config)))))))
+                       (category-match? model config %))))))
+
+(defn- candidates [model config state]
+  (->> (eligible-cues model config state)
+       (sort-by (comp str :id))
+       (mapv #(-> (with-launch-params model config state %)
+                  (assoc :prediction-launch (launch-options config))))))
+
+(defn- recorded-candidates [model config state launches]
+  (let [eligible (into {} (map (juxt :id identity)) (eligible-cues model config state))]
+    (into []
+          (keep (fn [{:keys [cue-id params]}]
+                  (when-let [cue (get eligible cue-id)]
+                    (assoc cue :params (merge (:params cue) (:saved-params cue) params)
+                               ::launch-params params
+                               :prediction-launch (assoc (launch-options config) :params params)))))
+          launches)))
 
 (defn- definition [model cue] (get-in model [:registry :effects (:effect-id cue)]))
 
@@ -365,6 +378,20 @@
               (if (and lit (<= lit limit))
                 (recur cues (inc picks) (rest remaining) (assoc trial :lit lit))
                 (recur chosen picks (rest remaining) best)))))))))
+
+(defn- recorded-plan
+  "Forecast the captured choice on the local patch. Keep its order and leave
+  the turn empty if the combination fails the local cap."
+  [model ordered config time-ms]
+  (if (empty? ordered)
+    {:cues [] :reason :recorded-source-dark}
+    (let [{:keys [cues] :as result} (complete-selection model ordered ordered config time-ms)
+          limit (:max-lit config)
+          lit (when (and (seq cues) (some? limit))
+                (count (:emitting (light-forecast model cues time-ms))))]
+      (if (and lit (> lit limit))
+        {:cues [] :reason :lit-limit :max-lit limit}
+        (cond-> result (some? lit) (assoc :lit lit))))))
 
 (defn- activity-target
   "A fixed target in [0,1] or a signal binding (an LFO, audio energy or a
@@ -581,7 +608,9 @@
   :cue-ids accepted as a compact alias. The caller dispatches commands and feeds
   accepted IDs to record-launch. A host can supply its :patch and :meter as
   values or delays and the :previous-budget from its last committed frame.
-  Delayed plans are realized only when a selection is due.
+  Delayed plans are realized only when a selection is due. A rehearsal host
+  can provide :recorded-auto-launches, keyed by logical time, to replay ordered
+  source choices and params through the target patch's admission.
 
   #217 settings: :randomize chooses launch parameters within each schema's
   domain (see tolglow.automation.launch-params); :categories filters cues by
@@ -651,9 +680,14 @@
                         (-> (update :owned-instance-ids #(filterv (complement (set cut-ids)) %))
                             (update :owned-launches #(filterv (fn [l] (not (some #{(:instance-id l)} cut-ids))) %))))
                 model (assoc model ::patch patch ::budget ctx ::meter meter)
-                pool (candidates model config state)
-                [seed ordered] (random/shuffle-values (:seed state) pool)
-                ordered (activity-order model (activity-target model config time-ms) ordered)
+                recorded (:recorded-auto-launches plans)
+                pool (if recorded
+                       (recorded-candidates model config state (get recorded (double time-ms)))
+                       (candidates model config state))
+                [seed ordered] (if recorded
+                                 [(:seed state) pool]
+                                 (let [[seed shuffled] (random/shuffle-values (:seed state) pool)]
+                                   [seed (activity-order model (activity-target model config time-ms) shuffled)]))
                 owned (filterv (fn [id]
                                  (let [instance (get-in model [:instances id])]
                                    (and (= :running (:phase instance))
@@ -662,6 +696,7 @@
                 [result refused] (plan-without-refusals
                                   (fn [pool ordered]
                                     (cond
+                                      recorded (recorded-plan model ordered config time-ms)
                                       (empty? ordered) {:cues [] :reason :empty-scope}
                                       (:max-lit config) (lit-plan model pool ordered config time-ms)
                                       ctx (budget-plan model ctx ordered config owned time-ms)
@@ -670,7 +705,7 @@
                 ended (:retired result)
                 releases (mapv (fn [i id] (command model state :instance/end {:instance-id id} (+ (clojure.core/count cuts) i) time-ms))
                                (range) ended)
-                launch (launch-options config)
+                launch (cond-> (launch-options config) recorded (dissoc :params))
                 commands (into (into cuts releases)
                                (map-indexed (fn [i cue]
                                               (command model state :cue/launch

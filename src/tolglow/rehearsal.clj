@@ -347,6 +347,7 @@
           (vswap! launches conj {:id (:instance-id ack) :cue-id (:cue-id command) :adapter :auto
                                  :session (get-in command [:source :session-id])
                                  :params (get-in command [:launch :params])
+                                 :time-ms (:time-ms command)
                                  :started-at-beat beat :seen-beat beat}))
         (when (seq order) (vreset! seen (peek order)))
         @launches))))
@@ -361,12 +362,15 @@
   latest owner error, count and first/last logical times in :status. Options:
   :frame-ms (default 125), :max-frames, and for a retargeted take
   (tolglow.rehearsal.retarget) :model in place of the passage's own and :decide,
-  applied to each recorded agent suggestion before it is delivered."
+  applied to each recorded agent suggestion before it is delivered. A
+  retargeted rehearsal can supply :recorded-auto-launches by logical time."
   ([passage] (run-take passage {}))
-  ([passage {:keys [frame-ms max-frames model decide] :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
+  ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches]
+             :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
    (let [model (or model (passage/model (:bpm passage)))
          captured (atom nil)
-         rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil})
+         rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil
+                                  :recorded-auto-launches recorded-auto-launches})
          status (volatile! {})
          tick! #(take-tick! rt status %)
          meter (capacity/prepare (render/compile-patch (get-in model [:rig :fixtures])))

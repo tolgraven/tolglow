@@ -774,6 +774,7 @@
       :clock clock :sink sink :pause-layer-cache (volatile! nil)
       :adaptive-keyframes (:adaptive-keyframes options) :cue-pad-previews (cue-pads/manager)
       :capture-effect-samples? (:capture-effect-samples? options)
+      :recorded-auto-launches (:recorded-auto-launches options)
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
@@ -1531,7 +1532,9 @@
     (let [fixtures (get-in model [:rig :fixtures])
           ;; An earlier queued rig edit may still be provisional. Validation
           ;; can reuse a matching cache without changing the output patch.
-          plans (when (and runtime (= fixtures (:fixtures @(:patch runtime)))) (auto-plans runtime fixtures))]
+          plans (if (and runtime (= fixtures (:fixtures @(:patch runtime))))
+                  (auto-plans runtime fixtures)
+                  (select-keys runtime [:recorded-auto-launches]))]
       (policy/advance (assoc model :fixtures fixtures) (get-in model [:auto :config]) (get-in model [:auto :state])
                       time-ms plans))))
 
@@ -2160,7 +2163,8 @@
   (delay
     (let [patch (patch! runtime fixtures)]
       {:patch patch :meter (delay (capacity-plan! runtime patch))
-       :previous-budget (get-in @(:state runtime) [:lighting-history :budget])})))
+       :previous-budget (get-in @(:state runtime) [:lighting-history :budget])
+       :recorded-auto-launches (:recorded-auto-launches runtime)})))
 
 (defn- advance-auto-plan [model time-ms {:keys [state commands reasons]}]
   (let [fixtures (get-in model [:rig :fixtures])
