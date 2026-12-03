@@ -6,9 +6,18 @@ The public synthetic rig contains 2,048 RGBW pixels, 64 movers, eight washes and
 
 The EDNs retain raw producer, publisher and stage timing receipts, packet counts and the same-clock JFR pause projection where enabled. `stages.tsv` contains the three slowest completed renders from `producer-stages.edn`. The image shows rank one and the GIF cycles through ranks one to three. Wall and CPU spans are inclusive. Worker-thread CPU is outside the calling-thread measurement.
 
-## Initial results
+## Capture results
 
-The default capture recorded 107 completed renders and 240 sink receipts. The stage capture recorded all six stage receipts for each of 110 completed renders and 239 sink receipts. Each receipt covered 18 universes. Slot 321 had no publisher attempt. The prior slot's sink receipt arrived at 8418.100192 ms and its publisher row finished at 8425.474328 ms. Slot 321's target was 8418.277584 ms. The next observed publisher row was slot 322 at 8443.485589 ms. All times are from the capture clock.
+| Mode | Completed renders | Stage receipts | Sink slots |
+| --- | ---: | ---: | ---: |
+| Default | 107 | — | 240/240 |
+| Producer stages | 110 | 660 | 239/240 |
+| Producer stages repeat | 92 | 552 | 240/240 |
+| Producer stages with JFR | 103 | 618 | 240/240 |
+
+Each sink receipt covered 18 universes. On the first producer-stage run, slot 321 had no publisher attempt. Slot 320's sink receipt arrived at 8418.100192 ms. Its scheduler handoff finished at 8421.696424 ms and its publisher timing row finished at 8425.474328 ms, after slot 321's target at 8418.277584 ms. The publisher selects the first slot after the completed handoff's finishing slot, so the next publisher row was slot 322 at 8443.485589 ms. All times are from the capture clock. [Scheduler source](https://github.com/tolgraven/afterglow/blob/b191f62a1a4f48bf97af9c85d461fa2254aa32e6/src/afterglow/output/scheduler.clj#L344-L364)
+
+The combined capture aligned JFR pause data to all 103 completed renders. 7 had a positive pause overlap lower bound. The individual runs illustrate capture behavior and output receipts.
 
 The SHA-256 sums below identify the original CLI EDNs from which the public timing receipts were projected.
 
@@ -16,12 +25,14 @@ The SHA-256 sums below identify the original CLI EDNs from which the public timi
 | --- | --- |
 | Default | `abc1ce927d654c8e2b674455f9078ad3ac9a8dd6aedd2f1c3f3181f385f848bd` |
 | Producer stages | `590e4ce5a68316ba8fead1d7342624f82ade5e465717f6f0b0790f7d5fa6ec22` |
+| Producer stages repeat | `19115f5685053b70971a1384b27fbd66214d5ce99cc769084800f2cd2cbb11a7` |
+| Producer stages with JFR | `036b5c52e550972750ab2e5923ec129a09ef2f1500f24465b0cb5676945b426c` |
 
 ## Reproduce
 
 Use the source pair above. From the Tolglow checkout, set `AFTERGLOW_ROOT` to the paired Afterglow checkout. Use a fresh JVM for each capture. The classpath command needs Leiningen 2.13.1.
 
-```sh
+```bash
 cp=$(lein with-profile +benchmark classpath)
 args=(-XX:ActiveProcessorCount=2 -Xms320m -Xmx640m -XX:TieredStopAtLevel=1 -XX:+UseG1GC -Djava.awt.headless=true)
 java "${args[@]}" -cp "$cp" clojure.main -m tolglow.perf.weighted-live raw-default.edn 2048 160 240
@@ -35,6 +46,8 @@ From the archive directory, with a classpath that points to the same Tolglow rev
 ```sh
 java -cp "$cp" clojure.main verify-capture.clj default default.edn
 java -cp "$cp" clojure.main verify-capture.clj producer-stages producer-stages.edn replay.edn stages.tsv
+java -cp "$cp" clojure.main verify-capture.clj producer-stages-repeat producer-stages-repeat.edn
+java -cp "$cp" clojure.main verify-capture.clj stages-and-gc stages-and-gc.edn
 java -cp "$cp" clojure.main -m tolglow.perf.weighted-live.report producer-stages.edn 3
 python render-evidence.py stages.tsv .
 ```
