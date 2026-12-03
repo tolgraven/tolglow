@@ -4,7 +4,8 @@
             [clojure.set :as set]
             [clojure.string :as str]
             [tolglow.fixtures.bounds :as bounds]
-            [tolglow.registry :as registry]))
+            [tolglow.registry :as registry]
+            [tolglow.rig.roles :as roles]))
 
 (def usage-path [:extensions ::usage])
 
@@ -47,11 +48,17 @@
       {:fixture-ids (into [] (comp (filter #(<= lo (nth (or (:position %) [0 0 0]) axis-index) hi))
                                    (map :id)) strip)})))
 
-(defn- groups [model]
+(defn- groups
+  "Patch groups, explicit lighting groups and current fixture roles as group ID
+  -> fixture IDs. A role scene manages its captured fixtures independently."
+  [model]
   (merge (reduce (fn [gs {:keys [id groups]}]
                    (reduce #(update %1 %2 (fnil conj []) id) gs groups))
                  {} (get-in model [:rig :fixtures]))
-         (update-vals (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {}) :fixture-ids)))
+         (into {} (keep (fn [[id {:keys [role? fixture-ids]}]]
+                          (when-not role? [id fixture-ids])))
+               (get-in model [:extensions :tolglow.lighting-scenes/control :groups]))
+         (roles/groups (:rig model))))
 
 (defn resolve-ids
   "Resolve selection in patch order against the live membership snapshot. Empty

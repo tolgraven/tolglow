@@ -72,7 +72,7 @@
 (defn finish-frame
   "Apply responses to the resolved look, enforce the shared budget and score
   the actual result. Only committed frames carry temporal state forward."
-  [before model patch plan budget-context frame blocks time-ms calibration? hard-off? ceiling]
+  [before model patch plan budget-context frame blocks time-ms calibration? hard-off? ceiling blackout-ids]
   (let [same-epoch? (= (:epoch model) (get-in before [:model :epoch]))
         rig (:rig model)
         before-rig (get-in before [:model :rig])
@@ -93,7 +93,7 @@
                    ;; and the ambient pause look still bypass it.
                    (response/advance (when same-response-rig? (get-in before [:lighting-history :response]))
                      (show-time model) patch frame (or calibration? hard-off? (ambient-pause? model))
-                     ceiling (when same-response-rig? (:output before)) blocks)))
+                     ceiling (when same-response-rig? (:output before)) blocks blackout-ids)))
         shaped-frame (or (:frame shaped) frame)
         delivered (if budget-context (budget/apply-frame budget-context shaped-frame) shaped-frame)
         scoring? (get-in settings [:lighting-activity :enabled?])

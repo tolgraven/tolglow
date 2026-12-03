@@ -10,11 +10,40 @@
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.agent-script :as script]
             [tolglow.rehearsal.passage :as passage]
+            [tolglow.rehearsal.review :as review]
             [tolglow.show :as show]))
 
 (def club-take (delay (rehearsal/run-take (passage/club 670))))
 
 (def club-review (delay (rehearsal/club 670)))
+
+(deftest transient-owner-errors-survive-the-final-healthy-frame
+  (let [render-var (ns-resolve 'tolglow.show 'render-frame)
+        render @render-var
+        attempts (atom [])
+        fail-at #{250.0 375.0}
+        render! (fn [rt before model t options]
+                  (swap! attempts conj t)
+                  (when (fail-at t)
+                    (throw (ex-info "Failed rehearsal frame" {:time-ms t})))
+                  (render rt before model t options))
+        song (assoc (passage/concert 670 :b) :agent-lag-beats 8)
+        take (with-redefs-fn {render-var render!}
+               #(rehearsal/run-take song {:max-frames 5}))]
+    (is (= [250.0 375.0] (filter fail-at @attempts)))
+    (is (= 625.0 (last @attempts)))
+    (is (= {:error {:message "Failed rehearsal frame" :details {:time-ms 375.0}}
+            :error-count 2 :first-error-ms 250.0 :last-error-ms 375.0}
+           (:status take)))
+    (let [healthy (rehearsal/run-take (assoc song :take :a) {:max-frames 5})
+          club (review/club take)
+          concert (review/concert healthy take)]
+      (is (= {} (:status healthy)))
+      (is (= (:status take) (:status (review/artefact club))
+             (get-in (review/artefact concert) [:takes 1 :status])))
+      (is (re-find #"Render failed on 2 ticks at 250.0 to 375.0 ms" (:report club)))
+      (is (re-find #"Take b. Render failed on 2 ticks" (:report concert)))
+      (is (not (re-find #"Take a. Render failed" (:report concert)))))))
 
 (deftest the-club-passage-replays-exactly-from-its-seed
   (is (= (rehearsal/replay-signature @club-take) (rehearsal/replay-signature (rehearsal/run-take (passage/club 670)))))
