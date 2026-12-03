@@ -1,0 +1,117 @@
+{
+  "startedAt": "2026-12-03T13:17:23.143Z",
+  "checks": {
+    "keyboard zoom preserves focus at both ends and offline": {
+      "commands": [
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        -1,
+        -1,
+        -1,
+        1,
+        -1
+      ],
+      "focusChecks": [
+        {
+          "description": "Tab reaches the next zoom control",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "zoom out keeps focus at the widest level",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "Shift+Tab returns to zoom in at the widest level",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "zoom in keeps focus at the closest level",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "Tab reaches zoom out at the closest level",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "the focused control stays focused when the stream disconnects",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "both zoom controls remain keyboard discoverable offline",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "the focused control stays focused on reconnect",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        }
+      ],
+      "liveStatus": "8 bars on each side of the playhead"
+    }
+  },
+  "measurements": {},
+  "result": "passed",
+  "finishedAt": "2026-12-03T13:17:32.951Z"
+}
