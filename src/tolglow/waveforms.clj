@@ -524,6 +524,23 @@
                 rows)
           (attach-waveform-glyphs (parameter-sources/waveform-options model)))))))
 
+(defn- enrich-display-parameter
+  [{:keys [cache snapshot instance displayed stale? reading]} parameter]
+  (let [id (:param parameter (:id parameter))
+        parameter (cond-> (display-parameter-value parameter id instance displayed stale?)
+                    reading (merge (reading id)))]
+    (cond
+      (not= :waveform-selector (get-in parameter [:schema :semantic/type])) parameter
+      (nil? instance) (assoc parameter :preview-samples [] :preview-status :stale)
+      :else
+      (try
+        (let [result (cached-preview cache snapshot {:instance-id (:id instance) :parameter id
+                                                     :options {:samples 65}})]
+          (merge parameter (select-keys result [:preview-samples :preview-status :identity :signal-timing])))
+        (catch Exception error
+          (assoc parameter :preview-samples [] :preview-status :unavailable
+                           :preview-message (.getMessage error)))))))
+
 (defn project-display
   "Enrich a queued device view on its capture worker. A stale selection cannot
   display newer-instance data under an old label. Audio data is already bounded."
@@ -546,28 +563,12 @@
                     (get-in @inputs [:instance :params])
                     (merge (:params instance) (get overrides (:id instance))))
         reading (when (and visible? (seq (:parameters view)))
-                  (parameter-display/readings cache snapshot instance view (fn [_] @inputs)))]
-    (cond-> (update (assoc view :visualization-clock clock :musical-timing (transport-timing (:transport model))
-                           :runtime-id (or (:runtime-id view) (:runtime-id snapshot) (:show-id model))) :parameters
-                    (fn [parameters]
-                      (mapv (fn [parameter]
-                              (when parameter
-                                (let [id (:param parameter (:id parameter))
-                                      parameter (cond-> (display-parameter-value parameter id instance displayed stale?)
-                                                  reading (merge (reading id)))]
-                                  (if (= :waveform-selector (get-in parameter [:schema :semantic/type]))
-                                    (if current?
-                                      (try (let [result (cached-preview cache snapshot
-                                                                       {:instance-id (:id instance) :parameter id
-                                                                        :options {:samples 65}})]
-                                             (merge parameter (select-keys result [:preview-samples :preview-status :identity
-                                                                                   :signal-timing])))
-                                           (catch Exception error
-                                             (assoc parameter :preview-samples [] :preview-status :unavailable
-                                                    :preview-message (.getMessage error))))
-                                      (assoc parameter :preview-samples [] :preview-status :stale))
-                                    parameter))))
-                            parameters)))
+                  (parameter-display/readings cache snapshot instance view (fn [_] @inputs)))
+        context {:cache cache :snapshot snapshot :instance instance :displayed displayed :stale? stale? :reading reading}
+        rows (mapv #(when % (enrich-display-parameter context %)) (:parameters view))]
+    (cond-> (assoc view :visualization-clock clock :musical-timing (transport-timing (:transport model))
+                        :runtime-id (or (:runtime-id view) (:runtime-id snapshot) (:show-id model))
+                        :parameters rows)
       audio-waveform (assoc :audio-waveform (display-audio audio-waveform))
       true (attach-waveform-glyphs (parameter-sources/waveform-options model)))))
 
