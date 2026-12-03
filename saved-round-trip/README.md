@@ -9,3 +9,5 @@ The exact master also saved and restored the recording and applied both tempo ch
 ## Reproduction
 
 Use OpenJDK 21, Leiningen, and CI-pinned Afterglow `baf6c3687ebb41400236971a99435c530fb2a937`. The source inputs are listed in [pins.txt](pins.txt). Archive master into one scratch directory and the `git merge-tree --write-tree <master> <grid>` tree into another. From each source directory, run `lein -o run -m clojure.main /path/to/probe.clj /path/to/output-directory` with `AFTERGLOW_ROOT` pointing to the pinned companion checkout. The probe writes its synthetic offline show backup and replay report to the output directory.
+
+The same probe passed all 24 assertions again after master advanced to `b38656bd`, which includes the updated save projection from #1082. The merge tree with the same #1067 head is `04f46dc5`. Its capture report matched the first prospective report byte for byte with SHA-256 `7afc8c3ffaf09067f1ea75d0a4ee37da92f55b61d8d3b353505e6346d70ccc0b`. [Latest prospective receipt](latest-prospective.log)
