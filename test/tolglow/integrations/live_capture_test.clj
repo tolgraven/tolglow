@@ -777,7 +777,7 @@
         gate (promise)
         first-handoff (atom true)
         requests (atom [])
-        inner (bridge-factory ls requests)
+        inner (bridge-factory ls requests (atom false))
         ;; The first handoff's receipt is held back and then lost, as a slow
         ;; companion would answer it after the operator handed the surface on.
         factory (fn [settings]
