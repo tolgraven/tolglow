@@ -28,3 +28,27 @@ cp=$(lein with-profile +benchmark classpath)
 java -XX:ActiveProcessorCount=2 -Xms320m -Xmx640m -XX:TieredStopAtLevel=1 -XX:+UseG1GC \
   -Djava.awt.headless=true -cp "$cp" clojure.main "$archive/profile.clj" profile-replay.edn
 ```
+
+## Fixed-clock renderer comparison
+
+The candidate takes the validated value of a full-opacity typed replacement directly from the fixture column. Reading the typed column already builds an independent scalar or tuple. Unit-opacity replacement would return that same value after another blend, tuple walk and validation. The input check and geometric source attribution run in their existing row and field order. The additional test covers repeated targets, invalid inputs with HDR and packing after the source arrays have been overwritten.
+
+A fixed-clock Tolglow host captured 16 pairs of input and output frames, including a fixture placement edit halfway through. Each process verified its isolated resolver against its host’s frame. The four fresh JVMs ran baseline, candidate, candidate, baseline. They cycled the 16 captured inputs for 112 warmup and 160 measured calls. The timing interval covers `afterglow.render.frame/resolve-contributions` and includes compact output. The host, effect evaluation and packet capture are outside this interval. The JVM settings match the C1 diagnostic above.
+
+| Arm | CPU p50 ms | CPU p95 ms | CPU p99 ms | Wall p50 ms | Wall p95 ms | Wall p99 ms | Allocated bytes p50 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline A0 | 13.202 | 14.741 | 22.628 | 13.202 | 15.369 | 26.590 | 3,652,312 |
+| Candidate B1 | 11.278 | 13.743 | 19.698 | 11.348 | 14.814 | 34.362 | 2,547,928 |
+| Candidate B2 | 11.646 | 20.939 | 38.488 | 11.641 | 23.449 | 46.044 | 2,547,928 |
+| Baseline A2 | 13.410 | 15.773 | 35.096 | 13.451 | 19.144 | 37.907 | 3,652,312 |
+
+The comparison matched per-frame SHA-256 receipts for all 288 ArtDMX packets, 4,359,168 bytes of compact field values and validity masks, and 461 ordered spatial events. It also matched the resolver’s output to the in-memory host frame. The two candidate runs each saved 1,104,384 bytes per resolve at the median. CPU medians were lower in both comparisons. B2 had higher CPU and wall p95 and p99 than A2. These measurements cover Java 21 C1 on Linux. Default-tier and Mac scheduled cadence have separate acceptance scopes.
+
+Use the same Tolglow checkout for all four arms. For each arm, set `AFTERGLOW_ROOT` to its Afterglow checkout, build the benchmark classpath from that pair, and run the replay in a fresh JVM. Baseline source is `b191f62a1a4f48bf97af9c85d461fa2254aa32e6`. The two candidate edits in this archive can be applied to that revision.
+
+```sh
+cp=$(lein with-profile +benchmark classpath)
+java -XX:ActiveProcessorCount=2 -Xms320m -Xmx640m -XX:TieredStopAtLevel=1 -XX:+UseG1GC \
+  -Djava.awt.headless=true -cp "$cp" clojure.main "$archive/replay.clj" ARM.edn 2048 112 160
+java -Xmx128m -cp "$cp" clojure.main "$archive/compare.clj" A0.edn B1.edn B2.edn A2.edn
+```
