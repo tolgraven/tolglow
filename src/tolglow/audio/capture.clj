@@ -3,6 +3,7 @@
   bounded worker owns each manager's stream and analyzer state. Requiring this
   namespace, creating a manager and listing inputs never open a device."
   (:require [clojure.string :as str]
+            [tolglow.audio.core-audio :as core-audio]
             [tolglow.audio.pcm :as pcm]
             [tolglow.audio.shape :as shape]
             [tolglow.audio.stems :as stems]
@@ -227,14 +228,20 @@
 (defn create-manager
   "Create an inactive manager. Optional :config exposes saved settings while
   idle. :list-inputs! enumerates capture metadata; :open-source! receives
-  validated config and returns read!/close!; :now-ms supplies monotonic time.
-  No device/thread starts here. Call close! when the studio host shuts down."
+  validated config and returns read!/close!. A prepared source may return a
+  bounded :start! handoff and a :resolved-device-id for a legacy mixer choice.
+  :now-ms supplies monotonic time.
+  :core-audio-bridge or TOLGLOW_AUDIO_BRIDGE opts in to native macOS capture.
+  No device or thread starts here. Call close! when the studio host shuts down."
   ([] (create-manager {}))
   ([options]
    (let [config (some-> (:config options) settings)
          now-ms (get options :now-ms monotonic-ms)
-         opener (get options :open-source! #(open-java-sound! % now-ms))
-         inventory (get options :list-inputs! list-inputs)]
+         executable (get options :core-audio-bridge (System/getenv "TOLGLOW_AUDIO_BRIDGE"))
+         native (when (and (string? executable) (not (str/blank? executable)))
+                  (core-audio/provider executable now-ms open-file!))
+         opener (get options :open-source! (or (:open-source! native) #(open-java-sound! % now-ms)))
+         inventory (get options :list-inputs! (or (:list-inputs! native) list-inputs))]
      (when-not (and (ifn? now-ms) (ifn? opener) (ifn? inventory))
        (throw (failure :invalid-options "Audio source, inventory and clock must be functions")))
      {:lock (Object.) :options {:open-source! opener :list-inputs! inventory :now-ms now-ms}
@@ -265,6 +272,11 @@
                            (if (identical? run (:run state))
                              (update state :public #(apply f % args)) state))))
 
+(defn- request-stop! [manager run]
+  (reset! (:cancelled? run) true)
+  (update-public! manager run
+                  #(if (#{:starting :running} (:state %)) (assoc % :state :stopping) %)))
+
 (defn- error-data [error]
   {:code (or (:audio/error (ex-data error)) :capture-error)
    :message (or (.getMessage ^Throwable error) (.getName (class error)))})
@@ -275,6 +287,20 @@
       (try ((:close! source)) nil
            (catch Exception error
              (let [data (error-data error)] (reset! (:close-error run) data) data))))))
+
+(defn- start-source! [manager run source config]
+  (locking (:source-start run)
+    (when-not @(:cancelled? run)
+      (when-let [start! (:start! source)] (start!))
+      (update-public! manager run
+                      #(cond-> (assoc % :config config)
+                         (= :starting (:state %)) (merge {:state :running :running? true
+                                                          :source (:description source)}))))))
+
+(defn- interrupt-source! [run]
+  (let [error (locking (:source-start run) (close-source! run))]
+    (.interrupt ^Thread @(:thread run))
+    error))
 
 (defn- callback! [manager run name callback value]
   (when callback
@@ -364,12 +390,14 @@
                   _ (when-not (and (ifn? (:read! source)) (ifn? (:close! source)))
                       (throw (failure :invalid-source "Audio source must provide read! and close!")))
                   now-ms (get-in manager [:options :now-ms])
+                  resolved-config (if-let [device-id (when (some? (:mixer-index config)) (:resolved-device-id source))]
+                                    (settings (-> config (dissoc :mixer-index) (assoc :device-id device-id)))
+                                    config)
                   origin (or (:started-at-ms source) (now-ms))
                   _ (when-not (and (finite? origin) (<= 0 origin))
                       (throw (failure :invalid-clock "Capture start time must be finite and nonnegative")))
                   frame-size (* 2 (:channels config)) buffer (byte-array (* frame-size (:block-frames config)))]
-              (when @(:cancelled? run) (close-source! run))
-              (update-public! manager run merge {:state :running :running? true :source (:description source)})
+              (start-source! manager run source resolved-config)
               (loop [cursor 0 state @last-analyzer timing-valid? true]
                 (if @(:cancelled? run)
                   {:status :stopped :analyzer-state state}
@@ -458,8 +486,9 @@
                           (when-let [subscriptions (:subscriptions callbacks)]
                             (let [published (analysis/publish! subscriptions events)]
                               (update-public! manager run update-in [:metrics :subscriber-errors] + (count (:errors published))))))
-                        (if (:eof? read) {:status :completed :analyzer-state state}
-                            (recur (+ cursor n) state timing-valid?)))))))))
+                        (if (:eof? read)
+                          {:status (if @(:cancelled? run) :stopped :completed) :analyzer-state state}
+                          (recur (+ cursor n) state timing-valid?)))))))))
           (catch Throwable error
             {:status (if @(:cancelled? run) :stopped :error)
              :error (when-not @(:cancelled? run) (error-data error)) :analyzer-state @last-analyzer}))]
@@ -507,6 +536,7 @@
                   (when closed? (throw (failure :closed "Audio manager is closed")))
                   (when run (throw (failure :busy "Audio capture is already active")))
                   (let [run {:run-id (str (UUID/randomUUID)) :cancelled? (atom false) :source (atom nil)
+                             :source-start (Object.)
                              :callbacks (atom callbacks)
                              :source-closed? (atom false) :close-error (atom nil) :result (promise) :thread (atom nil)}
                         thread (doto (Thread. #(capture! manager run config) "tolglow-audio-capture") (.setDaemon true))]
@@ -517,13 +547,30 @@
                                               :possible-overflows 0 :dropped-events 0 :callback-errors 0 :subscriber-errors 0}})
                     run)))
           stop-run! (fn []
-                      (reset! (:cancelled? run) true)
-                      (update-public! manager run assoc :state :stopping)
-                      (let [error (close-source! run)]
-                        (.interrupt ^Thread @(:thread run))
+                      (request-stop! manager run)
+                      (let [error (interrupt-source! run)]
                         (cond-> {:stopping? true :run-id (:run-id run)} error (assoc :close-error error))))]
       (.start ^Thread @(:thread run))
       {:run-id (:run-id run) :stop! stop-run! :result (:result run)})))
+
+(defn admit-stop!
+  "Cancel the selected run and return its shutdown operation. Admission
+  disarms a prepared source immediately without closing it or waiting."
+  [manager timeout-ms expected-run-id]
+  (when-not (and (integer? timeout-ms) (<= 0 timeout-ms 10000))
+    (throw (failure :invalid-timeout "Audio stop timeout must be 0..10000 ms")))
+  (if-let [run (let [run (:run @(:state manager))]
+                 (when (or (= ::any expected-run-id) (= expected-run-id (:run-id run))) run))]
+    (do
+      (request-stop! manager run)
+      (fn []
+        (let [close-error (interrupt-source! run) thread ^Thread @(:thread run)]
+          (when-not (identical? thread (Thread/currentThread))
+            (try (when (pos? timeout-ms) (.join thread (long timeout-ms)))
+                 (catch InterruptedException _ (.interrupt (Thread/currentThread)))))
+          (cond-> {:stopped? (realized? (:result run)) :run-id (:run-id run)}
+            close-error (assoc :close-error close-error)))))
+    (constantly {:stopped? true})))
 
 (defn stop!
   "Cancel capture, close the source to unblock reads, and wait at most timeout-ms
@@ -532,21 +579,7 @@
   ([manager] (stop! manager 1000))
   ([manager timeout-ms] (stop! manager timeout-ms ::any))
   ([manager timeout-ms expected-run-id]
-   (when-not (and (integer? timeout-ms) (<= 0 timeout-ms 10000))
-     (throw (failure :invalid-timeout "Audio stop timeout must be 0..10000 ms")))
-   (if-let [run (let [run (:run @(:state manager))]
-                 (when (or (= ::any expected-run-id) (= expected-run-id (:run-id run))) run))]
-     (do
-       (reset! (:cancelled? run) true)
-       (update-public! manager run assoc :state :stopping)
-       (let [close-error (close-source! run) thread ^Thread @(:thread run)]
-         (.interrupt thread)
-         (when-not (identical? thread (Thread/currentThread))
-           (try (when (pos? timeout-ms) (.join thread (long timeout-ms)))
-                (catch InterruptedException _ (.interrupt (Thread/currentThread)))))
-         (cond-> {:stopped? (realized? (:result run)) :run-id (:run-id run)}
-           close-error (assoc :close-error close-error))))
-     {:stopped? true})))
+   ((admit-stop! manager timeout-ms expected-run-id))))
 
 (defn close! [manager]
   (locking (:lock manager) (swap! (:state manager) assoc :closed? true))
