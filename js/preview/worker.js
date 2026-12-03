@@ -385,8 +385,14 @@ self.onmessage = event => {
       advance();
     } else if (message.type === 'surface') {
       // The proxy proved a first frame and handed over the visible canvas.
-      surface = message.canvas; presenter = surface.getContext('bitmaprenderer');
-      if (!presenter) throw new Error('No worker bitmap presentation context');
+      surface = message.canvas;
+      try {
+        presenter = surface.getContext('bitmaprenderer');
+        if (!presenter) throw new Error('No worker bitmap presentation context');
+      } catch (error) {
+        message.bitmap?.close();
+        throw error;
+      }
       expectedIdentity = message.identity;
       const first = pendingFrame; pendingFrame = null;
       if (message.bitmap) {
