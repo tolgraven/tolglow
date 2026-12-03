@@ -357,3 +357,34 @@
               (is (= :history/undo (peek (owner-ops commands))))
               (is (nil? (:failure (session/snapshot device))))
               (send! capture delete-down delete-up pad-up))))))))
+
+(deftest deleting-during-a-held-immediate-launch-reaches-the-owner-first
+  (doseq [kind [:push-2 :push-3] :let [tasks (atom [])]]
+    (testing (name kind)
+      (with-capture kind :off {:runtime-options {:background-compile #(swap! tasks conj %)}}
+        (fn [{:keys [runtime device time enqueue! delay-next commands] :as capture}]
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (open-stage! capture)
+              ;; The publication is unrelated to :ember, so its completion
+              ;; cannot invalidate the staged launch by changing its versions.
+              (let [definition (assoc (get-in (model) [:registry :effects :wash]) :id :unrelated)
+                    publication (enqueue! :definition {:kind :effects :definition definition})]
+                (reset! delay-next :cue-stage/launch)
+                (send! capture pad-up)
+                (is (= :pending (get-in (peek @commands) [:ack :status])))
+                (is (empty? (instances runtime)))
+
+                (send! capture delete-down delete-up)
+                (is (= [:cue-stage/open :cue-stage/launch :cue-stage/cancel] (owner-ops commands)))
+                (is (= :accepted (get-in (peek @commands) [:ack :status])))
+                (is (not (realized? publication)))
+
+                (dotimes [_ 3]
+                  (doseq [task (first (reset-vals! tasks []))] (task))
+                  (show/tick! runtime (swap! time inc)))
+                (session/refresh! device)
+                (is (= :accepted (:status @publication)))
+                (is (empty? (show/staged-cues runtime)))
+                (is (empty? (instances runtime)))
+                (is (nil? (:failure (session/snapshot device))))))))))))

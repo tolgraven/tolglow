@@ -100,12 +100,17 @@
 
 (defn- stage-actions [state]
   (let [{:keys [stage-sequence pending cancel? release]} (::stage state)]
-    (when (and (some? stage-sequence) (nil? pending))
+    (when (some? stage-sequence)
       (cond
-        cancel? {:state (update state ::stage dissoc :cancel? :release)
-                 :commands [(stage-command state :cue-stage/cancel)]}
-        release {:state (update state ::stage dissoc :release)
-                 :commands [(merge (stage-command state :cue-stage/launch) release)]}))))
+        ;; A publication can hold the launch before admission. Delete must
+        ;; reach the committed stage even while that launch has no receipt.
+        (and cancel? (or (nil? pending) (= :cue-stage/launch (:op (first pending)))))
+        {:state (update state ::stage dissoc :cancel? :release :pending)
+         :commands [(stage-command state :cue-stage/cancel)]}
+
+        (and release (nil? pending))
+        {:state (update state ::stage dissoc :release)
+         :commands [(merge (stage-command state :cue-stage/launch) release)]}))))
 
 (defn- settle-stage [{:keys [state] :as base}]
   (let [[command completion] (get-in state [::stage :pending])
