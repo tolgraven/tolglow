@@ -2142,7 +2142,9 @@ In Studio, open **Debug → Agent observation**, select **Read snapshot** and
 choose **look** from **Snapshot section**. The frame number identifies the
 committed packet. Compare it with the REPL result for the same frame. Studio
 pages large group tables using the observation budget. The REPL returns all
-groups. See [measured look fields](agent-observation.md#look).
+groups. On a rig without patch groups, both readers show the same spatial
+rows such as `spatial-left-1` and `spatial-right-1`. Their memberships come
+from the fixture locations in the patch. See [measured look fields](agent-observation.md#look).
 
 ## Reviewing a show feature
 

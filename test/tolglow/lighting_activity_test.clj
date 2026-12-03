@@ -173,6 +173,25 @@
                 [(:state full) (:state scene)]))
             [nil nil] frames)))
 
+(deftest scene-only-meter-omits-look-movement-data
+  (let [fixture (dissoc (first lamps) :groups)
+        patch (frame/compile-patch [fixture])
+        meter (capacity/prepare patch)
+        tick (fn [advance previous time pan]
+               (let [blocks [(block :move [(:id fixture)] {:color full :dimmer 1 :pan pan :tilt 0.5})]
+                     output (frame/resolve-contributions patch blocks)]
+                 (advance (:state previous) patch meter output blocks time)))
+        scene (tick activity/advance-scene-meter nil 0 0.2)
+        full-sample (tick activity/advance-meter scene 25 0.4)
+        scene-again (tick activity/advance-scene-meter full-sample 50 0.6)]
+    (is (every? #(= 1.0 (get-in % [:report :scene :brightness])) [scene full-sample scene-again]))
+    (doseq [result [scene scene-again]]
+      (is (not (contains? (get-in result [:state :layout]) :movement-indices)))
+      (is (not (contains? (get-in result [:state :samples]) :movement))))
+    (is (= {(:id fixture) 0} (get-in full-sample [:state :samples :movement :indices])))
+    (is (pos? (aget ^doubles (get-in full-sample [:state :samples :movement :values]) 0)))
+    (is (pos? (get-in scene-again [:report :scene :movement])))))
+
 (deftest operator-look-replaces-a-steady-source-at-the-same-level
   (let [tick (capture [(first lamps)]) id (:id (first lamps))
         wash (block :wash [id] {:color full :dimmer 1})

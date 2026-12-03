@@ -7,6 +7,7 @@
             [tolglow.agent-observation :as observation]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.show :as show]
+            [tolglow.show.look :as look]
             [tolglow.studio :as studio]))
 
 (def ^:private rgb {:red 1 :green 2 :blue 3})
@@ -46,7 +47,7 @@
         look (observation/look-section model output :full)
         mover (row look "moving")
         strip (row look "strip")]
-    (is (= [2 42] ((juxt #(get % "v") #(get % "frame")) look)))
+    (is (= [3 42] ((juxt #(get % "v") #(get % "frame")) look)))
     (is (= 140 (get strip "n")))
     (is (= 1.0 (get strip "lit")))
     (is (= [0.0 1.0 0.0] (get strip "rgb")))
@@ -64,6 +65,59 @@
     (is (nil? (get mover "motion")) "A single packet has no movement history")
     (is (< 0.0 (get-in look ["meters" "brightness"]) 1.0))
     (is (nil? (get-in look ["meters" "activity"])) "The temporal activity meter is optional")))
+
+(defn- show-groups [fixtures]
+  (let [output (frame/resolve-frame fixtures [])]
+    (get-in (observation/look-section {:rig {:fixtures fixtures}} output :compact)
+            ["groups" "rows"])))
+
+(deftest spatial-look-groups-use-visible-fixture-bounds
+  (let [fixtures [{:id :left-floor :position [-2 0 0] :channels rgb}
+                  {:id :left-high :position [-2 1 -2] :channels (assoc rgb :dimmer 4)}
+                  {:id :right-floor :position [2 0 0] :channels rgb}
+                  {:id :right-high :position [2 1 2] :channels (assoc rgb :dimmer 4)}
+                  {:id :plane :position [0 1 3] :channels rgb}
+                  {:id :utility :position [80 80 0] :channels {:fog 1}}]
+        fixtures (mapv (fn [i fixture] (assoc fixture :universe 1 :address (inc (* i 4))))
+                       (range) fixtures)
+        expected {"spatial-left-1" 1 "spatial-left-3" 1 "spatial-right-1" 1 "spatial-right-3" 2}
+        counts (fn [fs] (update-vals (show-groups fs) first))]
+    (is (= expected (counts fixtures)))
+    (is (= expected (counts (vec (reverse fixtures)))))
+    (is (= expected (counts (mapv #(update % :position (fn [p] (mapv + p [40 8 2]))) fixtures))))
+    (is (= {"spatial-right-1" 5}
+           (counts (mapv #(assoc % :position [0 0 0]) fixtures))))
+    (is (= {} (counts [])))
+    (is (= {"front" 1 "ungrouped" 4}
+           (counts (assoc-in fixtures [0 :groups] [:front]))))))
+
+(deftest spatial-look-height-bands-are-bounded
+  (let [fixtures (mapv (fn [i [x y]]
+                         {:id (str "emitter-" i) :position [x y 0] :channels {:dimmer 1}
+                          :universe 1 :address (inc i)})
+                       (range) (for [x [-1 1] y (range 10)] [x y]))
+        groups (show-groups fixtures)
+        with-missing (show-groups (conj fixtures {:id :missing :universe 1 :address 21
+                                                  :channels {:dimmer 1}}))]
+    (is (= 14 (count groups)))
+    (is (= 20 (reduce + (map first (vals groups)))))
+    (is (contains? groups "spatial-left-7"))
+    (is (contains? groups "spatial-right-7"))
+    (is (= 15 (count with-missing)))
+    (is (= 21 (reduce + (map first (vals with-missing)))))
+    (is (= groups (dissoc with-missing "spatial-unpositioned")))))
+
+(deftest unpositioned-heads-stay-out-of-spatial-bounds
+  (let [fixture {:channels {:dimmer 1} :universe 1}
+        heads [(assoc fixture :id :left :address 1 :position [2 1 0])
+               (assoc fixture :id :right :address 2 :position [4 1 0])
+               (assoc fixture :id :unknown :address 3)]
+        counts (fn [fs] (update-vals (show-groups fs) first))]
+    (is (= {"spatial-left-1" 1 "spatial-right-1" 1 "spatial-unpositioned" 1}
+           (counts heads)))
+    (is (= {"spatial-left-1" 1 "spatial-right-3" 2}
+           (counts (assoc-in heads [2 :position] [0 0 0]))))
+    (is (= {"spatial-unpositioned" 3} (counts (mapv #(dissoc % :position) heads))))))
 
 (def ^:private level {:type :number :default 0.7 :bounds [0.25 1.0]})
 
@@ -84,9 +138,9 @@
 (defn- packet [universes]
   (into (sorted-map) (map (fn [[u bytes]] [u (mapv #(bit-and 255 %) bytes)])) universes))
 
-(defn- capture-take [workers check-parity?]
+(defn- capture-take [model workers check-parity?]
   (let [sent (atom nil)
-        rt (show/create-runtime {:model (capture-model) :workers workers :recovery false :workspace-options nil
+        rt (show/create-runtime {:model model :workers workers :recovery false :workspace-options nil
                                  :sink {:send! (fn [universes _] (reset! sent (packet universes)))}})]
     (try
       (let [launches (mapv #(show/submit! rt :command {:op :cue/launch :cue-id % :command-id (name %)})
@@ -112,18 +166,20 @@
             (testing "the REPL and Studio use the same committed output and stage meters"
               (with-redefs [engine/advance fail
                             parameter-sources/sample fail
-                            frame/resolve-contributions fail]
+                            frame/resolve-contributions fail
+                            look/prepare fail]
                 (let [response ((studio/handler rt) {:request-method :get :uri "/api/agent/observation"
                                                      :query-string "profile=compact"
                                                      :headers {"host" "localhost" "accept" "application/json"}})]
                   (is (= 200 (:status response)))
                   (is (= (json/read-str (observation/canonical-json expect))
                          (get (json/read-str (:body response)) "look")))
-                  (is (= expect (show/look rt)))))
+                  (is (= expect (show/look rt)))
+                  (is (= (get-in expect ["groups" "rows"])
+                         (get (show/agent-observation-page rt ["look" "groups"] {}) "rows")))))
               (is (identical? state @(:state rt)))
               (is (= before @sent))
               (is (= before (packet (get-in @(:state rt) [:output :universes]))))
-              (is (some #(pos? (get (row (:value %) "moving") "motion" 0.0)) frames))
               (let [{:keys [scene]} (get-in state [:output :lighting-activity])
                     budget (get-in state [:output :lighting-budget :global])
                     meters (get expect "meters")]
@@ -134,11 +190,32 @@
       (finally (show/stop! rt)))))
 
 (deftest seeded-capture-is-identical-across-replays-and-worker-counts
-  (let [serial (capture-take 1 true)]
+  (let [model (capture-model)
+        serial (capture-take model 1 true)]
     (is (< 1 (count (distinct (map :dmx serial)))))
     (is (< 1 (count (distinct (map #(get-in % [:value "meters" "level"]) serial)))))
-    (is (= serial (capture-take 1 false)) "Repeat with the same seed")
-    (is (= serial (capture-take 2 false)) "Parallel evaluation commits the same layers and bytes")))
+    (is (some #(pos? (get (row (:value %) "moving") "motion" 0.0)) serial))
+    (is (= serial (capture-take model 1 false)) "Repeat with the same seed")
+    (is (= serial (capture-take model 2 false)) "Parallel evaluation commits the same layers and bytes")))
+
+(deftest spatial-look-is-stable-across-readers-replays-and-workers
+  (let [patched (capture-model)
+        model (update-in patched [:rig :fixtures] #(mapv (fn [f] (dissoc f :groups)) %))
+        serial (capture-take model 1 true)
+        authored (capture-take patched 1 false)
+        groups (get-in (first serial) [:value "groups" "rows"])
+        movement (mapv #(get (row (:value %) "spatial-left-5") "motion") serial)
+        ids (keys groups)]
+    (is (= 143 (reduce + (map first (vals groups)))))
+    (is (= ["spatial-left-1" "spatial-left-3" "spatial-left-5" "spatial-right-1"] (vec ids)))
+    (is (every? #(= ids (keys (get-in % [:value "groups" "rows"]))) serial))
+    (is (= (mapv #(get-in % [:value "meters"]) authored) (mapv #(get-in % [:value "meters"]) serial)))
+    (is (= (mapv #(row (:value %) "moving") authored)
+           (mapv #(row (:value %) "spatial-left-5") serial)))
+    (is (some #(and (number? %) (pos? %)) movement))
+    (is (every? #(zero? (get (row (:value %) "spatial-right-1") "motion")) serial))
+    (is (= serial (capture-take model 1 false)))
+    (is (= serial (capture-take model 2 false)))))
 
 (deftest a-failed-owner-cycle-cannot-meter-old-bytes-with-a-new-rig
   (let [rig {:fixtures [{:id :lamp :universe 1 :address 1 :channels {:dimmer 1} :groups [:wash]}]}

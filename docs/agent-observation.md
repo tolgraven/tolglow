@@ -205,7 +205,7 @@ at `rig.fixtures` and `rig.groups`.
 
 ### Look
 
-Version 2 of the look reads the complete committed DMX packet using the
+Version 3 of the look reads the complete committed DMX packet using the
 calibrated fixture meter. A closed shutter contributes zero visible light.
 The meter applies each emitter's response and any shared dimmer channel.
 Only visible light sources contribute to these counts. The observation and
@@ -224,18 +224,26 @@ and empty meters and rows until a successful frame.
   (`:settings :lighting-activity :enabled?`). The committed budget supplies
   `budget_use_w`, `budget_limit_w` and `budget_active` when enabled.
 - **L1 groups** give `n`, `lit`, `level`, `rgb`, `aim`, `spread`, `zoom`,
-  `strobe`, `motion` and `global_level` per patched group. Rigs without
-  patched groups currently use fixture kinds. `rgb` gives the colour of the
+  `strobe`, `motion` and `global_level` per patched group. `rgb` gives the colour of the
   summed visible output from lit heads and scales the largest component to
   1.0. `aim` averages calibrated world-space beam directions of lit moving
   heads. `spread` is one minus the length of that mean direction.
   `zoom` and `strobe` use the decoded 0–1 channel controls.
-  `motion` uses the stage activity meter's movement report for the group,
-  when available.
+  `motion` uses the stage activity meter, when enabled. Spatial rows average
+  the measured movement with the same fixture-capacity weights as patched groups.
+- **Spatial fallback** applies when the rig has no patched groups. The look
+  splits visible fixtures at their lateral midpoint in X and by height in Y.
+  Height bands start at the lowest visible fixture and span at least 0.5 m,
+  widening as needed to fit seven bands. IDs such as `spatial-left-1` count
+  bands from the bottom. A fixture on the midpoint belongs to the right side.
+  Fixtures with omitted positions share `spatial-unpositioned`. The bounds use
+  only authored positions, including an explicitly patched origin. The look
+  shows only occupied buckets, up to fifteen, and keeps their
+  membership fixed until the rig changes. These IDs describe the look.
 - **L5 fixtures** (`full` only) gives paged `[level, rgb, strobe]` rows per
   lit head.
 
-Spatial fallback groups, strobe rates in Hz, palette, luminance and rhythm
+Strobe rates in Hz, palette, luminance and rhythm
 statistics (L2), and coverage maps (L3) remain open under
 [#850](https://github.com/tolgraven/tolglow/issues/850).
 Rendered views are tracked under [#851](https://github.com/tolgraven/tolglow/issues/851).
