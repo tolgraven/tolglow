@@ -3,7 +3,8 @@
   route through event subscribers that match {:type :audio/onset :emitter-id
   :stem/<id>}; levels and onset gates route through the signal patch from the
   stem/<id>/level and stem/<id>/onset ports. These functions only build and
-  read that existing data: there is no separate stem routing store.")
+  read that existing data: there is no separate stem routing store."
+  (:require [clojure.string :as str]))
 
 (def presets
   "Preset names offered by Studio, in display order. tolglow.audio.stems owns
@@ -57,6 +58,13 @@
                                 (cond-> {:id route-id :source source :destination destination}
                                   envelope (assoc :envelope envelope))))))))
 
+(defn- knob-id-part [knob-id]
+  (let [id (text knob-id)]
+    (if (re-matches #"[A-Za-z0-9._-]+" id)
+      id
+      (str "id?" (str/join "-" #?(:clj (map int id)
+                                 :cljs (map #(.charCodeAt id %) (range (count id)))))))))
+
 (defn with-knob-route
   "Return patch spec (or a new one) with a route from stem's level (or
   :feature :onset) to a linked knob (#675), which fans the value out to every
@@ -66,8 +74,9 @@
   [spec stem knob-id {:keys [feature range combine timeout envelope]
                       :or {feature :level range [0.0 1.0] combine :max timeout {:beats 16}}}]
   (let [source (port-id stem feature)
-        destination (keyword (str "knob-" (text knob-id)))
-        route-id (keyword (str "stem-" (text stem) "-" (text feature) "-knob-" (text knob-id)))
+        knob-part (knob-id-part knob-id)
+        destination (keyword (str "knob-" knob-part))
+        route-id (keyword (str "stem-" (text stem) "-" (text feature) "-knob-" knob-part))
         spec (or spec {:version 1 :id :stems :revision 0 :sources {} :destinations {} :routes []})]
     (-> spec
         (update :revision inc)

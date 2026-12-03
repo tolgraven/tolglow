@@ -169,7 +169,8 @@
 
 (deftest a-guitar-level-turns-a-linked-knob-that-drives-its-links
   ;; The patch turns one knob that drives the wash and the audio LFO (#675/#676).
-  (let [rendered (fixtures/render {:bpm 120.0 :bars 4})
+  (let [knob-id "Guitar Swell"
+        rendered (fixtures/render {:bpm 120.0 :bars 4})
         stopped (atom false) played (atom false)
         transport! (fn [runtime t]
                      (when (and (>= t 2250.0) (not @stopped))
@@ -182,21 +183,21 @@
                  (let [lfo (show/submit! runtime :command
                                          {:op :audio-lfo/configure :lfo-id :swell :config {:band :sub}})
                        knob (show/submit! runtime :command
-                                          {:op :knob/create :knob-id :swell :name "Swell"
+                                          {:op :knob/create :knob-id knob-id :name "Swell"
                                            :links [{:id "wash" :destination {:kind :param :cue-id :wash :param :level}
                                                     :range [0.1 0.9]}
                                                    {:id "band" :destination {:kind :audio-lfo :lfo-id :swell :field :band}
                                                     :range [:sub :full] :envelope {}}]})
                        _ (show/tick! runtime 0.0)
-                       {:keys [saved enabled]} (stems/route-knob! runtime :guitar :swell)]
+                       {:keys [saved enabled]} (stems/route-knob! runtime :guitar knob-id)]
                    [lfo knob saved enabled]))
         {:keys [levels model view saved]} (run-stems! rendered transport! route!)
-        knob-of (fn [m] (get-in m [:knobs :knobs :swell :value]))]
+        knob-of (fn [m] (get-in m [:knobs :knobs knob-id :value]))]
     (testing "the stem routes the knob, and the REPL view says so"
-      (is (= [{:route-id :stem-guitar-level-knob-swell :feature :level :knob-id :swell}]
-             (get-in (last view) [:routes :ports])))
-      (is (= {:knob-id :swell :range [0.0 1.0] :base 0.0 :combine :max}
-             (get-in saved [:model :routing :spec :destinations :knob-swell]))))
+      (is (= [{:feature :level :knob-id knob-id}]
+             (mapv #(dissoc % :route-id) (get-in (last view) [:routes :ports]))))
+      (is (= [{:knob-id knob-id :range [0.0 1.0] :base 0.0 :combine :max}]
+             (vec (vals (get-in saved [:model :routing :spec :destinations]))))))
     (testing "the guitar phrase turns the knob, and the knob's link moves the wash within its range"
       (let [during (keep (fn [[t _ level]] (when (< 600 t 2200) level)) levels)]
         (is (< 0.4 (reduce max during)))

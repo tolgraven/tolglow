@@ -266,7 +266,11 @@
   (let [routing (state model)]
     {:enabled? (:enabled? routing) :spec (:spec routing) :source (when (:spec routing) (pr-str (:spec routing)))
      :sources (mapv val (sort-by (comp str key) (:ports routing)))
-     :values (mapv (fn [[[destination instance] value]] {:destination-id destination :instance-id instance :value value})
+     :values (mapv (fn [[[destination instance] value]]
+                     (let [row {:destination-id destination :value value}]
+                       (if-let [knob-id (get-in routing [:spec :destinations destination :knob-id])]
+                         (assoc row :knob-id knob-id)
+                         (assoc row :instance-id instance))))
                    (sort-by (comp pr-str key) (get-in routing [:state :last-values])))
      :diagnostics (:diagnostics routing)}))
 

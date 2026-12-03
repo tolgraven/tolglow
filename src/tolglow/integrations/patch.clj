@@ -20,11 +20,16 @@
 
 (defn knob-target
   "The activation key of a linked-knob destination (#675). A knob has no
-  launch, so it stands in for the instance ID in captured state and values."
+  launch. Keep its typed ID in a key distinct from any launch ID."
   [knob-id]
-  (keyword "knob" (if (keyword? knob-id) (subs (str knob-id) 1) (str knob-id))))
+  [::knob-target knob-id])
 
-(defn knob-target? [x] (and (keyword? x) (= "knob" (namespace x))))
+(defn- target-id? [{:keys [knob-id]} id]
+  (if knob-id
+    (or (= id (knob-target knob-id))
+        ;; Accept portable checkpoints created on the original draft.
+        (= id (keyword "knob" (if (keyword? knob-id) (subs (str knob-id) 1) knob-id))))
+    (id? id)))
 
 (defn- duration! [duration]
   (when (seq (time/validate-duration duration)) (fail! :invalid-spec "Invalid musical/explicit millisecond duration"))
@@ -144,12 +149,14 @@
                      (historical-clock? (:clock observation) current))
         (fail! :invalid-state "Invalid captured source observation")))
     (doseq [[id route-state] (:routes state)]
-      (let [route (get routes id) captured (:envelope route-state)]
+      (let [route (get routes id)
+            destination (get-in spec [:destinations (:destination route)])
+            captured (:envelope route-state)]
         (when-not (and (only-keys? route-state #{:gate? :held-value :envelope :smoothed :clock :instance-id :contributing?})
                        (boolean? (:gate? route-state))
                        (or (not (contains? route-state :contributing?)) (boolean? (:contributing? route-state)))
                        (every? #(and (finite? %) (<= 0 % 1)) ((juxt :held-value :smoothed) route-state))
-                       (or (nil? (:instance-id route-state)) (id? (:instance-id route-state)))
+                       (or (nil? (:instance-id route-state)) (target-id? destination (:instance-id route-state)))
                        (historical-clock? (:clock route-state) current)
                        (or (nil? captured)
                            (and (:envelope route)
@@ -158,9 +165,10 @@
                                 (try (envelope/sample (:envelope route) captured current) true (catch Exception _ false)))))
           (fail! :invalid-state "Invalid captured mapping/envelope state"))))
     (doseq [[key value] (:last-values state)]
-      (let [[destination instance] (when (vector? key) key)
-            [low high] (get-in spec [:destinations destination :range])]
-        (when-not (and (vector? key) (= 2 (count key)) (id? instance) low (finite? value) (<= low value high))
+      (let [[id instance] (when (vector? key) key)
+            {:keys [range] :as destination} (get-in spec [:destinations id])
+            [low high] range]
+        (when-not (and (vector? key) (= 2 (count key)) (target-id? destination instance) low (finite? value) (<= low value high))
           (fail! :invalid-state "Invalid captured destination value"))))
     state))
 
@@ -173,17 +181,22 @@
   (when-not (and (integer? epoch) (<= 0 epoch) (map? instance-ids)
                  (every? #(and (id? (key %)) (id? (val %))) instance-ids))
     (fail! :invalid-restore "Restore needs the new epoch and explicit activation ID mapping"))
-  (-> state
-      (assoc :epoch epoch)
-      (update :sources #(into {} (map (fn [[id observation]] [id (assoc observation :epoch epoch)]) %)))
-      (update :routes #(into {} (map (fn [[id captured]]
-                                     [id (let [old (:instance-id captured)
-                                               instance (if (knob-target? old) old (get instance-ids old))]
-                                           (cond-> (assoc captured :instance-id instance)
-                                             (nil? instance) (assoc :envelope nil :smoothed 0.0)))]) %)))
-      (update :last-values #(into {} (keep (fn [[[destination instance] value]]
-                                           (when-let [new-id (if (knob-target? instance) instance (get instance-ids instance))]
-                                             [[destination new-id] value])) %)))))
+  (let [route-destinations (into {} (map (juxt :id :destination)) (:routes spec))
+        restore-target (fn [destination id]
+                         (when id
+                           (if-let [knob-id (get-in spec [:destinations destination :knob-id])]
+                             (knob-target knob-id)
+                             (get instance-ids id))))]
+    (-> state
+        (assoc :epoch epoch)
+        (update :sources #(into {} (map (fn [[id observation]] [id (assoc observation :epoch epoch)]) %)))
+        (update :routes #(into {} (map (fn [[id captured]]
+                                       (let [instance (restore-target (route-destinations id) (:instance-id captured))]
+                                         [id (cond-> (assoc captured :instance-id instance)
+                                               (nil? instance) (assoc :envelope nil :smoothed 0.0))])) %)))
+        (update :last-values #(into {} (keep (fn [[[destination instance] value]]
+                                             (when-let [new-id (restore-target destination instance)]
+                                               [[destination new-id] value])) %))))))
 
 (defn rebase-clock
   "Shift musical anchors to a supplied clock without advancing beat envelopes,

@@ -1,5 +1,6 @@
 (ns tolglow.studio.stems-test
-  (:require [cljs.test :refer-macros [deftest is testing]]
+  (:require [cljs.reader :as reader]
+            [cljs.test :refer-macros [deftest is testing]]
             [tolglow.audio.stem-routes :as stem-routes]
             [tolglow.studio.connections :as connections]
             [tolglow.studio.stems :as stems]))
@@ -46,3 +47,10 @@
     (is (= {:knob-id "swell" :range [0.0 1.0] :base 0.0 :combine :max} (get-in spec [:destinations :knob-swell])))
     (is (= {:guitar {:ports [{:route-id :stem-guitar-level-knob-swell :feature :level :knob-id "swell"}]}}
            (stem-routes/routes [] spec)))))
+
+(deftest routing-to-an-opaque-knob-id-produces-edn
+  (let [knob-id "Lead Sweep/2"
+        spec (stem-routes/with-knob-route nil :guitar knob-id {})
+        restored (reader/read-string (pr-str spec))]
+    (is (= spec restored))
+    (is (= knob-id (get-in (stem-routes/routes [] restored) [:guitar :ports 0 :knob-id])))))
