@@ -193,6 +193,43 @@
             (is (= {:beats 4} (:period (current-binding h instance :a)))))
           (finally (show/stop! runtime)))))))
 
+(deftest a-held-period-pad-keeps-ownership-when-the-select-grid-opens
+  (doseq [device-family [:push-2 :push-3]]
+    (testing (name device-family)
+      (let [{:keys [runtime input!] :as h} (#'capture/harness)
+            id "select-with-pad-held"
+            emit! (partial input! id)
+            grid-button (if (= :push-2 device-family)
+                          [[0xb0 48 127] [0xb0 48 0]]
+                          [[0xb4 28 127] [0xb4 28 0]])
+            ledger (if (= :push-2 device-family) :pad-overlay-pressed :pad-overlay-pads)]
+        (try
+          (let [instance (prepared h)
+                device (connect! h device-family id
+                                 (if (= :push-3 device-family)
+                                   {:cue-variation-pads? false :button-bindings {}
+                                    :cue-grid {:buttons {:note :cue-grid/select}}} {}))
+                local #(:local (session/snapshot device))]
+            (refresh! h device-family id device)
+            (emit! [0x90 0 127])
+            (pair! emit! (button-messages device-family))
+            (present! h device-family id)
+            (emit! (pad-message device-family fractional-pad true))
+            (is (= 1 (count (get (local) ledger))))
+            (emit! [0x80 0 0])
+            (refresh! h device-family id device)
+            (present! h device-family id)
+            (pair! emit! grid-button)
+            (refresh! h device-family id device)
+            (is (= :select (get-in (local) [:tolglow.surface.push/grid :mode])))
+            (emit! (pad-message device-family fractional-pad true))
+            (is (= 1 (count (get (local) ledger))))
+            (is (empty? (get-in (local) [:tolglow.surface.push/grid :pads])))
+            (emit! (pad-message device-family fractional-pad false))
+            (is (empty? (get (local) ledger)))
+            (is (= {:beats 4} (:period (current-binding h instance :a)))))
+          (finally (show/stop! runtime)))))))
+
 (deftest period-assignments-respect-the-existing-profile
   (let [push-3-options {:layout layout :expression-mode :poly-aftertouch
                         :display {:presentation-receipts? true}

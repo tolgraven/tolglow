@@ -57,7 +57,9 @@ A cue pad held before entering the overlay keeps its release binding. This
 route was exercised with injected MIDI and USB transfers.
 
 With those options, touch an encoder bound to the selected cue's beat-ratio
-parameter while the cue grid is open. The chooser names the cue captured at
+parameter while the cue grid is open. If the parameter has an attached LFO
+and Period is available, hold the encoder and press Period to edit the LFO.
+For a regular beat ratio, the chooser names the cue captured at
 touch and shows exact ratios in the top two captured pad rows. Preferred keeps
 the common grid positions. Free fills available pads with additional exact
 ratios and includes the current exact ratio when there is room. Both modes

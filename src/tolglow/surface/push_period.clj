@@ -22,8 +22,11 @@
       (str value " " (name unit)))
     (str period " beats")))
 
-(defn- param-name [model {:keys [instance-id param]}]
-  (or (get-in model [:instances instance-id :definition :params param :name]) (name param)))
+(defn- target-name [model {:keys [instance-id param]}]
+  (let [instance (get-in model [:instances instance-id])
+        cue-name (get-in model [:registry :cues (:cue-id instance) :name])
+        parameter (or (get-in instance [:definition :params param :name]) (name param))]
+    (if cue-name (str cue-name " · " parameter) parameter)))
 
 (defn- live-target [model target]
   (when (#{:number :integer}
@@ -44,7 +47,7 @@
       prior
       {:view selection
        :display {:layout :waveform-period
-                 :title (param-name model target)
+                 :title (target-name model target)
                  :beats (mapv str grid/beat-columns)
                  :cycles (mapv (fn [[n d]] (grid/fraction-text n d)) grid/cycle-rows)
                  :current-period (duration-text (:period source))
@@ -70,7 +73,7 @@
 
 (defn overlay
   "Add a dedicated held-encoder Period route beside any existing pad overlay."
-  [host button]
+  [host button scalar-chooser?]
   (let [{host-input :input host-project :project host-open :open-encoder host-edit :edit-encoder} host]
     (cond->
       {:host-button button
@@ -93,7 +96,7 @@
              (fn [model instance-id param positions]
                ;; An attached numeric LFO gets the dedicated Period gesture
                ;; instead of the automatic scalar-ratio pad takeover.
-               (when-not (live-target model {:instance-id instance-id :param param})
+               (when-not (and scalar-chooser? (live-target model {:instance-id instance-id :param param}))
                  (host-open model instance-id param positions))))
       host-edit
       (assoc :edit-encoder (fn [selection event]

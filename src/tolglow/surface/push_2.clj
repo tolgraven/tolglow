@@ -731,7 +731,7 @@
         (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
-        host (cond-> (:pad-overlay options) period-button (period/overlay period-button))
+        host (cond-> (:pad-overlay options) period-button (period/overlay period-button false))
         afterglow-options (cond-> (-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
                                              :history-button :timeline-zoom-encoder :period-button)
                                       (assoc :effect-selection-buttons selection-ccs))

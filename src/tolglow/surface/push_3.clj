@@ -644,7 +644,7 @@
   "Use a free captured :right in an aftertouch layout with a receipted display.
   A session can name another free captured button or disable Period with false."
   [{:keys [period-button expression-mode display layout encoder-bindings capture-button pad-overlay
-           cue-grid vector-encoders effect-selection?] :as options}]
+           cue-grid vector-encoders effect-selection? cue-variation-pads? button-bindings] :as options}]
   (when-not (false? period-button)
     (let [button (or period-button :right)
           reserved (into (hash-set capture-button (history-button! options))
@@ -654,6 +654,7 @@
                        (#{:poly-aftertouch :mono-aftertouch} expression-mode)
                        (true? (:presentation-receipts? display)) (seq (:pads layout)) (not (:host-button pad-overlay))
                        (or (some? period-button) (nil? pad-overlay))
+                       (or (not cue-variation-pads?) (some #{:variation/cycle} (vals button-bindings)))
                        (some #(and (:param (get encoder-bindings %)) (contains? (:encoders layout) %))
                              (keys (:encoder-touches layout))))]
       (when (and (some? period-button) (not usable?))
@@ -675,7 +676,8 @@
         history-button (history-button! options)
         timeline-encoder (timeline-encoder! options)
         period-button (period-button! options)
-        host (cond-> (:pad-overlay options) period-button (period/overlay period-button))
+        host (cond-> (:pad-overlay options)
+               period-button (period/overlay period-button (true? (:cue-variation-pads? options))))
         reserved (into (hash-set (:capture-button options) history-button
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
                        (concat (keys buttons) (:buttons vector-encoders)))
