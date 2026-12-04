@@ -12,7 +12,8 @@
   holds it. A hold on an instance (any of its parameters or its opacity) also
   covers ending that instance. Pure data on the show model under
   [:event-subscribers :holds]; no clocks or callbacks."
-  (:require [afterglow.time :as time]))
+  (:require [afterglow.control.quantization :as grid]
+            [afterglow.time :as time]))
 
 (def default-grace-bars
   "Proposed default (operator decision D8): the grace ends on the first bar
@@ -47,29 +48,17 @@
 
 (defn- beat [model] (double (get-in model [:transport :beat] 0)))
 
-(defn- bar-line-at-or-after
-  "The first bar line at or after b, counted from beat zero in meter, as the
-  scheduler's :grid {:bars 1} counts it."
-  [b meter]
-  (let [bpb (rationalize (time/duration->beats {:bars 1} meter))
-        q (/ (rationalize b) bpb)
-        whole (if (ratio? q)
-                (let [n (numerator q) d (denominator q) f (quot n d)] (if (neg? n) f (inc f)))
-                q)]
-    (double (* bpb whole))))
-
-(defn- grace-end*
-  [meter bars release-beat]
-  (if (zero? bars)
-    (double release-beat)
-    (bar-line-at-or-after (+ release-beat (time/duration->beats {:bars bars} meter)) meter)))
-
 (defn grace-end
   "Beat at which a hold released at release-beat ends under the show's current
   grace and meter: the first bar line at least grace-bars bars after release,
   or the release itself for a zero grace."
   [model release-beat]
-  (grace-end* (get-in model [:transport :meter]) (grace-bars model) release-beat))
+  (let [bars (grace-bars model)]
+    (if (zero? bars)
+      (grid/beat-double release-beat)
+      (grid/next-grid-beat {:bars 1}
+                           {:beat release-beat :meter (get-in model [:transport :meter])}
+                           bars))))
 
 (defn starts-hold?
   "The policy point (#854) that decides whether a committed human write holds
