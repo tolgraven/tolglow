@@ -184,6 +184,26 @@
                        :body (ByteArrayInputStream. (.getBytes (if body (json/write-str body) "") "UTF-8"))})]
     (assoc response :json (try (json/read-str (:body response) :key-fn keyword) (catch Exception _ nil)))))
 
+(deftest a-restarted-show-cannot-send-the-previous-epochs-take
+  (let [{:keys [rt] :as host} (fixture)
+        app (studio/handler rt)]
+    (try
+      (at! host 0)
+      (start-bridge! host)
+      (perform! host)
+      (let [take (show/capture-phrase! rt)
+            epoch (:epoch (show/snapshot rt))
+            restarted (show/submit! rt {:op :show/restart})]
+        (is (= 1 (:capture-id take)))
+        (at! host 10)
+        (is (= :accepted (:status (deref restarted 2000 nil))))
+        (is (= (inc epoch) (:epoch (show/snapshot rt))))
+        (is (nil? (:last (show/capture-action! rt :status {}))))
+        (is (nil? (get-in (request app :get "/api/capture") [:json :last])))
+        (is (= 409 (:status (request app :get "/api/capture/last.mid"))))
+        (is (= 409 (:status (request app :post "/api/capture/send" {:capture? false})))))
+      (finally (show/stop! rt)))))
+
 (deftest one-validated-command-from-the-repl-studio-and-push
   (let [{:keys [rt]} (fixture)
         app (studio/handler rt)]
