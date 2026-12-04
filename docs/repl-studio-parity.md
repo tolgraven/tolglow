@@ -868,6 +868,23 @@ The renderer itself takes `setLightBudget(n)` (`null` for Auto), and
 preview show, picks each budget in headless Chrome, checks the Room's full
 lights and reloads to check the restored choice.
 
+## Limit agent changes to a running parameter
+
+By default, agents share two changes per musical bar for each running instance and parameter. For example, if one agent sets a wash level and another starts a ramp on the same level, a third change receives `:rate-limited`. The admitted ramp can still finish. A set that leaves the value unchanged and a retry of an accepted command spend no additional allowance. Push and REPL performers can still move the control. A parameter bound to a lighting-budget ceiling follows the existing ceiling policy, including its rules for tightening and loosening that ceiling.
+
+From the REPL of a running show, set the allowance to three with:
+
+```clojure
+@(show/submit! runtime :settings
+   {:scope :agent-rate-limits
+    :values {:retargets-per-bar 3}
+    :source {:adapter :repl}})
+```
+
+The owner acknowledges the setting immediately and applies it at the next bar line in the show's meter. Zero prevents new ordinary agent retargets. Saving the show preserves the setting. Loading it starts fresh counts.
+
+Studio's Transit API reads the setting with `GET /api/settings` and submits it with `POST /api/settings` on the current runtime and epoch. The dedicated operator control and per-source counters are tracked in [#831](https://github.com/tolgraven/tolglow/issues/831).
+
 ## Schedule events and ramps on the beat clock
 
 Both surfaces read and change one projection: `:schedule` in the show
