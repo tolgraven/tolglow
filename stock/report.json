@@ -1,0 +1,96 @@
+{
+  "origin": "http://127.0.0.1:19887",
+  "startedAt": "2026-12-04T01:57:14.505Z",
+  "checks": {
+    "owner committed shapes from the paced input": [
+      {
+        "id": "bass-envelope",
+        "commits": 2,
+        "status": "ok"
+      },
+      {
+        "id": "synth-cycle",
+        "commits": 2,
+        "status": "ok"
+      }
+    ],
+    "panel shows both LFOs from the shared projection": [
+      {
+        "id": "bass-envelope",
+        "status": "ok",
+        "name": "Bass envelope",
+        "band": "bass 60 Hz–250 Hz",
+        "metrics": {
+          "Waveform": "audio/bass-envelope",
+          "Level": "-26.6 dBFS",
+          "Confidence": "—",
+          "Pitch": "—",
+          "Late by": "1.360 beats",
+          "Shapes": "5"
+        },
+        "source": 32,
+        "current": 33,
+        "target": 33,
+        "caption": "morphing 72% of 4.00 beats",
+        "overflow": 0
+      },
+      {
+        "id": "synth-cycle",
+        "status": "ok",
+        "name": "Synth cycle",
+        "band": "full range",
+        "metrics": {
+          "Waveform": "audio/synth-cycle",
+          "Level": "-22.3 dBFS",
+          "Confidence": "98%",
+          "Pitch": "82.5 Hz",
+          "Late by": "1.360 beats",
+          "Shapes": "5"
+        },
+        "source": 128,
+        "current": 33,
+        "target": 33,
+        "caption": "morphing 25% of 8.00 beats",
+        "overflow": 0
+      }
+    ],
+    "both waveforms are in the LFO picker catalog": [
+      "audio/bass-envelope",
+      "audio/synth-cycle"
+    ],
+    "Apply sends :audio-lfo/configure and the projection follows": true,
+    "a knob linked on the card turns the band through :knob/set": {
+      "knob": "knob-1",
+      "band": "mid"
+    },
+    "a REPL turn moves the open card slider and band": true,
+    "one knob drives band and morph time; the form keeps the knob-set time": true,
+    "silence holds the last shape": [
+      {
+        "id": "bass-envelope",
+        "status": "silent",
+        "target": [
+          1,
+          0.671,
+          0.4414,
+          0.4566
+        ]
+      },
+      {
+        "id": "synth-cycle",
+        "status": "silent",
+        "target": [
+          0.2595,
+          0.3012,
+          0.3884,
+          0.4361
+        ]
+      }
+    ],
+    "phone width fits without horizontal scroll": {
+      "overflow": 0
+    }
+  },
+  "result": "pass",
+  "finishedAt": "2026-12-04T01:57:55.242Z"
+}

@@ -1,0 +1,157 @@
+{
+  "studioTurns": {
+    "beat": 23.010160198000005,
+    "config": "{:on-silence :hold, :name \"Guitar shape\", :band :mid, :silence-db -50.0, :points 32, :window {:bars 1}, :rest-shape :mid, :extract :envelope, :curve :smoothstep, :morph {:beats 1}, :min-confidence 0.8, :smoothing 0.0}",
+    "typed-knobs": [
+      {
+        "value": 0.65,
+        "links": [
+          "{:kind :audio-lfo, :lfo-id :wash, :field :band}"
+        ]
+      },
+      {
+        "value": 0.5,
+        "links": [
+          "{:kind :audio-lfo, :lfo-id :wash, :field :morph}"
+        ]
+      }
+    ],
+    "band": "mid",
+    "commits": 3,
+    "shape": {
+      "current": [
+        0.0014,
+        1,
+        0.3717,
+        0.1161,
+        0.0539,
+        0.0341,
+        0.034,
+        0.0261,
+        0.0027,
+        0.999,
+        0.3713,
+        0.1158,
+        0.0538,
+        0.0341,
+        0.0329,
+        0.0256,
+        0.0039,
+        0.9992,
+        0.3716,
+        0.116,
+        0.0542,
+        0.0407,
+        0.0351,
+        0.0302,
+        0.004,
+        0.9986,
+        0.3714,
+        0.1159,
+        0.0542,
+        0.0305,
+        0.028,
+        0.0228
+      ],
+      "to": [
+        0.0014,
+        1,
+        0.3717,
+        0.1161,
+        0.0539,
+        0.0341,
+        0.034,
+        0.0261,
+        0.0027,
+        0.999,
+        0.3713,
+        0.1158,
+        0.0538,
+        0.0341,
+        0.0329,
+        0.0256,
+        0.0039,
+        0.9992,
+        0.3716,
+        0.116,
+        0.0542,
+        0.0407,
+        0.0351,
+        0.0302,
+        0.004,
+        0.9986,
+        0.3714,
+        0.1159,
+        0.0542,
+        0.0305,
+        0.028,
+        0.0228
+      ],
+      "from": [
+        0.0053,
+        0.9997,
+        0.3717,
+        0.1159,
+        0.0539,
+        0.0339,
+        0.0336,
+        0.0256,
+        0.0013,
+        0.9995,
+        0.3717,
+        0.1159,
+        0.054,
+        0.0339,
+        0.0336,
+        0.0256,
+        0.0013,
+        0.9997,
+        0.3717,
+        0.1159,
+        0.0539,
+        0.0404,
+        0.0349,
+        0.0299,
+        0.0021,
+        1,
+        0.3712,
+        0.1158,
+        0.054,
+        0.0294,
+        0.0276,
+        0.0225
+      ]
+    },
+    "playing": true,
+    "progress": 1,
+    "morph": "{:beats 1}",
+    "smoothing": 0,
+    "routing": "{:kick {:onsets [{:subscriber-id :stem-kick-flash, :enabled? true, :actions [{:op :cue/launch, :select {:ids [:flash], :pick :first}}]}]}}"
+  },
+  "partialApply": {
+    "command": "[\"^ \",\"~:op\",\"~:audio-lfo/configure\",\"~:epoch\",0,\"~:command-id\",\"3f899dfb-e0d6-49ba-9227-dc0151114754\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"6f63a920-2b18-438c-a1a5-75a3fe5b63c4\"],\"~:lfo-id\",\"~:wash\",\"~:config\",[\"^ \",\"~:smoothing\",0.3],\"~:show-id\",\"~:main\",\"~:runtime-id\",\"9204cc5b-9a86-4e1b-bb0f-5ab938ba4328\"]",
+    "beat": 33.31015605200002,
+    "morph": "{:beats 4/3}",
+    "band": "bass",
+    "equalShape": true
+  },
+  "stemRoutes": {
+    "levels": [
+      0.23,
+      0.16517284180289066,
+      0.03078474611329651,
+      0,
+      0.20759555116578085,
+      0.5823275849183728
+    ],
+    "bands": [
+      "bass",
+      "sub"
+    ],
+    "patchDestinations": [
+      "knob:[:swell]",
+      "knob:[\"swell\"]"
+    ],
+    "readback": "{:kick {:onsets [{:subscriber-id :stem-kick-flash, :enabled? true, :actions [{:op :cue/launch, :select {:ids [:flash], :pick :first}}]}]}, :guitar {:ports [{:route-id :stem-knob-route/guitar-level-swell, :feature :level, :knob-id :swell}]}, :bass {:ports [{:route-id :stem-knob-route/bass-level-swell, :feature :level, :knob-id \"swell\"}]}}"
+  }
+}
