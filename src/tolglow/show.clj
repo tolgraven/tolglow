@@ -74,6 +74,7 @@
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.knob-presets :as knob-presets]
             [tolglow.agent-goals :as agent-goals]
+            [tolglow.agent-retargets :as retargets]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.lighting-levels :as lighting-levels]
@@ -818,6 +819,7 @@
          _ (lighting-scenes/validate-state! model)
          _ (personalities/validate-state! model)
          _ (lighting/validate! (:settings model))
+         _ (retargets/validate-settings! (get-in model [:settings retargets/settings-scope] {}))
          _ (capability-rules/settings (get-in model [:settings capability-rules/settings-scope]))
          _ (group-channels/validate-state! model)
          _ (when (contains? (:settings model) :section-patterns)
@@ -1045,6 +1047,7 @@
         clock (musical-time/frame-clock {:time-ms time-ms :transport (:transport model)})]
     (cond-> (-> model
                 subscribers/restart
+                retargets/clear
                 spatial/clear-session
                 ;; A candidate (#667) was drafted from launches the restart ends.
                 knob-candidates/restart
@@ -1221,17 +1224,34 @@
 
 (declare ^:private command*)
 
-(defn- command
-  "Admit one owner command through `command*`, then hold its source to the
-  budget limits bound to a cue parameter (#901): an agent command that would
-  raise one is rejected with code :agent-budget-loosening and leaves the model
-  as it was. Grid launches, linked knob writes and every other caller that is
-  handed this function go through the same check."
-  ([model payload time-ms] (command model payload time-ms nil))
+(defn- command-with-budget
+  "Apply an owner command and guard lighting limits bound to cue parameters."
+  ([model payload time-ms] (command-with-budget model payload time-ms nil))
   ([model payload time-ms authority]
    (let [result (command* model payload time-ms authority)]
      (budget-policy/guard-result
       model (assoc payload :command-id (or (:command-id payload) (get-in result [:ack :command-id]))) result))))
+
+(defn- command
+  "Admit a new owner command with the shared per-bar agent retarget limit."
+  ([model payload time-ms] (command model payload time-ms nil))
+  ([model payload time-ms authority]
+   (let [result (command-with-budget model payload time-ms authority)
+         command-id (get-in result [:ack :command-id])
+         destination (when (and (= :accepted (get-in result [:ack :status]))
+                                (#{:param/set :param/nudge} (:op payload))
+                                (human-holds/agent-source? (:source payload))
+                                (not (human-write? payload authority)))
+                       (first (written-destinations result payload)))]
+     (if (and destination (subscribers/parameter-retarget? model (:model result) destination))
+       (let [{updated :model :keys [refusal]} (retargets/admit model (:model result) destination)]
+         (if refusal
+           {:model model :events []
+            :ack (merge (select-keys model [:show-id :epoch :revision])
+                        {:command-id command-id :status :rejected :code :rate-limited
+                         :message "Agent parameter retarget limit reached for this bar" :details refusal})}
+           (assoc result :model updated)))
+       result))))
 
 (defn- command*
   ([model payload time-ms] (command* model payload time-ms nil))
@@ -2344,6 +2364,8 @@
         (throw (ex-info "Settings require a named scope and portable values" {})))
       (when (and (= scope capability-rules/settings-scope) (human-holds/agent-source? (:source payload)))
         (throw (ex-info "Capability substitutions are operator settings" {:code :operator-required})))
+      (when (and (= scope retargets/settings-scope) (human-holds/agent-source? (:source payload)))
+        (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
       (when (and (= scope :output) (contains? values :presentation))
         (output-scheduler/validate-options (:presentation values)))
       ;; Video settings are validated and recorded for undo only through :video-mapping.
@@ -2373,9 +2395,12 @@
                   (when (human-holds/agent-source? (:source payload))
                     (throw (ex-info "Agents cannot change how long a performer's hold keeps them off a control" {})))
                   (human-holds/validate-settings! settings))
+              _ (when (= scope retargets/settings-scope) (retargets/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
-              model (cond-> model (= scope human-holds/settings-scope) human-holds/expire)
+              model (cond-> model
+                      (= scope human-holds/settings-scope) human-holds/expire
+                      (= scope retargets/settings-scope) retargets/hold-current-limit)
               updated (-> (if (= scope :fog-control)
                             (fog-control/configure model values)
                             (assoc-in model [:settings scope] settings))
@@ -5013,8 +5038,8 @@
                                      (composition/advance time-ms) (advance-auto time-ms runtime)
                                      (audio-return/advance (duplex/frame-input! (:audio-returns runtime)) time-ms routing/admit-sync)
                                      (routing/advance time-ms routing-command)
-                                     ;; Linked-knob envelope moves commit the steps they cross (#667).
-                                     (knobs/advance-envelopes time-ms command)
+                                     ;; The derived samples of a linked-knob envelope are not new retargets.
+                                     (knobs/advance-envelopes time-ms command-with-budget)
                                      ;; Macro, automation and routing writes above can override a ramp this frame.
                                      (subscribers/advance-ramps time-ms))]
                        (render-frame runtime before model time-ms
