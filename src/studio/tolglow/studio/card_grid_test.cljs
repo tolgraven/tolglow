@@ -175,7 +175,11 @@
     (is (= {"--slot-col" "215px" "--slot-row" "210px"} (performance/fluid-style "strip" 1 390 1))
         "a lone strip control widens to at most 2.56 times, near twice a strip knob")
     (is (= {"--slot-col" "358px" "--slot-row" "234px"} (performance/fluid-style "detail" 1 400 1))
-        "a lone control in its Detail form: a wide slot of the usual height")))
+        "a lone control in its Detail form: a wide slot of the usual height")
+    (is (= {"--slot-col" "137px" "--slot-row" "143px"} (performance/fluid-style "detail" 2 282))
+        "a two-column control keeps its span when the card is narrower than the usual two tracks")
+    (is (= {"--slot-col" "160px" "--slot-row" "167px"} (performance/fluid-style "detail" 2 0))
+        "a hidden card keeps the standard tracks until it has a measured width")))
 
 (deftest opened-rings-cover-the-fewest-cards-beside-their-slot
   (testing "a free 2x2 area beside the rings is used before any card"
