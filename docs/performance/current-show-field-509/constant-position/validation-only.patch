@@ -1,0 +1,42 @@
+--- a/src/afterglow/render/ir.clj
++++ b/src/afterglow/render/ir.clj
+@@ -598,16 +598,23 @@
+-    (let [^objects program (object-array (:per-head batch))
+-          steps (alength program)
+-          stores (vec (for [field spatial, component (:per-head field)] [field component]))
+-          ^objects targets (object-array (map #(:values (first %)) stores))
+-          ^ints sources (int-array (map (fn [[field component]] (nth (:roots field) component)) stores))
+-          ^ints strides (int-array (map #(:components (first %)) stores))
+-          ^ints offsets (int-array (map second stores))
+-          store-count (alength sources)]
+-      (dotimes [index n]
+-        (load-position! positions flat? index registers)
+-        (when chart? (load-uv! surface-uvs uv-flat? index registers))
+-        (dotimes [step steps]
+-          (.run ^Instruction (aget program step) registers))
+-        (dotimes [k store-count]
+-          (aset ^doubles (aget targets k) (+ (* index (aget strides k)) (aget offsets k))
+-                (aget registers (aget sources k))))))))
++    (if (and flat? (not chart?) (empty? spatial))
++      ;; The constant fields are complete. Keep the public position validation
++      ;; without writing unused coordinates into the evaluation registers.
++      (let [^doubles positions positions]
++        (dotimes [index (alength positions)]
++          (when-not (Double/isFinite (aget positions index))
++            (invalid-position! (quot index 3)))))
++      (let [^objects program (object-array (:per-head batch))
++            steps (alength program)
++            stores (vec (for [field spatial, component (:per-head field)] [field component]))
++            ^objects targets (object-array (map #(:values (first %)) stores))
++            ^ints sources (int-array (map (fn [[field component]] (nth (:roots field) component)) stores))
++            ^ints strides (int-array (map #(:components (first %)) stores))
++            ^ints offsets (int-array (map second stores))
++            store-count (alength sources)]
++        (dotimes [index n]
++          (load-position! positions flat? index registers)
++          (when chart? (load-uv! surface-uvs uv-flat? index registers))
++          (dotimes [step steps]
++            (.run ^Instruction (aget program step) registers))
++          (dotimes [k store-count]
++            (aset ^doubles (aget targets k) (+ (* index (aget strides k)) (aget offsets k))
++                  (aget registers (aget sources k)))))))))
