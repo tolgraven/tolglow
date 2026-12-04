@@ -6593,6 +6593,28 @@
      :lane-points (reduce + 0 (map (comp count :points) (:lanes phrase)))
      :unassigned (:unassigned layout)}))
 
+(defn- capture-in-epoch [entry epoch]
+  (when (= (:epoch entry) epoch) entry))
+
+(defn last-capture-at-commit
+  "Freeze the latest take for the Studio status worker. An outcome from a
+  retired show epoch cannot become the new show's downloadable take."
+  [runtime]
+  (let [entry (some-> (:phrase-capture runtime) deref :last)
+        summary (some-> entry capture-summary)]
+    (fn [committed]
+      (when (capture-in-epoch entry (get-in committed [:model :epoch])) summary))))
+
+(defn observe-last-capture!
+  "Notify status consumers only when the saved take changes."
+  [runtime invalidate!]
+  (let [state (:phrase-capture runtime)
+        key (Object.)]
+    (add-watch state key (fn [_ _ before after]
+                           (when-not (identical? (:last before) (:last after))
+                             (invalidate!))))
+    #(remove-watch state key)))
+
 (defn capture-action!
   "Retrospective Capture (#671) for the REPL and Studio. The runtime folds
   every committed owner cycle into a bounded buffer (create-runtime option
@@ -6611,14 +6633,15 @@
       (throw (ex-info "Phrase capture is disabled for this show" {:operation operation})))
     (case operation
       :status (let [{:keys [buffer cost captures last]} @state
+                    epoch (get-in @(:state runtime) [:model :epoch])
                     n (max 1 (:samples cost))]
                 {:enabled? true :bars (:bars buffer) :grid-beats (double (:grid-beats buffer))
                  :retained-events (count (:events buffer)) :running (count (:open buffer))
                  :latest-beat (:last-beat buffer)
                  :cost {:cycles (:samples cost) :mean-us (/ (:total-ns cost) n 1000.0)
                         :max-us (/ (:max-ns cost) 1000.0) :last-us (/ (:last-ns cost) 1000.0)}
-                 :captures captures :last (some-> last capture-summary)})
-      :capture (let [{:keys [buffer layout captures]} @state
+                 :captures captures :last (some-> last (capture-in-epoch epoch) capture-summary)})
+      :capture (let [{:keys [buffer]} @state
                      {:keys [bars end-beat] :as options} (select-keys payload [:bars :end-beat])
                      _ (when-not (and (or (nil? bars) (and (pos-int? bars) (<= bars (:bars buffer))))
                                       (or (nil? end-beat) (and (number? end-beat) (Double/isFinite (double end-beat))
@@ -6626,14 +6649,23 @@
                          (throw (ex-info (str "Capture takes 1-" (:bars buffer) " bars and a non-negative end beat")
                                          {:bars bars :end-beat end-beat})))
                      phrase (phrase-capture/capture buffer options)
-                     registry (:registry (:model @(:state runtime)))
-                     layout (phrase-clip/allocate-layout layout registry (phrase-clip/phrase-targets phrase))
-                     entry {:id (inc captures) :phrase phrase :layout layout}]
+                     {:keys [epoch registry]} (:model @(:state runtime))]
                  (if (empty? (:notes phrase))
                    {:status :empty :message "Nothing ran in the captured bars"}
-                   (do (swap! state assoc :layout layout :captures (inc captures) :last entry)
-                       (assoc (capture-summary entry) :status :captured :phrase phrase))))
-      :smf (let [{:keys [last]} @state]
+                   (let [targets (phrase-clip/phrase-targets phrase)
+                         [before after] (swap-vals! state
+                                          (fn [{:keys [captures layout] :as current}]
+                                            (if (= epoch (:epoch buffer) (get-in current [:buffer :epoch]))
+                                              (let [layout (phrase-clip/allocate-layout layout registry targets)
+                                                    id (inc captures)]
+                                                (assoc current :layout layout :captures id
+                                                       :last {:id id :epoch epoch :phrase phrase :layout layout}))
+                                              current)))]
+                     (if (identical? before after)
+                       {:status :stale :message "The show changed. Capture again."}
+                       (assoc (capture-summary (:last after)) :status :captured :phrase phrase)))))
+      :smf (let [epoch (get-in @(:state runtime) [:model :epoch])
+                 last (capture-in-epoch (:last @state) epoch)]
              (when-not last (throw (ex-info "Capture a phrase first" {})))
              (let [{:keys [id phrase layout]} last
                    clips (phrase-clip/phrase->clips phrase layout)

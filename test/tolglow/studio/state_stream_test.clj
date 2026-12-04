@@ -1,10 +1,12 @@
 (ns tolglow.studio.state-stream-test
   (:require [afterglow.reactive :as rx]
+            [afterglow.control.model :as model]
             [afterglow.sync :as sync]
             [tolglow.connections :as connections]
             [tolglow.development.observation :as observation]
             [tolglow.development.workspace :as workspace]
             [tolglow.development.workspace-test :as fixture]
+            [tolglow.integrations.phrase-capture-host-test :as capture-fixture]
             [tolglow.application :as app]
             [tolglow.rig.rdm-gateway :as gateway]
             [tolglow.rig.rdm-test :as rdm-peer]
@@ -539,6 +541,53 @@
       (is (empty? (.getWatches ^clojure.lang.IRef (:state manager))))
       (finally
         (doseq [client [observer tablet phone]] (.abort ^WebSocket (:socket client)))
+        (show/stop! runtime)
+        (.stop server)))))
+
+(deftest connections-pushes-a-take-without-waiting-for-another-show-frame
+  (let [runtime (show/create-runtime
+                  {:workspace-options nil :sink {:send! (fn [_ _])}
+                   :model (model/new-show {:registry capture-fixture/registry
+                                           :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}
+                                           :transport {:playing? true :bpm 120.0 :beat 0.0}})})
+        server (jetty/run-jetty (studio/handler runtime) {:host "127.0.0.1" :port 0 :join? false})
+        submit! (fn [command ms]
+                  (let [completion (show/submit! runtime command)]
+                    (show/tick! runtime ms)
+                    (deref completion 1000 ::no-command-result)))
+        client (connect server "capture-status")]
+    (try
+      (acknowledge client (receive client))
+      (send-control client {:op :connections :enabled? true})
+      (let [base (receive client)]
+        (is (nil? (get-in base [:view :connection-status :last-capture])))
+        (acknowledge client base))
+      (show/tick! runtime 0)
+      (let [launched (submit! {:op :cue/launch :cue-id :wash :launch {:mode :persistent}} 500)]
+        (is (= :accepted (:status launched)))
+        (is (= :accepted (:status (submit! {:op :instance/end :instance-id (:instance-id launched)} 1500)))))
+      (show/tick! runtime 3500)
+      (send-control client {:op :resync})
+      (letfn [(receive-until [pred]
+                (loop [remaining 8]
+                  (let [frame (receive client)]
+                    (if (or (pred frame) (zero? remaining)) frame
+                        (do (acknowledge client frame) (recur (dec remaining)))))))]
+        (let [base (receive-until #(and (= :full (:kind %)) (= 3500 (get-in % [:view :time-ms]))))
+              take (show/capture-phrase! runtime)
+              change (do (acknowledge client base) (receive client))
+              captured (if (= :patch (:kind change)) (apply-patch (:view base) change) (:view change))]
+          (is (= :captured (:status take)))
+          (is (= (get-in captured [:connection-status :last-capture])
+                 (:last (show/capture-action! runtime :status {}))))
+          (is (= 1 (get-in captured [:connection-status :last-capture :capture-id])))
+          (acknowledge client change)
+          (is (= :accepted (:status (submit! {:op :show/restart} 4000))))
+          (let [fresh (receive-until #(= 1 (get-in % [:identity :epoch])))]
+            (is (nil? (get-in fresh [:view :connection-status :last-capture])))
+            (is (nil? (:last (show/capture-action! runtime :status {})))))))
+      (finally
+        (.abort ^WebSocket (:socket client))
         (show/stop! runtime)
         (.stop server)))))
 
