@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {writeFile} from 'node:fs/promises';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {join, resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -54,7 +54,7 @@ const countBitmaps = canvas => canvas.evaluate(el => {
   };
 });
 
-const scrollTop = page => page.evaluate(() => window.scrollTo({top: 0, behavior: 'instant'}));
+const scrollTop = (page, behavior = 'instant') => page.evaluate(behavior => window.scrollTo({top: 0, behavior}), behavior);
 const offscreen = s => s.top >= s.height;
 const inView = s => s.top < s.height && s.bottom > 0;
 const show = (page, selector = '#preview') => page.locator(selector).scrollIntoViewIfNeeded();
@@ -69,6 +69,32 @@ const owner = (canvas, detail) => canvas.evaluate((el, detail) => {
 const sendFocus = (page, focused) => page.evaluate(focused => {
   window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
 }, focused);
+
+async function recordScroll(popup) {
+  const session = await popup.context().newCDPSession(popup);
+  const frames = [];
+  session.on('Page.screencastFrame', ({data, sessionId}) => {
+    frames.push({data, time: performance.now()});
+    session.send('Page.screencastFrameAck', {sessionId}).catch(() => {});
+  });
+  await session.send('Page.startScreencast', {format:'jpeg', quality:82, maxWidth:900, maxHeight:600, everyNthFrame:3});
+  return async () => {
+    await session.send('Page.stopScreencast');
+    await session.detach();
+    assert.ok(frames.length >= 4, 'Expected a sequence of popup screencast frames');
+    const dir = join(output, 'scroll-frames');
+    await mkdir(dir, {recursive:true});
+    const clips = [];
+    for (const [index, frame] of frames.entries()) {
+      const file = index + '.jpg';
+      const duration = Math.max(0.04, Math.min(1.15, index === frames.length - 1 ? 1.15 : (frames[index + 1].time - frame.time) / 1000));
+      await writeFile(join(dir, file), Buffer.from(frame.data, 'base64'));
+      clips.push("file '" + file + "'\nduration " + duration);
+    }
+    clips.push("file '" + (frames.length - 1) + ".jpg'");
+    await writeFile(join(dir, 'scroll.ffconcat'), clips.join('\n') + '\n');
+  };
+}
 
 try {
   const page = await browser.newPage({viewport: {width:1280, height:800}});
@@ -89,14 +115,17 @@ try {
   assert.equal(initial.documentVisible, true);
 
   await show(popup);
-  seen('Room scrolled into the detached viewport', await until('Room did not start', () => sample(popup), s => inView(s) && s.active && s.ready, 50000));
+  const visible = await until('Room did not start', () => sample(popup), s => inView(s) && s.active && s.ready, 50000);
+  seen('Room scrolled into the detached viewport', visible);
   await countBitmaps(canvas);
   await until('Visible Room stopped presenting', () => sample(popup), s => s.accepted > 0);
   await popup.screenshot({path:join(output, 'room-visible.png')});
 
-  await scrollTop(popup);
+  const stopRecording = process.env.TOL_ROOM_RECORD === '1' ? await recordScroll(popup) : null;
+  if (stopRecording) await wait(500);
+  await scrollTop(popup, stopRecording ? 'smooth' : 'instant');
   const before = await until('Unexpected activity or geometry after scrolling to the top', () => sample(popup),
-    s => offscreen(s) && s.active === (expected === 'active'));
+    s => offscreen(s) && s.scrollY === 0 && s.active === (expected === 'active'));
   assert.equal(before.documentVisible, true);
   const after = expected === 'active'
     ? await until('Offscreen master preview did not present a bitmap', () => sample(popup), s => s.accepted > before.accepted)
@@ -112,7 +141,8 @@ try {
     // Drive the real engine's output-owner event boundary in the popup.
     for (const [name, start, stop] of [
       ['AirPlay', {owner:'airplay', active:true}, {owner:'airplay', active:false}],
-      ['PiP', true, false]
+      ['PiP', true, false],
+      ['Another external', {owner:'another-output', active:true}, {owner:'another-output', active:false}]
     ]) {
       await setHidden(popup, true);
       assert.equal((await sample(popup)).active, false);
@@ -129,7 +159,12 @@ try {
   }
 
   const beforeResume = (await sample(popup)).accepted;
-  await show(popup);
+  if (stopRecording) {
+    await popup.evaluate(top => window.scrollTo({top, behavior:'smooth'}), visible.scrollY);
+    await until('Return scroll did not settle', () => sample(popup), s => s.scrollY === visible.scrollY);
+    await wait(500);
+    await stopRecording();
+  } else await show(popup);
   await page.bringToFront();
   // Headless Chromium gives both windows focus. Deliver the popup's blur
   // signal explicitly while keeping the actual scrolling and renderer.
@@ -138,6 +173,7 @@ try {
     ...await sample(popup),
     openerFocused: await page.evaluate(() => document.hasFocus())
   }), s => inView(s) && s.active && s.accepted > beforeResume && s.openerFocused && !s.gateFocused));
+  await popup.screenshot({path:join(output, 'room-resumed.png')});
   await setHidden(popup, true);
   assert.equal((await sample(popup)).active, false);
   await setHidden(popup, false);

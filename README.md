@@ -12,7 +12,7 @@ The counts exercise the renderer's activity gate.
 | Checkout | Revision | Expected detached behavior at scroll top |
 | --- | --- | --- |
 | Master | `b4ef447fa99f4336e2fa0c0fecf91f2b4fa93511` | Active and continues to present worker bitmaps |
-| Fix | `b48474dd1e9ea6043b0aaba7f3f60155704261f4` | Inactive until the canvas returns to the viewport |
+| Fix | `28fd7179ecc4c63797cc5dd5eb71db4259f5c28c` | Inactive until the canvas returns to the viewport |
 
 ## Reproduction
 
@@ -35,3 +35,8 @@ bash "$QA_SCRIPT_DIR/run-loopback.sh" 0 "$(mktemp -d)" ./target/detached-room-re
 The GIF replays the visible and below-fold screenshots from the browser run.
 The regression at `28fd7179ecc4c63797cc5dd5eb71db4259f5c28c` also exercises
 the case where another named output owner presents from a hidden popup.
+
+The `final` directory contains the PR head's browser report and Chromium
+screencast. The `candidate` directory retains the first fix run at
+`b48474dd1e9ea6043b0aaba7f3f60155704261f4`. Set `TOL_ROOM_RECORD=1` to save
+viewport screencast frames during the exact fix run.
