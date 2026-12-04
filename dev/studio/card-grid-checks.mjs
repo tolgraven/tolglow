@@ -233,10 +233,6 @@ async function checkRingsOverlay(page, card, where) {
   assert.deepEqual(await cardBoxes(page), before, `${where}: opening rings moves no card`);
   const geometry = await overlay.evaluate(panel => {
     const bank = panel.closest('[data-slot-grid]').getBoundingClientRect(), r = panel.getBoundingClientRect();
-    const knobs = [...panel.querySelectorAll('[role=slider]')].map(k => {
-      const b = k.getBoundingClientRect(), hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-      return {w: b.width, mine: Boolean(hit && panel.contains(hit))};
-    });
     const trigger = panel.closest('.parameter-rings').querySelector('.rings-trigger').getBoundingClientRect();
     const onTrigger = document.elementFromPoint(trigger.x + trigger.width / 2, trigger.y + trigger.height / 2);
     const own = panel.closest('.param-row');
@@ -244,15 +240,22 @@ async function checkRingsOverlay(page, card, where) {
       const b = row.getBoundingClientRect();
       return Math.min(b.right, r.right) - Math.max(b.left, r.left) > 2 && Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top) > 2;
     }).map(row => row.dataset.param ? 'param/' + row.dataset.param : row.dataset.group).sort();
-    return {inside: r.left >= bank.left - 1 && r.right <= bank.right + 1, knobs, covered,
+    return {inside: r.left >= bank.left - 1 && r.right <= bank.right + 1, covered,
             recorded: (own.dataset.overlayCovers || '').split(' ').filter(Boolean).sort(),
             toggle: Boolean(onTrigger?.closest('.rings-trigger'))};
   });
   assert.ok(geometry.toggle, `${where}: the rings and their toggle stay uncovered`);
   assert.deepEqual(geometry.covered, geometry.recorded, `${where}: the overlay covers exactly the cards it records`);
   assert.ok(geometry.inside, `${where}: the ring overlay stays within the bank`);
-  assert.equal(geometry.knobs.length, 4, `${where}: one knob per ring`);
-  for (const knob of geometry.knobs) {
+  // At 320 px, the trigger may be visible while the last row of the panel
+  // is below the bottom navigation. Scroll the panel into view before hit testing.
+  if (where === 'narrow-phone detail') await overlay.evaluate(panel => panel.scrollIntoView({block: 'center'}));
+  const knobs = await overlay.evaluate(panel => [...panel.querySelectorAll('[role=slider]')].map(k => {
+    const b = k.getBoundingClientRect(), hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+    return {w: b.width, mine: Boolean(hit && panel.contains(hit))};
+  }));
+  assert.equal(knobs.length, 4, `${where}: one knob per ring`);
+  for (const knob of knobs) {
     assert.ok(knob.w >= 32, `${where}: ring knobs keep a usable size`);
     assert.ok(knob.mine, `${where}: the overlay takes presses on its knobs`);
   }
