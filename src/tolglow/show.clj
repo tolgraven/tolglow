@@ -2094,8 +2094,9 @@
     {:model (apply-sensor-result (sensors/calibrate (connections/sensors (:connections runtime)) model (:device-id payload)) time-ms)
      :ack {:status :accepted}}
     :patch-save
-    {:model (routing/save model (data/read-edn (:source payload)) time-ms)
-     :ack {:status :accepted}}
+    (let [saved (routing/save model (data/read-edn (:source payload)) time-ms)]
+      {:model (if (:enable? payload) (routing/set-enabled saved (:enable? payload) time-ms) saved)
+       :ack {:status :accepted}})
     :patch-enabled
     {:model (routing/set-enabled model (:enabled? payload) time-ms)
      :ack {:status :accepted}}

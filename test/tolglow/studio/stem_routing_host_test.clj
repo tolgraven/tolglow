@@ -249,6 +249,58 @@
     (is (some (fn [[_ _ _ band]] (#{:low-mid :mid :high :full} band)) levels)
         "the same port also turns the knob and changes the audio LFO band")))
 
+(deftest saving-a-patch-never-retargets-a-missing-knob-to-its-typed-namesake
+  (let [runtime (show/create-runtime {:model (model) :workspace-options nil :recovery false :workers 1
+                                      :sink {:send! (fn [_ _])}})
+        sample! (fn [time]
+                  ((:features! (show/audio-callbacks runtime))
+                   {:time-ms time :stems {:guitar {:level 0.75 :onset-count 0}}
+                    :capture {:run-id "typed-stem-id"}})
+                  (show/tick! runtime (+ time 1.0)))]
+    (try
+      (doseq [id ["swell" :swell]]
+        (is (= :accepted (:status (apply-at! runtime :command {:op :knob/create :knob-id id :name "Swell"} 0.0)))))
+      (let [spec (stem-routes/with-knob-route nil :guitar "swell" {})]
+        (is (= :accepted (:status (apply-at! runtime :patch-save {:source (pr-str spec)} 0.0))))
+        (is (= :accepted (:status (apply-at! runtime :patch-enabled {:enabled? true} 0.0))))
+        (sample! 10.0)
+        (is (= 0.75 (get-in @(:state runtime) [:model :knobs :knobs "swell" :value])))
+        (is (= :accepted (:status (apply-at! runtime :command {:op :knob/remove :knob-id "swell"} 20.0))))
+        (let [saved (get-in (show/snapshot runtime) [:patch :spec])
+              edited (-> saved (update :revision inc)
+                         (assoc-in [:sources (stem-routes/port-id :guitar :level) :timeout] {:beats 8}))]
+          (is (= :rejected (:status (apply-at! runtime :patch-save {:source (pr-str edited)} 30.0))))
+          (is (= saved (get-in (show/snapshot runtime) [:patch :spec])))
+          (sample! 40.0)
+          (is (zero? (get-in @(:state runtime) [:model :knobs :knobs :swell :value])))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-refused-repl-stem-save-leaves-the-previous-patch-disabled
+  (let [runtime (show/create-runtime {:model (model) :workspace-options nil :recovery false :workers 1
+                                      :sink {:send! (fn [_ _])}})]
+    (try
+      (is (= :accepted (:status (apply-at! runtime :command {:op :knob/create :knob-id :swell :name "Swell"} 0.0))))
+      (let [{:keys [saved] :as initial} (stems/route-knob! runtime :guitar :swell {:enable? false})]
+        (show/tick! runtime 0.0)
+        (is (= :accepted (:status (deref saved 1000 ::missing))))
+        (is (not (contains? initial :enabled))))
+      (let [graph (get-in (show/snapshot runtime) [:patch :spec])
+            attempts [(stems/route-knob! runtime :bass :missing)
+                      (stems/route-level! runtime :bass :wash :missing)]]
+        (show/tick! runtime 10.0)
+        (doseq [{:keys [saved enabled]} attempts]
+          (let [receipt (deref saved 1000 ::missing)]
+            (is (= :rejected (:status receipt)))
+            (is (= receipt (deref enabled 1000 ::missing)))))
+        (is (= graph (get-in (show/snapshot runtime) [:patch :spec])))
+        (is (false? (get-in @(:state runtime) [:model :routing :enabled?])))
+        ((:features! (show/audio-callbacks runtime))
+         {:time-ms 20.0 :stems {:guitar {:level 0.75 :onset-count 0}}
+          :capture {:run-id "rejected-stem-save"}})
+        (show/tick! runtime 21.0)
+        (is (zero? (get-in @(:state runtime) [:model :knobs :knobs :swell :value]))))
+      (finally (show/stop! runtime)))))
+
 (deftest a-stem-and-manual-knob-turn-keep-their-own-modulation-provenance
   (doseq [envelope [nil {:attack {:beats 1}}]]
     (testing (if envelope "enveloped link" "direct link")

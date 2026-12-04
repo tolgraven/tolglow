@@ -73,6 +73,18 @@
             turned (:model (turn edited :sweep 0.0))]
         (is (= {:beats 1} (get-in (state turned) [:config :morph])))))))
 
+(deftest a-knob-commits-beats-even-when-the-current-bar-duration-matches
+  (let [model (lfo/configure (configured) {:lfo-id :bass :config {:morph {:bars 1}}})
+        destination (:destination morph-link)]
+    (doseq [envelope [{} {:attack {:beats 2}}]]
+      (let [linked (:model (knobs/apply-operation model {:op :knob/create :knob-id :morph :name "Morph" :value 0.70
+                                                        :links [(assoc morph-link :envelope envelope)]}))
+            turned (:model (turn linked :morph 0.75))
+            settled (knobs/advance-envelopes (at-beat turned 1.0) 500.0 nil)
+            new-meter (assoc-in settled [:transport :meter :beats-per-bar] 3)]
+        (is (= {:beats 4} (get-in (state settled) [:config :morph])) (pr-str envelope))
+        (is (= 4 (lfo/knob-value new-meter destination)) (pr-str envelope))))))
+
 (deftest knob-links-on-an-audio-lfo-are-validated
   (let [model (:model (knobs/apply-operation (configured) {:op :knob/create :knob-id :k :name "K"}))
         link (fn [destination range & [extra]]

@@ -1037,7 +1037,7 @@
 (defn- write-waveform-link [model {:keys [kind] :as destination} view value]
   (case kind
     :lfo (reduce #(write-lfo %1 destination %2 value) model (:targets view))
-    :audio-lfo (if (exactly-same? value (audio-lfo/knob-value model destination))
+    :audio-lfo (if (audio-lfo/knob-setting? model destination value)
                  model
                  (audio-lfo/knob-write model destination value))))
 
@@ -1339,6 +1339,9 @@
   [model knob-id link-id]
   (dissoc-motion model knob-id link-id))
 
+(defn- audio-lfo-needs-write? [model {:keys [destination]} value]
+  (and (= :audio-lfo (:kind destination)) (not (audio-lfo/knob-setting? model destination value))))
+
 (defn- advance-link
   [model command time-ms knob-id {:keys [id] :as link} entry]
   (let [now (beat model)]
@@ -1376,7 +1379,8 @@
                                                          v (own-ids link view (id-base k))])))
                                                 [model written (:own entry)] (range (inc (:segment entry 0)) (inc reached)))
                     final (when settled? (resolve-value link schema target))
-                    model (if (and final (not (same-value? final written)))
+                    model (if (and final (or (not (same-value? final written))
+                                             (audio-lfo-needs-write? model link final)))
                             (commit-link model command time-ms knob link view final (id-base "end") (:source entry))
                             model)]
                 (if settled?
@@ -1395,9 +1399,10 @@
                     n (long (:commits entry 0))
                     ;; A follower approaches its value within rounding, so the settling frame
                     ;; writes the exact plain value (#914).
-                    changed? (if (and settled? (:accel entry))
-                               (not (every? #(exactly-same? value %) current))
-                               (not (same-value? value written)))
+                    changed? (or (and settled? (audio-lfo-needs-write? model link value))
+                                 (if (and settled? (:accel entry))
+                                   (not (every? #(exactly-same? value %) current))
+                                   (not (same-value? value written))))
                     model (if changed? (commit-link model command time-ms knob link view value (id-base n) (:source entry)) model)]
                 (if settled?
                   (dissoc-motion model knob-id id)

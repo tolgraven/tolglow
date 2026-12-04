@@ -40,12 +40,12 @@
   "A linked knob destination (#675): the knob exists and the range is a part
   of its 0–1 travel. Its value then fans out to every link of the knob."
   [model id destination]
-  (let [knob-id (resolve-id (get-in model [:knobs :knobs]) (:knob-id destination))
+  (let [knob-id (:knob-id destination)
         [low high] (:range destination)]
-    (when-not (and knob-id (<= 0 low high 1))
+    (when-not (and (contains? (get-in model [:knobs :knobs]) knob-id) (<= 0 low high 1))
       (fail! "Patch knob destination must name an existing knob and stay within 0–1"
-             {:destination-id id :knob-id (:knob-id destination)}))
-    (assoc destination :knob-id knob-id)))
+             {:destination-id id :knob-id knob-id}))
+    destination))
 
 (defn- cue-destination [model id destination]
   (let [cue-id (resolve-id (get-in model [:registry :cues]) (:cue-id destination))

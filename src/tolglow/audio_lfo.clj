@@ -260,7 +260,9 @@
         p (raw-progress lfo beat)]
     (if (and p (< p 1.0))
       (let [beats (double (time/duration->beats (get-in lfo [:config :morph]) (meter model)))]
-        (assoc lfo :morph-beats beats :morph-start-beat (- (double beat) (* p beats))))
+        (if (== beats (:morph-beats lfo))
+          lfo
+          (assoc lfo :morph-beats beats :morph-start-beat (- (double beat) (* p beats)))))
       lfo)))
 
 (defn configure
@@ -361,6 +363,14 @@
       :band (:band config)
       :morph (let [morph (:morph config)]
                (if (contains? morph :beats) (:beats morph) (time/duration->beats morph (meter model)))))))
+
+(defn knob-setting?
+  "Whether the LFO already stores this knob value in its authored unit."
+  [model {:keys [lfo-id field]} value]
+  (let [config (get-in model [:audio-lfos :lfos lfo-id :config])]
+    (case field
+      :band (= value (:band config))
+      :morph (= {:beats value} (:morph config)))))
 
 (defn knob-write
   "Apply a knob's resolved value through `configure`, so it is validated and
