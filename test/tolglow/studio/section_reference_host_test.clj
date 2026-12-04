@@ -155,6 +155,7 @@
         (is (nil? ((:state! old))))
         (is (nil? ((:publish! old) old-position)))
         (is (empty? (matches)))
+        (is (= (:reference revised) (get-in (timeline) [:sections :match :profile-reference])))
         (show/tick! runtime 4000)
         (is (empty? @events))
         (let [callbacks (show/section-reference-callbacks runtime)]

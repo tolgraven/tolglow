@@ -5388,11 +5388,11 @@
         captured (:timeline-reference committed)]
     (when (and captured (= epoch (:epoch captured)))
       (when-let [{:keys [reference-state reference-now-ms selected-profile-id]} (reference-evidence runtime epoch)]
-        {:profile (:profile (or (:section-pattern-state committed) (:section-patterns runtime)))
-         :waveform (if selected-profile-id
-                     (get-in runtime [:section-reference :profiles selected-profile-id :waveform])
-                     (get-in runtime [:section-reference :waveform]))
-         :lock (timeline-lock captured reference-state reference-now-ms)}))))
+        (assoc (if selected-profile-id
+                 (select-keys (get-in runtime [:section-reference :profiles selected-profile-id]) [:profile :waveform])
+                 {:profile (:profile (or (:section-pattern-state committed) (:section-patterns runtime)))
+                  :waveform (get-in runtime [:section-reference :waveform])})
+               :lock (timeline-lock captured reference-state reference-now-ms))))))
 
 (defn timeline
   "Read the musical timeline Studio draws around now. By default it follows
