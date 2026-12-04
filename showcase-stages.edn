@@ -1,0 +1,80 @@
+{:benchmark :led-spatial-lod,
+ :scope :stages,
+ :measured-at "2026-12-04T04:13:37.434569043Z",
+ :source-revisions {:tolglow "904c9649d69272580980c4460f2afe5b583e7a5d", :afterglow "3895916f043771ccb8765b3af5167b30acf510ee"},
+ :source-working-trees {:tolglow "", :afterglow ""},
+ :environment
+ {:java "25.0.2",
+  :clojure "1.12.7",
+  :processors 2,
+  :heap-bytes 805306368,
+  :jvm-arguments
+  ["-XX:ActiveProcessorCount=2"
+   "-Dfile.encoding=UTF-8"
+   "-Djava.awt.headless=true"
+   "-XX:+UseZGC"
+   "-Xms768m"
+   "-Xmx768m"
+   "-XX:-UseZGC"
+
+   "-Dtolglow.version=0.2.0-SNAPSHOT"
+   "-Dclojure.debug=false"
+
+
+
+
+],
+  :cpu-model "INTEL(R) XEON(R) PLATINUM 8573C",
+  :load-average 1.9326171875},
+ :options
+ {:samples 400,
+  :movers 16,
+  :columns 100,
+  :dimmers 48,
+  :tolerance 0.00392156862745098,
+  :pars 48,
+  :scope :stages,
+  :chunks [2 4 8 16 32],
+  :layers 16,
+  :warmup 200,
+  :timeline tolglow.showcase/play!,
+  :stage-workers 1,
+  :pixels [1000 10000 20000],
+  :show tolglow.showcase/model},
+ :results
+ [{:parity nil,
+   :lod-ms-per-frame 0.0,
+   :plans
+   [{:targets 112, :fields [[:color 3 true]], :spatial-components 3, :uniform-components 0, :calls-per-frame 1.4975, :ms-per-frame 0.31806963}
+    {:targets 4, :fields [[:color 3 true] [:dimmer 1 false]], :spatial-components 3, :uniform-components 1, :calls-per-frame 1.0, :ms-per-frame 0.12688531}
+    {:targets 32, :fields [[:color 3 true]], :spatial-components 3, :uniform-components 0, :calls-per-frame 1.0, :ms-per-frame 0.11025127}
+    {:targets 6, :fields [[:aim 3 true]], :spatial-components 3, :uniform-components 0, :calls-per-frame 0.5625, :ms-per-frame 0.031376404999999996}
+    {:targets 6,
+     :fields [[:color 3 false] [:dimmer 1 false] [:shutter 1 false]],
+     :spatial-components 0,
+     :uniform-components 5,
+     :calls-per-frame 0.5625,
+     :ms-per-frame 0.028374662499999998}
+    {:targets 1, :fields [[:fog 1 false]], :spatial-components 0, :uniform-components 1, :calls-per-frame 0.01, :ms-per-frame 3.07535E-4}],
+   :ms-per-frame
+   {:tick 6.202848344999996,
+    :host-other 2.1841751274999957,
+    :render-other 0.26881665750000006,
+    :render-validate 0.08671490750000001,
+    :evaluate-batch 0.6152648125,
+    :packet-encode 0.0389431825,
+    :render 0.9899968975,
+    :engine-other 2.338314315,
+    :evaluate-spatial-plans 0.586582615,
+    :render-merge 0.21867647999999998,
+    :finish-fields 0.03615401,
+    :render-finish-other 0.07871159749999995,
+    :render-pack-dense 0.337077255,
+    :evaluate-uniform-plans 0.028682197500000006},
+   :eval-mode :full,
+   :cues nil,
+   :fixtures {:fixtures 129},
+   :timeline tolglow.showcase/play!,
+   :universes nil,
+   :tick-ms {:p50 5.062966, :p95 10.313278, :p99 40.007244, :min 3.049686, :max 58.063295, :mean 6.202848345},
+   :show tolglow.showcase/model}]}
