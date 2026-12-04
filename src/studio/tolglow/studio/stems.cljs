@@ -11,6 +11,7 @@
             [tolglow.audio.stem-routes :as stem-routes]
             [tolglow.studio.events :as events]
             [tolglow.studio.patchbay :as patchbay]
+            [tolglow.studio.projection :as projection]
             [tolglow.studio.subscriber-editor]))
 
 (def max-stems 16)
@@ -80,53 +81,48 @@
     {:subscribers/http {:body (merge (show-identity db) {:op :remove :id (keyword (wire subscriber-id))})
                         :ok [:stems/routed (str "Removed " (wire subscriber-id) ".")] :fail [:stems/failed]}}))
 
-(rf/reg-event-fx :stems/route-level
-  (fn [{:keys [db]} [_ stem cue-id param]]
-    (let [spec (stem-routes/with-level-route (current-spec db) (keyword stem) (keyword cue-id) (keyword param) {})]
-      {:db (assoc-in db [:stems :pending] [stem :level])
-       :studio/http {:path "/api/patch/save" :body (merge (show-identity db) {:source (pr-str spec)})
-                     :on-success [:stems/level-saved stem cue-id param] :on-failure [:stems/failed]}})))
+(defn- patch-owner [db]
+  (projection/identity-of (or (get-in db [:server-projection :view]) (:show db))))
 
-(rf/reg-event-fx :stems/level-saved
-  (fn [{:keys [db]} [_ stem cue-id param]]
-    {:studio/http {:path "/api/patch/enabled" :body (merge (show-identity db) {:enabled? true})
-                   :on-success [:stems/routed (str stem " level now drives " cue-id " · " param ".")]
-                   :on-failure [:stems/failed]}}))
+(def ^:private patch-route-path [:stems :patch-route])
 
-(defn- pending-route? [pending identity]
-  (and pending (or (not= :knob (second pending)) (= identity (nth pending 2)))))
+(defn- current-patch-route [db]
+  (let [route (get-in db patch-route-path)]
+    (when (= (:owner route) (patch-owner db)) route)))
 
-(defn- current-knob-route? [db request]
-  (and (= request (get-in db [:stems :pending])) (pending-route? request (show-identity db))))
+(defn- save-stem-patch [{:keys [db unique]} build-spec notice]
+  (let [owner (patch-owner db)]
+    (when-not (or (get-in db [:stems :pending]) (:request-id (current-patch-route db)))
+      (let [request {:owner owner :request-id unique}
+            spec (build-spec (current-spec db))]
+        {:db (assoc-in db patch-route-path request)
+         :studio/http {:path "/api/patch/save"
+                       :body {:runtime-id (:runtime-id owner) :expected-epoch (:epoch owner)
+                              :source (pr-str spec) :enable? true}
+                       :on-success [:stems/route-result request notice]
+                       :on-failure [:stems/route-result request nil]}}))))
+
+(rf/reg-event-fx :stems/route-level [(rf/inject-cofx :studio/unique)]
+  (fn [coeffects [_ stem cue-id param]]
+    (save-stem-patch coeffects
+                     #(stem-routes/with-level-route % (keyword stem) (keyword cue-id) (keyword param) {})
+                     (str "Saved the " stem " level route to " cue-id " · " param "."))))
 
 (rf/reg-event-fx :stems/route-knob [(rf/inject-cofx :studio/unique)]
-  (fn [{:keys [db unique]} [_ stem knob]]
-    (let [owner (show-identity db)
-          choice (some #(when (= knob (:value %)) %) (patchbay/knob-options db))]
-      (when (and choice (not (pending-route? (get-in db [:stems :pending]) owner)))
-        (let [spec (stem-routes/with-knob-route (current-spec db) (keyword stem) (:id choice) {})
-              request [stem :knob owner unique]]
-          {:db (assoc-in db [:stems :pending] request)
-           :studio/http {:path "/api/patch/save" :body (assoc owner :source (pr-str spec))
-                         :on-success [:stems/knob-saved request (:label choice)]
-                         :on-failure [:stems/knob-failed request]}})))))
+  (fn [{:keys [db] :as coeffects} [_ stem knob]]
+    (when-let [choice (some #(when (= knob (:value %)) %) (patchbay/knob-options db))]
+      (save-stem-patch coeffects
+                       #(stem-routes/with-knob-route % (keyword stem) (:id choice) {})
+                       (str "Saved the " stem " level route to knob " (:label choice) ".")))))
 
-(rf/reg-event-fx :stems/knob-saved
-  (fn [{:keys [db]} [_ [stem _ owner :as request] label]]
-    (when (current-knob-route? db request)
-      {:studio/http {:path "/api/patch/enabled" :body (assoc owner :enabled? true)
-                     :on-success [:stems/knob-enabled request (str stem " level now turns knob " label ".")]
-                     :on-failure [:stems/knob-failed request]}})))
-
-(rf/reg-event-fx :stems/knob-enabled
-  (fn [{:keys [db]} [_ request notice]]
-    (when (current-knob-route? db request)
-      {:dispatch [:stems/routed notice]})))
-
-(rf/reg-event-db :stems/knob-failed
-  (fn [db [_ request error]]
-    (if (current-knob-route? db request)
-      (-> db (assoc-in [:stems :error] (events/error-message error)) (update :stems dissoc :pending))
+(rf/reg-event-db :stems/route-result
+  (fn [db [_ request notice reply]]
+    (if (and request (= request (current-patch-route db)))
+      (let [finished {:owner (:owner request)}]
+        (assoc-in db patch-route-path
+                  (if (and notice (contains? #{:accepted "accepted"} (:status reply)))
+                    (assoc finished :notice notice)
+                    (assoc finished :error (events/error-message reply)))))
       db)))
 
 (rf/reg-event-fx :stems/routed
@@ -138,7 +134,7 @@
 
 (rf/reg-sub :stems/show
   (fn [db _]
-    {:show (:show db) :knobs (patchbay/knob-options db) :spec (current-spec db) :identity (show-identity db)}))
+    {:show (:show db) :knobs (patchbay/knob-options db) :spec (current-spec db) :patch-route (current-patch-route db)}))
 
 (defn- level-text [level-db] (if (number? level-db) (str (.toFixed level-db 1) " dB") "—"))
 
@@ -256,7 +252,7 @@
     :reagent-render
     (fn [s]
       (let [{:keys [subscribers pending error notice]} @(rf/subscribe [:stems/state])
-            {:keys [show knobs spec identity]} @(rf/subscribe [:stems/show])
+            {:keys [show knobs spec patch-route]} @(rf/subscribe [:stems/show])
             audio (:audio s) running? (contains? #{"starting" "running" "stopping"} (:state audio))
             width (js/Number (get-in s [:audio-form :channels]))
             configured (get-in audio [:config :stems])
@@ -276,6 +272,9 @@
            [:div.stem-cards
             (for [stem configured]
               ^{:key (wire (:id stem))}
-              [stem-card stem (feature-of (:id stem)) (get routes (keyword (wire (:id stem)))) show knobs (pending-route? pending identity)])])
+              [stem-card stem (feature-of (:id stem)) (get routes (keyword (wire (:id stem)))) show knobs
+               (or pending (:request-id patch-route))])])
          (when error [:p.connection-error {:role "alert"} error])
-         (when notice [:p.small {:role "status"} notice])]))}))
+         (when notice [:p.small {:role "status"} notice])
+         (when-let [error (:error patch-route)] [:p.connection-error {:role "alert"} error])
+         (when-let [notice (:notice patch-route)] [:p.small {:role "status"} notice])]))}))
