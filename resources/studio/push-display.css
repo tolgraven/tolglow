@@ -279,7 +279,7 @@ body.push-display-page,body.push-display-page #app{width:960px;height:160px;min-
 .push-period-state dt,.push-period-state small {color:#a1b4bf}
 .push-period-state dd {margin:0;font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .push-period-staged {color:#c4f6b0}
-.push-period-matrix {width:100%;height:100%;table-layout:fixed;border-spacing:3px 1px;text-align:center;font:600 10px/1 ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.push-period-matrix {width:100%;height:calc(100% - 11px);table-layout:fixed;border-spacing:3px 1px;text-align:center;font:600 10px/1 ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .push-period-matrix caption,.push-period-matrix th {color:#a1b4bf}
 .push-period-matrix caption {padding-bottom:1px}
 .push-period-matrix th,.push-period-matrix td {padding:0}
