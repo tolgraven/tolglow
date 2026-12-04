@@ -48,12 +48,14 @@
       (composition/save {:id :with-limit :mode :macro :slots [{:cue-id :limit-cue} {:cue-id :other}]})
       (composition/save {:id :without-limit :mode :macro :slots [{:cue-id :other}]})))
 
-(defn- harness []
-  (let [rt (show/create-runtime {:model (live-model) :sink {:send! (fn [_ _])} :workspace-options nil})
-        clock (atom 0)]
-    {:rt rt
-     :tick! (fn [] (show/tick! rt (swap! clock + 25)))
-     :clock clock}))
+(defn- harness
+  ([] (harness (live-model)))
+  ([model]
+   (let [rt (show/create-runtime {:model model :sink {:send! (fn [_ _])} :workspace-options nil})
+         clock (atom 0)]
+     {:rt rt
+      :tick! (fn [] (show/tick! rt (swap! clock + 25)))
+      :clock clock})))
 
 (defn- driven
   "Run f, which waits on the owner, while ticking the owner until it answers."
@@ -193,6 +195,40 @@
           (clear-level-hold! h id)
           (is (refused? (tool! h "set_parameter" {:instance-id id :param "level" :value 1.0})))
           (is (= :accepted (:status (tool! h "set_parameter" {:instance-id id :param "level" :value 0.9}))))))
+      (finally (show/stop! (:rt h))))))
+
+(deftest a-bound-ceiling-and-an-ordinary-parameter-have-separate-admission-rules
+  (let [h (harness (assoc-in (live-model) [:registry :effects :wash :params :detail]
+                            {:type :number :default 0.0 :bounds [0.0 1.0]}))
+        other-agent (assoc agent-source :session-id "conversation-2")]
+    (try
+      (let [id (operator-limit! h)
+            write! (fn [source param value]
+                     (send! h source {:op :param/set :instance-id id :param param :value value}))
+            ramp! (fn [source event-id param value]
+                    (let [ack (send! h source {:op :param/ramp :event-id event-id :instance-id id
+                                              :param param :to value :in {:beats 1/4} :over {:beats 1/4}})]
+                      (is (= :accepted (:status ack)) (pr-str ack)))
+                    (dotimes [_ 12] ((:tick! h)))
+                    (->> (show/schedule (:rt h)) :recent
+                         (filter #(= event-id (:event-id %))) last))]
+        (testing "direct changes and scheduled ramps share the allowance across agent sessions"
+          (is (= :accepted (:status (write! agent-source :detail 0.2))))
+          (is (= :completed (:status (ramp! other-agent "detail-ramp" :detail 0.7))))
+          (is (= [:rejected :rate-limited]
+                 ((juxt :status :code) (write! agent-source :detail 0.9))))
+          (is (= 0.7 (get-in (model h) [:instances id :params :detail]))))
+        (testing "the bound parameter on the same instance still uses the operator's ceiling"
+          (is (= :accepted (:status (write! agent-source :level 0.4))))
+          (is (= :accepted (:status (write! agent-source :level 0.3))))
+          (is (= :completed (:status (ramp! agent-source "limit-ramp" :level 0.2))))
+          (is (= 0.2 (effective h)))
+          (is (refused? (write! other-agent :level 0.25)))
+          (is (refused? (write! agent-source :level 0.6)))
+          (is (= :accepted (:status (write! agent-source :level 0.5))))
+          (is (= 0.5 (effective h)))
+          (is (< (get-in (model h) [:transport :beat]) 4)
+              "Both admission rules were exercised before the bar reset")))
       (finally (show/stop! (:rt h))))))
 
 (deftest rebinding-a-budget-uses-the-current-performer-level
@@ -545,15 +581,40 @@
           checked (filter #{'(admit-bound-message model message applied)} (tree-seq coll? seq cycle))]
       (is (= 1 (count calls)) "The owner applies messages in one place")
       (is (= 1 (count checked)) "and checks each one there")))
-  (testing "inside show.clj only the checking `command` wrapper calls `command*`, and only `command*` calls the reducer"
-    (is (= '#{command command*} (callers "tolglow/show.clj" 'tolglow.show 'command*))
-        "A path switched to command* skips the bound-limit check")
+  (testing "all owner reducer paths check the bound limit, including generated envelope samples"
+    (let [resource "tolglow/show.clj"
+          references (frequencies
+                      (for [form (filter seq? (source-forms resource))
+                            :let [definition? ('#{defn defn-} (first form))
+                                  body (if definition? (drop 2 form) form)
+                                  owner (if definition? (second form) (first form))]
+                            reference (filter '#{command* command-with-budget} (tree-seq coll? seq body))]
+                        [owner reference]))
+          [short-arity checked-arity] (filter seq? (drop 2 (defn-body resource 'command-with-budget)))]
+      (is (= '{[declare command*] 1
+               [command* command*] 1
+               [command-with-budget command*] 1
+               [command-with-budget command-with-budget] 1
+               [command command-with-budget] 1
+               [owner-cycle! command-with-budget] 1}
+             references)
+          "Classify any new direct call or callback that could bypass a guard")
+      (is (some #{'(knobs/advance-envelopes time-ms command-with-budget)}
+                (tree-seq coll? seq (defn-body resource 'owner-cycle!)))
+          "Only generated envelope samples bypass new retarget admission")
+      (is (= '([model payload time-ms] (command-with-budget model payload time-ms nil)) short-arity))
+      (is (= '([model payload time-ms authority]
+               (let [result (command* model payload time-ms authority)]
+                 (budget-policy/guard-result
+                  model (assoc payload :command-id (or (:command-id payload) (get-in result [:ack :command-id]))) result)))
+             checked-arity)
+          "Even generated samples return the bound-limit guard's result"))
     ;; held-refusal uses the domain reducer to record a rejection; it cannot admit a write.
     (doseq [[reducer expected] '{control/apply-command #{}
                                 control/apply-domain-command #{command* held-refusal}
                                 spatial/apply-command #{command*}}]
       (is (= expected (callers "tolglow/show.clj" 'tolglow.show reducer))
-          (str "A direct " reducer " call in show.clj skips `command`'s check"))))
+          (str "A direct " reducer " call in show.clj skips the bound-limit check"))))
   (testing "every caller of the scheduler's submit-command runs the check"
     (let [submitters (callers "tolglow/event_subscribers.clj" 'tolglow.event-subscribers 'submit-command)]
       (is (= '#{submit-command admit-bound-ramp commit-ramp apply-step} submitters)
