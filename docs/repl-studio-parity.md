@@ -637,6 +637,26 @@ its sculpt tool does not offer the personality input on a volume cue. Use the
 from the REPL. Close them when an operator can do each from Studio and read
 the same committed library and cue definition in the REPL.
 
+## Select a saved track profile
+
+In **Connections → Track reference**, choose a show-host registered version
+under **Saved track profile** and press **Apply profile**. The app shows the
+selection from the same status read by the REPL. A changed selection waits for
+fresh trusted observations before using the profile for forecasts.
+
+```clojure
+(require '[tolglow.show :as show])
+
+(show/section-reference-status runtime)
+(let [{:keys [runtime-id epoch]} (show/section-reference-status runtime)]
+  (show/select-section-profile! runtime {:runtime-id runtime-id :expected-epoch epoch
+                                         :profile-id "known-track-v2"}))
+```
+
+Pass `:profile-id nil` to clear the reference. Call `show/section-reference-callbacks`
+to obtain the new observer callbacks after selecting a profile.
+[Register saved profiles](audio-analysis.md#align-the-profile-with-a-running-show)
+
 ## Reconnect a local track reference
 
 Supply the local mpv socket and track catalog in the host's `:section-reference`

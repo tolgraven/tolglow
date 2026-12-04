@@ -1838,6 +1838,32 @@
     (is (true? (get-in refused [:connections :section-reference :override?])))
     (is (nil? (get-in (transition pushed [:connections/close]) [:db :connections :section-reference])))))
 
+(deftest saved-track-selection-uses-registered-id-and-follows-the-pushed-selection
+  (let [reference {:status "aligned" :selected-profile-id "first"
+                   :profiles [{:id "first" :label "First"} {:id "revised" :label "Revised"}]}
+        db (-> base (assoc-in [:show :runtime-id] "reference-host")
+                    (assoc-in [:show :epoch] 5)
+                    (assoc-in [:show :connection-status :section-reference] reference))
+        opened (:db (transition db [:connections/open]))
+        pushed (:db (transition opened [:connections/pushed]))
+        edited (:db (transition pushed [:connections/edit [:profile-choice] "revised"]))
+        action (transition edited [:connections/action :reference-select-profile "revised"])
+        request (get-in action [:fx 0 1])
+        waiting (:db action)
+        receipt (conj (:on-success request) {:status "accepted"})
+        acknowledged (:db (transition waiting receipt))
+        selected (assoc-in acknowledged [:show :connection-status :section-reference :selected-profile-id] "revised")
+        committed (:db (transition selected [:connections/pushed]))]
+    (is (= "/api/section-reference/select-profile" (:path request)))
+    (is (= {:runtime-id "reference-host" :expected-epoch 5 :profile-id "revised"} (:body request)))
+    (is (contains? (get-in waiting [:connections :pending]) :reference-select-profile))
+    (is (nil? (:db (transition (assoc-in waiting [:show :epoch] 6) receipt))))
+    (is (= "first" (get-in acknowledged [:connections :section-reference :selected-profile-id])))
+    (is (= "revised" (get-in committed [:connections :section-reference :selected-profile-id])))
+    (is (nil? (get-in committed [:connections :profile-choice])))
+    (is (nil? (get-in (transition edited [:connections/close]) [:db :connections :profile-choice])))
+    (is (nil? (get-in (transition committed [:connections/action :reference-select-profile ""]) [:fx 0 1 :body :profile-id])))))
+
 (deftest device-refresh-failure-leaves-a-running-stage-operable
   (let [running (-> base
                     (assoc-in [:show :runtime-id] "stage-host")

@@ -196,6 +196,7 @@
 (rf/reg-event-fx :connections/close
   (fn [{:keys [db]} _]
     {:db (update db :connections #(-> (merge defaults %) (assoc :visible? false :pending #{} :sync nil :audio nil :section-reference nil)
+                                      (dissoc :profile-choice)
                                       (update :generation inc)))
      :studio/connections-interest false}))
 (rf/reg-event-db :connections/runtime-change
@@ -225,6 +226,8 @@
       (when (:visible? s)
         (cond-> {:db (update db :connections
                        #(cond-> (assoc % :sync sync :audio audio :section-reference section-reference)
+                          (= (:profile-choice s) (or (:selected-profile-id section-reference) ""))
+                          (dissoc :profile-choice)
                           initialize-sync?
                           (merge {:sync-form-loaded? true
                                   :sync-form (reduce (fn [out k] (update out k (partial merge (get sync-defaults k))))
@@ -274,6 +277,10 @@
                         :arrange ["/api/sync/arrange" {:request-id (str (random-uuid)) :song-beat (js/Number value)}]
                         :source ["/api/sync/source" {:source-id value}]
                         :handoff ["/api/sync/handoff" {:mode value}]
+                        :reference-select-profile ["/api/section-reference/select-profile"
+                                                   {:runtime-id (get-in db [:show :runtime-id])
+                                                    :expected-epoch (get-in db [:show :epoch])
+                                                    :profile-id (not-empty value)}]
                         :reference-reconnect ["/api/section-reference/reconnect"
                                               {:runtime-id (get-in db [:show :runtime-id])
                                                :expected-epoch (get-in db [:show :epoch])}]
@@ -722,8 +729,11 @@
 (defn- status-chip [active? title] [:span.connection-chip {:class (when active? "active")} [:i] title])
 
 (defn- section-reference-panel [s]
-  (let [{:keys [status reason configured? override?]} (:section-reference s)
+  (let [{:keys [status reason configured? override? profiles selected-profile-id]} (:section-reference s)
         pending? (contains? (:pending s) :reference-reconnect)
+        selecting? (contains? (:pending s) :reference-select-profile)
+        selected (or selected-profile-id "")
+        choice (get s :profile-choice selected)
         title (get {"unavailable" "Unavailable" "acquiring" "Acquiring"
                     "aligned" "Aligned" "ambiguous" "Ambiguous" "stale" "Stale"}
                    status "Loading")
@@ -733,17 +743,32 @@
                   "show-changed" "Reconnect for this show session."
                   "session-replaced" "The reference session changed."
                   "expired" "The last matching observation expired."
+                  "no-profile-selected" "Select a saved profile to use as the track reference."
+                  "waiting" "Waiting for a trusted position observation."
+                  "confirming" "Confirming position observations."
+                  "different-recording" "The position source reports a different recording or profile version."
                   "error" "The configured mpv connection is unavailable."
                   (some-> reason name (str/replace "-" " ")))]
-    [:section.panel {:aria-label "Track reference"}
+    [:section.panel.track-reference-panel {:aria-label "Track reference"}
      [:div.panel-top [:span.section-label "TRACK REFERENCE"] [status-chip (= "aligned" status) title]]
      [:div.form-body
-      (when message [:p.small.muted message])
+      (when message [:p.small.muted {:role "status"} message])
       (when override? [:p.small.muted "Patterns suspended"])
-      [:div.button-row
-       [:button#reference-reconnect.button {:type "button" :disabled (or (not configured?) pending?)
-                                            :on-click #(rf/dispatch [:connections/action :reference-reconnect])}
-        (if pending? "Reconnecting…" "Reconnect mpv")]]]]))
+      (if (seq profiles)
+        [:<>
+         [:label "Saved track profile"
+          [:select#reference-profile {:value choice :disabled selecting?
+                                      :on-change #(edit! [:profile-choice] (text %))}
+           [:option {:value ""} "No saved profile"]
+           (for [{:keys [id label]} profiles] ^{:key id} [:option {:value id} label])]]
+         [:div.button-row
+          [:button.button {:type "button" :disabled (or selecting? (= choice selected))
+                           :on-click #(rf/dispatch [:connections/action :reference-select-profile choice])}
+           (if selecting? "Applying…" "Apply profile")]]]
+        [:div.button-row
+         [:button#reference-reconnect.button {:type "button" :disabled (or (not configured?) pending?)
+                                              :on-click #(rf/dispatch [:connections/action :reference-reconnect])}
+          (if pending? "Reconnecting…" "Reconnect mpv")]])]]))
 
 (defn- clock-panel [s]
   (let [transport @(rf/subscribe [:studio/transport])
