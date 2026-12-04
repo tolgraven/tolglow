@@ -1,0 +1,33 @@
+{
+  "checks": {
+    "the 64 cells mount on disclosure and unmount on collapse": true,
+    "keyboard selection and exact Transit owner readback": {
+      "beats": {
+        "numerator": "1",
+        "denominator": "3"
+      }
+    },
+    "Cancel discards the draft with no owner edit": true,
+    "an open editor follows the shared REPL command": {
+      "bars": 2
+    },
+    "the caption stays fully visible while the grid scrolls": {
+      "scroll": 111,
+      "left": 0,
+      "right": 194
+    },
+    "390 px touch matrix reaches the far corner and commits 8 beats over a half cycle": {
+      "fit": {
+        "page": 0,
+        "editor": 0,
+        "grid": 111,
+        "targetWidth": 44,
+        "targetHeight": 44
+      },
+      "period": {
+        "beats": 16
+      }
+    }
+  },
+  "result": "pass"
+}
