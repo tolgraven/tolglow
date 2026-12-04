@@ -355,6 +355,7 @@
                                         (:frame-revision audition) (assoc :frame-revision (:frame-revision audition)))))
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
+            :agent-rate-limits (retargets/projection model)
             :operator-history (operator-history/project (:id runtime) model)
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
             :history-command-outcomes (:history-command-outcomes snapshot [])
@@ -1241,6 +1242,7 @@
    (let [result (command-with-budget model payload time-ms authority)
          command-id (get-in result [:ack :command-id])
          destination (when (and charge-retarget? (= :accepted (get-in result [:ack :status]))
+                                (not (:replayed? result))
                                 (#{:param/set :param/nudge} (:op payload))
                                 (human-holds/agent-source? (:source payload))
                                 (not (human-write? payload authority)))
@@ -1248,7 +1250,7 @@
      (if (and destination (subscribers/parameter-retarget? model (:model result) destination))
        (let [{updated :model :keys [refusal]} (retargets/admit model (:model result) destination)]
          (if refusal
-           {:model model :events []
+           {:model (retargets/record-refusal model (:source payload) command-id) :events []
             :ack (merge (select-keys model [:show-id :epoch :revision])
                         {:command-id command-id :status :rejected :code :rate-limited
                          :message "Agent parameter retarget limit reached for this bar" :details refusal})}

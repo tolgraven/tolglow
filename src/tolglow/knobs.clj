@@ -1379,7 +1379,9 @@
                                             (into (vec (mapcat :destinations moves)) destinations))
               :else {:model after})]
         (if rejected
-          {:model model :events []
+          {:model (cond-> model
+                    (= :rate-limited (:code rejected)) (retargets/record-refusal source base))
+           :events []
            :ack (merge (select-keys model [:show-id :epoch :revision])
                        (select-keys rejected [:code :message :details])
                        {:command-id base :status :rejected})}

@@ -1370,7 +1370,8 @@
            (or (= :param/ramp op) (parameter-retarget? before after destination)))
     (let [{:keys [model refusal]} (retargets/admit before after destination)]
       (if refusal
-        (update-in before [::yields :entries] (fnil conj []) (assoc refusal :reason :rate-limited))
+        (-> (retargets/record-refusal before (run-source run))
+            (update-in [::yields :entries] (fnil conj []) (assoc refusal :reason :rate-limited)))
         model))
     after))
 
