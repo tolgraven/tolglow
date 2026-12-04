@@ -411,42 +411,54 @@
     (:encoder :button) [:cc (bit-and (first bytes) 0x0f) (second bytes)]
     nil))
 
-(defn capture-layout!
-  "Prompt for each control in plan and record the first matching message it
-  sends. Repeats of an already captured address are ignored, so a bounced pad
-  cannot be learned twice. Settling has a fixed deadline even if the device
-  keeps sending messages. Returns {:layout .. :samples .. :skipped ..}.
-  operator is {:prompt! (fn [item index total])}; replay operators emit the
-  device bytes from prompt!."
-  [{:keys [transport plan operator timeout-ms settle-ms] :or {timeout-ms 30000 settle-ms 250}}]
-  (let [queue (LinkedBlockingQueue.)
-        handle ((:open! transport) #(.put queue (vec %)))
-        deadline-after (fn [ms] (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS ms)))
-        poll-before! (fn [deadline]
-                       (let [remaining (- deadline (System/nanoTime))]
-                         (when (pos? remaining) (.poll queue remaining TimeUnit/NANOSECONDS))))
-        drain! (fn [ms]
-                 (let [deadline (deadline-after ms)]
-                   (loop [] (when (poll-before! deadline) (recur)))
-                   (.clear queue)))]
+(defn- capture-nanos [] (System/nanoTime))
+
+(defn- capture-control! [receive-slot item used prompt! timeout-ms]
+  (let [sample (promise)
+        expected (expected-type (:kind item))]
+    ;; A callback already in flight keeps this prompt's slot even if the next
+    ;; prompt is armed before it finishes. Settling has no active slot.
+    (vreset! receive-slot
+             (fn [bytes]
+               (when-not (realized? sample)
+                 (let [received-at (capture-nanos)]
+                   (when (and (expected (channel-type bytes))
+                              (not (contains? used (address-of item bytes))))
+                     (deliver sample [received-at (vec bytes)]))))))
     (try
-      (drain! 50)
+      (prompt!)
+      (when (pos? timeout-ms)
+        (let [deadline (+ (capture-nanos) (.toNanos TimeUnit/MILLISECONDS timeout-ms))
+              [received-at bytes] (deref sample (long timeout-ms) nil)]
+          (when (and received-at (< received-at deadline))
+            bytes)))
+      (finally (vreset! receive-slot nil)))))
+
+(defn capture-layout!
+  "Prompt for each control and retain only the first matching new address.
+  Input is admitted just before the prompt callback, including any bytes
+  sent during that callback. The capture deadline starts when it returns.
+  Input received during settling is ignored. Returns {:layout .. :samples .. :skipped ..}.
+  operator is {:prompt! (fn [item index total])}."
+  [{:keys [transport plan operator timeout-ms settle-ms] :or {timeout-ms 30000 settle-ms 250}}]
+  (let [total (count plan)
+        receive-slot (volatile! nil)
+        handle ((:open! transport)
+                (fn [bytes]
+                  (when-let [receive! @receive-slot]
+                    (receive! bytes))))]
+    (try
+      (.sleep TimeUnit/MILLISECONDS 50)
       (loop [items (map-indexed vector plan) layout {} samples [] skipped []]
         (if-let [[index item] (first items)]
-          (do ((:prompt! operator) item index (count plan))
-              (let [deadline (deadline-after timeout-ms)
-                    bytes (loop []
-                            (let [message (poll-before! deadline)]
-                              (cond (nil? message) nil
-                                    (and ((expected-type (:kind item)) (channel-type message))
-                                         (not (contains? (used-addresses layout) (address-of item message))))
-                                    message
-                                    :else (recur))))]
-                (drain! settle-ms)
-                (if bytes
-                  (recur (rest items) (capture-sample layout item bytes)
-                         (conj samples (assoc (select-keys item [:kind :id]) :bytes (hex bytes))) skipped)
-                  (recur (rest items) layout samples (conj skipped (select-keys item [:kind :id]))))))
+          (let [prompt! #((:prompt! operator) item index total)
+                bytes (capture-control! receive-slot item (used-addresses layout) prompt! timeout-ms)
+                control (select-keys item [:kind :id])]
+            (.sleep TimeUnit/MILLISECONDS settle-ms)
+            (if bytes
+              (recur (rest items) (capture-sample layout item bytes)
+                     (conj samples (assoc control :bytes (hex bytes))) skipped)
+              (recur (rest items) layout samples (conj skipped control))))
           {:layout layout :samples samples :skipped skipped}))
       (finally ((:close! transport) handle)))))
 
