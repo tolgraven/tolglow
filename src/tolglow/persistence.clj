@@ -55,6 +55,7 @@
             [tolglow.rig.pixel-storage :as pixel-storage]
             [tolglow.event-subscribers :as event-subscribers]
             [tolglow.human-holds :as human-holds]
+            [tolglow.integrations.live-capture :as live-capture]
             [tolglow.integrations.live-devices :as live-devices]
             [tolglow.integrations.live-sync :as live-sync]
             [tolglow.repl.sessions :as repl-manager]
@@ -419,6 +420,7 @@
     (get-in model [:integrations :fixtures]) (update-in [:integrations :fixtures] fixture-service/validate-state)
     (get-in model [:integrations :sync]) (update-in [:integrations :sync] live-sync/validate-state)
     (get-in model [:integrations :repl]) (update-in [:integrations :repl] repl-manager/validate-state)
+    (get-in model live-capture/saved-path) (update-in live-capture/saved-path live-capture/validate-saved)
     (contains? model :reactive) (update :reactive reactive-registry/validate-registry)))
 
 (defn validate-model
