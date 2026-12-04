@@ -1,0 +1,67 @@
+
+Testing afterglow.control.bindings-test
+
+Testing afterglow.control.bounded-test
+
+Testing afterglow.control.categories-test
+
+Testing afterglow.control.clock-test
+
+Testing afterglow.control.codecs.midi-test
+
+Testing afterglow.control.codecs.mpe-test
+
+Testing afterglow.control.codecs.osc-test
+
+Testing afterglow.control.codecs.push-2-test
+
+Testing afterglow.control.codecs.push-3-test
+
+Testing afterglow.control.codecs.x-touch-test
+
+Testing afterglow.control.devices.active-cue-grid-test
+
+Testing afterglow.control.devices.mpe-test
+
+Testing afterglow.control.devices.osc-transport-parity-test
+
+Testing afterglow.control.devices.push-2-test
+
+Testing afterglow.control.devices.push-3-cue-gestures-test
+
+Testing afterglow.control.devices.push-3-display-test
+
+Testing afterglow.control.devices.push-3-test
+
+Testing afterglow.control.devices.push-cue-gesture-test
+
+Testing afterglow.control.devices.push-view-test
+
+Testing afterglow.control.devices.session-test
+
+Testing afterglow.control.devices.transports-test
+
+Testing afterglow.control.devices.x-touch-test
+
+Testing afterglow.control.edit-history-test
+
+Testing afterglow.control.model-test
+
+Testing afterglow.control.parameter-edit-test
+
+Testing afterglow.control.quantization-test
+
+Testing afterglow.control.resolution-test
+
+Testing afterglow.control.sensors-test
+
+Testing afterglow.control.system-test
+
+Testing afterglow.control.views-test
+
+Ran 357 tests containing 29985 assertions.
+0 failures, 0 errors.
+Checked definition spacing in 276 Clojure files.
+[codex/grid-due-receipt-sort-918 549c47ba0e] Compare grid cue receipts without temporary sort keys
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+549c47ba0e54bdc1fe2990fd38d73ccd5c22fda2

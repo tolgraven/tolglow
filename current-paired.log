@@ -1,0 +1,11 @@
+Tolglow d6778384d94686b38e1a1dce8215c16886d09552
+Afterglow 549c47ba0e54bdc1fe2990fd38d73ccd5c22fda2
+
+Testing tolglow.cue-timing-host-test
+
+Testing tolglow.launch-burst-test
+
+Testing tolglow.launch-admission-test
+
+Ran 31 tests containing 4829 assertions.
+0 failures, 0 errors.
