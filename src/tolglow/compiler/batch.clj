@@ -3,6 +3,7 @@
   Compiler plans are immutable; each evaluation owns its new result arrays."
   (:require [afterglow.render.ir :as ir]
             [afterglow.runtime :as runtime]
+            [afterglow.runtime.faults :as faults]
             [afterglow.runtime.keyframes :as keyframes]
             [afterglow.runtime.reuse :as reuse]
             [afterglow.time :as time]
@@ -295,7 +296,7 @@
   Responses work unchanged: (comp (compile-effect definition fixtures)
   response-middleware). The canonical model's parameters are not modified."
   ([definition fixtures] (build-effect definition fixtures {}))
-  ([definition fixtures {:keys [enabled? prepare-group bind-pure coordinate-classes?]
+  ([definition fixtures {:keys [enabled? prepare-group bind-pure coordinate-classes? ::look?]
                          :or {enabled? true coordinate-classes? true}}]
    (validate-rig! fixtures)
    (when-not (instance? Boolean enabled?) (fail! [:enabled?] "Batch selection must be boolean"))
@@ -314,14 +315,15 @@
                    (some :video outputs) (conj :video)
                    (:shader plan) (conj :shader))]
      (if (seq reasons)
-       (vary-meta (compiler/compile-effect definition bind-pure
-                    (when (matching/active? definition) (matching/prepare fixtures selected))
-                    (when enabled? fixtures))
-         merge {:backend :ordinary :fallback-reasons reasons})
+       (when-not look?
+         (vary-meta (compiler/compile-effect definition bind-pure
+                      (when (matching/active? definition) (matching/prepare fixtures selected))
+                      (when enabled? fixtures))
+           merge {:backend :ordinary :fallback-reasons reasons}))
        (let [groups (output-groups selected-outputs {:prepare-group prepare-group :bind-pure bind-pure
                                                             :coordinate-classes? coordinate-classes?})
              fixture-index (when block-plan (blocks/fixture-index fixtures))
-             scalar-step (compiler/compile-effect definition bind-pure nil fixtures)
+             scalar-step (when-not look? (compiler/compile-effect definition bind-pure nil fixtures))
              expand-gradients (gradient/expander gradients)
              envelope-attributes (set envelope-attributes)]
          (with-meta
@@ -354,7 +356,7 @@
                    exact? (exact-environment? numeric env)
                    blocks (if (or done? exact?) []
                               (mapv #(contribution % env envelope-result envelope-attributes (:hdr? frame)) groups))]
-               (if exact? (scalar-step context)
+               (if exact? (if look? ::scalar-required (scalar-step context))
                    (-> context
                        (blocks/observed block-plan env frame fixture-index)
                        (assoc :state (if done? state (blocks/with-phases state env)) :done? done?)
@@ -468,3 +470,60 @@
   ([fixtures options]
    (validate-rig! fixtures)
    (fn [definition] (compile-effect definition fixtures options))))
+
+(defn- plain-look-expression? [expression]
+  (cond
+    (float? expression) true
+    (vector? expression) (every? float? expression)
+    (map? expression)
+    (case (:op expression)
+      :const (let [value (:value expression)]
+               (or (float? value) (and (vector? value) (every? float? value))))
+      (:param :position :bar) true
+      (:add :multiply :divide :sin :vec3)
+      (and (vector? (:args expression)) (every? plain-look-expression? (:args expression)))
+      false)
+    :else false))
+
+(defn- plain-look-program? [{:keys [outputs] :as definition}]
+  ;; Keep exact world geometry, ordered/duplicate writes, authored samplers
+  ;; and special effect programs on the same compiler as the raw forecast.
+  (and (map? outputs) (seq outputs)
+       (every? #{:color :dimmer :red :green :blue :white} (keys outputs))
+       (not-any? #(contains? definition %) [:blocks :keyframes :layer :reactive :shader :spatial-volume])
+       (not (matching/active? definition))
+       (every? plain-look-expression? (vals outputs))))
+
+(defn- compile-look-program [definition fixtures]
+  (let [scalar (delay (compiler/compile-effect definition))
+        typed (try
+                (build-effect definition fixtures {::look? true})
+                (catch Throwable error
+                  (when-not (faults/recoverable? error) (throw error))))]
+    (if (= :batch (:backend (meta typed)))
+      (let [scalar-sample (fn [context] (@scalar context))
+            step (with-meta
+                   (fn [context]
+                     (let [result (try (typed context)
+                                       (catch Throwable error
+                                         (if (faults/recoverable? error)
+                                           ::scalar-required
+                                           (throw error))))]
+                       (if (= ::scalar-required result) (scalar-sample context) result)))
+                   (meta typed))]
+        (cond-> step
+          (compiler/predictable-outputs? definition) (keyframes/predictable scalar-sample)))
+      @scalar)))
+
+(defn look-compiler
+  "Compiler for one measured-look reader on a captured patch. Reuse plans for
+  eligible admitted programs during this request. The scalar compiler handles
+  other programs and predictive samples with the raw forecast's diagnostics."
+  [fixtures programs]
+  (let [plans (into {} (comp (filter plain-look-program?)
+                            (map (fn [program] [program (delay (compile-look-program program fixtures))])))
+                    programs)]
+    (fn [definition]
+      (if-let [plan (get plans definition)]
+        @plan
+        (compiler/compile-effect definition)))))

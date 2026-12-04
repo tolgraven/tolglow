@@ -10,6 +10,7 @@
             [tolglow.aim-paths :as aim-paths]
             [tolglow.automation.prediction-inputs :as prediction-inputs]
             [tolglow.compiler :as compiler]
+            [tolglow.compiler.batch :as batch]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.effects.state-migration :as state-migration]
             [tolglow.modulation :as modulation]
@@ -45,14 +46,14 @@
               [initial start-offset] (map-indexed vector cues)))))
 
 (defn- evaluate-sample [model patch standby-block background sample-clock sample-time
-                       {:keys [params priorities output master authored-response frame-inputs] :as capture}
+                       {:keys [params priorities output master authored-response frame-inputs compile-effect] :as capture}
                        hdr-options]
   (let [modulation-inputs (when (seq params) (modulation/middleware params))
         inputs (if (and authored-response modulation-inputs)
                  (comp authored-response modulation-inputs)
                  (or authored-response modulation-inputs))
         compile-step (fn [definition]
-                       (let [step (compiler/compile-effect definition)]
+                       (let [step ((or compile-effect compiler/compile-effect) definition)]
                          (state-migration/attach nil definition
                            (if inputs
                              (keyframes/with-inputs step inputs {:preserve-time-invariance? true})
@@ -113,7 +114,13 @@
       (some #(and (= :effect/failed (:type %)) (proposed (:cue-id %))) fault-events)
       (assoc ::failed? true))))
 
-(defn- timeline-frame [model patch cues {:keys [frame-inputs priority-state] :as capture} offsets]
+(defn- look-compiler [fixtures instances]
+  ;; The renderer selects a composition path for native layers as a group.
+  (when-not (some #(or (get-in % [:definition :layer]) (get-in % [:source :native-layer])) instances)
+    (batch/look-compiler fixtures
+                         (map #(engine/launch-program (:definition %) (:targets %)) instances))))
+
+(defn- timeline-frame [model patch cues {:keys [frame-inputs priority-state] :as capture} offsets look?]
   (let [clock (time/frame-clock model)
         ticks (prediction-inputs/sample-times clock offsets)
         _ (prediction-inputs/validate-capture! model cues capture)
@@ -127,6 +134,8 @@
                                        {:code :forecast-effect-failed :cue-id (:cue-id fault)})))
                      result))
         _ (prediction-inputs/validate-instances! initial frame-inputs)
+        inputs (cond-> inputs
+                 look? (assoc :compile-effect (look-compiler (:fixtures patch) (vals (:instances initial)))))
         launch (prediction-inputs/launch-modulation initial clock inputs (seq cues))
         first-frame (assoc (evaluate (:model launch) clock (assoc inputs :params (:params launch)))
                            :samples {:priorities priority-state})]
@@ -149,6 +158,31 @@
   ([model patch cues time-ms standby-block options]
    (sample-frame model patch cues time-ms standby-block nil options)))
 
+(defn- forecast-frame
+  [{:keys [model resolved-param-overrides parameter-samples output status ::frame-master ::authored-response
+            ::owner-inputs ::ramp-params]}
+   cues {:keys [fixtures compiled]} options look?]
+  (when (or (:error status) (nil? output) (nil? frame-master)
+            (and (contains? options :offsets) (nil? owner-inputs)))
+    (throw (ex-info "A newly rendered owner frame is required for a forecast"
+                    {:code :forecast-snapshot-unavailable
+                     :reason (if (:error status) :frame-render-failed :awaiting-committed-frame)})))
+  (let [committed-fixtures (get-in model [:rig :fixtures] [])
+        patch (or (when (identical? fixtures committed-fixtures) compiled)
+                  (render/compile-patch committed-fixtures))
+        capture {:params resolved-param-overrides
+                 :priorities (:priority-overrides parameter-samples)
+                 :output output :master frame-master}]
+    (if (contains? options :offsets)
+      (timeline-frame model patch cues
+                      (assoc capture :frame-inputs owner-inputs :ramp-params ramp-params
+                             :waveform-params (:overrides parameter-samples)
+                             :spatial-params (:spatial-overrides parameter-samples)
+                             :priority-state (:priorities parameter-samples))
+                      (:offsets options) look?)
+      (sample-frame model patch cues (:time-ms model 0.0) nil
+                    (assoc capture :authored-response authored-response) nil))))
+
 (defn committed-frame
   "Forecast from one owner snapshot, holding existing revisions and their
   resolved inputs fixed. Prospective launches use their requested parameters.
@@ -157,26 +191,10 @@
   forecast frame. A patch cache is used only for the snapshot's fixture vector."
   ([snapshot cues] (committed-frame snapshot cues nil))
   ([snapshot cues patch-cache] (committed-frame snapshot cues patch-cache nil))
-  ([{:keys [model resolved-param-overrides parameter-samples output status ::frame-master ::authored-response
-            ::owner-inputs ::ramp-params]}
-    cues {:keys [fixtures compiled]} options]
-   (when (or (:error status) (nil? output) (nil? frame-master)
-             (and (contains? options :offsets) (nil? owner-inputs)))
-     (throw (ex-info "A newly rendered owner frame is required for a forecast"
-                     {:code :forecast-snapshot-unavailable
-                      :reason (if (:error status) :frame-render-failed :awaiting-committed-frame)})))
-   (let [committed-fixtures (get-in model [:rig :fixtures] [])
-         patch (or (when (identical? fixtures committed-fixtures) compiled)
-                   (render/compile-patch committed-fixtures))
-         capture {:params resolved-param-overrides
-                  :priorities (:priority-overrides parameter-samples)
-                  :output output :master frame-master}]
-     (if (contains? options :offsets)
-       (timeline-frame model patch cues
-                       (assoc capture :frame-inputs owner-inputs :ramp-params ramp-params
-                              :waveform-params (:overrides parameter-samples)
-                              :spatial-params (:spatial-overrides parameter-samples)
-                              :priority-state (:priorities parameter-samples))
-                       (:offsets options))
-       (sample-frame model patch cues (:time-ms model 0.0) nil
-                     (assoc capture :authored-response authored-response) nil)))))
+  ([snapshot cues patch-cache options]
+   (forecast-frame snapshot cues patch-cache options false)))
+
+(defn committed-look-frame
+  "Run the measured-look reader on a copy at the captured clock and offsets."
+  [snapshot cues patch-cache options]
+  (forecast-frame snapshot cues patch-cache (merge {:offsets []} options) true))
