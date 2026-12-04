@@ -1,0 +1,5 @@
+3ce6d505e07a3b693cffc1e04394e2ac625728413ac9d2b688cbf540c0699555  src/tolglow/audio/shape.clj
+c10224ba7e1ef59cdba19c8ec3a32774100b67445c3a30a46d1b7e101934add2  src/tolglow/audio/shape_worker.clj
+039c641f0dd774690917088b59e811765d7fc759c9410de93b63079e385fe0d2  src/tolglow/audio/fixtures.clj
+b3c6b4436481f51fa0cfc79aa1c77cf7bcc4a2319ff65ebf17457f060c8aea4b  src/candidate/shape.clj
+757e602b54c0757e453660ee155d119ff40638a858734b2af10950eec39aa2f9  src/afterglow/time.clj

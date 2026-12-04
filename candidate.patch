@@ -1,0 +1,15 @@
+--- a/src/tolglow/audio/shape.clj
++++ b/src/tolglow/audio/shape.clj
+@@ -225,5 +225,10 @@
+-      (let [d (fn [lag] (difference values span lag))
+-            best (apply min-key d (range low (inc high)))]
++      (let [lags (range low (inc high))
++            ;; Cache the same scores for selection and interpolation.
++            scores (double-array (count lags))
++            _ (dotimes [i (alength scores)]
++                (aset-double scores i (difference values span (+ low i))))
++            d (fn [lag] (aget scores (int (- lag low))))
++            best (apply min-key d lags)]
+         (if (or (= best low) (= best high))
+           (double best)
+           (let [left (d (dec best)) center (d best) right (d (inc best))
