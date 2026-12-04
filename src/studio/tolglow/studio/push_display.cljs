@@ -9,6 +9,7 @@
             [tolglow.studio.page-overview :as pages]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.param-visualization :as visualization]
+            [tolglow.surface.waveform-picker-display :as waveform-picker]
             [tolglow.visualization.parameter-views :as views]))
 
 (defn- saved-show-catalog [catalog]
@@ -65,11 +66,14 @@
                                        :cells (mapv #(select-keys % [:position :label :selected?])
                                                     (take 16 (:cells overlay))))
                                 (#{:waveform-period "waveform-period"} (:layout overlay))
-                                (assoc (select-keys overlay [:layout :title :current-period :pending-period])
-                                       :beats (vec (take 8 (:beats overlay)))
-                                       :cycles (vec (take 8 (:cycles overlay)))
-                                       :cells (mapv #(select-keys % [:position :label :selected?])
-                                                    (take 64 (:cells overlay))))
+                                (cond-> (assoc (select-keys overlay [:layout :title :mode :next-mode :current-period
+                                                                    :pending-period :shape-name :current-shape :pending-shape])
+                                               :beats (vec (take 8 (:beats overlay)))
+                                               :cycles (vec (take 8 (:cycles overlay)))
+                                               :cells (mapv #(select-keys % [:position :label :selected?])
+                                                            (take 64 (:cells overlay))))
+                                  (contains? overlay :rows) (assoc :rows (vec (take 8 (:rows overlay))))
+                                  (contains? overlay :modes) (assoc :modes (vec (take 3 (:modes overlay)))))
                                 (#{:xyz-pads "xyz-pads"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
                                        :coordinates (vec (take 3 (:coordinates overlay)))
@@ -463,29 +467,43 @@
                :aria-label (when selected? (str label ", current"))}
          (or label "—")])]]))
 
-(defn- waveform-period-overlay [{:keys [title beats cycles current-period pending-period cells]}]
-  (let [by-position (into {} (map (juxt :position identity)) cells)]
-    [:section.push-waveform-period {:aria-label "LFO period pad picker"}
+(defn- waveform-period-overlay
+  [{:keys [title beats current-period pending-period current-shape pending-shape cells] :as overlay}]
+  (let [{:keys [heading columns-label rows-label rows shape-label fixed-shape? button-label]} (waveform-picker/panel overlay)
+        by-position (into {} (map (juxt :position identity)) cells)]
+    [:section.push-waveform-period {:aria-label (str heading " pad picker")}
      [:div.push-period-state
-      [:h2 "LFO period"]
-      [:span.push-period-target {:title title} title]
-      [:dl
-       [:dt "Current"] [:dd current-period]
-       [:dt "Staged"] [:dd.push-period-staged (or pending-period "Choose a pad")]]
-      [:small "Period · Apply   /   Lift encoder · Cancel"]]
+      [:h2 heading]
+      [:div.push-period-context
+       [:span.push-period-target {:title title} title]
+       (when fixed-shape? [:small "Shape fixed"])]
+      (if shape-label
+        [:table.push-period-readout {:aria-label "Current and staged period and shape"}
+         [:thead [:tr [:td] [:th {:scope "col"} "Period"] [:th {:scope "col"} shape-label]]]
+         [:tbody
+          [:tr [:th {:scope "row"} "Current"] [:td current-period] [:td (or current-shape "—")]]
+          [:tr.push-period-staged [:th {:scope "row"} "Staged"]
+           [:td (or pending-period "Choose a pad")] [:td (or pending-shape "—")]]]]
+        [:dl
+         [:dt "Current"] [:dd current-period]
+         [:dt "Staged"] [:dd.push-period-staged (or pending-period "Choose a pad")]])
+      [:small (str "Period · " button-label "   /   Lift encoder · Cancel")]]
      [:table.push-period-matrix {:aria-label "Beats per cycle"}
-      [:caption "Beats"]
-      [:thead [:tr [:th {:scope "col"} "Cycles"]
+      [:caption columns-label]
+      [:thead [:tr [:th {:scope "col"} rows-label]
                (for [[column beat] (map-indexed vector beats)]
                  ^{:key column} [:th {:scope "col"} beat])]]
       [:tbody
-       (for [[row cycle] (map-indexed vector cycles)]
-         ^{:key row} [:tr [:th {:scope "row"} cycle]
+       (for [[row axis-value] (map-indexed vector rows)]
+         ^{:key row} [:tr [:th {:scope "row"} axis-value]
                       (for [column (range (count beats))
                             :let [{:keys [label selected?]} (get by-position [column (- 7 row)])]]
                         ^{:key column}
                         [:td {:class (cond selected? "selected" (nil? label) "unavailable")
-                              :aria-label (cond selected? (str label " beats per cycle, staged")
+                              :aria-label (cond selected? (str label (if (= "1" label) " beat" " beats") " per cycle, "
+                                                               (when (= "Beats per cycle" columns-label)
+                                                                 (str rows-label " " axis-value ", "))
+                                                               "staged")
                                                 (nil? label) "Unavailable pad")}
                          (or label "—")])])]]]))
 

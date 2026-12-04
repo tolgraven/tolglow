@@ -93,6 +93,34 @@
     (doseq [invalid ["0/3" "1/0" "1/-3" "1/"]]
       (is (thrown? js/Error (source/binding-config (assoc form :period invalid)))))))
 
+(deftest the-shape-grid-stages-one-exact-input-with-its-beat-period
+  (let [one-third (transit/->BeatFraction "1" "3")
+        two-thirds (transit/->BeatFraction "2" "3")
+        opened (source/draft {} 0 {:waveform :pulse :period {:beats 4}
+                                  :inputs {:duty 0.5 :slope 0.25} :phase 0.2})
+        width (source/choose-shape opened :width [1 3])
+        both (source/choose-shape width :slope [1 5])
+        axes {:width {:input :duty} :slope {:input :slope}}]
+    (is (= "2" (:period width)))
+    (is (= :beats (:unit width)))
+    (is (= {:duty one-third :slope 0.25} (:inputs width)))
+    (is (= {:duty one-third :slope two-thirds} (:inputs both)))
+    (is (= {:period {:beats 2} :inputs {:duty one-third}}
+           (source/update-binding opened width axes)))
+    (is (= {:inputs {:duty one-third}}
+           (source/update-binding (assoc opened :period "2") width axes)))
+    (is (= (source/binding-config both) (source/update-binding opened both axes)))
+    (is (= (source/binding-config width) (source/update-binding opened width)))
+    (is (= (source/binding-config (assoc width :phase "0.4"))
+           (source/update-binding opened (assoc width :phase "0.4") axes)))
+    (let [binding (source/update-binding opened width axes)
+          request (:studio/http (source/request {:show {:runtime-id "studio" :epoch 2}}
+                                                "bind" "2:1" :level binding "exact-width"
+                                                {:update? true :owner ["studio" 2] :expected-source [[2 3] :pulse]}))
+          payload (transit/decode (transit/encode (:body request)))]
+      (is (= [[2 3] :pulse] (:expected-source payload)))
+      (is (= binding (:binding payload))))))
+
 (deftest a-binding-request-retains-its-show-and-locks-only-its-own-control
   (let [db {:show {:runtime-id "studio" :epoch 2}}
         result (source/request db "bind" "2:1" :level {:type :lfo} "attach")]

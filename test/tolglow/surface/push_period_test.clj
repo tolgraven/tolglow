@@ -41,10 +41,12 @@
                      :button-bindings {:note :variation/cycle}}
                     settings))))
 
-(defn- pad-message [device-family [x y :as position] pressed?]
-  (case device-family
-    :push-2 [(if pressed? 0x90 0x80) (push-2-midi/pad-note x y) (if pressed? 127 0)]
-    :push-3 [(if pressed? 0x93 0x83) (get-in layout [:pads position :note]) (if pressed? 127 0)]))
+(defn- pad-message
+  ([device-family position pressed?] (pad-message device-family layout position pressed?))
+  ([device-family layout [x y :as position] pressed?]
+   (case device-family
+     :push-2 [(if pressed? 0x90 0x80) (push-2-midi/pad-note x y) (if pressed? 127 0)]
+     :push-3 [(if pressed? 0x93 0x83) (get-in layout [:pads position :note]) (if pressed? 127 0)])))
 
 (defn- button-messages [device-family]
   (case device-family
@@ -64,11 +66,13 @@
     :push-2 (#'capture/refresh! harness id device)
     :push-3 (#'capture/refresh-3! harness device)))
 
-(defn- prepared [harness]
-  (let [instance (:instance-id (#'capture/submit! harness {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}}))]
-    (is (string? instance))
-    (is (= :accepted (:status (binding! harness instance :a initial-binding))))
-    instance))
+(defn- prepared
+  ([harness] (prepared harness initial-binding))
+  ([harness binding]
+   (let [instance (:instance-id (#'capture/submit! harness {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}}))]
+     (is (string? instance))
+     (is (= :accepted (:status (binding! harness instance :a binding))))
+     instance)))
 
 (deftest native-period-picker-stages-and-applies-the-exact-shared-ratio
   (doseq [[device-family settings] [[:push-2 {}]
@@ -94,6 +98,7 @@
             (emit! [0x90 0 127])
             (period!)
             (is (= :waveform-period (:layout (frame))))
+            (is (= [:cycles [:cycles] nil] ((juxt :mode :modes :next-mode) (frame))))
             (is (= "4 beats" (:current-period (frame))))
             (is (= ["1/4" "1/2" "1" "2" "3" "4" "6" "8"] (:cycles (frame))))
             (is (= (if (= :push-2 device-family) 64 2) (count (:cells (frame))))
@@ -159,6 +164,110 @@
               (is (= {:beats 8} (:period (current))) "A rebind invalidates the presented draft")
               (is (= 0.2 (:from (current))))
               (is (= previous-apply (push/period-receipt device))))
+            (emit! [0x80 0 0])
+            (is (empty? (:errors (session/snapshot device)))))
+          (finally (show/stop! runtime)))))))
+
+(deftest both-push-profiles-pick-width-and-slope-with-the-period-button
+  (doseq [[device-family settings] [[:push-2 {}]
+                                    [:push-3 {:expression-mode :poly-aftertouch}]
+                                    [:push-3 {:expression-mode :mono-aftertouch}]]]
+    (testing (str [device-family settings])
+      (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)
+            id "pulse-shape"
+            width-pad [3 4]
+            slope-pad [0 2]
+            shape-layout (update layout :pads assoc
+                                 width-pad {:channel 3 :note 14}
+                                 slope-pad {:channel 3 :note 15})
+            emit! (partial input! id)
+            buttons (button-messages device-family)
+            [press release] buttons
+            period! #(pair! emit! buttons)
+            pad! (fn [position down?] (emit! (pad-message device-family shape-layout position down?)))
+            wrong-channel #(update % 0 bit-xor 1)
+            frame #(get (#'capture/view h id) :pad-overlay)
+            present #(present! h device-family id)
+            pulse (assoc initial-binding :waveform :pulse :phase 1/8 :phase-reference :transport
+                                          :inputs {:duty 1/4 :slope 0})
+            ledger (if (= :push-2 device-family) :pad-overlay-pressed :pad-overlay-pads)]
+        (try
+          (let [instance (prepared h pulse)
+                device (connect! h device-family id (cond-> settings (= :push-3 device-family) (assoc :layout shape-layout)))
+                current #(current-binding h instance :a)
+                original (current)
+                local #(:local (session/snapshot device))]
+            (refresh! h device-family id device)
+            (emit! [0x90 0 127] press)
+            (present)
+            (is (= [:cycles [:cycles :width :slope] :width]
+                   ((juxt :mode :modes :next-mode) (frame))))
+            (emit! (wrong-channel release) press)
+            (is (= :cycles (:mode (frame))) "An unrelated CC channel cannot release Period")
+            (emit! release)
+            (period!)
+            (is (= [:width :slope "Pulse width" "25%"]
+                   ((juxt :mode :next-mode :shape-name :current-shape) (frame))))
+            (pad! fractional-pad true)
+            (pad! fractional-pad false)
+            (is (nil? (:pending-period (frame))) "A new axis requires its own presentation")
+            (present)
+            (pad! fractional-pad true)
+            (is (= 1 (count (get (local) ledger))))
+            (emit! (wrong-channel (pad-message device-family fractional-pad false)))
+            (is (= 1 (count (get (local) ledger))) "An unrelated note channel cannot release the pad")
+            (pad! fractional-pad false)
+            (is (= ["1 beat" "50%" nil] ((juxt :pending-period :pending-shape :next-mode) (frame))))
+            (present)
+            (pad! width-pad true)
+            (pad! width-pad false)
+            (is (= ["8 beats" "33⅓%"] ((juxt :pending-period :pending-shape) (frame))))
+            (is (= [width-pad] (into [] (comp (filter :selected?) (map :position)) (:cells (frame)))))
+            (is (= original (current)) "Mode changes and replacing the staged pad produce no writes")
+            (period!)
+            (is (= original (current)) "The replaced draft must be presented before Apply")
+            (present)
+            (emit! press press release)
+            (tick!)
+            (is (= (-> original (assoc :period {:beats 8}) (assoc-in [:inputs :duty] 1/3)) (current)))
+            (is (= :accepted (:status (push/period-receipt device))))
+
+            (refresh! h device-family id device)
+            (present)
+            (period!)
+            (present)
+            (doseq [expected [:width :slope :cycles :width :slope]]
+              (period!)
+              (is (= expected (:mode (frame))))
+              (present))
+            (is (= ["Edge slope" "0%" :cycles] ((juxt :shape-name :current-shape :next-mode) (frame))))
+            (let [width-applied (current)
+                  width-receipt (push/period-receipt device)]
+              (pad! fractional-pad true)
+              (present)
+              (is (= ["1 beat" "50%"] ((juxt :pending-period :pending-shape) (frame))))
+              (emit! [0x80 0 0])
+              (period!)
+              (tick!)
+              (is (= width-applied (current)) "Lifting cancels the slope and period together")
+              (is (= width-receipt (push/period-receipt device)))
+              (pad! fractional-pad false)
+              (is (empty? (get (local) ledger)))
+
+              (refresh! h device-family id device)
+              (present)
+              (emit! [0x90 0 127])
+              (dotimes [_ 3]
+                (period!)
+                (present))
+              (pad! slope-pad true)
+              (pad! slope-pad false)
+              (present)
+              (is (= ["1 beat" "66⅔%"] ((juxt :pending-period :pending-shape) (frame))))
+              (period!)
+              (tick!)
+              (is (= (-> width-applied (assoc :period {:beats 1}) (assoc-in [:inputs :slope] 2/3)) (current)))
+              (is (= :accepted (:status (push/period-receipt device)))))
             (emit! [0x80 0 0])
             (is (empty? (:errors (session/snapshot device)))))
           (finally (show/stop! runtime)))))))
@@ -245,6 +354,7 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"free button"
                           (push-2/period-button! {:native-display? true :period-button 90 :capture-button 90})))
     (is (= :right (push-3/period-button! push-3-options)))
+    (is (nil? (push-3/period-button! (dissoc push-3-options :display))))
     (is (nil? (push-3/period-button! (assoc push-3-options :period-button false))))
     (is (nil? (push-3/period-button! (assoc push-3-options :button-bindings {:right :page-right}))))
     (is (nil? (push-3/period-button! (assoc push-3-options :capture-button :right))))

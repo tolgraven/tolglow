@@ -6118,10 +6118,10 @@
                                                                                  (push-staging/stage-operations (:op command)))
                                                              reply (cond
                                                                      period-edit?
-                                                                     ;; Surface picks can patch just the displayed LFO's period.
+                                                                     ;; Surface picks may change its period and one supported shape axis.
                                                                      (submit! runtime :modulation-bind
                                                                               (assoc (select-keys payload [:instance-id :param :expected-source :expected-epoch])
-                                                                                     :binding {:period (get-in payload [:binding :period])}))
+                                                                                     :binding (select-keys (:binding payload) [:period :inputs])))
 
                                                                      (or gesture? history?)
                                                                      (submit! runtime :command
