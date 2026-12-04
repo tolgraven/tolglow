@@ -734,13 +734,15 @@
         selecting? (contains? (:pending s) :reference-select-profile)
         selected (or selected-profile-id "")
         choice (get s :profile-choice selected)
+        reapply? (and selected-profile-id (= "show-changed" reason))
         title (get {"unavailable" "Unavailable" "acquiring" "Acquiring"
                     "aligned" "Aligned" "ambiguous" "Ambiguous" "stale" "Stale"}
                    status "Loading")
         message (case reason
                   "not-configured" "No local mpv reference is configured."
                   "not-attached" "Connect to the configured local mpv player."
-                  "show-changed" "Reconnect for this show session."
+                  "show-changed" (if (seq profiles) "Apply the saved profile for the current show session."
+                                     "Reconnect for this show session.")
                   "session-replaced" "The reference session changed."
                   "expired" "The last matching observation expired."
                   "no-profile-selected" "Select a saved profile to use as the track reference."
@@ -762,7 +764,7 @@
            [:option {:value ""} "No saved profile"]
            (for [{:keys [id label]} profiles] ^{:key id} [:option {:value id} label])]]
          [:div.button-row
-          [:button.button {:type "button" :disabled (or selecting? (= choice selected))
+          [:button.button {:type "button" :disabled (or selecting? (and (= choice selected) (not reapply?)))
                            :on-click #(rf/dispatch [:connections/action :reference-select-profile choice])}
            (if selecting? "Applying…" "Apply profile")]]]
         [:div.button-row
