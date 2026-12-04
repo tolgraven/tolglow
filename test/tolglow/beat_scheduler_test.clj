@@ -407,7 +407,7 @@
           (is (= [0 0] (output)))
           (let [posted (at! rt 600 {:op :schedule/post :source {:adapter :repl :session-id "boundary"}
                                    :events [{:id "posted" :op :cue/launch :cue-id :wash :grid {:bars 1}
-                                             :launch {:mode :persistent :targets [:right] :params {:level 1.0}}}]})]
+                                             :launch {:mode :persistent :params {:level 1.0}}}]})]
             (is (= {:status :accepted :due-beats [published]}
                    (select-keys posted [:status :due-beats]))))
           (is (= published (beat rt)))
