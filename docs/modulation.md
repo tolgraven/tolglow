@@ -452,6 +452,21 @@ Studio uses the same operations through typed Transit POSTs to `/api/modulation/
 
 Holding the parameter exposes its base while the waveform keeps its clock reference. Ending the activation releases its bindings and the compiled plan is retired on the next frame.
 
+To change only the period, take the source's `:identity` from the snapshot that the editor used. Pass it as `:expected-source` with a binding containing just the new period.
+
+```clojure
+(let [{:keys [instances runtime-id epoch]} (show/snapshot runtime)
+      instance (some #(when (= instance-id (:id %)) %) instances)
+      source (some #(when (= :lfo (:type %)) %)
+                   (get-in instance [:parameter-sources :level :sources]))]
+  (show/submit! runtime :modulation-bind
+    {:runtime-id runtime-id :expected-epoch epoch
+     :instance-id instance-id :param :level :expected-source (:identity source)
+     :binding {:period {:beats 1/3}}}))
+```
+
+The owner changes the period on the current binding and keeps its other settings. A full binding also checks `:expected-source` when supplied. A changed source gives `:stale-source`, and a removed source gives `:no-source` in the acknowledgement's `[:details :reason]`. An accepted edit produces a new source identity, so retrying with the old identity leaves the binding intact.
+
 A bound waveform is sampled against the destination schema of the revision the engine evaluates. While a hot reload of its instance is pending, the owner samples it for both outcomes, as it does for [random controllers](#a-frame-with-a-pending-hot-reload). A rejected revision therefore leaves the waveform's value and a modulated layer priority's held tier as they were.
 
 To switch a running waveform to another parameter, open its **Source** editor, choose a **Destination**, set that parameter's **From** and **To** values, and select **Move LFO**. Studio lists parameters on the same activation that can accept a waveform, then the free parameters of every other running activation, grouped by activation in show order. The move takes effect together at the next owner update. The original parameter returns to its underlying input, and the waveform keeps its shape, period, inputs, and clock phase. Manual holds stay with their parameters: a hold on the source parameter does not travel, and a hold already on the destination applies to the arriving waveform.
