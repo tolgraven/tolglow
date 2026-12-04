@@ -113,15 +113,29 @@
     [:input.studio-file-input {:id (if mobile? "mobile-import-show" "import-show") :type "file"
                                :accept ".transit,.edn,application/transit+json" :on-change import-selection!}]]])
 
+(defn- reveal-nav-link! [^js link]
+  (when link
+    (let [rail (.-parentElement link)]
+      (when (< (.-clientWidth rail) (.-scrollWidth rail))
+        (let [link-box (.getBoundingClientRect link)
+              rail-box (.getBoundingClientRect rail)
+              left (- (.-left link-box) (.-left rail-box))
+              right (- (.-right link-box) (.-right rail-box))]
+          (cond
+            (neg? left) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.floor left)))
+            (pos? right) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.ceil right)))))))))
+
 (defn- navigation-link [current {:keys [route label short-label icon shortcut]}]
-  [:a.nav-item {:href (nav/href route) :class (when (= route current) "selected")
-                :data-view (name route) :aria-label label :title label
-                :aria-current (when (= route current) "page")}
-   [:span.nav-icon {:aria-hidden true
-                    :style {"--nav-icon" (str "url('/studio/icons/lucide/" (name icon) ".svg')")}}]
-   [:span.nav-title label]
-   [:span.nav-short {:aria-hidden true} (or short-label label)]
-   [:span.nav-key {:aria-hidden true} shortcut]])
+  (let [current? (= route current)]
+    [:a.nav-item {:href (nav/href route) :class (when current? "selected")
+                  :data-view (name route) :aria-label label :title label
+                  :aria-current (when current? "page")
+                  :ref (when current? reveal-nav-link!)}
+     [:span.nav-icon {:aria-hidden true
+                      :style {"--nav-icon" (str "url('/studio/icons/lucide/" (name icon) ".svg')")}}]
+     [:span.nav-title label]
+     [:span.nav-short {:aria-hidden true} (or short-label label)]
+     [:span.nav-key {:aria-hidden true} shortcut]]))
 
 (def ^:private sidebar-paths [[:ui :view] [:connection :connected?] [:show :status :output :type]])
 
