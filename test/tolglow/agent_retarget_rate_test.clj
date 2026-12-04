@@ -275,7 +275,11 @@
             (is (= (limit-context left 0) (select-keys (:details rejected) [:destination :bar :limit]))))
           (is (= 0.8 (:value (knob-state runtime knob-id))))
           (is (= :accepted (:status (turn! 425 "agent-a" "same-exhausted" 0.8))))
-          (is (some? (launch! runtime 450 :right)))
+          (let [right (launch! runtime 450 :right)
+                link (get-in (show/snapshot runtime) [:knobs :knobs 0 :links 0])]
+            (is (some? right))
+            (is (= [left right] (:targets link)) "Either running instance can receive the next turn")
+            (is (= [left] (get-in link [:moving :targets])) "Only the original instance is moving"))
           (show/tick! runtime 550)
           (is (= [204 0] @frame) "The admitted move completes without writing the later launch"))
         (testing "a human can turn the knob in the same bar after both agent slots were spent"
