@@ -1,0 +1,4 @@
+8ea9347909c76af574816e1d6db644db230ebd2e7fe19d1cbfd07e6e20c357bb  src/tolglow/audio/shape.clj
+c10224ba7e1ef59cdba19c8ec3a32774100b67445c3a30a46d1b7e101934add2  src/tolglow/audio/shape_worker.clj
+d6a8b0f46575c484f7d1cb77e923a7b314075be3105c11b032a7b2c47b0e3dee  qa/tolglow/qa/audio_lfo.clj
+df8738d516b8a3d8857c77bdc9fa1a71bc6b21ee8b135a0020d565e06b1e63fb  src/tolglow/audio/shape_worker.clj
