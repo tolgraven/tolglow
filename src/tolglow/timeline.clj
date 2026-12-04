@@ -346,15 +346,18 @@
 (defn- reference-sections
   "Sections of the matched recording placed on the transport through the
   reference lock: position and rate say how far away each boundary is, and the
-  transport tempo turns that into beats. They are a forecast only while the
-  lock holds; the DJ can always play something else."
+  transport tempo turns that into beats. Forecasts stop at a known playback
+  boundary and are available only while the lock holds."
   [model beat window {:keys [profile lock]}]
   (when (and (= :locked (:status lock)) (finite? (:position-ms lock)) (finite? (:rate lock)) (pos? (:rate lock))
              (= (select-keys (:reference lock) [:id :version]) (select-keys (:reference profile) [:id :version])))
     (let [rate (beats-per-ms (:transport model))
+          limit (:until-position-ms lock)
           at (fn [position-ms] (+ beat (* rate (/ (- position-ms (:position-ms lock)) (:rate lock)))))]
       (for [{:keys [id start-position-ms end-position-ms boundary-confidence] :as section} (:sections profile)
-            :let [start (at start-position-ms) end (at end-position-ms)]
+            :when (or (nil? limit) (< start-position-ms limit))
+            :let [start (at start-position-ms)
+                  end (at (if limit (min end-position-ms limit) end-position-ms))]
             :when (overlaps? window {:start-beat start :end-beat end})]
         {:key (str "reference/" id) :source :reference
          :state (if (> start beat) :predicted :matched)

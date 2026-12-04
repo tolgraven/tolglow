@@ -1038,8 +1038,9 @@
       [:div.button-row
        [:button#capture-phrase.button.primary {:type "button" :disabled (contains? (:pending s) :capture)
                                                :on-click #(rf/dispatch [:connections/capture])} "Capture last bars"]
-       (when last-capture
-         [:a#capture-download.button {:href "/api/capture/last.mid" :download true} "Download MIDI clip"])]
+       (when-let [id (:download-id last-capture)]
+         [:a#capture-download.button {:href (str "/api/capture/last.mid?take=" (js/encodeURIComponent id))
+                                      :download true} "Download MIDI clip"])]
       (when last-capture [:p.small {:role "status"} (capture-text (assoc last-capture :status :captured))])
       (when attempt [:p.small {:role "status"} (capture-text attempt)])]]))
 

@@ -352,16 +352,40 @@ To pause the pattern source from the REPL, submit
 `(show/submit! runtime :settings {:scope :section-patterns :values {:override? true}})`.
 Set the same override to `false` to resume future decisions.
 
-For earlier detection with a known recording, use
-`tolglow.integrations.track-profile/analyze-file` with a local WAV and its beat
-grid. Supply the result as `:profile` in the show's `:section-reference`
-configuration. `:provenance` identifies the trusted player's source, session
-and monotonic clock. Open `tolglow.integrations.mpv-player/open!` against an
-existing local mpv socket and pass `tolglow.show/section-reference-callbacks`
-from the running show. The player worker reads and publishes position in the
-same monotonic clock domain and revokes the lock on close. Use the recording's
-absolute path in mpv and in the catalog. Each show accepts one configured
-reference. [REPL example](../src/tolglow/integrations/README.md#observe-a-known-local-recording-in-mpv)
+### Prepare a local recording
+
+The REPL reads the recording directly through Java Sound. It runs as fast as
+the analysis can complete and needs only a supported local audio file, such as
+a WAV, and its constant beat grid. The returned map includes recording and
+analysis IDs, beat positions, section families, boundary confidence and a
+band-coloured waveform. Save it as EDN to reuse the result in another session.
+
+```clojure
+(require '[clojure.edn :as edn]
+         '[tolglow.integrations.track-profile :as track-profile])
+
+(def profile-path "/home/operator/music/known-track.sections.edn")
+(spit profile-path
+      (pr-str (track-profile/analyze-file "/home/operator/music/known-track.wav"
+                                         {:beat-grid {:bpm 120}})))
+
+;; Reuse in this or a later REPL session.
+(def profile (edn/read-string (slurp profile-path)))
+```
+
+Rescan after changing the recording, beat grid or analyzer settings. Studio's
+Perform Timeline displays the matched recording's waveform and sections with
+confirmed changes that meet the pattern policy's eligibility rules. The REPL
+prepares the profile and the show host supplies it to Studio.
+
+### Align the profile with a running show
+
+Supply the saved map as `:profile` in the show's `:section-reference`
+configuration. A trusted position source identifies its source, session and
+monotonic clock in `:provenance`. Each show accepts one configured reference.
+The optional mpv observer reads position from an already-running local player
+and revokes the lock on close. Use the recording's absolute path in mpv and in
+the catalog. [REPL example](../src/tolglow/integrations/README.md#observe-a-known-local-recording-in-mpv)
 
 Reference forecasts expire on uncertainty or a playback discontinuity. The
 live capture can then supply a newly confirmed section. The show still owns

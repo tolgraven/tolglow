@@ -36,7 +36,18 @@
         (and (string? id) (contains? entries (keyword id))) (keyword id)
         :else nil))
 
-(defn- destination [model id destination]
+(defn- knob-destination
+  "A linked knob destination (#675): the knob exists and the range is a part
+  of its 0–1 travel. Its value then fans out to every link of the knob."
+  [model id destination]
+  (let [knob-id (:knob-id destination)
+        [low high] (:range destination)]
+    (when-not (and (contains? (get-in model [:knobs :knobs]) knob-id) (<= 0 low high 1))
+      (fail! "Patch knob destination must name an existing knob and stay within 0–1"
+             {:destination-id id :knob-id knob-id}))
+    destination))
+
+(defn- cue-destination [model id destination]
   (let [cue-id (resolve-id (get-in model [:registry :cues]) (:cue-id destination))
         cue (get-in model [:registry :cues cue-id])
         current (get-in model [:registry :effects (:effect-id cue)])
@@ -54,6 +65,11 @@
       (fail! "Patch destination must name a numeric cue parameter and fit its bounds"
              {:destination-id id :cue-id (:cue-id destination) :param (:param destination)}))
     (assoc destination :cue-id cue-id :param param)))
+
+(defn- destination [model id destination]
+  (if (contains? destination :knob-id)
+    (knob-destination model id destination)
+    (cue-destination model id destination)))
 
 (defn save
   "Validate a new patch graph and capture its exact revision. Save does not
@@ -102,6 +118,12 @@
 (defn- bounded-ports [ports]
   (into {} (take-last max-ports (sort-by (fn [[id value]] [(:observed-at-ms value) (str id)]) ports))))
 
+(defn- enqueue-observation [routing observation source-id]
+  (cond
+    (not (contains? (get-in routing [:spec :sources]) source-id)) routing
+    (>= (count (:pending routing)) max-pending) (diagnostic routing {:code :input-overflow :source-id source-id})
+    :else (update routing :pending conj (assoc observation :source-id source-id))))
+
 (defn- admit [model observations]
   (let [captured (clock model (get-in model [:transport :time-ms] (:time-ms model)))
         routing
@@ -118,12 +140,16 @@
                       port (-> (select-keys admitted [:source-id :kind :value :gate? :confidence :observed-at-ms :clock :port])
                                (assoc :range (or (get-in observation [:port :range]) (if (= :midi kind) [0 127] [0.0 1.0]))))
                       routing (update routing :ports #(bounded-ports (assoc % source-id port)))]
-                  (cond
-                    (not (:enabled? routing)) routing
-                    (not (contains? (get-in routing [:spec :sources]) source-id)) routing
-                    (>= (count (:pending routing)) max-pending)
-                    (diagnostic routing {:code :input-overflow :source-id source-id})
-                    :else (update routing :pending conj admitted))))))
+                  (if-not (:enabled? routing)
+                    routing
+                    (let [;; A saved audio route may name the same physical stem port
+                          ;; with a keyword. Keep the telemetry on its canonical ID.
+                          stem-alias (when (and (string? source-id) (= :audio (:origin observation))
+                                                (#{:stem/level :stem/onset} (get-in observation [:port :signal])))
+                                       (keyword source-id))]
+                      (cond-> (enqueue-observation routing admitted source-id)
+                        (= :audio (get-in routing [:spec :sources stem-alias :kind]))
+                        (enqueue-observation admitted stem-alias))))))))
           (state model) observations)]
     (assoc model :routing routing)))
 
@@ -222,7 +248,9 @@
          (assoc-in model [:routing :pending] [])
          (let [result (patch/step (:spec routing) (:state routing)
                                   {:clock (clock model time-ms) :epoch (:epoch model) :observations (:pending routing)
-                                   :bindings (bindings model) :active-instances (set (keys (:instances model)))
+                                   :bindings (bindings model)
+                                   :active-instances (into (set (keys (:instances model)))
+                                                           (map patch/knob-target) (keys (get-in model [:knobs :knobs])))
                                    :envelope {:show-id (:show-id model) :epoch (:epoch model)
                                               :command-id (str "routing/" (:epoch model) "/" (:generation routing)
                                                                "/" (get-in routing [:state :frame]))}})
@@ -234,19 +262,25 @@
                      result (dispatch model command time-ms)]
                  (if (= :accepted (get-in result [:ack :status])) (:model result)
                    (-> model
-                       (update :routing diagnostic {:code :command-rejected :command (select-keys command [:instance-id :param :value])
+                       (update :routing diagnostic {:code :command-rejected :command (select-keys command [:instance-id :param :knob-id :value])
                                                     :ack (:ack result)})
                        (update-in [:routing :state :last-values]
                                   #(into {} (remove (fn [[[destination instance] _]]
-                                                     (and (= instance (:instance-id command))
-                                                          (= (:param command) (get-in routing [:spec :destinations destination :param]))))) %))))))
+                                                     (if (:knob-id command)
+                                                       (= instance (patch/knob-target (:knob-id command)))
+                                                       (and (= instance (:instance-id command))
+                                                            (= (:param command) (get-in routing [:spec :destinations destination :param])))))) %))))))
              model (:commands result))))))))
 
 (defn snapshot [model]
   (let [routing (state model)]
     {:enabled? (:enabled? routing) :spec (:spec routing) :source (when (:spec routing) (pr-str (:spec routing)))
      :sources (mapv val (sort-by (comp str key) (:ports routing)))
-     :values (mapv (fn [[[destination instance] value]] {:destination-id destination :instance-id instance :value value})
+     :values (mapv (fn [[[destination instance] value]]
+                     (let [row {:destination-id destination :value value}]
+                       (if-let [knob-id (get-in routing [:spec :destinations destination :knob-id])]
+                         (assoc row :knob-id knob-id)
+                         (assoc row :instance-id instance))))
                    (sort-by (comp pr-str key) (get-in routing [:state :last-values])))
      :diagnostics (:diagnostics routing)}))
 

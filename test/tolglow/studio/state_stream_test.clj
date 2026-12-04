@@ -544,6 +544,12 @@
         (show/stop! runtime)
         (.stop server)))))
 
+(defn- download-take [server client id]
+  (let [port (.getLocalPort (first (.getConnectors server)))
+        url (str "http://127.0.0.1:" port "/api/capture/last.mid" (when id (str "?take=" id)))
+        request (.build (HttpRequest/newBuilder (URI/create url)))]
+    (.send ^HttpClient client request (HttpResponse$BodyHandlers/ofByteArray))))
+
 (deftest connections-pushes-a-take-without-waiting-for-another-show-frame
   (let [runtime (show/create-runtime
                   {:workspace-options nil :sink {:send! (fn [_ _])}
@@ -555,6 +561,7 @@
                   (let [completion (show/submit! runtime command)]
                     (show/tick! runtime ms)
                     (deref completion 1000 ::no-command-result)))
+        http (HttpClient/newHttpClient)
         client (connect server "capture-status")]
     (try
       (acknowledge client (receive client))
@@ -581,11 +588,35 @@
           (is (= (get-in captured [:connection-status :last-capture])
                  (:last (show/capture-action! runtime :status {}))))
           (is (= 1 (get-in captured [:connection-status :last-capture :capture-id])))
-          (acknowledge client change)
-          (is (= :accepted (:status (submit! {:op :show/restart} 4000))))
-          (let [fresh (receive-until #(= 1 (get-in % [:identity :epoch])))]
-            (is (nil? (get-in fresh [:view :connection-status :last-capture])))
-            (is (nil? (:last (show/capture-action! runtime :status {})))))))
+          (let [id (get-in captured [:connection-status :last-capture :download-id])
+                download #(download-take server http %)
+                first-file (download id)]
+            (is (string? id))
+            (is (= 200 (.statusCode first-file)))
+            (is (= (seq (:bytes (show/capture-action! runtime :smf {:download-id id}))) (seq (.body first-file))))
+            ;; The subscriber still displays the first take while the REPL saves another.
+            (let [next-id (:download-id (show/capture-phrase! runtime))
+                  second-file (download next-id)]
+              (is (not= id next-id))
+              (is (= 409 (.statusCode (download id))))
+              (is (= 200 (.statusCode second-file)))
+              (is (= "attachment; filename=\"tolglow-capture-2.mid\""
+                     (.orElse (.firstValue (.headers second-file) "Content-Disposition") "")))
+              (is (= (seq (.body second-file)) (seq (.body (download nil)))))
+              (acknowledge client change)
+              (is (= :accepted (:status (submit! {:op :show/restart} 4000))))
+              (let [fresh (receive-until #(= 1 (get-in % [:identity :epoch])))]
+                (is (nil? (get-in fresh [:view :connection-status :last-capture])))
+                (is (nil? (:last (show/capture-action! runtime :status {})))))
+              (is (= 409 (.statusCode (download next-id))))
+              (let [launched (submit! {:op :cue/launch :cue-id :wash :launch {:mode :persistent}} 4500)]
+                (is (= :accepted (:status launched)))
+                (submit! {:op :instance/end :instance-id (:instance-id launched)} 5500))
+              (show/tick! runtime 7500)
+              (let [after-restart (:download-id (show/capture-phrase! runtime))]
+                (is (string? after-restart))
+                (is (= 200 (.statusCode (download after-restart))))
+                (is (= 409 (.statusCode (download next-id)))))))))
       (finally
         (.abort ^WebSocket (:socket client))
         (show/stop! runtime)

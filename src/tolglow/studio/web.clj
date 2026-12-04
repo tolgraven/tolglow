@@ -474,8 +474,9 @@
     ;; The cue launcher's 64 pads (#228): the same projection as show/live-launcher.
     "/api/live-launcher" (read-action live-launcher! :status "Cue launcher unavailable" #(query-fields % {:page-id nil}))
     "/api/capture/last.mid" (available capture! "Phrase capture unavailable"
-                                       (fn [_]
-                                         (let [{:keys [filename bytes]} (capture! :smf {})]
+                                       (fn [request]
+                                         (let [id (get-in request [:query-params "take"])
+                                               {:keys [filename bytes]} (capture! :smf (if (nil? id) {} {:download-id id}))]
                                            {:status 200 :body bytes
                                             :headers {"Content-Type" "audio/midi" "Cache-Control" "no-store"
                                                       "Content-Disposition" (str "attachment; filename=\"" filename "\"")}})))
@@ -602,8 +603,13 @@
                                       "learn-parameter" :learn-parameter "forget-parameter" :forget-parameter})
    (post-actions "/api/section-reference/" section-reference! acknowledgement {"reconnect" :reconnect})
    ;; The browser receives the capture summary; the phrase itself stays on the host.
-   (post-actions "/api/capture/" (when capture! (fn [op payload] (dissoc (capture! op payload) :phrase))) ok
-                 {"capture" :capture} "Phrase capture unavailable")
+   {"/api/capture/capture"
+    (available capture! "Phrase capture unavailable"
+               (fn [{:keys [json-params]}]
+                 (let [{:keys [runtime-id expected-epoch]} json-params]
+                   (when-not (and (string? runtime-id) (not (str/blank? runtime-id)) (nat-int? expected-epoch))
+                     (throw (ex-info "Capture requires a runtime ID and expected show epoch" {:code :invalid-capture-session})))
+                   (ok (dissoc (capture! :capture json-params) :phrase)))))}
    (post-actions "/api/" sync! ok {"live" :live})
    ;; The cue launcher's Live setup and pad-clip write go through the running
    ;; Live bridge, as show/setup-live-launcher! does at the REPL (#228).

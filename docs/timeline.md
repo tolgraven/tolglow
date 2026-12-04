@@ -147,9 +147,10 @@ different share of each half-beat slot at each tempo: after a 120 → 96 BPM
 step a boundary could be confirmed one window late, and at 180 BPM none was
 confirmed ([#805](https://github.com/tolgraven/tolglow/issues/805)). When a section reference is attached and
 its lock holds, the matched recording's sections are placed through the lock's
-position and rate and the transport tempo: `:matched` behind now and
-`:predicted` ahead. `:match` reports the lock status. When the lock breaks, the
-reference sections are gone on the next frame.
+position and rate and the transport tempo. Sections are `:matched` behind now
+and `:predicted` ahead. A known loop or cut clips the sections to its playback
+endpoint. `:match` reports the lock status. When the lock breaks, the reference
+sections are gone on the next frame.
 
 **Audio.** Captured columns from the capture worker's 30-second history, each
 placed by the beats the transport reported while that audio arrived. Columns are

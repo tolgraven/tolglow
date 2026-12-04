@@ -461,19 +461,21 @@
               {:id 2 :family-id 1 :start-position-ms 24000.0 :end-position-ms 44000.0 :start-beat 48.0 :boundary-confidence 0.6}
               {:id 3 :family-id 0 :start-position-ms 44000.0 :end-position-ms 90000.0 :start-beat 88.0 :boundary-confidence 0.9}]})
 
-(defn- lock [rate observations]
+(defn- lock [rate observations & [until-position-ms]]
   (let [provenance {:source-id :deck :session-id "s1" :clock-id :host}
         match (fn [state observed position]
                 (position/advance state observed
                                   {:type :match :provenance provenance :occurrence 0 :observed-at-ms observed
-                                   :match {:reference (:reference profile) :position-ms position :rate rate :score 0.95}}))]
+                                   :match (cond-> {:reference (:reference profile) :position-ms position :rate rate :score 0.95}
+                                            until-position-ms (assoc :until-position-ms until-position-ms))}))]
     (reduce (fn [state [observed position]] (match state observed position))
             (position/new-state provenance) observations)))
 
 (deftest reference-sections-are-predicted-through-the-lock-and-vanish-when-it-breaks
   (let [model (at-beat (live-model) 40.0)
         ;; The recording is 20 s in when the show is at beat 40 (120 BPM: 2 beats a second).
-        locked (lock 1.0 [[19800.0 19800.0] [19900.0 19900.0] [20000.0 20000.0]])
+        observations [[19800.0 19800.0] [19900.0 19900.0] [20000.0 20000.0]]
+        locked (lock 1.0 observations)
         view (fn [state now] (timeline/view {:model model :reference {:profile profile :lock (position/snapshot state now)}}
                                             {:bars 8}))
         {:keys [items match]} (:sections (view locked 20000.0))]
@@ -488,6 +490,15 @@
             items (get-in (view slow 20000.0) [:sections :items])]
         (is (= 0.5 (:rate (position/snapshot slow 20000.0))))
         (is (= [56.0 :predicted] ((juxt :start-beat :state) (second items))))))
+    (testing "a known loop end clips the current section and hides later ones"
+      (doseq [[end-ms end-beat] [[22000.0 44.0] [24000.0 48.0]]]
+        (let [sections (:sections (view (lock 1.0 observations end-ms) 20000.0))]
+          (is (= :locked (get-in sections [:match :status])))
+          (is (= [["reference/1" :matched 16.0 end-beat]]
+                 (mapv (juxt :key :state :start-beat :end-beat) (:items sections))))))
+      (let [slow (lock 0.5 [[19800.0 19900.0] [19900.0 19950.0] [20000.0 20000.0]] 22000.0)
+            items (get-in (view slow 20000.0) [:sections :items])]
+        (is (= [["reference/1" 48.0]] (mapv (juxt :key :end-beat) items)))))
     (testing "an expired lock removes every reference section and says why"
       (let [{:keys [items match]} (:sections (view locked 21000.0))]
         (is (empty? items))
