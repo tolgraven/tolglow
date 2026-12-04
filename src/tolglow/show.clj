@@ -6594,9 +6594,12 @@
             (shutdown!))
     (throw (ex-info "Unknown audio operation" {:operation operation}))))
 
-(defn- capture-summary [{:keys [id download-id phrase layout]}]
+(defn- capture-download-id [runtime {:keys [epoch id]}]
+  (str (:id runtime) "." epoch "." id))
+
+(defn- capture-summary [runtime {:keys [id phrase layout] :as entry}]
   (let [bpb (get-in phrase [:meter :beats-per-bar] 4)]
-    {:capture-id id :download-id download-id
+    {:capture-id id :download-id (capture-download-id runtime entry)
      :length-beats (double (:length-beats phrase)) :bars (long (/ (:length-beats phrase) bpb))
      :start-beat (some-> (get-in phrase [:source :start-beat]) double)
      :notes (count (:notes phrase)) :cues (vec (distinct (map :cue-id (:notes phrase))))
@@ -6612,7 +6615,7 @@
   [runtime]
   (let [entry (some-> (:phrase-capture runtime) deref :last)
         epoch (:epoch entry)
-        summary (some-> entry capture-summary)]
+        summary (when entry (capture-summary runtime entry))]
     (fn [committed]
       (when (= epoch (get-in committed [:model :epoch])) summary))))
 
@@ -6645,8 +6648,7 @@
                     (let [{:keys [captures] current-layout :layout} @state]
                       (when (identical? previous-layout current-layout)
                         (let [id (inc captures)
-                              entry {:id id :epoch epoch :download-id (str (:id runtime) "." epoch "." id)
-                                     :phrase phrase :layout layout}]
+                              entry {:id id :epoch epoch :phrase phrase :layout layout}]
                           (swap! state assoc :layout layout :captures id :last entry)
                           entry))))]
         ;; Another capture can add addresses while this one allocates its own.
@@ -6665,7 +6667,7 @@
         ;; A restore can commit before the first observer fold of the new epoch.
         phrase (when (= epoch (:epoch buffer)) (phrase-capture/capture buffer options))]
     (if (seq (:notes phrase))
-      (assoc (capture-summary (save-capture! runtime state epoch registry phrase)) :status :captured :phrase phrase)
+      (assoc (capture-summary runtime (save-capture! runtime state epoch registry phrase)) :status :captured :phrase phrase)
       (locking (:lock runtime)
         (require-capture-session! runtime {:expected-epoch epoch})
         {:status :empty :message "Nothing ran in the captured bars"}))))
@@ -6675,7 +6677,7 @@
     (let [epoch (:epoch (require-capture-session! runtime {}))
           take (capture-in-epoch (:last @state) epoch)]
       (when (and (contains? request :download-id)
-                 (or (nil? take) (not= (:download-id take) (:download-id request))))
+                 (or (nil? take) (not= (capture-download-id runtime take) (:download-id request))))
         (throw (ex-info "The displayed capture is no longer available"
                         {:http/status 409 :code :capture-superseded})))
       (or take (throw (ex-info "Capture a phrase first" {}))))))
@@ -6706,7 +6708,7 @@
                  :latest-beat (:last-beat buffer)
                  :cost {:cycles (:samples cost) :mean-us (/ (:total-ns cost) n 1000.0)
                         :max-us (/ (:max-ns cost) 1000.0) :last-us (/ (:last-ns cost) 1000.0)}
-                 :captures captures :last (some-> last (capture-in-epoch epoch) capture-summary)})
+                 :captures captures :last (when-let [take (capture-in-epoch last epoch)] (capture-summary runtime take))})
       :capture (capture-last-bars! runtime state payload)
       :smf (let [{:keys [id phrase layout]} (capture-for-download runtime state payload)
                  channel (:channel layout)
