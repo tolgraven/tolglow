@@ -177,17 +177,17 @@ assumes plain MCU is the product target.
   Payload transfer (327,680 bytes) 11.27–12.85 ms, median 11.69; header
   0.18–1.30 ms. Refresh achieved 19.3 Hz. The 8 s run through the wrapper
   (`…053201Z`) gave 157 frames at 19.6 Hz, median payload 11.48 ms, exit 0.
-- **Claiming takes 25 s.** Stage timing: chart 0.5 ms, open and claim 25,019 ms,
+- **The first claim took 25 s on this run.** Stage timing: chart 0.5 ms, open and claim 25,019 ms,
   first frame 16 ms later. Timing each libusb call put all of it in
   `libusb_init` (25,022 ms; open 1 ms, descriptor checks 1.3 ms, claim 0.6 ms).
   `LIBUSB_DEBUG=4` shows `darwin_check_configuration` stalling 5.00 s on each of
   five unrelated devices (two `2109:2822` hubs, `214b:7250` and `214b:7260` hubs,
-  a `04e8:61fb` drive), not on the Push 3. Afterglow's `list`, `inspect` and
-  every display open each create a fresh libusb context, so each pays the 25 s.
-- **Refresh is about 19.5 Hz, not 30.** Afterglow's sink schedules with a fixed
-  33 ms *delay*, after a header plus an 11.5 ms payload transfer, so the period is
-  about 45 ms plus sleep overshoot. The frame was static, so this is not
-  visible here; it bounds animated content.
+  a `04e8:61fb` drive), not on the Push 3. At the measured revision, `list`, `inspect` and display open each created a
+  fresh libusb context. The paired driver now reuses a context within a process.
+- **The chart refreshed at about 19.5 Hz on this run.** The sink then waited
+  33 ms after each header and payload transfer. The paired driver now targets
+  30 Hz on fixed deadlines and skips missed deadlines. Use the current
+  run’s measured frame intervals to judge its cadence.
 - Push 3 MIDI answered the identity probe normally after each display session.
 
 ### Push 3 display-dependent states (check 8)
@@ -581,8 +581,8 @@ dev/qa/naut-hardware/push3-display.sh show-chart 12
   a successful IORegistry check that finds interface 0 and no user client.
 - `show-chart` runs `tolglow.qa.naut-hardware display-chart`, which prints and writes a receipt:
   stage timing, first-frame time, frame and transfer counts, bytes, per-transfer durations,
-  refresh rate, libusb errors and the verified descriptor. Expect about 25 s before the
-  first frame on Naut (libusb initialisation, see "Hardware results").
+  refresh rate, libusb errors and the verified descriptor. The first libusb initialisation took
+  about 25 s in the November measurement. Check the current open and first-frame times.
 - During the 12 s chart, photograph the display. Check the red, green, blue and white labels left to right, the
   `BOTTOM RIGHT` mark, the one-pixel outer frame, and that the frame is not cut off or wrapped and the idle screen does not return.
 - Unplug while streaming once, then run `status` again. The address may change.
@@ -681,12 +681,6 @@ records the older projection.
 - (2026-11-26, hardware) Afterglow's shared MIDI scan gives up after 1.5 s; a
   fresh JVM's first CoreMIDI4J scan can exceed that, which is what made the
   firmware probes throw. The kit joins the scan for up to 20 s.
-- (2026-11-26, hardware) Every Afterglow libusb entry point creates its own
-  context, and `libusb_init` takes 25 s on Naut because of unrelated USB devices.
-  Reusing one context per process, or doing the descriptor read once, would
-  remove it for every reconnect. This is an Afterglow change.
-- (2026-11-26, hardware) Afterglow's display refresh uses a fixed delay, so it
-  runs at about 19.5 Hz rather than the documented "about 30 times per second".
 - (2026-11-26, hardware) MCU motor moves produce no MIDI from the units, so the
   motor step of check 4 can only assert that feedback was sent, not that the
   fader arrived.
