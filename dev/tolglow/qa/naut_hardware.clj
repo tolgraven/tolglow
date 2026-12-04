@@ -263,34 +263,45 @@
     (.getCause error) (assoc :cause (str (.getCause error)))))
 
 (defn probe!
-  "Send one query and wait for the device's reply. Other input is summarised
-  (counts and a sample) but not interpreted. Returns a receipt and never
-  throws: a silent device is :no-reply, a transport failure is :error."
+  "Send one query and accept a reply that arrives during its timeout window.
+  Earlier input is summarised as diagnostic traffic. A silent device returns
+  :no-reply, a transport failure :error."
   [check {:keys [transport timeout-ms port] :or {timeout-ms 1500}}]
   (let [{:keys [request reply? describe issues role note]} (or (get probes check)
                                                                 (throw (ex-info "Unknown probe" {:check check})))
         queue (LinkedBlockingQueue.)
         start (System/nanoTime)
-        elapsed #(/ (- (System/nanoTime) start) 1e6)
+        elapsed-ns #(- (System/nanoTime) start)
+        query-started? (volatile! false)
         base (cond-> {:check check :issues issues :role role :port port :request (hex request)
                       :at (str (Instant/now))}
                note (assoc :note note))
-        other (fn [entries] (assoc (input-summary entries) :note "input other than the reply, in arrival order"))]
+        other (fn [entries] (assoc (input-summary entries) :note "other input observed before the reply or deadline"))]
     (try
-      (let [handle ((:open! transport) #(.put queue {:ms (elapsed) :bytes (vec %)}))]
+      (let [handle ((:open! transport)
+                    (fn [bytes]
+                      (let [after-query-start? @query-started?]
+                        (.put queue {:received-ns (elapsed-ns) :after-query-start? after-query-start? :bytes (vec bytes)}))))]
         (try
-          (let [sent-ms (elapsed)]
+          (let [sent-ns (elapsed-ns)
+                deadline-ns (+ sent-ns (long (* timeout-ms 1000000)))]
+            (vreset! query-started? true)
             ((:send! transport) handle [request])
             (loop [ignored []]
-              (let [remaining (long (- timeout-ms (- (elapsed) sent-ms)))
-                    {message :bytes ms :ms :as entry} (when (pos? remaining) (.poll queue remaining TimeUnit/MILLISECONDS))]
+              (let [remaining-ns (max 0 (- deadline-ns (elapsed-ns)))
+                    ;; A zero-time poll still reads a reply queued while send! was returning.
+                    {:keys [received-ns after-query-start? bytes] :as entry} (.poll queue remaining-ns TimeUnit/NANOSECONDS)]
                 (cond
-                  (nil? entry) (assoc base :verdict :no-reply :ignored (count ignored) :other-input (other ignored)
-                                      :timeout-ms timeout-ms)
-                  (reply? message) (assoc base :verdict :answered :reply (hex message) :decoded (describe message)
-                                          :elapsed-ms (- ms sent-ms) :ignored (count ignored)
-                                          :other-input (other ignored))
-                  :else (recur (conj ignored entry))))))
+                  (or (nil? entry) (> received-ns deadline-ns))
+                  (assoc base :verdict :no-reply :ignored (count ignored) :other-input (other ignored)
+                              :timeout-ms timeout-ms)
+
+                  (and after-query-start? (reply? bytes))
+                  (assoc base :verdict :answered :reply (hex bytes) :decoded (describe bytes)
+                              :elapsed-ms (/ (- received-ns sent-ns) 1e6) :ignored (count ignored)
+                              :other-input (other ignored))
+
+                  :else (recur (conj ignored {:ms (/ received-ns 1e6) :bytes bytes}))))))
           (finally ((:close! transport) handle))))
       (catch Throwable error
         (assoc base :verdict :error :error (error-data error))))))
@@ -1168,55 +1179,74 @@
                            (false? answer) :operator-rejected
                            :else :sent)})))
 
+(defn- rate-burst! [transport {:keys [request reply?]} period-ms total-ms message-fn]
+  (with-session transport
+    (fn [send! elapsed received]
+      (let [start (elapsed) n (volatile! 0) durations (transient []) probe-at (volatile! nil)]
+        (while (< (- (elapsed) start) total-ms)
+          (when (and (nil? @probe-at) (pos? @n) (>= (- (elapsed) start) (/ total-ms 2)))
+            (vreset! probe-at (elapsed))
+            (send! [request]))
+          (let [t0 (elapsed)]
+            (send! [(message-fn @n)])
+            (conj! durations (- (elapsed) t0)))
+          (vswap! n inc)
+          ;; Deadlines stay fixed across the probe and all display sends.
+          (let [wait (- (* @n period-ms) (- (elapsed) start))]
+            (when (pos? wait) (Thread/sleep (long wait)))))
+        (let [end (elapsed)
+              response (when-let [sent @probe-at]
+                         (some (fn [{:keys [ms bytes]}]
+                                 (when (and (<= sent ms end) (reply? bytes)) ms))
+                               @received))]
+          {:messages @n :achieved-hz (/ @n (/ (- end start) 1000.0))
+           :send-ms (distribution (persistent! durations))
+           :probe-during (cond
+                           response {:verdict :answered :elapsed-ms (- response @probe-at)}
+                           @probe-at {:verdict :no-reply}
+                           :else {:verdict :not-exercised})})))))
+
+
 (defn rate-check!
-  "Send scribble-strip text at each rate in rates-hz for seconds each, then a
-  bounded native-color alternation at alternation-ms. Probes firmware before,
-  after each stage and at the end; a firmware reply that slows down or stops
-  after a burst is the measurable sign of a backlog. Ends at rest-state.
-  Returns achieved message rates and probe latencies."
-  [{:keys [transport extender? rates-hz seconds alternation-ms operator port]
+  "Measure text and native-color send rates and firmware replies before,
+  during and after the bursts. With display-only?, cleanup blanks the top row
+  and sets steady white. The default cleanup uses the full rest-state."
+  [{:keys [transport extender? rates-hz seconds alternation-ms operator port display-only?]
     :or {rates-hz [10 25 50] seconds 5 alternation-ms 20}}]
   (let [extender? (boolean extender?)
         device (xt-codec/device-id extender?)
         probe-id (if extender? :x-touch-ext/firmware :x-touch/firmware)
         latency #(select-keys % [:verdict :elapsed-ms])
-        before (probe! probe-id {:transport transport})
-        ;; Sends are scheduled on fixed deadlines, so a send that blocks shows up
-        ;; as a lower achieved rate and a longer :send-ms rather than as drift.
-        run (fn [period-ms total-ms message-fn]
-              (with-session transport
-                (fn [send! _ _]
-                  (let [start (System/nanoTime) n (volatile! 0) durations (transient [])
-                        ms-since #(/ (- (System/nanoTime) %) 1e6)]
-                    (while (< (ms-since start) total-ms)
-                      (let [t0 (System/nanoTime)]
-                        (send! [(message-fn @n)])
-                        (conj! durations (ms-since t0)))
-                      (vswap! n inc)
-                      (let [wait (- (* @n period-ms) (ms-since start))]
-                        (when (pos? wait) (Thread/sleep (long wait)))))
-                    {:messages @n :achieved-hz (/ @n (/ (- (System/nanoTime) start) 1e9))
-                     :send-ms (distribution (persistent! durations))}))))
-        texts (vec (for [hz rates-hz]
-                     (assoc (run (/ 1000.0 hz) (* 1000 seconds)
-                                 (fn [n] (xt-codec/text extender? 0 0 (format "%-56s" (str "Tolglow rate " hz " Hz #" n)))))
-                            :requested-hz hz
-                            :probe-after (latency (probe! probe-id {:transport transport})))))
-        alternation (assoc (run alternation-ms (* 1000 seconds)
-                                (fn [n] (xt-codec/colors extender? (vec (repeat 8 (if (even? n) 1 4))))))
-                           :interval-ms alternation-ms)
-        _ (with-session transport (fn [send! _ _] (send! [(xt-codec/colors extender? (vec (repeat 8 7)))])))
-        after (probe! probe-id {:transport transport})
-        answer (when operator
-                 ((:confirm! operator) "During the red/blue alternation, did strips look a stable magenta/purple without visible flicker?"))]
-    (with-session transport (fn [send! _ _] (send! (rest-state extender?))))
-    {:check (if extender? :x-touch-ext/rate :x-touch/rate) :issues [310] :device device :port port
-     :at (str (Instant/now)) :before before :after after :text texts
-     :alternation (assoc alternation :probe-after (latency after))
-     :answer answer
-     :verdict (if (and (= :answered (:verdict before)) (= :answered (:verdict after))
-                       (every? #(= :answered (get-in % [:probe-after :verdict])) texts))
-                :responsive :unresponsive)}))
+        probe-firmware! #(probe! probe-id {:transport transport})
+        white (xt-codec/colors extender? (vec (repeat 8 7)))
+        cleanup (if display-only?
+                  [(xt-codec/text extender? 0 0 (apply str (repeat 56 \space))) white]
+                  (rest-state extender?))
+        before (probe-firmware!)
+        run #(rate-burst! transport (get probes probe-id) %1 (* 1000 seconds) %2)]
+    (try
+      (let [texts (mapv (fn [hz]
+                          (assoc (run (/ 1000.0 hz)
+                                      (fn [n] (xt-codec/text extender? 0 0 (format "%-56s" (str "Tolglow rate " hz " Hz #" n)))))
+                                 :requested-hz hz :probe-after (latency (probe-firmware!))))
+                        rates-hz)
+            alternation (assoc (run alternation-ms
+                                    (fn [n] (xt-codec/colors extender? (vec (repeat 8 (if (even? n) 1 4))))))
+                               :interval-ms alternation-ms)
+            _ (with-session transport (fn [send! _ _] (send! [white])))
+            after (probe-firmware!)
+            answer (when operator
+                     ((:confirm! operator) "During the red/blue alternation, did strips look a stable magenta/purple without visible flicker?"))
+            observations (concat [before after (:probe-during alternation)]
+                                 (mapcat (juxt :probe-during :probe-after) texts))]
+        {:check (if extender? :x-touch-ext/rate :x-touch/rate) :issues [310] :device device :port port
+         :at (str (Instant/now)) :before before :after after :text texts
+         :alternation (assoc alternation :probe-after (latency after))
+         :cleanup (if display-only? :display-only :full-rest)
+         :answer answer
+         :verdict (if (every? #(= :answered (:verdict %)) observations) :responsive :unresponsive)})
+      (finally
+        (with-session transport (fn [send! _ _] (send! cleanup)))))))
 
 (defn rest!
   "Leave one unit at rest (see rest-state) and return the messages sent."
@@ -1349,14 +1379,15 @@
    ... scenario push-3/pads LAYOUT.edn | scenario x-touch/strips | scenario x-touch/desk (both units)
    ... motor x-touch|x-touch-ext [--unattended]
    ... lcd x-touch|x-touch-ext [--unattended]
-   ... rate x-touch|x-touch-ext [--unattended]
+   ... rate x-touch|x-touch-ext [--unattended] [--display-only]
    ... rest x-touch|x-touch-ext
    ... push-3-mode user|live    (User Mode + Poly Aftertouch, or back to Live Mode + MPE)
    ... display-chart BUS ADDRESS [SECONDS]
   Every check prints its receipt path. The exit status is 0 when each receipt
   has an expected verdict and 1 otherwise. Only MCU Universal Identity may time out."
   [& [command target extra & more]]
-  (let [unattended? (some #{"--unattended"} (concat [target extra] more))
+  (let [flags (set (concat [target extra] more))
+        unattended? (flags "--unattended")
         operator (cond-> (console-operator) unattended? (assoc :confirm! (constantly nil)))
         confirming (when-not unattended? operator)
         receipts
@@ -1402,8 +1433,9 @@
                             [:check :verdict :messages :pattern-ms :after :answer])])
           "rate" (let [role (unit-role target)]
                    [(report! (rate-check! {:transport (midi-transport role) :extender? (= :x-touch-ext role)
+                                            :display-only? (flags "--display-only")
                                            :operator confirming :port (role-port role :output)})
-                             [:check :verdict :text :alternation :before :after :answer])])
+                             [:check :verdict :text :alternation :before :after :answer :cleanup])])
           "push-3-mode" (let [mode (keyword target)]
                           [(report! (push-3-mode! mode {:transport (midi-transport :push-3) :port (role-port :push-3 :output)})
                                     nil)])

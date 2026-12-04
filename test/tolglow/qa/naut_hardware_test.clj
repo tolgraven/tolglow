@@ -62,6 +62,48 @@
   (is (= :no-reply (:verdict (kit/probe! :x-touch-ext/firmware {:transport (:transport (kit/virtual-peer))
                                                                  :timeout-ms 100})))))
 
+(deftest probes-do-not-count-input-from-opening-the-listener-as-a-reply
+  (let [request (kit/mcu-version-request 0x15)
+        expected (first (device-answers request))
+        stale (assoc expected 10 0x31)
+        probe (fn [reply]
+                (kit/probe! :x-touch-ext/firmware
+                            {:timeout-ms 100
+                             :transport {:open! (fn [receive!]
+                                                  (receive! stale)
+                                                  receive!)
+                                         :send! (fn [receive! messages]
+                                                  (when (and reply (= [request] messages))
+                                                    (receive! reply)))
+                                         :close! (constantly nil)}}))]
+    (testing "a matching frame buffered as the listener opened is only diagnostic input"
+      (let [receipt (probe nil)]
+        (is (= :no-reply (:verdict receipt)))
+        (is (= 1 (:ignored receipt)))
+        (is (= [(kit/hex stale)] (mapv :hex (get-in receipt [:other-input :sample]))))))
+    (testing "a genuine reply is preferred over that older matching frame"
+      (let [receipt (probe expected)]
+        (is (= :answered (:verdict receipt)))
+        (is (= "V1.22" (get-in receipt [:decoded :ascii])))
+        (is (= 1 (:ignored receipt)))
+        (is (<= 0 (:elapsed-ms receipt)))))))
+
+(deftest probe-deadline-applies-to-arrival-even-when-send-returns-late
+  (let [request (kit/mcu-version-request 0x15)
+        reply (first (device-answers request))
+        probe (fn [send!]
+                (kit/probe! :x-touch-ext/firmware
+                            {:timeout-ms 500
+                             :transport {:open! identity
+                                         :send! (fn [receive! _] (send! #(receive! reply)))
+                                         :close! (constantly nil)}}))]
+    (is (= :answered (:verdict (probe (fn [respond!]
+                                       (respond!)
+                                       (Thread/sleep 550))))))
+    (is (= :no-reply (:verdict (probe (fn [respond!]
+                                       (Thread/sleep 550)
+                                       (respond!))))))))
+
 (deftest only-mcu-universal-identity-may-time-out
   (doseq [check (keys kit/probes)]
     (testing check
@@ -260,5 +302,35 @@
     (is (= :responsive (:verdict receipt)))
     (is (< 10 (get-in receipt [:text 0 :messages]) 25))
     (is (< 10 (get-in receipt [:alternation :messages]) 25))
+    (is (= [:answered :answered]
+           (mapv #(get-in % [:probe-during :verdict]) (conj (:text receipt) (:alternation receipt)))))
+    (is (= (kit/rest-state false) (vec (take-last (count (kit/rest-state false)) @sent))))
     (is (= [0xf0 0 0 0x66 0x14 0x72 7 7 7 7 7 7 7 7 0xf7]
            (last (filter #(= 0x72 (nth % 5 nil)) @sent))) "the alternation ends on stable white")))
+
+
+(deftest display-only-rate-check-detects-an-in-burst-timeout
+  (let [firmware (kit/mcu-version-request 0x15)
+        attempts (atom 0)
+        {:keys [transport sent]} (kit/virtual-peer (fn [bytes]
+                                                    (when (and (= firmware bytes) (not= 2 (swap! attempts inc)))
+                                                      [[0xf0 0 0 0x66 0x15 0x14 0x31 0xf7]])))
+        receipt (kit/rate-check! {:transport transport :extender? true :display-only? true
+                                  :rates-hz [20] :seconds 1 :alternation-ms 50})
+        bytes @sent
+        queries (keep-indexed (fn [index message] (when (= firmware message) index)) bytes)]
+    (is (= :unresponsive (:verdict receipt)))
+    (is (= [:no-reply :answered]
+           (mapv #(get-in % [:probe-during :verdict]) (conj (:text receipt) (:alternation receipt)))))
+    (is (= :answered (get-in receipt [:text 0 :probe-after :verdict])))
+    (is (= 5 (count queries)))
+    (doseq [[probe-index command] [[1 0x12] [3 0x72]]
+            :let [index (nth queries probe-index nil)]]
+      (is (some? index))
+      (when index
+        (is (= [command command] (mapv #(nth (nth bytes %) 5 nil) [(dec index) (inc index)])))))
+    (is (every? (fn [message]
+                  (and (= [0xf0 0 0 0x66 0x15] (vec (take 5 message)))
+                       (contains? #{0x12 0x13 0x72} (nth message 5))))
+                bytes))
+    (is (= [[0x12 0] [0x72 7]] (mapv #(vec (take 2 (drop 5 %))) (take-last 2 bytes))))))
