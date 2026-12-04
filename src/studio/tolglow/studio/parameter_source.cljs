@@ -441,9 +441,9 @@
     "End" [(dec (count beat-columns)) row]
     nil))
 
-(defn- period-picker [form disabled? choose!]
-  (r/with-let [focus (r/atom (:period-choice form [0 2]))]
-    (let [{:keys [period period-choice]} form
+(defn- period-grid [form disabled?]
+  (r/with-let [focus (r/atom (:period-choice @form [0 2]))]
+    (let [{:keys [period period-choice]} @form
           focused @focus
           move-focus! (fn [position event]
                         (when-let [[column row] (period-picker-position position (.-key event))]
@@ -452,8 +452,7 @@
                                   (.closest "table")
                                   (.querySelector (str "[data-period-cell='" column "-" row "']"))
                                   .focus)))]
-      [:details.source-period-picker
-       [:summary "Beats × Cycles"]
+      [:<>
        [:div.source-period-scroll
         [:table {:role "grid" :aria-label "Beats × Cycles" :aria-disabled (boolean disabled?)}
          [:caption "Period in beats per cycle"]
@@ -478,10 +477,16 @@
                           :tab-index (if (= focused position) 0 -1) :disabled disabled?
                           :on-focus #(reset! focus position)
                           :on-key-down #(move-focus! position %)
-                          :on-click #(do (reset! focus position) (choose! position))}
+                          :on-click #(do (reset! focus position) (swap! form choose-period position))}
                  result]])])]]]
        [:p.source-period-result {:role "status"}
         (when period-choice (str (quantity-label period "beat") " per cycle"))]])))
+
+(defn- period-picker [form disabled?]
+  (r/with-let [expanded? (r/atom false)]
+    [:details.source-period-picker {:on-toggle #(reset! expanded? (.. % -currentTarget -open))}
+     [:summary "Beats × Cycles"]
+     (when @expanded? [period-grid form disabled?])]))
 
 (defn- number-field [label value change! schema]
   (let [[low high] (numeric-bounds schema (:bounds schema))]
@@ -681,7 +686,7 @@
           [endpoint "From" (or target-schema schema) from #(update-endpoint! :from %)]
           [endpoint "To" (or target-schema schema) to #(update-endpoint! :to %)]]
          (when-not destination
-           [period-picker @form (:pending? in-flight) #(swap! form choose-period %)])
+           [period-picker form (:pending? in-flight)])
          (when (and (not destination) (seq (:params wave)))
            [:div.source-fields
             (for [[key input] (:params wave)] ^{:key key}
