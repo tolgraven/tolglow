@@ -1,0 +1,70 @@
+{
+  "mode": "confirmed",
+  "pageErrors": [],
+  "passed": true,
+  "sameShow": {
+    "httpStatus": 422,
+    "ownerStatus": ":rejected",
+    "message": "The subscriber changed since editing began",
+    "target": ":routing/stem-kick",
+    "exactExpectedDefinition": true,
+    "submittedEpoch": 0,
+    "expectedEpoch": 0,
+    "visibleRefusal": "The subscriber changed since editing began",
+    "withheldStateFrames": 2
+  },
+  "importedOwner": {
+    "show": "show-b",
+    "epoch": 1,
+    "packets": 458,
+    "audio": {
+      "state": "idle",
+      "stems": []
+    },
+    "routes": {
+      "routing/parallel-flash": "flash",
+      "routing/stem-kick": "ice"
+    }
+  },
+  "restartedCapture": {
+    "state": "running",
+    "stems": [
+      "kick"
+    ]
+  },
+  "showImport": {
+    "from": {
+      "show": "show-a",
+      "epoch": 0
+    },
+    "to": {
+      "show": "show-b",
+      "epoch": 1
+    },
+    "oldCatalogClient": "Studio Debug",
+    "catalogGetDeliveries": [
+      "ember"
+    ],
+    "stemsRequestedCatalogGet": false,
+    "freshRowArrivedBeforeOldReply": true,
+    "ignoredOldReply": true,
+    "routes": {
+      "kick": "ice",
+      "flash": "flash"
+    },
+    "memoryPackets": 458
+  },
+  "normal": {
+    "httpStatus": 200,
+    "ownerStatus": ":accepted",
+    "message": null,
+    "target": ":routing/stem-kick",
+    "exactExpectedDefinition": true,
+    "submittedEpoch": 1,
+    "expectedEpoch": 1,
+    "remaining": {
+      "kick": null,
+      "flash": "flash"
+    }
+  }
+}

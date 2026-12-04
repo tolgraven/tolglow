@@ -1,0 +1,14 @@
+{
+  "mode": "baseline",
+  "pageErrors": [],
+  "passed": true,
+  "sameShow": {
+    "httpStatus": 200,
+    "ownerStatus": ":accepted",
+    "message": null,
+    "target": ":routing/stem-kick",
+    "exactExpectedDefinition": false,
+    "submittedEpoch": 0,
+    "expectedEpoch": 0
+  }
+}
