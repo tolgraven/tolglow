@@ -130,6 +130,9 @@
     [:a.nav-item {:href (nav/href route) :class (when current? "selected")
                   :data-view (name route) :aria-label label :title label
                   :aria-current (when current? "page")
+                  :on-focus (fn [event]
+                              (let [link (.-currentTarget event)]
+                                (when (.matches link ":focus-visible") (reveal-nav-link! link))))
                   :ref (when current? reveal-nav-link!)}
      [:span.nav-icon {:aria-hidden true
                       :style {"--nav-icon" (str "url('/studio/icons/lucide/" (name icon) ".svg')")}}]
