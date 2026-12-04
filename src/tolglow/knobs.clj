@@ -1574,13 +1574,16 @@
 (defn link-view
   "Projection of one link at a knob value: resolved value and units, the
   destination's committed value, and status (:ok, :inactive or :dangling).
-  A link whose envelope is moving resolves at the level it outputs now and
-  carries :moving {:level :target}, the target resolved at the knob value."
+  A moving link exposes its current level and resolved destination value.
+  A fenced agent move also exposes its surviving instance IDs under :moving."
   [model knob link shared]
   (let [view (destination-view model link)
         schema (:schema view)
         unit (or (:unit link) (:unit schema))
         entry (get-in knob [:motion (:id link)])
+        motion-view (when-let [admitted-targets (:admitted-targets entry)]
+                      (destination-view model link admitted-targets))
+        motion-schema (if motion-view (:schema motion-view) schema)
         level (if entry (output-level model knob link) (:value knob))
         resolved (when schema (try (resolve-value link schema level) (catch Exception _ nil)))
         targets (:targets view)
@@ -1599,8 +1602,10 @@
       (some? current) (assoc :current (display current schema unit))
       (seq targets) (assoc :targets targets)
       diverged? (assoc :diverged? true)
-      (and entry schema) (assoc :moving {:level level
-                                         :target (display (resolve-value link schema (:value knob)) schema unit)})
+      (and entry motion-schema)
+      (assoc :moving (cond-> {:level level :target (display (resolve-value link motion-schema (:value knob))
+                                                         motion-schema (or (:unit link) (:unit motion-schema)))}
+                       motion-view (assoc :targets (:targets motion-view []))))
       steps (assoc :steps (count steps)
                    :step (let [i (.indexOf ^java.util.List steps resolved)]
                            (if (<= 0 i) i (link-step link level (count steps))))))))
