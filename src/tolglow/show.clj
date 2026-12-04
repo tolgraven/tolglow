@@ -101,6 +101,7 @@
             [tolglow.automation.prediction-inputs :as prediction-inputs]
             [tolglow.demo :as demo]
             [tolglow.composition :as composition]
+            [tolglow.composition.time :as beat-time]
             [tolglow.output :as output]
             [tolglow.studio.display :as display]
             [afterglow.output.retirement :as retirement]
@@ -891,7 +892,7 @@
                         (merge {:trusted-source? (get-in options [:reactive-options :trusted-source?] false)}
                                (:event-callback-options options)))
       :effect-logs (effect-faults/create {:log! (:effect-log! options) :log-file (:fault-log-file options)})
-      :state (atom {:model (effect-keyframes/without-checkpoints model)
+      :state (atom {:model (-> model effect-keyframes/without-checkpoints retargets/visit)
                     :keyframes (effect-keyframes/restored model)
                     :output (render/resolve-frame patch [] {:include-values? (not batch?) :compact-values? batch?})
                     :status {}})
@@ -2411,7 +2412,7 @@
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
               model (cond-> model
                       (= scope human-holds/settings-scope) human-holds/expire
-                      (= scope retargets/settings-scope) retargets/hold-current-limit)
+                      (= scope retargets/settings-scope) retargets/visit)
               updated (-> (if (= scope :fog-control)
                             (fog-control/configure model values)
                             (assoc-in model [:settings scope] settings))
@@ -2565,11 +2566,7 @@
         exact-beat (if playing?
                      (+ (:origin-beat segment) (* (- (rationalize time-ms) (:origin-ms segment)) (:rate segment)))
                      (:origin-beat segment))
-        ;; Clojure's Ratio.doubleValue rounds to DECIMAL64 first, which can
-        ;; collapse the doubles immediately beside a grid line onto the line.
-        beat (if (ratio? exact-beat)
-               (.doubleValue (.decimalValue ^clojure.lang.Ratio exact-beat java.math.MathContext/DECIMAL128))
-               (double exact-beat))]
+        beat (beat-time/beat-double exact-beat)]
     [(assoc transport :time-ms time-ms :beat beat)
      (assoc segment :sample-ms time-ms :sample-beat beat :exact-beat exact-beat)]))
 
@@ -4938,7 +4935,7 @@
                  held-ms (let [previous (:model before)]
                            (if (false? (get-in previous [:transport :playing?]))
                              (max 0 (- time-ms (get-in previous [:transport :time-ms] (:time-ms previous 0)))) 0))
-                 clock-model (show-clock/hold clock-model held-ms)
+                 clock-model (retargets/visit (show-clock/hold clock-model held-ms))
                  ;; Draft commands edit this cycle's view; it is published only after the frame commits.
                  draft-initial @(:scene-draft runtime)
                  draft-view (atom draft-initial)
@@ -5001,7 +4998,12 @@
                             (vswap! video-admissions assoc id (get-in (:model result) [:settings :video :sources id]))))
                         (when-let [[key handler] (:inline-registration result)]
                           (when (fn? handler) (vswap! inline-registrations assoc key handler)))
-                        [(:model result) (conj receipts [reply (:ack result) command (:replayed? result) gesture-write])
+                        [(cond-> (:model result)
+                           (or (not (identical? (:transport model) (get-in result [:model :transport])))
+                               (not= (:epoch model) (get-in result [:model :epoch]))
+                               (:restore? result))
+                           retargets/visit)
+                         (conj receipts [reply (:ack result) command (:replayed? result) gesture-write])
                          (or restored? (:restore? result))
                          (if (:restore? result) (:restored-output result) restored-output)
                          (conj processed message) held])))

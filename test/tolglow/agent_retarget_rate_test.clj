@@ -1,7 +1,10 @@
 (ns tolglow.agent-retarget-rate-test
   (:require [afterglow.control.model :as control]
             [afterglow.output.artnet :as artnet]
+            [afterglow.sync :as sync]
+            [afterglow.sync.session :as session]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.connections :as connections]
             [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
@@ -117,6 +120,42 @@
 (defn- rate-receipt [ack]
   [(:status ack) (:code ack) (select-keys (:details ack) [:bar :limit])])
 
+(deftest a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge
+  (doseq [attempt? [false true]]
+    (testing (if attempt? "the initial visit refused a write" "the initial visit had no writes")
+      (let [{:keys [runtime frame]} (harness 7/2)
+            manager (connections/sync (:connections runtime))
+            status #(bar-limits (:agent-rate-limits (show/snapshot runtime)))
+            step! (fn [beat time-ms]
+                    (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms time-ms
+                                                       :beat beat :bpm 120 :playing? true :confidence 1
+                                                       :meter {:beats-per-bar 7/2 :bars-per-phrase 4}})
+                    (show/tick! runtime time-ms))]
+        (try
+          (let [left (launch! runtime :left)]
+            (is (= :accepted (:status (settings-at! runtime 50 repl 0))))
+            (sync/select-source! manager :midi-clock)
+            (step! 3.55 100)
+            (is (= [1 0 0] (status)))
+            (when attempt?
+              (is (= [:rejected :rate-limited {:bar 1 :limit 0}]
+                     (rate-receipt (set-at! runtime 100 "agent" "first" left :level 0.2)))))
+            (step! 3.45 150)
+            (is (= :accepted (:status (settings-at! runtime 150 repl 1))))
+            (is (= [0 2 1] (status)))
+
+            (step! 3.55 200)
+            (is (= [1 0 1] (status)))
+            (is (= [:rejected :rate-limited {:bar 1 :limit 0}]
+                   (rate-receipt (set-at! runtime 200 "agent" "revisit" left :level 0.4))))
+            (is (= [0 0] @frame))
+
+            (step! 7.05 250)
+            (is (= [2 1 1] (status)))
+            (is (= :accepted (:status (set-at! runtime 250 "agent" "new-bar" left :level 0.8))))
+            (is (= [204 0] @frame)))
+          (finally (show/stop! runtime)))))))
+
 (deftest two-agents-share-the-per-destination-limit-across-beats
   (let [{:keys [runtime frame]} (harness 4)]
     (try
@@ -199,6 +238,68 @@
           (is (= [204 0] @frame))))
       (finally (show/stop! runtime)))))
 
+(deftest the-allowance-and-scheduled-retarget-share-a-fractional-bar-line
+  (let [{:keys [runtime frame]} (harness 1/3)
+        status #(bar-limits (:agent-rate-limits (show/snapshot runtime)))]
+    (try
+      (let [left (launch! runtime :left)]
+        (is (= :accepted
+               (:status (command-at! runtime 0 {:op :transport/set :source repl :transport {:bpm 20}}))))
+        (is (= :accepted (:status (settings-at! runtime 50 repl 0))))
+        (is (= :accepted
+               (:status (tool-at! runtime 100 "agent" "fractional-bar-plan" "schedule_events"
+                                  {:events [{:id "next-bar" :op :param/set :instance-id left :param :level
+                                             :value 0.8 :at {:bar 1}}]}))))
+        (show/tick! runtime (Math/nextDown (Math/nextDown 1000.0)))
+        (is (= (Math/nextDown (double 1/3)) (:beat (show/schedule runtime))))
+        (is (= [0 2 0] (status)))
+        (is (nil? (outcome runtime "next-bar")))
+
+        (show/tick! runtime 1000)
+        (is (= (double 1/3) (:beat (show/schedule runtime))))
+        (is (= [1 0 0] (status)))
+        (is (= {:status :cancelled :reason :rate-limited :bar 1 :limit 0}
+               (select-keys (outcome runtime "next-bar") [:status :reason :bar :limit])))
+        (is (= [0 0] @frame)))
+      (finally (show/stop! runtime)))))
+
+(deftest an-explicit-bar-and-the-next-bar-grid-use-the-same-decimal-meter-line
+  (let [{:keys [runtime frame]} (harness 2.1)
+        status #(bar-limits (:agent-rate-limits (show/snapshot runtime)))]
+    (try
+      (let [left (launch! runtime :left)
+            event {:op :param/set :instance-id left :param :level :value 0.8}
+            events [(assoc event :id "explicit-bar" :at {:bar 3})
+                    (assoc event :id "next-grid" :grid {:bars 1})
+                    (assoc event :id "three-bar-grid" :grid {:bars 3.0})
+                    (assoc event :id "phrase-grid" :grid {:phrases 1})]]
+        (is (= :accepted
+               (:status (command-at! runtime 0 {:op :transport/set :source repl
+                                                :transport {:bpm 126 :meter {:beats-per-bar 2.1 :bars-per-phrase 3}}}))))
+        (is (= :accepted (:status (settings-at! runtime 2100 repl 0))))
+        (is (= :accepted
+               (:status (tool-at! runtime 2200 "agent" "decimal-bar-plan" "schedule_events" {:events events}))))
+        (is (= [6.3 6.3 6.3 6.3] (mapv :due-beat (:upcoming (show/schedule runtime)))))
+
+        (show/tick! runtime (Math/nextDown 3000.0))
+        (is (= (Math/nextDown 6.3) (:beat (show/schedule runtime))))
+        (is (= [2 2 0] (status)))
+        (is (nil? (outcome runtime "explicit-bar")))
+        (is (nil? (outcome runtime "next-grid")))
+
+        (show/tick! runtime 3000)
+        (is (= 6.3 (:beat (show/schedule runtime))))
+        (is (= [3 0 0] (status)))
+        (doseq [{:keys [id]} events]
+          (is (= {:status :cancelled :reason :rate-limited :bar 3 :limit 0}
+                 (select-keys (outcome runtime id) [:status :reason :bar :limit]))))
+        (is (= [0 0] @frame))
+
+        (show/tick! runtime (Math/nextUp 3000.0))
+        (is (= (Math/nextUp 6.3) (:beat (show/schedule runtime))))
+        (is (= [3 0 0] (status))))
+      (finally (show/stop! runtime)))))
+
 (deftest operator-rate-settings-take-effect-at-the-next-seven-eight-bar-and-survive-restore
   (let [{:keys [runtime frame]} (harness 7/2)
         handler (studio/handler runtime)
@@ -262,7 +363,6 @@
                   restored-id (first (keys (:instances restored)))
                   time-ms (:time-ms restored)]
               (is (not= left restored-id))
-              (is (nil? (get-in restored [:extensions :tolglow.agent-retargets/windows])))
               (is (= :accepted (:status (write! (+ time-ms 10) restored-id 0.4))))
               (is (= [:rejected :rate-limited {:bar 1 :limit 1}]
                      (rate-receipt (write! (+ time-ms 20) restored-id 0.6))))

@@ -17,6 +17,7 @@
             [tolglow.composition :as composition]
             [tolglow.composition.handover :as handover]
             [tolglow.composition.step-schedule :as step-schedule]
+            [tolglow.composition.time :as beat-time]
             [tolglow.composition.tween :as tween]
             [tolglow.human-holds :as holds]
             [tolglow.modulation :as modulation]
@@ -402,17 +403,21 @@
     q))
 
 (defn position-beat
-  "Beat of a zero-based {:beat :bar :phrase} position in meter."
+  "Published beat of a zero-based {:beat :bar :phrase} position in meter."
   [at meter]
-  (let [{:keys [beats-per-bar bars-per-phrase]} (time/normalize-meter meter)]
-    (+ (:beat at 0) (* (:bar at 0) beats-per-bar) (* (:phrase at 0) beats-per-bar bars-per-phrase))))
+  (let [{:keys [beats-per-bar bars-per-phrase]} (time/normalize-meter meter)
+        bars (+' (rationalize (:bar at 0)) (*' (rationalize (:phrase at 0)) bars-per-phrase))]
+    (beat-time/beat-double
+     (+' (rationalize (:beat at 0)) (beat-time/interval-position beats-per-bar bars)))))
 
 (defn grid-beat
   "Next grid boundary at or after beat, counted from beat zero in the current
   meter. An exact boundary is due now, matching cue_timing's quantized launches."
   [grid beat meter]
-  (let [interval (rationalize (time/duration->beats grid meter))]
-    (double (* interval (ceil-exact (/ (rationalize beat) interval))))))
+  (let [{:keys [source meter]} (time/normalize-duration grid meter)
+        interval (time/duration->beats (update-vals source rationalize) (update meter :beats-per-bar rationalize))
+        index (ceil-exact (/ (rationalize beat) interval))]
+    (beat-time/beat-double (beat-time/interval-position interval index))))
 
 (defn step-due
   "Resolve one action's timing to [due-beat anchor]. :delay follows base (the
@@ -421,7 +426,7 @@
   after base. Absolute steps do not move with a clock rebase."
   [action base origin meter]
   (cond
-    (contains? action :at) [(double (position-beat (:at action) meter)) :absolute]
+    (contains? action :at) [(position-beat (:at action) meter) :absolute]
     (contains? action :grid) [(grid-beat (:grid action) base meter) :absolute]
     (contains? action :in) [(double (+ origin (time/duration->beats (:in action) meter))) :relative]
     :else [(+ base (delay-beats action meter)) :relative]))
