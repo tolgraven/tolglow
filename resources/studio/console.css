@@ -224,7 +224,7 @@
 .source-period-picker>summary { min-height:44px; box-sizing:border-box; padding:12px 0; color:var(--accent); font-size:12px; cursor:pointer; }
 .source-period-scroll { max-width:100%; overflow-x:auto; scroll-padding-inline-start:52px; }
 .source-period-picker table { width:100%; border-collapse:separate; border-spacing:2px; font-size:12px; font-variant-numeric:tabular-nums; text-align:center; }
-.source-period-picker caption { padding-block-end:4px; text-align:start; color:var(--text); }
+.source-period-picker caption { position:sticky; inset-inline-start:0; width:max-content; padding-block-end:4px; text-align:start; color:var(--text); }
 .source-period-picker th { padding:3px; font-weight:500; color:var(--text); }
 .source-period-picker tr>:first-child { position:sticky; z-index:1; inset-inline-start:0; min-width:48px; background:var(--bg); }
 .source-period-picker button { width:100%; min-width:44px; min-height:44px; padding:2px; border:1px solid var(--line); border-radius:4px; background:transparent; color:var(--text); font:inherit; cursor:pointer; }
