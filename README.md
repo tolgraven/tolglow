@@ -14,6 +14,8 @@ lein -o test tolglow.studio.section-reference-host-test \
   tolglow.integrations.section-patterns-test tolglow.timeline-test
 ```
 
+The exact Studio test run passed 782 tests and 6,064 assertions. See `studio-test.log`.
+
 ## Reproduce the browser check
 
 From the exact Tolglow checkout, set `AFTERGLOW_ROOT` to the paired source, install the project dependencies, and build Studio. Set `receipt` to the directory containing this README.

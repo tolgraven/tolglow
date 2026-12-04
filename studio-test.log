@@ -1,0 +1,303 @@
+
+> tolglow-studio@0.1.0 studio:test
+> shadow-cljs compile studio-test && node -r ./dev/studio-node-globals.cjs target/studio-tests.js
+
+shadow-cljs - config: /dev/shm/tolglow-514-profiles-final/release/shadow-cljs.edn
+shadow-cljs - running: lein with-profile +cljs run -m shadow.cljs.devtools.cli --npm compile studio-test
+Picked up JAVA_TOOL_OPTIONS: -Xmx1400m -XX:ActiveProcessorCount=2
+Picked up JAVA_TOOL_OPTIONS: -Xmx1400m -XX:ActiveProcessorCount=2
+[:studio-test] Compiling ...
+[:studio-test] Build completed. (384 files, 383 compiled, 3 warnings, 47.83s)
+
+[1m------ WARNING #1 - :infer-warning ---------------------------------------------[0m
+ File: /dev/shm/tolglow-514-profiles-final/release/src/shared/tolglow/studio/pretty.cljc:262:73
+--------------------------------------------------------------------------------
+[2m 259 | [0m
+[2m 260 | (defn- new-buffer [] #?(:clj (StringBuilder.) :cljs (StringBuffer.)))[0m
+[2m 261 | [0m
+[1m 262 | (defn- buffer-length [] #?(:clj (.length ^StringBuilder *buffer*) :cljs (.getLength *buffer*)))[0m
+-------------------------------------------------------------------------------^
+ [33;1mCannot infer target type in expression (. *buffer* getLength)[0m
+--------------------------------------------------------------------------------
+[2m 263 | [0m
+[2m 264 | (defn- emit! [^String text][0m
+[2m 265 |   #?(:clj (.append ^StringBuilder *buffer* text) :cljs (.append *buffer* text))[0m
+[2m 266 |   (let [newline (.lastIndexOf text "\n")][0m
+--------------------------------------------------------------------------------
+
+[1m------ WARNING #2 - :infer-warning ---------------------------------------------[0m
+ File: /dev/shm/tolglow-514-profiles-final/release/src/studio/tolglow/studio/cue_pad_preview.cljs:20:48
+--------------------------------------------------------------------------------
+[2m  17 |        (swap! visible[0m
+[2m  18 |               (fn [rows][0m
+[2m  19 |                 (reduce (fn [rows entry][0m
+[1m  20 |                           (let [row (js/Number (.. entry -target -dataset -row))][0m
+------------------------------------------------------^-------------------------
+ [33;1mCannot infer target type in expression (. (. (. entry -target) -dataset) -row)[0m
+--------------------------------------------------------------------------------
+[2m  21 |                             ((if (.-isIntersecting entry) conj disj) rows row)))[0m
+[2m  22 |                         rows (array-seq entries))))))))[0m
+[2m  23 | [0m
+[2m  24 | (defn- row-ref [observer visible row][0m
+--------------------------------------------------------------------------------
+
+[1m------ WARNING #3 - :redef -----------------------------------------------------[0m
+ File: /dev/shm/tolglow-514-profiles-final/release/src/studio/tolglow/studio/rig_translation_test.cljs:5:1
+--------------------------------------------------------------------------------
+[2m   2 |   (:require [cljs.test :refer-macros [deftest is]][0m
+[2m   3 |             [tolglow.studio.rig-translation :as translation]))[0m
+[2m   4 | [0m
+[1m   5 | (def identity {:runtime-id "active-target" :show-id :target :epoch 3})[0m
+-------^------------------------------------------------------------------------
+ [33;1midentity already refers to: cljs.core/identity being replaced by: tolglow.studio.rig-translation-test/identity[0m
+--------------------------------------------------------------------------------
+[2m   6 | [0m
+[2m   7 | (def layout-path [:server-projection :view :rig :pixel-layouts])[0m
+[2m   8 | [0m
+[2m   9 | (def fixtures-path [:server-projection :view :rig :fixtures])[0m
+--------------------------------------------------------------------------------
+re-frame: overwriting :error handler for: {
+  ns: null,
+  name: 'event-handler',
+  fqn: 'event-handler',
+  _hash: -487718843,
+  'cljs$lang$protocol_mask$partition0$': 2153775105,
+  'cljs$lang$protocol_mask$partition1$': 4096
+}
+
+Testing tolglow.studio.agent-goals-test
+
+Testing tolglow.studio.agent-observation-test
+
+Testing tolglow.studio.application-agents-test
+
+Testing tolglow.studio.audience-invitation-test
+
+Testing tolglow.studio.audience-test
+
+Testing tolglow.studio.audio-lfo-test
+
+Testing tolglow.studio.audio-scope-test
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+
+Testing tolglow.studio.autopilot-test
+
+Testing tolglow.studio.block-builder-test
+
+Testing tolglow.studio.block-trace-test
+
+Testing tolglow.studio.camera-controls-test
+
+Testing tolglow.studio.candidate-look-test
+
+Testing tolglow.studio.card-grid-test
+
+Testing tolglow.studio.clock-test
+
+Testing tolglow.studio.composition-layers-test
+
+Testing tolglow.studio.compound-widgets-test
+
+Testing tolglow.studio.cue-pad-preview-test
+
+Testing tolglow.studio.cue-staging-test
+
+Testing tolglow.studio.db-slice-test
+React does not recognize the `xWebkitAirplay` prop on a DOM element. If you intentionally want it to appear in the DOM as a custom attribute, spell it as lowercase `xwebkitairplay` instead. If you accidentally passed it from a parent component, remove it from the DOM element.
+
+Testing tolglow.studio.debug-test
+
+Testing tolglow.studio.device-retirement-test
+
+Testing tolglow.studio.effect-group-mixer-test
+
+Testing tolglow.studio.effect-inspector-test
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+
+Testing tolglow.studio.events-test
+
+Testing tolglow.studio.expressive-mapping-test
+
+Testing tolglow.studio.fog-control-test
+
+Testing tolglow.studio.frame-stream-test
+
+Testing tolglow.studio.interop-test
+
+Testing tolglow.studio.keyframe-editor-test
+
+Testing tolglow.studio.knob-candidates-test
+
+Testing tolglow.studio.knob-presets-test
+
+Testing tolglow.studio.knobs-test
+
+Testing tolglow.studio.lighting-policy-test
+
+Testing tolglow.studio.lighting-response-test
+
+Testing tolglow.studio.lighting-scenes-test
+
+Testing tolglow.studio.material-designer-test
+
+Testing tolglow.studio.modulation-test
+
+Testing tolglow.studio.navigation-test
+
+Testing tolglow.studio.observations-test
+
+Testing tolglow.studio.operator-history-test
+
+Testing tolglow.studio.pad-breath-test
+
+Testing tolglow.studio.panel-layout-test
+
+Testing tolglow.studio.panel-tiles-test
+
+Testing tolglow.studio.param-visualization-test
+
+Testing tolglow.studio.parameter-source-test
+
+Testing tolglow.studio.patchbay-test
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+re-frame: Subscribe was called outside of a reactive context.
+ https://day8.github.io/re-frame/FAQs/UseASubscriptionInAnEventHandler/
+
+Testing tolglow.studio.performance-test
+
+Testing tolglow.studio.personality-test
+
+Testing tolglow.studio.pixel-editor-test
+
+Testing tolglow.studio.pretty-test
+
+Testing tolglow.studio.preview-playback-test
+
+Testing tolglow.studio.projection-test
+
+Testing tolglow.studio.push-display-test
+
+Testing tolglow.studio.rdm-test
+
+Testing tolglow.studio.reactions-test
+Studio handler failed [:subscription :tolglow.studio.reactions-test/signal] cljs$core$ExceptionInfo [Error]: Value failed its registered schema
+    at new cljs$core$ExceptionInfo (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/cljs/core.cljs:11769:11)
+    at cljs$core$ex_info.cljs.core.ex_info [as cljs$core$IFn$_invoke$arity$3] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/cljs/core.cljs:11796:1)
+    at cljs$core$ex_info.cljs$core$IFn$_invoke$arity$2 (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/cljs/core.cljs:11799:16)
+    at Object.tolglow$studio$reactions$ensure_valid [as ensure_valid] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/tolglow/studio/reactions.cljs:21:12)
+    at f (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/tolglow/studio/reactions.cljs:147:27)
+    at Object.reagent$ratom$in_context [as in_context] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/reagent/ratom.cljs:44:6)
+    at Object.reagent.ratom/deref-capture [as deref_capture] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/reagent/ratom.cljs:57:13)
+    at Object._try_capture (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/reagent/ratom.cljs:426:8)
+    at Object.this (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/reagent/ratom.cljs:435:17)
+    at Object._queued_run (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/reagent/ratom.cljs:421:14) {
+  data: {
+    meta: null,
+    cnt: 0,
+    arr: [],
+    __hash: -15128758,
+    'cljs$lang$protocol_mask$partition0$': 16647951,
+    'cljs$lang$protocol_mask$partition1$': 401412
+  },
+  cause: null,
+  description: undefined,
+  number: undefined,
+  fileName: undefined,
+  lineNumber: undefined,
+  columnNumber: undefined
+}
+Studio handler failed [:event :tolglow.studio.reactions-test/fail] Error: event probe
+    at handler-fn (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/tolglow/studio/reactions_test.cljs:28:48)
+    at /dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/std_interceptors.cljc:95:30
+    at f (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame.std_interceptors.js:100:3)
+    at Object.re_frame$interceptor$invoke_interceptor_fn [as invoke_interceptor_fn] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/interceptor.cljc:85:10)
+    at Object.re_frame$interceptor$invoke_interceptors [as invoke_interceptors] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/interceptor.cljc:123:23)
+    at Object.re-frame.interceptor/execute* [as execute_STAR_] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/interceptor.cljc:160:7)
+    at Object.re_frame$interceptor$execute [as execute] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/interceptor.cljc:239:10)
+    at Object.re_frame$events$handle [as handle] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/events.cljc:97:15)
+    at Object.re-frame.router/dispatch-sync [as dispatch_sync] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/router.cljc:300:1)
+    at Object.re_frame$core$dispatch_sync [as dispatch_sync] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/core.cljc:93:4)
+Studio handler failed [:event :tolglow.studio.reactions-test/invalid] cljs$core$ExceptionInfo [Error]: Value failed its registered schema
+    at new cljs$core$ExceptionInfo (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/cljs/core.cljs:11769:11)
+    at cljs$core$ex_info.cljs.core.ex_info [as cljs$core$IFn$_invoke$arity$3] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/cljs/core.cljs:11796:1)
+    at cljs$core$ex_info.cljs$core$IFn$_invoke$arity$2 (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/cljs/core.cljs:11799:16)
+    at Object.tolglow$studio$reactions$ensure_valid [as ensure_valid] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/tolglow/studio/reactions.cljs:21:12)
+    at f (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/tolglow/studio/reactions.cljs:49:14)
+    at Object.re_frame$interceptor$invoke_interceptor_fn [as invoke_interceptor_fn] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/interceptor.cljc:85:10)
+    at Object.re-frame.interceptor/invoke-interceptors [as invoke_interceptors] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/interceptor.cljc:123:23)
+    at Object.re-frame.interceptor/execute* [as execute_STAR_] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/interceptor.cljc:162:8)
+    at Object.re_frame$interceptor$execute [as execute] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/interceptor.cljc:239:10)
+    at Object.re_frame$events$handle [as handle] (/dev/shm/tolglow-514-profiles-final/release/.shadow-cljs/builds/studio-test/dev/out/cljs-runtime/re_frame/events.cljc:97:15) {
+  data: {
+    meta: null,
+    cnt: 0,
+    arr: [],
+    __hash: -15128758,
+    'cljs$lang$protocol_mask$partition0$': 16647951,
+    'cljs$lang$protocol_mask$partition1$': 401412
+  },
+  cause: null,
+  description: undefined,
+  number: undefined,
+  fileName: undefined,
+  lineNumber: undefined,
+  columnNumber: undefined
+}
+
+Testing tolglow.studio.repl-test
+
+Testing tolglow.studio.rig-editor-test
+
+Testing tolglow.studio.rig-placement-test
+
+Testing tolglow.studio.rig-translation-test
+
+Testing tolglow.studio.room-window-test
+
+Testing tolglow.studio.run-signals-test
+
+Testing tolglow.studio.sensors-test
+
+Testing tolglow.studio.shader-cues-test
+
+Testing tolglow.studio.signal-picker-test
+
+Testing tolglow.studio.spatial-test
+
+Testing tolglow.studio.stems-test
+
+Testing tolglow.studio.surfaces-test
+
+Testing tolglow.studio.terminal-test
+
+Testing tolglow.studio.timeline-model-test
+
+Testing tolglow.studio.timeline-pinch-test
+
+Testing tolglow.studio.timeline-test
+
+Testing tolglow.studio.transit-test
+
+Testing tolglow.studio.video-editing-test
+
+Testing tolglow.studio.video-strips-test
+
+Testing tolglow.studio.video-surfaces-test
+
+Testing tolglow.studio.view-tabs-test
+
+Testing tolglow.studio.volume-optics-test
+
+Testing tolglow.studio.volume-sculpt-test
+
+Testing tolglow.studio.waveform-test
+
+Testing tolglow.studio.workspace-test
+
+Testing tolglow.studio.zoom-preferences-test
+
+Ran 782 tests containing 6064 assertions.
+0 failures, 0 errors.
