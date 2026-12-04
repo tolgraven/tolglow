@@ -1,0 +1,2 @@
+{:side "baseline", :scenario :agent, :later-instance-level 0.43999999999999995, :eligible ["0:1" "0:2" "later-wash"], :moving-targets nil}
+{:side "baseline", :scenario :performer, :later-instance-level 0.43999999999999995, :eligible ["0:1" "0:2" "later-wash"], :moving-targets nil}

@@ -1,0 +1,22 @@
+scenario | unrelated | operation | baseline JVM 1 | baseline JVM 2 | candidate JVM 1 | candidate JVM 2 |
+--- | ---: | --- | ---: | ---: | ---: | ---: |
+agent | 0 | advance | 55.292 | 42.407 | 49.223 | 49.485 |
+agent | 0 | project | 11.164 | 11.091 | 12.889 | 12.704 |
+agent | 256 | advance | 89.445 | 74.200 | 49.168 | 49.754 |
+agent | 256 | project | 39.543 | 37.807 | 40.258 | 39.300 |
+agent | 4096 | advance | 633.783 | 598.292 | 49.636 | 54.549 |
+agent | 4096 | project | 533.705 | 501.502 | 477.595 | 502.044 |
+idle | 0 | advance | 0.411 | 0.385 | 0.373 | 0.384 |
+idle | 0 | project | 9.302 | 9.045 | 8.573 | 8.128 |
+idle | 4096 | advance | 0.362 | 0.344 | 0.329 | 0.327 |
+idle | 4096 | project | 502.443 | 502.033 | 463.739 | 491.761 |
+inactive | 0 | advance | 0.383 | 0.369 | 0.328 | 0.327 |
+inactive | 0 | project | 6.690 | 7.145 | 6.013 | 5.984 |
+inactive | 4096 | advance | 0.355 | 0.366 | 0.343 | 0.351 |
+inactive | 4096 | project | 510.253 | 493.540 | 453.847 | 474.426 |
+performer | 0 | advance | 78.449 | 66.860 | 64.894 | 71.792 |
+performer | 0 | project | 11.329 | 10.992 | 10.777 | 11.356 |
+performer | 256 | advance | 101.617 | 96.641 | 93.060 | 99.719 |
+performer | 256 | project | 40.457 | 40.534 | 36.436 | 39.920 |
+performer | 4096 | advance | 670.760 | 629.054 | 585.604 | 612.709 |
+performer | 4096 | project | 525.552 | 498.100 | 465.599 | 495.721 |
