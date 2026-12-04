@@ -103,13 +103,19 @@ final class LocalShow: ObservableObject {
         let ready = directory.appendingPathComponent("port")
         let child = Process()
         let pipe = Pipe()
+        let compiledHost = (requestedEngine ?? engine) == .native ? nativeHost : nil
         do {
             try files.createDirectory(at: directory, withIntermediateDirectories: false,
                                       attributes: [.posixPermissions: 0o700])
             child.currentDirectoryURL = folder
             var environment = ProcessInfo.processInfo.environment
-            let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TolglowAudienceBridge")
-            environment["TOLGLOW_AUDIENCE_BRIDGE"] = helper.path
+            let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
+            environment["TOLGLOW_AUDIENCE_BRIDGE"] = helpers.appendingPathComponent("TolglowAudienceBridge").path
+            for (key, name) in [("TOLGLOW_AUDIO_BRIDGE", "TolglowAudioBridge"),
+                                ("TOLGLOW_MIDI_BRIDGE", "AfterglowCoreMIDIBridge")] where environment[key] == nil {
+                let executable = helpers.appendingPathComponent(name)
+                if files.isExecutableFile(atPath: executable.path) { environment[key] = executable.path }
+            }
             if let sources = ApplicationSources(), sources.installed {
                 environment["TOLGLOW_APPLICATION_SOURCES"] = sources.directory.path
             }
@@ -117,8 +123,8 @@ final class LocalShow: ObservableObject {
             environment["TOLGLOW_DESKTOP_DEVICES"] = devices ? nil : "none"
             environment["TOLGLOW_DESKTOP_DEVICE_OWNER"] = devices ? nil : ShowRegistry.shared.deviceOwner
             child.environment = environment
-            if (requestedEngine ?? engine) == .native, let nativeHost {
-                child.executableURL = nativeHost
+            if let compiledHost {
+                child.executableURL = compiledHost
                 child.arguments = [folder.path, ready.path]
             } else {
                 child.executableURL = resources.appendingPathComponent("runtime/bin/java")

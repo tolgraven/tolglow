@@ -12,7 +12,8 @@
       (edn/read (java.io.PushbackReader. input)))))
 
 (defn asset-data [index ^URL url]
-  (let [path (str/replace-first (.getPath url) #"^/" "")]
+  ;; GraalVM can prefix the embedded path with an archive member index.
+  (let [path (str/replace-first (.getPath url) #"^/(?:[0-9]+!/)?" "")]
     (when-some [length (get index path)]
       {:content (.openStream url) :content-length length})))
 

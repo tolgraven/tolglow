@@ -94,6 +94,82 @@ backups. Full show files preserve the saved model and its connection settings.
 The show accepts independent native expression and calibrated movement backends
 and a shared per-frame GPU wait budget. [Configure and inspect native rendering](native-shader-show.md)
 
+## Capture a macOS audio input
+
+Build the [Core Audio bridge](../native/AudioBridge/build) from the project root and
+select it when launching the show. The helper uses the macOS SDK and runs separately
+from the JVM, including for the Connections input list.
+
+```sh
+native/AudioBridge/build
+TOLGLOW_AUDIO_BRIDGE="$PWD/target/audio-bridge/TolglowAudioBridge" lein run
+```
+
+A venue may set `:show {:audio-options {:core-audio-bridge "/absolute/path/to/TolglowAudioBridge"}}`
+to select the same backend. Without a bridge, the host uses Java Sound.
+
+Open **Connections**, choose a **Capture device**, and start capture.
+Use the input's current sample rate and at most its available channel count. The
+bridge reads the first requested channels when the input has more channels than
+requested. The device keeps its current sample rate. Saved native choices use a
+stable device ID. When a saved Java Sound index resolves by a unique name and
+capture opens, the show saves the resolved ID. Select the input again if only
+the index was saved or the matching name is ambiguous. **System default** tracks
+the Mac's current default at Start.
+
+From the running REPL, the same capture operations apply to the existing show handle.
+
+```clojure
+(require '[tolglow.show :as show])
+
+(def inputs (show/audio-action! runtime :inputs {}))
+;; Use an input from that list. See :nominal-sample-rate and :input-channels.
+(def input (first (filter #(= "BlackHole 2ch" (:name %)) inputs)))
+
+(when input
+  (show/audio-action! runtime :start {:device-id (:device-id input)
+                                      :sample-rate (:nominal-sample-rate input)
+                                      :channels 2}))
+
+(show/audio-action! runtime :status {})
+(show/audio-action! runtime :stop {})
+```
+
+**Refresh devices** lists audio metadata without starting capture. **Stop**
+can cancel a prepared stream before its first buffer. An unavailable
+configured bridge or a lost capture stream appears as a Connections error. The
+separate MIDI and audio return routes use their own providers.
+
+## Use native MIDI ports on macOS
+
+Build the [Afterglow CoreMIDI bridge](https://github.com/tolgraven/afterglow/tree/master/native/CoreMIDIBridge)
+from the paired repository. Use its path in `TOLGLOW_MIDI_BRIDGE` or `:show :core-midi-bridge`.
+Enable both bridges for a device refresh that keeps CoreMIDI and Core Audio outside the JVM.
+
+```sh
+"${AFTERGLOW_ROOT:-../afterglow}/native/CoreMIDIBridge/build"
+TOLGLOW_MIDI_BRIDGE="${AFTERGLOW_ROOT:-$PWD/../afterglow}/target/coremidi-bridge/AfterglowCoreMIDIBridge" \
+TOLGLOW_AUDIO_BRIDGE="$PWD/target/audio-bridge/TolglowAudioBridge" lein run
+```
+
+**Connections → Refresh device lists** and the REPL use the same inventory.
+Selecting a CoreMIDI port saves its port ID. A saved index and unique name can
+move to that ID. A missing ID, or a previous index with an ambiguous or missing
+name, requires reselection. Explicit controller connections can use the port IDs
+shown by the same inventory.
+
+```clojure
+(show/sync-action! runtime :ports {})
+(show/sync-action! runtime :status {})
+;; Use the matching input and output :port-id values from the list.
+(show/connect-device! runtime :midi {:session-id "controller"
+                                     :input-port-id input-id :output-port-id output-id})
+(show/disconnect-device! runtime "controller")
+```
+
+If the helper exits, its leases end with it. Disconnect the affected controller
+sessions, refresh the device list, and reconnect to open new leases.
+
 ## Original startup behavior
 
 The effects branch at `01146ec` runs `tolglow.core/activate-show`, initializes

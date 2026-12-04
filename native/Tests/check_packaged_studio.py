@@ -10,6 +10,10 @@ import time
 import urllib.request
 
 
+# Match the Studio Connections budget for registration retry and listing.
+MIDI_INVENTORY_TIMEOUT_SECONDS = 14
+
+
 def exercise(java, jar, environment):
     with tempfile.TemporaryDirectory(prefix="tolglow show: ") as path:
         folder = Path(path)
@@ -72,15 +76,74 @@ def exercise(java, jar, environment):
             assert process.returncode == 0, process.returncode
 
 
+def exercise_window(contents, environment):
+    environment = environment.copy()
+    helpers = {"TOLGLOW_AUDIO_BRIDGE": "TolglowAudioBridge", "TOLGLOW_MIDI_BRIDGE": "AfterglowCoreMIDIBridge"}
+    for key in helpers:
+        environment.pop(key, None)
+    with tempfile.TemporaryDirectory(prefix="tolglow installed show ") as path:
+        folder = Path(path)
+        (folder / "show.clj").write_text(
+            '(ns show (:require [clojure.data.json :as json]))\n'
+            '(defn ready [context _]\n'
+            '  (spit "ready.json" (json/write-str\n'
+            '    {:port (get-in context [:modules :web-server :port])\n'
+            '     :helpers [(System/getenv "TOLGLOW_AUDIO_BRIDGE") (System/getenv "TOLGLOW_MIDI_BRIDGE")]})) {})\n'
+            '(def config {:show {:workspace-options nil :recovery false}\n'
+            '             :init {:components [:show] :modules [:web-server :ready] :search-in-namespaces [\'show]}})\n')
+        ready = folder / "ready.json"
+        args = [contents / "MacOS/TolglowStudio", "--open-show", folder, "-show-engine", "Full JVM Clojure"]
+        with subprocess.Popen(args, cwd=folder, env=environment) as process:
+            try:
+                deadline = time.monotonic() + 140
+                while True:
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError("The installed Studio window failed to start its show")
+                    try:
+                        receipt = json.loads(ready.read_text())
+                        break
+                    except (FileNotFoundError, json.JSONDecodeError):
+                        pass
+                    time.sleep(.1)
+                assert receipt["helpers"] == [str(contents / "Helpers" / name) for name in helpers.values()], receipt
+                origin = f"http://127.0.0.1:{receipt['port']}"
+
+                def get(route, timeout=10):
+                    request = urllib.request.Request(origin + route, headers={"Accept": "application/json"})
+                    with urllib.request.urlopen(request, timeout=timeout) as response:
+                        return json.load(response)
+
+                for route, key, prefix, timeout in [("/api/audio/inputs", "device-id", "coreaudio:", 10),
+                                           ("/api/sync/ports", "port-id", "coremidi:", MIDI_INVENTORY_TIMEOUT_SECONDS)]:
+                    rows = get(route, timeout)
+                    assert isinstance(rows, list) and all(row[key].startswith(prefix) for row in rows), route
+                assert get("/api/audio")["state"] == "idle"
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    raise
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
+    parser.add_argument("--window", action="store_true", help="also open a local show through the installed app")
     args = parser.parse_args()
     contents = args.app.resolve() / "Contents"
     with (contents / "Info.plist").open("rb") as metadata:
         identifier = plistlib.load(metadata)["CFBundleIdentifier"]
     if identifier != "se.tolgraven.tolglow.studio":
         raise RuntimeError(f"Unexpected Studio bundle identifier: {identifier}")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", args.app.resolve()], check=True)
+    for name in ["TolglowAudioBridge", "AfterglowCoreMIDIBridge"]:
+        executable = contents / "Helpers" / name
+        assert os.access(executable, os.X_OK), executable
+        subprocess.run(["codesign", "--verify", "--strict", executable], check=True)
     resources = contents / "Resources"
     env = {**os.environ, "PATH": "/usr/bin:/bin", "JAVA_HOME": "/nonexistent"}
     exercise(resources / "runtime/bin/java", resources / "studio.jar", env)
+    if args.window:
+        exercise_window(contents, env)
