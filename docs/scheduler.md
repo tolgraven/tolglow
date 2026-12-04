@@ -44,6 +44,13 @@ An event becomes eligible on the first frame that reaches or crosses its due
 beat. The 128-action budget can carry eligible work to the next frame. A paused
 transport holds both events and beat ramps.
 
+The local clock measures elapsed time from the start of its current tempo
+segment. At 120 BPM from beat zero, a 25 ms cadence and a sparse tick sequence
+both reach beat 5 at 2,500 ms. A frame before that boundary leaves the action
+pending. Tempo changes and resumed playback take their origin from the latest
+transport position. Restores use the saved position, and a selected external
+clock supplies its own position.
+
 `afterglow.reactive` effect watchers queue semantic actions that the next owner
 cycle applies through the common command reducer. A watcher can return
 `{:op :schedule/post :events [...]}` or a direct `:param/ramp` action like any
