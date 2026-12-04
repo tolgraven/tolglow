@@ -6,8 +6,10 @@
   (:require [afterglow.control.codecs.push-2 :as codec]
             [afterglow.control.devices.session :as session]
             [afterglow.control.model :as control]
+            [clojure.data.json :as json]
             [clojure.test :refer [deftest is testing]]
-            [tolglow.show :as show]))
+            [tolglow.show :as show]
+            [tolglow.studio :as studio]))
 
 (def ^:private registry
   {:effects {:wash {:id :wash :version 1 :category :light
@@ -118,4 +120,96 @@
         (@receiver [0xb0 87 127])
         (is (empty? (:errors (session/snapshot device))) "A refused capture is logged, not a device error")
         (is (= :active (:status (session/snapshot device)))))
+      (finally (show/stop! rt)))))
+
+(def ^:private mpe-capture-options
+  {:session-id "push3-mpe-capture" :user-mode? true :schedule! nil
+   :expression-mode :mpe :zone {:manager-channel 0 :member-channels [1 2 3]}
+   :mpe-note-cells {36 [0 0]}
+   :capture-button :capture-probe :button-bindings {:other :shift}
+   ;; CC 74 is also the standard MPE Slide controller on member channels.
+   :layout {:buttons {:capture-probe {:channel 4 :controller 74}
+                      :other {:channel 4 :controller 66}}}})
+
+(deftest push-3-mpe-capture-uses-the-configured-fixed-button
+  (doseq [gestures? [false true]]
+    (testing (str "Cue gestures " (if gestures? "enabled" "disabled"))
+      (let [rt (runtime {:phrase-capture {:bars 2}})
+            receiver (atom nil) sent (atom [])
+            app (studio/handler rt)
+            options (assoc mpe-capture-options :cue-gestures? gestures?
+                           :transport (transport receiver sent))
+            connect! #(show/connect-device! rt :push-3 options)
+            down [0xb4 74 127] up [0xb4 74 0]]
+        (try
+          (perform! rt)
+          (let [device (connect!)
+                receive! @receiver
+                local #(:local (session/snapshot device))
+                decoder #(get-in (local) [:mpe :decoder])]
+            (testing "only the configured fixed channel and controller capture"
+              (receive! [0xb5 74 127])
+              (receive! [0xb4 66 127])
+              (is (contains? (get-in (local) [:controls :buttons]) :other))
+              (receive! [0xb4 66 0])
+              (is (not (contains? (get-in (local) [:controls :buttons]) :other)))
+              (receive! up)
+              (is (zero? (captures rt))))
+            (testing "member notes and Slide keep their independent expression"
+              (receive! [0x91 36 100])
+              (receive! [0x92 36 101])
+              (receive! [0xb1 74 127])
+              (receive! [0xb2 74 0])
+              (is (= #{[1 36] [2 36]} (set (keys (:voices (decoder))))))
+              (is (= [1.0 0.0] (mapv #(get-in (decoder) [:channels % :slide]) [1 2])))
+              (receive! [0x81 36 0])
+              (is (= #{[2 36]} (set (keys (:voices (decoder))))))
+              (receive! [0x82 36 0])
+              (is (empty? (:voices (decoder))))
+              (is (zero? (captures rt))))
+            (testing "the first press publishes the same take to the REPL and Studio"
+              (receive! down)
+              (let [take-summary (get-in (show/capture-action! rt :status {}) [:last])
+                    studio-status (app {:request-method :get :uri "/api/capture"
+                                        :headers {"host" "localhost"}})]
+                (is (= {:capture-id 1 :bars 2 :notes 1 :cues [:wash]}
+                       (select-keys take-summary [:capture-id :bars :notes :cues])))
+                (is (= 200 (:status studio-status)))
+                (is (= [1 1 ["wash"]]
+                       ((juxt :captures #(get-in % [:last :capture-id]) #(get-in % [:last :cues]))
+                        (json/read-str (:body studio-status) :key-fn keyword)))))
+              (receive! [0xb4 74 1])
+              (receive! [0xb1 74 0])
+              (receive! down)
+              (is (= 1 (captures rt)))
+              (receive! up)
+              (is (= 1 (captures rt)))
+              (receive! down)
+              (is (= 2 (captures rt)))
+              (is (empty? (:errors (session/snapshot device)))))
+            (testing "reconnecting while held starts a new hold and retires old callbacks"
+              (show/disconnect-device! rt (:session-id options))
+              (is (= :closed (:status (session/snapshot device))))
+              (let [replacement (connect!)]
+                (receive! up)
+                (receive! down)
+                (is (= 2 (captures rt)))
+                (@receiver down)
+                (receive! up)
+                (@receiver down)
+                (is (= 3 (captures rt)))
+                (is (empty? (:errors (session/snapshot replacement)))))
+              (is (empty? @sent))))
+          (finally (show/stop! rt)))))))
+
+(deftest push-3-mpe-capture-refuses-a-member-channel-binding-before-open
+  (let [rt (runtime {})
+        receiver (atom nil)
+        options (-> mpe-capture-options
+                    (assoc :transport (transport receiver (atom [])))
+                    (assoc-in [:layout :buttons :capture-probe :channel] 1))]
+    (try
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"outside MPE member channels"
+                            (show/connect-device! rt :push-3 options)))
+      (is (nil? @receiver))
       (finally (show/stop! rt)))))
