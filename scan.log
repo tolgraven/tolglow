@@ -1,0 +1,5 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx768m
+{:pass :offline-scan, :details {:decoded-ms 12004.625, :scan-ms 736.29771, :reference {:id "sha256:07a8f0b950be638dbac383593d8357428af4320088ea4c6397172ed7e92f830d", :version "sha256:c58628d880899d47104b0e70fc55a534ce44d9299f24816ed0ed26badc9b3533"}}}
+{:pass :sections, :details [[0.0 4000.0 0] [4000.0 8000.0 1] [8000.0 12004.625 0]]}
+{:pass :evidence, :details [{:position-ms 4000.0, :confirmation-position-ms 8000.0, :confidence 0.8450129713058327} {:position-ms 8000.0, :confirmation-position-ms 12000.0, :confidence 0.8450129713058327}]}
+{:pass :portable-profile, :details 30105}

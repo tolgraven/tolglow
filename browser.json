@@ -1,0 +1,32 @@
+{
+  "results": {
+    "unbounded": [
+      {
+        "label": "B",
+        "state": "matched",
+        "width": 95.1
+      },
+      {
+        "label": "A",
+        "state": "predicted",
+        "width": 95.21
+      }
+    ],
+    "cutWithinB": [
+      {
+        "label": "B",
+        "state": "matched",
+        "width": 83.21
+      }
+    ],
+    "cutAtA": [
+      {
+        "label": "B",
+        "state": "matched",
+        "width": 95.1
+      }
+    ],
+    "afterLoop": []
+  },
+  "errors": []
+}

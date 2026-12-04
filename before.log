@@ -1,0 +1,24 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx768m
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx768m
+
+lein test tolglow.timeline-test
+
+lein test :only tolglow.timeline-test/reference-sections-are-predicted-through-the-lock-and-vanish-when-it-breaks
+
+FAIL in (reference-sections-are-predicted-through-the-lock-and-vanish-when-it-breaks) (timeline_test.clj:497)
+a known loop end clips the current section and hides later ones
+expected: (= [["reference/1" :matched 16.0 end-beat]] (mapv (juxt :key :state :start-beat :end-beat) (:items sections)))
+  actual: (not (= [["reference/1" :matched 16.0 44.0]] [["reference/1" :matched 16.0 48.0] ["reference/2" :predicted 48.0 88.0]]))
+
+lein test :only tolglow.timeline-test/reference-sections-are-predicted-through-the-lock-and-vanish-when-it-breaks
+
+FAIL in (reference-sections-are-predicted-through-the-lock-and-vanish-when-it-breaks) (timeline_test.clj:497)
+a known loop end clips the current section and hides later ones
+expected: (= [["reference/1" :matched 16.0 end-beat]] (mapv (juxt :key :state :start-beat :end-beat) (:items sections)))
+  actual: (not (= [["reference/1" :matched 16.0 48.0]] [["reference/1" :matched 16.0 48.0] ["reference/2" :predicted 48.0 88.0]]))
+
+Ran 1 tests containing 13 assertions.
+2 failures, 0 errors.
+Subprocess failed (exit code: 1)
+Error encountered performing task 'test' with profile(s): 'base,system,user,provided,dev,offline'
+Subprocess failed (exit code: 1)

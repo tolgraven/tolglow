@@ -1,0 +1,10 @@
+2043447 execve("/usr/bin/java", ["java", "-Djava.awt.headless=true", "-cp", "test:/workspace/tolglow-514-dire"..., "clojure.main", "/workspace/artifacts/tolglow-514"..., "scan", "/tmp/tolglow-514-direct-media/op"..., "/tmp/tolglow-514-direct-media/pr"...], 0x7fff284153a0 /* 68 vars */) = 0
+2043448 openat(AT_FDCWD, "/tmp/tolglow-514-direct-media/operator.wav", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 163
+2043448 openat(AT_FDCWD, "/tmp/tolglow-514-direct-media/operator.wav", O_RDONLY) = 163
+2043448 openat(AT_FDCWD, "/tmp/tolglow-514-direct-media/operator.wav", O_RDONLY) = 163
+2043448 openat(AT_FDCWD, "/tmp/tolglow-514-direct-media/operator.wav", O_RDONLY) = 163
+2043448 openat(AT_FDCWD, "/tmp/tolglow-514-direct-media/profile.edn", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 163
+2043448 openat(AT_FDCWD, "/tmp/tolglow-514-direct-media/profile.edn", O_RDONLY) = 163
+exec calls: 1
+audio device opens: 0
+audio or player socket connects: 0
