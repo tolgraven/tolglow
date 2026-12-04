@@ -1,0 +1,304 @@
+{
+  "origin": "http://127.0.0.1:45653",
+  "startedAt": "2026-12-04T20:34:10.167Z",
+  "checks": {
+    "Perform zooms from bars to 256 phrases and back": {
+      "steps": [
+        {
+          "label": "8 bars",
+          "beats": 32,
+          "ticks": 77
+        },
+        {
+          "label": "16 bars",
+          "beats": 64,
+          "ticks": 141
+        },
+        {
+          "label": "32 bars",
+          "beats": 128,
+          "ticks": 68
+        },
+        {
+          "label": "16 phrases",
+          "beats": 256,
+          "ticks": 66
+        },
+        {
+          "label": "32 phrases",
+          "beats": 512,
+          "ticks": 65
+        },
+        {
+          "label": "64 phrases",
+          "beats": 1024,
+          "ticks": 65
+        },
+        {
+          "label": "128 phrases",
+          "beats": 2048,
+          "ticks": 64
+        },
+        {
+          "label": "256 phrases",
+          "beats": 4096,
+          "ticks": 64
+        },
+        {
+          "label": "128 phrases",
+          "beats": 2048,
+          "ticks": 64
+        },
+        {
+          "label": "64 phrases",
+          "beats": 1024,
+          "ticks": 65
+        },
+        {
+          "label": "32 phrases",
+          "beats": 512,
+          "ticks": 65
+        },
+        {
+          "label": "16 phrases",
+          "beats": 256,
+          "ticks": 66
+        },
+        {
+          "label": "32 bars",
+          "beats": 128,
+          "ticks": 68
+        },
+        {
+          "label": "16 bars",
+          "beats": 64,
+          "ticks": 141
+        },
+        {
+          "label": "8 bars",
+          "beats": 32,
+          "ticks": 77
+        },
+        {
+          "label": "4 bars",
+          "beats": 16,
+          "ticks": 45
+        },
+        {
+          "label": "2 bars",
+          "beats": 8,
+          "ticks": 29
+        },
+        {
+          "label": "1 bar",
+          "beats": 4,
+          "ticks": 21
+        },
+        {
+          "label": "2 bars",
+          "beats": 8,
+          "ticks": 29
+        },
+        {
+          "label": "4 bars",
+          "beats": 16,
+          "ticks": 45
+        },
+        {
+          "label": "8 bars",
+          "beats": 32,
+          "ticks": 77
+        }
+      ],
+      "minGridSpacing": 14.84375,
+      "forecastReach": 0.9975852926196109,
+      "forecastSections": 256
+    },
+    "overlapping timeline items can be selected individually": {
+      "choices": 21,
+      "selected": "Settle",
+      "pickerStyle": {
+        "background": "rgb(34, 40, 35)",
+        "border": "solid",
+        "borderWidth": 1
+      }
+    },
+    "Chromium magnification follows the timeline lanes and yields to the browser offline": true
+  },
+  "measurements": {
+    "zoomGestures": {
+      "trackpad": [
+        {
+          "name": "before",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 0,
+          "prevented": 0,
+          "commands": []
+        },
+        {
+          "name": "spread",
+          "bars": 4,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 13,
+          "prevented": 13,
+          "commands": [
+            1
+          ]
+        },
+        {
+          "name": "pinch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 15,
+          "prevented": 15,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "outside-lanes",
+          "bars": 8,
+          "browserScale": 1.9999995231628418,
+          "centerPx": 0,
+          "events": 9,
+          "prevented": 0,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "offline",
+          "bars": 8,
+          "browserScale": 1.9999998807907104,
+          "centerPx": 0,
+          "events": 13,
+          "prevented": 0,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "reconnected-spread",
+          "bars": 4,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 17,
+          "prevented": 17,
+          "commands": [
+            1,
+            -1,
+            1
+          ]
+        },
+        {
+          "name": "reconnected-pinch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 14,
+          "prevented": 14,
+          "commands": [
+            1,
+            -1,
+            1,
+            -1
+          ]
+        }
+      ],
+      "touch": [
+        {
+          "name": "before",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 0,
+          "prevented": 0,
+          "commands": []
+        },
+        {
+          "name": "spread",
+          "bars": 4,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 14,
+          "prevented": 12,
+          "commands": [
+            1
+          ]
+        },
+        {
+          "name": "pinch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 14,
+          "prevented": 12,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "carried-over-touch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 14,
+          "prevented": 1,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "offline",
+          "bars": 8,
+          "browserScale": 2.0234241485595703,
+          "centerPx": 0,
+          "events": 20,
+          "prevented": 0,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "reconnected-spread",
+          "bars": 4,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 14,
+          "prevented": 12,
+          "commands": [
+            1,
+            -1,
+            1
+          ]
+        },
+        {
+          "name": "reconnected-pinch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 14,
+          "prevented": 12,
+          "commands": [
+            1,
+            -1,
+            1,
+            -1
+          ]
+        }
+      ]
+    }
+  },
+  "result": "passed",
+  "finishedAt": "2026-12-04T20:34:38.866Z"
+}

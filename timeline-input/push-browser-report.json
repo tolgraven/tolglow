@@ -1,0 +1,160 @@
+{
+  "result": "passed",
+  "checks": [
+    {
+      "initial": {
+        "label": "±8 bars",
+        "beats": 32,
+        "ppb": 14.859375,
+        "width": 951,
+        "centerError": 1,
+        "overflow": 0
+      }
+    },
+    {
+      "receipt": {
+        "device": "push-2",
+        "packet": [
+          176,
+          14,
+          2
+        ],
+        "before": {
+          "bars": 8
+        },
+        "request": {
+          "bars": 2
+        }
+      },
+      "visible": {
+        "label": "±2 bars",
+        "beats": 8,
+        "ppb": 59.4375,
+        "width": 951,
+        "centerError": 1,
+        "overflow": 0
+      }
+    },
+    {
+      "receipt": {
+        "device": "push-3",
+        "packet": [
+          178,
+          14,
+          126
+        ],
+        "before": {
+          "bars": 2
+        },
+        "request": {
+          "bars": 8
+        }
+      },
+      "visible": {
+        "label": "±8 bars",
+        "beats": 32,
+        "ppb": 14.859375,
+        "width": 951,
+        "centerError": 1,
+        "overflow": 0
+      }
+    },
+    {
+      "receipt": {
+        "device": "push-3",
+        "packet": [
+          178,
+          14,
+          65
+        ],
+        "before": {
+          "bars": 8
+        },
+        "request": {
+          "phrases": 256
+        }
+      },
+      "visible": {
+        "label": "±256 phrases",
+        "beats": 4096,
+        "ppb": 0.1160888671875,
+        "width": 951,
+        "centerError": 1,
+        "overflow": 0
+      }
+    },
+    {
+      "receipt": {
+        "device": "push-2",
+        "packet": [
+          176,
+          14,
+          63
+        ],
+        "before": {
+          "phrases": 256
+        },
+        "request": {
+          "bars": 1
+        }
+      },
+      "visible": {
+        "label": "±1 bar",
+        "beats": 4,
+        "ppb": 118.875,
+        "width": 951,
+        "centerError": 1,
+        "overflow": 0
+      }
+    },
+    {
+      "receipt": {
+        "device": "push-3",
+        "packet": [
+          178,
+          14,
+          1
+        ],
+        "before": {
+          "bars": 1
+        },
+        "request": {
+          "bars": 1
+        }
+      },
+      "visible": {
+        "label": "±1 bar",
+        "beats": 4,
+        "ppb": 118.875,
+        "width": 951,
+        "centerError": 1,
+        "overflow": 0
+      }
+    },
+    {
+      "receipt": {
+        "device": "push-3",
+        "packet": [
+          178,
+          14,
+          125
+        ],
+        "before": {
+          "bars": 1
+        },
+        "request": {
+          "bars": 8
+        }
+      },
+      "visible": {
+        "label": "±8 bars",
+        "beats": 32,
+        "ppb": 14.859375,
+        "width": 951,
+        "centerError": 1,
+        "overflow": 0
+      }
+    }
+  ],
+  "problems": []
+}
