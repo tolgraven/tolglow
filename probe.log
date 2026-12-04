@@ -1,0 +1,11 @@
+
+Testing afterglow.control.resolution-test
+
+Testing tolglow.param-nudge-test
+
+Testing tolglow.studio.projection-test
+
+Ran 23 tests containing 203 assertions.
+0 failures, 0 errors.
+{:typed 0.123456789, :reopened-live 0.123456789, :reopened-preset 0.123456789, :bits 8, :param :level, :after 0.5019607843137255, :cue :haze, :bytes [[127] [128]], :fixture :hazer-1, :places 3, :before 0.4980392156862745}
+{:typed 0.123456789, :reopened-live 0.123456789, :reopened-preset 0.123456789, :bits 16, :param :pan-min, :after -41.99450675211719, :cue :can-can, :bytes [[141 245 114 57] [141 244 114 57]], :fixture :beam-1, :places 3, :before -42.0}

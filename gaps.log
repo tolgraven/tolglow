@@ -1,0 +1,2 @@
+{:gap :native-vector-label, :cue :searchlight-drift, :param :center, :expected-places 4, :expected-edited-label "0.0002", :labels ["0.000" "0.000"], :values [0.0 1.8310826276035706E-4], :command {:op :param/nudge, :instance-id "0:2", :param :center, :component 0, :detents 1, :fine? true}}
+{:gap :indexed-output-binding, :compiled {:op :param, :key :level, :type :number}, :resolved-bits nil, :expected-step 0.00392156862745098, :actual-step 0.0010000000000000009, :bytes [[127] [127]]}
