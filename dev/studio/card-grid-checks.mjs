@@ -233,10 +233,6 @@ async function checkRingsOverlay(page, card, where) {
   assert.deepEqual(await cardBoxes(page), before, `${where}: opening rings moves no card`);
   const geometry = await overlay.evaluate(panel => {
     const bank = panel.closest('[data-slot-grid]').getBoundingClientRect(), r = panel.getBoundingClientRect();
-    const knobs = [...panel.querySelectorAll('[role=slider]')].map(k => {
-      const b = k.getBoundingClientRect(), hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-      return {w: b.width, mine: Boolean(hit && panel.contains(hit))};
-    });
     const trigger = panel.closest('.parameter-rings').querySelector('.rings-trigger').getBoundingClientRect();
     const onTrigger = document.elementFromPoint(trigger.x + trigger.width / 2, trigger.y + trigger.height / 2);
     const own = panel.closest('.param-row');
@@ -244,17 +240,24 @@ async function checkRingsOverlay(page, card, where) {
       const b = row.getBoundingClientRect();
       return Math.min(b.right, r.right) - Math.max(b.left, r.left) > 2 && Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top) > 2;
     }).map(row => row.dataset.param ? 'param/' + row.dataset.param : row.dataset.group).sort();
-    return {inside: r.left >= bank.left - 1 && r.right <= bank.right + 1, knobs, covered,
+    return {inside: r.left >= bank.left - 1 && r.right <= bank.right + 1, covered,
             recorded: (own.dataset.overlayCovers || '').split(' ').filter(Boolean).sort(),
             toggle: Boolean(onTrigger?.closest('.rings-trigger'))};
   });
   assert.ok(geometry.toggle, `${where}: the rings and their toggle stay uncovered`);
   assert.deepEqual(geometry.covered, geometry.recorded, `${where}: the overlay covers exactly the cards it records`);
   assert.ok(geometry.inside, `${where}: the ring overlay stays within the bank`);
-  assert.equal(geometry.knobs.length, 4, `${where}: one knob per ring`);
-  for (const knob of geometry.knobs) {
+  // At 320 px, the trigger may be visible while the last row of the panel
+  // is below the bottom navigation. Scroll the panel into view before hit testing.
+  if (where === 'narrow-phone detail') await overlay.evaluate(panel => panel.scrollIntoView({block: 'center'}));
+  const knobs = await overlay.evaluate(panel => [...panel.querySelectorAll('[role=slider]')].map(k => {
+    const b = k.getBoundingClientRect(), hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+    return {w: b.width, mine: hit?.closest('[role=slider]') === k};
+  }));
+  assert.equal(knobs.length, 4, `${where}: one knob per ring`);
+  for (const knob of knobs) {
     assert.ok(knob.w >= 32, `${where}: ring knobs keep a usable size`);
-    assert.ok(knob.mine, `${where}: the overlay takes presses on its knobs`);
+    assert.ok(knob.mine, `${where}: a press reaches its expanded knob`);
   }
   return async (path) => {
     if (path) await card.screenshot({path});
@@ -268,6 +271,51 @@ async function checkRingsOverlay(page, card, where) {
     await overlay.waitFor({state: 'detached'});
     return geometry.covered;
   };
+}
+
+async function checkMacroPlots(page, card) {
+  const id = JSON.stringify(await card.getAttribute('data-live-instance'));
+  const bound = new Set();
+  const submit = (op, param, binding = '') => repl(page, `(let [ack @(tolglow.show/submit! runtime ${op}
+    {:instance-id ${id} :param ${param} ${binding}})] (assert (= :accepted (:status ack)) (pr-str ack)))`);
+  const bind = async (param, from, to) => {
+    await submit(':modulation-bind', param, `:binding {:type :lfo :waveform :sine :from ${from} :to ${to} :period {:beats 2}}`);
+    bound.add(param);
+  };
+  const unbind = async param => {
+    await submit(':modulation-unbind', param);
+    bound.delete(param);
+  };
+  const plots = card.locator('.detail-plots');
+  const aim = plots.locator('[data-plot=aim]');
+  const level = plots.locator('[data-plot=dimmer]');
+  const sizes = () => plots.evaluate(grid => ({
+    width: grid.clientWidth,
+    gap: parseFloat(getComputedStyle(grid).columnGap),
+    figures: [...grid.children].map(figure => ({width: figure.getBoundingClientRect().width, top: figure.offsetTop})),
+  }));
+  const expectFullRow = async () => {
+    const {width, figures} = await sizes();
+    assert.equal(figures.length, 1);
+    assert.ok(near(figures[0].width, width), 'One driven macro plot fills the row');
+  };
+  try {
+    await bind(':aim', '[-1 0 -1]', '[1 1 1]');
+    await aim.waitFor();
+    await expectFullRow();
+    await bind(':dimmer', '0.1', '0.9');
+    await level.waitFor();
+    const {width, gap, figures} = await sizes();
+    assert.equal(figures.length, 2);
+    assert.ok(near(figures[0].top, figures[1].top) && figures.every(figure => near(figure.width, (width - gap) / 2)),
+      'Two driven macro plots share the row');
+    await unbind(':aim');
+    await aim.waitFor({state: 'detached'});
+    await expectFullRow();
+  } finally {
+    for (const param of bound) await unbind(param);
+    await plots.waitFor({state: 'detached'});
+  }
 }
 
 export async function checkCardGrid(page, profile, directory, measurement) {
@@ -311,6 +359,7 @@ export async function checkCardGrid(page, profile, directory, measurement) {
   assert.deepEqual([study2.density, orbit.density], ['strip', 'detail'], `${profile}: medium shows the strip, large the Detail bank`);
   assert.equal(study2.controls, 5, `${profile}: a medium card shows every control`);
   const orbitCard = members.filter({has: page.getByRole('heading', {name: 'Orbit set', exact: true})});
+  if (profile === 'desktop') await checkMacroPlots(page, orbitCard);
   assert.equal(await orbitCard.locator('.live-effect-advanced:visible, .layer-priority-source:visible').count(), 0,
     `${profile}: a large card shows its controls and plots, not the inspector`);
   assert.equal(await orbitCard.locator('details.live-effect-inspector:not([open])').count(), 1, `${profile}: the inspector waits behind a disclosure`);

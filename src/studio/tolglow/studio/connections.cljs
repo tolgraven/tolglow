@@ -196,6 +196,7 @@
 (rf/reg-event-fx :connections/close
   (fn [{:keys [db]} _]
     {:db (update db :connections #(-> (merge defaults %) (assoc :visible? false :pending #{} :sync nil :audio nil :section-reference nil)
+                                      (dissoc :profile-choice)
                                       (update :generation inc)))
      :studio/connections-interest false}))
 (rf/reg-event-db :connections/runtime-change
@@ -216,6 +217,8 @@
   (fn [{:keys [db]} _]
     (let [s (state db)
           {:keys [sync audio section-reference]} (get-in db [:show :connection-status])
+          selection-changed? (not= (:selected-profile-id section-reference)
+                                   (get-in s [:section-reference :selected-profile-id]))
           config (:config sync)
           initialize-sync? (and config (not (:sync-dirty? s))
                                 (or (not (:sync-form-loaded? s)) (not= config (get-in s [:sync :config]))))
@@ -225,6 +228,7 @@
       (when (:visible? s)
         (cond-> {:db (update db :connections
                        #(cond-> (assoc % :sync sync :audio audio :section-reference section-reference)
+                          selection-changed? (dissoc :profile-choice)
                           initialize-sync?
                           (merge {:sync-form-loaded? true
                                   :sync-form (reduce (fn [out k] (update out k (partial merge (get sync-defaults k))))
@@ -274,6 +278,10 @@
                         :arrange ["/api/sync/arrange" {:request-id (str (random-uuid)) :song-beat (js/Number value)}]
                         :source ["/api/sync/source" {:source-id value}]
                         :handoff ["/api/sync/handoff" {:mode value}]
+                        :reference-select-profile ["/api/section-reference/select-profile"
+                                                   {:runtime-id (get-in db [:show :runtime-id])
+                                                    :expected-epoch (get-in db [:show :epoch])
+                                                    :profile-id (not-empty value)}]
                         :reference-reconnect ["/api/section-reference/reconnect"
                                               {:runtime-id (get-in db [:show :runtime-id])
                                                :expected-epoch (get-in db [:show :epoch])}]
@@ -479,6 +487,8 @@
     (when (current? db request-token)
       {:db (-> db (update-in [:connections :pending] disj operation)
                  (cond-> (= operation :audio-start) (update :connections merge {:audio-dirty? false :audio-form-loaded? true})
+                   (and (= operation :reference-select-profile) (= "accepted" (:status result)))
+                   (update :connections dissoc :profile-choice)
                    (false? (:accepted? result)) (assoc-in [:connections :errors operation] "The connection could not accept that action. Check its current status.")))})))
 (rf/reg-event-fx :connections/audio-start
   (fn [{:keys [db]} _]
@@ -640,16 +650,32 @@
       [:button#pause-save.button {:type "button" :disabled pending? :on-click #(rf/dispatch [:connections/save-pause])}
        "Apply pause lighting"]]]))
 
+(rf/reg-sub ::output-clock-display
+  :<- [:studio/clock-part :output-scheduler]
+  (fn [{:keys [scheduled? last]} _]
+    {:scheduled? scheduled?
+     :message (when last
+                (cond (:blackout? last) "Blackout is active."
+                      (:waiting? last) "Waiting for a completed frame."
+                      (:fallback? last) "Fallback active while rendering catches up."
+                      :else "Completed frames are arriving."))}))
+
+(defn- output-clock-chip []
+  (let [{:keys [scheduled?]} @(rf/subscribe [::output-clock-display])]
+    [status-chip scheduled? (if scheduled? "Independent output clock" "Manual output")]))
+
+(defn- output-clock-message []
+  (when-let [message (:message @(rf/subscribe [::output-clock-display]))]
+    [:p.small.muted message]))
+
 (defn- output-panel [db s]
   (let [form (merge {:mode "direct" :fade-ms 100 :latency-ms 25}
                     (get-in db [:show :settings :output :presentation]) (:output-form s))
-        ;; Scheduler counters change every frame: only this panel follows them.
-        state @(rf/subscribe [:studio/clock-part :output-scheduler])
         pending? (contains? (:pending s) :output)
         mode (:mode form)]
     [:section.panel.output-connection
      [:div.panel-top [:span.section-label "FRAME DELIVERY"]
-      [status-chip (:scheduled? state) (if (:scheduled? state) "Independent output clock" "Manual output")]]
+      [output-clock-chip]]
      [:div.form-body
       [:label "When rendering falls behind"
        [:select#output-mode {:value mode :disabled pending? :on-change #(edit! [:output-form :mode] (text %))}
@@ -670,11 +696,7 @@
                                                                 :on-change #(edit! [:output-form :latency-ms] (text %))}]])])
       [:button#output-save.button {:type "button" :disabled pending? :on-click #(rf/dispatch [:connections/save-output])} "Apply output mode"]
       [:p.small.muted "These are physical output deadlines. Cue, envelope and sequence timing remains musical."]
-      (when-let [last (:last state)]
-        [:p.small.muted (cond (:blackout? last) "Blackout is active."
-                              (:waiting? last) "Waiting for a completed frame."
-                              (:fallback? last) "Fallback active while rendering catches up."
-                              :else "Completed frames are arriving.")])
+      [output-clock-message]
       [:label "Push display view"
        [:select#push-display-mode {:value (get-in db [:show :settings :controllers :push-display :mode] "parameters")
                                    :disabled (contains? (:pending s) :push-display)
@@ -710,28 +732,48 @@
 (defn- status-chip [active? title] [:span.connection-chip {:class (when active? "active")} [:i] title])
 
 (defn- section-reference-panel [s]
-  (let [{:keys [status reason configured? override?]} (:section-reference s)
+  (let [{:keys [status reason configured? override? profiles selected-profile-id]} (:section-reference s)
         pending? (contains? (:pending s) :reference-reconnect)
+        selecting? (contains? (:pending s) :reference-select-profile)
+        selected (or selected-profile-id "")
+        choice (get s :profile-choice selected)
+        reapply? (and selected-profile-id (= "show-changed" reason))
         title (get {"unavailable" "Unavailable" "acquiring" "Acquiring"
                     "aligned" "Aligned" "ambiguous" "Ambiguous" "stale" "Stale"}
                    status "Loading")
         message (case reason
                   "not-configured" "No local mpv reference is configured."
                   "not-attached" "Connect to the configured local mpv player."
-                  "show-changed" "Reconnect for this show session."
+                  "show-changed" (if (seq profiles) "Apply the saved profile for the current show session."
+                                     "Reconnect for this show session.")
                   "session-replaced" "The reference session changed."
                   "expired" "The last matching observation expired."
+                  "no-profile-selected" "Select a saved profile to use as the track reference."
+                  "waiting" "Waiting for a trusted position observation."
+                  "confirming" "Confirming position observations."
+                  "different-recording" "The position source reports a different recording or profile version."
                   "error" "The configured mpv connection is unavailable."
                   (some-> reason name (str/replace "-" " ")))]
-    [:section.panel {:aria-label "Track reference"}
+    [:section.panel.track-reference-panel {:aria-label "Track reference"}
      [:div.panel-top [:span.section-label "TRACK REFERENCE"] [status-chip (= "aligned" status) title]]
      [:div.form-body
-      (when message [:p.small.muted message])
+      (when message [:p.small.muted {:role "status"} message])
       (when override? [:p.small.muted "Patterns suspended"])
-      [:div.button-row
-       [:button#reference-reconnect.button {:type "button" :disabled (or (not configured?) pending?)
-                                            :on-click #(rf/dispatch [:connections/action :reference-reconnect])}
-        (if pending? "Reconnecting…" "Reconnect mpv")]]]]))
+      (if (seq profiles)
+        [:<>
+         [:label "Saved track profile"
+          [:select#reference-profile {:value choice :disabled selecting?
+                                      :on-change #(edit! [:profile-choice] (text %))}
+           [:option {:value ""} "No saved profile"]
+           (for [{:keys [id label]} profiles] ^{:key id} [:option {:value id} label])]]
+         [:div.button-row
+          [:button.button {:type "button" :disabled (or selecting? (and (= choice selected) (not reapply?)))
+                           :on-click #(rf/dispatch [:connections/action :reference-select-profile choice])}
+           (if selecting? "Applying…" "Apply profile")]]]
+        [:div.button-row
+         [:button#reference-reconnect.button {:type "button" :disabled (or (not configured?) pending?)
+                                              :on-click #(rf/dispatch [:connections/action :reference-reconnect])}
+          (if pending? "Reconnecting…" "Reconnect mpv")]])]]))
 
 (defn- clock-panel [s]
   (let [transport @(rf/subscribe [:studio/transport])
@@ -914,6 +956,31 @@
            ^{:key [cue-id param]} [:p.small (str cue-id (when param (str " / " param)) " · " reason)])])
       [mapping-editor s :notes cues disabled?] [mapping-editor s :parameters cues disabled?]]]))
 
+(defn- clock-estimate [ppm correction-ms]
+  (when (and (js/Number.isFinite ppm) (js/Number.isFinite correction-ms))
+    (let [ppm-text (value-text ppm)
+          rounded-ppm (js/Number ppm-text)
+          correction (value-text correction-ms 2)]
+      (str (when (pos? rounded-ppm) "+") (if (zero? rounded-ppm) "0" ppm-text)
+           " ppm · " (if (= "-0.00" correction) "0.00" correction) " ms"))))
+
+(defn- clock-drift-text [audio]
+  (let [{:keys [tracking? state ppm correction-ms]} (get-in audio [:metrics :clock-drift])
+        state (some-> state name)
+        reason (when tracking?
+                 (case state
+                   "behind" "catching up"
+                   "out-of-bound" "out of bound"
+                   nil))
+        reading (cond
+                  (false? tracking?) "host clock"
+                  (not tracking?) nil
+                  (= state "measuring") "measuring"
+                  :else (clock-estimate ppm correction-ms))
+        invalid? (or reason (false? (:timing-valid? audio)))
+        parts (keep identity [reading reason (when invalid? "timing invalid")])]
+    (if (seq parts) (str/join " · " parts) "—")))
+
 (defn- audio-level []
   (let [features (:features (:audio (with-live {:audio {}} @(rf/subscribe [:connections/live]))))]
     [:div.audio-level [:label {:html-for "audio-level"} "Signal energy · RMS"] [:meter#audio-level {:min 0 :max 1 :value (max 0 (min 1 (:rms features 0)))}]]))
@@ -923,13 +990,17 @@
   runs: only this part of the panel follows the :connections lane."
   [audio]
   (let [audio (:audio (with-live {:audio audio} @(rf/subscribe [:connections/live])))
-        features (:features audio) metrics (:metrics audio)]
+        features (:features audio) metrics (:metrics audio)
+        clock-drift (clock-drift-text audio)]
     [:<>
      [:div.connection-metrics
       [:div [:span "Level"] [:strong (value-text (:energy-dbfs features) 1) [:small " dBFS"]]]
       [:div [:span "Confidence"] [:strong (if (number? (:confidence features)) (str (js/Math.round (* 100 (:confidence features))) "%") "—")]]
       [:div [:span "Events"] [:strong (value-text (or (:received-event-count audio) (:events metrics)))]]
-      [:div [:span "Blocks"] [:strong (value-text (:blocks metrics))]]]
+      [:div [:span "Blocks"] [:strong (value-text (:blocks metrics))]]
+      [:div.connection-clock-drift
+       [:span (if (and (not (:running? audio)) (not= "—" clock-drift)) "Last clock drift" "Clock drift")]
+       [:strong clock-drift]]]
      (when features [:p.small.muted (str "Energy: " (:energy-class features) " · " (if (:breakdown? features) "low-energy passage" "normal passage")
                                        " · input age " (value-text (:input-age-ms features)) " ms")])]))
 

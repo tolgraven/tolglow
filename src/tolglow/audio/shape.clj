@@ -408,21 +408,23 @@
       (dotimes [i n] (aset ring (mod (+ (long at) i) size) (aget filtered i))))
     (assoc front :at (if (>= n size) 0 (mod (+ (long at) n) size)) :filled (min size (+ (long filled) n)))))
 
-(defn- new-lfo [spec digest points]
-  {:spec spec :digest digest :window nil :seq 0 :status :waiting
+(defn- new-lfo [spec digest extractor-generation points]
+  {:spec spec :digest digest :extractor-generation extractor-generation :window nil :seq 0 :status :waiting
    :squares (double-array points) :counts (long-array points) :sum-sq 0.0 :n 0})
 
 (defn- reconcile
   "Fit the bank to the requested specs ({id spec}, each with an optional
-  :digest): new or changed specs start fresh, missing ones are dropped, and
-  a front lives exactly as long as an LFO uses its band."
+  digest and generation). A retune starts a new window, even if the spec
+  has returned to the same digest. The front follows the band's lifetime."
   [bank specs]
   (let [lfos (into {} (for [[id spec] specs
                             :let [digest (get spec :digest spec)
+                                  generation (:extractor-generation spec)
                                   current (get-in bank [:lfos id])]]
-                        [id (if (= digest (:digest current)) current
-                                (let [spec (merge default-spec (dissoc spec :digest))]
-                                  (new-lfo spec digest (:points spec))))]))
+                        [id (if (and (= digest (:digest current)) (= generation (:extractor-generation current)))
+                              current
+                              (let [spec (merge default-spec (dissoc spec :digest :extractor-generation))]
+                                (new-lfo spec digest generation (:points spec))))]))
         bands (set (map (comp :band :spec) (vals lfos)))]
     (assoc bank :lfos lfos
            :fronts (into {} (for [band bands]
@@ -448,15 +450,16 @@
   "The immutable hand-off for a closed window. A cycle job carries a fresh copy
   of the band's samples up to the tail guard before the window edge (#912);
   nothing else holds it. edge-beat is the transport beat of sample at-sample,
-  the window's first sample after the edge, and step the beats per sample;
-  `:analysed-until-beat` is the beat of the last sample the analysis reads."
-  [id {:keys [spec digest] :as lfo} window sum-sq n ^doubles squares ^longs counts front filtered at-sample sample-rate
-   edge-beat step bpm]
+  the first sample in the next window. The closing block's clock projects the
+  analysis cutoff to `:analysed-until-beat` using step, the beats per sample."
+  [id {:keys [spec digest extractor-generation seq]} window sum-sq n ^doubles squares ^longs counts
+   front filtered at-sample sample-rate edge-beat step bpm]
   (let [cycle? (= :cycle (:extract spec))
         guard-ms (when cycle? (tail-guard-ms spec bpm))
         clamped? (and cycle? (not= guard-ms (requested-guard-ms spec bpm)))
         guard (if cycle? (long (Math/round (* (double guard-ms) (/ (double sample-rate) 1000.0)))) 0)]
-    (cond-> {:id id :spec spec :digest digest :seq (inc (:seq lfo)) :sample-rate sample-rate
+    (cond-> {:id id :spec spec :digest digest :extractor-generation extractor-generation
+             :seq (inc seq) :sample-rate sample-rate
              :window (assoc (select-keys window [:index :start-beat :end-beat]) :samples n)
              :analysed-until-beat (- (double edge-beat) (* (inc guard) (double step)))
              :sum-sq sum-sq :n n}
@@ -513,7 +516,7 @@
 
 (defn advance-bank
   "Feed one captured mono block to every requested LFO. specs maps an LFO ID
-  to its extractor spec (with an optional :digest identity); block has
+  to its extractor spec (with optional digest and generation metadata); block has
   :samples (-1..1), :sample-rate, :started-at-ms and :clock (transport at
   capture: :time-ms, :beat, :bpm, :playing?, :meter, optional bar and phrase
   origins). Each distinct band is filtered once into its shared ring. A stopped
@@ -549,14 +552,15 @@
 (defn finish-job
   "Turn a window job into an extraction. Pure and potentially costly (cycle
   mode runs YIN): call it off the capture thread. The extraction reports the
-  transport beat of the last sample its analysis reads, `:analysed-until-beat`,
+  analysis cutoff projected as a transport beat in `:analysed-until-beat`,
   and for a cycle the `:tail-guard` before the window edge in beats and ms,
   with `:clamped? true` when the 5–60 ms limits changed it (#912)."
-  [{:keys [spec digest seq window sum-sq n squares counts samples sample-rate analysed-until-beat tail-guard]}]
+  [{:keys [spec digest extractor-generation seq window sum-sq n squares counts samples sample-rate analysed-until-beat tail-guard]}]
   (let [{:keys [extract points silence-db min-confidence band]} spec
         rms (Math/sqrt (/ sum-sq (max 1 n)))
         level-db (* 20.0 (Math/log10 (max rms 1.0e-9)))]
     (merge (cond-> {:seq seq :level-db level-db :window window :spec-digest digest}
+             (some? extractor-generation) (assoc :extractor-generation extractor-generation)
              analysed-until-beat (assoc :analysed-until-beat analysed-until-beat)
              tail-guard (assoc :tail-guard tail-guard))
            (cond

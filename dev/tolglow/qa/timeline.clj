@@ -12,7 +12,9 @@
   `match-off` stops the simulated recording match, `match-boundary` limits it
   to the next eight seconds of the recording, `feel` selects Squares for the
   track-feel slot, and `stop` shuts the show down. Create `waveform-study`
-  before starting the host to use a 16-minute recording with waveform bins."
+  before starting the host to use a 16-minute recording with waveform bins.
+  Create `matched-budget` before starting to use a fixed lit Room while the
+  timeline, capture, and scheduler continue running."
   (:require [tolglow.application :as app]
             [tolglow.demo :as demo]
             [tolglow.integrations.reference-position :as position]
@@ -212,13 +214,26 @@
       (flush))
     receipt))
 
-(defn- post-block! [runtime base]
+(defn- fixed-room-model [model]
+  ;; The higher-priority constant look holds the rendered attributes while
+  ;; the ordinary scheduled cues continue to play and populate the Timeline.
+  (let [id :qa/timeline-budget-light]
+    (-> model
+        (assoc-in [:registry :effects id]
+                  {:id id :version 1 :name "Timeline QA fixed look" :params {}
+                   :outputs {:color (demo/constant [0.8 0.4 0.16]) :dimmer (demo/constant 0.45)
+                             :pan (demo/constant 0.48) :tilt (demo/constant 0.52)}})
+        (assoc-in [:registry :cues id]
+                  {:id id :version 1 :name "Timeline QA fixed look" :effect-id id :priority 127 :params {}}))))
+
+(defn- post-block! [runtime base matched-budget?]
   (let [tag (str "b" base)]
     (report! "plan" (show/post-events! runtime (plan base tag) {:source planner}))
     (report! "operator" (show/post-events!
                          runtime
-                         [{:id (str tag "-dip") :label "Master dip" :op :param/ramp :target :master
-                           :to 0.7 :over {:beats 2} :curve :sine :at {:bar (+ base 5) :beat 2}}
+                         [{:id (str tag "-dip") :label (if matched-budget? "Master hold" "Master dip")
+                           :op :param/ramp :target :master :to (if matched-budget? 1.0 0.7)
+                           :over {:beats 2} :curve :sine :at {:bar (+ base 5) :beat 2}}
                           {:id (str tag "-restore") :label "Master up" :op :master/set :value 1.0
                            :at {:bar (+ base 6) :beat 2}}]
                          {:source operator}))
@@ -227,15 +242,15 @@
 (defn- direct!
   "Keep the queue stocked eight bars ahead, and act like the people around it:
   the operator dips and restores the master, the planner withdraws one event."
-  [runtime running?]
+  [runtime running? matched-budget?]
   (loop [base nil]
     (when @running?
       (Thread/sleep 250)
       (let [{:keys [beat meter]} (get-in @(:state runtime) [:model :transport])
             bar (long (Math/floor (/ beat (:beats-per-bar meter 4))))]
         (cond
-          (nil? base) (do (post-block! runtime (inc bar)) (recur (inc bar)))
-          (>= bar (- base 1)) (do (post-block! runtime (+ base 8)) (recur (+ base 8)))
+          (nil? base) (do (post-block! runtime (inc bar) matched-budget?) (recur (inc bar)))
+          (>= bar (- base 1)) (do (post-block! runtime (+ base 8) matched-budget?) (recur (+ base 8)))
           :else (recur base))))))
 
 (defn- follow-controls! [runtime running? ^File directory]
@@ -257,13 +272,15 @@
 
 (defn -main [& [port control-dir]]
   (let [directory (File. (str control-dir))
+        matched-budget? (.exists (File. directory "matched-budget"))
         profile (track-profile (.exists (File. directory "waveform-study")))
         runtime-ref (atom nil)
         running? (atom true)
         open-source (paced-source #(show-time @runtime-ref)
                                   #(get-in @(:state @runtime-ref) [:model :transport]))
         runtime (app/start! {:init {:components [:show] :modules [:web-server]}
-                             :show {:model (demo/model) :workspace-options nil :recovery false
+                             :show {:model (cond-> (demo/model) matched-budget? fixed-room-model)
+                                    :workspace-options nil :recovery false
                                     :audio-options {:open-source! open-source}
                                     :section-patterns {:enabled? true :patterns [:qa/a :qa/b] :on :bar}
                                     :section-reference {:profile profile
@@ -281,6 +298,10 @@
       (.mkdirs directory)
       (doseq [scope [:lighting-activity :lighting-budget]]
         (accepted! (show/submit! runtime :settings {:scope scope :values {:enabled? true}})))
+      (when matched-budget?
+        (accepted! (show/submit! runtime {:op :master/set :value 1.0 :source operator}))
+        (accepted! (show/submit! runtime {:op :cue/launch :cue-id :qa/timeline-budget-light
+                                          :launch {:mode :persistent} :source operator})))
       (accepted! (show/submit! runtime {:op :cue/launch :cue-id :breathe :launch {:mode :persistent} :source operator}))
       (accepted! (show/register-event-subscriber!
                   runtime {:id :qa/phrase-accent :match {:type :clock/phrase}
@@ -288,8 +309,10 @@
                                       :launch {:mode :one-shot} :delay {:beats 3}}]}))
       (show/audio-action! runtime :start {:default? true :sample-rate sample-rate :channels 1 :block-frames 480
                                           :analyzer-options {:sections {:beats-per-window 2}}})
-      (spawn "timeline-qa-director" #(direct! runtime running?))
+      (spawn "timeline-qa-director" #(direct! runtime running? matched-budget?))
       (spawn "timeline-qa-match" #(match-loop runtime running? profile directory))
+      (when matched-budget?
+        (spit (File. directory "matched-budget-runtime") (:runtime-id (show/snapshot runtime))))
       (println "timeline-qa ready" (get-in runtime [:application :modules :web-server :port]))
       (flush)
       (follow-controls! runtime running? directory)

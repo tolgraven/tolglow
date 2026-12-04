@@ -10,9 +10,9 @@
 
 (defn start!
   "Start a worker. publish! receives {lfo-id extraction} for each finished job,
-  on the worker thread; the extraction carries the job's :finished-ns. An
-  exception from publish! is passed to on-error! (optional) and the worker
-  keeps going."
+  on the worker thread. The result map preserves the job's metadata, and the
+  extraction records :finished-ns. An exception from publish! is passed to
+  on-error! (optional) and the worker keeps going."
   ([publish!] (start! publish! nil))
   ([publish! on-error!]
    (let [pending (atom {})
@@ -23,7 +23,8 @@
                   (doseq [[id job] (sort-by key (fn [a b] (compare (str a) (str b))) jobs)]
                     (when (not= :cancelled @state)
                       (try
-                        (publish! {id (assoc (shape/finish-job job) :finished-ns (System/nanoTime))})
+                        (publish! (with-meta {id (assoc (shape/finish-job job) :finished-ns (System/nanoTime))}
+                                             (meta job)))
                         (catch Throwable error (when on-error! (on-error! error))))))))
          thread (doto (Thread. ^Runnable
                                (fn []

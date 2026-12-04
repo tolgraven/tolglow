@@ -4,7 +4,8 @@
   opened; Wayang itself and the physical screen are not exercised."
   (:require [afterglow.control.devices.transports :as transports]
             [clojure.test :refer [deftest is testing]]
-            [tolglow.surface.push-2-display :as push-2-display])
+            [tolglow.surface.push-2-display :as push-2-display]
+            [tolglow.surface.waveform-picker-display :as waveform-picker])
   (:import [java.awt.image BufferedImage]))
 
 (def ^:private page-view
@@ -79,3 +80,38 @@
                                          {:vector-encoders {:name "Gobo rotation" :start 0
                                                             :components [{:encoder 0 :label "X" :text "1" :color "#e8a083"}
                                                                          {:encoder 1 :label "Y" :text "2" :color "#aed39a"}]}})))))))
+
+(deftest waveform-period-paints-the-native-pad-orientation
+  (let [overlay {:layout :waveform-period :title "Ember · Level"
+                 :beats ["1" "2" "4" "8" "16" "32" "64" "128"]
+                 :cycles ["1/4" "1/2" "1" "2" "3" "4" "6" "8"]
+                 :current-period "1/2 beats" :pending-period "1/3 beats"
+                 :cells [{:position [0 7] :label "4"}
+                         {:position [0 3] :label "1/3" :selected? true}
+                         {:position [7 0] :label "16"}]}
+        drawn (push-2-display/render-view! (image) (assoc page-view :pad-overlay overlay))]
+    (is (= [37 56 64] (rgb drawn 395 40)) "Physical [0 7] is the top left")
+    (is (= [23 31 39] (rgb drawn 463 40)) "An uncaptured cell stays dark")
+    (is (= [196 246 176] (rgb drawn 395 96)) "[0 3], one beat over three cycles, is staged")
+    (is (= [37 56 64] (rgb drawn 871 138)) "Physical [7 0] is the bottom right")))
+
+(deftest waveform-shapes-paint-the-same-pad-orientation-and-read-out-the-next-mode
+  (let [rows ["0%" "12.5%" "25%" "33⅓%" "50%" "66⅔%" "75%" "100%"]
+        open {:layout :waveform-period :mode :width :modes [:cycles :width :slope] :next-mode :slope
+              :title "Ember · Level" :shape-name "Pulse width" :current-shape "50%"
+              :beats ["1" "2" "4" "8" "16" "32" "64" "128"] :rows rows :current-period "1/2 beat"
+              :cells [{:position [0 7] :label "1"} {:position [0 3] :label "1"} {:position [7 0] :label "128"}]}
+        staged (-> open
+                   (assoc :pending-period "1 beat" :pending-shape "50%")
+                   (assoc-in [:cells 1 :selected?] true))
+        drawn (push-2-display/render-view! (image) (assoc page-view :pad-overlay staged))]
+    (is (= {:heading "LFO period · Width" :columns-label "Beats per cycle" :rows-label "Width"
+            :rows rows :shape-label "Pulse width" :fixed-shape? false :button-label "Slope"}
+           (waveform-picker/panel open)))
+    (is (= "Apply" (:button-label (waveform-picker/panel staged))))
+    (is (= "Edge slope" (:shape-label (waveform-picker/panel (assoc open :mode :slope :shape-name "Edge slope")))))
+    (is (true? (:fixed-shape? (waveform-picker/panel {:mode :cycles :modes [:cycles]}))))
+    (is (= [37 56 64] (rgb drawn 395 40)))
+    (is (= [23 31 39] (rgb drawn 463 40)))
+    (is (= [196 246 176] (rgb drawn 395 96)))
+    (is (= [37 56 64] (rgb drawn 871 138)))))

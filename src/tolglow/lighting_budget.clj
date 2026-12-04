@@ -97,6 +97,16 @@
   (when (:check-visible? ctx)
     (capacity/local-brightnesses (:meter ctx) (:universes frame))))
 
+(defn measure-delivery
+  "Refresh budget telemetry after a later stage attenuates the packed frame.
+  Keep the original request as the basis for used and shed comparisons."
+  [{:keys [scopes meter watts] :as ctx} requested delivered]
+  (assoc delivered :lighting-budget
+         (allocation/report scopes watts
+                            (capacity/emitter-drives meter (:universes requested))
+                            (capacity/emitter-drives meter (:universes delivered))
+                            (visible-levels ctx requested) (visible-levels ctx delivered))))
+
 (defn apply-frame
   "Apply caps after ordinary effects, response and master. The reported watts
   come from the resulting packed emitter/dimmer bytes. For :standby-mode :all,

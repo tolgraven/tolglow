@@ -159,23 +159,29 @@
 (defn- syphon-id [{:keys [app name]}]
   (keyword "syphon" (str/replace (str/lower-case (str app "-" name)) #"[^a-z0-9]+" "-")))
 
-(defn- source-row [{:keys [id kind label width height stale? frozen? error age-ms]} selected?]
+(defn- source-row [{:keys [id kind label width height stale? frozen? error age-ms held?]} selected?]
   [:li.video-source {:class (when selected? "selected")}
    [:button.text-button {:type "button" :aria-pressed (boolean selected?) :on-click #(ui! [:source] id)}
     [:strong (or label (wire-id id))]]
    [:span.small.muted (str (name (or kind :unknown)) (when width (str " · " width "×" height)))]
-   [:span.video-state {:class (cond error "error" stale? "stale" frozen? "frozen" :else "live")}
-    (cond error "unavailable" stale? "stale" frozen? "frozen · transport stopped" :else
+   [:span.video-state {:class (cond held? "stale" error "error" stale? "stale" frozen? "frozen" :else "live")}
+    (cond held? "Waiting for connection" error "unavailable" stale? "stale" frozen? "frozen · transport stopped" :else
           (str "live" (when age-ms (str " · " (js/Math.round age-ms) " ms"))))]
-   (when error [:p.small.muted error])])
+   (when held?
+     [:button.text-button {:type "button" :aria-label (str "Connect " (or label (wire-id id)))
+                           :on-click #(edit! {:op :activate-source :id id})} "Connect"])
+   (when (and error (not held?)) [:p.small.muted error])])
 
 (defn- sources-panel [settings status ui]
   (let [statuses (into {} (map (juxt :id identity)) (:sources status))
         syphon (:syphon ui)]
     [:div.video-sources
      [:ul.video-source-list
-      (for [[id _] (sort-by (comp str key) (:sources settings))]
-        ^{:key (str id)} [source-row (merge {:id id} (get statuses id)) (= id (:source ui))])
+      (for [[id {:keys [kind file app name]}] (sort-by (comp str key) (:sources settings))]
+        ^{:key (str id)} [source-row (assoc (merge {:id id :kind kind :label (or file (when app (str app " · " name)))}
+                                                    (get statuses id))
+                                             :held? (contains? (:held-sources status) id))
+                          (= id (:source ui))])
       ;; A running shader cue's feed (#673) can carry strips too.
       (for [{:keys [id] :as row} (:sources status) :when (= :shader (:kind row))]
         ^{:key (str id)} [source-row row (= id (:source ui))])]

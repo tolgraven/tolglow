@@ -23,6 +23,7 @@
             [tolglow.studio.block-builder :as block-builder]
             [tolglow.studio.material-designer :as materials]
             [tolglow.studio.connections :as connections]
+            [tolglow.studio.run-signals :as run-signals]
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]
             [tolglow.studio.keyframe-editor :as keyframes]
@@ -112,15 +113,62 @@
     [:input.studio-file-input {:id (if mobile? "mobile-import-show" "import-show") :type "file"
                                :accept ".transit,.edn,application/transit+json" :on-change import-selection!}]]])
 
+(defn- reveal-nav-link! [^js link]
+  (when link
+    (let [rail (.-parentElement link)]
+      (when (< (.-clientWidth rail) (.-scrollWidth rail))
+        (let [link-box (.getBoundingClientRect link)
+              rail-box (.getBoundingClientRect rail)
+              left (- (.-left link-box) (.-left rail-box))
+              right (- (.-right link-box) (.-right rail-box))]
+          (cond
+            (< left -0.5) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.floor left)))
+            (> right 0.5) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.ceil right)))))))))
+
 (defn- navigation-link [current {:keys [route label short-label icon shortcut]}]
-  [:a.nav-item {:href (nav/href route) :class (when (= route current) "selected")
-                :data-view (name route) :aria-label label :title label
-                :aria-current (when (= route current) "page")}
-   [:span.nav-icon {:aria-hidden true
-                    :style {"--nav-icon" (str "url('/studio/icons/lucide/" (name icon) ".svg')")}}]
-   [:span.nav-title label]
-   [:span.nav-short {:aria-hidden true} (or short-label label)]
-   [:span.nav-key {:aria-hidden true} shortcut]])
+  (let [current? (= route current)]
+    [:a.nav-item {:href (nav/href route) :class (when current? "selected")
+                  :data-view (name route) :aria-label label :title label
+                  :aria-current (when current? "page")
+                  :on-focus (fn [event]
+                              (let [link (.-currentTarget event)]
+                                (when (.matches link ":focus-visible") (reveal-nav-link! link))))
+                  :ref (when current? reveal-nav-link!)}
+     [:span.nav-icon {:aria-hidden true
+                      :style {"--nav-icon" (str "url('/studio/icons/lucide/" (name icon) ".svg')")}}]
+     [:span.nav-title label]
+     [:span.nav-short {:aria-hidden true} (or short-label label)]
+     [:span.nav-key {:aria-hidden true} shortcut]]))
+
+(defn- navigation-rail [current]
+  (r/with-let [rail (volatile! nil)
+               reveal-current! (fn []
+                                 (when-let [element @rail]
+                                   (reveal-nav-link! (.querySelector element "a[aria-current=page]"))))
+               viewport (volatile! nil)
+               viewport-size (fn [^js window] [(.-innerWidth window) (.-innerHeight window)])
+               viewport-resized! (fn [^js event]
+                                   (let [[old-width old-height] @viewport
+                                         [width height :as size] (viewport-size (.-currentTarget event))]
+                                     (vreset! viewport size)
+                                     ;; A coalesced width change can reset scrollLeft and report the original size.
+                                     (when (or (not= width old-width) (= height old-height))
+                                       (reveal-current!))))
+               observer (when (exists? js/ResizeObserver)
+                          (js/ResizeObserver. reveal-current!))
+               bind-rail! (fn [element]
+                            (when-let [window (some-> @rail .-ownerDocument .-defaultView)]
+                              (.removeEventListener window "resize" viewport-resized!))
+                            (vreset! rail element)
+                            (when observer
+                              (.disconnect observer)
+                              (when element (.observe observer element)))
+                            (when-let [window (some-> element .-ownerDocument .-defaultView)]
+                              (vreset! viewport (viewport-size window))
+                              (.addEventListener window "resize" viewport-resized!)))]
+    [:nav {:aria-label "Studio views" :ref bind-rail!}
+     (for [link pages/navigation]
+       ^{:key (:route link)} [navigation-link current link])]))
 
 (def ^:private sidebar-paths [[:ui :view] [:connection :connected?] [:show :status :output :type]])
 
@@ -129,9 +177,7 @@
     [:aside.sidebar
      [:a.brand {:href (nav/href :home) :aria-label "Tolglow studio home"}
       [:span.brand-mark "t" [:span "g"]] [:span "tolglow" [:small "LIGHT IN MOTION"]]]
-     [:nav {:aria-label "Studio views"}
-      (for [link pages/navigation]
-        ^{:key (:route link)} [navigation-link (:view ui) link])]
+     [navigation-rail (:view ui)]
      [:div.sidebar-bottom
       [:div.connection [:i#connection-dot {:class (if (:connected? connection) "connected" "failed")}]
        [:span#connection-label (if (:connected? connection) "Studio connected" "Connecting to studio")]]
@@ -191,67 +237,76 @@
       [4 "beats"]))
 
 (defn- cue-cell [db page x y colors]
-  (let [show (get-in db [:server-projection :view]) ui (:ui db)
-        page-id (when page (projection/presentation (:id page)))
-        recent? (events/recent-page? db page-id)
-        typed-cue-id (:cue-id (some #(when (and (= x (:x %)) (= y (:y %))) %) (:cells page)))
-        cue-id (when typed-cue-id (events/wire-id typed-cue-id))
-        cue (find-id (:cues show) typed-cue-id)
-        cue-name (when cue (events/wire-id (display-name cue)))
-        preview (or (get colors typed-cue-id) (get colors cue-id))
-        active (filter #(= typed-cue-id (:cue-id %)) (:instances show))
-        queued? (and cue (some #(= typed-cue-id (:cue-id %)) (:pending-cue-launches show)))
-        state (pad-breath/pad-state active queued?)
-        cell {:cue-id cue-id :typed-cue-id typed-cue-id :cue-name cue-name
-              :x x :y y :page-id page-id :typed-page-id (:id page)
-              :owner (select-keys show [:runtime-id :epoch])}
-        down (fn [event]
-               (when (and (or cue (not recent?))
-                          (or (= 0 (.-button event)) (= "touch" (.-pointerType event))))
-                 (.setPointerCapture (.-currentTarget event) (.-pointerId event))
-                 (send! [:studio/gesture-down (merge cell {:pointer-id (.-pointerId event)
-                                                          :client-x (.-clientX event) :client-y (.-clientY event)})])))]
-    [:button.cue-cell
-     {:class (str (when-not cue "empty ") (pad-breath/pad-classes state)
-                  (when (and (:edit? ui) (not recent?)) "editing"))
-      :style (when cue (if preview {"--cue-color" (widgets/color-css preview)} (color-style cue)))
-      :data-preview (when preview "live") :data-x x :data-y y :data-cue-id (or cue-id "")
-      :disabled (not (get-in db [:connection :connected?]))
-      :aria-label (str (or cue-name "Empty cell") ", column " (inc x) ", row " (inc y)
-                       (cond (:held state) ", held" (:running state) ", running"
-                             (:releasing state) ", releasing")
-                       (when queued? ", queued"))
-      :aria-pressed (boolean (seq active)) :on-pointer-down down
-      :on-pointer-move #(send! [:studio/gesture-move {:pointer-id (.-pointerId %) :client-x (.-clientX %) :client-y (.-clientY %)}])
-      :on-pointer-up #(send! [:studio/gesture-up (.-pointerId %)])
-      :on-pointer-cancel #(send! [:studio/gesture-cancel (.-pointerId %)])
-      :on-lost-pointer-capture #(send! [:studio/gesture-cancel (.-pointerId %)])
-      :on-context-menu (fn [event] (.preventDefault event)
-                         (send! [:studio/gesture-cancel (.-pointerId event)])
-                         (when-not recent? (send! [:studio/open-actions cell])))
-      :on-key-down (fn [event]
-                     (cond
-                       (contains? #{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown"} (.-key event))
-                       (let [[dx dy] (get {"ArrowLeft" [-1 0] "ArrowRight" [1 0]
-                                          "ArrowUp" [0 -1] "ArrowDown" [0 1]} (.-key event))
-                             selector (str "[data-x=\"" (max 0 (min 7 (+ x dx)))
-                                           "\"][data-y=\"" (max 0 (min 7 (+ y dy))) "\"]")]
-                         (.preventDefault event)
-                         (when-let [target (.querySelector (.closest (.-currentTarget event) "#cue-grid") selector)]
-                           (.focus target)))
-                       (or (= "ContextMenu" (.-key event)) (and (= "F10" (.-key event)) (.-shiftKey event)))
-                       (do (.preventDefault event) (when-not recent? (send! [:studio/open-actions cell])))
-                       (and (#{" " "Enter"} (.-key event)) (not (.-repeat event)))
-                       (do (.preventDefault event)
-                           (send! [:studio/gesture-down (merge cell {:pointer-id "keyboard" :client-x 0 :client-y 0})]))))
-      :on-key-up (fn [event] (when (#{" " "Enter"} (.-key event))
-                                (.preventDefault event) (send! [:studio/gesture-up "keyboard"])))
-      :on-blur #(send! [:studio/gesture-cancel "keyboard"])}
-     (if cue
-       [:<> [:span.cue-index (str (inc y) "." (inc x))] [:span.cue-dot]
-        [:span.cue-name cue-name]
-        [:span.cue-category (if queued? "Queued" (or (some-> (:category cue) events/wire-id) "CUE"))]]
-       (when-not recent? "+"))]))
+  (r/with-let [pressed (volatile! #{})
+               finish! (fn [action id]
+                         (vswap! pressed disj id)
+                         (send! [action id]))]
+    (let [show (get-in db [:server-projection :view]) ui (:ui db)
+          page-id (when page (projection/presentation (:id page)))
+          recent? (events/recent-page? db page-id)
+          typed-cue-id (:cue-id (some #(when (and (= x (:x %)) (= y (:y %))) %) (:cells page)))
+          cue-id (when typed-cue-id (events/wire-id typed-cue-id))
+          cue (find-id (:cues show) typed-cue-id)
+          cue-name (when cue (events/wire-id (display-name cue)))
+          preview (or (get colors typed-cue-id) (get colors cue-id))
+          active (filter #(= typed-cue-id (:cue-id %)) (:instances show))
+          queued? (and cue (some #(= typed-cue-id (:cue-id %)) (:pending-cue-launches show)))
+          state (pad-breath/pad-state active queued?)
+          cell {:cue-id cue-id :typed-cue-id typed-cue-id :cue-name cue-name
+                :x x :y y :page-id page-id :typed-page-id (:id page)
+                :owner (select-keys show [:runtime-id :epoch])}
+          start! (fn [id x y]
+                   (vswap! pressed conj id)
+                   (send! [:studio/gesture-down (assoc cell :pointer-id id :client-x x :client-y y)]))
+          down (fn [event]
+                 (when (and (or cue (not recent?))
+                            (or (= 0 (.-button event)) (= "touch" (.-pointerType event))))
+                   (.setPointerCapture (.-currentTarget event) (.-pointerId event))
+                   (start! (.-pointerId event) (.-clientX event) (.-clientY event))))]
+      [:button.cue-cell
+       {:class (str (when-not cue "empty ") (pad-breath/pad-classes state)
+                    (when (and (:edit? ui) (not recent?)) "editing"))
+        :style (when cue (if preview {"--cue-color" (widgets/color-css preview)} (color-style cue)))
+        :data-preview (when preview "live") :data-x x :data-y y :data-cue-id (or cue-id "")
+        :disabled (not (get-in db [:connection :connected?]))
+        :aria-label (str (or cue-name "Empty cell") ", column " (inc x) ", row " (inc y)
+                         (cond (:held state) ", held" (:running state) ", running"
+                               (:releasing state) ", releasing")
+                         (when queued? ", queued"))
+        :aria-pressed (boolean (seq active)) :on-pointer-down down
+        :on-pointer-move #(send! [:studio/gesture-move {:pointer-id (.-pointerId %) :client-x (.-clientX %) :client-y (.-clientY %)}])
+        :on-pointer-up #(finish! :studio/gesture-up (.-pointerId %))
+        :on-pointer-cancel #(finish! :studio/gesture-cancel (.-pointerId %))
+        :on-lost-pointer-capture #(finish! :studio/gesture-cancel (.-pointerId %))
+        :on-context-menu (fn [event] (.preventDefault event)
+                           (finish! :studio/gesture-cancel (.-pointerId event))
+                           (when-not recent? (send! [:studio/open-actions cell])))
+        :on-key-down (fn [event]
+                       (cond
+                         (contains? #{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown"} (.-key event))
+                         (let [[dx dy] (get {"ArrowLeft" [-1 0] "ArrowRight" [1 0]
+                                            "ArrowUp" [0 -1] "ArrowDown" [0 1]} (.-key event))
+                               selector (str "[data-x=\"" (max 0 (min 7 (+ x dx)))
+                                             "\"][data-y=\"" (max 0 (min 7 (+ y dy))) "\"]")]
+                           (.preventDefault event)
+                           (when-let [target (.querySelector (.closest (.-currentTarget event) "#cue-grid") selector)]
+                             (.focus target)))
+                         (or (= "ContextMenu" (.-key event)) (and (= "F10" (.-key event)) (.-shiftKey event)))
+                         (do (.preventDefault event) (when-not recent? (send! [:studio/open-actions cell])))
+                         (and (#{" " "Enter"} (.-key event)) (not (.-repeat event)))
+                         (do (.preventDefault event)
+                             (start! "keyboard" 0 0))))
+        :on-key-up (fn [event] (when (#{" " "Enter"} (.-key event))
+                                  (.preventDefault event) (finish! :studio/gesture-up "keyboard")))
+        :on-blur #(finish! :studio/gesture-cancel "keyboard")}
+       (if cue
+         [:<> [:span.cue-index (str (inc y) "." (inc x))] [:span.cue-dot]
+          [:span.cue-name cue-name]
+          [:span.cue-category (if queued? "Queued" (or (some-> (:category cue) events/wire-id) "CUE"))]]
+         (when-not recent? "+"))])
+    (finally
+      ;; The browser can send loss of pointer capture to the document after removal.
+      (doseq [id @pressed] (send! [:studio/gesture-cancel id])))))
 
 (defn- pad-breath-wanted?
   "Whether any pad on this page breathes, blinks or flashes, so the shared
@@ -824,6 +879,7 @@
                               :on-click #(set-ui! [:performance-section] id)} title])]
       [panel-layout/toolbar db]]
      [timeline/panel]
+     [run-signals/panel (= :perform (get-in db [:ui :view]))]
      [panel-layout/arrangement db
       {:class (when (and (not custom?) (get-in db [:ui :preview-expanded?])) "preview-expanded")}
       ;; Each panel subscribes to its own slice of app-db, so it re-renders

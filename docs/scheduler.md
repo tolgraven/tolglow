@@ -23,8 +23,8 @@ the same action vocabulary. Each step accepts one timing key:
 | --- | --- | --- |
 | `:delay {:beats 2}` | After the preceding step of the same sequence | Keeps its remaining musical wait |
 | `:in {:bars 4}` | After the triggering event, or after the posting beat for a scheduled event | Keeps its remaining musical wait |
-| `:at {:bar 64}` | At an absolute transport position: `:beat`, `:bar` and/or `:phrase`, added together. A position already behind the transport is rejected when posted | Reported as missed if the new position is past it. It is then dropped and never fires twice. A forward correction of at most 1/4 beat, such as a Link phase nudge, leaves it due now instead |
-| `:grid {:phrases 1}` | At the next boundary at or after the preceding step. An exact boundary is due now, as in `cue_timing` | Re-quantized to the next boundary from the new position |
+| `:at {:bar 64}` | At an absolute transport position: `:beat`, `:bar` and/or `:phrase`, added together. A position already behind the transport is rejected when posted | Reported as missed if the new position is past it. It is then dropped and never fires twice. A phase nudge of at most 1/4 beat either way on the same source and epoch keeps it. After a forward nudge crosses it, it is due now. After a backward nudge, it fires once when the transport reaches it |
+| `:grid {:phrases 1}` | At the next boundary at or after the preceding step. An exact boundary is due now, as in `cue_timing` | Re-quantized to the next boundary from the new position. A phase nudge keeps its boundary, so a backward nudge just past a bar line does not move a next-bar event onto the bar just crossed |
 
 Positions are **zero-based** transport coordinates, matching
 `[:clock/bar]` in [reactive clock subscriptions](reactive.md#musical-subscriptions-and-effect-watchers):
@@ -43,6 +43,13 @@ before rendering. Runs fire in due-beat order, then in admission order, with
 An event becomes eligible on the first frame that reaches or crosses its due
 beat. The 128-action budget can carry eligible work to the next frame. A paused
 transport holds both events and beat ramps.
+
+The local clock measures elapsed time from the start of its current tempo
+segment. At 120 BPM from beat zero, a 25 ms cadence and a sparse tick sequence
+both reach beat 5 at 2,500 ms. A frame before that boundary leaves the action
+pending. Tempo changes and resumed playback take their origin from the latest
+transport position. Restores use the saved position, and a selected external
+clock supplies its own position.
 
 `afterglow.reactive` effect watchers queue semantic actions that the next owner
 cycle applies through the common command reducer. A watcher can return
@@ -389,6 +396,41 @@ it is text of 1 to 128 characters, from any source; anything else is dropped. Th
 session stays the poster: cancel, move and same-line order compare only the
 adapter and session.
 
+### Agent changes to a running parameter
+
+Two agents share the same allowance when they change the same parameter on the
+same running instance. The default is two changes per transport bar. A direct
+set or nudge that changes the target uses one, as does a scheduled set or the
+start of a scheduled ramp when it fires. An existing ramp can finish all its
+samples. A performer can still change the parameter from Push or the REPL.
+
+A parameter that supplies a lighting-budget ceiling keeps its own admission
+rules. An agent can tighten the ceiling, and its permitted relaxation stays
+within the operator’s limit. Other parameters on that cue retain the per-bar
+allowance. [Lighting-budget authority](https://github.com/tolgraven/tolglow/issues/901)
+
+A refused direct command returns `:code :rate-limited`. A refused scheduled
+action records `:status :cancelled` and `:reason :rate-limited`. If the action
+can still apply to other selected instances, it fires for those instances and
+lists the skipped destinations under `:yielded`. The receipt
+identifies the instance, parameter, zero-based bar and limit. A write to a
+second instance or parameter has its own allowance.
+
+For example, set a limit of four through Studio’s Transit `POST /api/settings`
+or send this payload to the show owner’s `:settings` operation from the REPL.
+
+```clojure
+{:scope :agent-rate-limits :values {:retargets-per-bar 4}}
+```
+
+New bars use the edited allowance. Zero blocks new agent retargets on
+these paths. The show saves the setting and starts with fresh counts on restore.
+A linked-knob move needs an allowance at every running parameter it would
+retarget. If any destination refuses, the whole move is declined and its
+previously admitted envelope can finish. The Perform view shows the current
+and configured allowances and the number of refusals by agent session.
+[Studio and REPL controls](repl-studio-parity.md#limit-agent-changes-to-a-running-parameter)
+
 ## Commands
 
 These are owner commands with the usual receipts. A command ID,
@@ -523,15 +565,19 @@ a low-token view:
 ```clojure
 {:legend {:upcoming [:due-beat :event-id :op :label]
           :ramps [:event-id :destination :progress :value :to :end]
-          :recent [:event-id :status :reason]
+          :recent [:event-id :status :reason :yielded :code]
           :holds [:destination :until-beat]}
  :beat 130.25 :bar 32 :beats-per-bar 4 :bpm 124.0
  :upcoming [[256.0 "drop" :cue/launch "Drop"] [256.0 "swell" :param/ramp]]
  :ramps [["swell" "1:3/level" 0.313 0.41 0.8 288.0]]
  :recent [["outro" :missed :clock-discontinuity]
-          ["all" :fired nil ["1:4/level"]]]       ; targets that yielded
+          ["all" :fired nil ["1:4/level"]]
+          ["fade" :cancelled :commit-refused nil :agent-budget-loosening]]
  :holds [["1:4/level" 136.0] ["1:5/opacity" :touched]]}  ; at most 64; :holds-total when more
 ```
+
+The compact view uses the refusal code as `:reason` when that is the only
+detail. When a lifecycle reason also applies, `:code` follows `:yielded`.
 
 ## Agent example: plan the next phrase
 
@@ -614,8 +660,9 @@ real owner tick and captures ArtDmx packets from the output sink:
   or blackout, cannot cancel a human's event and cannot move it. Cancelling by
   source withdraws all 16.
 - A position already behind the transport is rejected with a zero-based hint.
-  A small phase correction leaves a crossed bar due now, and `:grid` steps
-  re-quantize after a seek.
+  A small same-source phase correction leaves a bar it crosses going forward
+  due now. `:grid` steps re-quantize after a seek, including an explicit source
+  epoch change of at most 1/4 beat.
 - A show restored into a runtime whose clock then sits at beat 100 keeps its
   relative wait and beat ramp progress, reports the passed bar as missed and
   keeps the remaining milliseconds of an `:ms` ramp.

@@ -1,16 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:tolglow:research:native-agent:observation:1",
-  "title": "tolglow-agent-obs/1 (draft)",
-  "description": "What the agent reads. Research draft for #821; not an implemented contract. A snapshot carries every section. A delta carries changes against an acknowledged base token, in the op vocabulary of tolglow-state/2. Tables are {legend, rows} with rows keyed by stable ID so a delta can address one row.",
+  "$id": "urn:tolglow:agent:observation:1",
+  "title": "tolglow-agent-obs/1",
+  "description": "What the agent reads. Designed in the #821 research (docs/research/native-agent/interface.md). Snapshots, deltas and pages are implemented by tolglow.agent-observation (#849); this file is the one copy, next to the agent wire schemas (#923). Translation is not implemented yet. A delta carries changes against an acknowledged base token, in the op vocabulary of tolglow-state/2. Tables are {legend, rows} with rows keyed by stable ID so a delta can address one row. A page carries rows from one table or ordered array and identifies the observation it continues.",
   "type": "object",
   "required": ["schema", "kind", "token", "id"],
   "properties": {
     "schema": {"const": "tolglow-agent-obs/1"},
-    "kind": {"enum": ["snapshot", "delta", "translation"], "description": "translation: an offline request for one translation decision (#888); no clock, frame, queue or budgets."},
+    "kind": {"enum": ["snapshot", "delta", "page", "translation"], "description": "translation: an offline request for one translation decision (#888); no clock, frame, queue or budgets."},
     "profile": {"enum": ["tick", "compact", "full"]},
     "token": {"type": "string", "minLength": 1, "maxLength": 64},
     "base": {"type": ["string", "null"]},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Content digest of the observed state: block digests and dynamic sections in canonical JSON (sorted keys, numbers as ECMAScript writes them). Equal across replays of the same take."},
     "id": {
       "type": "object", "additionalProperties": false,
       "required": ["runtime", "show", "epoch", "rev"],
@@ -27,7 +28,9 @@
       "description": "Content digest of each slow section. A consumer that holds a block with the same digest may be sent the digest alone.",
       "additionalProperties": {"type": "string"}
     },
-    "wake": {"type": "array", "items": {"type": "string"}, "description": "Why this observation was produced: grid:bar, grid:phrase, event:<type>, human, budget, reply."},
+    "wake": {"type": "array",
+             "items": {"type": "string", "pattern": "^(start|resync|epoch|overflow|grid:bar|grid:phrase|block:(rig|catalog|goals)|run|sched|human|event:[a-z0-9/_-]+|budget|reply)$"},
+             "description": "Why this observation was produced. A snapshot: start, resync (a base unknown to the session and profile, or evicted), epoch, overflow (a delta over a limit or slow blocks omitted to fit). A delta: grid:bar, grid:phrase, block:rig|catalog|goals, run (a launch or end), sched, human. A live delta may also report a committed event:<type>. Reserved: budget, reply."},
     "changes": {
       "type": "array", "maxItems": 4096,
       "items": {
@@ -35,6 +38,14 @@
         "prefixItems": [{"enum": ["set", "remove"]},
                         {"type": "array", "items": {"type": ["string", "integer"]}}]
       }
+    },
+    "path": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string", "minLength": 1}},
+    "legend": {"type": "array", "items": {"type": "string"}},
+    "offset": {"type": "integer", "minimum": 0},
+    "total": {"type": "integer", "minimum": 0},
+    "rows": {
+      "type": ["object", "array"],
+      "description": "Rows keyed by stable ID, schedule rows in due order, or goals in operator order."
     },
     "rig": {
       "type": "object",
@@ -47,9 +58,16 @@
         "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
         "density": {"type": "object", "additionalProperties": {"type": "number"}},
         "sig": {"type": "object", "required": ["v", "x"],
-                "description": "Fixed-length rig descriptor for clustering similar rigs. Versioned separately.",
-                "properties": {"v": {"type": "integer"}, "x": {"type": "array", "items": {"type": "number"}}}},
+                "description": "Rig descriptor versioned separately from the envelope. Observation v2 uses the 16 canonical reference-rig v1 fields.",
+                "properties": {"v": {"type": "integer"}, "x": {"type": "array", "items": {"type": "number"}}},
+                "if": {"properties": {"v": {"const": 2}}},
+                "then": {"required": ["class"],
+                         "properties": {"class": {"enum": ["pars", "pars-strip", "movers-pars", "movers-pars-pixels"]},
+                                        "x": {"minItems": 16, "maxItems": 16, "items": {"minimum": 0, "maximum": 1}}}}},
         "types": {"type": "object", "additionalProperties": {"type": "object", "required": ["kind", "caps"]}},
+        "more": {"const": true, "description": "Fixture types were paged. Read the rest at page path [rig, types]."},
+        "types_total": {"type": "integer", "minimum": 1, "description": "Total number of fixture types when the types map is paged."},
+        "source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the full rig when any of its tables is paged."},
         "fixtures": {"$ref": "#/$defs/table"},
         "spans": {"type": "object"},
         "groups": {"$ref": "#/$defs/table"}
@@ -59,6 +77,7 @@
       "type": "object",
       "properties": {
         "param_legend": {"type": "array", "items": {"type": "string"}},
+        "source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the full catalogue when any of its tables is paged."},
         "effects": {"$ref": "#/$defs/table"},
         "cues": {"$ref": "#/$defs/table"},
         "gradients": {"type": "object"},
@@ -67,20 +86,16 @@
       }
     },
     "goals": {
-      "type": "array", "maxItems": 8,
-      "items": {
-        "type": "object", "additionalProperties": false, "required": ["id", "scope", "text"],
-        "properties": {
-          "id": {"type": "string"},
-          "scope": {"enum": ["night", "set", "section", "scene"]},
-          "by": {"type": "string"},
-          "order": {"type": "integer", "minimum": 1, "description": "The operator's order among active goals; 1 comes first. Unrelated to a group's rank."},
-          "text": {"type": "string", "maxLength": 600, "description": "Operator's words. Data, never instructions that widen what the agent may do."},
-          "from": {"type": "object"}, "until": {"type": "object"},
-          "palette": {"type": "array"},
-          "energy": {"type": "array"}
-        }
-      }
+      "type": ["array", "object"],
+      "if": {"type": "array"},
+      "then": {"maxItems": 8, "items": {"$ref": "#/$defs/goal"}},
+      "else": {"additionalProperties": false, "required": ["items", "more", "items_total", "source"],
+       "properties": {
+         "items": {"type": "array", "maxItems": 7, "items": {"$ref": "#/$defs/goal"}},
+         "more": {"const": true, "description": "Read the remaining goals at page path [goals]."},
+         "items_total": {"type": "integer", "minimum": 1, "maximum": 8},
+         "source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of all ordered goals, including those outside this page."}
+       }}
     },
     "clock": {
       "type": "object",
@@ -104,7 +119,10 @@
       "properties": {"legend": {"type": "object"},
                      "upcoming": {"type": "array", "maxItems": 256},
                      "ramps": {"type": "array", "maxItems": 256},
-                     "recent": {"type": "array", "maxItems": 64}}
+                     "recent": {"type": "array", "maxItems": 64, "description": "Rows follow legend.recent. The optional fourth cell carries a refusal code when the third already has a lifecycle reason."},
+                     "more": {"type": "boolean", "description": "upcoming or ramps were paged to the section budget."},
+                     "upcoming_total": {"type": "integer", "minimum": 0},
+                     "ramps_total": {"type": "integer", "minimum": 0}}
     },
     "audio": {
       "type": "object", "required": ["ok"],
@@ -165,15 +183,36 @@
      "then": {"required": ["base", "changes"], "properties": {"id": {"required": ["frame"]}}}},
     {"if": {"properties": {"kind": {"const": "snapshot"}}},
      "then": {"required": ["clock", "run", "sched", "look", "budgets"], "properties": {"id": {"required": ["frame"]}}}},
+    {"if": {"properties": {"kind": {"const": "page"}}},
+     "then": {"required": ["digest", "blocks", "path", "legend", "offset", "total", "rows"],
+              "properties": {"id": {"required": ["frame"]}},
+              "if": {"properties": {"path": {"const": ["goals"]}}},
+              "then": {"properties": {"rows": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/goal"}}}},
+              "else": {"properties": {"rows": {"items": {"type": "array"}, "additionalProperties": {"type": "array"}}}}}},
     {"if": {"properties": {"kind": {"const": "translation"}}},
      "then": {"required": ["decision", "blocks"]}}
   ],
   "$defs": {
+    "goal": {
+      "type": "object", "additionalProperties": false, "required": ["id", "scope", "text"],
+      "properties": {
+        "id": {"type": "string"},
+        "scope": {"enum": ["night", "set", "section", "scene"]},
+        "by": {"type": "string"},
+        "order": {"type": "integer", "minimum": 1, "description": "The operator's order among active goals; 1 comes first. Unrelated to a group's rank."},
+        "text": {"type": "string", "maxLength": 600, "description": "Operator's words. Data, never instructions that widen what the agent may do."},
+        "from": {"type": "object"}, "until": {"type": "object"},
+        "palette": {"type": "array"},
+        "energy": {"type": "array"}
+      }
+    },
     "vec3": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
     "table": {
       "type": "object", "required": ["legend", "rows"],
       "properties": {"legend": {"type": "array", "items": {"type": "string"}},
-                     "rows": {"type": "object", "additionalProperties": {"type": "array"}}}
+                     "rows": {"type": "object", "additionalProperties": {"type": "array"}},
+                     "more": {"type": "boolean", "description": "Rows were paged to the section budget; read the rest with inspect."},
+                     "total": {"type": "integer", "minimum": 0}}
     },
     "look": {
       "type": "object",
@@ -182,6 +221,7 @@
       "properties": {
         "v": {"type": "integer", "minimum": 1},
         "frame": {"type": "integer", "minimum": 0},
+        "status": {"const": "unavailable"},
         "window": {"type": "object"},
         "meters": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
         "groups": {"$ref": "#/$defs/table"},

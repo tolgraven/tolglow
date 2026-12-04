@@ -178,6 +178,9 @@ or another take, is another performance: the take seed changes the drummer's
 fills, the bass rests and the auto choices, and each take has its own fixed
 table of Push gestures. A
 real-time `play!` is not frame-for-frame repeatable; use `run-take` for that.
+`run-take` evaluates effects synchronously on the logical clock. To exercise
+the timed worker path, pass `{:worker-timeout-ms 500}`. A missed deadline on
+that path is retained in the take's `:status` alongside its logical time.
 
 ## Verification
 
@@ -248,6 +251,14 @@ real-time `play!` is not frame-for-frame repeatable; use `run-take` for that.
   its source adapter is the device profile (`:push-3`), as real Push sessions
   send. Tests that use `{:adapter :push}` (for example the R1o scenario) are
   read as non-human and record `:superseded`.
+
+## Signal tracks
+
+`(rehearsal/run-take p {:record-signals? true})` also returns the take's
+stems and Push parameter writes as [signal tracks](signal-tracks.md) under
+`:signal-tracks`; `(rehearsal/run-take p {:signal-tracks bundle})` replays the
+take with those tracks as its only signal input and reproduces its output
+frame for frame (#885).
 
 ## Not yet
 

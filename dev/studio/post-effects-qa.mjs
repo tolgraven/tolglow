@@ -4,7 +4,7 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 
-const [origin, directory, replRequest] = process.argv.slice(2);
+const [origin, directory, removeRow, replRequest] = process.argv.slice(2);
 await mkdir(directory, {recursive: true});
 const context = await chromium.launchPersistentContext(join(directory, 'profile'), {
   executablePath: process.env.CHROMIUM_PATH
@@ -136,6 +136,41 @@ try {
     await actions.waitFor({state: 'hidden'});
   }
 
+  const maskOnly = page.locator('#cue-grid [data-cue-id="effect-only-out"]');
+  await maskOnly.hover();
+  const maskStart = commands.length;
+  const maskRunning = snapshot => snapshot.instances.find(i => i['cue-id'] === 'effect-only-out' && i.phase === 'running');
+  await page.mouse.down();
+  await until(maskRunning, 'The effect-only mask starts on pointer-down in Toggle mode');
+  const maskHeld = await state();
+  assert.equal(maskRunning(maskHeld)['launch-mode'], 'held');
+  assert.deepEqual(emitted(maskHeld, 'head-2'), [0, 0, 0]);
+  assert.ok(Math.max(...emitted(maskHeld, 'head-6')) > 0.2);
+  await maskOnly.and(page.locator('[aria-pressed=true]')).waitFor();
+  await capture('08-effect-only-held');
+  await page.mouse.up();
+  await until(snapshot => !maskRunning(snapshot) && Math.max(...emitted(snapshot, 'head-2')) > 0.2,
+              'Release ends the effect-only mask and the selected head lights again');
+  assert.equal(commands.slice(maskStart).filter(c => c.includes('cue/launch') && c.includes('effect-only-out')).length, 1);
+  assert.equal(commands.slice(maskStart).filter(c => c.includes('instance/end')).length, 1);
+  await maskOnly.and(page.locator('[aria-pressed=false]')).waitFor();
+  await capture('09-effect-only-released');
+
+  // A show edit can remove the captured pad without changing page, mode or focus.
+  const maskRow = page.locator('#cue-grid [data-row="7"]');
+  const removeStart = commands.length;
+  await maskOnly.hover();
+  await page.mouse.down();
+  await until(snapshot => maskRunning(snapshot) && Math.max(...emitted(snapshot, 'head-2')) === 0,
+              'The effect-only mask is held before the row goes away');
+  await writeFile(removeRow, 'remove the top cue row while its pad is held');
+  await maskRow.waitFor({state: 'detached'});
+  await until(snapshot => !maskRunning(snapshot) && Math.max(...emitted(snapshot, 'head-2')) > 0.2,
+              'Removing the pad ends the held mask before pointer-up and lights the selected head again');
+  await page.mouse.up();
+  assert.equal(commands.slice(removeStart).filter(c => c.includes('cue/launch') && c.includes('effect-only-out')).length, 1);
+  assert.equal(commands.slice(removeStart).filter(c => c.includes('instance/end')).length, 1);
+
   const moon = page.locator('#cue-grid [data-cue-id="moon"]');
   await moon.focus();
   await page.keyboard.press('Shift+F10');
@@ -196,7 +231,7 @@ try {
   await capture('04-compose-colour-filters');
 
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({guarded: {left, right}, held, stagesHidden: true, roundTripFloor: 0.75, commands: commands.length}));
+  console.log(JSON.stringify({guarded: {left, right}, held, effectOnlyHeld: true, removedPadReleased: true, stagesHidden: true, roundTripFloor: 0.75, commands: commands.length}));
 } finally {
   await context.close();
 }

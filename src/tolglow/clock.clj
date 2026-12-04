@@ -129,14 +129,19 @@
 (defn rebase
   "Rebase known musical domains to a captured external clock, preserving local
   elapsed progress. new-clock requires finite :beat. Optional :from-beat overrides
-  the old model transport coordinate. Call explicitly for source/source-epoch
-  changes and seeks, never for every ordinary advancing transport sample.
+  the old model transport coordinate. A source or epoch change counts as a seek
+  even within phase tolerance unless :discontinuity? is explicitly false.
+  Set it to true to mark a known seek. Call for source/epoch changes, phase
+  nudges and seeks, never for an ordinary advancing sample.
 
   Shift active instance beat anchors and beat timers, frame beat bookkeeping,
-  responses, beat sequence positions/windows, relative subscriber and scheduled waits, beat
-  ramps, recent scheduler outcomes, linked-knob envelope moves, auto beat schedules, signal routing and modulation
-  schedules/glides/holds and audio-shaped LFO morphs. Absolute :at/:grid events behind the new beat are reported
-  missed. Private system clock anchors and beat gate timers shift;
+  responses, beat sequence positions/windows, relative subscriber and scheduled
+  waits, beat ramps, recent scheduler outcomes, linked-knob envelope moves,
+  auto beat schedules, signal routing, modulation schedules/glides/holds and
+  audio-shaped LFO morphs. Absolute :at events behind the new beat are reported
+  missed and :grid events re-quantize. A same-source phase nudge of at most
+  subscribers/phase-tolerance either way keeps both on their musical targets.
+  Private system clock anchors and beat gate timers shift;
   elapsed pause offsets do not. Millisecond anchors/timers, durations, IDs/tokens,
   canonical parameters, captured definitions and arbitrary effect state stay as
   they were. Absolute oscillators intentionally read the new transport beat.
@@ -165,6 +170,10 @@
     (when (and (contains? captured :playing?) (not (boolean? (:playing? captured))))
       (fail! "Playing state must be boolean" {:path [:playing?]}))
     (let [offset (- beat previous)
+          {:keys [source source-epoch] :or {source :manual source-epoch 0}} (:transport model)
+          discontinuity? (get new-clock :discontinuity?
+                              (or (not= source (get new-clock :source source))
+                                  (not= source-epoch (get new-clock :source-epoch source-epoch))))
           transport (cond-> (merge (select-keys captured [:time-ms :beat :bpm :playing?])
                                    (select-keys new-clock [:source :source-epoch]))
                       (contains? captured :meter) (assoc :meter (time/normalize-meter (:meter captured))))
@@ -185,7 +194,7 @@
                 (seq (get-in model [:event-subscribers :recent]))
                 ;; Performer holds keep their remaining musical time (#854).
                 (seq (get-in model [:event-subscribers :holds])))
-            (subscribers/rebase-clock offset beat)
+            (subscribers/rebase-clock offset beat :discontinuity? discontinuity?)
             (:auto model) (update :auto shift-auto offset)
             ;; Linked-knob envelope moves keep their remaining musical time (#667).
             (some :motion (vals (get-in model [:knobs :knobs]))) (update :knobs knobs/rebase-clock offset)

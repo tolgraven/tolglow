@@ -50,16 +50,22 @@ test("inspect-set lists parameter devices on Tolglow tracks only, slots after De
   assert.deepEqual(live.writes, []);
 });
 
+function configure(live, payload) {
+  const layoutId = live.request("inspect-set").result["parameter-layout-id"];
+  return live.request("configure-parameter-device", { ...payload, "parameter-layout-id": layoutId });
+}
+
 test("configure-parameter-device hands the layout to the addressed device and the read-back shows it", () => {
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 2 }] });
   const track = live.song.tracks[0], [first, second] = live.parameterDevicesOf(0);
   const payload = { "track-id": "track:" + track.id, "expected-name": "Tolglow run a", "device-id": "device:" + second.id, ordinal: 1,
     slots: [level, period, steps, shape], banks: [[0, 1, 2, 3]] };
-  const r = live.request("configure-parameter-device", payload);
+  const r = configure(live, payload);
   assert.equal(r.status, "executed");
-  assert.deepEqual(r.result, { "device-id": "device:" + second.id, relayed: 4 });
+  const readBack = live.request("inspect-set").result;
+  assert.deepEqual(r.result, { "device-id": "device:" + second.id, relayed: 4, "parameter-layout-id": readBack["parameter-layout-id"] });
   assert.equal(first.applied.length, 0, "the other device ignored it");
-  const params = live.request("inspect-set").result.tracks[0]["parameter-devices"][1].parameters;
+  const params = readBack.tracks[0]["parameter-devices"][1].parameters;
   assert.deepEqual(params.slice(0, 4).map(p => [p.name, p.min, p.max, p["quantized?"]]),
     [["Level", 0, 1, false], ["Period", 0.5, 32, false], ["Steps", 1, 16, true], ["Shape", 0, 2, true]]);
 });
@@ -68,7 +74,9 @@ test("configure-parameter-device refuses a stale device, a renumbered device, ba
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }, { name: "Tolglow run b", parameterDevices: 1 }] });
   const [a, b] = live.song.tracks, [da] = live.parameterDevicesOf(0), [db] = live.parameterDevicesOf(1);
   const base = { "track-id": "track:" + a.id, "expected-name": "Tolglow run a", "device-id": "device:" + da.id, ordinal: 0, slots: [level] };
-  const code = (payload, set = live) => { const r = set.request("configure-parameter-device", payload); return [r.status, r.error && r.error.code]; };
+  const bare = live.request("configure-parameter-device", base);
+  assert.deepEqual([bare.status, bare.error.code], ["rejected", "stale-parameter-layout"]);
+  const code = (payload, set = live) => { const r = configure(set, payload); return [r.status, r.error && r.error.code]; };
   assert.deepEqual(code(Object.assign({}, base, { "device-id": "device:" + db.id })), ["rejected", "stale-device"]);
   assert.deepEqual(code(Object.assign({}, base, { ordinal: 1 })), ["rejected", "device-renamed"]);
   assert.deepEqual(code(Object.assign({}, base, { slots: [Object.assign({}, shape, { choices: ["One"] })] })), ["rejected", "slots"]);
@@ -84,19 +92,23 @@ test("configure-parameter-device refuses a stale device, a renumbered device, ba
 test("set-parameter-values writes Tolglow's values into the slots, clamped to their ranges", () => {
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }] });
   const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
-  live.request("configure-parameter-device", { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [level, period] });
-  const r = live.request("set-parameter-values", { "track-id": "track:" + track.id, "expected-name": "Tolglow run a",
+  configure(live, { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [level, period] });
+  const layoutId = live.request("inspect-set").result["parameter-layout-id"];
+  const bare = live.request("set-parameter-values", { "track-id": "track:" + track.id, values: [{ device: 0, index: 0, value: 0.9 }] });
+  assert.deepEqual([bare.status, bare.error.code, device.params[1].props.value], ["rejected", "stale-parameter-layout", 0]);
+  const r = live.request("set-parameter-values", { "track-id": "track:" + track.id, "expected-name": "Tolglow run a", "parameter-layout-id": layoutId,
     values: [{ device: 0, index: 0, value: 0.25 }, { device: 0, index: 1, value: 64 }] });
   assert.equal(r.status, "executed");
   assert.deepEqual([device.params[1].props.value, device.params[2].props.value], [0.25, 32]);
-  const missing = live.request("set-parameter-values", { "track-id": "track:" + track.id, values: [{ device: 1, index: 0, value: 0 }] });
+  const missing = live.request("set-parameter-values", { "track-id": "track:" + track.id, "parameter-layout-id": layoutId,
+    values: [{ device: 1, index: 0, value: 0 }] });
   assert.deepEqual([missing.status, missing.error.code], ["rejected", "parameter-device-missing"]);
 });
 
 test("a run clip carries envelopes of its track's parameter device, and inspect-set says it has them", () => {
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }] });
   const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
-  live.request("configure-parameter-device", { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [level, period] });
+  configure(live, { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [level, period] });
   const clip = { "length-beats": 4, notes: [{ pitch: 60, start: 0, duration: 4, velocity: 127 }] };
   const r = live.request("write-clip", { "track-id": "track:" + track.id, "expected-name": "Tolglow run a", name: "A run 1 [r.1]",
     "looping?": false, clip, "parameter-envelopes": [{ "device-id": "device:" + device.id, index: 0, points: [[0, 0.5], [2, 0.75]] },
@@ -115,7 +127,7 @@ test("a run clip carries envelopes of its track's parameter device, and inspect-
 test("watch-run-tracks reports slot values with Live's automation state, once per change, until the device stops", () => {
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 2 }] });
   const track = live.song.tracks[0], [first, second] = live.parameterDevicesOf(0);
-  const r = live.request("watch-run-tracks", { "track-ids": ["track:" + track.id] });
+  const r = live.watchTracks({ "track-ids": ["track:" + track.id] });
   assert.deepEqual(r.result, { watching: 1, "watching-slots": SLOTS * 2 });
   live.automate(first.params[1].id, 0.5);
   live.automate(first.params[1].id, 0.5);
@@ -150,7 +162,7 @@ test("a slot watch starts from the current value: LiveAPI's first callback is no
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }], initialCallback: true });
   const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
   device.params[1].props.value = 0.42;
-  live.request("watch-run-tracks", { "track-ids": ["track:" + track.id] });
+  live.watchTracks({ "track-ids": ["track:" + track.id] });
   assert.deepEqual(live.emitted, [], "nothing is reported for values already on the dials");
   live.automate(device.params[1].id, 0.5);
   live.turn(device.params[1].id, 0.5);
@@ -161,9 +173,11 @@ test("a slot watch starts from the current value: LiveAPI's first callback is no
 test("values the companion wrote for Tolglow are not reported back, and unchanged slots are not rewritten", () => {
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }] });
   const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
-  live.request("configure-parameter-device", { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [level] });
-  live.request("watch-run-tracks", { "track-ids": ["track:" + track.id] });
-  const write = (v) => live.request("set-parameter-values", { "track-id": "track:" + track.id, values: [{ device: 0, index: 0, value: v }] });
+  configure(live, { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [level] });
+  live.watchTracks({ "track-ids": ["track:" + track.id] });
+  const layoutId = live.request("inspect-set").result["parameter-layout-id"];
+  const write = (v) => live.request("set-parameter-values", { "track-id": "track:" + track.id, "parameter-layout-id": layoutId,
+    values: [{ device: 0, index: 0, value: v }] });
   const own = [{ device: 0, index: 0 }];
   assert.deepEqual(write(0.3).result, { written: 1, skipped: 0, own });
   assert.deepEqual(write(0.4).result, { written: 1, skipped: 0, own });
@@ -177,9 +191,11 @@ test("values the companion wrote for Tolglow are not reported back, and unchange
 test("a performer returning to a value Tolglow wrote earlier is reported", () => {
   const live = liveSet({ tracks: [{ name: "Tolglow run a", parameterDevices: 1 }] });
   const track = live.song.tracks[0], [device] = live.parameterDevicesOf(0);
-  live.request("configure-parameter-device", { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [shape] });
-  live.request("watch-run-tracks", { "track-ids": ["track:" + track.id] });
-  const write = (v) => live.request("set-parameter-values", { "track-id": "track:" + track.id, values: [{ device: 0, index: 3, value: v }] });
+  configure(live, { "track-id": "track:" + track.id, "device-id": "device:" + device.id, ordinal: 0, slots: [shape] });
+  live.watchTracks({ "track-ids": ["track:" + track.id] });
+  const layoutId = live.request("inspect-set").result["parameter-layout-id"];
+  const write = (v) => live.request("set-parameter-values", { "track-id": "track:" + track.id, "parameter-layout-id": layoutId,
+    values: [{ device: 0, index: 3, value: v }] });
   write(0); write(1); write(2);   // soft -> hard -> strobe from Studio
   assert.deepEqual(live.emitted, []);
   live.turn(device.params[4].id, 1); // the performer picks hard in Live

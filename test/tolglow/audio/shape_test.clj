@@ -185,6 +185,25 @@
     (testing "finishing a job is the same analysis as the single-LFO path"
       (is (= :ok (:status (shape/finish-job (some #(when (= :a (:id %)) %) jobs))))))))
 
+(deftest retuning-to-the-same-digest-discards-the-partial-window
+  (let [rate 8000.0
+        spec {:band :full :points 8 :window {:beats 1} :digest 11 :extractor-generation 1}
+        retuned (assoc spec :extractor-generation 3)
+        feed (fn [bank spec started count amplitude]
+               (shape/advance-bank bank {:a spec} {:samples (double-array count amplitude)
+                                                  :sample-rate rate :started-at-ms started :clock (clock 120.0)}))
+        opened (feed (shape/new-bank rate) spec 0.0 3000 0.9)
+        ;; Capture never received the intervening bass settings.
+        switched (feed (:bank opened) retuned 375.0 2000 0.25)
+        finished (feed (:bank switched) retuned 625.0 3200 0.25)]
+    (is (empty? (:jobs opened)))
+    (is (empty? (:jobs switched)) "the first beat contained samples from the previous generation")
+    (is (= 1 (count (:jobs finished))))
+    (let [result (shape/finish-job (first (:jobs finished)))]
+      (is (= {:index 1 :start-beat 1.0 :end-beat 2.0 :samples 4000} (:window result)))
+      (is (= {:status :ok :seq 1 :spec-digest 11 :extractor-generation 3}
+             (select-keys result [:status :seq :spec-digest :extractor-generation]))))))
+
 (deftest the-cycle-tail-ends-a-guard-before-the-bar-line
   (testing "1/32 beat by default, never under 5 ms or over 60 ms (#912)"
     (is (= 26.785714285714285 (shape/tail-guard-ms {} 70.0)))
