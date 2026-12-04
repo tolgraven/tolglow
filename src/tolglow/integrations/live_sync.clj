@@ -196,8 +196,10 @@
   Refused as never sent: without a running bridge (:not-connected), with a
   full queue, or when the bridge stops or rebinds before the operation left
   its queue (:not-sent, reported at once). No receipt within the wait after
-  the operation started is indeterminate."
-  [manager]
+  the operation started is indeterminate. An optional admission predicate is
+  checked on the I/O worker before handing a request to the companion."
+  ([manager] (companion-transport manager (constantly true)))
+  ([manager admit?]
   {:open! (fn [_] :live-bridge)
    :close! (fn [_] nil)
    :request! (fn [_ id op payload]
@@ -210,16 +212,21 @@
                      generation (some-> active :binding-generation deref)
                      wait-ms (+ 1000 (* 4 (get-in config [:live :timeout-ms] 2000)))
                      not-sent (fn [message] (ex-info message {:live/not-sent? true :live/code :not-sent}))
+                     retired (fn [] (ex-info "The show changed before the Live operation was sent"
+                                             {:live/not-sent? true :live/code :show-replaced}))
                      dropped? (fn []
                                 (let [^java.util.concurrent.ExecutorService io (:io active)]
                                   (or (not (identical? active (:active @(:state manager))))
                                       (not= generation @(:binding-generation active))
                                       (and io (.isShutdown io)))))]
+                 (when-not (admit?) (throw (retired)))
                  (when-not transport
                    (throw (ex-info "Connect the Live bridge first" {:live/not-sent? true})))
                  (when-not (enqueue-io! manager active
                                         (fn [] (when (compare-and-set! claim :queued :running)
-                                                 (deliver reply (try ((:request! transport) handle id op payload)
+                                                 (deliver reply (try (if (admit?)
+                                                                       ((:request! transport) handle id op payload)
+                                                                       (retired))
                                                                      (catch Exception error error))))))
                    (throw (ex-info "The Live bridge's request queue is full" {:live/not-sent? true})))
                  (loop [waited 0]
@@ -228,12 +235,14 @@
                        (instance? Exception result) (throw result)
                        (not= ::waiting result) result
                        (and (= :queued @claim) (dropped?) (compare-and-set! claim :queued :abandoned))
-                       (throw (not-sent "The Live bridge stopped or rebound before sending the operation"))
+                       (throw (if (admit?)
+                                (not-sent "The Live bridge stopped or rebound before sending the operation")
+                                (retired)))
                        (>= waited wait-ms)
                        (throw (if (compare-and-set! claim :queued :abandoned)
                                 (not-sent "The Live bridge did not reach the operation in time; it was not sent")
                                 (ex-info "No receipt from the Live bridge in time" {:wait-ms wait-ms})))
-                       :else (recur (+ waited 25)))))))})
+                       :else (recur (+ waited 25)))))))}))
 
 (defn edit-observed-parameter! [manager op id]
   (when-not (live-params/valid-id? id)

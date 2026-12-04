@@ -214,6 +214,26 @@
           (is (pos? (writes)))))
       (finally (show/stop! rt)))))
 
+(deftest capture-projection-summarizes-a-take-only-when-frozen
+  (let [{:keys [rt] :as host} (fixture)
+        summary @#'show/capture-summary
+        calls (atom 0)]
+    (try
+      (perform! host)
+      (let [take (show/capture-phrase! rt)
+            committed @(:state rt)
+            later (update-in committed [:model :epoch] inc)]
+        (is (= :captured (:status take)))
+        (with-redefs-fn {#'show/capture-summary (fn [entry] (swap! calls inc) (summary entry))}
+          (fn []
+            (let [project (show/capture-projection-at-commit rt)]
+              (is (= 1 @calls))
+              (dotimes [_ 3]
+                (is (= (:capture-id take) (get-in (project committed) [:last :capture-id])))
+                (is (nil? (:last (project later)))))
+              (is (= 1 @calls))))))
+      (finally (show/stop! rt)))))
+
 (deftest a-restart-during-live-setup-refuses-the-pending-write
   (doseq [fresh? [false true]]
     (let [{:keys [rt requests] :as host} (fixture)
@@ -241,6 +261,154 @@
             (is (= 409 (:status (deref result 10000 nil))))
             (is (empty? (filter #{:write-clip :extend-clip} @requests)))))
         (finally (deliver resume true) (show/stop! rt))))))
+
+(defn- restart-capture-show! [rt]
+  (let [epoch (:epoch (show/snapshot rt))
+        restart (show/submit! rt {:op :show/restart})]
+    (show/tick! rt 5000)
+    (is (= :accepted (:status (deref restart 2000 nil))))
+    (is (= (inc epoch) (:epoch (show/snapshot rt))))))
+
+(defn- after-live-ack! [ready resume receipt]
+  (deliver ready receipt)
+  (when (= ::timeout (deref resume 10000 ::timeout))
+    (throw (ex-info "Live acknowledgement did not resume" {}))))
+
+(defn- with-split-capture-tracks [{:keys [rt] :as host}]
+  (let [layout (clip/allocate-layout {} registry {:lane-channel 2})
+        saved (live-capture/saved-state {:layout layout :desired (live/desired-setup layout {})})
+        model (:model (persistence/read-string (show/export-show-source rt)))
+        reply (show/submit! rt :import {:source (persistence/write-string (assoc-in model live-capture/saved-path saved))})]
+    (at! host 0)
+    (is (= :accepted (:status (deref reply 5000 nil))))
+    (assoc host :manager (connections/sync (:connections rt)))))
+
+(deftest a-restarted-show-stops-an-in-progress-clip-batch
+  (doseq [split-tracks? [true false]]
+    (testing (if split-tracks? "between two capture tracks" "before an extension to the same clip")
+      (let [{:keys [rt ls requests] :as host} (fixture)
+            app (studio/handler rt)
+            ready (promise)
+            resume (promise)
+            request! live/request!]
+        (try
+          (let [host (if split-tracks? (with-split-capture-tracks host) host)]
+            (start-bridge! host)
+            (perform! host)
+            (with-redefs [live/request-budget-chars (if split-tracks? live/request-budget-chars 80)
+                          live/request! (fn [conn op payload]
+                                          (let [receipt (request! conn op payload)]
+                                            (when (and (= :write-clip op) (not (realized? ready)))
+                                              (after-live-ack! ready resume receipt))
+                                            receipt))]
+              (let [result (future (request app :post "/api/capture/send" {:handoff? true}))
+                    ack (try
+                          (let [ack (deref ready 10000 ::timeout)]
+                            (is (= :executed (:status ack)))
+                            (restart-capture-show! rt)
+                            ack)
+                          (finally (deliver resume true)))
+                    response (deref result 10000 nil)
+                    live (get-in response [:json :live])
+                    clip-id (get-in ack [:result :clip-id])]
+                (is (= 200 (:status response)))
+                (is (= "partial" (:status live)))
+                (is (= "show-replaced" (:code live)))
+                (is (= [clip-id] (mapv :clip-id ((if split-tracks? :clips :partial-clips) live))))
+                (is (empty? ((if split-tracks? :partial-clips :clips) live)))
+                (is (= (when split-tracks? {:status "rejected" :code "show-replaced" :clip-id clip-id})
+                       (:focus live)))
+                (is (= [:write-clip] (filterv #{:write-clip :extend-clip :handoff :show-clip} @requests)))
+                (is (nil? (:selected @ls)))
+                (is (nil? (get-in (request app :get "/api/capture") [:json :live :sent])))
+                (is (nil? (get-in (show/capture-action! rt :status {}) [:live :focus])))))
+            (testing "the same track routing still writes and focuses in the restarted show"
+              (perform! host)
+              (let [result (:live (show/send-capture! rt))]
+                (is (= :sent (:status result)))
+                (is (= (if split-tracks? [1 2] [1]) (mapv :channel (:clips result))))
+                (when split-tracks?
+                  (is (= 2 (count (distinct (map :track-id (:clips result)))))))
+                (is (= (:selected @ls) (get-in result [:clips 0 :clip-id])))
+                (is (= :executed (get-in result [:focus :status])))))
+            (when split-tracks?
+              (testing "a second track can be refused by Live in the current show"
+                (fake/inject-fault! ls :write-clip :pass :refuse)
+                (let [live (:live (show/send-capture! rt {:capture? false :focus? false}))]
+                  (is (= {:status :rejected :code :injected} (select-keys live [:status :code])))
+                  (is (= [1] (mapv :channel (:clips live))))
+                  (is (empty? (:partial-clips live)))))))
+          (finally (deliver resume true) (show/stop! rt)))))))
+
+(deftest a-restart-after-the-last-write-keeps-the-clip-receipt-and-skips-focus
+  (let [{:keys [rt ls requests] :as host} (fixture)
+        ready (promise)
+        resume (promise)
+        request! live/request!]
+    (try
+      (start-bridge! host)
+      (perform! host)
+      (with-redefs [live/request! (fn [conn op payload]
+                                    (let [receipt (request! conn op payload)]
+                                      (when (= :write-clip op) (after-live-ack! ready resume receipt))
+                                      receipt))]
+        (let [result (future (show/send-capture! rt {:handoff? true}))
+              ack (try
+                    (let [ack (deref ready 10000 ::timeout)]
+                      (is (= :executed (:status ack)))
+                      (restart-capture-show! rt)
+                      ack)
+                    (finally (deliver resume true)))
+              clip-id (get-in ack [:result :clip-id])
+              live (:live (deref result 10000 nil))]
+          (is (= :sent (:status live)))
+          (is (= [clip-id] (mapv :clip-id (:clips live))))
+          (is (= :show-replaced (:code live)))
+          (is (= {:status :rejected :code :show-replaced :clip-id clip-id} (:focus live)))
+          (is (= [:write-clip] (filterv #{:write-clip :handoff :show-clip} @requests)))
+          (is (nil? (:selected @ls)))
+          (is (nil? (get-in (show/capture-projection rt) [:live :sent])))))
+      (finally (deliver resume true) (show/stop! rt)))))
+
+(deftest a-restart-after-the-handoff-acknowledgement-refuses-explicit-clip-focus
+  (let [{:keys [rt ls requests] :as host} (fixture)
+        app (studio/handler rt)
+        ready (promise)
+        resume (promise)
+        handoff-receipt live-sync/handoff-receipt]
+    (try
+      (start-bridge! host)
+      (perform! host)
+      (let [sent (show/send-capture! rt {:focus? false})
+            clip-id (get-in sent [:live :clips 0 :clip-id])
+            project (show/capture-projection-at-commit rt)]
+        (is (some? clip-id))
+        (with-redefs [live-sync/handoff-receipt (fn [manager id]
+                                                (when-let [ack (handoff-receipt manager id)]
+                                                  (after-live-ack! ready resume ack)
+                                                  ack))]
+          (let [result (future (request app :post "/api/capture/focus" {:handoff? true}))]
+            (try
+              (is (= :executed (:status (deref ready 10000 ::timeout))))
+              (is (= :live (:mode @ls)))
+              (restart-capture-show! rt)
+              (finally (deliver resume true)))
+            (is (= {:status "rejected" :code "show-replaced" :clip-id clip-id :handoff {:status "executed"}}
+                   (:json (deref result 10000 nil))))))
+        (is (= [:write-clip :handoff] (filterv #{:write-clip :handoff :show-clip} @requests)))
+        (is (nil? (:selected @ls)))
+        (is (nil? (get-in (project @(:state rt)) [:live :sent])) "a queued Studio readout loses retired Live receipts")
+        (is (nil? (get-in (request app :get "/api/capture") [:json :live :sent])))
+        (is (nil? (get-in (show/capture-action! rt :status {}) [:live :focus])))
+        (is (= 409 (:status (request app :post "/api/capture/focus" {}))))
+        (is (= :executed (:status (show/focus-capture! rt {:clip-id clip-id}))))
+        (is (= clip-id (:selected @ls)))
+        (let [focused (show/capture-projection-at-commit rt)]
+          (is (= clip-id (get-in (focused @(:state rt)) [:live :focus :clip-id])))
+          (restart-capture-show! rt)
+          (is (nil? (get-in (focused @(:state rt)) [:live :focus])))
+          (is (nil? (get-in (request app :get "/api/capture") [:json :live :focus])))))
+      (finally (deliver resume true) (show/stop! rt)))))
 
 (deftest one-validated-command-from-the-repl-studio-and-push
   (let [{:keys [rt]} (fixture)
@@ -1473,7 +1641,6 @@
         queued (promise)
         resume (promise)
         setup-calls (atom 0)
-        connections (atom 0)
         setup! live-capture/setup!
         bridge-connection show/live-bridge-connection
         outcome (fn [operation]
@@ -1485,9 +1652,9 @@
       (let [saved (show/export-show-source rt)]
         (perform! f)
         (start-bridge! f)
-        (with-redefs [show/live-bridge-connection (fn [runtime]
-                                                    (let [connection (bridge-connection runtime)]
-                                                      (when (= 2 (swap! connections inc))
+        (with-redefs [show/live-bridge-connection (fn [runtime & [admit?]]
+                                                    (let [connection (bridge-connection runtime admit?)]
+                                                      (when admit?
                                                         (deliver queued true))
                                                       connection))
                       live-capture/setup! (fn [connection desired conflict]

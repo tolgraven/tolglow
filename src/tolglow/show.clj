@@ -6886,10 +6886,10 @@
 (declare live-capture-setup! live-capture-send! live-capture-focus!)
 
 (defn- capture-live-status
-  [{:keys [desired setup sent focus player inbox inbox-dropped unbound-dropped playback binding stale]} surface-mode companion? connected?]
+  [{:keys [desired setup player inbox inbox-dropped unbound-dropped playback binding stale]} surface-mode companion? connected?]
   (let [bound? (boolean (and connected? binding (seq (:track-channels player))))]
     {:desired (when desired (select-keys desired [:route :tracks]))
-     :setup setup :sent sent :focus focus
+     :setup setup
      :playback (cond-> (assoc playback :bound? bound?
                               :tracks (if bound? (count (:track-channels player)) 0)
                               :running (count (filter :instance-id (:runs player)))
@@ -6903,29 +6903,38 @@
                               :companion-host? companion?)
                  stale (assoc :stale stale))}))
 
+(defn- capture-entry [state field epoch]
+  (let [entry (get state field)]
+    (when (= epoch (:epoch entry)) entry)))
+
 (defn- current-take [runtime state]
-  (let [take (:last state)]
-    (when (= (:epoch take) (get-in @(:state runtime) [:model :epoch]))
-      take)))
+  (capture-entry state :last (get-in @(:state runtime) [:model :epoch])))
 
 (defn- capture-readout [runtime state]
   (let [manager (connections/sync (:connections runtime))]
     {:enabled? true
-     :last (some-> (current-take runtime state) capture-summary)
      :live (capture-live-status state (get-in (sync/export-state manager) [:config :live :mode])
                                (capture-forwarding? runtime) (live-sync/capture-return-connected? manager))}))
 
+(defn- capture-receipts [{:keys [last sent focus]}]
+  {:last (when last {:epoch (:epoch last) :result (capture-summary last)})
+   :sent sent :focus focus})
+
+(defn- capture-receipts-at-epoch [readout receipts epoch]
+  (-> readout
+      (assoc :last (:result (capture-entry receipts :last epoch)))
+      (assoc-in [:live :sent] (:result (capture-entry receipts :sent epoch)))
+      (assoc-in [:live :focus] (:result (capture-entry receipts :focus epoch)))))
+
 (defn capture-projection-at-commit
-  "Freeze the Live readout and take summary for the Studio status worker."
+  "Freeze the Live readout and filter Capture receipts by the committed epoch."
   [runtime]
   (let [state (some-> (:phrase-capture runtime) deref)]
     (when (:enabled? state)
-      (let [take-epoch (get-in state [:last :epoch])
-            readout (capture-readout runtime state)]
+      (let [readout (capture-readout runtime state)
+            receipts (capture-receipts state)]
         (fn [committed]
-          (if (= take-epoch (get-in committed [:model :epoch]))
-            readout
-            (assoc readout :last nil)))))))
+          (capture-receipts-at-epoch readout receipts (get-in committed [:model :epoch])))))))
 
 (defn capture-projection
   "Return the same Capture readout that Studio projects for the current show."
@@ -6956,10 +6965,19 @@
                       {:http/status 409 :reason :show-replaced})))
     snapshot))
 
+(defn- capture-show-changed []
+  (ex-info "The show changed. Capture again." {:http/status 409 :reason :show-replaced}))
+
 (defn- require-take-epoch! [expected actual]
   (when-not (= expected actual)
-    (throw (ex-info "The show changed. Capture again."
-                    {:http/status 409 :reason :show-replaced}))))
+    (throw (capture-show-changed))))
+
+(defn- capture-operation [runtime state generation]
+  (let [epoch (get-in @(:state runtime) [:model :epoch])]
+    {:epoch epoch :generation generation
+     :current? #(and @(:running runtime)
+                     (= epoch (get-in @(:state runtime) [:model :epoch]))
+                     (identical? generation (:generation @state)))}))
 
 (defn- capture-phrase-entry! [runtime state generation {:keys [bars] :as options}]
   (locking (:player-lock @state)
@@ -7013,7 +7031,8 @@
                 bridge first hands the surface to Live and waits for the
                 companion's receipt
   :setup, :send and :focus go through the running Live bridge
-  (live-bridge-connection) and report what Live refused instead of throwing.
+  (live-bridge-connection) and return Live's receipts. If the show changes
+  during a send, its caller still receives the results of admitted writes.
   The layout and capture tracks are saved with the show
   ([:integrations :live-capture]) and restored when a show is loaded."
   [runtime operation payload]
@@ -7025,8 +7044,9 @@
       (throw (ex-info "Phrase capture is disabled for this show" {:operation operation :http/status 409})))
     (case operation
       :status (let [{:keys [buffer cost captures] :as s} @state
+                    epoch (get-in @(:state runtime) [:model :epoch])
                     n (max 1 (:samples cost))]
-                (assoc (capture-readout runtime s)
+                (assoc (capture-receipts-at-epoch (capture-readout runtime s) (capture-receipts s) epoch)
                        :bars (:bars buffer) :grid-beats (double (:grid-beats buffer))
                        :retained-events (count (:events buffer)) :running (count (:open buffer))
                        :latest-beat (:last-beat buffer)
@@ -7043,8 +7063,12 @@
                 :bytes (phrase-clip/clip->smf (get clips channel) channel
                                               {:bpm (or (get-in phrase [:source :bpm]) 120)})}))
       :setup (live-capture-setup! runtime (live-bridge-connection runtime) generation)
-      :send (live-capture-send! runtime (live-bridge-connection runtime) payload generation)
-      :focus (live-capture-focus! runtime (live-bridge-connection runtime) payload generation))))
+      (:send :focus)
+      (let [{:keys [current?] :as session} (capture-operation runtime state generation)
+            conn (live-bridge-connection runtime #(locking (:lock runtime) (current?)))]
+        (case operation
+          :send (live-capture-send! runtime conn payload session)
+          :focus (live-capture-focus! runtime conn payload session))))))
 
 (defn capture-phrase!
   "Capture the last bars from the REPL; returns the summary with :phrase.
@@ -7136,46 +7160,55 @@
 (defn- live-capture-setup! [runtime conn generation]
   (live-capture/setup-summary (capture-setup-verdict! runtime conn generation)))
 
+(defn- publish-capture-receipt! [state field {:keys [epoch current?]} result]
+  (locking (:player-lock @state)
+    (when (current?)
+      (swap! state assoc field {:epoch epoch :result result}))))
+
+(defn- capture-handoff! [runtime {:keys [epoch current?]}]
+  (let [manager (connections/sync (:connections runtime))
+        request-id (str "capture-handoff-" (UUID/randomUUID))
+        refusal (locking (:lock runtime)
+                  (cond
+                    (not (current?)) :show-replaced
+                    (not (live-sync/bridge-connected? manager)) :not-connected
+                    (not (live-sync/handoff! manager :live (sync-envelope runtime epoch) request-id)) :not-sent))
+        wait-ms (+ 1000 (* 4 (get-in (sync/export-state manager) [:config :live :timeout-ms] 2000)))]
+    (if refusal
+      {:status :rejected :code refusal}
+      (let [deadline (+ (System/currentTimeMillis) wait-ms)]
+        (loop []
+          (if-let [r (live-sync/handoff-receipt manager request-id)]
+            (let [code (or (:code r) (get-in r [:error :code]))]
+              (cond-> {:status (:status r)} code (assoc :code (if (string? code) (keyword code) code))))
+            (if (< (System/currentTimeMillis) deadline)
+              (do (Thread/sleep 10) (recur))
+              {:status :indeterminate :code :no-receipt})))))))
+
 (defn- live-capture-focus!
   "Select a captured clip and open Live's Clip View, after an acknowledged
   surface handoff when :handoff? is true. Every outcome is reported."
-  [runtime conn {:keys [clip-id handoff?]} generation]
+  [runtime conn {:keys [clip-id handoff?]} {:keys [epoch current?] :as session}]
   (let [state (:phrase-capture runtime)
-        snapshot (current-capture-state! state generation)
-        clip-id (or clip-id (get-in snapshot [:sent :clips 0 :clip-id])
+        clip-id (or clip-id (get-in (capture-entry @state :sent epoch) [:result :clips 0 :clip-id])
                     (throw (ex-info "Send a capture to Live first, or name a clip" {:http/status 409})))
-        handoff (when handoff?
-                  (let [manager (connections/sync (:connections runtime))
-                        request-id (str "capture-handoff-" (UUID/randomUUID))
-                        epoch (get-in @(:state runtime) [:model :epoch])
-                        envelope (sync-envelope runtime epoch)
-                        _ (current-capture-state! state generation)
-                        wait-ms (+ 1000 (* 4 (get-in (sync/export-state manager) [:config :live :timeout-ms] 2000)))]
-                    (cond
-                      (not (live-sync/bridge-connected? manager)) {:status :rejected :code :not-connected}
-                      (not (and envelope (live-sync/handoff! manager :live envelope request-id)))
-                      {:status :rejected :code :not-sent}
-                      :else (let [deadline (+ (System/currentTimeMillis) wait-ms)]
-                              (loop []
-                                (if-let [r (live-sync/handoff-receipt manager request-id)]
-                                  (let [code (or (:code r) (get-in r [:error :code]))]
-                                    (cond-> {:status (:status r)} code (assoc :code (if (string? code) (keyword code) code))))
-                                  (if (< (System/currentTimeMillis) deadline)
-                                    (do (Thread/sleep 10) (recur))
-                                    {:status :indeterminate :code :no-receipt})))))))
-        result (if (and handoff (not= :executed (:status handoff)))
+        handoff (when (and handoff? (current?)) (capture-handoff! runtime session))
+        result (cond
+                 (and handoff (not= :executed (:status handoff)))
                  {:status (:status handoff) :code (or (:code handoff) :handoff-failed) :clip-id clip-id}
-                 (do (current-capture-state! state generation) (live-capture/show-clip! conn clip-id)))
-        result (cond-> result handoff (assoc :handoff handoff))]
-    (update-current-capture! state generation assoc :focus result)
+                 (not (current?)) {:status :rejected :code :show-replaced :clip-id clip-id}
+                 :else (live-capture/show-clip! conn clip-id))
+        result (cond-> result (and handoff (not= :show-replaced (:code handoff))) (assoc :handoff handoff))]
+    (publish-capture-receipt! state :focus session result)
     result))
 
 (defn- live-capture-send!
   "The Capture command's send to Live: capture (unless :capture? false), set
   up, write the phrase as one clip per capture track and focus it."
-  [runtime conn {:keys [capture? focus?] :as options} generation]
+  [runtime conn {:keys [capture? focus? handoff?] :as options} {:keys [generation current?] :as session}]
   (let [state (:phrase-capture runtime)]
     (locking state
+      (when-not (current?) (throw (capture-show-changed)))
       (let [fresh? (not (false? capture?))
             take (if fresh?
                    (do (settle-observers! runtime)
@@ -7198,11 +7231,16 @@
                                                {:name (or (:name options) (str "Tolglow capture " id))
                                                 :slot-index (:slot-index options)})
                           {:status :not-ready :clips [] :partial-clips []})
+                _ (when (and (= :rejected (:status written)) (= :show-replaced (:code written)))
+                    (throw (capture-show-changed)))
                 sent (assoc written :capture-id id)
-                _ (update-current-capture! state generation assoc :sent sent)
-                focus (when (and (not (false? focus?)) (seq (:clips written)))
-                        (live-capture-focus! runtime conn (select-keys options [:handoff?]) generation))]
-            (assoc summary :live (cond-> (assoc sent :setup setup) focus (assoc :focus focus)))))))))
+                _ (publish-capture-receipt! state :sent session sent)
+                clip-id (get-in written [:clips 0 :clip-id])
+                focus (when (and (not (false? focus?)) clip-id)
+                        (live-capture-focus! runtime conn {:clip-id clip-id :handoff? handoff?} session))]
+            (assoc summary :live (cond-> (assoc sent :setup setup)
+                                   (and (not (current?)) (nil? (:code sent))) (assoc :code :show-replaced)
+                                   focus (assoc :focus focus)))))))))
 
 (defn setup-live-capture!
   "Create or repair the capture tracks in Live through the running Live
@@ -7475,10 +7513,12 @@
   the bridge's companion under the bridge's own sync session, in order with
   its polls, so they never take the companion's callbacks from the bridge.
   Refused as :not-connected until the bridge is connected (sync-action!
-  :start, or Studio's Connect enabled adapters)."
-  [runtime]
-  (live-connection/open (live-sync/companion-transport (connections/sync (:connections runtime)))
-                        {:session-id (str "tolglow-" (subs (str (UUID/randomUUID)) 0 8))}))
+  :start, or Studio's Connect enabled adapters). An optional predicate
+  fences requests that belong to a particular show session."
+  ([runtime] (live-bridge-connection runtime nil))
+  ([runtime admit?]
+   (live-connection/open (live-sync/companion-transport (connections/sync (:connections runtime)) (or admit? (constantly true)))
+                         {:session-id (str "tolglow-" (subs (str (UUID/randomUUID)) 0 8))})))
 
 (declare live-launcher-setup! live-launcher-write-clip!)
 

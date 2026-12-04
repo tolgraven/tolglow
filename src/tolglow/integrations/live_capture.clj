@@ -244,13 +244,15 @@
   (if (not= :tolglow-buffer (get-in verdict [:desired :route]))
     {:status :unsupported :code :route-not-wired :clips [] :partial-clips []}
     (let [result (live/write-phrase! conn verdict phrase layout options)
-          failed (first (remove #(= :executed (:status %)) (:receipts result)))]
+          failed (first (remove #(= :executed (:status %)) (:receipts result)))
+          code (:code (receipt-status failed))]
       (cond-> {:status (cond (:complete? result) :sent
                              (seq (:partial-clips result)) :partial
+                             (and (= :show-replaced code) (seq (:clips result))) :partial
                              :else (:status failed))
                :clips (:clips result) :partial-clips (:partial-clips result)}
         (seq (:skipped result)) (assoc :skipped (:skipped result))
-        failed (merge (select-keys (receipt-status failed) [:code]))))))
+        code (assoc :code code)))))
 
 (defn show-clip!
   "Select a clip and open Live's Clip View. Returns {:status :clip-id :view :code}."

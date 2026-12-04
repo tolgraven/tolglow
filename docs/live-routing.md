@@ -388,6 +388,18 @@ from the runtime: Live's own Capture MIDI needs the continuous feed to a
 monitored track, which the runtime does not send yet, so a saved
 `:live-capture-midi` route answers `:unsupported` with `:route-not-wired`.
 
+Restarting or replacing the show retires its pending Capture commands. Each
+new clip write, extension, handoff or focus has its own admission check.
+If a write has already reached Live, its acknowledgement can still arrive.
+The response to the original send lists completed clips under `:clips` and
+partly written clips under `:partial-clips`. A retired send with remaining
+writes reports `:partial` and `:show-replaced` when earlier writes are
+confirmed. If all writes completed, the response still reports `:sent` and
+includes the focus refusal if focus was requested. Existing clips stay in
+Live. The current show’s status drops the prior take, send and focus, so
+another default focus needs a send in the current show. The REPL can still
+focus an explicit Live clip ID.
+
 `:focus` selects the clip (default the first clip of the last send) and opens
 Live's Clip View (`show-clip`). With `:handoff? true` the bridge first hands
 the surface to Live: it releases held pad activations, records the mode and
