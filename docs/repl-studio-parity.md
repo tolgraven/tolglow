@@ -1790,7 +1790,9 @@ Check a refusal from either side: an edit without operator authority returns `:o
 
 Agents cannot stage cues. No agent tool sends `:cue-stage/*`, an agent source is refused with `:agent-refused`, and staging is an operator rehearsal surface. No caller can name a history `:edit-target` directly; a staged cue is addressed by `:stage-id`, which keeps the stage's own checks. `inspect_show` shows the staged cues, which carry no instance ID to address.
 
-To opt in on Push 2, pass `:staged-cue-launch true` to `show/connect-device!` with the native **Delete** and **Undo** buttons free. On Push 3 in User Mode aftertouch, pass `:staged-cue-launch {:cancel-button :delete :undo-button :undo}` using two free button IDs from your captured layout. Use `:encoder-bindings` to assign parameters to encoders whose turns and touches are captured. [Device connection options](../src/tolglow/show.clj)
+To opt in on Push 2, pass `:staged-cue-launch true` to `show/connect-device!` with the native **Delete** and **Undo** buttons free. Its eight encoders control the current bank of staged parameters.
+
+On Push 3 in User Mode aftertouch, pass `:staged-cue-launch {:cancel-button :delete :undo-button :undo}` using two free button IDs from your captured layout. Use `:encoder-bindings` to assign parameters to encoders whose turns and touches are captured. [Device connection options](../src/tolglow/show.clj)
 
 Hold **Shift** as you press a cue pad. Keep holding the pad, release **Shift** for normal encoder increments, then touch and turn an encoder to edit a numeric parameter. Release the pad to launch immediately or on the device's `:launch-grid`. **Delete** on Push 2 or the configured Cancel button on Push 3 discards the stage and withdraws any queued launch. **Undo** and **Shift + Undo** travel the same stage history that Studio shows. [Push staging](https://github.com/tolgraven/tolglow/pull/1042)
 
