@@ -175,6 +175,19 @@ try {
   assert.ok(fit.grid > 0 && fit.targetWidth >= 44 && fit.targetHeight >= 44, JSON.stringify(fit));
   await cell(mobile.grid, /^128 beats ÷ 8 cycles /).tap();
   await until('the far corner pad to change the draft', async () => (await mobilePeriod.inputValue()) === '16');
+  const captionFit = await mobile.grid.evaluate(table => {
+    const viewport = table.parentElement.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(table.caption);
+    const bounds = text.getBoundingClientRect();
+    return {
+      scroll: table.parentElement.scrollLeft,
+      left: Math.round(bounds.left - viewport.left),
+      right: Math.round(viewport.right - bounds.right),
+    };
+  });
+  assert.ok(captionFit.scroll > 0 && captionFit.left >= 0 && captionFit.right >= 0, JSON.stringify(captionFit));
+  pass('the caption stays fully visible while the grid scrolls', captionFit);
   assert.deepEqual(await period(), {bars: 2});
   await cell(mobile.grid, /^8 beats ÷ (?:1\/2|½) cycles /).tap();
   await mobile.editor.screenshot({animations: 'disabled', path: join(directory, 'studio-period-picker-mobile-editor.png')});
