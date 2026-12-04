@@ -1,0 +1,10 @@
+Baseline 4a5417e62a660fc2f162ed2c92735edf15d91200
+Candidate b7e164ae694b0fe53d1537155fa392ece5416f01
+Afterglow dde534b4618eab0747e04ef53177df9b087c9127
+JVM flags -Djava.awt.headless=true -Djava.io.tmpdir=<scratch> -XX:ActiveProcessorCount=2 -Xms256m -Xmx768m -XX:+UseSerialGC
+openjdk version "21.0.13" 2026-10-20
+OpenJDK Runtime Environment (build 21.0.13+9-1-deb13u2-Debian)
+OpenJDK 64-Bit Server VM (build 21.0.13+9-1-deb13u2-Debian, mixed mode, sharing)
+Linux x86_64
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+CPU quota per period 400000 100000
