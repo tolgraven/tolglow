@@ -305,6 +305,7 @@
             :section-reference! (fn [op payload]
                                   (case op
                                     :status (show/section-reference-status runtime)
+                                    :select-profile (show/select-section-profile! runtime payload)
                                     :reconnect (show/reconnect-section-reference! runtime payload)))
             :waveform! #(show/waveform-action! runtime %1 %2)
             :expressive! (partial show/expressive-preview runtime)

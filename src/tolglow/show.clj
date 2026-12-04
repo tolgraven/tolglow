@@ -771,6 +771,24 @@
                              (try (task) (finally (swap! progress update :finished inc))))
                   (meta task)))))))
 
+(defn- section-profile-id? [id]
+  (and (string? id) (boolean (re-matches #"[A-Za-z0-9][A-Za-z0-9._-]{0,63}" id))))
+
+(defn- prepare-section-profiles [{:keys [profile profiles selected-profile-id] :as reference} policy]
+  (when (contains? reference :profiles)
+    (when-not (and (map? profiles) (seq profiles) (nil? profile) (not (contains? reference :mpv))
+                   (or (nil? selected-profile-id) (contains? profiles selected-profile-id)))
+      (throw (ex-info "A saved profile catalog requires registered entries and a valid optional selection" {})))
+    (into (sorted-map)
+          (map (fn [[id {:keys [label profile] :as entry}]]
+                 (when-not (and (section-profile-id? id) (map? entry) (= #{:label :profile} (set (keys entry)))
+                                (string? label) (not (str/blank? label)) (map? profile))
+                   (throw (ex-info "Each saved profile requires an ID, a label and a versioned profile map" {:profile-id id})))
+                 [id {:label label
+                      :profile (:profile (section-patterns/new-planner profile policy))
+                      :waveform (reference-waveform/prepare profile)}]))
+          profiles)))
+
 (defn- configure-runtime
   [compute-owner {:keys [model sink workers agent-options batch?] :or {workers 2 batch? true} :as options}]
    (let [model (-> (or model (demo/model))
@@ -785,12 +803,14 @@
              (throw (ex-info "Typed layers must be true or false" {:typed-layers? (:typed-layers? options)})))
          compile-worker (compile-worker options)
          reference (:section-reference options)
+         profiles (prepare-section-profiles reference (:section-patterns options))
+         selected-profile-id (:selected-profile-id reference)
          music (when-let [policy (:section-patterns options)]
                  (let [planner (section-patterns/new-planner (:profile reference) policy)]
                    (when (get-in planner [:policy :enabled?]) planner)))
          initial-position (when reference
-                            (when-not (and music (:profile reference))
-                              (throw (ex-info "A section reference requires an enabled pattern policy and track profile" {})))
+                            (when-not (and music (or (:profile reference) profiles))
+                              (throw (ex-info "A section reference requires an enabled pattern policy and a track profile or catalog" {})))
                             (reference-position/new-state (:provenance reference) (:position-options reference)))
          prepared-waveform (reference-waveform/prepare (:profile reference))
          section-player (when (contains? reference :mpv)
@@ -926,7 +946,10 @@
       :section-reference (when initial-position
                            {:initial initial-position
                             :waveform prepared-waveform
+                            :profiles profiles
+                            :profile-options (mapv (fn [[id {:keys [label]}]] {:id id :label label}) profiles)
                             :input (atom {:epoch (:epoch model) :position initial-position
+                                          :selected-profile-id selected-profile-id
                                           :used-sessions #{(get-in initial-position [:provenance :session-id])}})})
       :sync-input (atom {:epoch (:epoch model) :events []})
       :phrase-capture (atom (new-phrase-capture (get options :phrase-capture {})))
@@ -998,8 +1021,10 @@
   workers that sample volume fields on a large patch; {:workers 1} is serial.
   An enabled :section-patterns policy publishes pattern intents from opted-in
   capture at owner boundaries. :section-reference can supply a versioned
-  :profile, initial source :provenance and :position-options. Reconnect a
-  player with attach-section-reference!. Actions require an event subscriber."
+  :profile or a show-owned :profiles catalog, plus source :provenance and
+  :position-options. Use select-section-profile! for a registered profile and
+  attach-section-reference! to reattach a source. Actions require an event
+  subscriber."
   ([] (create-runtime {}))
   ([options]
    (let [owner (open-compute! options)]
@@ -2737,40 +2762,48 @@
   Capture timestamps with :now-ms! and submit reference-position state with
   :publish!. Construct the adapter with the returned :provenance and
   :alignment-options. :state! projects the reference lock. After reattach,
-  restart or restore, old callbacks reject publication and return no state."
+  restart or restore, old callbacks reject publication and return no state.
+  A saved profile selection supplies its expected recording in :reference."
   [runtime]
-  (when-let [input (get-in runtime [:section-reference :input])]
-    (let [{:keys [epoch position] :as attached} @input
+  (when-let [{:keys [input profiles]} (:section-reference runtime)]
+    (let [{:keys [epoch position selected-profile-id] :as attached} @input
           {:keys [provenance options]} position
           now-ms! (get-in runtime [:publisher :now-ms])
           current? (fn [stored]
                      (and @(:running runtime)
                           (= epoch (:epoch stored) (get-in @(:state runtime) [:model :epoch]))
                           (= provenance (get-in stored [:position :provenance]))))]
-      (when (current? attached)
-        {:provenance provenance
-         :alignment-options options
-         :now-ms! now-ms!
-         :state! (fn []
-                   (let [stored @input]
-                     (when (current? stored)
-                       (reference-position/snapshot (:position stored) (now-ms!)))))
-         :publish! (fn [{candidate-time :now-ms :keys [occurrence generation] :as candidate}]
-                     (when (current? @input)
-                       (let [now (now-ms!)]
-                         (locking input
-                           (let [{previous :position :as stored} @input]
-                             (when (and (current? stored)
-                                        (= provenance (:provenance candidate))
-                                        (= options (:options candidate))
-                                        (number? candidate-time) (Double/isFinite (double candidate-time))
-                                        (<= (:now-ms previous candidate-time) candidate-time now)
-                                        (integer? occurrence) (<= (:occurrence previous) occurrence)
-                                        (integer? generation) (<= (:generation previous) generation))
-                               ;; Verify the candidate without storing a projection for future frames.
-                               (reference-position/snapshot candidate now)
-                               (reset! input (assoc stored :position candidate))
-                               true))))))}))))
+      (when (and (current? attached) (or (nil? profiles) selected-profile-id))
+        (cond-> {:provenance provenance
+                 :alignment-options options
+                 :now-ms! now-ms!
+                 :state! (fn []
+                           (let [stored @input]
+                             (when (current? stored)
+                               (reference-position/snapshot (:position stored) (now-ms!)))))
+                 :publish! (fn [{candidate-time :now-ms :keys [occurrence generation] :as candidate}]
+                             (when (current? @input)
+                               (let [now (now-ms!)]
+                                 (locking input
+                                   (let [{previous :position :as stored} @input]
+                                     (when (and (current? stored)
+                                                (= provenance (:provenance candidate))
+                                                (= options (:options candidate))
+                                                (number? candidate-time) (Double/isFinite (double candidate-time))
+                                                (<= (:now-ms previous candidate-time) candidate-time now)
+                                                (integer? occurrence) (<= (:occurrence previous) occurrence)
+                                                (integer? generation) (<= (:generation previous) generation))
+                                       ;; Verify the candidate without storing a projection for future frames.
+                                       (reference-position/snapshot candidate now)
+                                       (reset! input (assoc stored :position candidate))
+                                       true))))))}
+          profiles (assoc :reference (get-in profiles [selected-profile-id :profile :reference])))))))
+
+(defn- replace-reference-session [stored initial epoch session-id]
+  (assoc stored :epoch epoch
+         :position (reference-position/new-state (assoc (:provenance initial) :session-id session-id)
+                                                 (:options initial))
+         :used-sessions (conj (:used-sessions stored) session-id)))
 
 (defn attach-section-reference!
   "Replace the attached reference session with a fresh caller-chosen ID and
@@ -2779,28 +2812,81 @@
   Session IDs are unique for the lifetime of this show runtime."
   [runtime session-id]
   (when-let [{:keys [initial input]} (:section-reference runtime)]
-    (let [position (reference-position/new-state (assoc (:provenance initial) :session-id session-id)
-                                                 (:options initial))]
-      ;; Serialize with frame commits and restore. Old publishers also check
-      ;; the exact session again under input before storing a candidate.
+    ;; Serialize with frame commits and restore. Old publishers also check
+    ;; the exact session again under input before storing a candidate.
+    (locking (:lock runtime)
+      (when @(:running runtime)
+        (locking input
+          (let [{:keys [used-sessions] :as stored} @input]
+            (when (contains? used-sessions session-id)
+              (throw (ex-info "Section reference session was already used" {:session-id session-id})))
+            (reset! input (replace-reference-session stored initial (get-in @(:state runtime) [:model :epoch]) session-id))
+            (section-reference-callbacks runtime)))))))
+
+(defn select-section-profile!
+  "Select a saved track profile registered by this host, or clear it with nil.
+  Studio sends the same request with its runtime ID and expected show epoch.
+  A change revokes the old lock. Trusted observers must obtain fresh callbacks
+  before publishing position for the selected recording."
+  [runtime {:keys [runtime-id expected-epoch profile-id] :as request}]
+  (let [{:keys [initial input profiles]} (:section-reference runtime)
+        refuse (fn [reason message] {:status :rejected :operation :select-profile :reason reason :message message})]
+    (cond
+      (not (and (map? request) (= #{:runtime-id :expected-epoch :profile-id} (set (keys request)))
+                (string? runtime-id) (nat-int? expected-epoch)
+                (or (nil? profile-id) (section-profile-id? profile-id))))
+      (refuse :invalid-request "Selection requires a registered profile ID or nil and the current show session")
+
+      (nil? profiles)
+      (refuse :not-configured "No saved track profiles are registered for this show")
+
+      :else
       (locking (:lock runtime)
-        (when @(:running runtime)
-          (locking input
-            (let [{:keys [used-sessions]} @input]
-              (when (contains? used-sessions session-id)
-                (throw (ex-info "Section reference session was already used" {:session-id session-id})))
-              (reset! input {:epoch (get-in @(:state runtime) [:model :epoch])
-                             :position position :used-sessions (conj used-sessions session-id)})
-              (section-reference-callbacks runtime))))))))
+        (let [{:keys [show-id epoch]} (:model @(:state runtime))]
+          (cond
+            (not (and @(:running runtime) (= runtime-id (:id runtime)) (= epoch expected-epoch)))
+            (refuse :stale-show-session "Selection belongs to a previous show session")
+
+            (and profile-id (not (contains? profiles profile-id)))
+            (refuse :unknown-profile "This saved track profile is no longer registered")
+
+            :else
+            (locking input
+              (let [stored @input]
+                (when-not (and (= profile-id (:selected-profile-id stored)) (= epoch (:epoch stored)))
+                  (reset! input (assoc (replace-reference-session stored initial epoch (str (random-uuid)))
+                                       :selected-profile-id profile-id))))
+              {:status :accepted :operation :select-profile :runtime-id runtime-id :show-id show-id
+               :epoch epoch :selected-profile-id profile-id})))))))
+
+(defn- saved-section-reference-status [runtime {:keys [profiles profile-options input]} context]
+  (let [{:keys [epoch position selected-profile-id]} @input
+        reference (get-in profiles [selected-profile-id :profile :reference])
+        alignment (cond
+                    (not @(:running runtime)) {:status :unavailable :reason :show-stopped}
+                    (nil? selected-profile-id) {:status :unavailable :reason :no-profile-selected}
+                    (not= epoch (:epoch context)) {:status :stale :reason :show-changed}
+                    :else (let [{:keys [status reason] :as lock}
+                                (reference-position/snapshot position ((get-in runtime [:publisher :now-ms])))]
+                            (case status
+                              :locked (if (= reference (:reference lock))
+                                        {:status :aligned}
+                                        {:status :unavailable :reason :different-recording})
+                              :unavailable {:status (if (= :expired reason) :stale :unavailable) :reason reason}
+                              (select-keys lock [:status :reason]))))]
+    (merge context alignment {:profiles profile-options :selected-profile-id selected-profile-id})))
 
 (defn section-reference-status
-  "Project local player alignment for the given committed show."
+  "Project reference alignment and registered profile choices for the committed show."
   ([runtime] (section-reference-status runtime @(:state runtime)))
   ([runtime {:keys [model]}]
-   (mpv-session/status (:section-player runtime)
-                       (assoc (select-keys model [:show-id :epoch])
-                              :runtime-id (:id runtime)
-                              :override? (get-in model [:settings :section-patterns :override?] false)))))
+   (let [context (assoc (select-keys model [:show-id :epoch])
+                        :runtime-id (:id runtime)
+                        :override? (get-in model [:settings :section-patterns :override?] false))
+         reference (:section-reference runtime)]
+     (if (:profiles reference)
+       (saved-section-reference-status runtime reference context)
+       (mpv-session/status (:section-player runtime) context)))))
 
 (defn reconnect-section-reference!
   "Reconnect the configured local player through the active show's reference
@@ -2828,10 +2914,10 @@
     (assoc result :operation :reconnect)))
 
 (defn- reference-evidence [runtime show-epoch]
-  (when-let [input (get-in runtime [:section-reference :input])]
-    (let [{:keys [epoch position]} @input]
-      (when (= show-epoch epoch)
-        {:reference-state position
+  (when-let [{:keys [input profiles]} (:section-reference runtime)]
+    (let [{:keys [epoch position selected-profile-id]} @input]
+      (when (and (= show-epoch epoch) (or (nil? profiles) selected-profile-id))
+        {:reference-state position :selected-profile-id selected-profile-id
          :reference-now-ms ((get-in runtime [:publisher :now-ms]))}))))
 
 (defn- section-clock-session [runtime model]
@@ -2872,8 +2958,11 @@
                      :transport {:show-epoch (:epoch model) :source (or source :manual)
                                  :source-epoch (or source-epoch 0) :session-id clock-session
                                  :playing? (boolean active-clock?) :beat beat :boundaries boundaries}}
-            result (section-patterns/advance (or (:section-pattern-state before) initial)
-                                             (merge metrics (reference-evidence runtime (:epoch model))))]
+            evidence (reference-evidence runtime (:epoch model))
+            profiles (get-in runtime [:section-reference :profiles])
+            planner (cond-> (or (:section-pattern-state before) initial)
+                      profiles (assoc :profile (get-in profiles [(:selected-profile-id evidence) :profile])))
+            result (section-patterns/advance planner (merge metrics evidence))]
         (-> next-state
             (assoc :section-pattern-state (:state result) :section-clock-session clock-session)
             (update :model staging/collect :music {:kind :music :id :section-patterns} (:events result)))))
@@ -5298,10 +5387,12 @@
   (let [epoch (get-in committed [:model :epoch])
         captured (:timeline-reference committed)]
     (when (and captured (= epoch (:epoch captured)))
-      (when-let [{:keys [reference-state reference-now-ms]} (reference-evidence runtime epoch)]
-        {:profile (:profile (or (:section-pattern-state committed) (:section-patterns runtime)))
-         :waveform (get-in runtime [:section-reference :waveform])
-         :lock (timeline-lock captured reference-state reference-now-ms)}))))
+      (when-let [{:keys [reference-state reference-now-ms selected-profile-id]} (reference-evidence runtime epoch)]
+        (assoc (if selected-profile-id
+                 (select-keys (get-in runtime [:section-reference :profiles selected-profile-id]) [:profile :waveform])
+                 {:profile (:profile (or (:section-pattern-state committed) (:section-patterns runtime)))
+                  :waveform (get-in runtime [:section-reference :waveform])})
+               :lock (timeline-lock captured reference-state reference-now-ms))))))
 
 (defn timeline
   "Read the musical timeline Studio draws around now. By default it follows

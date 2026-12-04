@@ -601,7 +601,8 @@
    (post-actions "/api/audio/returns/" audio! ok {"start" :return-start "stop" :return-stop})
    (post-actions "/api/sync/" sync! ok {"configure" :configure "start" :start "stop" :stop "source" :source "handoff" :handoff "arrange" :arrange
                                       "learn-parameter" :learn-parameter "forget-parameter" :forget-parameter})
-   (post-actions "/api/section-reference/" section-reference! acknowledgement {"reconnect" :reconnect})
+   (post-actions "/api/section-reference/" section-reference! acknowledgement
+                 {"reconnect" :reconnect "select-profile" :select-profile})
    ;; The browser receives the capture summary; the phrase itself stays on the host.
    {"/api/capture/capture"
     (available capture! "Phrase capture unavailable"

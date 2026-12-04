@@ -5,6 +5,7 @@
             [clojure.test :refer [deftest is]]
             [tolglow.integrations.mpv-player :as player]
             [tolglow.integrations.mpv-session :as mpv-session]
+            [tolglow.integrations.reference-position :as position]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.studio.access :as access]
@@ -84,6 +85,108 @@
                             (recur))
                         true)))
                   3000 false))))
+
+(defn- observe-recording! [{:keys [provenance alignment-options publish!]} clock recording]
+  (reduce (fn [current cursor]
+            (let [now (swap! clock + 20)
+                  next (position/advance current now
+                         {:type :match :provenance provenance :occurrence 0 :observed-at-ms now
+                          :match {:reference recording :score 0.95 :position-ms cursor :rate 1.0}})]
+              (is (true? (publish! next)))
+              next))
+          (position/new-state provenance alignment-options)
+          [3800.0 3820.0 3840.0]))
+
+(deftest studio-and-repl-select-only-registered-saved-profile-versions
+  (let [clock (atom 27000.0)
+        revised (-> profile
+                    (assoc-in [:reference :version] :v2)
+                    (assoc-in [:sections 1 :id] :revised)
+                    (assoc :provenance {:frames 64000 :sample-rate-hz 8000.0}
+                           :waveform {:version 1 :frames-per-bin 8000
+                                      :bins (vec (repeat 8 [-0.4 0.4 0.1 0.1 0.0 0.0]))}))
+        runtime (show/create-runtime
+                  {:workspace-options nil :workers 1 :physical-now-ms #(deref clock)
+                   :section-patterns {:enabled? true :on :bar :patterns [:warm]}
+                   :section-reference
+                   {:provenance {:source-id :manual-source :session-id "initial" :clock-id :physical}
+                    :profiles {"first" {:label "Original grid" :profile profile}
+                               "revised" {:label "Revised grid" :profile revised}}}})
+        app (access/authenticated (studio/handler runtime) credential)
+        status #(show/section-reference-status runtime)
+        select-uri "/api/section-reference/select-profile"
+        body (fn [id] (let [{:keys [runtime-id epoch]} (status)]
+                        {:runtime-id runtime-id :expected-epoch epoch :profile-id id}))
+        select! #(request app :post select-uri true %)
+        timeline #(show/timeline runtime)
+        matches #(get-in (timeline) [:sections :items])
+        events (atom [])]
+    (try
+      (show/attach-observer! runtime :profile-test
+        (fn [] {:events! (fn [_ emitted _ _]
+                           (swap! events into (filter #(= :music/section-pattern (:type %)) emitted)))
+                :frame! (fn [_]) :tracing? (constantly false) :close! (fn [])}))
+      (show/tick! runtime 0)
+      (is (= [{:id "first" :label "Original grid"} {:id "revised" :label "Revised grid"}]
+             (:profiles (status))))
+      (is (= :no-profile-selected (:reason (status))))
+      (is (nil? (show/section-reference-callbacks runtime)))
+      (is (= 401 (:status (request app :post select-uri false (body "first")))))
+      (is (= :invalid-request (get-in (select! (body "../../track.edn")) [:body :reason])))
+      (is (= :invalid-request (get-in (select! (assoc (body "first") :path "/tmp/track.edn")) [:body :reason])))
+      (is (= :unknown-profile (get-in (select! (body "missing")) [:body :reason])))
+      (is (= :stale-show-session (get-in (select! (assoc (body "first") :runtime-id "other")) [:body :reason])))
+      (is (nil? (:selected-profile-id (status))))
+      (is (= :accepted (:status (show/select-section-profile! runtime (body "first")))))
+      (is (= [:unavailable :waiting "first"] ((juxt :status :reason :selected-profile-id) (status))))
+      (is (= (status) (:body (request app :get "/api/section-reference" true))))
+      (is (empty? (matches)))
+      (let [old (show/section-reference-callbacks runtime)
+            old-position (observe-recording! old clock reference)]
+        (is (= reference (:reference old)))
+        (show/tick! runtime 3850)
+        (is (= :aligned (:status (status))))
+        (is (= [1] (mapv :section-id (matches))))
+        (is (= :reference (get-in @(:state runtime) [:section-pattern-state :pending :mode])))
+        (is (= :accepted (:status (show/select-section-profile! runtime (body "first")))))
+        (is (= (:provenance old) (:provenance (show/section-reference-callbacks runtime))))
+        (is (= 200 (:status (select! (body "revised")))))
+        (is (= "revised" (:selected-profile-id (status))))
+        (is (nil? ((:state! old))))
+        (is (nil? ((:publish! old) old-position)))
+        (is (empty? (matches)))
+        (is (= (:reference revised) (get-in (timeline) [:sections :match :profile-reference])))
+        (show/tick! runtime 4000)
+        (is (empty? @events))
+        (let [callbacks (show/section-reference-callbacks runtime)]
+          (is (= (:reference revised) (:reference callbacks)))
+          (observe-recording! callbacks clock reference)
+          (show/tick! runtime 7850)
+          (is (= :different-recording (:reason (status))))
+          (is (empty? (matches)))
+          (let [fresh (show/attach-section-reference! runtime "qualified-source")]
+            (is (= (:reference revised) (:reference fresh)))
+            (observe-recording! fresh clock (:reference revised))
+            (show/tick! runtime 7851)
+            (is (= :aligned (:status (status))))
+            (is (= [:revised] (mapv :section-id (matches))))
+            (is (seq (get-in (timeline) [:audio :reference :columns])))
+            (swap! clock + 160)
+            (show/tick! runtime 8000)
+            (is (= [(:reference revised)] (mapv #(get-in % [:data :reference]) @events)))
+            (let [previous (body "first")
+                  restore (show/submit! runtime :import {:source (show/export-show-source runtime)})]
+              (show/tick! runtime 8001)
+              (is (= :accepted (:status (deref restore 1000 ::timeout))))
+              (is (= :stale-show-session (get-in (select! previous) [:body :reason])))
+              (is (= :show-changed (:reason (status))))
+              (is (nil? ((:state! fresh))))
+              (is (= 200 (:status (select! (body "revised")))))
+              (is (= :waiting (:reason (status))))
+              (is (= :accepted (:status (show/select-section-profile! runtime (body nil)))))
+              (is (= :no-profile-selected (:reason (status))))
+              (is (nil? (show/section-reference-callbacks runtime)))))))
+      (finally (show/stop! runtime)))))
 
 (deftest studio-and-repl-share-the-fenced-read-only-mpv-owner
   (let [directory (Files/createTempDirectory "tolglow-reference-" (make-array FileAttribute 0))

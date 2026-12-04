@@ -1,5 +1,11 @@
 (ns tolglow.perf.effect-samples-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [afterglow.control.model :as control]
+            [afterglow.runtime.cadence :as cadence]
+            [afterglow.runtime.engine :as engine]
+            [afterglow.runtime.keyframes :as keyframes]
+            [afterglow.runtime.keyframes.storage :as storage]
+            [clojure.test :refer [deftest is]]
+            [tolglow.compiler.batch :as batch]
             [tolglow.composition :as composition]
             [tolglow.demo :as demo]
             [tolglow.perf.effect-samples :as samples]
@@ -24,6 +30,57 @@
     (is (= {:slot 143} (samples/capture {:slot 143} state)))
     (is (= {:wash {:direct 1 :interpolated 1}}
            (samples/summarize [(samples/capture row state) {:slot 143} (samples/capture row tween)])))))
+
+(deftest retained-literal-output-is-distinct-from-interpolation
+  (let [fixtures [{:id :left :universe 1 :address 1 :position [0.0 0.0 0.0]
+                   :channels {:red 1 :green 2 :blue 3}}]
+        wash {:id :wash :version 1 :outputs {:color [0.2 0.5 0.8]}}
+        empty-show (control/new-show {:rig {:fixtures fixtures}
+                                      :registry {:effects {:wash wash}
+                                                 :cues {:wash {:id :wash :version 1 :effect-id :wash}}}})
+        {:keys [model ack]} (control/apply-command empty-show {:op :cue/launch :cue-id :wash
+                                                               :show-id (:show-id empty-show)
+                                                               :epoch (:epoch empty-show)
+                                                               :time-ms 0 :command-id :launch :source :test})
+        id (:instance-id ack)
+        compile-wash (batch/compiler-for-rig fixtures)
+        advance (fn [compile prior time]
+                  (let [{:keys [samples measure-effect]} (cadence/observer)
+                        result (engine/advance (:model prior model)
+                                               {:time-ms time :beat (/ time 500.0) :fixtures fixtures
+                                                :keyframes (:keyframes prior) :measure-effect measure-effect
+                                                :keyframe-intervals {id {:ms 100}}}
+                                               compile)
+                        frame (get-in result [:model :frame-number])
+                        policy (cadence/advance (get-in prior [:cadence :state])
+                                                {:epoch (:epoch model) :versions {id [:wash 1 1]}
+                                                 :period-ms 25 :elapsed-ms 0 :samples @samples}
+                                                cadence/defaults)]
+                    (assoc result :cadence {:state policy
+                                            :observed-samples {:frame-number frame :samples @samples}})))
+        first-frame (advance compile-wash nil 0)
+        held (advance compile-wash first-frame 25)
+        rolled (advance compile-wash held 125)
+        ordinary-compile (comp keyframes/predictable compile-wash)
+        ordinary (advance ordinary-compile (advance ordinary-compile nil 0) 25)
+        window (get-in held [:keyframes id])
+        restored (storage/restore (storage/freeze window) fixtures (:epoch model))
+        resumed (advance compile-wash (assoc-in held [:keyframes id] restored) 50)
+        capture #(samples/capture {:slot 42 :ready-at-ms 1050} %)
+        outcome #((juxt :outcome :calls-this-render) (get-in (capture %) [:effect-sampling id]))]
+    (is (= :accepted (:status ack)))
+    (is (every? #(true? (::keyframes/constant-window (meta (get-in % [:keyframes id]))))
+                [first-frame held rolled resumed]))
+    (is (nil? (::keyframes/constant-window (meta restored))))
+    (is (= [[:endpoint 1] [:constant-reused 0] [:constant-reused 0] [:endpoint 1]]
+           (mapv outcome [first-frame held rolled resumed])))
+    (is (= [:interpolated 0] (outcome ordinary)))
+    ;; A detached window with the same native object in all three positions
+    ;; still lacks the runtime's certificate.
+    (let [origin (:origin restored)
+          shared (assoc restored :target origin :result origin)]
+      (is (= [:interpolated 0] (outcome (assoc-in held [:keyframes id] shared)))))
+    (is (= {:wash {:constant-reused 1}} (samples/summarize [(capture held)])))))
 
 (deftest real-output-changes-between-observed-endpoints
   (let [effect {:id :ramp :version 1 :keyframes {:interval {:beats 1}}
