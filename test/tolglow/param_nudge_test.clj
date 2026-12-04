@@ -3,7 +3,8 @@
   a real show owner: every detent counts however the owner drains its queue,
   a whole-vector set and nudges to other components keep each other, and a
   nudge is validated, replayed and recorded like the param/set it commits."
-  (:require [afterglow.control.model :as control]
+  (:require [afterglow.control.devices.push-2 :as push-2]
+            [afterglow.control.model :as control]
             [clojure.test :refer [deftest is testing]]
             [tolglow.param-nudge :as param-nudge]
             [tolglow.show :as show]))
@@ -97,6 +98,34 @@
           (run! 7 (nudge id :pair :component 0 :detents 3))
           (run! 8 (nudge id :pair :component 1 :detents 500))
           (is (= [3 10.0] (value rt id :pair)) "component 1 declares [0 20] but the vector allows [0 10]")))
+      (finally (show/stop! rt)))))
+
+(deftest a-fine-push-detent-advances-an-indexed-fog-output-by-one-code
+  (let [start (/ 127.0 255)
+        scene (-> (model)
+                  (assoc-in [:rig :fixtures 0 :channels] {:fog 1})
+                  (update-in [:registry :effects :rig] assoc
+                             :params {:level {:type :number :default start :bounds [0 1]}}
+                             :outputs [{:attribute :fog :value 0.0}]
+                             :blocks {[:outputs 0] {:base {:op :param :key :level} :stages []}}))
+        captured (atom [])
+        sink {:send! (fn [universes _]
+                       (swap! captured conj (bit-and 255 (aget ^bytes (get universes 1) 0))))}
+        rt (show/create-runtime {:model scene :workspace-options nil :recovery false :sink sink})
+        profile (push-2/profile {})]
+    (try
+      (let [id (launch! rt)
+            committed (:model @(:state rt))
+            selected (assoc (:initial-state profile) :ready? true :selected-cue :c0 :selected-instance id)
+            turn (fn [state controller raw-value]
+                   ((:input profile) state {:type :control-change :controller controller :raw-value raw-value}
+                    committed {}))
+            shifted (:state (turn selected 49 127))
+            receipt (submit rt push (first (:commands (turn shifted 71 1))))]
+        (show/tick! rt 2)
+        (is (= :accepted (:status (deref receipt 1000 ::missing))))
+        (is (= [127 128] @captured))
+        (is (= (+ start (/ 1.0 255)) (value rt id :level))))
       (finally (show/stop! rt)))))
 
 (deftest invalid-nudges-are-refused-and-a-replay-commits-once
