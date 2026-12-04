@@ -152,7 +152,7 @@
                                        :aria-describedby (str "agent-retarget-help" (when error " agent-retarget-error"))
                                        :aria-invalid (boolean error)
                                        :value (if dirty? text (str next-retargets-per-bar)) :disabled locked?
-                                       :on-change #(rf/dispatch [::edit identity next-retargets-per-bar (.. % -target -value)])}]
+                                       :on-change #(rf/dispatch-sync [::edit identity next-retargets-per-bar (.. % -target -value)])}]
          [:button.agent-goal-button {:type "submit"
                                      :disabled (or locked? conflict? (not dirty?) (= (parse-limit text) next-retargets-per-bar))}
           "Save limit"]
