@@ -1,6 +1,6 @@
 // Run after npm run studio:build with lein run -m tolglow.qa.waveform-period-studio.
 import assert from 'node:assert/strict';
-import {mkdir, writeFile} from 'node:fs/promises';
+import {mkdir, rename, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 import transit from 'transit-js';
@@ -12,6 +12,7 @@ const limits = {width: 1280, height: 960};
 const report = {checks: {}};
 const mime = 'application/transit+json';
 const kw = transit.keyword;
+const get = (map, key) => map?.get(kw(key));
 const read = data => transit.reader('json', {
   handlers: {'tolglow/ratio.v1': ([numerator, denominator]) => ({numerator, denominator})},
 }).read(data);
@@ -36,17 +37,34 @@ async function until(label, predicate) {
   }
 }
 
-async function period() {
+function periodMap(value) {
+  const result = {};
+  value.forEach((count, unit) => { result[unit.name()] = count; });
+  return result;
+}
+
+async function ownerLfo() {
   const response = await fetch(origin + '/api/state', {headers: {Accept: mime}});
   assert.equal(response.status, 200);
   assert.ok(response.headers.get('content-type').startsWith(mime));
   const state = read(await response.text());
   const activation = state.get(kw('instances')).find(item => item.get(kw('id')) === instance);
-  const level = activation.get(kw('parameter-sources')).get(kw('level'));
-  const binding = level.get(kw('sources')).find(source => transit.equals(source.get(kw('type')), kw('lfo'))).get(kw('binding'));
-  const result = {};
-  binding.get(kw('period')).forEach((count, unit) => { result[unit.name()] = count; });
-  return result;
+  const level = get(get(activation, 'parameter-sources'), 'level');
+  const source = get(level, 'sources')?.find(item => transit.equals(get(item, 'type'), kw('lfo')));
+  const binding = get(source, 'binding');
+  return binding ? {
+    identity: get(source, 'identity').map(String), period: periodMap(get(binding, 'period')),
+    waveform: get(binding, 'waveform').name(), phaseReference: get(binding, 'phase-reference').name(),
+    phase: get(binding, 'phase'), from: get(binding, 'from'), to: get(binding, 'to'),
+  } : null;
+}
+
+async function period() { return (await ownerLfo()).period; }
+
+async function repl(operation) {
+  const staged = join(directory, 'next-repl-operation');
+  await writeFile(staged, operation);
+  await rename(staged, join(directory, 'change-period-from-repl'));
 }
 
 function observe(page) {
@@ -78,16 +96,139 @@ function cell(grid, label) {
   return grid.getByRole('button', {name: label});
 }
 
-async function edit(page, editor) {
+async function submit(page, editor, label) {
   const reply = page.waitForResponse(response => response.request().method() === 'POST' &&
     response.url().endsWith('/api/modulation/bind'));
-  await editor.getByRole('button', {name: 'Update LFO', exact: true}).click();
-  assert.equal((await reply).status(), 200);
+  await editor.getByRole('button', {name: label, exact: true}).click();
+  return reply;
+}
+
+async function edit(page, editor) {
+  const response = await submit(page, editor, 'Update LFO');
+  assert.equal(response.status(), 200);
+  return read(response.request().postData());
 }
 
 async function still(page, editor, name) {
   await editor.scrollIntoViewIfNeeded();
   await page.screenshot({animations: 'disabled', path: join(directory, name + '.png')});
+}
+
+async function conflictChecks() {
+  const page = await browser.newPage({viewport: limits});
+  observe(page);
+  let held;
+  await page.routeWebSocket(/\/api\/state\/stream(?:\?|$)/, socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(message => {
+      if (held && String(get(read(message), 'op')) === ':resync') held.resyncs += 1;
+      server.send(message);
+    });
+    server.onMessage(message => {
+      if (held) {
+        if (held.resyncs && String(get(read(message), 'kind')) === ':full') {
+          held.deliver = () => socket.send(message);
+        } else {
+          held.frames += 1;
+        }
+      } else {
+        socket.send(message);
+      }
+    });
+  });
+  await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+  await liveCard(page).getByRole('button', {name: 'Expand Breathe controls', exact: true}).click();
+  const {editor, grid, summary} = await openSource(page);
+  const periodInput = editor.getByLabel('Source period', {exact: true});
+  const unitInput = editor.getByLabel('Source period unit', {exact: true});
+  const waveform = editor.getByLabel('Waveform source', {exact: true});
+  const update = editor.getByRole('button', {name: 'Update LFO', exact: true});
+  const attach = editor.getByRole('button', {name: 'Attach LFO', exact: true});
+  const alert = editor.getByRole('alert');
+  const exact = {beats: {numerator: '1', denominator: '3'}};
+
+  for (const {operation, reason, copy} of [
+    {operation: 'replace', reason: ':stale-source', copy: /LFO changed before your edit/},
+    {operation: 'detach', reason: ':no-source', copy: /LFO was detached before your edit/},
+  ]) {
+    const opened = await ownerLfo();
+    if (!await grid.isVisible()) await summary.click();
+    await cell(grid, /^1 beat ÷ 3 cycles /).click();
+    assert.equal(await periodInput.inputValue(), '1/3');
+    assert.deepEqual(await ownerLfo(), opened);
+    if (operation === 'replace') await still(page, editor, 'conflict-01');
+
+    // Delay only this browser's owner projection. The live socket, REPL and bind request still behave normally.
+    held = {frames: 0, resyncs: 0};
+    await repl(operation);
+    let changed;
+    await until('the REPL ' + operation + ' to commit before Apply', async () => {
+      changed = await ownerLfo();
+      return operation === 'replace' ? changed?.waveform === 'triangle' : changed === null;
+    });
+    await until('a pending owner frame in the relay', () => held.frames > 0);
+    assert.equal(await periodInput.inputValue(), '1/3');
+    const failed = await submit(page, editor, 'Update LFO');
+    assert.ok(failed.status() >= 400 && failed.status() < 500, 'conflict HTTP status: ' + failed.status());
+    const payload = read(failed.request().postData());
+    const reply = read(await failed.text());
+    assert.deepEqual(get(payload, 'expected-source').map(String), opened.identity);
+    const binding = get(payload, 'binding');
+    assert.equal(binding.size, 1, 'period-only Apply sends only the period');
+    assert.deepEqual(periodMap(get(binding, 'period')), exact);
+    assert.equal(String(get(get(reply, 'details'), 'reason')), reason);
+    await alert.waitFor();
+    assert.match(await alert.innerText(), copy);
+    assert.equal(await update.isDisabled(), true);
+    assert.deepEqual(await ownerLfo(), changed, 'the refused Apply leaves the newer source unchanged');
+    await until('the client to request and receive a fresh snapshot on the same socket', () => held.deliver);
+    if (operation === 'replace') await still(page, editor, 'conflict-02');
+    const {deliver, frames, resyncs} = held;
+    held = undefined;
+    deliver();
+    assert.equal(resyncs, 1);
+
+    if (operation === 'replace') {
+      await until('the refused editor to show the authoritative two-bar triangle', async () =>
+        (await waveform.inputValue()) === ':triangle' && (await periodInput.inputValue()) === '2' &&
+        (await unitInput.inputValue()) === 'bars' && (await update.isEnabled()));
+      await still(page, editor, 'conflict-03');
+    } else {
+      await attach.waitFor();
+      assert.equal(await update.isVisible(), false);
+      await still(page, editor, 'conflict-04');
+    }
+    assert.match(await alert.innerText(), /Your edit was discarded/);
+    assert.deepEqual(await ownerLfo(), changed);
+    pass('delayed ' + operation + ' rejects the stale exact period and refreshes the editor', {
+      status: failed.status(), reason, expectedSource: opened.identity, owner: changed, frames, resyncs,
+    });
+
+    if (operation === 'replace') {
+      await waveform.selectOption(':sine');
+      await periodInput.fill('5');
+      const full = await edit(page, editor);
+      assert.deepEqual(get(full, 'expected-source').map(String), changed.identity);
+      assert.equal(String(get(get(full, 'binding'), 'waveform')), ':sine');
+      assert.deepEqual(periodMap(get(get(full, 'binding'), 'period')), {bars: 5});
+      await until('the valid full update at the owner', async () => {
+        const current = await ownerLfo();
+        return current.waveform === 'sine' && current.period.bars === 5;
+      });
+      await alert.waitFor({state: 'hidden'});
+      await summary.waitFor();
+      pass('the current source still accepts a guarded multi-field update');
+    }
+  }
+
+  await periodInput.fill('16');
+  const attached = await submit(page, editor, 'Attach LFO');
+  assert.equal(attached.status(), 200);
+  const payload = read(attached.request().postData());
+  assert.equal(payload.has(kw('expected-source')), false);
+  await until('an ordinary Attach after the detach conflict', async () => (await ownerLfo())?.period.beats === 16);
+  pass('an ordinary Attach has no previous source token');
+  await page.close();
 }
 
 try {
@@ -146,7 +287,7 @@ try {
   pass('Cancel discards the draft with no owner edit');
 
   await openSource(desktop);
-  await writeFile(join(directory, 'change-period-from-repl'), '');
+  await repl('period');
   await until('two bars from the REPL at the owner', async () => (await period()).bars === 2);
   await until('the open editor to follow the REPL edit', async () =>
     (await periodInput.inputValue()) === '2' && (await editor.getByLabel('Source period unit').inputValue()) === 'bars');
@@ -200,6 +341,9 @@ try {
   await until('the second browser to show the committed period', async () => (await periodInput.inputValue()) === '16');
   if (!await grid.isVisible()) await editor.getByText('Beats × Cycles', {exact: true}).click();
   await still(desktop, editor, 'frame-04');
+  await phone.close();
+  await desktop.close();
+  await conflictChecks();
   assert.deepEqual(errors, []);
   report.result = 'pass';
 } catch (error) {
