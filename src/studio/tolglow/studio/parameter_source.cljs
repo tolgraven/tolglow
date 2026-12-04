@@ -9,6 +9,7 @@
             [tolglow.studio.fixture-picker :as fixtures]
             [tolglow.studio.modulation :as motion]
             [tolglow.studio.parameter-widgets :as widgets]
+            [tolglow.studio.waveform :as previews]
             [tolglow.transit :as transit]))
 
 (defn reading [instance param]
@@ -430,13 +431,23 @@
                (cond-> {:band band} (pos? dwell) (assoc :dwell {(keyword (:dwell-unit form :beats)) dwell})))))))
 
 (defn update-binding
-  "Send just the new period when the other settings still match the opened edit."
-  [opened form]
-  (if (and opened
-           (not= (select-keys opened [:period :unit]) (select-keys form [:period :unit]))
-           (= (dissoc opened :period :unit :period-choice) (dissoc form :period :unit :period-choice)))
-    {:period {(:unit form) (period-value (:period form))}}
-    (binding-config form)))
+  "Send only the guarded period or one shape input when the other settings match."
+  [opened form & [axes]]
+  (let [period-keys [:period :unit]
+        authored (fn [draft] (dissoc draft :period :unit :period-choice :inputs))
+        period-changed? (not= (select-keys opened period-keys) (select-keys form period-keys))
+        previous (:inputs opened)
+        inputs (:inputs form)
+        changed (into {} (remove (fn [[key value]] (= value (get previous key)))) inputs)
+        shape-inputs (into #{} (map :input) (vals axes))]
+    (if (and opened (= (authored opened) (authored form))
+             (= inputs (merge previous changed))
+             (<= (count changed) 1) (every? shape-inputs (keys changed))
+             (or period-changed? (seq changed)))
+      (cond-> {}
+        period-changed? (assoc :period {(:unit form) (period-value (:period form))})
+        (seq changed) (assoc :inputs changed))
+      (binding-config form))))
 
 (defn- quantity-label [amount unit]
   (str amount " " unit (when-not (= "1" (str amount)) "s")))
@@ -446,64 +457,134 @@
   [form position]
   (assoc form :period (grid/period-text position) :unit :beats :period-choice position))
 
+(defn choose-shape
+  "Stage a period and one exact shape input without changing the other inputs."
+  [form mode position]
+  (let [{:keys [period inputs]} (grid/cell mode position)]
+    (-> form
+        (assoc :period (str (:beats period)) :unit :beats)
+        (dissoc :period-choice)
+        (update :inputs merge inputs))))
+
 (defn period-picker-position
   "Move keyboard focus within the picker without changing its draft selection."
-  [[column row] key]
-  (case key
-    "ArrowLeft" [(max 0 (dec column)) row]
-    "ArrowRight" [(min (dec (count grid/beat-columns)) (inc column)) row]
-    "ArrowUp" [column (max 0 (dec row))]
-    "ArrowDown" [column (min (dec (count grid/cycle-rows)) (inc row))]
-    "Home" [0 row]
-    "End" [(dec (count grid/beat-columns)) row]
-    nil))
+  ([[column row] key] (period-picker-position [column row] key :cycles))
+  ([[column row] key mode]
+   (case key
+     "ArrowLeft" [(max 0 (dec column)) row]
+     "ArrowRight" [(min (dec (count grid/beat-columns)) (inc column)) row]
+     "ArrowUp" [column (max 0 (dec row))]
+     "ArrowDown" [column (min (dec (count (grid/axis-rows mode))) (inc row))]
+     "Home" [0 row]
+     "End" [(dec (count grid/beat-columns)) row]
+     nil)))
 
-(defn- period-grid [form disabled?]
-  (r/with-let [focus (r/atom (:period-choice @form [0 2]))]
-    (let [{:keys [period period-choice]} @form
-          focused @focus
-          move-focus! (fn [position event]
-                        (when-let [[column row] (period-picker-position position (.-key event))]
-                          (.preventDefault event)
-                          (some-> (.-currentTarget event)
-                                  (.closest "table")
-                                  (.querySelector (str "[data-period-cell='" column "-" row "']"))
-                                  .focus)))]
-      [:<>
-       [:div.source-period-scroll
-        [:table {:role "grid" :aria-label "Beats × Cycles" :aria-disabled (boolean disabled?)}
-         [:caption "Period in beats per cycle"]
-         [:thead
-          [:tr [:th {:scope "col"} "Cycles"] [:th {:scope "colgroup" :col-span (count grid/beat-columns)} "Beats"]]
-          [:tr [:td]
-           (for [beats grid/beat-columns]
-             ^{:key beats} [:th {:scope "col"} beats])]]
-         [:tbody
-          (for [[row [n d]] (map-indexed vector grid/cycle-rows)
-                :let [cycles (grid/fraction-text n d)]]
-            ^{:key row}
-            [:tr
-             [:th {:scope "row"} cycles]
-             (for [[column beats] (map-indexed vector grid/beat-columns)
-                   :let [position [column row] result (grid/period-text position)]]
-               ^{:key column}
-               [:td {:role "gridcell" :aria-selected (= period-choice position)}
-                [:button {:type "button" :data-period-cell (str column "-" row)
-                          :aria-label (str (quantity-label beats "beat") " ÷ " (quantity-label cycles "cycle")
-                                           " = " (quantity-label result "beat") " per cycle")
-                          :tab-index (if (= focused position) 0 -1) :disabled disabled?
-                          :on-focus #(reset! focus position)
-                          :on-key-down #(move-focus! position %)
-                          :on-click #(do (reset! focus position) (swap! form choose-period position))}
-                 result]])])]]]
-       [:p.source-period-result {:role "status"}
-        (when period-choice (str (quantity-label period "beat") " per cycle"))]])))
+(def ^:private picker-axes {:cycles "Cycles" :width "Width" :slope "Slope"})
 
-(defn- period-picker [form disabled?]
-  (r/with-let [expanded? (r/atom false)]
-    [:details.source-period-picker {:on-toggle #(reset! expanded? (.. % -currentTarget -open))}
-     [:summary "Beats × Cycles"]
-     (when @expanded? [period-grid form disabled?])]))
+(defn- shape-amount [axis form]
+  (get (:inputs form) (:input axis) (:default axis)))
+
+(defn- shape-cell-amount [mode position]
+  (val (first (:inputs (grid/cell mode position)))))
+
+(defn- shape-position [form axis mode]
+  (when (= :beats (:unit form))
+    (let [period (js/Number (:period form))
+          amount (transit/fraction-value (shape-amount axis form))
+          column (first (keep-indexed (fn [index beats] (when (= beats period) index)) grid/beat-columns))]
+      (when (and (some? column) (widgets/finite? amount))
+        (some (fn [row]
+                (let [position [column row]]
+                  (when (= amount (transit/fraction-value (shape-cell-amount mode position))) position)))
+              (range (count (grid/axis-rows mode))))))))
+
+(defn- period-grid [form disabled? mode axis]
+  (let [cycles? (= :cycles mode)
+        selection #(if cycles? (:period-choice %) (shape-position % axis mode))]
+    (r/with-let [focus (r/atom (or (selection @form) [0 2]))]
+      (let [{:keys [period unit] :as draft} @form
+            selected (selection draft)
+            focused @focus
+            axis-title (picker-axes mode)
+            move-focus! (fn [position event]
+                          (when-let [[column row] (period-picker-position position (.-key event) mode)]
+                            (.preventDefault event)
+                            (some-> (.-currentTarget event)
+                                    (.closest "table")
+                                    (.querySelector (str "[data-period-cell='" column "-" row "']"))
+                                    .focus)))]
+        [:<>
+         [:div.source-period-scroll
+          [:table {:role "grid" :aria-label (str "Beats × " axis-title) :aria-disabled (boolean disabled?)}
+           [:caption (if cycles? "Period in beats per cycle" (str "Period and " (str/lower-case (:label axis))))]
+           [:thead
+            [:tr [:th {:scope "col"} axis-title] [:th {:scope "colgroup" :col-span (count grid/beat-columns)} "Beats"]]
+            [:tr [:td]
+             (for [beats grid/beat-columns]
+               ^{:key beats} [:th {:scope "col"} beats])]]
+           [:tbody
+            (for [row (range (count (grid/axis-rows mode)))
+                  :let [row-label (grid/axis-text mode row)]]
+              ^{:key row}
+              [:tr
+               [:th {:scope "row"} row-label]
+               (for [[column beats] (map-indexed vector grid/beat-columns)
+                     :let [position [column row]
+                           result (when cycles? (grid/period-text position))
+                           label (if cycles?
+                                   (str (quantity-label beats "beat") " ÷ " (quantity-label row-label "cycle")
+                                        " = " (quantity-label result "beat") " per cycle")
+                                   (str (quantity-label beats "beat") ", " (str/lower-case (:label axis)) " " row-label))]]
+                 ^{:key column}
+                 [:td {:role "gridcell" :aria-selected (= selected position)}
+                  [:button {:type "button" :data-period-cell (str column "-" row)
+                            :aria-label label
+                            :tab-index (if (= focused position) 0 -1) :disabled disabled?
+                            :on-focus #(reset! focus position)
+                            :on-key-down #(move-focus! position %)
+                            :on-click #(do (reset! focus position)
+                                           (if cycles?
+                                             (swap! form choose-period position)
+                                             (swap! form choose-shape mode position)))}
+                   (if cycles? result
+                     [:span.source-shape-cell [:span (str beats "b")] [:small row-label]])]])])]]]
+         [:p.source-period-result {:role "status"}
+          (if cycles?
+            (when selected (str (quantity-label period "beat") " per cycle"))
+            (let [amount (shape-amount axis draft)]
+              (str (quantity-label period (case unit :beats "beat" :bars "bar" :phrases "phrase" (name unit)))
+                   (when (widgets/finite? (transit/fraction-value amount))
+                     (str " · " (:label axis) " " (grid/shape-text amount))))))]]))))
+
+(defn- shape-preview [key wave inputs]
+  (let [token @(rf/subscribe [:waveform/session])
+        params (update-vals inputs transit/fraction-value)]
+    [previews/compact-preview-component key
+     {:selector 0 :choices [(select-keys wave [:id :version])]}
+     {:params params :samples 129} {} token
+     {:label "Draft waveform shape" :status "Draft shape"}]))
+
+(defn- period-picker [form disabled? axes preview-key wave]
+  (r/with-let [expanded? (r/atom false) mode (r/atom :cycles)]
+    (let [axis (get axes @mode)
+          active (if axis @mode :cycles)]
+      [:details.source-period-picker {:on-toggle #(reset! expanded? (.. % -currentTarget -open))}
+       [:summary (str "Beats × " (picker-axes active))
+        (when-let [alternates (seq (keep #(when (and (not= active %) (contains? axes %)) (picker-axes %))
+                                        [:width :slope]))]
+          [:small (str/join " · " alternates)])]
+       (when @expanded?
+         [:<>
+          (when (seq axes)
+            [:div.source-period-modes {:role "group" :aria-label "Picker axis"}
+             (for [item [:cycles :width :slope]
+                   :when (or (= :cycles item) (contains? axes item))]
+               ^{:key item}
+               [:button {:type "button" :aria-pressed (= active item) :disabled disabled?
+                         :on-click #(reset! mode item)}
+                (picker-axes item)])])
+          ^{:key active} [period-grid form disabled? active axis]
+          (when axis [shape-preview preview-key wave (:inputs @form)])])])))
 
 (defn- number-field [label value change! schema]
   (let [[low high] (numeric-bounds schema (:bounds schema))]
@@ -594,7 +675,7 @@
 
 (rf/reg-sub ::activations (fn [db _] (get-in db [:server-projection :view :instances])))
 
-(defn- lfo-editor [id param schema base source catalog instance & [{:keys [shown forget! cancel!] :as panel}]]
+(defn- lfo-editor [id param schema base source catalog instance & [{:keys [shown forget! cancel! preview-key] :as panel}]]
   ;; From lfo-panel: `shown` is the LFO to edit, the one last seen bound here,
   ;; so the actions stay mounted (disabled) while the projection briefly
   ;; lacks it (#795); `current` is what the projection shows now.
@@ -630,6 +711,7 @@
             wave (if (some? waveform)
                    (some #(when (= waveform (:id %)) %) catalog)
                    (first catalog))
+            axes (when (= (:id wave) (get-in lfo [:binding :waveform])) (:shape-axes lfo))
             update! (fn [key value] (swap! form assoc key value))
             update-period! (fn [key value] (swap! form #(-> % (assoc key value) (dissoc :period-choice))))
             update-endpoint! (fn [key value] (swap! (if destination move form) assoc key value))
@@ -660,7 +742,7 @@
                                               (:instance-id draft) (assoc :from-instance-id id))
                                             request-id]))
                             (rf/dispatch [::bind id param
-                                          (update-binding (when opening opened) (assoc @form :waveform (:id wave)))
+                                          (update-binding (when opening opened) (assoc @form :waveform (:id wave)) axes)
                                           opening]))
                           (catch :default problem (reset! error (events/error-message problem)))))]
         [:form.live-source-form {:on-submit apply!}
@@ -713,11 +795,11 @@
           [endpoint "From" (or target-schema schema) from #(update-endpoint! :from %)]
           [endpoint "To" (or target-schema schema) to #(update-endpoint! :to %)]]
          (when-not destination
-           [period-picker form blocked?])
+           [period-picker form blocked? axes preview-key wave])
          (when (and (not destination) (seq (:params wave)))
            [:div.source-fields
             (for [[key input] (:params wave)] ^{:key key}
-              [number-field (or (:name input) (widgets/label key)) (get inputs key (:default input))
+              [number-field (or (:name input) (widgets/label key)) (transit/fraction-value (get inputs key (:default input)))
                #(swap! form assoc-in [:inputs key] %) input])])
          (when-let [message (or @error
                                 (when (= :stale-show-session (:reason result)) (refusal-text result here (some? current)))
@@ -777,7 +859,7 @@
   A projection that briefly lacks the LFO during a round trip neither resets
   the draft nor unmounts the actions under a press; a confirmed absence, or
   this panel's own Detach, forgets it."
-  [id param schema base source catalog instance cancel!]
+  [id param schema base source catalog instance cancel! preview-key]
   (r/with-let [memory (atom {})]
     (let [current (source-of source :lfo)
           revision @(rf/subscribe [::view-revision])
@@ -786,7 +868,7 @@
           live (when (not= (lfo-identity current) detaching) current)
           lfo (or live known)]
       (with-meta [lfo-editor id param schema base source catalog instance
-                  {:shown lfo :current live :cancel! cancel!
+                  {:shown lfo :current live :cancel! cancel! :preview-key preview-key
                    :forget! #(swap! memory (fn [m] (assoc m :detaching (lfo-identity (:known m)) :known nil :seen nil)))}]
         {:key (pr-str [@(rf/subscribe [::context]) (lfo-identity lfo)])}))))
 
@@ -831,7 +913,8 @@
         (for [[i input] (map-indexed vector (:sources source))]
           ^{:key i} [:span (source-label input)
                      (cond (:held? input) " · using base" (:pending? input) " · awaiting sample") (when-let [error (:error input)] [:span.performance-error {:role "alert"} error])])])
-     ^{:key [id param]} [lfo-panel id param typed base source catalog raw #(close! scoped params %)]
+     ^{:key [id param]} [lfo-panel id param typed base source catalog raw #(close! scoped params %)
+                              [id :source-shape scoped param]]
      (when-not priority? [motion/parameter-widget id param schema base])]))
 
 (defn mounted-editor
