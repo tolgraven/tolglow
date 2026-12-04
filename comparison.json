@@ -1,0 +1,673 @@
+{
+  "before": {
+    "revisions": [
+      "Tolglow 2801f5e5e4d02c0792959f1ecf0ae061ea03120d",
+      "Afterglow dde534b4618eab0747e04ef53177df9b087c9127"
+    ],
+    "browser": "156.0.8078.79",
+    "servedHash": "91a22d5162e2e0423c6e4c00d361310c2f72cba3669ff2cb689ebaebf991b0a1",
+    "readbacks": 46,
+    "inputReadbacks": {
+      "touch pinch": 7,
+      "touch spread": 7,
+      "push-2": 15,
+      "push-3": 15
+    },
+    "widestAtLateAnchor": {
+      "actor": "touch pinch",
+      "owner": {
+        "fixedGridLines": 67,
+        "beat": 2726.5,
+        "request": {
+          "phrases": 256
+        },
+        "fixedWindow": {
+          "bars": 400,
+          "pastBeats": 1400,
+          "futureBeats": 1400,
+          "fromBeat": 1323,
+          "toBeat": 4133.5
+        },
+        "events": [
+          {
+            "eventId": "timeline-qualification/d8df75b3-20ea-4d32-94db-91f2287822f0/0/0",
+            "state": "fired",
+            "beat": 105,
+            "dueBeat": 105
+          },
+          {
+            "eventId": "timeline-qualification/d8df75b3-20ea-4d32-94db-91f2287822f0/0/1",
+            "state": "pending",
+            "beat": 2730,
+            "dueBeat": 2730
+          }
+        ],
+        "window": {
+          "bars": 768,
+          "pastBeats": 2688,
+          "futureBeats": 2688,
+          "fromBeat": 35,
+          "toBeat": 5421.5,
+          "phrases": 256
+        },
+        "gridLines": 64,
+        "meter": {
+          "beatsPerBar": 3.5,
+          "barsPerPhrase": 3
+        },
+        "position": {
+          "bar": 779,
+          "beat": 0,
+          "phrase": 259
+        },
+        "player": {
+          "beat": 2726.5,
+          "done": false,
+          "accepted": 1,
+          "pending": 0,
+          "rejected": [],
+          "missed": [],
+          "outcomes": []
+        },
+        "master": 1,
+        "bpm": 120
+      },
+      "rendered": [
+        {
+          "width": 390,
+          "nowOffset": 1,
+          "rulerError": -0.0003125000000068212,
+          "markerError": -0.00030517578125,
+          "ticks": 64,
+          "guides": 64,
+          "labels": 112,
+          "overlappingLabels": 600,
+          "overlaps": [
+            [
+              {
+                "text": "24",
+                "kind": "SPAN",
+                "x": 17.16375732421875,
+                "y": 464,
+                "width": 12.25,
+                "height": 12,
+                "top": 464,
+                "right": 29.41375732421875,
+                "bottom": 476,
+                "left": 17.16375732421875
+              },
+              {
+                "text": "48",
+                "kind": "SPAN",
+                "x": 22.96063232421875,
+                "y": 464,
+                "width": 12.25,
+                "height": 12,
+                "top": 464,
+                "right": 35.21063232421875,
+                "bottom": 476,
+                "left": 22.96063232421875
+              }
+            ],
+            [
+              {
+                "text": "phrase 8",
+                "kind": "SMALL",
+                "x": 18.16375732421875,
+                "y": 480,
+                "width": 44.703125,
+                "height": 9,
+                "top": 480,
+                "right": 62.86688232421875,
+                "bottom": 489,
+                "left": 18.16375732421875
+              },
+              {
+                "text": "phrase 16",
+                "kind": "SMALL",
+                "x": 23.96063232421875,
+                "y": 480,
+                "width": 49.78125,
+                "height": 9,
+                "top": 480,
+                "right": 73.74188232421875,
+                "bottom": 489,
+                "left": 23.96063232421875
+              }
+            ]
+          ],
+          "visualViewportScale": 1,
+          "overflow": 0,
+          "readout": "bar 779 · beat 0 · 120.0 BPM"
+        },
+        {
+          "width": 1440,
+          "nowOffset": 1,
+          "rulerError": 0.002265625000006821,
+          "markerError": 0.01397705078125,
+          "ticks": 64,
+          "guides": 64,
+          "labels": 122,
+          "overlappingLabels": 230,
+          "overlaps": [
+            [
+              {
+                "text": "phrase 8",
+                "kind": "SMALL",
+                "x": 267.05499267578125,
+                "y": 428,
+                "width": 44.703125,
+                "height": 9,
+                "top": 428,
+                "right": 311.75811767578125,
+                "bottom": 437,
+                "left": 267.05499267578125
+              },
+              {
+                "text": "phrase 16",
+                "kind": "SMALL",
+                "x": 281.91436767578125,
+                "y": 428,
+                "width": 49.78125,
+                "height": 9,
+                "top": 428,
+                "right": 331.69561767578125,
+                "bottom": 437,
+                "left": 281.91436767578125
+              }
+            ],
+            [
+              {
+                "text": "phrase 8",
+                "kind": "SMALL",
+                "x": 267.05499267578125,
+                "y": 428,
+                "width": 44.703125,
+                "height": 9,
+                "top": 428,
+                "right": 311.75811767578125,
+                "bottom": 437,
+                "left": 267.05499267578125
+              },
+              {
+                "text": "phrase 24",
+                "kind": "SMALL",
+                "x": 296.77374267578125,
+                "y": 428,
+                "width": 49.78125,
+                "height": 9,
+                "top": 428,
+                "right": 346.55499267578125,
+                "bottom": 437,
+                "left": 296.77374267578125
+              }
+            ]
+          ],
+          "visualViewportScale": 1,
+          "overflow": 0,
+          "readout": "bar 779 · beat 0 · 120.0 BPM"
+        }
+      ]
+    },
+    "authoredEndpoint": {
+      "actor": "authored endpoint",
+      "owner": {
+        "fixedGridLines": 67,
+        "beat": 2730,
+        "request": {
+          "phrases": 256
+        },
+        "fixedWindow": {
+          "bars": 400,
+          "pastBeats": 1400,
+          "futureBeats": 1400,
+          "fromBeat": 1326.5,
+          "toBeat": 4137
+        },
+        "events": [
+          {
+            "eventId": "timeline-qualification/d8df75b3-20ea-4d32-94db-91f2287822f0/0/0",
+            "state": "fired",
+            "beat": 105,
+            "dueBeat": 105
+          },
+          {
+            "eventId": "timeline-qualification/d8df75b3-20ea-4d32-94db-91f2287822f0/0/1",
+            "state": "fired",
+            "beat": 2730,
+            "dueBeat": 2730
+          }
+        ],
+        "window": {
+          "bars": 768,
+          "pastBeats": 2688,
+          "futureBeats": 2688,
+          "fromBeat": 38.5,
+          "toBeat": 5425,
+          "phrases": 256
+        },
+        "gridLines": 64,
+        "meter": {
+          "beatsPerBar": 3.5,
+          "barsPerPhrase": 3
+        },
+        "position": {
+          "bar": 780,
+          "beat": 0,
+          "phrase": 260
+        },
+        "player": {
+          "beat": 2730,
+          "done": true,
+          "accepted": 1,
+          "pending": 0,
+          "rejected": [],
+          "missed": [],
+          "outcomes": []
+        },
+        "master": 1,
+        "bpm": 120
+      },
+      "rendered": [
+        {
+          "width": 390,
+          "nowOffset": 1,
+          "rulerError": 0.0018750000000125056,
+          "markerError": 0.0018768310546875,
+          "ticks": 64,
+          "guides": 64,
+          "labels": 113,
+          "overlappingLabels": 609,
+          "overlaps": [
+            [
+              {
+                "text": "24",
+                "kind": "SPAN",
+                "x": 16.923751831054688,
+                "y": 464,
+                "width": 12.25,
+                "height": 12,
+                "top": 464,
+                "right": 29.173751831054688,
+                "bottom": 476,
+                "left": 16.923751831054688
+              },
+              {
+                "text": "48",
+                "kind": "SPAN",
+                "x": 22.720626831054688,
+                "y": 464,
+                "width": 12.25,
+                "height": 12,
+                "top": 464,
+                "right": 34.97062683105469,
+                "bottom": 476,
+                "left": 22.720626831054688
+              }
+            ],
+            [
+              {
+                "text": "phrase 8",
+                "kind": "SMALL",
+                "x": 17.923751831054688,
+                "y": 480,
+                "width": 44.703125,
+                "height": 9,
+                "top": 480,
+                "right": 62.62687683105469,
+                "bottom": 489,
+                "left": 17.923751831054688
+              },
+              {
+                "text": "phrase 16",
+                "kind": "SMALL",
+                "x": 23.720626831054688,
+                "y": 480,
+                "width": 49.78125,
+                "height": 9,
+                "top": 480,
+                "right": 73.50187683105469,
+                "bottom": 489,
+                "left": 23.720626831054688
+              }
+            ]
+          ],
+          "visualViewportScale": 1,
+          "overflow": 0,
+          "readout": "bar 780 · beat 0 · 120.0 BPM"
+        },
+        {
+          "width": 1440,
+          "nowOffset": 1,
+          "rulerError": 0.0014062500000022737,
+          "markerError": 0.01312255859375,
+          "ticks": 64,
+          "guides": 64,
+          "labels": 122,
+          "overlappingLabels": 230,
+          "overlaps": [
+            [
+              {
+                "text": "phrase 8",
+                "kind": "SMALL",
+                "x": 266.43499755859375,
+                "y": 428,
+                "width": 44.703125,
+                "height": 9,
+                "top": 428,
+                "right": 311.13812255859375,
+                "bottom": 437,
+                "left": 266.43499755859375
+              },
+              {
+                "text": "phrase 16",
+                "kind": "SMALL",
+                "x": 281.29437255859375,
+                "y": 428,
+                "width": 49.78125,
+                "height": 9,
+                "top": 428,
+                "right": 331.07562255859375,
+                "bottom": 437,
+                "left": 281.29437255859375
+              }
+            ],
+            [
+              {
+                "text": "phrase 8",
+                "kind": "SMALL",
+                "x": 266.43499755859375,
+                "y": 428,
+                "width": 44.703125,
+                "height": 9,
+                "top": 428,
+                "right": 311.13812255859375,
+                "bottom": 437,
+                "left": 266.43499755859375
+              },
+              {
+                "text": "phrase 24",
+                "kind": "SMALL",
+                "x": 296.15374755859375,
+                "y": 428,
+                "width": 49.78125,
+                "height": 9,
+                "top": 428,
+                "right": 345.93499755859375,
+                "bottom": 437,
+                "left": 296.15374755859375
+              }
+            ]
+          ],
+          "visualViewportScale": 1,
+          "overflow": 0,
+          "readout": "bar 780 · beat 0 · 120.0 BPM"
+        }
+      ]
+    },
+    "maxima": {
+      "390": {
+        "nowOffset": 1,
+        "rulerError": 0.0049999999999954525,
+        "markerError": 0.014373779296875,
+        "overlappingLabels": 620
+      },
+      "1440": {
+        "nowOffset": 1,
+        "rulerError": 0.0049999999999954525,
+        "markerError": 0.0194091796875,
+        "overlappingLabels": 236
+      }
+    },
+    "ratioEvidence": [],
+    "timelineFrames": [
+      [
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]]]]",
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2]]]",
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]]]]"
+      ],
+      [
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]]]]",
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2]]]",
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2],[\"~:studio/observation-demand\",\"~:perform\"]]]"
+      ]
+    ]
+  },
+  "after": {
+    "revisions": [
+      "Tolglow 9b5b532fad52d83c13ef968ddb6b40e927ad03fd",
+      "Afterglow dde534b4618eab0747e04ef53177df9b087c9127"
+    ],
+    "browser": "156.0.8078.79",
+    "servedHash": "58e07457353ba5342e0684332f7dd9b7e97b72daa3d7f4c0936caf0257ac5cf6",
+    "readbacks": 46,
+    "inputReadbacks": {
+      "touch pinch": 7,
+      "touch spread": 7,
+      "push-2": 15,
+      "push-3": 15
+    },
+    "widestAtLateAnchor": {
+      "actor": "touch pinch",
+      "owner": {
+        "fixedGridLines": 67,
+        "beat": 2726.5,
+        "request": {
+          "phrases": 256
+        },
+        "meterBeatsType": "clojure.lang.Ratio",
+        "fixedWindow": {
+          "bars": 400,
+          "pastBeats": 1400,
+          "futureBeats": 1400,
+          "fromBeat": 1323,
+          "toBeat": 4133.5
+        },
+        "events": [
+          {
+            "eventId": "timeline-qualification/703095e0-a800-4c9a-8bec-4c47aaecdb66/0/0",
+            "state": "fired",
+            "beat": 105,
+            "dueBeat": 105
+          },
+          {
+            "eventId": "timeline-qualification/703095e0-a800-4c9a-8bec-4c47aaecdb66/0/1",
+            "state": "pending",
+            "beat": 2730,
+            "dueBeat": 2730
+          }
+        ],
+        "meterBeatsExact": "7/2",
+        "window": {
+          "bars": 768,
+          "pastBeats": 2688,
+          "futureBeats": 2688,
+          "fromBeat": 35,
+          "toBeat": 5421.5,
+          "phrases": 256
+        },
+        "gridLines": 64,
+        "meter": {
+          "beatsPerBar": 3.5,
+          "barsPerPhrase": 3
+        },
+        "position": {
+          "bar": 779,
+          "beat": 0,
+          "phrase": 259
+        },
+        "player": {
+          "beat": 2726.5,
+          "done": false,
+          "accepted": 1,
+          "pending": 0,
+          "rejected": [],
+          "missed": [],
+          "outcomes": []
+        },
+        "master": 1,
+        "bpm": 120
+      },
+      "rendered": [
+        {
+          "width": 390,
+          "nowOffset": 1,
+          "rulerError": -0.0003125000000068212,
+          "markerError": -0.00030517578125,
+          "ticks": 32,
+          "guides": 32,
+          "labels": 8,
+          "overlappingLabels": 0,
+          "overlaps": [],
+          "visualViewportScale": 1,
+          "overflow": 0,
+          "readout": "bar 779 · beat 0 · 120.0 BPM"
+        },
+        {
+          "width": 1440,
+          "nowOffset": 1,
+          "rulerError": 0.002265625000006821,
+          "markerError": 0.01397705078125,
+          "ticks": 64,
+          "guides": 64,
+          "labels": 22,
+          "overlappingLabels": 0,
+          "overlaps": [],
+          "visualViewportScale": 1,
+          "overflow": 0,
+          "readout": "bar 779 · beat 0 · 120.0 BPM"
+        }
+      ]
+    },
+    "authoredEndpoint": {
+      "actor": "authored endpoint",
+      "owner": {
+        "fixedGridLines": 67,
+        "beat": 2730,
+        "request": {
+          "phrases": 256
+        },
+        "meterBeatsType": "clojure.lang.Ratio",
+        "fixedWindow": {
+          "bars": 400,
+          "pastBeats": 1400,
+          "futureBeats": 1400,
+          "fromBeat": 1326.5,
+          "toBeat": 4137
+        },
+        "events": [
+          {
+            "eventId": "timeline-qualification/703095e0-a800-4c9a-8bec-4c47aaecdb66/0/0",
+            "state": "fired",
+            "beat": 105,
+            "dueBeat": 105
+          },
+          {
+            "eventId": "timeline-qualification/703095e0-a800-4c9a-8bec-4c47aaecdb66/0/1",
+            "state": "fired",
+            "beat": 2730,
+            "dueBeat": 2730
+          }
+        ],
+        "meterBeatsExact": "7/2",
+        "window": {
+          "bars": 768,
+          "pastBeats": 2688,
+          "futureBeats": 2688,
+          "fromBeat": 38.5,
+          "toBeat": 5425,
+          "phrases": 256
+        },
+        "gridLines": 64,
+        "meter": {
+          "beatsPerBar": 3.5,
+          "barsPerPhrase": 3
+        },
+        "position": {
+          "bar": 780,
+          "beat": 0,
+          "phrase": 260
+        },
+        "player": {
+          "beat": 2730,
+          "done": true,
+          "accepted": 1,
+          "pending": 0,
+          "rejected": [],
+          "missed": [],
+          "outcomes": []
+        },
+        "master": 1,
+        "bpm": 120
+      },
+      "rendered": [
+        {
+          "width": 390,
+          "nowOffset": 1,
+          "rulerError": 0.0018750000000125056,
+          "markerError": 0.0018768310546875,
+          "ticks": 32,
+          "guides": 32,
+          "labels": 8,
+          "overlappingLabels": 0,
+          "overlaps": [],
+          "visualViewportScale": 1,
+          "overflow": 0,
+          "readout": "bar 780 · beat 0 · 120.0 BPM"
+        },
+        {
+          "width": 1440,
+          "nowOffset": 1,
+          "rulerError": 0.0014062500000022737,
+          "markerError": 0.01312255859375,
+          "ticks": 64,
+          "guides": 64,
+          "labels": 22,
+          "overlappingLabels": 0,
+          "overlaps": [],
+          "visualViewportScale": 1,
+          "overflow": 0,
+          "readout": "bar 780 · beat 0 · 120.0 BPM"
+        }
+      ]
+    },
+    "maxima": {
+      "390": {
+        "nowOffset": 1,
+        "rulerError": 0.0049999999999954525,
+        "markerError": 0.014373779296875,
+        "overlappingLabels": 0
+      },
+      "1440": {
+        "nowOffset": 1,
+        "rulerError": 0.0049999999999954525,
+        "markerError": 0.0194091796875,
+        "overlappingLabels": 0
+      }
+    },
+    "ratioEvidence": [
+      {
+        "width": 390,
+        "fraction": "[\"~#tolglow/ratio.v1\",[\"7\",\"2\"]]",
+        "timelineQuery": true
+      },
+      {
+        "width": 1440,
+        "fraction": "[\"~#tolglow/ratio.v1\",[\"7\",\"2\"]]",
+        "timelineQuery": true
+      }
+    ],
+    "timelineFrames": [
+      [
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]]]]",
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2]]]",
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]]]]"
+      ],
+      [
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]]]]",
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2]]]",
+        "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2],[\"~:studio/observation-demand\",\"~:perform\"]]]"
+      ]
+    ]
+  }
+}
