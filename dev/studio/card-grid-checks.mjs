@@ -273,6 +273,51 @@ async function checkRingsOverlay(page, card, where) {
   };
 }
 
+async function checkMacroPlots(page, card) {
+  const id = JSON.stringify(await card.getAttribute('data-live-instance'));
+  const bound = new Set();
+  const submit = (op, param, binding = '') => repl(page, `(let [ack @(tolglow.show/submit! runtime ${op}
+    {:instance-id ${id} :param ${param} ${binding}})] (assert (= :accepted (:status ack)) (pr-str ack)))`);
+  const bind = async (param, from, to) => {
+    await submit(':modulation-bind', param, `:binding {:type :lfo :waveform :sine :from ${from} :to ${to} :period {:beats 2}}`);
+    bound.add(param);
+  };
+  const unbind = async param => {
+    await submit(':modulation-unbind', param);
+    bound.delete(param);
+  };
+  const plots = card.locator('.detail-plots');
+  const aim = plots.locator('[data-plot=aim]');
+  const level = plots.locator('[data-plot=dimmer]');
+  const sizes = () => plots.evaluate(grid => ({
+    width: grid.clientWidth,
+    gap: parseFloat(getComputedStyle(grid).columnGap),
+    figures: [...grid.children].map(figure => ({width: figure.getBoundingClientRect().width, top: figure.offsetTop})),
+  }));
+  const expectFullRow = async () => {
+    const {width, figures} = await sizes();
+    assert.equal(figures.length, 1);
+    assert.ok(near(figures[0].width, width), 'One driven macro plot fills the row');
+  };
+  try {
+    await bind(':aim', '[-1 0 -1]', '[1 1 1]');
+    await aim.waitFor();
+    await expectFullRow();
+    await bind(':dimmer', '0.1', '0.9');
+    await level.waitFor();
+    const {width, gap, figures} = await sizes();
+    assert.equal(figures.length, 2);
+    assert.ok(near(figures[0].top, figures[1].top) && figures.every(figure => near(figure.width, (width - gap) / 2)),
+      'Two driven macro plots share the row');
+    await unbind(':aim');
+    await aim.waitFor({state: 'detached'});
+    await expectFullRow();
+  } finally {
+    for (const param of bound) await unbind(param);
+    await plots.waitFor({state: 'detached'});
+  }
+}
+
 export async function checkCardGrid(page, profile, directory, measurement) {
   const result = measurement.slots = {};
   result.strip = checkBanks(await banks(page, 'strip'), `${profile} strip`);
@@ -314,6 +359,7 @@ export async function checkCardGrid(page, profile, directory, measurement) {
   assert.deepEqual([study2.density, orbit.density], ['strip', 'detail'], `${profile}: medium shows the strip, large the Detail bank`);
   assert.equal(study2.controls, 5, `${profile}: a medium card shows every control`);
   const orbitCard = members.filter({has: page.getByRole('heading', {name: 'Orbit set', exact: true})});
+  if (profile === 'desktop') await checkMacroPlots(page, orbitCard);
   assert.equal(await orbitCard.locator('.live-effect-advanced:visible, .layer-priority-source:visible').count(), 0,
     `${profile}: a large card shows its controls and plots, not the inspector`);
   assert.equal(await orbitCard.locator('details.live-effect-inspector:not([open])').count(), 1, `${profile}: the inspector waits behind a disclosure`);
