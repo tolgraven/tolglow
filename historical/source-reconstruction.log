@@ -1,0 +1,15 @@
+a7034c61027ddc61eace5bff7fe9b1340ed763e7
+100644 fa4869c19a105381d37da1bb2216e6293c657c3e 1	src/tolglow/show.clj
+100644 7a5c13807a5f1e1f204c31f1d75c3cb1481ebc96 2	src/tolglow/show.clj
+100644 96306ec676e73fd00b272f56aa25180128d1f139 3	src/tolglow/show.clj
+
+Auto-merging dev/tolglow/test_runner.clj
+Auto-merging docs/README.md
+Auto-merging src/tolglow/show.clj
+CONFLICT (content): Merge conflict in src/tolglow/show.clj
+Auto-merging test/tolglow/authoring/variation_control_test.clj
+XYZ #693 resolved merge 37cb86db5e4a2cec4edff137c26a43d20ed715f1 tree da16780fb5803b65234c817af4a911ea6d4fe15c
+XYZ merged a4ae74024fbcf562193e8e5f9792ec27776f3b69 as 6a5da8a179647313f9c5aba11c1280937cfa1df4 tree 436ea1c1938893ac843eb6c55dc10fd29b20f485
+XYZ merged 3ea41910d4589420b01288e874a8e2476f9529a4 as 36afaa4520601380f1f3687a18ca7543c6c2204a tree 6d28535d5a86796ae80fb25d4ba409cab6ed7ec6
+XYZ probable local commit 36afaa4520601380f1f3687a18ca7543c6c2204a tree 6d28535d5a86796ae80fb25d4ba409cab6ed7ec6
+Linked desk archive-derived local commit 35b18b03b2af987a894a739b582a66e53266a072 tree f567afbf9f770cdaf986095c7dd749e1e46cd707

@@ -1,0 +1,6 @@
+{:layout
+ {:pads {[0 0] {:channel 0, :note 36}, [1 0] {:channel 1, :note 37}}},
+ :samples
+ [{:kind :pad, :id [0 0], :bytes "90 24 64"}
+  {:kind :pad, :id [1 0], :bytes "91 25 64"}],
+ :skipped []}

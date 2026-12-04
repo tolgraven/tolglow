@@ -1,0 +1,557 @@
+{:fixture :naut-check-8,
+ :virtual-midi true,
+ :hardware-run false,
+ :receipt
+ {:address 0,
+  :descriptor {:transport :in-memory-replay},
+  :studio-port 43169,
+  :issues [547 529 552 530],
+  :payload-transfer-ms
+  {:n 1201,
+   :min 9.09E-4,
+   :median 0.001516,
+   :p95 0.004402,
+   :max 0.243091,
+   :mean 0.0022849658617818476},
+  :states
+  [{:local-start "06:51:34",
+    :local-end "06:51:40",
+    :png-sha256
+    "a549559d7f2a5b8cced0d01efde28be42a672862ea755995073dbb783b3bd5a8",
+    :png "/tmp/controller-kit-1204-evidence/screen/01-parameters.png",
+    :captured-frames 9,
+    :issues [219],
+    :reached-ms 4716.760189,
+    :state :parameters,
+    :instance-id "0:1",
+    :held-ms 1200,
+    :png-bytes 57434,
+    :verdict :shown,
+    :transfers
+    {:header 32, :payload 32, :bytes 10486272, :new-errors []},
+    :view
+    {:display-mode :parameters,
+     :cue "Ember",
+     :touched [],
+     :parameters ["period" "level" "tint" "width"]},
+    :about
+    "Parameter page for the running Ember cue (no touches, no overlay)"}
+   {:local-start "06:51:40",
+    :local-end "06:51:42",
+    :png-sha256
+    "34a900978c0809a5718270fdc79dd809e0699b8854fb2193ad03b701408adcc8",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/02-variation-full.png",
+    :captured-frames 22,
+    :issues [547],
+    :reached-ms 279.944384,
+    :presented-press
+    {:position [0 1],
+     :ack {:status :accepted},
+     :changed
+     {:level {:before 0.7, :after 0.36875},
+      :period {:before 1, :after 3/4},
+      :tint
+      {:before [0.9 0.4 0.15],
+       :after [0.9550000000000001 0.3725 0.095]},
+      :width {:before 0.5, :after 0.75}}},
+    :state :variation-full,
+    :held-ms 1200,
+    :png-bytes 30555,
+    :verdict :shown,
+    :transfers
+    {:header 64, :payload 64, :bytes 20972544, :new-errors []},
+    :early-press {:position [0 1], :params-unchanged? true, :ack nil},
+    :view
+    {:display-mode :parameters,
+     :cue "Ember",
+     :touched [],
+     :parameters [],
+     :overlay
+     {:layout :full,
+      :title "Full cue variations",
+      :ratio-mode :preferred,
+      :cells 56,
+      :rows 0}},
+    :about
+    "#547 Full cue variations overlay after Up (variation cycle); a pad pressed before the overlay was presented, then the same pad after"}
+   {:local-start "06:51:42",
+    :local-end "06:51:43",
+    :png-sha256
+    "1c7feaa802306184988599044b47f731885abfebce1eefdb6beee9bddeb67113",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/03-variation-rows.png",
+    :captured-frames 9,
+    :issues [547],
+    :reached-ms 125.369037,
+    :state :variation-rows,
+    :held-ms 640,
+    :png-bytes 31884,
+    :verdict :shown,
+    :transfers
+    {:header 23, :payload 23, :bytes 7537008, :new-errors []},
+    :view
+    {:display-mode :parameters,
+     :cue "Ember",
+     :touched [],
+     :parameters [],
+     :overlay
+     {:layout :rows,
+      :title "Cue parameter rows",
+      :ratio-mode :preferred,
+      :cells 32,
+      :rows 4}},
+    :about "#547 Cue parameter rows overlay (Up again)"}
+   {:local-start "06:51:43",
+    :local-end "06:51:44",
+    :png-sha256
+    "7ffffbb2921df8db9c983c3532c0423e3310b56052ce8560245abe7dcace3fc2",
+    :png "/tmp/controller-kit-1204-evidence/screen/04-knob-looks.png",
+    :captured-frames 12,
+    :issues [547],
+    :reached-ms 119.176148,
+    :state :knob-looks,
+    :closed? true,
+    :held-ms 640,
+    :png-bytes 34353,
+    :verdict :shown,
+    :transfers
+    {:header 29, :payload 29, :bytes 9503184, :new-errors []},
+    :view
+    {:display-mode :parameters,
+     :cue "Ember",
+     :touched [],
+     :parameters [],
+     :overlay
+     {:layout :knob-presets, :title "Knob looks", :cells 8, :rows 0}},
+    :about
+    "#547 Knob looks overlay (Up after the rows): eight top-row slots; Up again closes it"}
+   {:local-start "06:51:44",
+    :local-end "06:51:46",
+    :png-sha256
+    "36cf257e58e3e95179aba05f5be9a3de7b5336f7b37e2739f493bd9f708abb2c",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/05-ratio-chooser.png",
+    :selected "0:1",
+    :captured-frames 22,
+    :issues [529],
+    :instance {:id "0:1", :phase :running},
+    :reached-ms 199.947435,
+    :state :ratio-chooser,
+    :held-ms 1200,
+    :png-bytes 36768,
+    :verdict :shown,
+    :transfers
+    {:header 58, :payload 58, :bytes 19006368, :new-errors []},
+    :period-before "3/4",
+    :view
+    {:display-mode :parameters,
+     :cue "Ember",
+     :touched [:period],
+     :parameters [],
+     :overlay
+     {:layout :beat-ratios,
+      :title "Ember · period",
+      :current-ratio "3/4",
+      :ratio-mode :preferred,
+      :cells 12,
+      :rows 0}},
+    :about
+    "#529 Beat-ratio pad chooser opened by touching encoder 1 (Ember period)",
+    :chosen
+    {:position [2 7],
+     :label "1/4",
+     :period-before "3/4",
+     :period-after "1/4",
+     :ack {:status :accepted}}}
+   {:local-start "06:51:46",
+    :local-end "06:51:46",
+    :png-sha256
+    "195383e1f42f26aa75845fe2d9a8e2e315dfdfcd0267ee8fde9d6b8a92d213e4",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/06-ratio-chooser-closed.png",
+    :captured-frames 9,
+    :issues [529],
+    :reached-ms 226.036027,
+    :state :ratio-chooser-closed,
+    :held-ms 640,
+    :png-bytes 58410,
+    :verdict :shown,
+    :transfers
+    {:header 27, :payload 27, :bytes 8847792, :new-errors []},
+    :view
+    {:display-mode :parameters,
+     :cue "Ember",
+     :touched [],
+     :parameters ["period" "level" "tint" "width"]},
+    :about "#529 Encoder 1 lifted: back to the parameter page"}
+   {:local-start "06:51:46",
+    :local-end "06:51:52",
+    :png-sha256
+    "3680263dca44e687cb760e62d71e4e87e6a4eab04231a0bf5316ab879e879c17",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/07-browser-shows.png",
+    :captured-frames 26,
+    :issues [552],
+    :reached-ms 4642.297715,
+    :state :browser-shows,
+    :held-ms 1200,
+    :png-bytes 29849,
+    :verdict :shown,
+    :transfers
+    {:header 175, :payload 175, :bytes 57346800, :new-errors []},
+    :view
+    {:display-mode :saved-shows,
+     :cue "Ember",
+     :touched [],
+     :parameters ["period" "level" "tint" "width"],
+     :catalog
+     {:kind :show,
+      :page 0,
+      :page-count 1,
+      :total 2,
+      :next-kind? true,
+      :rows ["Naut rehearsal" "Naut tour"]}},
+    :about
+    "#552 Saved-show list (Push session replaced by the content-browser session, toggle pressed)"}
+   {:local-start "06:51:52",
+    :local-end "06:51:53",
+    :png-sha256
+    "e55a47c08bd8d7fe182a8fcbfae2478b410bb5b9c17badaf95234f76f27f5c2b",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/08-browser-show-preview.png",
+    :captured-frames 10,
+    :issues [552],
+    :reached-ms 173.424038,
+    :state :browser-show-preview,
+    :held-ms 640,
+    :png-bytes 29205,
+    :verdict :shown,
+    :transfers
+    {:header 25, :payload 25, :bytes 8192400, :new-errors []},
+    :view
+    {:display-mode :saved-shows,
+     :cue "Ember",
+     :touched [],
+     :parameters ["period" "level" "tint" "width"],
+     :catalog
+     {:kind :show,
+      :page 0,
+      :page-count 1,
+      :total 2,
+      :next-kind? true,
+      :rows ["Naut rehearsal [selected]" "Naut tour"],
+      :preview
+      {:name "Naut rehearsal", :sources [{:label "Latest named"}]}}},
+    :about "#552 Preview of the first saved show (row button 1)"}
+   {:local-start "06:51:53",
+    :local-end "06:51:54",
+    :png-sha256
+    "f0cd5d0fb91f15654b64dc2dc98a77676b23239c79ab7c7fb624af3a06a50eaf",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/09-browser-back.png",
+    :captured-frames 7,
+    :issues [552],
+    :reached-ms 126.066996,
+    :state :browser-back,
+    :held-ms 640,
+    :png-bytes 30739,
+    :verdict :shown,
+    :transfers
+    {:header 18, :payload 18, :bytes 5898528, :new-errors []},
+    :view
+    {:display-mode :saved-shows,
+     :cue "Ember",
+     :touched [],
+     :parameters ["period" "level" "tint" "width"],
+     :catalog
+     {:kind :show,
+      :page 0,
+      :page-count 1,
+      :total 2,
+      :next-kind? true,
+      :rows ["Naut rehearsal [selected]" "Naut tour"]}},
+    :about
+    "#552 Back from the preview: the list again, first row still selected"}
+   {:local-start "06:51:54",
+    :local-end "06:51:55",
+    :png-sha256
+    "aaaf075c0b9ba55a721d308ad4010fc35acb86f11d137e56c810833ab6b91322",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/10-browser-effects.png",
+    :captured-frames 19,
+    :issues [552],
+    :reached-ms 126.448639,
+    :state :browser-effects,
+    :held-ms 1200,
+    :png-bytes 21464,
+    :verdict :shown,
+    :transfers
+    {:header 40, :payload 40, :bytes 13107840, :new-errors []},
+    :view
+    {:display-mode :saved-shows,
+     :cue "Ember",
+     :touched [],
+     :parameters ["period" "level" "tint" "width"],
+     :catalog
+     {:kind :effect,
+      :page 0,
+      :page-count 2,
+      :total 12,
+      :next-kind? true,
+      :rows
+      ["Amber"
+       "Breathe"
+       "Ember"
+       "Flash"
+       "Ice"
+       "Indigo"
+       "Merlot"
+       "Moon"]}},
+    :about "#552 Registered effects list (Next library)"}
+   {:local-start "06:51:55",
+    :local-end "06:52:06",
+    :png-sha256
+    "3f2d1e2b6f15f37b5931aefc15a4b99f599cad1be9c3aa6e63e738986bd3d68e",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/11-room-untouched.png",
+    :captured-frames 5,
+    :issues [530],
+    :reached-ms 9134.594505,
+    :state :room-untouched,
+    :held-ms 1200,
+    :png-bytes 88851,
+    :verdict :shown,
+    :transfers
+    {:header 308, :payload 308, :bytes 100930368, :new-errors []},
+    :device-touches [],
+    :view
+    {:display-mode :simulator,
+     :cue nil,
+     :touched [],
+     :parameters ["period" "level" "tint" "width"],
+     :scene? true,
+     :room-parameter-overlay? true},
+    :about
+    "#530 Room preview (display mode simulator), no encoder touched"}
+   {:local-start "06:52:06",
+    :local-end "06:52:07",
+    :png-sha256
+    "a252c23801aa16cbbf38aa8fe609642660e7f62e6e8d19579c9497762277debc",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/12-room-one-touch.png",
+    :captured-frames 7,
+    :issues [530],
+    :reached-ms 400.71699,
+    :state :room-one-touch,
+    :held-ms 1200,
+    :png-bytes 93595,
+    :verdict :shown,
+    :transfers
+    {:header 49, :payload 49, :bytes 16057104, :new-errors []},
+    :device-touches ["encoder-2"],
+    :view
+    {:display-mode :simulator,
+     :cue nil,
+     :touched [:level],
+     :parameters ["period" "level" "tint" "width"],
+     :scene? true,
+     :room-parameter-overlay? true},
+    :about "#530 Room preview with encoder 2 (Ember level) touched"}
+   {:local-start "06:52:07",
+    :local-end "06:52:09",
+    :png-sha256
+    "f18563c3d4e3fb3619d8df418e690dd6907b0131012585eef610d462a19aab53",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/13-room-two-touch.png",
+    :captured-frames 7,
+    :issues [530],
+    :reached-ms 472.438941,
+    :state :room-two-touch,
+    :held-ms 1200,
+    :png-bytes 90378,
+    :verdict :shown,
+    :transfers
+    {:header 51, :payload 51, :bytes 16712496, :new-errors []},
+    :device-touches ["encoder-2" "encoder-4"],
+    :view
+    {:display-mode :simulator,
+     :cue nil,
+     :touched [:level :width],
+     :parameters ["period" "level" "tint" "width"],
+     :scene? true,
+     :room-parameter-overlay? true},
+    :about "#530 Room preview with Level and Width expanded together"}
+   {:local-start "06:52:09",
+    :local-end "06:52:10",
+    :png-sha256
+    "2017e541133c5b98b7dc7d6b31acf5439b2dec7541b24e02635c9676d80a11e9",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/14-room-color-palette.png",
+    :captured-frames 7,
+    :issues [529 530],
+    :reached-ms 342.722472,
+    :state :room-color-palette,
+    :held-ms 640,
+    :png-bytes 37192,
+    :verdict :shown,
+    :transfers
+    {:header 29, :payload 29, :bytes 9503184, :new-errors []},
+    :view
+    {:display-mode :parameters,
+     :cue "Ember",
+     :touched [:level :tint],
+     :parameters [],
+     :overlay
+     {:layout :color-pads, :title "Ember · tint", :cells 64, :rows 0}},
+    :about
+    "Touch Tint while Level stays held to open its color palette"}
+   {:local-start "06:52:10",
+    :local-end "06:52:16",
+    :png-sha256
+    "05d7e8d632176a7f07d3625a94f7b547701542b7f42cbc1bc25430b46a583d94",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/15-room-after-palette.png",
+    :captured-frames 4,
+    :issues [529 530],
+    :reached-ms 5190.318404,
+    :state :room-after-palette,
+    :held-ms 640,
+    :png-bytes 89868,
+    :verdict :shown,
+    :transfers
+    {:header 177, :payload 177, :bytes 58002192, :new-errors []},
+    :view
+    {:display-mode :simulator,
+     :cue nil,
+     :touched [:level],
+     :parameters ["period" "level" "tint" "width"],
+     :scene? true,
+     :room-parameter-overlay? true},
+    :about "Lift Tint to restore the Room with Level still expanded"}
+   {:local-start "06:52:16",
+    :local-end "06:52:17",
+    :png-sha256
+    "7159ead508dc2dae38147e89bcf1412e6f15acfdf72ad18bdcec374e90be80b5",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/16-parameters-one-touch.png",
+    :captured-frames 12,
+    :issues [530],
+    :reached-ms 250.674139,
+    :state :parameters-one-touch,
+    :held-ms 1200,
+    :png-bytes 58594,
+    :verdict :shown,
+    :transfers
+    {:header 43, :payload 43, :bytes 14090928, :new-errors []},
+    :view
+    {:display-mode :parameters,
+     :cue "Ember",
+     :touched [:level],
+     :parameters ["period" "level" "tint" "width"]},
+    :about "#530 Parameter page with encoder 2 (level) touched"}
+   {:local-start "06:52:17",
+    :local-end "06:52:19",
+    :png-sha256
+    "65c8d1aeb8238be5e191de5d9ba5cd5e517a757c31a29ccea80d50536b3b7a3d",
+    :png
+    "/tmp/controller-kit-1204-evidence/screen/17-parameters-two-touch.png",
+    :captured-frames 15,
+    :issues [530],
+    :reached-ms 247.521564,
+    :state :parameters-two-touch,
+    :held-ms 1200,
+    :png-bytes 57869,
+    :verdict :shown,
+    :transfers
+    {:header 45, :payload 45, :bytes 14746320, :new-errors []},
+    :view
+    {:display-mode :parameters,
+     :cue "Ember",
+     :touched [:level :width],
+     :parameters ["period" "level" "tint" "width"]},
+    :about
+    "#530 Parameter page with Level and Width expanded together"}],
+  :check :push-3/display-features,
+  :at "2026-12-04T06:51:32.960785674Z",
+  :verdict :presented,
+  :transfers
+  {:header 1201,
+   :payload 1201,
+   :bytes 393562896,
+   :opens 1,
+   :closes 1,
+   :errors []},
+  :input
+  "virtual Push 3 at the MIDI transport boundary (kit/push-3-bytes, synthetic addresses); no Push 3 MIDI port opened",
+  :bus 0,
+  :timetable
+  [{:state :parameters,
+    :local-start "06:51:34",
+    :local-end "06:51:40",
+    :verdict :shown}
+   {:state :variation-full,
+    :local-start "06:51:40",
+    :local-end "06:51:42",
+    :verdict :shown}
+   {:state :variation-rows,
+    :local-start "06:51:42",
+    :local-end "06:51:43",
+    :verdict :shown}
+   {:state :knob-looks,
+    :local-start "06:51:43",
+    :local-end "06:51:44",
+    :verdict :shown}
+   {:state :ratio-chooser,
+    :local-start "06:51:44",
+    :local-end "06:51:46",
+    :verdict :shown}
+   {:state :ratio-chooser-closed,
+    :local-start "06:51:46",
+    :local-end "06:51:46",
+    :verdict :shown}
+   {:state :browser-shows,
+    :local-start "06:51:46",
+    :local-end "06:51:52",
+    :verdict :shown}
+   {:state :browser-show-preview,
+    :local-start "06:51:52",
+    :local-end "06:51:53",
+    :verdict :shown}
+   {:state :browser-back,
+    :local-start "06:51:53",
+    :local-end "06:51:54",
+    :verdict :shown}
+   {:state :browser-effects,
+    :local-start "06:51:54",
+    :local-end "06:51:55",
+    :verdict :shown}
+   {:state :room-untouched,
+    :local-start "06:51:55",
+    :local-end "06:52:06",
+    :verdict :shown}
+   {:state :room-one-touch,
+    :local-start "06:52:06",
+    :local-end "06:52:07",
+    :verdict :shown}
+   {:state :room-two-touch,
+    :local-start "06:52:07",
+    :local-end "06:52:09",
+    :verdict :shown}
+   {:state :room-color-palette,
+    :local-start "06:52:09",
+    :local-end "06:52:10",
+    :verdict :shown}
+   {:state :room-after-palette,
+    :local-start "06:52:10",
+    :local-end "06:52:16",
+    :verdict :shown}
+   {:state :parameters-one-touch,
+    :local-start "06:52:16",
+    :local-end "06:52:17",
+    :verdict :shown}
+   {:state :parameters-two-touch,
+    :local-start "06:52:17",
+    :local-end "06:52:19",
+    :verdict :shown}],
+  :claim {:local-start "06:51:34", :ms 24.554564}}}

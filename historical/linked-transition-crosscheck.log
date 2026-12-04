@@ -1,0 +1,13 @@
+94b9e67eb799d303bc8261b2e16e9dd76a99c0e1
+100644 1eab09a4d625c14db7db408f93f7dc9d176772cd 1	dev/tolglow/test_runner.clj
+100644 52f5b0268aa35b2fc3bd3b83467cdff496f97adb 2	dev/tolglow/test_runner.clj
+100644 5092d45c74d2f3af08971dafb105c28335049cf3 3	dev/tolglow/test_runner.clj
+
+Auto-merging dev/tolglow/test_runner.clj
+CONFLICT (content): Merge conflict in dev/tolglow/test_runner.clj
+Auto-merging docs/README.md
+Auto-merging src/tolglow/show.clj
+Merged the XYZ candidate into the linked-desk base with only the registry conflict.
+Resolved registry tree before the rate-window follow-up b1803fddca3ff8828d9fea1f932c80a065418fd1
+With the rate-window follow-up fe919677cc34f657a20f325d5d77a009b56c9e3d, tree f567afbf9f770cdaf986095c7dd749e1e46cd707
+Independent transition equals the checksum-verified private patch tree.
