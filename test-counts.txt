@@ -1,0 +1,13 @@
+JVM
+Ran 147 tests containing 1648 assertions.
+0 failures, 0 errors.
+Studio
+Ran 800 tests containing 6327 assertions.
+0 failures, 0 errors.
+Live companion
+ℹ tests 86
+ℹ pass 86
+ℹ fail 0
+Optimized release
+[:studio] Build completed. (311 files, 224 compiled, 0 warnings, 93.58s)
+[:compute-worker] Build completed. (66 files, 12 compiled, 0 warnings, 11.44s)
