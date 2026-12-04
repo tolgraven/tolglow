@@ -29,7 +29,7 @@
   (quantization/receipt (get-in model state-path) id))
 
 (defn pending [model]
-  (mapv #(update % :due-beat double) (quantization/pending (get-in model state-path))))
+  (mapv #(update % :due-beat quantization/beat-double) (quantization/pending (get-in model state-path))))
 
 (defn scheduled-commands
   "The launch commands waiting for their grid boundary, in intake order, so
@@ -219,14 +219,18 @@
 
 (defn advance [model identity time-ms leases apply-command]
   (let [model (sync-clock model identity)
-        state (get-in model state-path)]
-    (if (seq (:pending state))
-      (let [model (reduce (fn [model {:keys [command-id mode requested-at source]}]
+        state (get-in model state-path)
+        pending (:pending state)]
+    (if (seq pending)
+      (let [;; Only held launches need the ordered projection for lease expiry.
+            lease-candidates (when (some #(= :held (get-in % [:receipt :mode])) (vals pending))
+                               (quantization/pending state))
+            model (reduce (fn [model {:keys [command-id mode requested-at source]}]
                             (if (and (= :held mode) (web-source? source)
                                      (> (- time-ms (get leases (:session-id source) (:time-ms requested-at))) held-lease-ms))
                               (:model (cancel model identity {:command-id command-id :reason :lease-expired}))
                               model))
-                          model (quantization/pending state))
+                          model lease-candidates)
             state (get-in model state-path)
             clock (clock model state time-ms)
             {:keys [state due]} (quantization/tick state clock)]

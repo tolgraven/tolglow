@@ -377,6 +377,23 @@
         (is (= "button" (get-in (press profile 0xb0 61) [:state :tolglow.surface.push/capture :id])))
         (is (= :mute (:control (first (commands profile 0xb0 60))))))
       (is (empty? (commands (push-2/profile {:effect-selection? false}) 0xb0 61))))
+    (testing "Push 2 respects a caller's subset of free dedicated buttons"
+      (doseq [options [{} {:effect-selection-buttons nil}]
+              [cc control] [[60 :mute] [61 :solo]]]
+        (is (= control (:control (first (commands (push-2/profile options) 0xb0 cc))))))
+      (doseq [allowed [#{61} [100 61]]]
+        (let [profile (push-2/profile {:effect-selection-buttons allowed})]
+          (is (empty? (commands profile 0xb0 60)))
+          (is (= :solo (:control (first (commands profile 0xb0 61)))))
+          (is (empty? (commands profile 0xb0 100)))))
+      (doseq [options [{:effect-selection-buttons #{} :effect-selection? true}
+                       {:effect-selection-buttons #{60 61} :effect-selection? false}]
+              cc [60 61]]
+        (is (empty? (commands (push-2/profile options) 0xb0 cc))))
+      (let [profile (push-2/profile {:effect-selection-buttons #{60 61} :timeline-zoom-encoder 60})]
+        (is (= [{:op :timeline/zoom :steps -1}] (commands profile 0xb0 60)))
+        (is (= :solo (:control (first (commands profile 0xb0 61))))))
+      (is (thrown? IllegalArgumentException (push-2/profile {:effect-selection-buttons 61}))))
     (testing "Push 3 respects an existing binding and a remapped Solo"
       (let [profile (push-3/profile (assoc push-3-options :button-bindings {:solo :blackout :other :effect-selection/solo}))]
         (is (= :blackout/set (:op (first (commands profile 0xb0 61)))))

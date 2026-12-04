@@ -38,12 +38,14 @@
 
 (def ^:private operator {:operator-id :front-of-house})
 
-(defn- harness []
-  (let [packets (atom [])
-        sink {:send! (fn [universes _]
-                       (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}]
-    {:rt (show/create-runtime {:model (live-model) :sink sink :workspace-options nil})
-     :packets packets}))
+(defn- harness
+  ([] (harness {}))
+  ([options]
+   (let [packets (atom [])
+         sink {:send! (fn [universes _]
+                        (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}]
+     {:rt (show/create-runtime (merge {:model (live-model) :sink sink :workspace-options nil} options))
+      :packets packets})))
 
 (defn- dimmer [packets] (bit-and 255 (nth (peek @packets) 18)))
 
@@ -124,6 +126,55 @@
           (is (empty? (:holds (show/schedule rt))))
           (is (empty? (get-in (show/snapshot rt) [:schedule :holds])))))
       (finally (show/stop! rt)))))
+
+(defn- fractional-release-scenario [release-ms end-bar]
+  (let [model (update (live-model) :transport assoc :bpm 500/7
+                      :meter {:beats-per-bar 5/7 :bars-per-phrase 4})
+        {:keys [rt packets]} (harness {:model model})]
+    (try
+      (let [id (launch! rt)
+            gesture {:instance-id id :param :level :control-id :encoder-1
+                     :gesture-id :fractional-release :source push}
+            begin (at! rt 100 (assoc gesture :op :gesture/begin) operator)
+            sample (at! rt 200 (assoc gesture :op :gesture/sample :sequence 1 :value 0.4) operator)
+            release (at! rt release-ms (assoc gesture :op :gesture/end :last-sequence 1) operator)
+            hold (first (:holds (show/schedule rt)))
+            compact (show/dispatch-tool! rt "inspect_schedule" {} {:run-id "fractional-release"})
+            set-level {:op :param/set :instance-id id :param :level :value 0.8 :source agent-a}
+            refused (at! rt 601 set-level)
+            posted (at! rt 601 (assoc set-level :event-id "first-permitted" :at {:bar end-bar}))
+            frames (mapv (fn [ms]
+                           (show/tick! rt ms)
+                           {:ms ms :beat (beat rt) :dimmer (dimmer packets)
+                            :holds (:holds (show/schedule rt))})
+                         [1199 1200 1799 1800])]
+        {:instance-id id :gesture-statuses (mapv :status [begin sample release])
+         :hold hold :compact (:holds compact)
+         :refused (select-keys refused [:status :code :details])
+         :posted (select-keys posted [:status :code :details :due-beats])
+         :outcome (outcome rt "first-permitted") :frames frames})
+      (finally (show/stop! rt)))))
+
+(deftest a-push-release-on-a-fractional-bar-line-holds-for-one-full-bar
+  (let [line (/ 5.0 7.0)]
+    (doseq [[release-ms release-beat end-bar end-beat compact-end expected-dimmers]
+            [[(Math/nextDown 600.0) (Math/nextDown line) 2 (/ 10.0 7.0) 1.429 [102 204 204 204]]
+             [600.0 line 2 (/ 10.0 7.0) 1.429 [102 204 204 204]]
+             [(Math/nextUp 600.0) (Math/nextUp line) 3 (/ 15.0 7.0) 2.143 [102 102 102 204]]]]
+      (testing (str "a release at " release-ms " ms")
+        (let [{:keys [instance-id gesture-statuses hold compact refused posted outcome frames]}
+              (fractional-release-scenario release-ms end-bar)]
+          (is (= [:accepted :accepted :accepted] gesture-statuses))
+          (is (= {:touched? false :released-beat release-beat :until-beat end-beat :source push}
+                 (select-keys hold [:touched? :released-beat :until-beat :source])))
+          (is (= [[(str instance-id "/level") compact-end]] compact))
+          (is (= [:rejected :human-held] ((juxt :status :code) refused)))
+          (is (= push (get-in refused [:details :held-by])))
+          (is (= end-beat (get-in refused [:details :until-beat])))
+          (is (= :accepted (:status posted)))
+          (is (= {:event-id "first-permitted" :status :fired} outcome))
+          (is (= expected-dimmers (mapv :dimmer frames)))
+          (is (empty? (:holds (peek frames)))))))))
 
 (deftest direct-agent-tool-writes-to-a-held-control-are-refused
   (let [{:keys [rt packets]} (harness)]
@@ -365,7 +416,9 @@
            {:label "instance created by a same-beat launch" :filler-count 126 :scheduled-launch? true
             :agent-select {:cue-id :scheduled-wash} :human-select {:effect-id :wash}}]]
     (testing label
-      (let [{:keys [rt packets]} (harness)]
+      ;; Allow more time for the real effect workers in this fixture. The
+      ;; assertions exercise the scheduler's 128-command limit per owner tick.
+      (let [{:keys [rt packets]} (harness {:worker-timeout-ms 10000})]
         (try
           (let [id (when-not scheduled-launch? (launch! rt))
                 fillers (mapv (fn [i] {:id (str "filler-" i) :op :variable/set :variable :filler
@@ -394,6 +447,7 @@
                    (:status (at! rt 500 {:op :schedule/post :source repl
                                          :events [(change "human" 0.9 human-select {:grid {:beats 4}})]}))))
             (show/tick! rt 2000)
+            (is (nil? (get-in @(:state rt) [:status :error])) "The first due frame commits")
             (is (= first-dimmer (dimmer packets)))
             (is (= :fired (:status (outcome rt (str "filler-" (dec filler-count))))))
             (when scheduled-launch?
@@ -402,6 +456,7 @@
             (doseq [event-id ["a" "b"]]
               (is (empty? (outcome rt event-id))))
             (show/tick! rt 2020)
+            (is (nil? (get-in @(:state rt) [:status :error])) "The next due frame commits")
             (is (= 230 (dimmer packets)))
             (is (= :fired (:status (outcome rt "human"))))
             (doseq [event-id ["a" "b"]]

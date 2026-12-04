@@ -41,6 +41,7 @@
             [tolglow.composition.sequence :as sequence]
             [tolglow.composition :as composition]
             [tolglow.agents :as agents]
+            [tolglow.agent-retargets :as retargets]
             [tolglow.autopilot.actions :as conductor-actions]
             [tolglow.automation.policy :as policy]
             [tolglow.spatial :as spatial]
@@ -465,6 +466,8 @@
   (when-let [s (get-in model [:settings human-holds/settings-scope])]
     (try (human-holds/validate-settings! s)
          (catch clojure.lang.ExceptionInfo error (fail! [:settings human-holds/settings-scope] (ex-message error)))))
+  (try (retargets/validate-settings! (get-in model [:settings retargets/settings-scope] {}))
+       (catch clojure.lang.ExceptionInfo error (fail! [:settings retargets/settings-scope] (ex-message error))))
   ;; Control surfaces and links (#705, #706): a malformed link would break every snapshot.
   (try (surface/validate-state! model)
        (when-let [s (get-in model [:settings :controllers])] (surface/validate-settings! s))
@@ -678,6 +681,7 @@
         model (cond-> model sampled? effect-keyframes/without-checkpoints)
         ;; An unkept generated knob candidate (#667) is a draft, never saved.
         model (-> (dissoc model :knob-candidates)
+                  retargets/clear
                   (cond-> (:knobs model) (update :knobs knobs/saved-state))
                   cue-timing/without-queue
                   cue-staging/without-stages
@@ -758,6 +762,7 @@
                                                       (keep #(get-in % [:source :native-layer :id]) ordered)
                                                       (when-let [owner (get-in saved [:auto :state :owner-id])] [owner])))))
         model (-> (spatial/restore (lighting-scenes/restore saved ids) ids epoch)
+                  retargets/clear
                   ;; Cue grid selections name launches (#545).
                   (surface/remap-instances ids)
                   (assoc :epoch epoch :revision (inc (max (:revision current-model) (:revision saved)))))

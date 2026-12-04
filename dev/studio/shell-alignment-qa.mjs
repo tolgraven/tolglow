@@ -49,19 +49,22 @@ async function visibleNavLink(link) {
   }, await link.getAttribute('aria-label'), {timeout: 4000});
 }
 
-async function scrollToEnd(page, {box, scrollWidth}) {
-  const y = box.top + box.height / 2;
+async function scrollNav(page, nav, direction) {
+  const box = await nav.boundingBox();
+  const y = box.y + box.height / 2;
   if (useWebKit) {
-    await page.mouse.move(box.left + box.width / 2, y);
-    await page.mouse.wheel(scrollWidth, 0);
+    const scrollWidth = await nav.evaluate(rail => rail.scrollWidth);
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.wheel(direction * scrollWidth, 0);
     return;
   }
   const cdp = await page.context().newCDPSession(page);
   try {
-    const finger = fraction => [{x: box.left + fraction * box.width, y}];
-    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: finger(.85)});
+    const start = direction > 0 ? .85 : .15;
+    const finger = fraction => [{x: box.x + fraction * box.width, y}];
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: finger(start)});
     for (let step = 1; step <= 8; step++) {
-      await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: finger(.85 - step * .09)});
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: finger(start - direction * step * .09)});
     }
     await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
   } finally { await cdp.detach(); }
@@ -124,7 +127,7 @@ async function verifyPhoneNavigation(page, id, report) {
   await current(perform, '/perform');
 
   if (report.nav.scrollWidth > report.nav.clientWidth) {
-    await scrollToEnd(page, report.nav);
+    await scrollNav(page, nav, 1);
     await visibleNavLink(debug);
   }
   // Tap the exposed target by coordinates to avoid locator auto-scrolling.
@@ -135,10 +138,12 @@ async function verifyPhoneNavigation(page, id, report) {
   await current(debug, '/debug');
   if (id === 'phone-320') {
     const phone = page.viewportSize();
-    await page.setViewportSize({width: 1024, height: 768});
-    await current(debug, '/debug');
-    await page.setViewportSize(phone);
-    await current(debug, '/debug');
+    for (let round = 0; round < 6; round++) {
+      await page.setViewportSize({width: 1024, height: 768});
+      await current(debug, '/debug');
+      await page.setViewportSize(phone);
+      await current(debug, '/debug');
+    }
 
     await page.evaluate(() => document.documentElement.style.setProperty('--studio-nav-inset', '34px'));
     await current(debug, '/debug');
@@ -148,6 +153,15 @@ async function verifyPhoneNavigation(page, id, report) {
     }));
     assert.ok(safeArea.clearance >= 34, id + ' bottom safe-area clearance');
     assert.equal(safeArea.scrollHeight, safeArea.clientHeight, id + ' no vertical nav overflow');
+
+    await scrollNav(page, nav, -1);
+    await visibleNavLink(perform);
+    await page.setViewportSize({...phone, height: phone.height - 40});
+    const manualOffset = await nav.evaluate(rail => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(rail.scrollLeft)));
+    }));
+    assert.equal(manualOffset, 0, id + ' preserves manual navigation scroll on a height-only resize');
+    assert.equal(await debug.getAttribute('aria-current'), 'page');
   }
 }
 
