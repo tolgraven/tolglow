@@ -1,0 +1,23 @@
+{:options {:adaptive-keyframes {:enabled? true}, :workers 2, :slots 640, :frame-rate 40, :scenario "mixed", :pixels 4096, :fixtures 4224}, :setup {:status :accepted, :event-ids ["qualification-shutter-2" "qualification-shutter-5" "qualification-shutter-8" "qualification-shutter-11"], :due-beats [3.4309598759999997 6.430959875999999 9.430959876 12.430959876]}, :output-grid {:origin-ms 1940.733375, :period-ms 25.0}}
+{:ready 241, :sent 472}
+{:options {:adaptive-keyframes {:enabled? true}, :workers 2, :slots 920, :frame-rate 40, :scenario "showcase", :pixels 0, :fixtures 129}, :setup {:beat 45.25449647786665, :missed [], :rejected [], :bar 11.313624119466663, :pending 0, :done? false, :accepted 12, :pass 0, :timeline :first-light, :outcomes #{}}, :output-grid {:origin-ms 945.179631, :period-ms 25.0}}
+{:ready 202, :sent 703}
+{:options {:adaptive-keyframes {:enabled? true}, :workers 2, :slots 440, :frame-rate 40, :scenario "weighted", :pixels 4096, :fixtures 4160}, :setup {}, :output-grid {:origin-ms 5699.746388, :period-ms 25.0}}
+{:ready 4, :sent 99}
+
+Testing tolglow.perf.effect-samples-test
+
+Testing tolglow.perf.weighted-live-test
+{:summary {:show-output-exercised? false, :incomplete-packets 1}}
+{:summary {:show-output-exercised? false}, :receipt-error {:message "Sink receipt does not match its admission", :data {:output {:slot 2, :frame-id 3, :sent-at-ms 50, :sent-by-ms 52}, :sink nil}}}
+{:summary {:show-output-exercised? false}, :receipt-error {:message "Sink receipt does not match its admission", :data {:output {:slot 2, :frame-id 3, :sent-at-ms 50, :sent-by-ms 52}, :sink {:id 7, :at-ms 51}}}}
+{:summary {:show-output-exercised? false}, :receipt-error {:message "Unexpected capture-sink call", :data {:entry {:id 3, :at-ms 51}}}}
+{:summary {:show-output-exercised? true}, :native-material-session {:session {:draws 1}}}
+{:summary {:show-output-exercised? true}, :native-material-session {:session {:draws 1}}}
+{:summary {:show-output-exercised? true}}
+{:summary {:show-output-exercised? true}, :native-material-session {:session {:draws 1}}}
+{:summary {:show-output-exercised? true}, :native-material-session {:session {:draws 1}}}
+{:summary {:show-output-exercised? true}}
+
+Ran 18 tests containing 139 assertions.
+0 failures, 0 errors.
