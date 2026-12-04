@@ -196,11 +196,22 @@ jobs:
             2>&1 | tee ../performance-artifact/run.log
       - name: Set a ten-second verification deadline
         shell: bash
-        run: echo "PROFILE_DEADLINE=$(( $(date +%s) + 10 ))" >> "$GITHUB_ENV"
+        run: |
+          deadline=$(( $(date +%s) + 10 ))
+          echo "PROFILE_DEADLINE=$deadline" >> "$GITHUB_ENV"
+          date -u -d "@$deadline" +%FT%TZ > performance-artifact/workload-deadline.txt
       - name: Deliberate slow verification workload
         working-directory: tolglow
-        shell: bash ../profile-workload forced-slow bash -eo pipefail {0}
-        run: sleep 40
+        shell: bash
+        run: |
+          bash ../profile-workload forced-slow bash -c '
+            (
+              trap "" TERM
+              echo "TERM-ignoring child started"
+              sleep 40
+            ) &
+            wait
+          ' | tee ../performance-artifact/forced-slow.log
       - name: Reject unexpected success of the forced slow workload
         run: exit 1
       - name: Profile dense 3D rigs with independent ArtDMX capture
