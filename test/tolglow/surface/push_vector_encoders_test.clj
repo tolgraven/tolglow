@@ -10,6 +10,7 @@
             [afterglow.control.model :as control]
             [clojure.test :refer [deftest is testing]]
             [tolglow.show :as show]
+            [tolglow.showcase :as showcase]
             [tolglow.surface.push-2 :as push-2]
             [tolglow.surface.push-2-display :as push-2-display]
             [tolglow.surface.push-3 :as push-3]
@@ -34,8 +35,8 @@
 
 (def ^:private led-query (codec/sysex 0 [0x09]))
 
-(defn- harness [& [order]]
-  (let [runtime (show/create-runtime {:model (model (or order bank)) :workspace-options nil})
+(defn- harness [& [show-model]]
+  (let [runtime (show/create-runtime {:model (or show-model (model bank)) :workspace-options nil})
         time (atom 0)
         receivers (atom {})
         sent (atom {})
@@ -219,7 +220,7 @@
       (finally (show/stop! runtime)))))
 
 (deftest a-ring-near-the-right-edge-spreads-left-and-a-disconnect-darkens-its-buttons
-  (let [{:keys [runtime] :as h} (harness [:a :b :c :d :e :f :offset :g])]
+  (let [{:keys [runtime] :as h} (harness (model [:a :b :c :d :e :f :offset :g]))]
     (try
       (do
         (let [id (:instance-id (submit! h {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}}))
@@ -239,6 +240,46 @@
           (is (= {106 [0xb0 0] 107 [0xb0 0] 108 [0xb0 0] 109 [0xb0 0]} (buttons (take-sent! h "push2"))))
           (is (empty? (:errors (device-session/snapshot device))))))
       (finally (show/stop! runtime)))))
+
+(defn- coarse-first-beam [rig]
+  (update rig :fixtures
+          (fn [fixtures]
+            (mapv (fn [fixture]
+                    (if (= :beam-1 (:id fixture))
+                      (-> fixture (update-in [:channels :pan] first) (update-in [:channels :tilt] first))
+                      fixture))
+                  fixtures))))
+
+(deftest push-2-vector-readout-follows-the-committed-aim-channel-width
+  (let [show-model (assoc-in (showcase/model) [:transport :playing?] false)
+        coarse-model (update show-model :rig coarse-first-beam)]
+    (doseq [[label patched-model codes before-text after-text]
+            [["Showcase aim" show-model 65535 "0.0000" "0.0002"]
+             ["coarse aim with other 16-bit heads still patched" coarse-model 255 "0.00" "0.05"]]]
+      (testing label
+        (let [{:keys [runtime input!] :as h} (harness patched-model)
+              native-text (fn [slot]
+                            (get-in (push-2-display/vector-panel (view h "push2")) [:columns slot :text]))]
+          (try
+            (let [id (:instance-id (submit! h {:op :cue/launch :cue-id :searchlight-drift
+                                               :launch {:mode :persistent :targets [:beam-1]}}))
+                  device (connect-2! h "push2")
+                  slot (first (keep-indexed #(when (= :center (:param %2)) %1)
+                                            (:parameters (view h "push2"))))
+                  center (:center (params h id))]
+              (input! "push2" [0x90 slot 127] [0xb0 49 127])
+              (refresh! h "push2" device)
+              (is (= before-text (native-text slot)))
+              (input! "push2" (encoder-turn slot 1))
+              (refresh! h "push2" device)
+              (is (close-vector? (update center 0 + (/ 12.0 codes)) (:center (params h id))))
+              (is (= after-text (native-text slot)))
+              (input! "push2" (encoder-turn slot -1) [0xb0 49 0] [0x80 slot 0])
+              (refresh! h "push2" device)
+              (is (close-vector? center (:center (params h id))))
+              (is (= before-text (native-text slot)))
+              (is (empty? (:errors (device-session/snapshot device)))))
+            (finally (show/stop! runtime))))))))
 
 (deftest the-native-push-2-display-draws-each-component-in-its-ring-colour
   ;; The native Push 2 display with Afterglow's Wayang transport given an
@@ -308,6 +349,70 @@
     device))
 
 (defn- refresh-3! [{:keys [owner!]} device] (owner! #(push-3/refresh! device)))
+
+(defn- await-commit! [tick! committed?]
+  (let [deadline (+ (System/nanoTime) 5000000000)]
+    (loop []
+      (or (committed?)
+          (when (< (System/nanoTime) deadline)
+            (tick!)
+            (Thread/sleep 2)
+            (recur))))))
+
+(deftest held-push-vector-encoders-update-on-effect-reload-and-repatch
+  (let [show-model (assoc-in (showcase/model) [:transport :playing?] false)
+        {:keys [runtime input! tick!] :as h} (harness show-model)]
+    (try
+      (let [id (:instance-id (submit! h {:op :cue/launch :cue-id :searchlight-drift
+                                         :launch {:mode :persistent :targets [:beam-1]
+                                                  :reload-policy :preserve-state}}))
+            definition (get-in @(:state runtime) [:model :instances id :definition])
+            version (inc (:version definition))
+            push2 (connect-2! h "push2")
+            push3 (connect-3! h "push3" {:encoder-bindings {:e0 {:param :center}}})
+            refresh-both! #(do (refresh! h "push2" push2) (refresh-3! h push3))
+            labels #(mapv (fn [unit] (get-in (view h unit) [:vector-encoders :components 0 :text]))
+                          ["push2" "push3"])
+            fine-step (/ 3.0 65535)
+            center (:center (params h id))]
+        (refresh-both!)
+        (doseq [unit ["push2" "push3"]]
+          (input! unit [0x90 0 127] [0xb0 49 127]))
+        (refresh-both!)
+        (is (= ["0.0000" "0.0000"] (labels)))
+        (input! "push2" (encoder-turn 0 1))
+        (is (close-vector? (update center 0 + (/ 12.0 65535)) (:center (params h id))))
+        (is (= :accepted (:status (submit! h {:op :registry/publish :kind :effects
+                                              :definition (-> definition (assoc :version version)
+                                                              (assoc-in [:params :center :bounds] [-1.0 2.0]))}))))
+        (is (await-commit! tick! #(= version (get-in @(:state runtime) [:model :instances id :effect-version])))
+            "The running launch adopts the narrowed bounds")
+        (refresh-both!)
+        (is (= ["0.00018" "0.00018"] (labels)))
+        (doseq [[unit expected] [["push2" "0.00023"] ["push3" "0.00027"]]]
+          (let [before (:center (params h id))]
+            (input! unit (encoder-turn 0 1))
+            (refresh-both!)
+            (is (close-vector? (update before 0 + fine-step) (:center (params h id))))
+            (is (= [expected expected] (labels)))
+            (is (= [0] (into [] (comp (filter :touched?) (map :encoder))
+                             (get-in (view h unit) [:vector-encoders :components]))))))
+        (let [patch (coarse-first-beam (get-in @(:state runtime) [:model :rig]))
+              reply (show/submit! runtime :rig patch)
+              before (:center (params h id))]
+          (is (await-commit! tick! #(realized? reply)))
+          (is (= :accepted (:status (deref reply 0 nil))))
+          (refresh-both!)
+          (is (= ["0.00" "0.00"] (labels)))
+          (input! "push2" (encoder-turn 0 1))
+          (refresh-both!)
+          (is (close-vector? (update before 0 + (/ 3.0 255)) (:center (params h id))))
+          (is (= ["0.01" "0.01"] (labels))))
+        (doseq [[unit device] [["push2" push2] ["push3" push3]]]
+          (input! unit [0xb0 49 0] [0x80 0 0])
+          (is (empty? (get-in (device-session/snapshot device) [:local :tolglow.surface.push/vector :held])))
+          (is (empty? (:errors (device-session/snapshot device))))))
+      (finally (show/stop! runtime)))))
 
 (deftest a-full-push-3-bank-spreads-a-ring-onto-four-encoders-and-returns-exactly
   (let [{:keys [runtime time] :as h} (harness)]
@@ -407,7 +512,7 @@
       (finally (show/stop! runtime)))))
 
 (deftest a-push-2-takeover-closes-for-a-bank-page-the-knob-page-and-accent
-  (let [{:keys [runtime] :as h} (harness (conj bank :h))]
+  (let [{:keys [runtime] :as h} (harness (model (conj bank :h)))]
     (try
       (let [id (:instance-id (submit! h {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}}))
             device (connect-2! h "push2" {:knob-page {:button 52 :knob-ids [:look]}})

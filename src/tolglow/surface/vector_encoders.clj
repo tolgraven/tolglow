@@ -194,18 +194,39 @@
       (format (str "%." (controls/decimal-places schema) "f") (double v)))
     "—"))
 
+(defn cache-readout
+  "Resolve the component schemas and destination width once for this open
+  takeover and committed definition, targets and patch. The cache stays in
+  metadata so device snapshots need only the operator's interaction state."
+  [{:keys [open] :as state} model]
+  (if-let [{:keys [instance-id param]} open]
+    (let [{:keys [definition targets] :as instance} (get-in model [:instances instance-id])
+          fixtures (get-in model [:rig :fixtures])
+          previous (::readout (meta open))]
+      (if (and previous (identical? fixtures (:fixtures previous))
+               (identical? definition (:definition previous)) (identical? targets (:targets previous)))
+        state
+        (update state :open vary-meta assoc ::readout
+                {:fixtures fixtures :definition definition :targets targets
+                 :schemas (some-> (get-in definition [:params param]) param-nudge/component-schemas)
+                 :bits (param-nudge/fine-bits model instance param)})))
+    state))
+
 (defn projection
   "What the display shows for the running takeover: the parameter, the
   first slot and one entry per component with its slot, label, value,
-  readout text, position in its bounds (nil if unbounded), ring colour and
-  whether its encoder is touched. nil when closed."
-  [{:keys [open]} model]
-  (when open
-    (let [value (committed model open)]
-      {:instance-id (:instance-id open) :param (:param open) :name (:name open) :start (:start open)
+  readout text at the destination's precision, position in its bounds
+  (nil if unbounded), ring colour and whether its encoder is touched.
+  nil when closed."
+  [state model]
+  (when-let [{:keys [instance-id param start] :as open} (:open (cache-readout state model))]
+    (let [value (committed model open)
+          {:keys [bits schemas]} (::readout (meta open))]
+      {:instance-id instance-id :param param :name (:name open) :start start
        :components (mapv (fn [{:keys [index label schema color]}]
-                           (let [slot (+ (:start open) index)
-                                 v (when (vector? value) (nth value index nil))]
+                           (let [slot (+ start index)
+                                 v (when (vector? value) (nth value index nil))
+                                 schema (cond-> (get schemas index schema) bits (assoc :dmx-bits bits))]
                              {:encoder slot :component index :label label :value v :text (text schema v)
                               :amount (amount schema v) :color color
                               :touched? (contains? (:touched open) slot)}))

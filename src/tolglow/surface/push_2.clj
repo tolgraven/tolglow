@@ -603,11 +603,12 @@
 (defn- vector-feedback [options underlying state model envelope]
   (let [base (or (underlying state model envelope) {:state state})
         current (:state base state)
-        v (vectors/refresh (::push/vector current vectors/initial-state) #(vector-valid? current model %)
-                           (:time-ms envelope))
-        current (assoc current ::push/vector v)
         ;; The profile's own view: what it just sent, else what it last sent.
         view (or (:display base) (:last-display current))
+        v (cond-> (vectors/refresh (::push/vector current vectors/initial-state) #(vector-valid? current model %)
+                                   (:time-ms envelope))
+            view (vectors/cache-readout model))
+        current (assoc current ::push/vector v)
         shown (::vector-shown current)
         decorated (when (and view (vectors/open? v)) (vectors/decorate view v model))
         ;; A view the profile sends while the takeover is open always goes
