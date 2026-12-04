@@ -3,7 +3,8 @@
   transport boundary. The addresses below are synthetic stand-ins for a device
   capture; they are not a claim about real Push 3 numbering."
   (:require [clojure.test :refer [deftest is testing]]
-            [tolglow.qa.naut-hardware :as kit]))
+            [tolglow.qa.naut-hardware :as kit])
+  (:import [java.util.concurrent Executors TimeUnit]))
 
 (def synthetic-push-3
   "Bytes a virtual Push 3 sends for each plan item."
@@ -99,6 +100,113 @@
           result (kit/capture-layout! {:transport transport :plan (take 1 (kit/push-3-capture-plan))
                                        :operator {:prompt! (fn [& _])} :timeout-ms 100 :settle-ms 10})]
       (is (= [{:kind :pad :id [0 0]}] (:skipped result))))))
+
+(deftest capture-learns-the-channel-from-a-two-byte-pressure-message
+  (let [{:keys [transport emit!]} (kit/virtual-peer)
+        prompt! (fn [& _]
+                  (doseq [bytes [[0xfe] [0xc1 12] [0xd3 0x80] [0xd4 17 0] [0xd2 63]]]
+                    (emit! bytes)))
+        result (kit/capture-layout! {:transport transport
+                                     :plan [{:kind :mono-pressure :id :mono-pressure}]
+                                     :operator {:prompt! prompt!}
+                                     :timeout-ms 500 :settle-ms 0})]
+    (is (= {:mono-pressure {:channel 2}} (:layout result)))
+    (is (= [] (:skipped result)))))
+
+(deftest layout-capture-advances-while-active-sensing-continues
+  (let [{:keys [transport emit!]} (kit/virtual-peer)
+        closed? (promise)
+        transport (update transport :close! (fn [close!]
+                                             (fn [handle]
+                                               (close! handle)
+                                               (deliver closed? true))))
+        scheduler (Executors/newSingleThreadScheduledExecutor)
+        operator {:prompt! (fn [_ index _]
+                             (if (zero? index)
+                               (do (emit! [0x90 36 100])
+                                   (.scheduleAtFixedRate scheduler
+                                                         (reify Runnable (run [_] (emit! [0xfe])))
+                                                         0 5 TimeUnit/MILLISECONDS))
+                               (do (emit! [0x90 36 90])
+                                   (emit! [0x90 37 100]))))}
+        capture (future (kit/capture-layout! {:transport transport :operator operator
+                                              :plan (take 2 (kit/push-3-capture-plan))
+                                              :timeout-ms 500 :settle-ms 180}))]
+    (try
+      (let [result (deref capture 3000 ::timeout)]
+        (is (= {[0 0] {:channel 0 :note 36} [1 0] {:channel 0 :note 37}}
+               (get-in result [:layout :pads])))
+        (is (= [] (:skipped result)))
+        (is (realized? closed?) "capture closes its input while the sender is still active"))
+      (finally
+        (.shutdownNow scheduler)
+        (when (= ::timeout (deref capture 1000 ::timeout)) (future-cancel capture))))))
+
+(deftest layout-capture-leaves-unowned-traffic-unread
+  (let [receiver (atom nil)
+        closed? (atom false)
+        inspected (atom 0)
+        flood! (fn [receive!]
+                 (dotimes [_ 1024]
+                   (receive! (lazy-seq (swap! inspected inc) [0xfe]))))
+        result (kit/capture-layout! {:transport {:open! (fn [receive!]
+                                                           (reset! receiver receive!)
+                                                           (flood! receive!)
+                                                           :virtual)
+                                                 :close! (fn [_] (reset! closed? true))}
+                                     :operator {:prompt! (fn [& _]
+                                                           (dotimes [_ 1024] (@receiver [0xfe]))
+                                                           (@receiver [0x90 36 100])
+                                                           (flood! @receiver))}
+                                     :plan (take 1 (kit/push-3-capture-plan))
+                                     :timeout-ms 500 :settle-ms 0})]
+    (is (= {[0 0] {:channel 0 :note 36}} (get-in result [:layout :pads])))
+    (is (= [] (:skipped result)))
+    (is (zero? @inspected) "input outside the open sample is not realized or queued")
+    (is @closed?)))
+
+(deftest layout-capture-admits-input-only-after-the-next-control-is-armed
+  (let [{:keys [transport emit!]} (kit/virtual-peer)
+        [first-pad second-pad] (take 2 (kit/push-3-capture-plan))
+        ;; Realize the next item after settling and before invoking its prompt.
+        plan (reify
+               clojure.lang.Counted
+               (count [_] 2)
+               clojure.lang.Seqable
+               (seq [_]
+                 (cons first-pad (lazy-seq (emit! [0x90 41 100]) [second-pad]))))
+        result (kit/capture-layout! {:transport transport :plan plan
+                                     :operator {:prompt! (fn [_ index _]
+                                                           (emit! [0x90 (+ 36 index) 100]))}
+                                     :timeout-ms 500 :settle-ms 0})]
+    (is (= {[0 0] {:channel 0 :note 36} [1 0] {:channel 0 :note 37}}
+           (get-in result [:layout :pads])))
+    (is (= [] (:skipped result)))))
+
+(deftest layout-capture-rejects-a-sample-received-after-its-cutoff
+  (let [{:keys [transport emit!]} (kit/virtual-peer)
+        owner (Thread/currentThread)
+        deadline-started (promise)
+        late-observed (promise)
+        late-input (future
+                     (when (deref deadline-started 2000 false)
+                       (emit! [0x90 36 100])))
+        plan (take 1 (kit/push-3-capture-plan))]
+    (try
+      (let [result (with-redefs-fn {#'kit/capture-nanos
+                                   (fn []
+                                     (if (identical? owner (Thread/currentThread))
+                                       (do (deliver deadline-started true) 0)
+                                       (do (deliver late-observed true)
+                                           (.toNanos TimeUnit/SECONDS 2))))}
+                     #(kit/capture-layout! {:transport transport :plan plan
+                                            :operator {:prompt! (fn [& _])}
+                                            :timeout-ms 1000 :settle-ms 0}))]
+        (is (realized? late-observed) "the receiver saw the matching sample during the wait")
+        (is (= {} (:layout result)))
+        (is (= [] (:samples result)))
+        (is (= [{:kind :pad :id [0 0]}] (:skipped result))))
+      (finally (future-cancel late-input)))))
 
 (deftest input-only-transport-refuses-to-send
   (let [transport (with-redefs [kit/port (fn [& _] {:index 0 :name "x" :description "y"})]
