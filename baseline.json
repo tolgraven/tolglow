@@ -1,0 +1,1916 @@
+{
+  "source": "release /push-display through the production Node capture worker with injected Playwright launch",
+  "url": "http://127.0.0.1:42151/push-display",
+  "fixtureSha256": "09849f9544028f99008da21dbd79e71307706de6edc937b3b4dfdfd5385b0b0e",
+  "startupMs": 2846.5657250000004,
+  "browserVersion": "156.0.8078.79",
+  "chromium": "/usr/bin/chromium",
+  "swiftshaderRequested": true,
+  "node": "v24.22.3",
+  "platform": "linux",
+  "width": 960,
+  "height": 160,
+  "hardwareOutput": false,
+  "browserLaunches": 1,
+  "contexts": 1,
+  "pages": 1,
+  "navigations": [
+    "http://127.0.0.1:42151/push-display"
+  ],
+  "engineRequests": [
+    "/studio/preview.js"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "browserCpuMs": 63530,
+  "timingScope": {
+    "startupMs": "launch through worker readiness and fonts",
+    "captureMs": "production worker update, RAF commit, scene wait, PNG screenshot and encode",
+    "workerCallMs": "Node caller wall time around one complete production-worker capture",
+    "browserCpuMs": "Chromium process CPU deltas across the measured captures and their observation/file overhead"
+  },
+  "phases": {
+    "parameters": {
+      "captureMs": {
+        "count": 1,
+        "min": 676.6862620000002,
+        "p50": 676.6862620000002,
+        "p95": 676.6862620000002,
+        "max": 676.6862620000002
+      },
+      "workerCallMs": {
+        "count": 1,
+        "min": 677.1219040000001,
+        "p50": 677.1219040000001,
+        "p95": 677.1219040000001,
+        "max": 677.1219040000001
+      }
+    },
+    "variation-full": {
+      "captureMs": {
+        "count": 1,
+        "min": 107.47635799999989,
+        "p50": 107.47635799999989,
+        "p95": 107.47635799999989,
+        "max": 107.47635799999989
+      },
+      "workerCallMs": {
+        "count": 1,
+        "min": 107.52875499999936,
+        "p50": 107.52875499999936,
+        "p95": 107.52875499999936,
+        "max": 107.52875499999936
+      }
+    },
+    "room-untouched": {
+      "captureMs": {
+        "count": 1,
+        "min": 4635.161509,
+        "p50": 4635.161509,
+        "p95": 4635.161509,
+        "max": 4635.161509
+      },
+      "workerCallMs": {
+        "count": 1,
+        "min": 4635.27111,
+        "p50": 4635.27111,
+        "p95": 4635.27111,
+        "max": 4635.27111
+      }
+    },
+    "room-one-touch": {
+      "captureMs": {
+        "count": 1,
+        "min": 388.4909920000009,
+        "p50": 388.4909920000009,
+        "p95": 388.4909920000009,
+        "max": 388.4909920000009
+      },
+      "workerCallMs": {
+        "count": 1,
+        "min": 388.5865610000001,
+        "p50": 388.5865610000001,
+        "p95": 388.5865610000001,
+        "max": 388.5865610000001
+      }
+    },
+    "room-two-touch": {
+      "captureMs": {
+        "count": 4,
+        "min": 215.75371900000027,
+        "p50": 254.12716499999988,
+        "p95": 323.833802000001,
+        "max": 323.833802000001
+      },
+      "workerCallMs": {
+        "count": 4,
+        "min": 215.8279249999996,
+        "p50": 254.21067499999845,
+        "p95": 323.91046300000016,
+        "max": 323.91046300000016
+      }
+    },
+    "room-color-palette": {
+      "captureMs": {
+        "count": 4,
+        "min": 79.97021400000085,
+        "p50": 86.07808900000055,
+        "p95": 118.47650299999987,
+        "max": 118.47650299999987
+      },
+      "workerCallMs": {
+        "count": 4,
+        "min": 80.04720799999996,
+        "p50": 86.24440900000081,
+        "p95": 118.54800199999954,
+        "max": 118.54800199999954
+      }
+    },
+    "room-color-palette-held": {
+      "captureMs": {
+        "count": 8,
+        "min": 63.877824999999575,
+        "p50": 79.076090999999,
+        "p95": 85.62938900000154,
+        "max": 85.62938900000154
+      },
+      "workerCallMs": {
+        "count": 8,
+        "min": 63.94261499999993,
+        "p50": 79.25801300000057,
+        "p95": 85.68855399999666,
+        "max": 85.68855399999666
+      }
+    },
+    "room-after-palette": {
+      "captureMs": {
+        "count": 4,
+        "min": 3681.3410250000015,
+        "p50": 3812.2975209999986,
+        "p95": 4204.021765000001,
+        "max": 4204.021765000001
+      },
+      "workerCallMs": {
+        "count": 4,
+        "min": 3681.4557139999997,
+        "p50": 3812.373961999998,
+        "p95": 4204.142292,
+        "max": 4204.142292
+      }
+    },
+    "parameters-one-touch": {
+      "captureMs": {
+        "count": 1,
+        "min": 148.04622899999958,
+        "p50": 148.04622899999958,
+        "p95": 148.04622899999958,
+        "max": 148.04622899999958
+      },
+      "workerCallMs": {
+        "count": 1,
+        "min": 148.10223100000076,
+        "p50": 148.10223100000076,
+        "p95": 148.10223100000076,
+        "max": 148.10223100000076
+      }
+    }
+  },
+  "checks": [
+    {
+      "id": "room-color-palette",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v1-f2",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v1-f2",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v1-f2",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v1-f2",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v1-f3",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v1-f3",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v1-f3",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v1-f3",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f1",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f1",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f1",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f1",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f2",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f2",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f2",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f2",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f3",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f3",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f3",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v2-f3",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f1",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f1",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f1",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f1",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f2",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f2",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f2",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f2",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f3",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f3",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f3",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v3-f3",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f1",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f1",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f1",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f1",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f2",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f2",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f2",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f2",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f3",
+      "key": "palette-visible",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f3",
+      "key": "push-display-present",
+      "expected": true,
+      "observed": true,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f3",
+      "key": "room-draws",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "room-color-palette-v4-f3",
+      "key": "visible-room-canvases",
+      "expected": 0,
+      "observed": 0,
+      "passed": true
+    },
+    {
+      "id": "lifecycle",
+      "expected": {
+        "browserLaunches": 1,
+        "contexts": 1,
+        "pages": 1,
+        "navigations": [
+          "http://127.0.0.1:42151/push-display"
+        ]
+      },
+      "observed": {
+        "browserLaunches": 1,
+        "contexts": 1,
+        "pages": 1,
+        "navigations": [
+          "http://127.0.0.1:42151/push-display"
+        ]
+      },
+      "passed": true
+    },
+    {
+      "id": "page-errors",
+      "expected": [],
+      "observed": [],
+      "passed": true
+    }
+  ],
+  "hiddenTeardown": null,
+  "parkExpiry": null,
+  "ownerChange": null,
+  "events": [
+    {
+      "name": "rendererCreated",
+      "phase": "room-untouched",
+      "atMs": 2768.7150000035763,
+      "id": 1
+    },
+    {
+      "name": "contextCreated",
+      "phase": "room-untouched",
+      "atMs": 2781.640000015497,
+      "id": 1,
+      "kind": "webgl2"
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-untouched",
+      "atMs": 3373.25,
+      "id": 1
+    },
+    {
+      "name": "draws",
+      "phase": "room-untouched",
+      "atMs": 4896.680000007153,
+      "id": 1
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-one-touch",
+      "atMs": 7267.82000002265,
+      "id": 1
+    },
+    {
+      "name": "draws",
+      "phase": "room-one-touch",
+      "atMs": 7299.770000010729,
+      "id": 1
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-two-touch",
+      "atMs": 7659.9000000059605,
+      "id": 1
+    },
+    {
+      "name": "draws",
+      "phase": "room-two-touch",
+      "atMs": 7670.745000004768,
+      "id": 1
+    },
+    {
+      "name": "rendererDisposed",
+      "phase": "room-color-palette",
+      "atMs": 7897.385000020266,
+      "id": 1
+    },
+    {
+      "name": "contextLost",
+      "phase": "room-color-palette",
+      "atMs": 7913.6050000190735,
+      "id": 1
+    },
+    {
+      "name": "rendererCreated",
+      "phase": "room-after-palette",
+      "atMs": 8160.380000025034,
+      "id": 2
+    },
+    {
+      "name": "contextCreated",
+      "phase": "room-after-palette",
+      "atMs": 8169.219999998808,
+      "id": 2,
+      "kind": "webgl2"
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-after-palette",
+      "atMs": 8373.865000009537,
+      "id": 2
+    },
+    {
+      "name": "draws",
+      "phase": "room-after-palette",
+      "atMs": 9480.255000025034,
+      "id": 2
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-two-touch-v2",
+      "atMs": 12375.365000009537,
+      "id": 2
+    },
+    {
+      "name": "draws",
+      "phase": "room-two-touch-v2",
+      "atMs": 12387.800000011921,
+      "id": 2
+    },
+    {
+      "name": "rendererDisposed",
+      "phase": "room-color-palette-v2-f1",
+      "atMs": 12640.995000004768,
+      "id": 2
+    },
+    {
+      "name": "contextLost",
+      "phase": "room-color-palette-v2-f1",
+      "atMs": 12652.600000023842,
+      "id": 2
+    },
+    {
+      "name": "rendererCreated",
+      "phase": "room-after-palette-v2",
+      "atMs": 12870.770000010729,
+      "id": 3
+    },
+    {
+      "name": "contextCreated",
+      "phase": "room-after-palette-v2",
+      "atMs": 12875.40000000596,
+      "id": 3,
+      "kind": "webgl2"
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-after-palette-v2",
+      "atMs": 13083.5,
+      "id": 3
+    },
+    {
+      "name": "draws",
+      "phase": "room-after-palette-v2",
+      "atMs": 14077.505000025034,
+      "id": 3
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-two-touch-v3",
+      "atMs": 16694.860000014305,
+      "id": 3
+    },
+    {
+      "name": "draws",
+      "phase": "room-two-touch-v3",
+      "atMs": 16705.44500002265,
+      "id": 3
+    },
+    {
+      "name": "rendererDisposed",
+      "phase": "room-color-palette-v3-f1",
+      "atMs": 16971.790000021458,
+      "id": 3
+    },
+    {
+      "name": "contextLost",
+      "phase": "room-color-palette-v3-f1",
+      "atMs": 16983.469999998808,
+      "id": 3
+    },
+    {
+      "name": "rendererCreated",
+      "phase": "room-after-palette-v3",
+      "atMs": 17222.17500001192,
+      "id": 4
+    },
+    {
+      "name": "contextCreated",
+      "phase": "room-after-palette-v3",
+      "atMs": 17227.255000025034,
+      "id": 4,
+      "kind": "webgl2"
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-after-palette-v3",
+      "atMs": 17400.99500000477,
+      "id": 4
+    },
+    {
+      "name": "draws",
+      "phase": "room-after-palette-v3",
+      "atMs": 18281.74500000477,
+      "id": 4
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-two-touch-v4",
+      "atMs": 20911.62000000477,
+      "id": 4
+    },
+    {
+      "name": "draws",
+      "phase": "room-two-touch-v4",
+      "atMs": 20917.5,
+      "id": 4
+    },
+    {
+      "name": "rendererDisposed",
+      "phase": "room-color-palette-v4-f1",
+      "atMs": 21249.015000015497,
+      "id": 4
+    },
+    {
+      "name": "contextLost",
+      "phase": "room-color-palette-v4-f1",
+      "atMs": 21261.27000001073,
+      "id": 4
+    },
+    {
+      "name": "rendererCreated",
+      "phase": "room-after-palette-v4",
+      "atMs": 21492.040000021458,
+      "id": 5
+    },
+    {
+      "name": "contextCreated",
+      "phase": "room-after-palette-v4",
+      "atMs": 21497.30000001192,
+      "id": 5,
+      "kind": "webgl2"
+    },
+    {
+      "name": "drawCalls",
+      "phase": "room-after-palette-v4",
+      "atMs": 21676.5,
+      "id": 5
+    },
+    {
+      "name": "draws",
+      "phase": "room-after-palette-v4",
+      "atMs": 22712.380000025034,
+      "id": 5
+    },
+    {
+      "name": "rendererDisposed",
+      "phase": "parameters-one-touch",
+      "atMs": 25471.860000014305,
+      "id": 5
+    },
+    {
+      "name": "contextLost",
+      "phase": "parameters-one-touch",
+      "atMs": 25487.77500000596,
+      "id": 5
+    }
+  ],
+  "frames": [
+    {
+      "id": "parameters",
+      "phase": "parameters",
+      "scenario": "parameters",
+      "viewSha256": "9d92f73cd753c0cf450acc35e7b836582aa6969c9afd9c0864c740f2b21f3a90",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": null,
+      "file": "000.png",
+      "bytes": 62528,
+      "pngSha256": "b0d4addea9c3ae5e05a9c6e21cf5907219e6ddb86a2b2c69a4dd2fa7a44d3f5f",
+      "workerCallMs": 677.1219040000001,
+      "captureMs": 676.6862620000002,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 2494.5,
+        "totals": {
+          "contextCreated": 0,
+          "contextLost": 0,
+          "contextRestored": 0,
+          "rendererCreated": 0,
+          "rendererDisposed": 0,
+          "draws": 0,
+          "drawCalls": 0
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "variation-full",
+      "phase": "variation-full",
+      "scenario": "variation-full",
+      "viewSha256": "c0c10011dc6952a4ad2d95110d356e53194eadd5b0fa7bdc72732fcce6183cf1",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "full",
+      "file": "001.png",
+      "bytes": 31163,
+      "pngSha256": "04799366d6fb2311f1024fee6e1578146523beb257ef6a715f73a497e150280f",
+      "workerCallMs": 107.52875499999936,
+      "captureMs": 107.47635799999989,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 2608.755000025034,
+        "totals": {
+          "contextCreated": 0,
+          "contextLost": 0,
+          "contextRestored": 0,
+          "rendererCreated": 0,
+          "rendererDisposed": 0,
+          "draws": 0,
+          "drawCalls": 0
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-untouched",
+      "phase": "room-untouched",
+      "scenario": "room-untouched",
+      "viewSha256": "601af2981417c2a90390b165cb8d6a4407026bd605c666f45b746b725e9dca59",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "002.png",
+      "bytes": 73494,
+      "pngSha256": "7d30f708daf5ebf6fc64f134bafe13ac5db0d7385834d71a0f2815e1a7e1a51d",
+      "workerCallMs": 4635.27111,
+      "captureMs": 4635.161509,
+      "delta": {
+        "contextCreated": 1,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 1,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 7250.100000023842,
+        "totals": {
+          "contextCreated": 1,
+          "contextLost": 0,
+          "contextRestored": 0,
+          "rendererCreated": 1,
+          "rendererDisposed": 0,
+          "draws": 1,
+          "drawCalls": 1
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 1,
+            "contextId": 1,
+            "visible": true,
+            "draws": 1,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 1523.0249999761581,
+            "sceneFrame": 305,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-one-touch",
+      "phase": "room-one-touch",
+      "scenario": "room-one-touch",
+      "viewSha256": "283a2117c3ea32428c80cee849652c380021410946b988bc1b2477b4bce037fe",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "003.png",
+      "bytes": 74044,
+      "pngSha256": "b19214ecdb726cf1de69621b56179e3682cd1651ec154da24c075454c2cbeccf",
+      "workerCallMs": 388.5865610000001,
+      "captureMs": 388.4909920000009,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 7645.985000014305,
+        "totals": {
+          "contextCreated": 1,
+          "contextLost": 0,
+          "contextRestored": 0,
+          "rendererCreated": 1,
+          "rendererDisposed": 0,
+          "draws": 2,
+          "drawCalls": 2
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 1,
+            "contextId": 1,
+            "visible": true,
+            "draws": 2,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 31.924999982118607,
+            "sceneFrame": 317,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-two-touch",
+      "phase": "room-two-touch",
+      "scenario": "room-two-touch",
+      "viewSha256": "4c67d18e5c7b5930548ca3469ba65be4b61340af7d96ae31fc2597cbd38aed47",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "004.png",
+      "bytes": 72646,
+      "pngSha256": "7a5f36d563357fa2b352b9f938ca73d3b75caec706fbc41e6dff67c4a37feb05",
+      "workerCallMs": 215.8279249999996,
+      "captureMs": 215.75371900000027,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 7867.165000021458,
+        "totals": {
+          "contextCreated": 1,
+          "contextLost": 0,
+          "contextRestored": 0,
+          "rendererCreated": 1,
+          "rendererDisposed": 0,
+          "draws": 3,
+          "drawCalls": 3
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 1,
+            "contextId": 1,
+            "visible": true,
+            "draws": 3,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 10.825000017881393,
+            "sceneFrame": 325,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette",
+      "phase": "room-color-palette",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "005.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 118.54800199999954,
+      "captureMs": 118.47650299999987,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 1,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 1,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 7992.335000008345,
+        "totals": {
+          "contextCreated": 1,
+          "contextLost": 1,
+          "contextRestored": 0,
+          "rendererCreated": 1,
+          "rendererDisposed": 1,
+          "draws": 3,
+          "drawCalls": 3
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v1-f2",
+      "phase": "room-color-palette-held",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "006.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 64.59249900000032,
+      "captureMs": 64.41122899999937,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 8061.210000008345,
+        "totals": {
+          "contextCreated": 1,
+          "contextLost": 1,
+          "contextRestored": 0,
+          "rendererCreated": 1,
+          "rendererDisposed": 1,
+          "draws": 3,
+          "drawCalls": 3
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v1-f3",
+      "phase": "room-color-palette-held",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "007.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 81.88998400000128,
+      "captureMs": 81.82341400000041,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 8147.180000007153,
+        "totals": {
+          "contextCreated": 1,
+          "contextLost": 1,
+          "contextRestored": 0,
+          "rendererCreated": 1,
+          "rendererDisposed": 1,
+          "draws": 3,
+          "drawCalls": 3
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-after-palette",
+      "phase": "room-after-palette",
+      "scenario": "room-after-palette",
+      "viewSha256": "0309a37e9694a0b5c542ce712a98d0ea0acc6a0633969cd3505df869a28a655a",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "008.png",
+      "bytes": 75304,
+      "pngSha256": "a4eeb7378d47125c24c2142593265157bf26388fe40ffe0b4361ac787d7a459e",
+      "workerCallMs": 4204.142292,
+      "captureMs": 4204.021765000001,
+      "delta": {
+        "contextCreated": 1,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 1,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 12356.490000009537,
+        "totals": {
+          "contextCreated": 2,
+          "contextLost": 1,
+          "contextRestored": 0,
+          "rendererCreated": 2,
+          "rendererDisposed": 1,
+          "draws": 4,
+          "drawCalls": 4
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 2,
+            "contextId": 2,
+            "visible": true,
+            "draws": 1,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 1106.3400000035763,
+            "sceneFrame": 340,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-two-touch-v2",
+      "phase": "room-two-touch",
+      "scenario": "room-two-touch",
+      "viewSha256": "4c67d18e5c7b5930548ca3469ba65be4b61340af7d96ae31fc2597cbd38aed47",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "009.png",
+      "bytes": 71452,
+      "pngSha256": "1848cc5dcbb77b0f07580825f7cc2ea657abed4f2a9773bf34dc37eeb44438bc",
+      "workerCallMs": 254.21067499999845,
+      "captureMs": 254.12716499999988,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 12618.939999997616,
+        "totals": {
+          "contextCreated": 2,
+          "contextLost": 1,
+          "contextRestored": 0,
+          "rendererCreated": 2,
+          "rendererDisposed": 1,
+          "draws": 5,
+          "drawCalls": 5
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 2,
+            "contextId": 2,
+            "visible": true,
+            "draws": 2,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 12.390000015497208,
+            "sceneFrame": 325,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v2-f1",
+      "phase": "room-color-palette",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "010.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 86.24440900000081,
+      "captureMs": 86.07808900000055,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 1,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 1,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 12709.515000015497,
+        "totals": {
+          "contextCreated": 2,
+          "contextLost": 2,
+          "contextRestored": 0,
+          "rendererCreated": 2,
+          "rendererDisposed": 2,
+          "draws": 5,
+          "drawCalls": 5
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v2-f2",
+      "phase": "room-color-palette-held",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "011.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 79.25801300000057,
+      "captureMs": 79.11293699999987,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 12792.65000000596,
+        "totals": {
+          "contextCreated": 2,
+          "contextLost": 2,
+          "contextRestored": 0,
+          "rendererCreated": 2,
+          "rendererDisposed": 2,
+          "draws": 5,
+          "drawCalls": 5
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v2-f3",
+      "phase": "room-color-palette-held",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "012.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 63.94261499999993,
+      "captureMs": 63.877824999999575,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 12860.19500002265,
+        "totals": {
+          "contextCreated": 2,
+          "contextLost": 2,
+          "contextRestored": 0,
+          "rendererCreated": 2,
+          "rendererDisposed": 2,
+          "draws": 5,
+          "drawCalls": 5
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-after-palette-v2",
+      "phase": "room-after-palette",
+      "scenario": "room-after-palette",
+      "viewSha256": "0309a37e9694a0b5c542ce712a98d0ea0acc6a0633969cd3505df869a28a655a",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "013.png",
+      "bytes": 75304,
+      "pngSha256": "a4eeb7378d47125c24c2142593265157bf26388fe40ffe0b4361ac787d7a459e",
+      "workerCallMs": 3812.373961999998,
+      "captureMs": 3812.2975209999986,
+      "delta": {
+        "contextCreated": 1,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 1,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 16676.230000019073,
+        "totals": {
+          "contextCreated": 3,
+          "contextLost": 2,
+          "contextRestored": 0,
+          "rendererCreated": 3,
+          "rendererDisposed": 2,
+          "draws": 6,
+          "drawCalls": 6
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 3,
+            "contextId": 3,
+            "visible": true,
+            "draws": 1,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 993.9500000178814,
+            "sceneFrame": 340,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-two-touch-v3",
+      "phase": "room-two-touch",
+      "scenario": "room-two-touch",
+      "viewSha256": "4c67d18e5c7b5930548ca3469ba65be4b61340af7d96ae31fc2597cbd38aed47",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "014.png",
+      "bytes": 71452,
+      "pngSha256": "1848cc5dcbb77b0f07580825f7cc2ea657abed4f2a9773bf34dc37eeb44438bc",
+      "workerCallMs": 260.94470100000035,
+      "captureMs": 260.87527000000046,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 16943.92500001192,
+        "totals": {
+          "contextCreated": 3,
+          "contextLost": 2,
+          "contextRestored": 0,
+          "rendererCreated": 3,
+          "rendererDisposed": 2,
+          "draws": 7,
+          "drawCalls": 7
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 3,
+            "contextId": 3,
+            "visible": true,
+            "draws": 2,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 10.550000011920929,
+            "sceneFrame": 325,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v3-f1",
+      "phase": "room-color-palette",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "015.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 94.0529749999987,
+      "captureMs": 93.9813359999971,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 1,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 1,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 17042.82500001788,
+        "totals": {
+          "contextCreated": 3,
+          "contextLost": 3,
+          "contextRestored": 0,
+          "rendererCreated": 3,
+          "rendererDisposed": 3,
+          "draws": 7,
+          "drawCalls": 7
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v3-f2",
+      "phase": "room-color-palette-held",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "016.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 79.33561299999928,
+      "captureMs": 79.076090999999,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 17126.90000000596,
+        "totals": {
+          "contextCreated": 3,
+          "contextLost": 3,
+          "contextRestored": 0,
+          "rendererCreated": 3,
+          "rendererDisposed": 3,
+          "draws": 7,
+          "drawCalls": 7
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v3-f3",
+      "phase": "room-color-palette-held",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "017.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 79.85739900000044,
+      "captureMs": 79.79507300000114,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 17211.280000001192,
+        "totals": {
+          "contextCreated": 3,
+          "contextLost": 3,
+          "contextRestored": 0,
+          "rendererCreated": 3,
+          "rendererDisposed": 3,
+          "draws": 7,
+          "drawCalls": 7
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-after-palette-v3",
+      "phase": "room-after-palette",
+      "scenario": "room-after-palette",
+      "viewSha256": "0309a37e9694a0b5c542ce712a98d0ea0acc6a0633969cd3505df869a28a655a",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "018.png",
+      "bytes": 75304,
+      "pngSha256": "a4eeb7378d47125c24c2142593265157bf26388fe40ffe0b4361ac787d7a459e",
+      "workerCallMs": 3681.4557139999997,
+      "captureMs": 3681.3410250000015,
+      "delta": {
+        "contextCreated": 1,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 1,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 20896.885000020266,
+        "totals": {
+          "contextCreated": 4,
+          "contextLost": 3,
+          "contextRestored": 0,
+          "rendererCreated": 4,
+          "rendererDisposed": 3,
+          "draws": 8,
+          "drawCalls": 8
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 4,
+            "contextId": 4,
+            "visible": true,
+            "draws": 1,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 880.7099999785423,
+            "sceneFrame": 340,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-two-touch-v4",
+      "phase": "room-two-touch",
+      "scenario": "room-two-touch",
+      "viewSha256": "4c67d18e5c7b5930548ca3469ba65be4b61340af7d96ae31fc2597cbd38aed47",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "019.png",
+      "bytes": 71452,
+      "pngSha256": "1848cc5dcbb77b0f07580825f7cc2ea657abed4f2a9773bf34dc37eeb44438bc",
+      "workerCallMs": 323.91046300000016,
+      "captureMs": 323.833802000001,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 21226.490000009537,
+        "totals": {
+          "contextCreated": 4,
+          "contextLost": 3,
+          "contextRestored": 0,
+          "rendererCreated": 4,
+          "rendererDisposed": 3,
+          "draws": 9,
+          "drawCalls": 9
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 4,
+            "contextId": 4,
+            "visible": true,
+            "draws": 2,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 5.824999988079071,
+            "sceneFrame": 325,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v4-f1",
+      "phase": "room-color-palette",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "020.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 80.04720799999996,
+      "captureMs": 79.97021400000085,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 1,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 1,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 21311.67000001669,
+        "totals": {
+          "contextCreated": 4,
+          "contextLost": 4,
+          "contextRestored": 0,
+          "rendererCreated": 4,
+          "rendererDisposed": 4,
+          "draws": 9,
+          "drawCalls": 9
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v4-f2",
+      "phase": "room-color-palette-held",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "021.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 76.68303600000218,
+      "captureMs": 76.59067700000014,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 21392.285000026226,
+        "totals": {
+          "contextCreated": 4,
+          "contextLost": 4,
+          "contextRestored": 0,
+          "rendererCreated": 4,
+          "rendererDisposed": 4,
+          "draws": 9,
+          "drawCalls": 9
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-color-palette-v4-f3",
+      "phase": "room-color-palette-held",
+      "scenario": "room-color-palette",
+      "viewSha256": "7356f875b6fd6e9fdb5a8173563fd7c22b5033d825b6e5462ff167eeecca7b1c",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": "color-pads",
+      "file": "022.png",
+      "bytes": 37519,
+      "pngSha256": "b38b4eca6b867a02c5fbfd2c7844a51b6de41850f570b74b8af6a8ae2b38b0a2",
+      "workerCallMs": 85.68855399999666,
+      "captureMs": 85.62938900000154,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 0,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 21481.30000001192,
+        "totals": {
+          "contextCreated": 4,
+          "contextLost": 4,
+          "contextRestored": 0,
+          "rendererCreated": 4,
+          "rendererDisposed": 4,
+          "draws": 9,
+          "drawCalls": 9
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": true,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "room-after-palette-v4",
+      "phase": "room-after-palette",
+      "scenario": "room-after-palette",
+      "viewSha256": "0309a37e9694a0b5c542ce712a98d0ea0acc6a0633969cd3505df869a28a655a",
+      "displayMode": "simulator",
+      "panelHasScene": true,
+      "overlay": null,
+      "file": "023.png",
+      "bytes": 75304,
+      "pngSha256": "a4eeb7378d47125c24c2142593265157bf26388fe40ffe0b4361ac787d7a459e",
+      "workerCallMs": 3965.545556000001,
+      "captureMs": 3965.4625030000025,
+      "delta": {
+        "contextCreated": 1,
+        "contextLost": 0,
+        "contextRestored": 0,
+        "rendererCreated": 1,
+        "rendererDisposed": 0,
+        "draws": 1,
+        "drawCalls": 1
+      },
+      "after": {
+        "now": 25450.69500002265,
+        "totals": {
+          "contextCreated": 5,
+          "contextLost": 4,
+          "contextRestored": 0,
+          "rendererCreated": 5,
+          "rendererDisposed": 4,
+          "draws": 10,
+          "drawCalls": 10
+        },
+        "visibleCanvases": 1,
+        "canvases": [
+          {
+            "rendererId": 5,
+            "contextId": 5,
+            "visible": true,
+            "draws": 1,
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+            "software": true,
+            "frameCpuSubmitMs": 1035.7599999904633,
+            "sceneFrame": 340,
+            "sceneEpoch": 0
+          }
+        ],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    },
+    {
+      "id": "parameters-one-touch",
+      "phase": "parameters-one-touch",
+      "scenario": "parameters-one-touch",
+      "viewSha256": "b6ec272037ff9db5d57b124b756108932bc9304702e04d11e63b4872cc9ab315",
+      "displayMode": "parameters",
+      "panelHasScene": false,
+      "overlay": null,
+      "file": "024.png",
+      "bytes": 64015,
+      "pngSha256": "7e694679d78a88496552310166801c83f275eef1a937ff169a31ef35cf1b34db",
+      "workerCallMs": 148.10223100000076,
+      "captureMs": 148.04622899999958,
+      "delta": {
+        "contextCreated": 0,
+        "contextLost": 1,
+        "contextRestored": 0,
+        "rendererCreated": 0,
+        "rendererDisposed": 1,
+        "draws": 0,
+        "drawCalls": 0
+      },
+      "after": {
+        "now": 25604.130000025034,
+        "totals": {
+          "contextCreated": 5,
+          "contextLost": 5,
+          "contextRestored": 0,
+          "rendererCreated": 5,
+          "rendererDisposed": 5,
+          "draws": 10,
+          "drawCalls": 10
+        },
+        "visibleCanvases": 0,
+        "canvases": [],
+        "paletteVisible": false,
+        "pushDisplayPresent": true,
+        "documentHidden": false
+      }
+    }
+  ],
+  "reference": null,
+  "parity": null
+}
