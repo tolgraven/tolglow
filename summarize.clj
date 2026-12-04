@@ -138,6 +138,13 @@
      :slowest slowest}))
 
 (let [reports (mapv #(edn/read-string (slurp %)) *command-line-args*)]
+  (doseq [{:keys [mode rows]} reports]
+    (when-not (and (= (range 200 600) (map :i rows))
+                   (every? (fn [{:keys [owner-spans]}]
+                             (or (empty? owner-spans)
+                                 (= 1 (count-by #(= :packet-encode (first %)) owner-spans))))
+                           rows))
+      (throw (ex-info "The frame or packet receipts are incomplete." {:mode mode}))))
   (when (and (seq reports) (not (apply = (map :parity reports))))
     (throw (ex-info "Capture model or ordered ArtDMX digests differ."
                     {:parity (mapv (juxt :mode :parity) reports)})))

@@ -48,6 +48,19 @@ for trial in control-a stages-b stages-c control-d; do
     -XX:ActiveProcessorCount=2 -Xms768m -Xmx768m -cp "$classpath" \
     clojure.main "$evidence/capture.clj" "$mode" "$output/$trial.edn"
 done
+mkdir -p "$output/compile-forward" "$output/compile-reverse"
+for direction in forward reverse; do
+  mode=inline
+  if [[ "$direction" == reverse ]]; then
+    mode=prewarmed
+  fi
+  "$java" -Dfile.encoding=UTF-8 -Djava.awt.headless=true -Dtolglow.version=0.2.0-SNAPSHOT \
+    -XX:ActiveProcessorCount=2 -XX:+UnlockExperimentalVMOptions -XX:-UseFastUnorderedTimeStamps \
+    -Xms768m -Xmx768m -cp "$classpath" clojure.main "$evidence/compile_probe.clj" \
+    "$evidence/capture.clj" "$mode" "$output/compile-$direction"
+done
 "$java" -cp "$classpath" clojure.main "$evidence/summarize.clj" \
   "$output/control-a.edn" "$output/stages-b.edn" "$output/stages-c.edn" "$output/control-d.edn" \
+  "$output/compile-forward/inline-0.edn" "$output/compile-forward/prewarmed-1.edn" \
+  "$output/compile-reverse/prewarmed-0.edn" "$output/compile-reverse/inline-1.edn" \
   > "$output/summary.edn"

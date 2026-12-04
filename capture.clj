@@ -310,7 +310,7 @@
         (vreset! active nil)
         (show/stop! runtime)))))
 
-(let [[mode output] *command-line-args*]
+(defn capture-main [[mode output]]
   (when-not (and (contains? #{"control" "stages" "serial" "serial-stages"} mode) output)
     (throw (ex-info "Usage: capture.clj control|stages|serial|serial-stages OUTPUT.edn" {})))
   (when (Boolean/getBoolean "clojure.compiler.direct-linking")
@@ -319,3 +319,6 @@
     (throw (ex-info "Thread CPU and allocation counters must be enabled" {})))
   (spit output (str (pr-str (capture mode)) "\n"))
   (shutdown-agents))
+
+(when-not (Boolean/getBoolean "showcase.capture.library-only")
+  (capture-main *command-line-args*))

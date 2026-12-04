@@ -1475,4 +1475,4088 @@
   {"G1 Young Generation" {:collections 25, :ms 3059},
    "G1 Concurrent GC" {:collections 8, :ms 289},
    "G1 Old Generation" {:collections 0, :ms 0}},
-  :owner-allocation-bytes-p50 521304}]
+  :owner-allocation-bytes-p50 521304}
+ {:changed-frames
+  [{:render-frame-wall-us 4951,
+    :frame 200,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1312,
+    :largest-exclusive-owner-spans
+    [{:stage :owner, :wall-us 1475, :cpu-us 1482, :gap-us -7}
+     {:stage :worker-map, :wall-us 1446, :cpu-us 236, :gap-us 1211}
+     {:stage :render-frame, :wall-us 1383, :cpu-us 1390, :gap-us -7}
+     {:stage :engine, :wall-us 907, :cpu-us 910, :gap-us -3}],
+    :off-owner-cpu-us 1194,
+    :owner-cpu-us 5923,
+    :owner-worker-map-wall-us 1446,
+    :wall-us 7116,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 2903,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}],
+     :events [{:status :fired} {:status :fired} {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2196,
+       :overlap-upper-us 2202}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2017,
+       :overlap-upper-us 2028}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2799,
+       :overlap-upper-us 2804}]},
+    :logical-ms 5000,
+    :owner-worker-map-cpu-us 236,
+    :batch-eval-cpu-us 308,
+    :engine-wall-us 2388}
+   {:render-frame-wall-us 74545,
+    :frame 226,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 4826,
+    :largest-exclusive-owner-spans
+    [{:stage :get-program,
+      :wall-us 52835,
+      :cpu-us 32422,
+      :gap-us 20413}
+     {:stage :worker-map, :wall-us 15412, :cpu-us 182, :gap-us 15230}
+     {:stage :scheduled-events,
+      :wall-us 9967,
+      :cpu-us 2944,
+      :gap-us 7023}
+     {:stage :engine, :wall-us 4178, :cpu-us 1493, :gap-us 2685}],
+    :off-owner-cpu-us 45699,
+    :owner-cpu-us 41133,
+    :owner-worker-map-wall-us 15412,
+    :wall-us 86832,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 31036,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 3845,
+       :overlap-upper-us 3857}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 22137,
+       :overlap-upper-us 22149}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 14499,
+       :overlap-upper-us 14511}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 13659,
+       :overlap-upper-us 13671}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 86832,
+       :overlap-upper-us 86832}]},
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 182,
+    :batch-eval-cpu-us 2596,
+    :engine-wall-us 72426}
+   {:render-frame-wall-us 112317,
+    :frame 375,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 3568,
+    :largest-exclusive-owner-spans
+    [{:stage :get-program,
+      :wall-us 60453,
+      :cpu-us 18938,
+      :gap-us 41516}
+     {:stage :pack-dense, :wall-us 18310, :cpu-us 4991, :gap-us 13319}
+     {:stage :resolve-frame,
+      :wall-us 12150,
+      :cpu-us 5517,
+      :gap-us 6632}
+     {:stage :worker-map, :wall-us 8489, :cpu-us 114, :gap-us 8375}],
+    :off-owner-cpu-us 84449,
+    :owner-cpu-us 40927,
+    :owner-worker-map-wall-us 8489,
+    :wall-us 125376,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 77317,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6346,
+       :overlap-upper-us 6352}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 73257,
+       :overlap-upper-us 73269}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 37819,
+       :overlap-upper-us 37831}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 5296,
+       :overlap-upper-us 5302}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 7406,
+       :overlap-upper-us 7417}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 59078,
+       :overlap-upper-us 59084}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2535,
+       :overlap-upper-us 2547}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 63541,
+       :overlap-upper-us 63547}]},
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 114,
+    :batch-eval-cpu-us 1133,
+    :engine-wall-us 76629}
+   {:render-frame-wall-us 23745,
+    :frame 525,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 2499,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 7681, :cpu-us 230, :gap-us 7452}
+     {:stage :scheduled-events,
+      :wall-us 6818,
+      :cpu-us 5332,
+      :gap-us 1486}
+     {:stage :render-frame, :wall-us 6433, :cpu-us 3565, :gap-us 2868}
+     {:stage :request-programs,
+      :wall-us 4996,
+      :cpu-us 58,
+      :gap-us 4938}],
+    :off-owner-cpu-us 18338,
+    :owner-cpu-us 14412,
+    :owner-worker-map-wall-us 7681,
+    :wall-us 32750,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 9945,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 15827,
+       :overlap-upper-us 15833}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6596,
+       :overlap-upper-us 6608}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6583,
+       :overlap-upper-us 6589}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 3384,
+       :overlap-upper-us 3396}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 32750,
+       :overlap-upper-us 32750}]},
+    :logical-ms 13125,
+    :owner-worker-map-cpu-us 230,
+    :batch-eval-cpu-us 1011,
+    :engine-wall-us 8138}],
+  :slowest
+  [{:render-frame-wall-us 161581,
+    :frame 416,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 4055,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 154308, :cpu-us 111, :gap-us 154198}
+     {:stage :pack-dense, :wall-us 5084, :cpu-us 1006, :gap-us 4078}
+     {:stage :render-frame, :wall-us 817, :cpu-us 822, :gap-us -5}
+     {:stage :owner, :wall-us 697, :cpu-us 702, :gap-us -4}],
+    :off-owner-cpu-us 158253,
+    :owner-cpu-us 4282,
+    :owner-worker-map-wall-us 154308,
+    :wall-us 162535,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 23949,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 5330,
+       :overlap-upper-us 5336}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 26037,
+       :overlap-upper-us 26048}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 162535,
+       :overlap-upper-us 162535}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 154205,
+       :overlap-upper-us 154217}]},
+    :logical-ms 10400,
+    :owner-worker-map-cpu-us 111,
+    :batch-eval-cpu-us 670,
+    :engine-wall-us 154824}
+   {:render-frame-wall-us 112317,
+    :frame 375,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 3568,
+    :largest-exclusive-owner-spans
+    [{:stage :get-program,
+      :wall-us 60453,
+      :cpu-us 18938,
+      :gap-us 41516}
+     {:stage :pack-dense, :wall-us 18310, :cpu-us 4991, :gap-us 13319}
+     {:stage :resolve-frame,
+      :wall-us 12150,
+      :cpu-us 5517,
+      :gap-us 6632}
+     {:stage :worker-map, :wall-us 8489, :cpu-us 114, :gap-us 8375}],
+    :off-owner-cpu-us 84449,
+    :owner-cpu-us 40927,
+    :owner-worker-map-wall-us 8489,
+    :wall-us 125376,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 77317,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6346,
+       :overlap-upper-us 6352}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 73257,
+       :overlap-upper-us 73269}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 37819,
+       :overlap-upper-us 37831}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 5296,
+       :overlap-upper-us 5302}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 7406,
+       :overlap-upper-us 7417}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 59078,
+       :overlap-upper-us 59084}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2535,
+       :overlap-upper-us 2547}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 63541,
+       :overlap-upper-us 63547}]},
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 114,
+    :batch-eval-cpu-us 1133,
+    :engine-wall-us 76629}
+   {:render-frame-wall-us 76129,
+    :frame 584,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 25641,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 68196, :cpu-us 5904, :gap-us 62292}
+     {:stage :owner, :wall-us 13965, :cpu-us 2777, :gap-us 11188}
+     {:stage :render-frame, :wall-us 3411, :cpu-us 3207, :gap-us 204}
+     {:stage :engine, :wall-us 1475, :cpu-us 1477, :gap-us -2}],
+    :off-owner-cpu-us 73710,
+    :owner-cpu-us 17411,
+    :owner-worker-map-wall-us 68196,
+    :wall-us 91121,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 47295,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 84445,
+       :overlap-upper-us 84451}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 4155,
+       :overlap-upper-us 4160}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 39158,
+       :overlap-upper-us 39169}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 5340,
+       :overlap-upper-us 5351}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 1812,
+       :overlap-upper-us 1823}]},
+    :logical-ms 14600,
+    :owner-worker-map-cpu-us 5904,
+    :batch-eval-cpu-us 13684,
+    :engine-wall-us 69695}
+   {:render-frame-wall-us 74545,
+    :frame 226,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 4826,
+    :largest-exclusive-owner-spans
+    [{:stage :get-program,
+      :wall-us 52835,
+      :cpu-us 32422,
+      :gap-us 20413}
+     {:stage :worker-map, :wall-us 15412, :cpu-us 182, :gap-us 15230}
+     {:stage :scheduled-events,
+      :wall-us 9967,
+      :cpu-us 2944,
+      :gap-us 7023}
+     {:stage :engine, :wall-us 4178, :cpu-us 1493, :gap-us 2685}],
+    :off-owner-cpu-us 45699,
+    :owner-cpu-us 41133,
+    :owner-worker-map-wall-us 15412,
+    :wall-us 86832,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 31036,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 3845,
+       :overlap-upper-us 3857}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 22137,
+       :overlap-upper-us 22149}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 14499,
+       :overlap-upper-us 14511}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 13659,
+       :overlap-upper-us 13671}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 86832,
+       :overlap-upper-us 86832}]},
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 182,
+    :batch-eval-cpu-us 2596,
+    :engine-wall-us 72426}
+   {:render-frame-wall-us 73017,
+    :frame 417,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 2195,
+    :largest-exclusive-owner-spans
+    [{:stage :pack-dense, :wall-us 35736, :cpu-us 797, :gap-us 34939}
+     {:stage :worker-map, :wall-us 35227, :cpu-us 104, :gap-us 35123}
+     {:stage :render-frame, :wall-us 1028, :cpu-us 1032, :gap-us -4}
+     {:stage :owner, :wall-us 763, :cpu-us 767, :gap-us -4}],
+    :off-owner-cpu-us 70059,
+    :owner-cpu-us 3970,
+    :owner-worker-map-wall-us 35227,
+    :wall-us 74029,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 44530,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 36138,
+       :overlap-upper-us 36144}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 35417,
+       :overlap-upper-us 35423}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 38205,
+       :overlap-upper-us 38211}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 35130,
+       :overlap-upper-us 35142}]},
+    :logical-ms 10425,
+    :owner-worker-map-cpu-us 104,
+    :batch-eval-cpu-us 605,
+    :engine-wall-us 35699}
+   {:render-frame-wall-us 70778,
+    :frame 574,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 68280,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 68793, :cpu-us 161, :gap-us 68632}
+     {:stage :render-frame, :wall-us 649, :cpu-us 653, :gap-us -4}
+     {:stage :owner, :wall-us 589, :cpu-us 593, :gap-us -4}
+     {:stage :engine, :wall-us 535, :cpu-us 417, :gap-us 118}],
+    :off-owner-cpu-us 68763,
+    :owner-cpu-us 2936,
+    :owner-worker-map-wall-us 68793,
+    :wall-us 71699,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 67414,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 70972,
+       :overlap-upper-us 70978}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 653,
+       :overlap-upper-us 659}]},
+    :logical-ms 14350,
+    :owner-worker-map-cpu-us 161,
+    :batch-eval-cpu-us 494,
+    :engine-wall-us 69353}
+   {:render-frame-wall-us 47439,
+    :frame 376,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 2418,
+    :largest-exclusive-owner-spans
+    [{:stage :get-program, :wall-us 28747, :cpu-us 48, :gap-us 28699}
+     {:stage :worker-map, :wall-us 5446, :cpu-us 130, :gap-us 5316}
+     {:stage :spatial, :wall-us 4580, :cpu-us 527, :gap-us 4053}
+     {:stage :render-frame, :wall-us 3520, :cpu-us 3433, :gap-us 87}],
+    :off-owner-cpu-us 42813,
+    :owner-cpu-us 9138,
+    :owner-worker-map-wall-us 5446,
+    :wall-us 51951,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 38147,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2685,
+       :overlap-upper-us 2691}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 25695,
+       :overlap-upper-us 25707}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 13805,
+       :overlap-upper-us 13816}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 4293,
+       :overlap-upper-us 4298}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 3677,
+       :overlap-upper-us 3689}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 28803,
+       :overlap-upper-us 28808}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 22250,
+       :overlap-upper-us 22256}]},
+    :logical-ms 9400,
+    :owner-worker-map-cpu-us 130,
+    :batch-eval-cpu-us 500,
+    :engine-wall-us 35369}
+   {:render-frame-wall-us 36356,
+    :frame 406,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1651,
+    :largest-exclusive-owner-spans
+    [{:stage :pack-dense, :wall-us 23918, :cpu-us 21302, :gap-us 2615}
+     {:stage :owner, :wall-us 9336, :cpu-us 9325, :gap-us 10}
+     {:stage :render-frame, :wall-us 6077, :cpu-us 6081, :gap-us -4}
+     {:stage :merge-packed, :wall-us 3357, :cpu-us 88, :gap-us 3269}],
+    :off-owner-cpu-us 7540,
+    :owner-cpu-us 41097,
+    :owner-worker-map-wall-us 1718,
+    :wall-us 48637,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 7543,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 41495,
+       :overlap-upper-us 41501}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 48637,
+       :overlap-upper-us 48637}]},
+    :logical-ms 10150,
+    :owner-worker-map-cpu-us 67,
+    :batch-eval-cpu-us 717,
+    :engine-wall-us 2158}],
+  :parity
+  {:model-projection-sha256
+   "c5bbcf4973f38a608cdc4f452e8ef5b7007ef58e0657b78e8ebd52172defb12d",
+   :ordered-artdmx-sha256
+   "41670237a5198ae87f0dfb094b2688c5a3125f27a7f2f215234f84f2b1b01e92",
+   :packet-count 1200,
+   :packet-bytes 636000},
+  :frames-with-owner-park 276,
+  :worker-runqueue-us nil,
+  :worker-cpu-us
+  {:max 68280, :mean 2236, :p50 1798, :p95 3466, :p99 4967},
+  :ticks-with-cgroup-throttle 0,
+  :frames-covered-by-jfr 400,
+  :off-owner-cpu-us
+  {:max 158253, :mean 10077, :p50 6723, :p95 31448, :p99 68763},
+  :frames-with-gc-pause 0,
+  :owner-cpu-us
+  {:max 41133, :mean 3696, :p50 3071, :p95 5548, :p99 14412},
+  :mode :inline,
+  :stages-exclusive
+  {:commit-events
+   {:wall-us {:max 4794, :mean 55, :p50 30, :p95 85, :p99 233},
+    :cpu-us {:max 936, :mean 41, :p50 29, :p95 82, :p99 179},
+    :gap-us {:max 4712, :mean 13, :p50 0, :p95 1, :p99 37}},
+   :compose-fields
+   {:wall-us {:max 118, :mean 3, :p50 3, :p95 4, :p99 15},
+    :cpu-us {:max 117, :mean 3, :p50 2, :p95 3, :p99 14},
+    :gap-us {:max 2, :mean 0, :p50 0, :p95 1, :p99 1}},
+   :engine
+   {:wall-us {:max 22071, :mean 893, :p50 430, :p95 3539, :p99 10538},
+    :cpu-us {:max 6350, :mean 560, :p50 425, :p95 1181, :p99 3271},
+    :gap-us {:max 21690, :mean 333, :p50 -2, :p95 2685, :p99 6388}},
+   :get-program
+   {:wall-us {:max 60453, :mean 663, :p50 24, :p95 1283, :p99 20336},
+    :cpu-us {:max 32422, :mean 156, :p50 21, :p95 50, :p99 284},
+    :gap-us {:max 41516, :mean 507, :p50 3, :p95 1243, :p99 20292}},
+   :merge-general
+   {:wall-us {:max 1372, :mean 57, :p50 37, :p95 142, :p99 958},
+    :cpu-us {:max 1368, :mean 51, :p50 35, :p95 135, :p99 911},
+    :gap-us {:max 884, :mean 6, :p50 2, :p95 2, :p99 56}},
+   :merge-packed
+   {:wall-us {:max 18985, :mean 176, :p50 79, :p95 218, :p99 3305},
+    :cpu-us {:max 1716, :mean 89, :p50 77, :p95 192, :p99 553},
+    :gap-us {:max 18279, :mean 87, :p50 2, :p95 3, :p99 2575}},
+   :owner
+   {:wall-us {:max 25365, :mean 1188, :p50 656, :p95 4160, :p99 13965},
+    :cpu-us {:max 9325, :mean 748, :p50 660, :p95 1160, :p99 1881},
+    :gap-us {:max 24505, :mean 440, :p50 -4, :p95 2728, :p99 11188}},
+   :pack-dense
+   {:wall-us {:max 35736, :mean 634, :p50 188, :p95 880, :p99 16379},
+    :cpu-us {:max 21302, :mean 326, :p50 187, :p95 715, :p99 1006},
+    :gap-us {:max 34939, :mean 307, :p50 1, :p95 3, :p99 5535}},
+   :packet-encode
+   {:wall-us {:max 18744, :mean 105, :p50 25, :p95 67, :p99 574},
+    :cpu-us {:max 621, :mean 34, :p50 24, :p95 64, :p99 219},
+    :gap-us {:max 18634, :mean 71, :p50 0, :p95 1, :p99 2}},
+   :prepare-compiler
+   {:wall-us {:max 24609, :mean 130, :p50 6, :p95 23, :p99 3325},
+    :cpu-us {:max 192, :mean 8, :p50 5, :p95 15, :p99 50},
+    :gap-us {:max 24418, :mean 123, :p50 1, :p95 3, :p99 3309}},
+   :ramps
+   {:wall-us {:max 29564, :mean 398, :p50 5, :p95 1717, :p99 6240},
+    :cpu-us {:max 1474, :mean 28, :p50 5, :p95 80, :p99 410},
+    :gap-us {:max 29560, :mean 370, :p50 1, :p95 1690, :p99 5865}},
+   :render-frame
+   {:wall-us {:max 8257, :mean 1011, :p50 708, :p95 3474, :p99 5236},
+    :cpu-us {:max 6081, :mean 805, :p50 706, :p95 1309, :p99 2911},
+    :gap-us {:max 7386, :mean 206, :p50 -4, :p95 2192, :p99 3980}},
+   :request-programs
+   {:wall-us {:max 19426, :mean 223, :p50 17, :p95 93, :p99 4227},
+    :cpu-us {:max 120, :mean 21, :p50 17, :p95 45, :p99 93},
+    :gap-us {:max 19340, :mean 202, :p50 0, :p95 5, :p99 4133}},
+   :resolve-frame
+   {:wall-us {:max 20079, :mean 323, :p50 171, :p95 468, :p99 2836},
+    :cpu-us {:max 5517, :mean 248, :p50 177, :p95 425, :p99 1266},
+    :gap-us {:max 19889, :mean 75, :p50 -6, :p95 -2, :p99 168}},
+   :scheduled-events
+   {:wall-us {:max 25890, :mean 417, :p50 47, :p95 2731, :p99 6818},
+    :cpu-us {:max 5332, :mean 96, :p50 47, :p95 118, :p99 1263},
+    :gap-us {:max 25787, :mean 320, :p50 0, :p95 1776, :p99 5191}},
+   :send-output
+   {:wall-us {:max 3244, :mean 100, :p50 53, :p95 157, :p99 1627},
+    :cpu-us {:max 1226, :mean 70, :p50 52, :p95 138, :p99 281},
+    :gap-us {:max 3070, :mean 30, :p50 0, :p95 2, :p99 1582}},
+   :showcase-player
+   {:wall-us {:max 6117, :mean 216, :p50 40, :p95 321, :p99 4451},
+    :cpu-us {:max 407, :mean 51, :p50 38, :p95 109, :p99 247},
+    :gap-us {:max 6079, :mean 165, :p50 2, :p95 133, :p99 4357}},
+   :spatial
+   {:wall-us {:max 35042, :mean 844, :p50 92, :p95 4580, :p99 7767},
+    :cpu-us {:max 1256, :mean 110, :p50 85, :p95 193, :p99 376},
+    :gap-us {:max 34618, :mean 734, :p50 2, :p95 4078, :p99 7699}},
+   :tick-shell
+   {:wall-us {:max 157, :mean 10, :p50 7, :p95 18, :p99 78},
+    :cpu-us {:max 162, :mean 13, :p50 9, :p95 33, :p99 95},
+    :gap-us {:max -1, :mean -4, :p50 -2, :p95 -1, :p99 -1}},
+   :transport
+   {:wall-us {:max 23977, :mean 346, :p50 9, :p95 170, :p99 7608},
+    :cpu-us {:max 442, :mean 12, :p50 8, :p95 32, :p99 48},
+    :gap-us {:max 23935, :mean 334, :p50 1, :p95 110, :p99 7565}},
+   :validate-batches
+   {:wall-us {:max 22436, :mean 142, :p50 57, :p95 214, :p99 438},
+    :cpu-us {:max 399, :mean 73, :p50 55, :p95 162, :p99 286},
+    :gap-us {:max 22312, :mean 69, :p50 2, :p95 3, :p99 294}},
+   :worker-map
+   {:wall-us
+    {:max 154308, :mean 5841, :p50 3907, :p95 16903, :p99 33332},
+    :cpu-us {:max 5904, :mean 153, :p50 113, :p95 291, :p99 410},
+    :gap-us
+    {:max 154198, :mean 5688, :p50 3754, :p95 16814, :p99 32942}}},
+  :off-tick-compile-tasks [],
+  :recorded-at "2026-12-04T04:45:07.101863189Z",
+  :wall-us
+  {:max 162535, :mean 13773, :p50 9923, :p95 36216, :p99 74029},
+  :owner-runqueue-us
+  {:max 77317, :mean 6417, :p50 4163, :p95 24666, :p99 38147},
+  :gc-pause-receipts {:status :aligned},
+  :cgroup-throttle-delta
+  {:nr_periods 91, :nr_throttled 91, :throttled_usec 8329545},
+  :owner-plus-worker-cpu-us
+  {:max 71216, :mean 5932, :p50 5175, :p95 8416, :p99 42748},
+  :gc-start
+  {"G1 Young Generation" {:collections 24, :ms 1980},
+   "G1 Concurrent GC" {:collections 8, :ms 155},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :timeline
+  {:timeline :first-light,
+   :beat 27.94666666666697,
+   :bar 6.986666666666743,
+   :accepted 8,
+   :pending 0},
+  :ticks-over-25ms 51,
+  :gc-end
+  {"G1 Young Generation" {:collections 25, :ms 2054},
+   "G1 Concurrent GC" {:collections 8, :ms 155},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :owner-allocation-bytes-p50 nil}
+ {:changed-frames
+  [{:render-frame-wall-us 25085,
+    :frame 200,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 956,
+    :largest-exclusive-owner-spans
+    [{:stage :engine, :wall-us 17254, :cpu-us 662, :gap-us 16592}
+     {:stage :showcase-player,
+      :wall-us 10725,
+      :cpu-us 177,
+      :gap-us 10548}
+     {:stage :worker-map, :wall-us 4529, :cpu-us 227, :gap-us 4302}
+     {:stage :render-frame, :wall-us 2443, :cpu-us 1745, :gap-us 697}],
+    :off-owner-cpu-us 33131,
+    :owner-cpu-us 5605,
+    :owner-worker-map-wall-us 4529,
+    :wall-us 38737,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 30957,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}],
+     :events [{:status :fired} {:status :fired} {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4303,
+       :overlap-upper-us 4320}]},
+    :logical-ms 5000,
+    :owner-worker-map-cpu-us 227,
+    :batch-eval-cpu-us 172,
+    :engine-wall-us 21813}
+   {:render-frame-wall-us 9025,
+    :frame 226,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1553,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 7002, :cpu-us 110, :gap-us 6892}
+     {:stage :ramps, :wall-us 4485, :cpu-us 18, :gap-us 4467}
+     {:stage :owner, :wall-us 4426, :cpu-us 2234, :gap-us 2192}
+     {:stage :scheduled-events,
+      :wall-us 1289,
+      :cpu-us 1291,
+      :gap-us -2}],
+    :off-owner-cpu-us 13587,
+    :owner-cpu-us 5801,
+    :owner-worker-map-wall-us 7002,
+    :wall-us 19387,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 10275,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2196,
+       :overlap-upper-us 2213}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 4574,
+       :overlap-upper-us 4582}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 6893,
+       :overlap-upper-us 6909}]},
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 110,
+    :batch-eval-cpu-us 387,
+    :engine-wall-us 7409}
+   {:render-frame-wall-us 10132,
+    :frame 375,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 2287,
+    :largest-exclusive-owner-spans
+    [{:stage :scheduled-events,
+      :wall-us 4930,
+      :cpu-us 4932,
+      :gap-us -2}
+     {:stage :owner, :wall-us 3451, :cpu-us 3491, :gap-us -40}
+     {:stage :pack-dense, :wall-us 2779, :cpu-us 2777, :gap-us 3}
+     {:stage :worker-map, :wall-us 2393, :cpu-us 123, :gap-us 2270}],
+    :off-owner-cpu-us 2286,
+    :owner-cpu-us 16650,
+    :owner-worker-map-wall-us 2393,
+    :wall-us 18936,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 17,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 18936,
+       :overlap-upper-us 18936}]},
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 123,
+    :batch-eval-cpu-us 658,
+    :engine-wall-us 3263}
+   {:render-frame-wall-us 4748,
+    :frame 525,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1939,
+    :largest-exclusive-owner-spans
+    [{:stage :scheduled-events,
+      :wall-us 2926,
+      :cpu-us 2367,
+      :gap-us 559}
+     {:stage :worker-map, :wall-us 2050, :cpu-us 110, :gap-us 1940}
+     {:stage :render-frame, :wall-us 1377, :cpu-us 1385, :gap-us -8}
+     {:stage :owner, :wall-us 721, :cpu-us 727, :gap-us -6}],
+    :off-owner-cpu-us 2501,
+    :owner-cpu-us 6735,
+    :owner-worker-map-wall-us 2050,
+    :wall-us 9236,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 1008,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 9236,
+       :overlap-upper-us 9236}]},
+    :logical-ms 13125,
+    :owner-worker-map-cpu-us 110,
+    :batch-eval-cpu-us 598,
+    :engine-wall-us 2603}],
+  :slowest
+  [{:render-frame-wall-us 267631,
+    :frame 456,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 69985,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map,
+      :wall-us 185849,
+      :cpu-us 13348,
+      :gap-us 172502}
+     {:stage :engine, :wall-us 51322, :cpu-us 15476, :gap-us 35846}
+     {:stage :render-frame, :wall-us 17351, :cpu-us 9595, :gap-us 7756}
+     {:stage :resolve-frame,
+      :wall-us 7306,
+      :cpu-us 2444,
+      :gap-us 4861}],
+    :off-owner-cpu-us 228473,
+    :owner-cpu-us 47517,
+    :owner-worker-map-wall-us 185849,
+    :wall-us 275990,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 78588,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 65376,
+       :overlap-upper-us 65393}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 9024,
+       :overlap-upper-us 9041}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 82749,
+       :overlap-upper-us 82766}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 260420,
+       :overlap-upper-us 260429}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 3035,
+       :overlap-upper-us 3052}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2200,
+       :overlap-upper-us 2217}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2323,
+       :overlap-upper-us 2340}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6398,
+       :overlap-upper-us 6407}]},
+    :logical-ms 11400,
+    :owner-worker-map-cpu-us 13348,
+    :batch-eval-cpu-us 4483,
+    :engine-wall-us 237214}
+   {:render-frame-wall-us 56191,
+    :frame 445,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 8985,
+    :largest-exclusive-owner-spans
+    [{:stage :owner, :wall-us 85850, :cpu-us 36108, :gap-us 49742}
+     {:stage :commit-events,
+      :wall-us 42546,
+      :cpu-us 13499,
+      :gap-us 29047}
+     {:stage :render-frame,
+      :wall-us 21318,
+      :cpu-us 13328,
+      :gap-us 7990}
+     {:stage :pack-dense,
+      :wall-us 16717,
+      :cpu-us 4931,
+      :gap-us 11786}],
+    :off-owner-cpu-us 123688,
+    :owner-cpu-us 74833,
+    :owner-worker-map-wall-us 2129,
+    :wall-us 198521,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 121690,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 198521,
+       :overlap-upper-us 198521}]},
+    :logical-ms 11125,
+    :owner-worker-map-cpu-us 126,
+    :batch-eval-cpu-us 625,
+    :engine-wall-us 2999}
+   {:render-frame-wall-us 131698,
+    :frame 261,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 4039,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 49209, :cpu-us 10107, :gap-us 39102}
+     {:stage :engine, :wall-us 48111, :cpu-us 15533, :gap-us 32579}
+     {:stage :pack-dense, :wall-us 10856, :cpu-us 1085, :gap-us 9771}
+     {:stage :resolve-frame,
+      :wall-us 9833,
+      :cpu-us 1511,
+      :gap-us 8321}],
+    :off-owner-cpu-us 106650,
+    :owner-cpu-us 37291,
+    :owner-worker-map-wall-us 49209,
+    :wall-us 143941,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 93643,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 21562,
+       :overlap-upper-us 21579}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 6614,
+       :overlap-upper-us 6630}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 6717,
+       :overlap-upper-us 6733}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2216,
+       :overlap-upper-us 2233}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 143941,
+       :overlap-upper-us 143941}]},
+    :logical-ms 6525,
+    :owner-worker-map-cpu-us 10107,
+    :batch-eval-cpu-us 1071,
+    :engine-wall-us 106199}
+   {:render-frame-wall-us 67344,
+    :frame 243,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 6068,
+    :largest-exclusive-owner-spans
+    [{:stage :owner, :wall-us 32396, :cpu-us 13885, :gap-us 18510}
+     {:stage :tick-shell, :wall-us 27419, :cpu-us 7967, :gap-us 19452}
+     {:stage :worker-map, :wall-us 22257, :cpu-us 889, :gap-us 21368}
+     {:stage :render-frame,
+      :wall-us 9556,
+      :cpu-us 6937,
+      :gap-us 2619}],
+    :off-owner-cpu-us 100330,
+    :owner-cpu-us 39250,
+    :owner-worker-map-wall-us 22257,
+    :wall-us 139580,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 89362,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 3319,
+       :overlap-upper-us 3335}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4837,
+       :overlap-upper-us 4854}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 1010,
+       :overlap-upper-us 1027}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 12253,
+       :overlap-upper-us 12269}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 5877,
+       :overlap-upper-us 5894}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2710,
+       :overlap-upper-us 2726}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6435,
+       :overlap-upper-us 6451}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 14866,
+       :overlap-upper-us 14875}]},
+    :logical-ms 6075,
+    :owner-worker-map-cpu-us 889,
+    :batch-eval-cpu-us 2205,
+    :engine-wall-us 30723}
+   {:render-frame-wall-us 93285,
+    :frame 330,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 24696,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 70519, :cpu-us 1450, :gap-us 69068}
+     {:stage :engine, :wall-us 12449, :cpu-us 2589, :gap-us 9860}
+     {:stage :validate-batches,
+      :wall-us 5229,
+      :cpu-us 490,
+      :gap-us 4739}
+     {:stage :owner, :wall-us 3328, :cpu-us 3341, :gap-us -13}],
+    :off-owner-cpu-us 85791,
+    :owner-cpu-us 14253,
+    :owner-worker-map-wall-us 70519,
+    :wall-us 100044,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 17091,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 68629,
+       :overlap-upper-us 68646}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 100044,
+       :overlap-upper-us 100044}]},
+    :logical-ms 8250,
+    :owner-worker-map-cpu-us 1450,
+    :batch-eval-cpu-us 20444,
+    :engine-wall-us 82987}
+   {:render-frame-wall-us 52654,
+    :frame 484,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 11300,
+    :largest-exclusive-owner-spans
+    [{:stage :render-frame,
+      :wall-us 34504,
+      :cpu-us 26461,
+      :gap-us 8043}
+     {:stage :owner, :wall-us 25687, :cpu-us 4570, :gap-us 21117}
+     {:stage :resolve-frame, :wall-us 7304, :cpu-us 6686, :gap-us 617}
+     {:stage :pack-dense, :wall-us 3591, :cpu-us 3587, :gap-us 4}],
+    :off-owner-cpu-us 32387,
+    :owner-cpu-us 47956,
+    :owner-worker-map-wall-us 2744,
+    :wall-us 80344,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 29815,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 80344,
+       :overlap-upper-us 80344}]},
+    :logical-ms 12100,
+    :owner-worker-map-cpu-us 139,
+    :batch-eval-cpu-us 588,
+    :engine-wall-us 3756}
+   {:render-frame-wall-us 36204,
+    :frame 447,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 6120,
+    :largest-exclusive-owner-spans
+    [{:stage :transport, :wall-us 21893, :cpu-us 1649, :gap-us 20245}
+     {:stage :worker-map, :wall-us 9705, :cpu-us 534, :gap-us 9171}
+     {:stage :owner, :wall-us 8658, :cpu-us 8680, :gap-us -22}
+     {:stage :engine, :wall-us 7323, :cpu-us 2207, :gap-us 5116}],
+    :off-owner-cpu-us 49806,
+    :owner-cpu-us 22844,
+    :owner-worker-map-wall-us 9705,
+    :wall-us 72649,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 43243,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2202,
+       :overlap-upper-us 2219}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4742,
+       :overlap-upper-us 4759}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 1119,
+       :overlap-upper-us 1136}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 72649,
+       :overlap-upper-us 72649}]},
+    :logical-ms 11175,
+    :owner-worker-map-cpu-us 534,
+    :batch-eval-cpu-us 1635,
+    :engine-wall-us 17080}
+   {:render-frame-wall-us 39800,
+    :frame 448,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 2521,
+    :largest-exclusive-owner-spans
+    [{:stage :render-frame,
+      :wall-us 29737,
+      :cpu-us 3040,
+      :gap-us 26697}
+     {:stage :owner, :wall-us 7094, :cpu-us 7593, :gap-us -499}
+     {:stage :packet-encode, :wall-us 6159, :cpu-us 616, :gap-us 5543}
+     {:stage :pack-dense, :wall-us 4840, :cpu-us 1590, :gap-us 3250}],
+    :off-owner-cpu-us 37732,
+    :owner-cpu-us 18083,
+    :owner-worker-map-wall-us 2666,
+    :wall-us 55815,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 42913,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2179,
+       :overlap-upper-us 2196}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 55815,
+       :overlap-upper-us 55815}]},
+    :logical-ms 11200,
+    :owner-worker-map-cpu-us 142,
+    :batch-eval-cpu-us 823,
+    :engine-wall-us 3902}],
+  :parity
+  {:model-projection-sha256
+   "c5bbcf4973f38a608cdc4f452e8ef5b7007ef58e0657b78e8ebd52172defb12d",
+   :ordered-artdmx-sha256
+   "41670237a5198ae87f0dfb094b2688c5a3125f27a7f2f215234f84f2b1b01e92",
+   :packet-count 1200,
+   :packet-bytes 636000},
+  :frames-with-owner-park 134,
+  :worker-runqueue-us nil,
+  :worker-cpu-us
+  {:max 69985, :mean 2230, :p50 1946, :p95 3148, :p99 6186},
+  :ticks-with-cgroup-throttle 0,
+  :frames-covered-by-jfr 400,
+  :off-owner-cpu-us
+  {:max 228473, :mean 7969, :p50 2499, :p95 26868, :p99 85791},
+  :frames-with-gc-pause 0,
+  :owner-cpu-us
+  {:max 74833, :mean 4781, :p50 3792, :p95 7566, :p99 37291},
+  :mode :prewarmed,
+  :stages-exclusive
+  {:commit-events
+   {:wall-us {:max 42546, :mean 255, :p50 34, :p95 159, :p99 1079},
+    :cpu-us {:max 28258, :mean 154, :p50 33, :p95 150, :p99 489},
+    :gap-us {:max 29047, :mean 102, :p50 1, :p95 2, :p99 205}},
+   :compose-fields
+   {:wall-us {:max 99, :mean 4, :p50 3, :p95 6, :p99 33},
+    :cpu-us {:max 47, :mean 4, :p50 3, :p95 5, :p99 24},
+    :gap-us {:max 94, :mean 1, :p50 0, :p95 1, :p99 2}},
+   :engine
+   {:wall-us {:max 51322, :mean 1148, :p50 575, :p95 1707, :p99 17254},
+    :cpu-us {:max 15533, :mean 716, :p50 576, :p95 1042, :p99 2838},
+    :gap-us {:max 35846, :mean 432, :p50 -3, :p95 194, :p99 16592}},
+   :get-program
+   {:wall-us {:max 18926, :mean 337, :p50 37, :p95 1919, :p99 6259},
+    :cpu-us {:max 314, :mean 41, :p50 33, :p95 95, :p99 163},
+    :gap-us {:max 18900, :mean 296, :p50 4, :p95 1826, :p99 6126}},
+   :merge-general
+   {:wall-us {:max 3709, :mean 59, :p50 54, :p95 137, :p99 372},
+    :cpu-us {:max 722, :mean 49, :p50 50, :p95 134, :p99 367},
+    :gap-us {:max 3126, :mean 10, :p50 3, :p95 3, :p99 42}},
+   :merge-packed
+   {:wall-us {:max 16138, :mean 102, :p50 50, :p95 157, :p99 269},
+    :cpu-us {:max 897, :mean 61, :p50 47, :p95 155, :p99 267},
+    :gap-us {:max 15241, :mean 41, :p50 3, :p95 4, :p99 36}},
+   :owner
+   {:wall-us {:max 85850, :mean 1437, :p50 799, :p95 3082, :p99 8658},
+    :cpu-us {:max 36108, :mean 1082, :p50 797, :p95 1658, :p99 7593},
+    :gap-us {:max 49742, :mean 355, :p50 -6, :p95 497, :p99 6052}},
+   :pack-dense
+   {:wall-us {:max 24604, :mean 590, :p50 256, :p95 1123, :p99 7153},
+    :cpu-us {:max 6735, :mean 345, :p50 254, :p95 778, :p99 2777},
+    :gap-us {:max 22986, :mean 246, :p50 1, :p95 19, :p99 6092}},
+   :packet-encode
+   {:wall-us {:max 6261, :mean 81, :p50 31, :p95 100, :p99 423},
+    :cpu-us {:max 1123, :mean 46, :p50 30, :p95 99, :p99 379},
+    :gap-us {:max 5543, :mean 35, :p50 1, :p95 1, :p99 15}},
+   :prepare-compiler
+   {:wall-us {:max 19957, :mean 220, :p50 8, :p95 98, :p99 5638},
+    :cpu-us {:max 382, :mean 10, :p50 6, :p95 20, :p99 69},
+    :gap-us {:max 19936, :mean 210, :p50 2, :p95 17, :p99 5570}},
+   :ramps
+   {:wall-us {:max 20011, :mean 132, :p50 4, :p95 111, :p99 3726},
+    :cpu-us {:max 885, :mean 25, :p50 3, :p95 97, :p99 265},
+    :gap-us {:max 19126, :mean 107, :p50 1, :p95 10, :p99 3707}},
+   :render-frame
+   {:wall-us {:max 34504, :mean 1622, :p50 953, :p95 4019, :p99 19594},
+    :cpu-us {:max 26461, :mean 1193, :p50 947, :p95 2105, :p99 5469},
+    :gap-us {:max 26697, :mean 429, :p50 -6, :p95 2343, :p99 8043}},
+   :request-programs
+   {:wall-us {:max 9392, :mean 94, :p50 18, :p95 64, :p99 1582},
+    :cpu-us {:max 277, :mean 23, :p50 18, :p95 57, :p99 124},
+    :gap-us {:max 9193, :mean 71, :p50 1, :p95 2, :p99 1463}},
+   :resolve-frame
+   {:wall-us {:max 17815, :mean 404, :p50 205, :p95 731, :p99 7304},
+    :cpu-us {:max 6686, :mean 285, :p50 214, :p95 491, :p99 1515},
+    :gap-us {:max 17571, :mean 119, :p50 -9, :p95 -2, :p99 3136}},
+   :scheduled-events
+   {:wall-us {:max 12471, :mean 199, :p50 65, :p95 204, :p99 3074},
+    :cpu-us {:max 4932, :mean 110, :p50 65, :p95 194, :p99 1111},
+    :gap-us {:max 12384, :mean 89, :p50 0, :p95 2, :p99 2667}},
+   :send-output
+   {:wall-us {:max 24057, :mean 257, :p50 50, :p95 269, :p99 2186},
+    :cpu-us {:max 1188, :mean 80, :p50 49, :p95 201, :p99 408},
+    :gap-us {:max 24008, :mean 177, :p50 1, :p95 17, :p99 1990}},
+   :showcase-player
+   {:wall-us {:max 17660, :mean 334, :p50 53, :p95 1859, :p99 5319},
+    :cpu-us {:max 1548, :mean 78, :p50 49, :p95 209, :p99 516},
+    :gap-us {:max 17560, :mean 256, :p50 2, :p95 1722, :p99 4990}},
+   :spatial
+   {:wall-us {:max 21832, :mean 507, :p50 111, :p95 1368, :p99 6066},
+    :cpu-us {:max 1361, :mean 148, :p50 107, :p95 321, :p99 634},
+    :gap-us {:max 21642, :mean 360, :p50 2, :p95 1162, :p99 5768}},
+   :tick-shell
+   {:wall-us {:max 27419, :mean 80, :p50 7, :p95 18, :p99 129},
+    :cpu-us {:max 7967, :mean 34, :p50 9, :p95 31, :p99 142},
+    :gap-us {:max 19452, :mean 45, :p50 -2, :p95 -1, :p99 -1}},
+   :transport
+   {:wall-us {:max 21893, :mean 122, :p50 8, :p95 29, :p99 2831},
+    :cpu-us {:max 1649, :mean 14, :p50 7, :p95 18, :p99 88},
+    :gap-us {:max 20245, :mean 108, :p50 1, :p95 2, :p99 2818}},
+   :validate-batches
+   {:wall-us {:max 5229, :mean 112, :p50 66, :p95 196, :p99 650},
+    :cpu-us {:max 2254, :mean 88, :p50 63, :p95 188, :p99 490},
+    :gap-us {:max 4739, :mean 24, :p50 3, :p95 5, :p99 14}},
+   :worker-map
+   {:wall-us
+    {:max 185849, :mean 4653, :p50 2380, :p95 16153, :p99 30115},
+    :cpu-us {:max 13348, :mean 195, :p50 111, :p95 313, :p99 637},
+    :gap-us
+    {:max 172502, :mean 4458, :p50 2208, :p95 15958, :p99 30008}}},
+  :off-tick-compile-tasks
+  [{:after-tick 0, :tasks 25, :cpu-ns 236581759, :wall-ns 733682782}
+   {:after-tick 1, :tasks 1, :cpu-ns 734477, :wall-ns 738561}
+   {:after-tick 77, :tasks 1, :cpu-ns 251653, :wall-ns 253419}
+   {:after-tick 227, :tasks 1, :cpu-ns 292045, :wall-ns 294003}
+   {:after-tick 376, :tasks 1, :cpu-ns 474531, :wall-ns 477515}],
+  :recorded-at "2026-12-04T04:45:17.305731892Z",
+  :wall-us
+  {:max 275990, :mean 12750, :p50 6719, :p95 31446, :p99 100044},
+  :owner-runqueue-us
+  {:max 121690, :mean 5559, :p50 1923, :p95 22790, :p99 43243},
+  :gc-pause-receipts {:status :aligned},
+  :cgroup-throttle-delta
+  {:nr_periods 96, :nr_throttled 92, :throttled_usec 7368531},
+  :owner-plus-worker-cpu-us
+  {:max 117503, :mean 7011, :p50 5769, :p95 10442, :p99 41330},
+  :gc-start
+  {"G1 Young Generation" {:collections 25, :ms 2054},
+   "G1 Concurrent GC" {:collections 8, :ms 155},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :timeline
+  {:timeline :first-light,
+   :beat 27.94666666666697,
+   :bar 6.986666666666743,
+   :accepted 8,
+   :pending 0},
+  :ticks-over-25ms 38,
+  :gc-end
+  {"G1 Young Generation" {:collections 27, :ms 2338},
+   "G1 Concurrent GC" {:collections 8, :ms 155},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :owner-allocation-bytes-p50 nil}
+ {:changed-frames
+  [{:render-frame-wall-us 9816,
+    :frame 200,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1484,
+    :largest-exclusive-owner-spans
+    [{:stage :prepare-compiler,
+      :wall-us 4495,
+      :cpu-us 40,
+      :gap-us 4455}
+     {:stage :showcase-player, :wall-us 2610, :cpu-us 81, :gap-us 2529}
+     {:stage :render-frame, :wall-us 1750, :cpu-us 1767, :gap-us -16}
+     {:stage :worker-map, :wall-us 1640, :cpu-us 423, :gap-us 1217}],
+    :off-owner-cpu-us 8179,
+    :owner-cpu-us 6415,
+    :owner-worker-map-wall-us 1640,
+    :wall-us 14594,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 6969,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}],
+     :events [{:status :fired} {:status :fired} {:status :fired}]},
+    :jfr {:gc [], :other []},
+    :logical-ms 5000,
+    :owner-worker-map-cpu-us 423,
+    :batch-eval-cpu-us 237,
+    :engine-wall-us 2504}
+   {:render-frame-wall-us 37760,
+    :frame 226,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 4828,
+    :largest-exclusive-owner-spans
+    [{:stage :spatial, :wall-us 23234, :cpu-us 121, :gap-us 23113}
+     {:stage :worker-map, :wall-us 10779, :cpu-us 228, :gap-us 10551}
+     {:stage :scheduled-events,
+      :wall-us 5520,
+      :cpu-us 3413,
+      :gap-us 2107}
+     {:stage :packet-encode, :wall-us 5038, :cpu-us 61, :gap-us 4977}],
+    :off-owner-cpu-us 40731,
+    :owner-cpu-us 10214,
+    :owner-worker-map-wall-us 10779,
+    :wall-us 50945,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 36175,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 8261,
+       :overlap-upper-us 8267}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 23200,
+       :overlap-upper-us 23213}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 18654,
+       :overlap-upper-us 18660}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 5589,
+       :overlap-upper-us 5602}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 3835,
+       :overlap-upper-us 3848}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6465,
+       :overlap-upper-us 6472}]},
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 228,
+    :batch-eval-cpu-us 2249,
+    :engine-wall-us 11617}
+   {:render-frame-wall-us 48905,
+    :frame 375,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 5883,
+    :largest-exclusive-owner-spans
+    [{:stage :resolve-frame,
+      :wall-us 14237,
+      :cpu-us 6251,
+      :gap-us 7986}
+     {:stage :pack-dense, :wall-us 11052, :cpu-us 6782, :gap-us 4271}
+     {:stage :worker-map, :wall-us 10710, :cpu-us 244, :gap-us 10466}
+     {:stage :owner, :wall-us 7269, :cpu-us 3756, :gap-us 3513}],
+    :off-owner-cpu-us 35495,
+    :owner-cpu-us 26970,
+    :owner-worker-map-wall-us 10710,
+    :wall-us 62465,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 27425,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 62465,
+       :overlap-upper-us 62465}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2273,
+       :overlap-upper-us 2286}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2381,
+       :overlap-upper-us 2394}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4550,
+       :overlap-upper-us 4562}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 1150,
+       :overlap-upper-us 1162}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 8159,
+       :overlap-upper-us 8165}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 9451,
+       :overlap-upper-us 9464}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 9078,
+       :overlap-upper-us 9090}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 32573,
+       :overlap-upper-us 32579}]},
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 244,
+    :batch-eval-cpu-us 1657,
+    :engine-wall-us 15228}
+   {:render-frame-wall-us 27397,
+    :frame 525,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 4233,
+    :largest-exclusive-owner-spans
+    [{:stage :scheduled-events,
+      :wall-us 12905,
+      :cpu-us 8175,
+      :gap-us 4730}
+     {:stage :worker-map, :wall-us 9099, :cpu-us 530, :gap-us 8569}
+     {:stage :ramps, :wall-us 7295, :cpu-us 2093, :gap-us 5202}
+     {:stage :spatial, :wall-us 4476, :cpu-us 183, :gap-us 4294}],
+    :off-owner-cpu-us 29774,
+    :owner-cpu-us 22411,
+    :owner-worker-map-wall-us 9099,
+    :wall-us 52185,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 20638,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 3452,
+       :overlap-upper-us 3465}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 8276,
+       :overlap-upper-us 8283}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2324,
+       :overlap-upper-us 2337}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4988,
+       :overlap-upper-us 5000}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 25806,
+       :overlap-upper-us 25813}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 8650,
+       :overlap-upper-us 8662}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 16459,
+       :overlap-upper-us 16465}]},
+    :logical-ms 13125,
+    :owner-worker-map-cpu-us 530,
+    :batch-eval-cpu-us 1153,
+    :engine-wall-us 16479}],
+  :slowest
+  [{:render-frame-wall-us 170575,
+    :frame 404,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 2519,
+    :largest-exclusive-owner-spans
+    [{:stage :spatial, :wall-us 153071, :cpu-us 459, :gap-us 152613}
+     {:stage :worker-map, :wall-us 10574, :cpu-us 198, :gap-us 10376}
+     {:stage :pack-dense, :wall-us 3535, :cpu-us 792, :gap-us 2743}
+     {:stage :owner, :wall-us 1383, :cpu-us 1392, :gap-us -9}],
+    :off-owner-cpu-us 165716,
+    :owner-cpu-us 6668,
+    :owner-worker-map-wall-us 10574,
+    :wall-us 172384,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 7962,
+    :changes nil,
+    :jfr
+    {:gc
+     [{:gc-id 29, :overlap-lower-us 149343, :overlap-upper-us 149356}],
+     :other
+     [{:type "jdk.ExecuteVMOperation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 149399,
+       :overlap-upper-us 149411}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4120,
+       :overlap-upper-us 4133}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 6259,
+       :overlap-upper-us 6272}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2594,
+       :overlap-upper-us 2607}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 172384,
+       :overlap-upper-us 172384}]},
+    :logical-ms 10100,
+    :owner-worker-map-cpu-us 198,
+    :batch-eval-cpu-us 1135,
+    :engine-wall-us 11575}
+   {:render-frame-wall-us 48905,
+    :frame 375,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 5883,
+    :largest-exclusive-owner-spans
+    [{:stage :resolve-frame,
+      :wall-us 14237,
+      :cpu-us 6251,
+      :gap-us 7986}
+     {:stage :pack-dense, :wall-us 11052, :cpu-us 6782, :gap-us 4271}
+     {:stage :worker-map, :wall-us 10710, :cpu-us 244, :gap-us 10466}
+     {:stage :owner, :wall-us 7269, :cpu-us 3756, :gap-us 3513}],
+    :off-owner-cpu-us 35495,
+    :owner-cpu-us 26970,
+    :owner-worker-map-wall-us 10710,
+    :wall-us 62465,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 27425,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 62465,
+       :overlap-upper-us 62465}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2273,
+       :overlap-upper-us 2286}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2381,
+       :overlap-upper-us 2394}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4550,
+       :overlap-upper-us 4562}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 1150,
+       :overlap-upper-us 1162}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 8159,
+       :overlap-upper-us 8165}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 9451,
+       :overlap-upper-us 9464}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 9078,
+       :overlap-upper-us 9090}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 32573,
+       :overlap-upper-us 32579}]},
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 244,
+    :batch-eval-cpu-us 1657,
+    :engine-wall-us 15228}
+   {:render-frame-wall-us 27397,
+    :frame 525,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 4233,
+    :largest-exclusive-owner-spans
+    [{:stage :scheduled-events,
+      :wall-us 12905,
+      :cpu-us 8175,
+      :gap-us 4730}
+     {:stage :worker-map, :wall-us 9099, :cpu-us 530, :gap-us 8569}
+     {:stage :ramps, :wall-us 7295, :cpu-us 2093, :gap-us 5202}
+     {:stage :spatial, :wall-us 4476, :cpu-us 183, :gap-us 4294}],
+    :off-owner-cpu-us 29774,
+    :owner-cpu-us 22411,
+    :owner-worker-map-wall-us 9099,
+    :wall-us 52185,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 20638,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 3452,
+       :overlap-upper-us 3465}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 8276,
+       :overlap-upper-us 8283}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2324,
+       :overlap-upper-us 2337}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4988,
+       :overlap-upper-us 5000}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 25806,
+       :overlap-upper-us 25813}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 8650,
+       :overlap-upper-us 8662}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 16459,
+       :overlap-upper-us 16465}]},
+    :logical-ms 13125,
+    :owner-worker-map-cpu-us 530,
+    :batch-eval-cpu-us 1153,
+    :engine-wall-us 16479}
+   {:render-frame-wall-us 37760,
+    :frame 226,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 4828,
+    :largest-exclusive-owner-spans
+    [{:stage :spatial, :wall-us 23234, :cpu-us 121, :gap-us 23113}
+     {:stage :worker-map, :wall-us 10779, :cpu-us 228, :gap-us 10551}
+     {:stage :scheduled-events,
+      :wall-us 5520,
+      :cpu-us 3413,
+      :gap-us 2107}
+     {:stage :packet-encode, :wall-us 5038, :cpu-us 61, :gap-us 4977}],
+    :off-owner-cpu-us 40731,
+    :owner-cpu-us 10214,
+    :owner-worker-map-wall-us 10779,
+    :wall-us 50945,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 36175,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 8261,
+       :overlap-upper-us 8267}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 23200,
+       :overlap-upper-us 23213}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 18654,
+       :overlap-upper-us 18660}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 5589,
+       :overlap-upper-us 5602}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 3835,
+       :overlap-upper-us 3848}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6465,
+       :overlap-upper-us 6472}]},
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 228,
+    :batch-eval-cpu-us 2249,
+    :engine-wall-us 11617}
+   {:render-frame-wall-us 48185,
+    :frame 376,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 7068,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 28628, :cpu-us 316, :gap-us 28312}
+     {:stage :get-program, :wall-us 5736, :cpu-us 69, :gap-us 5667}
+     {:stage :render-frame, :wall-us 5345, :cpu-us 4965, :gap-us 380}
+     {:stage :prepare-compiler,
+      :wall-us 3503,
+      :cpu-us 72,
+      :gap-us 3431}],
+    :off-owner-cpu-us 39806,
+    :owner-cpu-us 10108,
+    :owner-worker-map-wall-us 28628,
+    :wall-us 49914,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 12329,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 18177,
+       :overlap-upper-us 18184}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 30148,
+       :overlap-upper-us 30154}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2278,
+       :overlap-upper-us 2290}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 21099,
+       :overlap-upper-us 21112}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 3030,
+       :overlap-upper-us 3043}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 8000,
+       :overlap-upper-us 8006}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2448,
+       :overlap-upper-us 2460}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6583,
+       :overlap-upper-us 6596}]},
+    :logical-ms 9400,
+    :owner-worker-map-cpu-us 316,
+    :batch-eval-cpu-us 2304,
+    :engine-wall-us 35151}
+   {:render-frame-wall-us 26922,
+    :frame 511,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 2013,
+    :largest-exclusive-owner-spans
+    [{:stage :render-frame, :wall-us 10444, :cpu-us 6283, :gap-us 4160}
+     {:stage :owner, :wall-us 9579, :cpu-us 7193, :gap-us 2385}
+     {:stage :worker-map, :wall-us 7609, :cpu-us 125, :gap-us 7484}
+     {:stage :transport, :wall-us 4530, :cpu-us 104, :gap-us 4427}],
+    :off-owner-cpu-us 24165,
+    :owner-cpu-us 20410,
+    :owner-worker-map-wall-us 7609,
+    :wall-us 44574,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 23665,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 44574,
+       :overlap-upper-us 44574}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 1773,
+       :overlap-upper-us 1786}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 4453,
+       :overlap-upper-us 4466}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6529,
+       :overlap-upper-us 6542}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6965,
+       :overlap-upper-us 6978}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 5910,
+       :overlap-upper-us 5923}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 3081,
+       :overlap-upper-us 3094}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2417,
+       :overlap-upper-us 2424}]},
+    :logical-ms 12775,
+    :owner-worker-map-cpu-us 125,
+    :batch-eval-cpu-us 533,
+    :engine-wall-us 9290}
+   {:render-frame-wall-us 20163,
+    :frame 574,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 5243,
+    :largest-exclusive-owner-spans
+    [{:stage :showcase-player,
+      :wall-us 22788,
+      :cpu-us 123,
+      :gap-us 22665}
+     {:stage :worker-map, :wall-us 16886, :cpu-us 278, :gap-us 16609}
+     {:stage :engine, :wall-us 1139, :cpu-us 1147, :gap-us -8}
+     {:stage :render-frame, :wall-us 1105, :cpu-us 1114, :gap-us -9}],
+    :off-owner-cpu-us 39267,
+    :owner-cpu-us 4899,
+    :owner-worker-map-wall-us 16886,
+    :wall-us 44166,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 22660,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 44166,
+       :overlap-upper-us 44166}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 8814,
+       :overlap-upper-us 8827}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 6166,
+       :overlap-upper-us 6179}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 11304,
+       :overlap-upper-us 11310}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 11551,
+       :overlap-upper-us 11564}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 17266,
+       :overlap-upper-us 17272}]},
+    :logical-ms 14350,
+    :owner-worker-map-cpu-us 278,
+    :batch-eval-cpu-us 451,
+    :engine-wall-us 18081}
+   {:render-frame-wall-us 41532,
+    :frame 396,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 3026,
+    :largest-exclusive-owner-spans
+    [{:stage :merge-general,
+      :wall-us 29303,
+      :cpu-us 2460,
+      :gap-us 26843}
+     {:stage :worker-map, :wall-us 6625, :cpu-us 153, :gap-us 6472}
+     {:stage :spatial, :wall-us 1921, :cpu-us 181, :gap-us 1740}
+     {:stage :render-frame, :wall-us 1096, :cpu-us 1107, :gap-us -11}],
+    :off-owner-cpu-us 35032,
+    :owner-cpu-us 7601,
+    :owner-worker-map-wall-us 6625,
+    :wall-us 42633,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 31687,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2214,
+       :overlap-upper-us 2227}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2808,
+       :overlap-upper-us 2820}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 9041,
+       :overlap-upper-us 9047}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2767,
+       :overlap-upper-us 2780}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2343,
+       :overlap-upper-us 2356}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 42633,
+       :overlap-upper-us 42633}]},
+    :logical-ms 9900,
+    :owner-worker-map-cpu-us 153,
+    :batch-eval-cpu-us 1171,
+    :engine-wall-us 7659}],
+  :parity
+  {:model-projection-sha256
+   "c5bbcf4973f38a608cdc4f452e8ef5b7007ef58e0657b78e8ebd52172defb12d",
+   :ordered-artdmx-sha256
+   "41670237a5198ae87f0dfb094b2688c5a3125f27a7f2f215234f84f2b1b01e92",
+   :packet-count 1200,
+   :packet-bytes 636000},
+  :frames-with-owner-park 256,
+  :worker-runqueue-us nil,
+  :worker-cpu-us
+  {:max 12031, :mean 2738, :p50 2596, :p95 4039, :p99 5547},
+  :ticks-with-cgroup-throttle 0,
+  :frames-covered-by-jfr 400,
+  :off-owner-cpu-us
+  {:max 165716, :mean 9543, :p50 6247, :p95 29774, :p99 35939},
+  :frames-with-gc-pause 1,
+  :owner-cpu-us
+  {:max 26970, :mean 4977, :p50 4628, :p95 7114, :p99 10108},
+  :mode :prewarmed,
+  :stages-exclusive
+  {:commit-events
+   {:wall-us {:max 19087, :mean 179, :p50 46, :p95 233, :p99 3382},
+    :cpu-us {:max 439, :mean 59, :p50 45, :p95 130, :p99 262},
+    :gap-us {:max 18976, :mean 120, :p50 1, :p95 4, :p99 3240}},
+   :compose-fields
+   {:wall-us {:max 523, :mean 6, :p50 4, :p95 6, :p99 59},
+    :cpu-us {:max 521, :mean 6, :p50 3, :p95 5, :p99 54},
+    :gap-us {:max 54, :mean 1, :p50 1, :p95 1, :p99 2}},
+   :engine
+   {:wall-us {:max 25767, :mean 1025, :p50 676, :p95 3040, :p99 4936},
+    :cpu-us {:max 4149, :mean 767, :p50 671, :p95 1426, :p99 2958},
+    :gap-us {:max 24902, :mean 258, :p50 -4, :p95 942, :p99 3999}},
+   :get-program
+   {:wall-us {:max 22766, :mean 545, :p50 47, :p95 2628, :p99 17330},
+    :cpu-us {:max 684, :mean 52, :p50 42, :p95 108, :p99 272},
+    :gap-us {:max 22704, :mean 492, :p50 5, :p95 2583, :p99 17269}},
+   :merge-general
+   {:wall-us {:max 29303, :mean 209, :p50 59, :p95 201, :p99 2062},
+    :cpu-us {:max 3115, :mean 79, :p50 56, :p95 190, :p99 1190},
+    :gap-us {:max 26843, :mean 130, :p50 3, :p95 4, :p99 721}},
+   :merge-packed
+   {:wall-us {:max 23374, :mean 237, :p50 158, :p95 332, :p99 1444},
+    :cpu-us {:max 1874, :mean 159, :p50 153, :p95 306, :p99 712},
+    :gap-us {:max 21500, :mean 77, :p50 3, :p95 7, :p99 699}},
+   :owner
+   {:wall-us {:max 24771, :mean 1304, :p50 940, :p95 2444, :p99 7178},
+    :cpu-us {:max 7193, :mean 1022, :p50 942, :p95 1471, :p99 2255},
+    :gap-us {:max 22757, :mean 283, :p50 -8, :p95 1324, :p99 5596}},
+   :pack-dense
+   {:wall-us {:max 25607, :mean 820, :p50 324, :p95 3535, :p99 7774},
+    :cpu-us {:max 6782, :mean 430, :p50 320, :p95 872, :p99 1764},
+    :gap-us {:max 24906, :mean 390, :p50 2, :p95 2743, :p99 5282}},
+   :packet-encode
+   {:wall-us {:max 5038, :mean 120, :p50 34, :p95 109, :p99 4088},
+    :cpu-us {:max 264, :mean 39, :p50 33, :p95 75, :p99 151},
+    :gap-us {:max 4977, :mean 81, :p50 1, :p95 3, :p99 3980}},
+   :prepare-compiler
+   {:wall-us {:max 5882, :mean 118, :p50 11, :p95 129, :p99 3503},
+    :cpu-us {:max 461, :mean 13, :p50 9, :p95 26, :p99 122},
+    :gap-us {:max 5856, :mean 105, :p50 2, :p95 35, :p99 3431}},
+   :ramps
+   {:wall-us {:max 7295, :mean 51, :p50 8, :p95 129, :p99 275},
+    :cpu-us {:max 2093, :mean 31, :p50 6, :p95 113, :p99 222},
+    :gap-us {:max 5202, :mean 20, :p50 1, :p95 3, :p99 116}},
+   :render-frame
+   {:wall-us {:max 22170, :mean 1415, :p50 1073, :p95 2998, :p99 6196},
+    :cpu-us {:max 6283, :mean 1187, :p50 1070, :p95 1826, :p99 3076},
+    :gap-us {:max 20677, :mean 228, :p50 -8, :p95 1077, :p99 4160}},
+   :request-programs
+   {:wall-us {:max 19434, :mean 154, :p50 23, :p95 132, :p99 4478},
+    :cpu-us {:max 258, :mean 28, :p50 22, :p95 64, :p99 148},
+    :gap-us {:max 19376, :mean 126, :p50 1, :p95 2, :p99 4454}},
+   :resolve-frame
+   {:wall-us {:max 20090, :mean 430, :p50 273, :p95 682, :p99 2790},
+    :cpu-us {:max 6251, :mean 333, :p50 283, :p95 587, :p99 1326},
+    :gap-us {:max 19825, :mean 97, :p50 -9, :p95 4, :p99 1999}},
+   :scheduled-events
+   {:wall-us {:max 12905, :mean 243, :p50 77, :p95 274, :p99 4807},
+    :cpu-us {:max 8175, :mean 134, :p50 77, :p95 212, :p99 402},
+    :gap-us {:max 10938, :mean 109, :p50 0, :p95 5, :p99 3675}},
+   :send-output
+   {:wall-us {:max 26215, :mean 396, :p50 84, :p95 818, :p99 5589},
+    :cpu-us {:max 630, :mean 103, :p50 82, :p95 217, :p99 418},
+    :gap-us {:max 26142, :mean 293, :p50 1, :p95 604, :p99 5216}},
+   :showcase-player
+   {:wall-us {:max 24243, :mean 790, :p50 59, :p95 3559, :p99 20624},
+    :cpu-us {:max 344, :mean 73, :p50 54, :p95 177, :p99 303},
+    :gap-us {:max 24116, :mean 717, :p50 4, :p95 3451, :p99 20515}},
+   :spatial
+   {:wall-us {:max 153071, :mean 973, :p50 127, :p95 1934, :p99 22702},
+    :cpu-us {:max 974, :mean 153, :p50 122, :p95 295, :p99 506},
+    :gap-us {:max 152613, :mean 820, :p50 3, :p95 1755, :p99 22531}},
+   :tick-shell
+   {:wall-us {:max 132, :mean 14, :p50 12, :p95 21, :p99 72},
+    :cpu-us {:max 136, :mean 18, :p50 15, :p95 36, :p99 81},
+    :gap-us {:max 31, :mean -4, :p50 -3, :p95 -2, :p99 -1}},
+   :transport
+   {:wall-us {:max 4530, :mean 55, :p50 13, :p95 22, :p99 1740},
+    :cpu-us {:max 639, :mean 15, :p50 12, :p95 20, :p99 74},
+    :gap-us {:max 4427, :mean 39, :p50 1, :p95 2, :p99 1683}},
+   :validate-batches
+   {:wall-us {:max 4172, :mean 126, :p50 80, :p95 249, :p99 547},
+    :cpu-us {:max 1030, :mean 104, :p50 77, :p95 236, :p99 370},
+    :gap-us {:max 4049, :mean 21, :p50 3, :p95 5, :p99 10}},
+   :worker-map
+   {:wall-us
+    {:max 29508, :mean 5311, :p50 3549, :p95 14300, :p99 28050},
+    :cpu-us {:max 844, :mean 172, :p50 148, :p95 336, :p99 465},
+    :gap-us
+    {:max 29395, :mean 5139, :p50 3368, :p95 14093, :p99 27929}}},
+  :off-tick-compile-tasks
+  [{:after-tick 0, :tasks 25, :cpu-ns 463253668, :wall-ns 740443432}
+   {:after-tick 1, :tasks 1, :cpu-ns 1273390, :wall-ns 1285747}
+   {:after-tick 77, :tasks 1, :cpu-ns 269661, :wall-ns 271496}
+   {:after-tick 227, :tasks 1, :cpu-ns 470847, :wall-ns 474559}
+   {:after-tick 376, :tasks 1, :cpu-ns 381615, :wall-ns 385042}],
+  :recorded-at "2026-12-04T04:46:35.567792929Z",
+  :wall-us
+  {:max 172384, :mean 14521, :p50 11078, :p95 34347, :p99 49914},
+  :owner-runqueue-us
+  {:max 36175, :mean 6320, :p50 4022, :p95 24242, :p99 29680},
+  :gc-pause-receipts {:status :aligned},
+  :cgroup-throttle-delta
+  {:nr_periods 102, :nr_throttled 102, :throttled_usec 8841140},
+  :owner-plus-worker-cpu-us
+  {:max 32853, :mean 7715, :p50 7308, :p95 10624, :p99 17176},
+  :gc-start
+  {"G1 Young Generation" {:collections 24, :ms 2303},
+   "G1 Concurrent GC" {:collections 8, :ms 193},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :timeline
+  {:timeline :first-light,
+   :beat 27.94666666666697,
+   :bar 6.986666666666743,
+   :accepted 8,
+   :pending 0},
+  :ticks-over-25ms 52,
+  :gc-end
+  {"G1 Young Generation" {:collections 26, :ms 2509},
+   "G1 Concurrent GC" {:collections 8, :ms 193},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :owner-allocation-bytes-p50 nil}
+ {:changed-frames
+  [{:render-frame-wall-us 29115,
+    :frame 200,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 687,
+    :largest-exclusive-owner-spans
+    [{:stage :merge-packed, :wall-us 25625, :cpu-us 60, :gap-us 25565}
+     {:stage :owner, :wall-us 2404, :cpu-us 2412, :gap-us -8}
+     {:stage :render-frame, :wall-us 1063, :cpu-us 1175, :gap-us -113}
+     {:stage :worker-map, :wall-us 740, :cpu-us 53, :gap-us 688}],
+    :off-owner-cpu-us 26247,
+    :owner-cpu-us 5743,
+    :owner-worker-map-wall-us 740,
+    :wall-us 31990,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 26250,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}],
+     :events [{:status :fired} {:status :fired} {:status :fired}]},
+    :jfr {:gc [], :other []},
+    :logical-ms 5000,
+    :owner-worker-map-cpu-us 53,
+    :batch-eval-cpu-us 142,
+    :engine-wall-us 1195}
+   {:render-frame-wall-us 47231,
+    :frame 226,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1191,
+    :largest-exclusive-owner-spans
+    [{:stage :get-program,
+      :wall-us 39717,
+      :cpu-us 19961,
+      :gap-us 19755}
+     {:stage :ramps, :wall-us 20757, :cpu-us 22, :gap-us 20734}
+     {:stage :owner, :wall-us 6268, :cpu-us 2269, :gap-us 3999}
+     {:stage :worker-map, :wall-us 4618, :cpu-us 110, :gap-us 4508}],
+    :off-owner-cpu-us 48991,
+    :owner-cpu-us 29632,
+    :owner-worker-map-wall-us 4618,
+    :wall-us 78624,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 45398,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4514,
+       :overlap-upper-us 4524}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2419,
+       :overlap-upper-us 2429}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 3834,
+       :overlap-upper-us 3844}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 78624,
+       :overlap-upper-us 78624}]},
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 110,
+    :batch-eval-cpu-us 295,
+    :engine-wall-us 44801}
+   {:render-frame-wall-us 36141,
+    :frame 375,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1497,
+    :largest-exclusive-owner-spans
+    [{:stage :get-program,
+      :wall-us 30936,
+      :cpu-us 11735,
+      :gap-us 19201}
+     {:stage :owner, :wall-us 1725, :cpu-us 1730, :gap-us -5}
+     {:stage :worker-map, :wall-us 1543, :cpu-us 61, :gap-us 1482}
+     {:stage :scheduled-events,
+      :wall-us 1466,
+      :cpu-us 1469,
+      :gap-us -2}],
+    :off-owner-cpu-us 20684,
+    :owner-cpu-us 18952,
+    :owner-worker-map-wall-us 1543,
+    :wall-us 39635,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 20634,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 39635,
+       :overlap-upper-us 39635}]},
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 61,
+    :batch-eval-cpu-us 437,
+    :engine-wall-us 33030}
+   {:render-frame-wall-us 35862,
+    :frame 525,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 3300,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 30428, :cpu-us 419, :gap-us 30009}
+     {:stage :engine, :wall-us 3245, :cpu-us 626, :gap-us 2619}
+     {:stage :render-frame, :wall-us 1266, :cpu-us 1271, :gap-us -5}
+     {:stage :owner, :wall-us 757, :cpu-us 761, :gap-us -4}],
+    :off-owner-cpu-us 32631,
+    :owner-cpu-us 4751,
+    :owner-worker-map-wall-us 30428,
+    :wall-us 37381,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 5102,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 1382,
+       :overlap-upper-us 1392}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 26763,
+       :overlap-upper-us 26773}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 1873,
+       :overlap-upper-us 1883}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2024,
+       :overlap-upper-us 2034}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 37381,
+       :overlap-upper-us 37381}]},
+    :logical-ms 13125,
+    :owner-worker-map-cpu-us 419,
+    :batch-eval-cpu-us 393,
+    :engine-wall-us 33700}],
+  :slowest
+  [{:render-frame-wall-us 146131,
+    :frame 491,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 3065,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 142837, :cpu-us 131, :gap-us 142707}
+     {:stage :engine, :wall-us 1386, :cpu-us 1390, :gap-us -5}
+     {:stage :owner, :wall-us 1163, :cpu-us 1169, :gap-us -5}
+     {:stage :render-frame, :wall-us 677, :cpu-us 680, :gap-us -3}],
+    :off-owner-cpu-us 142722,
+    :owner-cpu-us 4866,
+    :owner-worker-map-wall-us 142837,
+    :wall-us 147588,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 2258,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 147588,
+       :overlap-upper-us 147588}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 142129,
+       :overlap-upper-us 142139}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 147402,
+       :overlap-upper-us 147407}]},
+    :logical-ms 12275,
+    :owner-worker-map-cpu-us 131,
+    :batch-eval-cpu-us 1335,
+    :engine-wall-us 144250}
+   {:render-frame-wall-us 113280,
+    :frame 568,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1050,
+    :largest-exclusive-owner-spans
+    [{:stage :pack-dense, :wall-us 105782, :cpu-us 425, :gap-us 105357}
+     {:stage :owner, :wall-us 6642, :cpu-us 1464, :gap-us 5178}
+     {:stage :prepare-compiler,
+      :wall-us 4740,
+      :cpu-us 16,
+      :gap-us 4724}
+     {:stage :worker-map, :wall-us 1110, :cpu-us 60, :gap-us 1050}],
+    :off-owner-cpu-us 116297,
+    :owner-cpu-us 4774,
+    :owner-worker-map-wall-us 1110,
+    :wall-us 121071,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 14181,
+    :changes nil,
+    :jfr
+    {:gc
+     [{:gc-id 31, :overlap-lower-us 101777, :overlap-upper-us 101787}],
+     :other
+     [{:type "jdk.ExecuteVMOperation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 101797,
+       :overlap-upper-us 101807}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 121071,
+       :overlap-upper-us 121071}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 1055,
+       :overlap-upper-us 1065}]},
+    :logical-ms 14200,
+    :owner-worker-map-cpu-us 60,
+    :batch-eval-cpu-us 367,
+    :engine-wall-us 1482}
+   {:render-frame-wall-us 47231,
+    :frame 226,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1191,
+    :largest-exclusive-owner-spans
+    [{:stage :get-program,
+      :wall-us 39717,
+      :cpu-us 19961,
+      :gap-us 19755}
+     {:stage :ramps, :wall-us 20757, :cpu-us 22, :gap-us 20734}
+     {:stage :owner, :wall-us 6268, :cpu-us 2269, :gap-us 3999}
+     {:stage :worker-map, :wall-us 4618, :cpu-us 110, :gap-us 4508}],
+    :off-owner-cpu-us 48991,
+    :owner-cpu-us 29632,
+    :owner-worker-map-wall-us 4618,
+    :wall-us 78624,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 45398,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4514,
+       :overlap-upper-us 4524}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2419,
+       :overlap-upper-us 2429}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 3834,
+       :overlap-upper-us 3844}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 78624,
+       :overlap-upper-us 78624}]},
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 110,
+    :batch-eval-cpu-us 295,
+    :engine-wall-us 44801}
+   {:render-frame-wall-us 46034,
+    :frame 570,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 3262,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 31582, :cpu-us 114, :gap-us 31468}
+     {:stage :merge-packed, :wall-us 6128, :cpu-us 75, :gap-us 6053}
+     {:stage :render-frame, :wall-us 6055, :cpu-us 6048, :gap-us 7}
+     {:stage :engine, :wall-us 1423, :cpu-us 1425, :gap-us -1}],
+    :off-owner-cpu-us 37524,
+    :owner-cpu-us 10219,
+    :owner-worker-map-wall-us 31582,
+    :wall-us 47743,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 35918,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 47743,
+       :overlap-upper-us 47743}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 30630,
+       :overlap-upper-us 30640}]},
+    :logical-ms 14250,
+    :owner-worker-map-cpu-us 114,
+    :batch-eval-cpu-us 395,
+    :engine-wall-us 33031}
+   {:render-frame-wall-us 8250,
+    :frame 552,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 6309,
+    :largest-exclusive-owner-spans
+    [{:stage :send-output, :wall-us 32004, :cpu-us 1184, :gap-us 30820}
+     {:stage :worker-map, :wall-us 6486, :cpu-us 140, :gap-us 6346}
+     {:stage :owner, :wall-us 4258, :cpu-us 4269, :gap-us -11}
+     {:stage :render-frame, :wall-us 715, :cpu-us 719, :gap-us -4}],
+    :off-owner-cpu-us 37161,
+    :owner-cpu-us 7561,
+    :owner-worker-map-wall-us 6486,
+    :wall-us 44722,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 23701,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 3237,
+       :overlap-upper-us 3247}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2186,
+       :overlap-upper-us 2196}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 766,
+       :overlap-upper-us 771}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 7635,
+       :overlap-upper-us 7645}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 25211,
+       :overlap-upper-us 25221}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2764,
+       :overlap-upper-us 2769}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 44722,
+       :overlap-upper-us 44722}]},
+    :logical-ms 13800,
+    :owner-worker-map-cpu-us 140,
+    :batch-eval-cpu-us 3425,
+    :engine-wall-us 6949}
+   {:render-frame-wall-us 33049,
+    :frame 597,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 7106,
+    :largest-exclusive-owner-spans
+    [{:stage :render-frame,
+      :wall-us 18385,
+      :cpu-us 1737,
+      :gap-us 16648}
+     {:stage :worker-map, :wall-us 11834, :cpu-us 139, :gap-us 11695}
+     {:stage :ramps, :wall-us 5419, :cpu-us 77, :gap-us 5342}
+     {:stage :scheduled-events,
+      :wall-us 2121,
+      :cpu-us 2250,
+      :gap-us -130}],
+    :off-owner-cpu-us 33574,
+    :owner-cpu-us 7827,
+    :owner-worker-map-wall-us 11834,
+    :wall-us 41401,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 26328,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2031,
+       :overlap-upper-us 2036}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2641,
+       :overlap-upper-us 2651}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 3863,
+       :overlap-upper-us 3873}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 5067,
+       :overlap-upper-us 5077}]},
+    :logical-ms 14925,
+    :owner-worker-map-cpu-us 139,
+    :batch-eval-cpu-us 2727,
+    :engine-wall-us 13953}
+   {:render-frame-wall-us 36141,
+    :frame 375,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 1497,
+    :largest-exclusive-owner-spans
+    [{:stage :get-program,
+      :wall-us 30936,
+      :cpu-us 11735,
+      :gap-us 19201}
+     {:stage :owner, :wall-us 1725, :cpu-us 1730, :gap-us -5}
+     {:stage :worker-map, :wall-us 1543, :cpu-us 61, :gap-us 1482}
+     {:stage :scheduled-events,
+      :wall-us 1466,
+      :cpu-us 1469,
+      :gap-us -2}],
+    :off-owner-cpu-us 20684,
+    :owner-cpu-us 18952,
+    :owner-worker-map-wall-us 1543,
+    :wall-us 39635,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 20634,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 39635,
+       :overlap-upper-us 39635}]},
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 61,
+    :batch-eval-cpu-us 437,
+    :engine-wall-us 33030}
+   {:render-frame-wall-us 38504,
+    :frame 594,
+    :worker-runqueue-us nil,
+    :worker-cpu-us 4822,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 33794, :cpu-us 278, :gap-us 33516}
+     {:stage :render-frame, :wall-us 2248, :cpu-us 2256, :gap-us -8}
+     {:stage :merge-general, :wall-us 880, :cpu-us 733, :gap-us 147}
+     {:stage :engine, :wall-us 660, :cpu-us 666, :gap-us -6}],
+    :off-owner-cpu-us 33653,
+    :owner-cpu-us 5599,
+    :owner-worker-map-wall-us 33794,
+    :wall-us 39252,
+    :cgroup-throttle-events nil,
+    :owner-runqueue-us 3914,
+    :changes nil,
+    :jfr
+    {:gc [],
+     :other
+     [{:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 30457,
+       :overlap-upper-us 30462}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 2576,
+       :overlap-upper-us 2586}
+      {:type "jdk.Compilation",
+       :thread :jvm,
+       :path nil,
+       :overlap-lower-us 6130,
+       :overlap-upper-us 6135}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 2350,
+       :overlap-upper-us 2360}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 25821,
+       :overlap-upper-us 25831}
+      {:type "jdk.ThreadPark",
+       :thread :owner,
+       :path
+       ["jdk.internal.misc.Unsafe/park"
+        "java.util.concurrent.locks.LockSupport/parkNanos"
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject/awaitNanos"
+        "java.util.concurrent.ArrayBlockingQueue/poll"
+        "afterglow.runtime.executor$map_work/invokeStatic"
+        "afterglow.runtime.executor$map_work/invoke"
+        "clojure.lang.AFn/applyToHelper"
+        "clojure.lang.AFn/applyTo"
+        "clojure.core$apply/invokeStatic"
+        "clojure.core$apply/invoke"
+        "user$hook$fn__78016/doInvoke"
+        "clojure.lang.RestFn/invoke"
+        "clojure.core$partial$fn__5927/invoke"
+        "afterglow.runtime.engine$advance$evaluate__3000/invoke"],
+       :overlap-lower-us 4651,
+       :overlap-upper-us 4661}]},
+    :logical-ms 14850,
+    :owner-worker-map-cpu-us 278,
+    :batch-eval-cpu-us 1849,
+    :engine-wall-us 34491}],
+  :parity
+  {:model-projection-sha256
+   "c5bbcf4973f38a608cdc4f452e8ef5b7007ef58e0657b78e8ebd52172defb12d",
+   :ordered-artdmx-sha256
+   "41670237a5198ae87f0dfb094b2688c5a3125f27a7f2f215234f84f2b1b01e92",
+   :packet-count 1200,
+   :packet-bytes 636000},
+  :frames-with-owner-park 86,
+  :worker-runqueue-us nil,
+  :worker-cpu-us
+  {:max 7653, :mean 1439, :p50 1161, :p95 3547, :p99 6175},
+  :ticks-with-cgroup-throttle 0,
+  :frames-covered-by-jfr 400,
+  :off-owner-cpu-us
+  {:max 142722, :mean 5492, :p50 1728, :p95 22296, :p99 37161},
+  :frames-with-gc-pause 1,
+  :owner-cpu-us
+  {:max 29632, :mean 3410, :p50 2726, :p95 7761, :p99 10219},
+  :mode :inline,
+  :stages-exclusive
+  {:commit-events
+   {:wall-us {:max 6297, :mean 64, :p50 27, :p95 94, :p99 362},
+    :cpu-us {:max 2731, :mean 42, :p50 26, :p95 88, :p99 176},
+    :gap-us {:max 6200, :mean 22, :p50 0, :p95 1, :p99 40}},
+   :compose-fields
+   {:wall-us {:max 22238, :mean 59, :p50 3, :p95 4, :p99 34},
+    :cpu-us {:max 62, :mean 3, :p50 2, :p95 3, :p99 26},
+    :gap-us {:max 22211, :mean 56, :p50 0, :p95 1, :p99 1}},
+   :engine
+   {:wall-us {:max 28912, :mean 817, :p50 410, :p95 2533, :p99 5020},
+    :cpu-us {:max 4682, :mean 520, :p50 411, :p95 994, :p99 3584},
+    :gap-us {:max 28455, :mean 297, :p50 -2, :p95 84, :p99 4467}},
+   :get-program
+   {:wall-us {:max 39717, :mean 445, :p50 23, :p95 2951, :p99 5952},
+    :cpu-us {:max 19961, :mean 102, :p50 20, :p95 32, :p99 137},
+    :gap-us {:max 19755, :mean 344, :p50 3, :p95 2923, :p99 5924}},
+   :merge-general
+   {:wall-us {:max 25759, :mean 128, :p50 42, :p95 106, :p99 1638},
+    :cpu-us {:max 3083, :mean 57, :p50 41, :p95 104, :p99 733},
+    :gap-us {:max 22776, :mean 71, :p50 2, :p95 3, :p99 56}},
+   :merge-packed
+   {:wall-us {:max 25625, :mean 213, :p50 51, :p95 154, :p99 1354},
+    :cpu-us {:max 2079, :mean 69, :p50 49, :p95 145, :p99 531},
+    :gap-us {:max 25565, :mean 144, :p50 2, :p95 3, :p99 227}},
+   :owner
+   {:wall-us {:max 6642, :mean 793, :p50 579, :p95 1594, :p99 5793},
+    :cpu-us {:max 4737, :mean 708, :p50 582, :p95 1315, :p99 2412},
+    :gap-us {:max 5628, :mean 85, :p50 -4, :p95 50, :p99 3997}},
+   :pack-dense
+   {:wall-us {:max 105782, :mean 600, :p50 180, :p95 591, :p99 5240},
+    :cpu-us {:max 3767, :mean 237, :p50 178, :p95 460, :p99 2007},
+    :gap-us {:max 105357, :mean 362, :p50 1, :p95 3, :p99 5131}},
+   :packet-encode
+   {:wall-us {:max 5310, :mean 55, :p50 24, :p95 69, :p99 202},
+    :cpu-us {:max 2912, :mean 46, :p50 24, :p95 69, :p99 201},
+    :gap-us {:max 3479, :mean 9, :p50 0, :p95 1, :p99 3}},
+   :prepare-compiler
+   {:wall-us {:max 4817, :mean 102, :p50 5, :p95 23, :p99 4692},
+    :cpu-us {:max 181, :mean 6, :p50 4, :p95 8, :p99 46},
+    :gap-us {:max 4801, :mean 96, :p50 1, :p95 15, :p99 4676}},
+   :ramps
+   {:wall-us {:max 25379, :mean 247, :p50 3, :p95 114, :p99 5145},
+    :cpu-us {:max 3168, :mean 26, :p50 2, :p95 74, :p99 176},
+    :gap-us {:max 25358, :mean 221, :p50 1, :p95 3, :p99 5057}},
+   :render-frame
+   {:wall-us {:max 26685, :mean 1049, :p50 648, :p95 2248, :p99 10155},
+    :cpu-us {:max 6070, :mean 831, :p50 650, :p95 1718, :p99 4430},
+    :gap-us {:max 20615, :mean 217, :p50 -4, :p95 51, :p99 5725}},
+   :request-programs
+   {:wall-us {:max 21155, :mean 99, :p50 12, :p95 47, :p99 1906},
+    :cpu-us {:max 617, :mean 18, :p50 12, :p95 35, :p99 111},
+    :gap-us {:max 21120, :mean 81, :p50 0, :p95 1, :p99 1861}},
+   :resolve-frame
+   {:wall-us {:max 6145, :mean 215, :p50 148, :p95 369, :p99 1684},
+    :cpu-us {:max 3270, :mean 208, :p50 156, :p95 392, :p99 1532},
+    :gap-us {:max 2875, :mean 7, :p50 -6, :p95 -2, :p99 84}},
+   :scheduled-events
+   {:wall-us {:max 8779, :mean 133, :p50 45, :p95 160, :p99 3067},
+    :cpu-us {:max 4148, :mean 92, :p50 45, :p95 125, :p99 1813},
+    :gap-us {:max 8694, :mean 41, :p50 0, :p95 1, :p99 194}},
+   :send-output
+   {:wall-us {:max 32004, :mean 241, :p50 31, :p95 109, :p99 4305},
+    :cpu-us {:max 6407, :mean 76, :p50 31, :p95 102, :p99 360},
+    :gap-us {:max 30820, :mean 166, :p50 0, :p95 2, :p99 3040}},
+   :showcase-player
+   {:wall-us {:max 6208, :mean 94, :p50 37, :p95 115, :p99 609},
+    :cpu-us {:max 1687, :mean 51, :p50 36, :p95 99, :p99 238},
+    :gap-us {:max 4844, :mean 43, :p50 1, :p95 3, :p99 33}},
+   :spatial
+   {:wall-us {:max 25327, :mean 503, :p50 82, :p95 2867, :p99 5825},
+    :cpu-us {:max 4350, :mean 150, :p50 79, :p95 273, :p99 1632},
+    :gap-us {:max 25183, :mean 353, :p50 1, :p95 2219, :p99 5504}},
+   :tick-shell
+   {:wall-us {:max 328, :mean 6, :p50 5, :p95 8, :p99 49},
+    :cpu-us {:max 1935, :mean 13, :p50 6, :p95 10, :p99 68},
+    :gap-us {:max 13, :mean -7, :p50 -1, :p95 -1, :p99 -1}},
+   :transport
+   {:wall-us {:max 18562, :mean 57, :p50 6, :p95 14, :p99 98},
+    :cpu-us {:max 264, :mean 8, :p50 5, :p95 11, :p99 60},
+    :gap-us {:max 18471, :mean 49, :p50 0, :p95 1, :p99 15}},
+   :validate-batches
+   {:wall-us {:max 19707, :mean 109, :p50 54, :p95 139, :p99 243},
+    :cpu-us {:max 474, :mean 57, :p50 51, :p95 106, :p99 202},
+    :gap-us {:max 19628, :mean 52, :p50 2, :p95 3, :p99 47}},
+   :worker-map
+   {:wall-us
+    {:max 142837, :mean 2874, :p50 1285, :p95 7400, :p99 26880},
+    :cpu-us {:max 2960, :mean 92, :p50 65, :p95 186, :p99 419},
+    :gap-us
+    {:max 142707, :mean 2782, :p50 1202, :p95 7293, :p99 26613}}},
+  :off-tick-compile-tasks [],
+  :recorded-at "2026-12-04T04:46:42.600746011Z",
+  :wall-us
+  {:max 147588, :mean 8903, :p50 5072, :p95 27611, :p99 44722},
+  :owner-runqueue-us
+  {:max 45398, :mean 3745, :p50 1243, :p95 21077, :p99 26328},
+  :gc-pause-receipts {:status :aligned},
+  :cgroup-throttle-delta
+  {:nr_periods 61, :nr_throttled 60, :throttled_usec 6186882},
+  :owner-plus-worker-cpu-us
+  {:max 30823, :mean 4849, :p50 4012, :p95 10421, :p99 14048},
+  :gc-start
+  {"G1 Young Generation" {:collections 26, :ms 2509},
+   "G1 Concurrent GC" {:collections 8, :ms 193},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :timeline
+  {:timeline :first-light,
+   :beat 27.94666666666697,
+   :bar 6.986666666666743,
+   :accepted 8,
+   :pending 0},
+  :ticks-over-25ms 25,
+  :gc-end
+  {"G1 Young Generation" {:collections 28, :ms 2696},
+   "G1 Concurrent GC" {:collections 8, :ms 193},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :owner-allocation-bytes-p50 nil}]

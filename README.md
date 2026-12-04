@@ -25,6 +25,21 @@ Other stalls moved around. At 5.200 seconds, stage run B took 238.47 ms while co
 
 All four runs produced the same model projection and ordered ArtDMX digest. Each contains 400 frame receipts, 1,200 encoded packets and 636,000 encoded bytes. The detailed records are compressed under `frames/`. `summary.edn` lists the measured stage distributions, changed frames and eight slowest frames per run.
 
+## Program cache and JVM pauses
+
+A second capture compared the existing inline compiler with the production warm-cache path. It injected the supported `:background-compile` task submitter and drained its queue between logical ticks. The first pair ran inline then prewarmed in one JVM. A fresh JVM ran the reverse order. This keeps the same inputs while testing whether moving compiler work ahead of a launch removes that launch's measured CPU. The initial prewarm processed 25 tasks after tick 0, using 237 and 463 ms of CPU before the measured window. The scheduled `show/start!` entry point already enables a background compile worker. [Manual and scheduled runtime options](https://github.com/tolgraven/tolglow/blob/904c9649d69272580980c4460f2afe5b583e7a5d/src/tolglow/show.clj#L977-L998) · [Scheduled defaults](https://github.com/tolgraven/tolglow/blob/904c9649d69272580980c4460f2afe5b583e7a5d/src/tolglow/show.clj#L7320-L7342)
+
+| Launch time | Program lookup and any inline compilation, forward pair | Program lookup and any inline compilation, reverse pair |
+| --- | ---: | ---: |
+| 5.650 s, Tube sparkle | 32.422 → 0.027 ms CPU | 19.961 → 0.054 ms CPU |
+| 9.375 s, Beam shafts, Aim LFO, Bloom halo | 18.938 → 0.060 ms CPU | 11.735 → 0.467 ms CPU |
+
+Both comparisons preserve the full captured model projection and every ordered ArtDMX byte. All eight trials have the same two SHA-256 digests. At 9.375 seconds in the reverse pair, total owner CPU rose from 18.95 to 26.97 ms despite the cache improvement. Output resolution there used 16.71 ms of owner CPU with prewarm and 2.46 ms inline. Whole-window p99 rose from 74.03 to 100.04 ms in the forward pair and from 44.72 to 49.91 ms in the reverse pair. The repeated reduction applies to the measured program stage. The captures establish no whole-window tail improvement.
+
+The compiler comparison disabled the JVM's fast timestamp option and aligned JFR to the tick clock in all four trials. Two of the 1,600 measured ticks overlapped a GC pause. In the prewarmed-first trial the 172.38 ms tick at 10.100 seconds had 149.34–149.36 ms of GC overlap. In the inline-second trial the 121.07 ms tick at 14.200 seconds had 101.78–101.79 ms of GC overlap. The launch spikes had none.
+
+The inline-first trial had a 162.54 ms tick at 10.400 seconds, with 4.28 ms owner CPU and 4.06 ms worker CPU. JFR shows 154.21 ms parked in the effect worker's completion queue and zero GC overlap. The inline-second trial recorded another 142.13 ms park inside its 147.59 ms tick at 12.275 seconds. Those intervals measure waiting observed at the queue. They can include delayed rescheduling after the worker or owner became runnable.
+
 ## Replay
 
 Run from this evidence checkout with Bash, Git, Temurin 25, and Leiningen 2.13.1 or later on `PATH`. Set `JAVA_HOME` to the JDK and prepend its `bin` directory to `PATH`. Use existing clones of both repositories to create clean detached worktrees pinned to the captured sources.
@@ -37,4 +52,4 @@ sha256sum -c SHA256SUMS
 ./replay.sh ./tolglow-replay ./afterglow-replay ./replay-output
 ```
 
-The runner writes one EDN per trial and checks the digest of the model projection and ordered ArtDMX across all four. The projected model includes frame/revision/time, transport, master, ordered active effects with parameters and state, and scheduler outcome status. The digests omit generated runtime identities. Packet order includes the frame order and the encoder's sorted universe order. The summary uses nearest-rank percentiles in microseconds and subtracts directly nested owner spans for the exclusive breakdown. Root stage time includes owner-shell work outside the named child stages.
+The runner writes one EDN per trial and checks the digests of the model projection and ordered ArtDMX across all eight. The projected model includes frame/revision/time, transport, master, ordered active effects with parameters and state, and scheduler outcome status. The digests omit generated runtime identities. Packet order includes the frame order and the encoder's sorted universe order. The summary uses nearest-rank percentiles in microseconds and subtracts directly nested owner spans for the exclusive breakdown. Root stage time includes owner-shell work outside the named child stages.
