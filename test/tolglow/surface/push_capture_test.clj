@@ -53,7 +53,10 @@
             input! #(@receiver %)]
         (doseq [index (range 128)] (input! (assoc (codec/palette-write 0 index [0 0 0 0]) 6 4)))
         (is (zero? (captures rt)))
-        (testing "a press captures once; the release does nothing"
+        (testing "a press captures once through repeated down messages and release"
+          (input! [0xb0 87 127])
+          (is (= 1 (captures rt)))
+          (input! [0xb0 87 127])
           (input! [0xb0 87 127])
           (is (= 1 (captures rt)))
           (input! [0xb0 87 0])
@@ -81,10 +84,19 @@
                                           :layout {:pads {[0 0] {:channel 0 :note 36}}
                                                    :buttons {:capture {:channel 0 :controller 65}}}
                                           :capture-button :capture :transport (transport receiver sent)})]
-        (@receiver [0xb0 65 127])
-        (@receiver [0xb0 65 0])
-        (is (= 1 (captures rt)))
-        (is (= [:wash] (get-in (show/capture-action! rt :status {}) [:last :cues])))
+        (testing "repeated down messages and release keep the first take"
+          (@receiver [0xb0 65 127])
+          (is (= 1 (captures rt)))
+          (@receiver [0xb0 65 127])
+          (@receiver [0xb0 65 127])
+          (is (= 1 (captures rt)))
+          (@receiver [0xb0 65 0])
+          (is (= 1 (captures rt)))
+          (is (= [:wash] (get-in (show/capture-action! rt :status {}) [:last :cues]))))
+        (testing "a fresh press captures again"
+          (@receiver [0xb0 65 127])
+          (@receiver [0xb0 65 0])
+          (is (= 2 (captures rt))))
         (is (empty? @sent) "Nothing is sent to the Push")
         (is (empty? (:errors (session/snapshot device)))))
       (finally (show/stop! rt)))))

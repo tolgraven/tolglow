@@ -156,11 +156,33 @@
 ;; ---------------------------------------------------------------------------
 ;; Capture button (#671)
 
-(defn capture-press
-  "A Capture button press: queue one host capture, keyed by the command ID
-  of the press, for the publisher to send outside the session lock."
-  [state envelope]
-  (assoc state ::capture {:id (:command-id envelope)}))
+(defn- capture-button-state [state pressed? command-id]
+  (let [held? (get-in state [::capture :held?])]
+    (cond
+      (and pressed? (not held?))
+      (cond-> (assoc-in state [::capture :held?] true)
+        command-id (assoc-in [::capture :id] command-id))
+
+      (and (not pressed?) held?)
+      (update state ::capture dissoc :held?)
+
+      :else state)))
+
+(defn with-capture-button
+  "Claim a configured button. button-state returns true for down, false for
+  up and nil for other inputs. Each new press queues one host capture for
+  the publisher. Stale input updates the hold without queuing a take."
+  [{:keys [input stale-input] :as profile} button-state]
+  (assoc profile
+         :unique-command-prefix? true
+         :input (fn [state event model envelope]
+                  (if-some [pressed? (button-state state event)]
+                    {:state (capture-button-state state pressed? (:command-id envelope))}
+                    (input state event model envelope)))
+         :stale-input (fn [state event envelope]
+                        (if-some [pressed? (button-state state event)]
+                          (capture-button-state state pressed? nil)
+                          (if stale-input (stale-input state event envelope) state)))))
 
 ;; ---------------------------------------------------------------------------
 ;; LED colours
