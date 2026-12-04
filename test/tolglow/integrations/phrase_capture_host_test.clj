@@ -6,7 +6,6 @@
             [clojure.test :refer [deftest is testing]]
             [clojure.data.json :as json]
             [clojure.java.io :as io]
-            [tolglow.integrations.phrase-capture :as capture]
             [tolglow.integrations.phrase-clip :as clip]
             [tolglow.show :as show]
             [tolglow.studio :as studio])
@@ -19,7 +18,8 @@
   {:effects {:wash {:id :wash :version 1 :category :light
                     :params {:level {:type :number :default 0.0 :bounds [0.0 1.0]}}
                     :outputs {:dimmer {:op :param :key :level}}}}
-   :cues {:wash {:id :wash :effect-id :wash :version 1}}})
+   :cues {:wash {:id :wash :effect-id :wash :version 1}
+          :second-wash {:id :second-wash :effect-id :wash :version 1}}})
 
 (defn- runtime [options]
   (show/create-runtime
@@ -161,24 +161,27 @@
               (is (= 409 (:status (delayed-post))))
               (is (= 1 (get-in (data (request app :get "/api/capture")) [:last :capture-id]))))))))))
 
-(deftest studio-capture-rechecks-the-epoch-before-saving
+(deftest studio-capture-layout-allocation-does-not-block-the-show
   (with-checkpoint
     (fn [rt checkpoint]
       (let [app (studio/handler rt)
             session (capture-session rt)
-            capture-phrase capture/capture
-            selected (promise)
+            allocate clip/allocate-layout
+            allocating (promise)
             release (promise)]
         (perform! rt)
-        (with-redefs [capture/capture (fn [buffer options]
-                                       (deliver selected true)
-                                       (when-not (deref release 5000 false)
-                                         (throw (ex-info "Timed out waiting for restore" {})))
-                                       (capture-phrase buffer options))]
+        (with-redefs [clip/allocate-layout (fn [layout registry targets]
+                                           (deliver allocating true)
+                                           (when-not (deref release 5000 false)
+                                             (throw (ex-info "Timed out waiting for restore" {})))
+                                           (allocate layout registry targets))]
           (let [pending (future (post-capture app session))]
             (try
-              (is (true? (deref selected 5000 false)))
-              (restore! rt checkpoint 3501)
+              (is (true? (deref allocating 5000 false)))
+              (let [tick (future (show/tick! rt 3501) :ticked)]
+                (is (= :ticked (deref tick 1000 ::missing))))
+              (let [restore (future (restore! rt checkpoint 3502) :restored)]
+                (is (= :restored (deref restore 1000 ::missing))))
               (finally (deliver release true)))
             (is (= 409 (:status (deref pending 5000 ::missing))))))
         (testing "the new epoch has no events before its first observer fold"
@@ -186,3 +189,34 @@
             (is (= 200 (:status fresh)))
             (is (= "empty" (:status (data fresh))))
             (is (= [0 nil] ((juxt :captures :last) (data (request app :get "/api/capture")))))))))))
+
+(deftest concurrent-studio-captures-extend-the-current-midi-layout
+  (let [rt (runtime {})
+        app (studio/handler rt)
+        capture-at (fn [beat] (data (post-capture app (assoc (capture-session rt) :bars 1 :end-beat beat))))
+        allocate clip/allocate-layout
+        block-first? (atom true)
+        allocating (promise)
+        release (promise)]
+    (try
+      (show/tick! rt 0)
+      (doseq [[beat cue-id] [[1 :wash] [5 :second-wash]]]
+        (let [id (:instance-id (at! rt beat {:op :cue/launch :cue-id cue-id :launch {:mode :persistent}}))]
+          (at! rt (+ beat 2) {:op :instance/end :instance-id id})))
+      (with-redefs [clip/allocate-layout (fn [layout registry targets]
+                                         (when (and (= [:wash] (:cues targets))
+                                                    (compare-and-set! block-first? true false))
+                                           (deliver allocating true)
+                                           (when-not (deref release 5000 false)
+                                             (throw (ex-info "Timed out waiting for second Capture" {}))))
+                                         (allocate layout registry targets))]
+        (let [first-take (future (capture-at 4))]
+          (try
+            (is (true? (deref allocating 5000 false)))
+            (is (= [1 ["second-wash"]] ((juxt :capture-id :cues) (capture-at 8))))
+            (finally (deliver release true)))
+          (is (= [2 ["wash"]] ((juxt :capture-id :cues) (deref first-take 5000 ::missing))))
+          (let [bytes (:bytes (show/capture-action! rt :smf {}))
+                notes (:notes (clip/smf->clip bytes {:channel 1 :length-beats 4}))]
+            (is (= [37] (mapv :pitch notes)) "the first cue must keep off the second cue's existing pitch"))))
+      (finally (show/stop! rt)))))
