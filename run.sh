@@ -51,6 +51,6 @@ case "$4" in
   selector-capture) args=(2 capture selector-bursts) ;;
 esac
 echo "Arm $3, workload $4, Tolglow $stock, Afterglow $pair, targets blob $(git hash-object "$source")" >&2
-"${TOLGLOW_918_JAVA:-java}" -Djava.io.tmpdir="$XDG_CACHE_HOME" -Djava.awt.headless=true \
+"${TOLGLOW_918_JAVA:-java}" -Djava.io.tmpdir="$XDG_CACHE_HOME" -Djava.awt.headless=true -Dclojure.main.report=stderr \
   -XX:ActiveProcessorCount=1 -Xms512m -Xmx2g -XX:+UseG1GC \
   -cp "$classpath" clojure.main -m tolglow.bench-reload-takeover "${args[@]}"

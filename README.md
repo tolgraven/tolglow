@@ -26,3 +26,9 @@ Both arms use the stock Tolglow harness at `4416ca0063fae640e8730d7d3017e634a8ae
 | Picker | Diff from the parent of `0883a341fec58ebf7be029ae5cd19b07d33832b0` to that commit | `925972e08872c5d02c995bd9038f11c72d9bed58` |
 
 The PR's complete file includes fixture-role support introduced after the stock harness. Applying only the PR diff preserves the stock group selection in both arms. This package includes that diff as `picker.patch`, so the Naut checkout only needs the two stock source revisions. The 156 relative Maven jar paths are identical to the earlier replay. [Original paired allocation measurements](https://github.com/tolgraven/tolglow/tree/29228012a63a10a14ec9ae42d954cb109c2020c2)
+
+## Linux rehearsal
+
+All four capture reports matched the expected sequence across 100 frames in each of the three preparation modes. Both prepared modes installed 128 launches per case. The final launcher also reproduced the selector capture from the bundled patch. The checksum reader rejected a deliberately altered report.
+
+The first stock timing arm exited at its existing first-frame publication check. The stock owner requires the new effect revision to be accepted in the first frame after submission. It threw before it printed any burst timing distribution. Maximum sampled one-minute load was 8.44 on this shared Linux host. The collector kept the failure and stopped before starting B1. These files provide an output comparison and an example of a rejected timing run. Naut's quiet wall-time comparison remains open.

@@ -1,0 +1,31 @@
+{:benchmark :reload-takeover,
+ :measured-at "2026-12-04T14:40:14.276604702Z",
+ :source-revisions {:tolglow nil, :afterglow nil},
+ :environment
+ {:java "21.0.13",
+  :cpu-model "INTEL(R) XEON(R) PLATINUM 8573C",
+  :processors 1,
+  :heap-bytes 2147483648,
+  :load-average 8.9541015625}}
+{:check :prepared-launch-capture,
+ :rounds 2,
+ :launches-per-round 64,
+ :launch-targets :explicit,
+ :runs
+ [{:mode :inline,
+   :frames 100,
+   :prepared-launches nil,
+   :identical-to-inline? true,
+   :first-different-frame nil}
+  {:mode :prepared-ahead,
+   :frames 100,
+   :prepared-launches {:prepared 128, :installed 128},
+   :identical-to-inline? true,
+   :first-different-frame nil}
+  {:mode :prepared-thread,
+   :frames 100,
+   :prepared-launches {:prepared 128, :installed 128},
+   :identical-to-inline? true,
+   :first-different-frame nil}],
+ :inline-digest-of-all-frames
+ "8bb30ba2bc66fe7ca5cc0dd8160df62473281202e2214d20b5fac46edb96ebd1"}

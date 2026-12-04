@@ -1,0 +1,6 @@
+Arm baseline, workload timings, Tolglow 4416ca0063fae640e8730d7d3017e634a8ae5bf4, Afterglow 8c4cb0646dbf185c70d39b3b1cd267f87eb602e9, targets blob 00c6ebe93b9b51712402f4f5fb05a12f5b534ef6
+Execution error (ExceptionInfo) at tolglow.bench-reload-takeover/burst!$fn (bench_reload_takeover.clj:376).
+Burst revision was not accepted in its first frame
+
+Full report at:
+/dev/shm/picker-suite-1194.wjWtuFUY/picker-1194.vq2FENqn/cache/clojure-9627382757845187153.edn

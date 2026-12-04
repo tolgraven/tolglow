@@ -1,0 +1,9 @@
+{:benchmark :reload-takeover,
+ :measured-at "2026-12-04T14:48:19.274241427Z",
+ :source-revisions {:tolglow nil, :afterglow nil},
+ :environment
+ {:java "21.0.13",
+  :cpu-model "INTEL(R) XEON(R) PLATINUM 8573C",
+  :processors 1,
+  :heap-bytes 2147483648,
+  :load-average 7.33447265625}}
