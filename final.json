@@ -1,0 +1,87 @@
+{
+  "reports": [
+    {
+      "label": "ordinary scroll",
+      "cancel": [
+        false
+      ]
+    },
+    {
+      "label": "connected trackpad",
+      "cancel": [
+        true
+      ]
+    },
+    {
+      "label": "begin pinch while connected",
+      "cancel": [
+        true
+      ]
+    },
+    {
+      "label": "disconnected continuation",
+      "cancel": [
+        false,
+        false
+      ]
+    },
+    {
+      "label": "disconnected wheel",
+      "cancel": [
+        false
+      ]
+    },
+    {
+      "label": "disconnected Safari events",
+      "cancel": [
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "label": "disconnected touch",
+      "cancel": [
+        false,
+        false,
+        false
+      ]
+    },
+    {
+      "label": "gesture started offline",
+      "cancel": [
+        false
+      ]
+    },
+    {
+      "label": "old gesture after reconnect",
+      "cancel": [
+        false,
+        false
+      ]
+    },
+    {
+      "label": "new touch after reconnect",
+      "cancel": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "label": "fresh Safari pinch",
+      "cancel": [
+        true,
+        true,
+        true
+      ]
+    }
+  ],
+  "posts": [
+    "[\"^ \",\"~:op\",\"timeline/zoom\",\"~:epoch\",0,\"~:command-id\",\"12c8a476-18b1-4475-b4d2-d99bb0ea8fb6\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"c3df982a-a748-4402-8881-836124a59997\"],\"~:steps\",1,\"~:runtime-id\",\"79529560-5428-4b22-b8a3-3ab70d45cf7e\"]",
+    "[\"^ \",\"~:op\",\"timeline/zoom\",\"~:epoch\",0,\"~:command-id\",\"270ce756-697f-4073-83b9-3195e4c9596a\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"c3df982a-a748-4402-8881-836124a59997\"],\"~:steps\",1,\"~:runtime-id\",\"79529560-5428-4b22-b8a3-3ab70d45cf7e\"]",
+    "[\"^ \",\"~:op\",\"timeline/zoom\",\"~:epoch\",0,\"~:command-id\",\"d0aef3dd-f03c-477b-8b4e-ff2777768c99\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"c3df982a-a748-4402-8881-836124a59997\"],\"~:steps\",-1,\"~:runtime-id\",\"79529560-5428-4b22-b8a3-3ab70d45cf7e\"]"
+  ],
+  "errors": [],
+  "final": "±4 bars"
+}

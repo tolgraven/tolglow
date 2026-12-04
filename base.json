@@ -1,0 +1,87 @@
+{
+  "reports": [
+    {
+      "label": "ordinary scroll",
+      "cancel": [
+        false
+      ]
+    },
+    {
+      "label": "connected trackpad",
+      "cancel": [
+        true
+      ]
+    },
+    {
+      "label": "begin pinch while connected",
+      "cancel": [
+        true
+      ]
+    },
+    {
+      "label": "disconnected continuation",
+      "cancel": [
+        true,
+        true
+      ]
+    },
+    {
+      "label": "disconnected wheel",
+      "cancel": [
+        true
+      ]
+    },
+    {
+      "label": "disconnected Safari events",
+      "cancel": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "label": "disconnected touch",
+      "cancel": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "label": "gesture started offline",
+      "cancel": [
+        true
+      ]
+    },
+    {
+      "label": "old gesture after reconnect",
+      "cancel": [
+        true,
+        true
+      ]
+    },
+    {
+      "label": "new touch after reconnect",
+      "cancel": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "label": "fresh Safari pinch",
+      "cancel": [
+        true,
+        true,
+        true
+      ]
+    }
+  ],
+  "posts": [
+    "[\"^ \",\"~:op\",\"timeline/zoom\",\"~:epoch\",0,\"~:command-id\",\"4a45d4e1-701c-47e4-aabf-0d063da5469f\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"34b647c4-1df7-4f3f-adb0-49a8890e27bc\"],\"~:steps\",1,\"~:runtime-id\",\"2d0c1c6b-1604-4340-b103-e067c2bd5a98\"]",
+    "[\"^ \",\"~:op\",\"timeline/zoom\",\"~:epoch\",0,\"~:command-id\",\"adcbddde-77ef-480b-bdd5-e2bd8b55afd0\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"34b647c4-1df7-4f3f-adb0-49a8890e27bc\"],\"~:steps\",1,\"~:runtime-id\",\"2d0c1c6b-1604-4340-b103-e067c2bd5a98\"]",
+    "[\"^ \",\"~:op\",\"timeline/zoom\",\"~:epoch\",0,\"~:command-id\",\"2cc7b6ae-051b-4afa-aedb-5141a483a310\",\"~:source\",[\"^ \",\"~:adapter\",\"web\",\"~:session-id\",\"34b647c4-1df7-4f3f-adb0-49a8890e27bc\"],\"~:steps\",-1,\"~:runtime-id\",\"2d0c1c6b-1604-4340-b103-e067c2bd5a98\"]"
+  ],
+  "errors": [],
+  "final": "±4 bars"
+}
