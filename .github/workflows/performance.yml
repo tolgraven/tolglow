@@ -232,7 +232,7 @@ jobs:
         working-directory: tolglow
         shell: bash
         run: |
-          bash ../profile-workload forced-slow bash -c '
+          python3 ../profile-workload forced-slow bash -c '
             (
               trap "" TERM
               echo "TERM-ignoring child started"
