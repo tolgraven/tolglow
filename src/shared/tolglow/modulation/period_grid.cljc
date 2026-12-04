@@ -10,6 +10,19 @@
   {:width {:input :duty :label "Pulse width" :semantic/type :duty-cycle}
    :slope {:input :slope :label "Edge slope" :semantic/type :edge-slope}})
 
+(defn shape-axes
+  "Project the normalized axes a waveform schema exposes, using the current
+  authored inputs and falling back to registered defaults."
+  [waveform inputs]
+  (into {}
+        (keep (fn [[mode {:keys [input label] semantic :semantic/type}]]
+                (let [{:keys [type bounds default] :as schema} (get-in waveform [:params input])
+                      [lo hi] bounds]
+                  (when (and (= :number type) (number? lo) (number? hi) (== 0 lo) (== 1 hi)
+                             (= semantic (get schema :semantic/type (when (= :width mode) :duty-cycle))))
+                    [mode {:input input :label label :default default :value (get inputs input default)}]))))
+        shape-modes))
+
 (def ^:private shape-rows [[0 1] [1 8] [1 4] [1 3] [1 2] [2 3] [3 4] [1 1]])
 
 (defn axis-rows [mode]

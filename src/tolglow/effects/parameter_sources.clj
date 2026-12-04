@@ -117,17 +117,6 @@
 (defn- source-identity [entry definition waveform]
   [(:bound-at entry) (:id definition) (:version definition) (:version waveform)])
 
-(defn- shape-axes [waveform binding]
-  (into {}
-        (keep (fn [[mode {:keys [input label] semantic :semantic/type}]]
-                (let [{:keys [type bounds default] :as schema} (get-in waveform [:params input])
-                      [lo hi] bounds]
-                  (when (and (= :number type) (number? lo) (number? hi) (== 0 lo) (== 1 hi)
-                             (= semantic (get schema :semantic/type (when (= :width mode) :duty-cycle))))
-                    [mode {:input input :label label :default default
-                           :value (get (:inputs binding) input default)}]))))
-        period-grid/shape-modes))
-
 (defn- patch-binding [current waveform edit]
   (cond-> current
     (contains? edit :period) (assoc :period (:period edit))
@@ -137,7 +126,7 @@
               (let [incoming (:inputs edit)
                     [input value] (when (map? incoming) (first incoming))]
                 (require! (and (map? incoming) (= 1 (count incoming))
-                               (some #(= input (:input %)) (vals (shape-axes waveform current))))
+                               (some #(= input (:input %)) (vals (period-grid/shape-axes waveform inputs))))
                           "Choose one shape axis supported by the current waveform" :unsupported-shape-axis)
                 (require! (params/valid-value? (get-in waveform [:params input]) value)
                           "Waveform shape must be between 0 and 1" :invalid-shape-value)
@@ -457,7 +446,8 @@
         cache-key [(:show-id model) (:epoch model) (:id definition) (:version definition)
                    waveform schema binding]
         plan (or (get-in previous [:plans cache-key]) (get-in result [:plans cache-key])
-                 (assoc (prepare registry waveform schema binding priority?) :shape-axes (shape-axes waveform binding)))
+                 (assoc (prepare registry waveform schema binding priority?)
+                        :shape-axes (period-grid/shape-axes waveform (:inputs binding))))
         ;; A live audio-shaped waveform samples its morphing table at this
         ;; frame's transport beat; the compiled template is its latest target.
         live (when-not (:error plan)

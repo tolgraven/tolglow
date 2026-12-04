@@ -26,7 +26,14 @@
   (is (= {:period {:beats 128} :inputs {:slope 2/3}} (period-grid/cell :slope [7 5])))
   (is (= ["0%" "12.5%" "25%" "33⅓%" "50%" "66⅔%" "75%" "100%"]
          (mapv (partial period-grid/axis-text :width) (range 8))))
-  (is (= "35%" (period-grid/shape-text 0.35))))
+  (is (= "35%" (period-grid/shape-text 0.35)))
+  (let [schema {:type :number :bounds [0 1] :default 1/2}
+        legacy {:params {:duty schema :slope schema}}
+        shaped (assoc-in legacy [:params :slope :semantic/type] :edge-slope)]
+    (is (= #{:width} (set (keys (period-grid/shape-axes legacy {})))))
+    (is (= {:input :duty :label "Pulse width" :default 1/2 :value 1/3}
+           (:width (period-grid/shape-axes shaped {:duty 1/3}))))
+    (is (= 1/2 (get-in (period-grid/shape-axes shaped {}) [:slope :value])))))
 
 (defn- bind-to [model param binding]
   (sources/bind model {:instance-id "0:1" :param param :binding binding}))
