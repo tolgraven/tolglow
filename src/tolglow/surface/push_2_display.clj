@@ -103,7 +103,7 @@
   ([fallback]
    (fn [^BufferedImage image view]
      (if-let [panel (or (knob-panel view) (vector-panel view))]
-       (draw-panel! image panel)
+       (transports/draw-effect-selection! (draw-panel! image panel) view)
        (fallback image view)))))
 
 (defn render-view!

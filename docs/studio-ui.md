@@ -273,10 +273,11 @@ context. Show output continues independently. Each document makes
 a fresh canvas; no canvas moves between documents. The engine restarts on each
 move, so the Room shows "Preparing preview" for its first frame again.
 
-While popped out the Room renders whenever its window is visible, although
-Studio has keyboard focus (the canvas announces an external `room-window`
-owner, as PiP and sharing do). If the Studio window itself is hidden, the Room
-window flushes pending Reagent renders from its own animation frames.
+While popped out, the Room renders whenever the canvas intersects its visible
+window, even while Studio has keyboard focus. PiP and AirPlay can keep rendering
+with the source canvas hidden or offscreen. If the Studio window itself is
+hidden, the Room window flushes pending Reagent renders from its own animation
+frames.
 
 Why not the alternatives: Document Picture-in-Picture is Chromium-only, stays
 small and always on top, and cannot be placed on or fill another display. A
@@ -499,10 +500,11 @@ and every command goes over this page's one socket. A view exists in exactly
 one document: while it is detached the main page renders a placeholder where it
 was (**Show window** and **Redock**) and its tab is marked ↗. The window first
 loads the engine loader, so a Room or Rig preview inside the view binds its
-engine to that window, as the Room's own window does; the socket keeps the
-scene query while only that window is visible. Slot grids and the macro board
-re-pack when the window resizes, because they observe the window that holds
-them, and the Perform layout follows that window's own media queries. Redock,
+engine to that window, as the Room's own window does. Scrolling the canvas
+out of the detached viewport pauses rendering and releases the canvas's scene
+query. Slot grids and the macro board re-pack when the window resizes, because
+they observe the window that holds them, and the Perform layout follows that
+window's own media queries. Redock,
 closing the window or leaving the page closes it and docks the view; a late
 event from a closed window changes nothing. Views are detached per page, not
 per tab, and are not reopened on reload. Keyboard shortcuts (Space, the view
