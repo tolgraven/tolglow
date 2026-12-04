@@ -162,21 +162,60 @@
     (show/tick! rt t)
     (mapv #(deref % 2000 ::missing) receipts)))
 
-(defn- observed-take-frame [rt ids]
-  (let [snapshot (show/agent-observation rt {:profile :full})
+(defn- observed-take-frame [rt ids last-sent-frame]
+  (let [committed @(:state rt)
+        snapshot (show/agent-observation rt committed {:profile :full})
         rows (get-in snapshot ["run" "rows"])
-        instances (get-in @(:state rt) [:model :instances])]
-    {:digest (get snapshot "digest")
-     :level (get-in rows [(first ids) 9 "level"])
-     :cues (mapv #(get-in rows [% 0]) ids)
-     :phases (mapv #(get-in rows [% 3]) ids)
-     :faults (mapv #(get-in instances [% :fault]) ids)}))
+        instances (get-in committed [:model :instances])]
+    {:checks {:digest (get snapshot "digest")
+              :level (get-in rows [(first ids) 9 "level"])
+              :cues (mapv #(get-in rows [% 0]) ids)
+              :phases (mapv #(get-in rows [% 3]) ids)
+              :faults (mapv #(get-in instances [% :fault]) ids)}
+     :snapshot snapshot
+     :status (select-keys (:status committed) [:frame-ms :error :output-error])
+     :last-sent-frame last-sent-frame}))
+
+(defn- first-canonical-difference [path a b]
+  (when (not= a b)
+    (cond
+      (and (map? a) (map? b))
+      (some (fn [k] (first-canonical-difference (conj path k) (get a k ::missing) (get b k ::missing)))
+            (into (sorted-set) (concat (keys a) (keys b))))
+
+      (and (vector? a) (vector? b))
+      (some (fn [i] (first-canonical-difference (conj path i) (get a i ::missing) (get b i ::missing)))
+            (range (max (count a) (count b))))
+
+      :else {:path path :serial a :replayed b})))
+
+(defn- take-frame-summary [frame]
+  (when frame
+    (assoc (dissoc frame :snapshot) :id (get-in frame [:snapshot "id"]))))
+
+(defn- archived-take-divergence
+  "Compare the replay checks and inspect the canonical wire sections of the first unequal tick."
+  [serial replayed]
+  (some (fn [tick]
+          (let [a (get serial tick) b (get replayed tick)]
+            (when (not= (:checks a) (:checks b))
+              (let [summary {:tick tick :logical-ms (* tick frame-ms)
+                             :serial (take-frame-summary a) :replayed (take-frame-summary b)}]
+                (if (and a b)
+                  (let [serial-wire (wire (:snapshot a))
+                        replayed-wire (wire (:snapshot b))]
+                    (assoc summary :first-field
+                           (or (first-canonical-difference [] (ao/sections-of serial-wire) (ao/sections-of replayed-wire))
+                               (first-canonical-difference ["blocks"] (get serial-wire "blocks") (get replayed-wire "blocks")))))
+                  (assoc summary :missing-frame (if a :replayed :serial)))))))
+        (range (max (count serial) (count replayed)))))
 
 (defn- archived-take-observations [workers]
   (let [source (io/resource "tolglow/signal_tracks/version-one-ordered.transit.json")
         bundle (tracks/validate-bundle (transit/decode (slurp source)))
+        last-sent-frame (volatile! nil)
         rt (show/create-runtime {:workers workers :workspace-options nil
-                                 :sink {:send! (fn [_ _])}})
+                                 :sink {:send! (fn [_ frame] (vreset! last-sent-frame frame))}})
         owner-model #(get @(:state rt) :model)
         launch (fn [id] {:op :cue/launch :cue-id id :command-id (name id)
                          :launch {:mode :persistent} :source push})]
@@ -186,7 +225,7 @@
             start (tracks/replay-start (tracks/replay-cursor bundle) (owner-model))]
         (is (= [:accepted :accepted] (mapv :status receipts)))
         (is (and (every? string? ids) (apply distinct? ids)))
-        (loop [frame 1 cursor start observations [(observed-take-frame rt ids)]]
+        (loop [frame 1 cursor start observations [(observed-take-frame rt ids @last-sent-frame)]]
           (if (> frame 32)
             (do (is (= [2 0 []] ((juxt :delivered :skipped :pending) cursor)))
                 observations)
@@ -196,22 +235,23 @@
               (when (seq rows)
                 (is (= (count rows) (count (filter #(= :accepted (:status %)) acks)))))
               (recur (inc frame) (tracks/replay-observe remaining (owner-model))
-                     (conj observations (observed-take-frame rt ids)))))))
+                     (conj observations (observed-take-frame rt ids @last-sent-frame)))))))
       (finally (show/stop! rt)))))
 
 (deftest archived-controller-take-replays-the-same-observation-at-every-tick
   ;; The archived take wrote Ember twice on the same beat, from two Push
   ;; sessions. The second value must win even when two effects can run in parallel.
-  (let [serial (archived-take-observations 1)]
-    (is (= 33 (count (set (map :digest serial)))))
-    (is (every? #(= ["ember" "breathe"] (:cues %)) serial))
-    (is (every? #(= ["running" "running"] (:phases %)) serial))
-    (is (every? #(every? nil? (:faults %)) serial))
-    (is (not= 0.35 (:level (first serial))))
-    (is (every? #(= 0.35 (:level %)) (rest serial)))
+  (let [serial (archived-take-observations 1)
+        checks (mapv :checks serial)]
+    (is (= 33 (count (set (map :digest checks)))))
+    (is (every? #(= ["ember" "breathe"] (:cues %)) checks))
+    (is (every? #(= ["running" "running"] (:phases %)) checks))
+    (is (every? #(every? nil? (:faults %)) checks))
+    (is (not= 0.35 (:level (first checks))))
+    (is (every? #(= 0.35 (:level %)) (rest checks)))
     (doseq [workers [1 2 2]]
       (testing (str workers " worker(s)")
-        (is (= serial (archived-take-observations workers)))))))
+        (is (nil? (archived-take-divergence serial (archived-take-observations workers))))))))
 
 (deftest a-parameter-edit-addresses-one-cell
   (let [rt (runtime)]
