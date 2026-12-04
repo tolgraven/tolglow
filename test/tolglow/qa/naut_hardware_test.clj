@@ -366,6 +366,7 @@
         receipt (kit/rate-check! {:transport transport :rates-hz [20] :seconds 1 :alternation-ms 50
                                   :operator {:confirm! (constantly true)}})]
     (is (= :responsive (:verdict receipt)))
+    (is (not-any? #(contains? receipt %) [:error :cleanup-error :measurement-verdict]))
     (is (< 10 (get-in receipt [:text 0 :messages]) 25))
     (is (< 10 (get-in receipt [:alternation :messages]) 25))
     (is (= [:answered :answered]
@@ -400,3 +401,88 @@
                        (contains? #{0x12 0x13 0x72} (nth message 5))))
                 bytes))
     (is (= [[0x12 0] [0x72 7]] (mapv #(vec (take 2 (drop 5 %))) (take-last 2 bytes))))))
+
+(defn- lossy-rate-peer [failure]
+  (let [firmware (kit/mcu-version-request 0x15)
+        reply (first (device-answers firmware))
+        lost? (volatile! false)
+        opens (atom 0)
+        closes (atom [])
+        writes (atom [])]
+    {:opens opens :closes closes :writes writes
+     :transport {:open! (fn [receive!]
+                          (let [id (swap! opens inc)]
+                            (when @lost? (throw (ex-info "Selected MIDI port no longer exists" {})))
+                            {:id id :receive! receive!}))
+                 :send! (fn [{:keys [receive!]} messages]
+                          (swap! writes conj messages)
+                          (cond
+                            (and (= :alternation failure) (= 0x72 (nth (first messages) 5)))
+                            (do (vreset! lost? true) (throw (ex-info "Lost during color burst" {})))
+
+                            (and (= :cleanup failure) (= 2 (count messages)))
+                            (throw (ex-info "Lost during display cleanup" {}))
+
+                            :else (doseq [message messages :when (= firmware message)]
+                                    (receive! reply))))
+                 :close! (fn [{:keys [id]}]
+                           (swap! closes conj id)
+                           (when @lost? (throw (ex-info "Lost during burst session close" {}))))}}))
+
+(deftest display-only-loss-keeps-the-burst-error-and-completed-measurements
+  (let [{:keys [transport opens closes writes]} (lossy-rate-peer :alternation)
+        receipt (kit/rate-check! {:transport transport :extender? true :display-only? true
+                                  :rates-hz [20] :seconds 0.5 :alternation-ms 20})]
+    (is (= :error (:verdict receipt)))
+    (is (= :error (:measurement-verdict receipt)))
+    (is (= :display-only (:cleanup receipt)))
+    (is (= :alternation (get-in receipt [:error :stage])))
+    (is (= "Lost during color burst" (get-in receipt [:error :message])))
+    (is (= ["Lost during burst session close"] (mapv :message (get-in receipt [:error :suppressed]))))
+    (is (= "Selected MIDI port no longer exists" (get-in receipt [:cleanup-error :message])))
+    (is (= :answered (get-in receipt [:before :verdict])))
+    (is (= :answered (get-in receipt [:text 0 :probe-after :verdict])))
+    (is (nil? (:alternation receipt)))
+    (is (= 5 @opens) "cleanup attempted one reopen after the lost session")
+    (is (= [1 2 3 4] @closes) "only acquired sessions are closed")
+    (is (every? #(= [0xf0 0 0 0x66 0x15] (vec (take 5 %))) (apply concat @writes)))))
+
+(deftest display-only-cleanup-loss-keeps-completed-measurements-but-fails-the-check
+  (let [{:keys [transport opens closes writes]} (lossy-rate-peer :cleanup)
+        receipt (kit/rate-check! {:transport transport :extender? true :display-only? true
+                                  :rates-hz [20] :seconds 0.5 :alternation-ms 20})]
+    (is (= :error (:verdict receipt)))
+    (is (false? (kit/receipt-ok? receipt)))
+    (is (= :responsive (:measurement-verdict receipt)))
+    (is (= :display-only (:cleanup receipt)))
+    (is (= :cleanup (get-in receipt [:error :stage])))
+    (is (= "Lost during display cleanup" (get-in receipt [:cleanup-error :message])))
+    (is (= :answered (get-in receipt [:text 0 :probe-during :verdict])))
+    (is (= :answered (get-in receipt [:alternation :probe-during :verdict])))
+    (is (= :answered (get-in receipt [:after :verdict])))
+    (is (= 7 @opens))
+    (is (= [1 2 3 4 5 6 7] @closes) "cleanup closes the session even when its send throws")
+    (is (every? #(= [0xf0 0 0 0x66 0x15] (vec (take 5 %))) (apply concat @writes)))
+    (is (= [[0x12 0] [0x72 7]] (mapv #(vec (take 2 (drop 5 %))) (last @writes))))))
+
+(deftest rate-cli-reports-an-absent-midi-port-before-sending
+  (let [reported (atom nil)
+        selected (atom [])
+        stop (ex-info "Stop once the rate receipt reaches the reporter" {})
+        result (try
+                 (with-redefs-fn {#'kit/midi-transport (fn [role]
+                                                       (swap! selected conj role)
+                                                       (throw (ex-info "Expected exactly one matching MIDI port" {:matches []})))
+                                  #'kit/report! (fn [receipt _]
+                                                 (reset! reported receipt)
+                                                 (throw stop))}
+                   #(kit/-main "rate" "x-touch-ext" "--unattended" "--display-only"))
+                 (catch Exception error error))]
+    (is (identical? stop result))
+    (is (= [:x-touch-ext] @selected))
+    (is (= :x-touch-ext/rate (:check @reported)))
+    (is (= :error (:verdict @reported)))
+    (is (= :not-attempted (:cleanup @reported)))
+    (is (= :discovery (get-in @reported [:error :stage])))
+    (is (= "Expected exactly one matching MIDI port" (get-in @reported [:error :message])))
+    (is (false? (kit/receipt-ok? @reported)))))
