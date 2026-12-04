@@ -1,0 +1,14 @@
+[
+{:asset "studio/js/main.js", :sha256 "511f521012e1c7fddc123ddbed3ac10a1cc3734c615f17b6e407f95b48f99205"}
+{:asset "studio/push-display.css", :sha256 "1f54aa6906142233e96bfddd3462fb139f558b51368b9998c611310e146d23d4"}
+{:device :push-2, :step :width-open, :size [960 160], :file "push-2-width-open.png"}
+{:device :push-2, :step :width-staged, :size [960 160], :file "push-2-width-staged.png"}
+{:device :push-2, :step :slope-open, :size [960 160], :file "push-2-slope-open.png"}
+{:device :push-2, :step :slope-staged, :size [960 160], :file "push-2-slope-staged.png"}
+{:device :push-2, :step :slope-applied, :size [960 160], :file "push-2-slope-applied.png"}
+{:device :push-3, :step :width-open, :size [960 160], :file "push-3-width-open.png"}
+{:device :push-3, :step :width-staged, :size [960 160], :file "push-3-width-staged.png"}
+{:device :push-3, :step :slope-open, :size [960 160], :file "push-3-slope-open.png"}
+{:device :push-3, :step :slope-staged, :size [960 160], :file "push-3-slope-staged.png"}
+{:device :push-3, :step :slope-applied, :size [960 160], :file "push-3-slope-applied.png"}
+]
