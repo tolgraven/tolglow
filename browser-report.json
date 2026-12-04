@@ -1,0 +1,76 @@
+{
+  "lane": "final",
+  "chromiumErrors": [],
+  "pageRequests": [
+    {
+      "path": "/api/patch/save",
+      "enableInSave": true,
+      "enabled": null
+    },
+    {
+      "path": "/api/patch/save",
+      "enableInSave": true,
+      "enabled": null
+    },
+    {
+      "path": "/api/patch/save",
+      "enableInSave": true,
+      "enabled": null
+    },
+    {
+      "path": "/api/patch/save",
+      "enableInSave": true,
+      "enabled": null
+    }
+  ],
+  "races": [
+    {
+      "control": "Drive with level",
+      "initialRouteEnabledBeforeReply": true,
+      "competitorEnabledAfterReply": false,
+      "requests": [
+        {
+          "path": "/api/patch/save",
+          "enableInSave": true,
+          "enabled": null
+        }
+      ]
+    },
+    {
+      "control": "Turn knob with level",
+      "initialRouteEnabledBeforeReply": true,
+      "competitorEnabledAfterReply": false,
+      "requests": [
+        {
+          "path": "/api/patch/save",
+          "enableInSave": true,
+          "enabled": null
+        }
+      ]
+    }
+  ],
+  "normal": [
+    {
+      "control": "Drive with level",
+      "routingEnabled": true,
+      "requests": [
+        {
+          "path": "/api/patch/save",
+          "enableInSave": true,
+          "enabled": null
+        }
+      ]
+    },
+    {
+      "control": "Turn knob with level",
+      "routingEnabled": true,
+      "requests": [
+        {
+          "path": "/api/patch/save",
+          "enableInSave": true,
+          "enabled": null
+        }
+      ]
+    }
+  ]
+}
