@@ -1,0 +1,1 @@
+Three Tolglow render ticks around beat 5, captured in an in-process ArtDmx sink. At 2,500 ms, baseline owner beat 4.99999999999999 left the cue pending and channels 1 and 3 at 0 and 0. The corrected owner beat was 5.0, the cue fired, and those channels were 255 and 204. The baseline cue fired at the 2,525 ms tick. Hardware timing was unmeasured.
