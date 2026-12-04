@@ -79,7 +79,10 @@
               amount (max 0.0 (min 1.0 (double (:value slope))))
               e (* amount (min d (- 1.0 d)))]
           (cond
-            (pos? e) (ramps d e e)
+            (>= e Float/MIN_NORMAL) (ramps d e e)
+            ;; A GLSL float may flush subnormals to zero. Its runtime guard
+            ;; must survive lowering if a folded divisor could disappear.
+            (pos? e) expr
             (== d 1.0) (fx/constant 1)
             (zero? d) (fx/constant 0)
             :else (fx/clamp hard-expression))))

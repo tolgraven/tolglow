@@ -89,6 +89,16 @@
             :let [inputs {:params {:phase p :d width :s slope}}]]
       (is (== (fixed inputs) (dynamic inputs)) (str [width slope p])))))
 
+(deftest folded-pulse-divisors-remain-representable-in-glsl
+  (let [params {:duty 1.0e-25 :slope 1.0e-25}
+        expression (signals/sample (signals/new-registry) :pulse
+                                   {:phase (fx/param :p) :params params})
+        nodes (tree-seq :args :args expression)
+        denominators (for [{:keys [op args]} nodes :when (= op :divide)] (second args))]
+    (is (seq denominators))
+    (is (every? #(or (not= :const (:op %)) (>= (:value %) Float/MIN_NORMAL)) denominators))
+    (is (== 0.5 ((ir/compile-expression expression) {:params {:p (* 0.5 1.0e-25 1.0e-25)}})))))
+
 (deftest custom-waveforms-compose-by-lowering-existing-templates
   (let [initial (signals/new-registry)
         body (fx/multiply (signals/sample initial :sine {:phase (fx/param signals/phase-input)})
