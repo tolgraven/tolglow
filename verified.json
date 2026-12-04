@@ -1,0 +1,26 @@
+{
+  "width": {
+    "duty": "1/3",
+    "slope": 0
+  },
+  "final": {
+    "duty": "1/3",
+    "slope": "2/3"
+  },
+  "attached": {
+    "duty": "1/4",
+    "slope": "1/8"
+  },
+  "layout": {
+    "viewport": 390,
+    "page": 390,
+    "picker": 358,
+    "scroll": 436,
+    "width": 325
+  },
+  "preview": {
+    "baselineHighPortion": 0.5038759689922481,
+    "draftHighPortion": 0.34108527131782945,
+    "intermediateSlopeSamples": 57
+  }
+}
