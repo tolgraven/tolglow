@@ -77,6 +77,53 @@
           (is (= n @ticks) "a released subscription stops following the clock")))
       (finally (reset! rf-db/app-db before)))))
 
+(defn- decoded-fraction [numerator denominator]
+  (transit/decode (str "[\"~#tolglow/ratio.v1\",[\"" numerator "\",\"" denominator "\"]]")))
+
+(deftest musical-cadences-use-transport-fractions-at-the-clock-boundary
+  (let [before @rf-db/app-db
+        counts (atom [0 0 0])
+        meter-fraction (decoded-fraction 7 2)
+        quarter-beat (decoded-fraction 1 4)]
+    (is (transit/fraction? meter-fraction))
+    (is (transit/fraction? quarter-beat))
+    (rf/reg-cofx ::sample-count
+      (fn [context index] (assoc context :count (get (swap! counts update index inc) index))))
+    (doseq [[id period index] [[::half-beat {:beats 0.5} 0] [::bar {:bars 1} 1] [::phrase {:phrases 1} 2]]]
+      (reactions/reg-sub! id {:period period :cofx [[::sample-count index]]}
+        (fn [{:keys [count]} _] count)))
+    (try
+      (doseq [[label beats-per-bar start updates]
+              [["7/8 meter carried as an exact ratio" meter-fraction 0.25
+                [[0.375 [1 1 1]] [0.5 [2 1 1]] [3.25 [3 1 1]] [3.5 [4 2 1]]
+                 [3.625 [4 2 1]] [6.875 [5 2 1]] [7 [6 3 1]] [10.375 [7 3 1]]
+                 [10.5 [8 4 2]] [10.625 [8 4 2]] [3.5 [9 5 3]]]]
+               ["exact beat coordinates in a whole-number meter" 4 quarter-beat
+                [[(decoded-fraction 3 8) [1 1 1]] [(decoded-fraction 1 2) [2 1 1]]
+                 [(decoded-fraction 31 8) [3 1 1]] [4 [4 2 1]]
+                 [(decoded-fraction 33 8) [4 2 1]] [(decoded-fraction 95 8) [5 3 1]]
+                 [12 [6 4 2]] [(decoded-fraction 97 8) [6 4 2]] [quarter-beat [7 5 3]]]]]]
+        (testing label
+          (reset! counts [0 0 0])
+          (reset! rf-db/app-db {:server-projection {:view {:runtime-id "r" :epoch 1
+                                    :transport {:meter {:beats-per-bar beats-per-bar :bars-per-phrase 3}}}}})
+          (publish! :clock "start" {:beat start :frame-number 1})
+          (let [readers (mapv #(watch [%]) [::half-beat ::bar ::phrase])]
+            (try
+              (is (= [1 1 1] @counts) "acquisition samples once")
+              (doseq [[index [beat expected]] (map-indexed vector updates)]
+                (let [frame (+ index 2)]
+                  (publish! :clock (str frame) {:beat beat :frame-number frame})
+                  (ratom/flush!)
+                  (is (= expected @counts) (str "sample count at beat " (pr-str beat)))))
+              (finally (run! ratom/dispose! readers))))
+          (let [released @counts]
+            (publish! :clock "after-release" {:beat 24 :frame-number 50})
+            (swap! rf-db/app-db assoc-in [:server-projection :view :epoch] 2)
+            (ratom/flush!)
+            (is (= released @counts) "the last reader stops sampling after clock and app-db changes"))))
+      (finally (reset! rf-db/app-db before)))))
+
 (deftest remote-results-reach-only-their-own-readers-from-the-lane
   (let [before @rf-db/app-db]
     (try
