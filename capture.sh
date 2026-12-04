@@ -11,7 +11,7 @@ output=${3:-"$artifact_dir/capture.json"}
 classpath_file=${TOLGLOW_JVM_CLASSPATH:-}
 if [[ $output != /* ]]; then output="$PWD/$output"; fi
 if [[ -n $classpath_file && $classpath_file != /* ]]; then classpath_file="$PWD/$classpath_file"; fi
-tolglow=$(git -C "$tolglow_repo" rev-parse "${TOLGLOW_REVISION:-0d7e91339135051dea727d9d6d96cb3c1b85916c}^{commit}")
+tolglow=$(git -C "$tolglow_repo" rev-parse "${TOLGLOW_REVISION:-9bbd80749bde3b0dec2f04cbfd94f1df380ecbc3}^{commit}")
 afterglow=$(git -C "$afterglow_repo" rev-parse "${AFTERGLOW_REVISION:-dde534b4618eab0747e04ef53177df9b087c9127}^{commit}")
 snapshot=$(mktemp -d "${TMPDIR:-/tmp}/retarget-831-demo.XXXXXX")
 trap 'rm -rf -- "$snapshot"' EXIT

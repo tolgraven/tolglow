@@ -1,0 +1,42 @@
+{
+  "previous": {
+    "tolglow-revision": "0d7e91339135051dea727d9d6d96cb3c1b85916c",
+    "afterglow-revision": "dde534b4618eab0747e04ef53177df9b087c9127",
+    "json-sha256": "0e6352b9a8ac27b68e0a5a9bf2e4214480e05443583e8b60d8573e801806adf5"
+  },
+  "current": {
+    "tolglow-revision": "9bbd80749bde3b0dec2f04cbfd94f1df380ecbc3",
+    "afterglow-revision": "dde534b4618eab0747e04ef53177df9b087c9127",
+    "json-sha256": "bb49fa860bc857bb4c892acffad1d501109fedec83c80e242d87ab9ba121bd95"
+  },
+  "scenarios": [
+    {
+      "name": "direct",
+      "packet-counts": [
+        32,
+        32
+      ],
+      "tick-counts": [
+        32,
+        32
+      ],
+      "encoded-packets-identical": true,
+      "tick-times-actions-proposals-and-receipts-identical": true,
+      "scenario-metadata-identical": true
+    },
+    {
+      "name": "scheduled",
+      "packet-counts": [
+        32,
+        32
+      ],
+      "tick-counts": [
+        32,
+        32
+      ],
+      "encoded-packets-identical": true,
+      "tick-times-actions-proposals-and-receipts-identical": true,
+      "scenario-metadata-identical": true
+    }
+  ]
+}
