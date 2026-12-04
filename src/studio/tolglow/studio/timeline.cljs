@@ -7,7 +7,9 @@
   centre line between committed transport samples."
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
+            [re-frame.db :as rf-db]
             [reagent.core :as r]
+            [reagent.ratom :as ratom]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.state-socket :as socket]
             [tolglow.studio.timeline-model :as model]
@@ -27,7 +29,10 @@
 
 (rf/reg-sub ::settings (fn [db _] (settings db)))
 
-(rf/reg-sub ::connected? (fn [db _] (true? (get-in db [:connection :connected?]))))
+(defn- stream-ready? [db]
+  (and (true? (get-in db [:connection :connected?])) (not (:awaiting-full? db))))
+
+(rf/reg-sub ::stream-ready? (fn [db _] (stream-ready? db)))
 
 ;; On the main page's Perform view or in a detached Perform window (#669).
 (rf/reg-sub ::visible? (fn [db _] (view-tabs/shown? db :perform)))
@@ -497,8 +502,22 @@
 (defn- selected-window [store settings]
   (or (part store :request) (window-request settings)))
 
+(defn- zoom-ready? [store]
+  (and (= :ready @(:status store)) @(rf/subscribe [::stream-ready?])))
+
+(defn zoom-availability
+  "Keep the native gesture owner informed even when resync completes before React renders."
+  [store]
+  ;; Read both atoms directly. A subscription may batch the lost and restored
+  ;; stream states into one update and keep an old gesture alive.
+  (let [available? (ratom/make-reaction
+                     #(and (= :ready @(:status store)) (stream-ready? @rf-db/app-db))
+                     :auto-run true)]
+    @available?
+    available?))
+
 (defn- zoom! [store steps]
-  (when (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))
+  (when (zoom-ready? store)
     (rf/dispatch [:studio/command "timeline/zoom" {:steps steps}])))
 
 (defn- toolbar [store {:keys [open?] :as settings}]
@@ -510,7 +529,7 @@
     (when open?
       (let [request (selected-window store settings)
             window-label (model/window-label request)
-            ready? (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))
+            ready? (zoom-ready? store)
             meter (part store :meter)
             closer? (and ready? (some? (model/zoom request meter :in)))
             wider? (and ready? (some? (model/zoom request meter :out)))]
@@ -539,12 +558,12 @@
 
 (defn- selection [store selected]
   (when-let [item (selected-item store selected)]
-    [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))]))
+    [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::stream-ready?]))]))
 
 (defn projection-status
-  "A cached result is current only while the show stream is connected."
-  [connected? result]
-  (cond (or (not connected?) (nil? result)) :loading
+  "A cached result is current only while the show stream is synchronized."
+  [stream-ready? result]
+  (cond (or (not stream-ready?) (nil? result)) :loading
         (socket/behind? result) :stale
         (:error result) :error
         :else :ready))
@@ -555,7 +574,7 @@
   (r/track!
    (fn []
      (let [result @(rf/subscribe [:studio/remote-result [query-id {:follow? true}] :fresh])
-           status (projection-status @(rf/subscribe [::connected?]) result)
+           status (projection-status @(rf/subscribe [::stream-ready?]) result)
            note (socket/stale-note "The timeline" result)]
        (when (not= note @(:stale store)) (reset! (:stale store) note))
        (when (not= status @(:status store)) (reset! (:status store) status))
@@ -572,7 +591,8 @@
 
 (defn- body [store in-view?]
   (r/with-let [viewport (observe-width store)
-               zoom-ref (pinch/listener-ref #(zoom! store %))
+               zoom-available? (zoom-availability store)
+               zoom-ref (pinch/listener-ref zoom-available? #(zoom! store %))
                select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))]
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
@@ -586,7 +606,10 @@
          [:div.timeline-now-layer {:aria-hidden true} [:div.timeline-now [:span "NOW"]]]]
         [meters-panel store]]
        [selection store selected]
-       (when in-view? [live-feed store])])))
+       (when in-view? [live-feed store])])
+    (finally
+      (zoom-ref nil)
+      (r/dispose! zoom-available?))))
 
 (defn panel
   "The timeline panel. Hidden, or on another view, it holds no lease and runs
