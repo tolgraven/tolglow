@@ -1,0 +1,16 @@
+2026-12-04T00:05:14Z
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+arm64
+ 1:05  up 21:02, 2 users, load averages: 3.60 3.21 3.54
+openjdk version "25.0.2" 2026-01-20 LTS
+OpenJDK Runtime Environment Microsoft-13053609 (build 25.0.2+10-LTS)
+OpenJDK 64-Bit Server VM Microsoft-13053609 (build 25.0.2+10-LTS, mixed mode, sharing)
+Leiningen 2.13.1 on Java 25.0.2 OpenJDK 64-Bit Server VM
+GNU bash, version 5.3.20(1)-release (aarch64-apple-darwin27.0.0)
+8f17a943db9d38cd2a5e866bdd5d5852b76a66e8fa2f9190d2c43f0f6251ef9e  cpu_controls.py
+249550e8bbdf23035b27fa62ee8260f0fb17c87b2e920387054a749801d9a7a0  pace.sh
+ee8765dc0e4bd19837650dea4f67113074838d11b7c82ed3e7274e49eb39fd9e  pace.clj
+9dac0fbce2373b89fac70f593343eb8692ed8360ba518a12672d6f16028382fa  lein-jars.txt
+Runner sets two JVM-visible processors and 768 MiB initial and maximum heap

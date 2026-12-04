@@ -1,0 +1,14 @@
+Waiting for one of two shared agent build slots…
+Build slot wait: 0.000s
+{:mode "capture", :java "25.0.2", :processors 2}
+{:bpm 120.0, :cpu-us {:median 319.0, :p99 2178.0, :p999 4570.0, :max 10298.0, :count 1500}, :wall-us {:median 318.917, :p99 2277.5, :p999 21374.458, :max 22345.167, :count 1500}, :simulated-seconds 15, :arm :reference, :phase :warmup}
+{:bpm 120.0, :cpu-us {:median 276.0, :p99 931.0, :p999 1127.0, :max 1673.0, :count 1500}, :wall-us {:median 276.375, :p99 944.542, :p999 22149.125, :max 23175.125, :count 1500}, :simulated-seconds 15, :arm :candidate, :phase :warmup}
+{:bpm 70.0, :cpu-us {:median 216.0, :p99 326.0, :p999 427.0, :max 544.0, :count 4500}, :wall-us {:median 216.042, :p99 335.541, :p999 15249.791, :max 23125.0, :count 4500}, :simulated-seconds 45, :arm :reference, :phase :measure}
+{:bpm 70.0, :cpu-us {:median 193.0, :p99 289.0, :p999 394.0, :max 555.0, :count 4500}, :wall-us {:median 192.708, :p99 297.917, :p999 6099.625, :max 13595.958, :count 4500}, :simulated-seconds 45, :arm :candidate, :phase :measure}
+{:bpm 70.0, :cpu-us {:median 197.0, :p99 277.0, :p999 394.0, :max 568.0, :count 4500}, :wall-us {:median 196.666, :p99 287.0, :p999 1157.791, :max 3535.833, :count 4500}, :simulated-seconds 45, :arm :candidate, :phase :measure}
+{:bpm 70.0, :cpu-us {:median 191.0, :p99 294.0, :p999 359.0, :max 556.0, :count 4500}, :wall-us {:median 191.25, :p99 306.542, :p999 1105.959, :max 1361.084, :count 4500}, :simulated-seconds 45, :arm :reference, :phase :measure}
+{:bpm 180.0, :cpu-us {:median 198.0, :p99 355.0, :p999 665.0, :max 783.0, :count 4500}, :wall-us {:median 197.708, :p99 418.375, :p999 1234.708, :max 1384.791, :count 4500}, :simulated-seconds 45, :arm :candidate, :phase :measure}
+{:bpm 180.0, :cpu-us {:median 187.0, :p99 272.0, :p999 414.0, :max 595.0, :count 4500}, :wall-us {:median 186.875, :p99 281.583, :p999 1183.916, :max 10123.541, :count 4500}, :simulated-seconds 45, :arm :reference, :phase :measure}
+{:bpm 180.0, :cpu-us {:median 185.0, :p99 240.0, :p999 281.0, :max 433.0, :count 4500}, :wall-us {:median 185.417, :p99 244.958, :p999 970.25, :max 1154.958, :count 4500}, :simulated-seconds 45, :arm :reference, :phase :measure}
+{:bpm 180.0, :cpu-us {:median 186.0, :p99 255.0, :p999 374.0, :max 483.0, :count 4500}, :wall-us {:median 186.417, :p99 262.917, :p999 1027.917, :max 1192.75, :count 4500}, :simulated-seconds 45, :arm :candidate, :phase :measure}
+{:status :complete, :mode "capture"}
