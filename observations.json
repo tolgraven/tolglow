@@ -1,0 +1,43 @@
+{
+  "revision": "7a99ee580ced432eafb03388565164bbc4da4695",
+  "afterglow": "66dde0b4e195f4138329d03d5c455d1dffe2c59f",
+  "browser": "Chromium 156.0.8078.79, headless SwiftShader",
+  "fixture": "tolglow.qa.audio-lfo-studio, injected 48 kHz PCM on loopback",
+  "optimizedReleaseWarnings": {
+    "studio": 0,
+    "computeWorker": 0
+  },
+  "checks": {
+    "passed": 11,
+    "names": [
+      "owner committed shapes from the paced input",
+      "panel shows both LFOs from the shared projection",
+      "the card matches the REPL-set analysed span and guard",
+      "Studio Apply preserves the guard set in the REPL",
+      "both waveforms are in the LFO picker catalog",
+      "Apply sends :audio-lfo/configure and the projection follows",
+      "a knob linked on the card turns the band through :knob/set",
+      "a REPL turn moves the open card slider and band",
+      "one knob drives band and morph time; the form keeps the knob-set time",
+      "silence holds the last shape",
+      "phone width fits without horizontal scroll"
+    ]
+  },
+  "defaultCycleLabel": "beat 27.969 · guard 15.6 ms",
+  "defaultEnvelopeLabel": "beat 28.000",
+  "replOverride": {
+    "analysedUntilBeat": 39.93747965733333,
+    "guardBeats": 0.0625,
+    "guardMs": 31.25,
+    "matchingStudioLabel": "beat 39.937 · guard 31.3 ms",
+    "frequencyHz": 82.43446452970065,
+    "confidence": 0.9802936868640684
+  },
+  "confirmedAfterStudioApply": {
+    "morphBars": 1,
+    "guardBeats": 0.0625,
+    "studioLabelVisibleInScreenshot": "beat 43.937 · guard 31.3 ms"
+  },
+  "screenshot": "studio-analysed-to.png",
+  "screenshotSha256": "c9c99dcafbe31b1794d9700364a4301a06cbab30eb06de42f400468371a45f8c"
+}
