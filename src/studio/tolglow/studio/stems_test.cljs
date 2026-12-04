@@ -9,6 +9,7 @@
             [tolglow.audio.stem-routes :as stem-routes]
             [tolglow.studio.connections :as connections]
             [tolglow.studio.patchbay :as patchbay]
+            [tolglow.studio.projection :as projection]
             [tolglow.studio.stems :as stems]))
 
 (deftest stem-rows-round-trip-through-the-capture-configuration
@@ -81,16 +82,16 @@
            (select-keys (get-in edited [:routes 1]) [:invert? :smoothing :envelope])))
     (is (= {:beats 9} (get-in edited [:sources "stem/guitar/level" :timeout])))))
 
+(defn- run-event [state event]
+  (reset! rf-db/app-db state)
+  (let [handlers (registrar/get-handler :event (first event))]
+    (:effects (interceptor/execute event (remove #(= :do-fx (:id %)) handlers)))))
+
 (deftest same-name-knobs-stay-distinct-in-the-stem-form-after-reopening
   (let [knobs [{:id :swell :name "Swell"} {:id "swell" :name "Swell"}]
-        db {:show {:runtime-id "runtime" :epoch 1
-                   :knobs {:knobs [{:id "swell" :name "Swell"} {:id "swell" :name "Swell"}]}}
-            :server-projection {:view {:knobs {:knobs knobs}}}}
+        view {:runtime-id "runtime" :show-id :lighting :epoch 1 :knobs {:knobs knobs}}
+        db {:show (projection/presentation view) :server-projection {:view view}}
         choices (mapv :value (patchbay/knob-options db))
-        run-event (fn [state event]
-                    (reset! rf-db/app-db state)
-                    (let [handlers (registrar/get-handler :event (first event))]
-                      (:effects (interceptor/execute event (remove #(= :do-fx (:id %)) handlers)))))
         select (fn [state value] (get-in (run-event state [:stems/route-knob "guitar" value]) [:studio/http :body :source]))
         saved (reduce (fn [state value] (assoc-in state [:show :patch :source] (select state value))) db choices)
         _ (reset! rf-db/app-db saved)
@@ -103,11 +104,55 @@
     (is (.includes html "Swell (&quot;swell&quot;)"))
     (doseq [value choices]
       (is (= (update (stems/current-spec saved) :revision inc)
-             (reader/read-string (select saved value)))))
-    (testing "a saved route cannot enable routing for a replacement show"
-      (let [sent (run-event db [:stems/route-knob "guitar" (first choices)])
-            callback (conj (get-in sent [:studio/http :on-success]) {:status "accepted"})
-            reply (run-event (:db sent) callback)]
-        (is (= {:runtime-id "runtime" :expected-epoch 1 :enabled? true}
-               (get-in reply [:studio/http :body])))
-        (is (nil? (:studio/http (run-event (assoc-in (:db sent) [:show :epoch] 2) callback))))))))
+             (reader/read-string (select saved value)))))))
+
+(deftest a-stem-route-saves-and-enables-in-one-owner-request
+  (let [view {:runtime-id "runtime" :show-id :lighting :epoch 1 :knobs {:knobs [{:id :swell :name "Swell"}]}}
+        db {:show (projection/presentation view) :server-projection {:view view}}
+        requests [[:stems/route-knob "guitar" "[:swell]"]
+                  [:stems/route-level "guitar" "wash" "level"]]]
+    (doseq [event requests]
+      (testing (str (first event))
+        (let [{pending :db request :studio/http} (run-event db event)
+              accept (conj (:on-success request) {:status "accepted"})
+              refuse (conj (:on-failure request) "Patch rejected")
+              competitor (assoc-in pending [:show :patch :source] "{:id :competing-patch :revision 2}")
+              reply (run-event competitor accept)]
+          (is (= "/api/patch/save" (:path request)))
+          (is (= {:runtime-id "runtime" :expected-epoch 1 :enable? true}
+                 (dissoc (:body request) :source)))
+          (is (nil? (:studio/http reply)) "a late receipt cannot enable the competing graph")
+          (is (string? (get-in reply [:db :stems :patch-route :notice])))
+          (is (nil? (get-in reply [:db :stems :patch-route :request-id])))
+          (is (= (get-in competitor [:show :patch]) (get-in reply [:db :show :patch])))
+          (is (= "Patch rejected" (get-in (run-event pending refuse) [:db :stems :patch-route :error])))
+          (is (nil? (:studio/http (run-event pending refuse))))
+          (testing "a queued command is not a confirmed save"
+            (let [queued (conj (:on-success request) {:status "pending" :message "Command remains queued"})]
+              (is (nil? (get-in (run-event pending queued) [:db :stems :patch-route :notice])))
+              (is (= "Command remains queued" (get-in (run-event pending queued) [:db :stems :patch-route :error])))))
+          (testing "a repeat receipt leaves a later request alone"
+            (let [later (:db (run-event (:db reply) event))]
+              (is (= later (:db (run-event later accept))))))
+          (testing "subscriber catalog and onset receipts have their own feedback"
+            (doseq [patch-state [pending (:db reply) (:db (run-event pending refuse))]]
+              (let [interleaved (reduce (fn [db callback] (:db (run-event db callback)))
+                                        patch-state
+                                        [[:stems/failed "Could not load the subscriber catalog"]
+                                         [:stems/routed "Removed an onset route."]
+                                         [:stems/subscribers []]])]
+                (is (= (get-in patch-state [:stems :patch-route])
+                       (get-in interleaved [:stems :patch-route])))
+                (when (get-in patch-state [:stems :patch-route :request-id])
+                  (is (nil? (:studio/http (run-event interleaved event))))
+                  (is (string? (get-in (run-event interleaved accept) [:db :stems :patch-route :notice])))))))
+          (doseq [[field replacement] [[:runtime-id "replacement"] [:show-id "lighting"] [:epoch 2]]
+                  callback [accept refuse]]
+            (let [replacement-view (assoc view field replacement)
+                  changed (-> pending
+                              (assoc :show (projection/presentation replacement-view))
+                              (assoc-in [:server-projection :view] replacement-view))
+                  ignored (run-event changed callback)]
+              (is (nil? (:studio/http ignored)))
+              (is (nil? (:dispatch ignored)))
+              (is (= changed (get ignored :db changed))))))))))
