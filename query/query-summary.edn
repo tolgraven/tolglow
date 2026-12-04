@@ -1,0 +1,59 @@
+{:hit-sequences-identical true,
+ :samples-per-arm 100,
+ :trials
+ [{:arm "A1",
+   :cases
+   {:query
+    {:wall-ms {:p50 2.09725, :p95 2.21825, :p99 2.414625},
+     :cpu-ms {:p50 2.099, :p95 2.209, :p99 2.344},
+     :allocated-bytes {:p50 624920, :p95 633824, :p99 633824}},
+    :primitive-hypot-control
+    {:wall-ms {:p50 1.976167, :p95 2.095, :p99 2.202166},
+     :cpu-ms {:p50 1.977, :p95 2.088, :p99 2.199},
+     :allocated-bytes {:p50 624976, :p95 633952, :p99 633952}},
+    :translated-control
+    {:wall-ms {:p50 2.095959, :p95 2.269666, :p99 2.3275},
+     :cpu-ms {:p50 2.098, :p95 2.263, :p99 2.319},
+     :allocated-bytes {:p50 625488, :p95 634096, :p99 634096}}}}
+  {:arm "B1",
+   :cases
+   {:query
+    {:wall-ms {:p50 1.154292, :p95 1.2465, :p99 1.360333},
+     :cpu-ms {:p50 1.155, :p95 1.231, :p99 1.31},
+     :allocated-bytes {:p50 627768, :p95 636672, :p99 636672}},
+    :primitive-hypot-control
+    {:wall-ms {:p50 1.999083, :p95 2.135958, :p99 2.207083},
+     :cpu-ms {:p50 2.0, :p95 2.139, :p99 2.204},
+     :allocated-bytes {:p50 624976, :p95 633952, :p99 633952}},
+    :translated-control
+    {:wall-ms {:p50 2.204166, :p95 2.339125, :p99 2.386166},
+     :cpu-ms {:p50 2.201, :p95 2.34, :p99 2.38},
+     :allocated-bytes {:p50 1658608, :p95 1666688, :p99 1666688}}}}
+  {:arm "B2",
+   :cases
+   {:query
+    {:wall-ms {:p50 1.195167, :p95 1.294625, :p99 1.40125},
+     :cpu-ms {:p50 1.196, :p95 1.296, :p99 1.392},
+     :allocated-bytes {:p50 627768, :p95 636672, :p99 636672}},
+    :primitive-hypot-control
+    {:wall-ms {:p50 2.043125, :p95 2.167584, :p99 2.209709},
+     :cpu-ms {:p50 2.045, :p95 2.169, :p99 2.211},
+     :allocated-bytes {:p50 624976, :p95 633952, :p99 633952}},
+    :translated-control
+    {:wall-ms {:p50 2.216, :p95 2.421041, :p99 2.577916},
+     :cpu-ms {:p50 2.216, :p95 2.39, :p99 2.486},
+     :allocated-bytes {:p50 627280, :p95 635888, :p99 635888}}}}
+  {:arm "A2",
+   :cases
+   {:query
+    {:wall-ms {:p50 2.134625, :p95 2.421166, :p99 2.565875},
+     :cpu-ms {:p50 2.134, :p95 2.38, :p99 2.476},
+     :allocated-bytes {:p50 624920, :p95 633824, :p99 633824}},
+    :primitive-hypot-control
+    {:wall-ms {:p50 2.008125, :p95 2.252792, :p99 2.322667},
+     :cpu-ms {:p50 2.008, :p95 2.238, :p99 2.317},
+     :allocated-bytes {:p50 624976, :p95 633952, :p99 633952}},
+    :translated-control
+    {:wall-ms {:p50 2.135125, :p95 2.358666, :p99 2.431375},
+     :cpu-ms {:p50 2.136, :p95 2.359, :p99 2.413},
+     :allocated-bytes {:p50 625488, :p95 634096, :p99 634096}}}}]}

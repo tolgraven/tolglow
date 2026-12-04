@@ -1,0 +1,5 @@
+arm,utc,one_minute_load,benchmark_java_cpu_pct,background_peak_cpu_pct,power_cpu_pct,media_analysis_cpu_pct,webkit_cpu_pct,window_server_cpu_pct
+A1,2026-12-03T23:53:55Z,3.18,,38.1,,,5.0,38.1
+A2,2026-12-03T23:54:06Z,3.31,,658.2,,,658.2,43.9
+B1,2026-12-03T23:53:58Z,3.16,,30.9,,,4.3,30.9
+B2,2026-12-03T23:54:02Z,3.16,,28.5,,,4.5,28.5
