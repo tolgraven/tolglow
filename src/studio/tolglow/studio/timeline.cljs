@@ -497,8 +497,11 @@
 (defn- selected-window [store settings]
   (or (part store :request) (window-request settings)))
 
+(defn- zoom-ready? [store]
+  (and (= :ready @(:status store)) @(rf/subscribe [::connected?])))
+
 (defn- zoom! [store steps]
-  (when (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))
+  (when (zoom-ready? store)
     (rf/dispatch [:studio/command "timeline/zoom" {:steps steps}])))
 
 (defn- toolbar [store {:keys [open?] :as settings}]
@@ -510,7 +513,7 @@
     (when open?
       (let [request (selected-window store settings)
             window-label (model/window-label request)
-            ready? (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))
+            ready? (zoom-ready? store)
             meter (part store :meter)
             closer? (and ready? (some? (model/zoom request meter :in)))
             wider? (and ready? (some? (model/zoom request meter :out)))]
@@ -572,7 +575,8 @@
 
 (defn- body [store in-view?]
   (r/with-let [viewport (observe-width store)
-               zoom-ref (pinch/listener-ref #(zoom! store %))
+               zoom-available? (r/track! #(zoom-ready? store))
+               zoom-ref (pinch/listener-ref zoom-available? #(zoom! store %))
                select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))]
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
@@ -586,7 +590,10 @@
          [:div.timeline-now-layer {:aria-hidden true} [:div.timeline-now [:span "NOW"]]]]
         [meters-panel store]]
        [selection store selected]
-       (when in-view? [live-feed store])])))
+       (when in-view? [live-feed store])])
+    (finally
+      (zoom-ref nil)
+      (r/dispose! zoom-available?))))
 
 (defn panel
   "The timeline panel. Hidden, or on another view, it holds no lease and runs

@@ -1,5 +1,5 @@
 (ns tolglow.studio.timeline-pinch-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [cljs.test :refer-macros [deftest is testing]]
             [tolglow.studio.timeline-pinch :as pinch]))
 
 (deftest magnification-accumulates-symmetric-steps-and-rejects-jitter
@@ -18,7 +18,7 @@
         node #js {:contains #(= % :inside)
                   :addEventListener #(swap! handlers assoc %1 %2)
                   :removeEventListener #(swap! handlers dissoc %1)}
-        ref! (pinch/listener-ref #(swap! steps conj %))
+        ref! (pinch/listener-ref (atom true) #(swap! steps conj %))
         fire! (fn [kind fields]
                 (let [prevented? (volatile! false)
                       event (js/Object.assign #js {:cancelable true :touches #js [] :preventDefault #(vreset! prevented? true)} fields)]
@@ -52,3 +52,67 @@
     (is (= [1 -1 1] @steps))
     (ref! nil)
     (is (empty? @handlers))))
+
+(deftest unavailable-zoom-leaves-native-input-and-discards-the-current-gesture
+  (let [node (js/EventTarget.)
+        ready? (atom false)
+        steps (atom [])
+        ref! (pinch/listener-ref ready? #(swap! steps conj %))
+        fire! (fn [type properties]
+                (let [event (js/Event. type #js {:cancelable true})]
+                  (doseq [[key value] properties]
+                    (js/Object.defineProperty event (name key) #js {:value value}))
+                  (.dispatchEvent node event)
+                  (.-defaultPrevented event)))
+        wheel! (fn [at dy] (fire! "wheel" {:ctrlKey true :deltaMode 0 :deltaY dy :timeStamp at}))
+        touch (fn [x] #js {:target node :clientX x :clientY 0})
+        touches (fn [distance] {:touches #js [(touch 0) (touch distance)]})
+        lift! #(fire! "touchend" {:touches #js []})
+        reconnect! #(do (reset! ready? false) (reset! ready? true))]
+    (aset node "contains" #(identical? node %))
+    (ref! node)
+    (testing "A pending wheel sequence remains native after a reconnect"
+      (is (false? (wheel! 1000 -70)))
+      (reset! ready? true)
+      (is (false? (wheel! 1100 -70)))
+      (is (true? (wheel! 1400 -70)))
+      (is (false? (fire! "wheel" {:ctrlKey false :deltaY -70})))
+      (reconnect!)
+      (is (false? (wheel! 1470 -70)))
+      (is (true? (wheel! 1730 70)))
+      (is (= [1 -1] @steps)))
+    (testing "WebKit changes and duplicate wheel events stay native until a new gesture starts"
+      (reset! steps [])
+      (reset! ready? false)
+      (is (false? (fire! "gesturestart" {:scale 1})))
+      (is (false? (fire! "gesturechange" {:scale 2})))
+      (reset! ready? true)
+      (is (false? (fire! "gestureend" {})))
+      (is (true? (fire! "gesturestart" {:scale 1})))
+      (reconnect!)
+      (is (false? (fire! "gesturechange" {:scale 2})))
+      (is (false? (wheel! 1800 -70)))
+      (is (true? (fire! "gesturestart" {:scale 1})) "A new start can replace a gesture with no end event")
+      (is (true? (fire! "gesturechange" {:scale 0.5})))
+      (is (true? (fire! "gestureend" {})))
+      (is (= [-1] @steps)))
+    (testing "The current touch contacts stay native even if availability returns before they lift"
+      (reset! steps [])
+      (reset! ready? false)
+      (is (false? (fire! "touchstart" (touches 60))))
+      (is (false? (fire! "touchmove" (touches 120))))
+      (reset! ready? true)
+      (is (false? (lift!)))
+      (is (true? (fire! "touchstart" (touches 60))))
+      (reconnect!)
+      (is (false? (fire! "touchmove" (touches 120))))
+      (is (false? (fire! "touchend" {:touches #js [(touch 0)]})))
+      (is (false? (fire! "touchstart" (touches 60))))
+      (is (false? (lift!)))
+      (is (true? (fire! "touchstart" (touches 60))))
+      (is (true? (fire! "touchmove" (touches 120))))
+      (is (true? (lift!)))
+      (is (= [1] @steps)))
+    (ref! nil)
+    (is (false? (wheel! 2000 -70)))
+    (is (= [1] @steps))))
