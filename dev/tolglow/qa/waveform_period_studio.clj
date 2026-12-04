@@ -26,22 +26,29 @@
             change (io/file directory "change-period-from-repl")
             binding {:type :lfo :waveform :sine :period {:bars 1}
                      :phase-reference :launch :from 0.1 :to 0.9}
-            bind! #(accepted! (show/submit! host :modulation-bind
-                                            {:instance-id id :param :level :binding %}))]
+            replacement {:type :lfo :waveform :triangle :period {:bars 2}
+                         :phase-reference :transport :phase 0.25 :from 0.3 :to 0.7}
+            target {:instance-id id :param :level}
+            bind! #(accepted! (show/submit! host :modulation-bind (assoc target :binding %)))]
         (io/delete-file change true)
         (bind! binding)
         (let [repl (future (loop []
-                             (if (.exists change)
-                               (do (io/delete-file change) (bind! (assoc binding :period {:bars 2})))
-                               (do (Thread/sleep 50) (recur)))))]
+                             (when (.exists change)
+                               (let [operation (slurp change)]
+                                 (io/delete-file change)
+                                 (case operation
+                                   "period" (bind! (assoc binding :period {:bars 2}))
+                                   "replace" (bind! replacement)
+                                   "detach" (accepted! (show/submit! host :modulation-unbind target)))))
+                             (Thread/sleep 50)
+                             (recur)))]
           (try
             (let [{:keys [exit out err]} (shell/sh "node" "dev/studio/waveform-period-picker-qa.mjs"
                                                  origin id (str directory))]
               (print out)
               (flush)
               (when-not (zero? exit)
-                (throw (ex-info "Studio waveform period browser check failed" {:exit exit :stderr err})))
-              @repl)
+                (throw (ex-info "Studio waveform period browser check failed" {:exit exit :stderr err}))))
             (finally (future-cancel repl))))
         (let [{:keys [instances]} (show/snapshot host)
               instance (some #(when (= id (:id %)) %) instances)

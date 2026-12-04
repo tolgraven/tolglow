@@ -417,6 +417,70 @@
                           (sources/bind model {:instance-id "missing" :from-param :level :param :step
                                                :expected-source nil :binding {:from 0 :to 1}})))))
 
+(deftest running-waveform-edits-require-the-current-source-when-guarded
+  (let [rt (show/create-runtime {:model (live-model)})
+        enqueue! (partial show/submit! rt)
+        tick! #(show/tick! rt 250)
+        submit! (fn [type payload] (let [receipt (enqueue! type payload)] (tick!) @receipt))
+        snapshot #(show/snapshot rt)
+        source #(get-in (snapshot) [:instances 0 :parameter-sources :level :sources 0])
+        app (web/app {:submit! enqueue! :heartbeat! (constantly nil)})
+        original (assoc pulse :period {:beats 1/2} :phase 0.25 :from 0.2 :to 0.8 :inputs {:duty 0.35})]
+    (try
+      (let [{:keys [instance-id]} (submit! :command {:op :cue/launch :cue-id :wash})
+            address {:instance-id instance-id :param :level :runtime-id (:id rt) :expected-epoch (:epoch (snapshot))}
+            bind! #(submit! :modulation-bind (merge address %))
+            entry #(get-in @(:state rt) [:model :instances instance-id :parameter-bindings :level])
+            refused! (fn [patch reason]
+                       (let [before (entry)
+                             revision (:revision (snapshot))
+                             ack (bind! patch)]
+                         (is (= :rejected (:status ack)))
+                         (is (= reason (get-in ack [:details :reason])))
+                         (is (= before (entry)))
+                         (is (= revision (:revision (snapshot))))))]
+        (is (= :accepted (:status (bind! {:binding original}))))
+        (refused! {:binding {:period {:beats 1/3}}} :stale-source)
+        (refused! {:expected-source (:identity (source)) :binding {:period {:beats 1/2048}}}
+                  :period-out-of-range)
+        (let [shown (source)
+              period {:beats 1/3}
+              patch {:expected-source (:identity shown) :binding {:period period} :request-id "period"}
+              wire (transit/encode (merge address patch))
+              response (app {:request-method :post :uri "/api/modulation/bind"
+                             :headers {"host" "localhost" "accept" "application/transit+json"
+                                       "content-type" "application/transit+json"}
+                             :body (ByteArrayInputStream. (.getBytes wire "UTF-8"))})]
+          (is (re-find #"tolglow/ratio.v1" wire))
+          (is (= :pending (:status (transit/decode (:body response)))))
+          (tick!)
+          (is (= :accepted (:status (last (:parameter-source-outcomes (snapshot))))))
+          (is (= (assoc (:binding shown) :period period) (:binding (entry))))
+          (is (ratio? (get-in (source) [:binding :period :beats])))
+          (is (not= (:identity shown) (:identity (source))))
+          (refused! patch :stale-source))
+        (let [shown (source)
+              newer (assoc saw :waveform :triangle :phase 0.5)
+              full {:expected-source (:identity shown) :binding newer}
+              stale-period (assoc full :binding {:period {:bars 2}})]
+          (is (= :accepted (:status (bind! full))))
+          (is (= :triangle (get-in (source) [:binding :waveform])))
+          (refused! stale-period :stale-source)
+          (refused! (assoc full :binding (:binding shown)) :stale-source)
+          (let [current (source)
+                patch (assoc stale-period :expected-source (:identity current))]
+            (is (= :accepted (:status (bind! patch))))
+            (is (= (assoc (:binding current) :period {:bars 2}) (:binding (entry)))))
+          (let [shown (source)
+                patch (assoc stale-period :expected-source (:identity shown))]
+            (is (= :accepted (:status (submit! :modulation-unbind address))))
+            (refused! patch :no-source)
+            (refused! (assoc patch :binding original) :no-source)
+            (is (nil? (source)))))
+        (is (= :accepted (:status (bind! {:binding original}))))
+        (is (= original (:binding (entry)))))
+      (finally (show/stop! rt)))))
+
 (deftest stale-queued-moves-reject-and-committed-receipts-survive-supersession
   (let [model (assoc-in (live-model) [:registry :effects :wash :params :step]
                         {:type :integer :bounds [1 5] :default 1})

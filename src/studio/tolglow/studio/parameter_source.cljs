@@ -114,7 +114,9 @@
 
 (def ^:private requests-path [:ui :source-requests])
 
-(defn- request-status [db [owner :as key] {:keys [id accepted-revision] :as request}]
+(def ^:private update-conflicts #{:stale-source :no-source})
+
+(defn- request-status [db [owner instance-id param] {:keys [id accepted-revision] :as request}]
   (when (and request (= owner (context db)))
     (let [view (get-in db [:server-projection :view])
           current? (= owner (identity-of view))
@@ -127,10 +129,15 @@
                        (:reason receipt) (assoc :reason (keyword (events/wire-id (:reason receipt)))))
                      (= :accepted (:status receipt)) nil
                      (and current? (integer? accepted-revision) (>= (:revision view -1) accepted-revision)) nil
-                     :else (select-keys request [:pending? :waiting? :error :reason]))]
+                     :else (select-keys request [:pending? :waiting? :error :reason]))
+            conflict? (and (:expected-source request) (update-conflicts (:reason status)))]
         ;; A move's state names the destination it was sent to.
         (cond-> status
-          (and (seq status) (:move-label request)) (assoc :move-label (:move-label request)))))))
+          (and (seq status) (:move-label request)) (assoc :move-label (:move-label request))
+          conflict? (assoc :update-conflict? true :refreshing?
+                           (let [instance (some #(when (= instance-id (:id %)) %) (:instances view))
+                                 current (source-of (reading instance param) :lfo)]
+                             (= (:expected-source request) (:identity current)))))))))
 
 (defn request-state [db id param]
   (let [owner (context db)
@@ -153,24 +160,30 @@
   "The show restarted or reconnected after this destination was chosen. The waveform has not moved; choose the destination again.")
 
 (defn request
-  "Send one bind or unbind for input `param` of activation `id`. A move names
-  the input it leaves (`from-param`, and `from-instance-id` when that input
-  belongs to another activation) and the show session it was chosen in
-  (`owner`). A move chosen in another session is refused here, with that
-  reason, instead of being dropped."
-  [db path id param binding request-id & [{:keys [from-param from-instance-id expected-source owner label]}]]
+  "Send one bind or unbind for input `param` of activation `id`. An update
+  carries the show session and source identity seen when its editor opened.
+  A move carries those when its destination was chosen, and names the input
+  it leaves (`from-param`, with `from-instance-id` for another activation)."
+  [db path id param binding request-id & [{:keys [from-param from-instance-id expected-source owner label update?]}]]
   (let [[runtime epoch :as current] (context db)
         source (or from-param param)
         source-instance (or from-instance-id id)
         key [current source-instance source]
         reply [::reply key request-id]
-        entry (cond-> {:id request-id :target param :target-instance id} label (assoc :move-label label))]
+        entry (cond-> {:id request-id :target param :target-instance id}
+                label (assoc :move-label label)
+                update? (assoc :expected-source expected-source))
+        blocked? (some-fn :pending? :refreshing?)]
     (cond
       (and from-param (not= owner current))
       {:db (assoc-in db (conj requests-path key)
                      (assoc entry :pending? false :reason :stale-show-session :error stale-session-message))}
 
-      (or (:pending? (request-state db source-instance source)) (:pending? (request-state db id param))) {}
+      (and update? (or (not= owner current) (nil? expected-source)))
+      {:db (assoc-in db (conj requests-path key)
+                     (assoc entry :reason :stale-show-session :error "Reopen the current LFO before applying this edit."))}
+
+      (or (blocked? (request-state db source-instance source)) (blocked? (request-state db id param))) {}
 
       :else
       {:db (assoc-in db (conj requests-path key) (assoc entry :pending? true))
@@ -178,7 +191,8 @@
        :studio/http {:path (str "/api/modulation/" path) :typed? true :raw-response? true
                      :body (cond-> {:expected-epoch epoch :runtime-id runtime :instance-id id :param param :request-id request-id}
                              binding (assoc :binding binding)
-                             from-param (assoc :from-param from-param :expected-source expected-source)
+                             from-param (assoc :from-param from-param)
+                             (or from-param update?) (assoc :expected-source expected-source)
                              (and from-param (not= source-instance id)) (assoc :from-instance-id source-instance))
                      ;; A refusal arrives whole, with its details, on the reply.
                      :on-success reply :on-rejection reply :on-failure [::failed key request-id]
@@ -235,15 +249,23 @@
         db)
       db)))
 
+(defn reply-effects [db [owner :as key] request-id receipt]
+  (let [request (get-in db (conj requests-path key))
+        recover? (and (= owner (context db)) (= request-id (:id request)) (:expected-source request)
+                      (= :rejected (:status receipt)) (update-conflicts (rejection-reason receipt))
+                      (:stream-id db) (get-in db [:connection :connected?]) (not (:awaiting-full? db)))]
+    (cond-> {:db (record-reply db key request-id receipt)}
+      recover? (assoc :studio/stream-reply [(:stream-id db) {:op :resync}]))))
+
 (rf/reg-event-fx ::bind [(rf/inject-cofx :studio/unique)]
-  (fn [{:keys [db unique]} [_ id param binding]] (request db "bind" id param binding unique)))
+  (fn [{:keys [db unique]} [_ id param binding opening]] (request db "bind" id param binding unique opening)))
 (rf/reg-event-fx ::unbind [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ id param]] (request db "unbind" id param nil unique)))
 (rf/reg-event-fx ::move [(rf/inject-cofx :studio/unique)]
   ;; The editor passes its own request ID so it can tell when its move settles.
   (fn [{:keys [db unique]} [_ id param endpoints move request-id]]
     (request db "bind" id param endpoints (or request-id unique) move)))
-(rf/reg-event-db ::reply (fn [db [_ key request-id receipt]] (record-reply db key request-id receipt)))
+(rf/reg-event-fx ::reply (fn [{:keys [db]} [_ key request-id receipt]] (reply-effects db key request-id receipt)))
 (rf/reg-event-db ::failed
   (fn [db [_ key request-id message]] (record-reply db key request-id {:status :rejected :message message})))
 
@@ -406,6 +428,15 @@
                (when (neg? dwell) (throw (js/Error. "Minimum dwell cannot be negative.")))
                (cond-> {:band band} (pos? dwell) (assoc :dwell {(keyword (:dwell-unit form :beats)) dwell})))))))
 
+(defn update-binding
+  "Send just the new period when the other settings still match the opened edit."
+  [opened form]
+  (if (and opened
+           (not= (select-keys opened [:period :unit]) (select-keys form [:period :unit]))
+           (= (dissoc opened :period :unit :period-choice) (dissoc form :period :unit :period-choice)))
+    {:period {(:unit form) (period-value (:period form))}}
+    (binding-config form)))
+
 (def ^:private beat-columns [1 2 4 8 16 32 64 128])
 
 (def ^:private cycle-rows [[1 4] [1 2] [1 1] [2 1] [3 1] [4 1] [6 1] [8 1]])
@@ -563,12 +594,17 @@
   "The alert for an input's source request. A refused move names the
   destination, the show's reason and, while the projection still shows the
   waveform here, the input it stays on."
-  [{:keys [error move-label]} here still-here?]
+  [{:keys [error move-label update-conflict? reason]} here still-here?]
   (when error
-    (if move-label
+    (cond
+      move-label
       (let [sentence (if (re-find #"[.!?]$" (str/trim error)) (str/trim error) (str (str/trim error) "."))]
         (str "Moving the LFO to " move-label " was refused. " sentence (when still-here? (str " It stays on " here "."))))
-      error)))
+      update-conflict?
+      (if (= :no-source reason)
+        "The LFO was detached before your edit could be applied. Your edit was discarded."
+        "The LFO changed before your edit could be applied. Your edit was discarded.")
+      :else error)))
 
 (rf/reg-sub ::activations (fn [db _] (get-in db [:server-projection :view :instances])))
 
@@ -577,12 +613,15 @@
   ;; so the actions stay mounted (disabled) while the projection briefly
   ;; lacks it (#795); `current` is what the projection shows now.
   (let [current (if panel (:current panel) (source-of source :lfo))
-        lfo (if panel shown current)]
-    (r/with-let [form (r/atom (editor-draft schema base (:binding lfo) catalog))
+        lfo (if panel shown current)
+        owner @(rf/subscribe [::context])]
+    (r/with-let [opened (editor-draft schema base (:binding lfo) catalog)
+                 opening (when lfo {:update? true :owner owner :expected-source (:identity lfo)})
+                 form (r/atom opened)
                  move (r/atom nil) error (r/atom nil)]
       (let [{:keys [waveform period unit phase-reference phase inputs band dwell dwell-unit]} @form
             in-flight @(rf/subscribe [::request id param])
-            owner @(rf/subscribe [::context])
+            blocked? (or (:pending? in-flight) (:refreshing? in-flight))
             priority @(rf/subscribe [::priority-destination])
             activations @(rf/subscribe [::activations])
             destinations (when lfo (destination-options instance param priority))
@@ -634,7 +673,9 @@
                                             (cond-> (assoc (:source draft) :label (:label draft))
                                               (:instance-id draft) (assoc :from-instance-id id))
                                             request-id]))
-                            (rf/dispatch [::bind id param (binding-config (assoc @form :waveform (:id wave)))]))
+                            (rf/dispatch [::bind id param
+                                          (update-binding (when opening opened) (assoc @form :waveform (:id wave)))
+                                          opening]))
                           (catch :default problem (reset! error (events/error-message problem)))))]
         [:form.live-source-form {:on-submit apply!}
          [:div.source-fields
@@ -671,7 +712,7 @@
                               (for [[key spec] destinations]
                                 [:option {:key (pr-str key) :value (destination-value nil key)} (or (:name spec) (widgets/label key))]))]
               [:label.source-field [:span "Destination"]
-               [:select {:aria-label "Destination" :disabled (:pending? in-flight)
+               [:select {:aria-label "Destination" :disabled blocked?
                          :value (if destination (destination-value (:instance-id draft) destination) (destination-value nil param))
                          :on-change #(choose! (.. % -target -value))}
                 (when (and destination (not offered?))
@@ -686,7 +727,7 @@
           [endpoint "From" (or target-schema schema) from #(update-endpoint! :from %)]
           [endpoint "To" (or target-schema schema) to #(update-endpoint! :to %)]]
          (when-not destination
-           [period-picker form (:pending? in-flight)])
+           [period-picker form blocked?])
          (when (and (not destination) (seq (:params wave)))
            [:div.source-fields
             (for [[key input] (:params wave)] ^{:key key}
@@ -699,7 +740,7 @@
          (when (and (:pending? in-flight) (:waiting? in-flight))
            [:p {:role "status"} "Waiting for the show to confirm the source change."])
          [:div.source-actions
-          [:button.button.primary {:type "submit" :disabled (or (:pending? in-flight) (not wave))}
+          [:button.button.primary {:type "submit" :disabled (or blocked? (not wave))}
            (cond destination "Move LFO" lfo "Update LFO" :else "Attach LFO")]
           (when (and cancel! (not destination))
             [:button.button {:type "button" :disabled (:pending? in-flight) :on-click cancel!} "Cancel"])
@@ -708,10 +749,10 @@
           ;; the buttons under a press.
           (when (and (or lfo (:pending? in-flight)) (not destination))
             [:<>
-             [:button.button {:type "button" :disabled (or (:pending? in-flight) (not current))
+             [:button.button {:type "button" :disabled (or blocked? (not current))
                               :on-click #(rf/dispatch [(if (:held? lfo) :modulation/resume :modulation/hold) id param])}
               (if (:held? lfo) "Resume LFO" "Use base value")]
-             [:button.button {:type "button" :disabled (or (:pending? in-flight) (not current))
+             [:button.button {:type "button" :disabled (or blocked? (not current))
                               :on-click #(do (when forget! (forget!)) (rf/dispatch [::unbind id param]))} "Detach LFO"]])]]))))
 
 (defn lfo-identity
@@ -761,7 +802,7 @@
       (with-meta [lfo-editor id param schema base source catalog instance
                   {:shown lfo :current live :cancel! cancel!
                    :forget! #(swap! memory (fn [m] (assoc m :detaching (lfo-identity (:known m)) :known nil :seen nil)))}]
-        {:key (pr-str (lfo-identity lfo))}))))
+        {:key (pr-str [@(rf/subscribe [::context]) (lfo-identity lfo)])}))))
 
 (defn- source-label [{:keys [type binding controller-id source-id controller lane-note source id]}]
   (case (keyword type)
