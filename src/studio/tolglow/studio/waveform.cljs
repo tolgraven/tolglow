@@ -52,7 +52,7 @@
              (let [value (if (and (map? value) (= "const" (wire (:op value)))) (:value value) value)]
                (when-not (widgets/finite? value)
                  (throw (js/Error. (str "Preview input " (wire key) " needs a numeric value. An effect expression needs explicit preview bindings."))))
-               [(wire key) value]))))
+               [(keyword (wire key)) value]))))
 
 (defn- portable-input [value]
   (cond (map? value) (into {} (map (fn [[k v]] [(wire k) (portable-input v)]) value))
