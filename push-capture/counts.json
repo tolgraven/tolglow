@@ -1,0 +1,24 @@
+{
+  "tolglow": "b1aee1a1228efe7ef2c2c29b5d2e739155c7a65e",
+  "afterglow": "36bc3acb5bd0ef9dcd9fc0b81e04e13639f98924",
+  "input": "virtual CoreMIDI, ordinary Push 3 User Mode",
+  "totalNativeEvents": 6,
+  "takeCounts": [
+    {
+      "event": "Initial press",
+      "count": 1
+    },
+    {
+      "event": "Two repeats",
+      "count": 1
+    },
+    {
+      "event": "Release",
+      "count": 1
+    },
+    {
+      "event": "Next press",
+      "count": 2
+    }
+  ]
+}
