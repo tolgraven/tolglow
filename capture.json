@@ -1,0 +1,222 @@
+{
+    "baseline-revision": "7c839b8c6d19",
+    "fixed-revision": "b4b73fa5672377c2f6d2815506450b8312258801",
+    "cases": [
+        {
+            "setting": "Default",
+            "caption": "Option omitted",
+            "buttons": [
+                {
+                    "label": "CC 60 · Mute",
+                    "press": [
+                        176,
+                        60,
+                        127
+                    ],
+                    "release": [
+                        176,
+                        60,
+                        0
+                    ],
+                    "baseline": [
+                        {
+                            "show-id": "push-2-allowlist-capture",
+                            "epoch": 0,
+                            "op": ":effect-selection/toggle",
+                            "control": ":mute",
+                            "selector": {
+                                "instance-ids": [
+                                    "0:1"
+                                ]
+                            }
+                        }
+                    ],
+                    "fixed": [
+                        {
+                            "show-id": "push-2-allowlist-capture",
+                            "epoch": 0,
+                            "op": ":effect-selection/toggle",
+                            "control": ":mute",
+                            "selector": {
+                                "instance-ids": [
+                                    "0:1"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "label": "CC 61 · Solo",
+                    "press": [
+                        176,
+                        61,
+                        127
+                    ],
+                    "release": [
+                        176,
+                        61,
+                        0
+                    ],
+                    "baseline": [
+                        {
+                            "show-id": "push-2-allowlist-capture",
+                            "epoch": 0,
+                            "op": ":effect-selection/toggle",
+                            "control": ":solo",
+                            "selector": {
+                                "instance-ids": [
+                                    "0:1"
+                                ]
+                            }
+                        }
+                    ],
+                    "fixed": [
+                        {
+                            "show-id": "push-2-allowlist-capture",
+                            "epoch": 0,
+                            "op": ":effect-selection/toggle",
+                            "control": ":solo",
+                            "selector": {
+                                "instance-ids": [
+                                    "0:1"
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "setting": "#{61}",
+            "caption": "Solo only",
+            "buttons": [
+                {
+                    "label": "CC 60 · Mute",
+                    "press": [
+                        176,
+                        60,
+                        127
+                    ],
+                    "release": [
+                        176,
+                        60,
+                        0
+                    ],
+                    "baseline": [
+                        {
+                            "show-id": "push-2-allowlist-capture",
+                            "epoch": 0,
+                            "op": ":effect-selection/toggle",
+                            "control": ":mute",
+                            "selector": {
+                                "instance-ids": [
+                                    "0:1"
+                                ]
+                            }
+                        }
+                    ],
+                    "fixed": []
+                },
+                {
+                    "label": "CC 61 · Solo",
+                    "press": [
+                        176,
+                        61,
+                        127
+                    ],
+                    "release": [
+                        176,
+                        61,
+                        0
+                    ],
+                    "baseline": [
+                        {
+                            "show-id": "push-2-allowlist-capture",
+                            "epoch": 0,
+                            "op": ":effect-selection/toggle",
+                            "control": ":solo",
+                            "selector": {
+                                "instance-ids": [
+                                    "0:1"
+                                ]
+                            }
+                        }
+                    ],
+                    "fixed": [
+                        {
+                            "show-id": "push-2-allowlist-capture",
+                            "epoch": 0,
+                            "op": ":effect-selection/toggle",
+                            "control": ":solo",
+                            "selector": {
+                                "instance-ids": [
+                                    "0:1"
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "setting": "#{}",
+            "caption": "Empty subset",
+            "buttons": [
+                {
+                    "label": "CC 60 · Mute",
+                    "press": [
+                        176,
+                        60,
+                        127
+                    ],
+                    "release": [
+                        176,
+                        60,
+                        0
+                    ],
+                    "baseline": [
+                        {
+                            "show-id": "push-2-allowlist-capture",
+                            "epoch": 0,
+                            "op": ":effect-selection/toggle",
+                            "control": ":mute",
+                            "selector": {
+                                "instance-ids": [
+                                    "0:1"
+                                ]
+                            }
+                        }
+                    ],
+                    "fixed": []
+                },
+                {
+                    "label": "CC 61 · Solo",
+                    "press": [
+                        176,
+                        61,
+                        127
+                    ],
+                    "release": [
+                        176,
+                        61,
+                        0
+                    ],
+                    "baseline": [
+                        {
+                            "show-id": "push-2-allowlist-capture",
+                            "epoch": 0,
+                            "op": ":effect-selection/toggle",
+                            "control": ":solo",
+                            "selector": {
+                                "instance-ids": [
+                                    "0:1"
+                                ]
+                            }
+                        }
+                    ],
+                    "fixed": []
+                }
+            ]
+        }
+    ]
+}
