@@ -156,6 +156,21 @@
       (locking (:lock hub) (reset! (:sources hub) (merge kept opened)))
       (set (keys (merge kept opened))))))
 
+(defn owned-configs
+  "The exact source configurations for which the hub already owns entries."
+  [hub]
+  (update-vals @(:sources hub) :config))
+
+(defn admitted-configs
+  "After timeline restore, only explicitly admitted external sources may open.
+  Bundled images and generated test patterns can be built from portable data."
+  [configs admissions]
+  (if (nil? admissions)
+    configs
+    (into {} (filter (fn [[id {:keys [kind file] :as config}]]
+                       (or (not (or (#{:feed :syphon} kind) (and (= :image kind) file)))
+                           (= config (get admissions id))))) configs)))
+
 (defn request-reconcile!
   "Queue a reconcile on the hub's own thread when the configured sources
   changed. Cheap enough to call after every committed frame; never blocks on
@@ -196,12 +211,15 @@
   transport is stopped both stay as they were; a paused instance keeps its
   own frame."
   ([hub model previous] (latch hub model previous nil))
-  ([hub model previous produced]
+  ([hub model previous produced] (latch hub model previous produced nil))
+  ([hub model previous produced admissions]
    (let [playing? (not (false? (get-in model [:transport :playing?])))
          fresh? (or playing? (nil? previous))
+         configs (when admissions (admitted-configs (get-in model [:settings :video :sources]) admissions))
          frames (if fresh?
-                  (into (into {} (keep (fn [[id {:keys [source]}]]
-                                         (when-let [f (try (source/latest source) (catch Exception _ nil))] [id f])))
+                  (into (into {} (keep (fn [[id {:keys [source config]}]]
+                                         (when (or (nil? admissions) (= config (get configs id)))
+                                           (when-let [f (try (source/latest source) (catch Exception _ nil))] [id f]))))
                               @(:sources hub))
                         (:frames produced))
                   (:frames previous))

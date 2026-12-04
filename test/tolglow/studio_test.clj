@@ -4,6 +4,7 @@
             [afterglow.control.pages :as cue-pages]
             [ring.core.protocols :as protocols]
             [tolglow.show :as show]
+            [tolglow.signal-tracks.recorder :as signal-recorder]
             [tolglow.composition :as composition]
             [tolglow.studio :as studio]
             [tolglow.application :as app]
@@ -839,3 +840,101 @@
       (testing "a sequence refuses :cards, even nil"
         (is (= [:cards] (rejection (apply-at! r :composition {:id :s :mode :sequence :cards nil
                                                               :slots [{:cue-id :ember :duration-ms 100}]} 13))))))))
+
+(deftest studio-arms-saves-and-inspects-signals-for-one-ordinary-cue-launch
+  (let [runtime (show/create-runtime {:model (demo/model) :workspace-options nil :workers 1
+                                      :live-runs {:record-id "studio-signals"}})
+        handler (studio/handler runtime)
+        identity #(select-keys (show/snapshot runtime) [:epoch :runtime-id])
+        initial-backup (show/export-show-source runtime)
+        source {:session-id "test-window"}
+        request (fn [uri & [{:keys [body query]}]]
+                  (let [result (handler (cond-> {:uri uri :request-method (if body :post :get)
+                                                :headers {"host" "localhost" "accept" "application/transit+json"
+                                                          "content-type" "application/transit+json"}}
+                                         body (assoc :body (java.io.StringReader. (wire/encode body)))
+                                         query (assoc :query-string query)))]
+                    [(:status result) (wire/decode (:body result))]))
+        status #(get-in (request "/api/run-signals") [1 :capture])
+        arm (fn [cue] (request "/api/run-signals/arm"
+                               {:body (merge (identity) source {:cue-id cue :sources [:control]})}))
+        command (fn [t body]
+                  (let [result (future (request "/api/command" {:body (merge (identity) {:source source} body)}))
+                        ^LinkedBlockingQueue queue (:queue runtime)
+                        deadline (+ (System/nanoTime) 3000000000)]
+                    (try
+                      (loop []
+                        (when (and (.isEmpty queue) (not (realized? result)) (< (System/nanoTime) deadline))
+                          (Thread/sleep 1)
+                          (recur)))
+                      (show/tick! runtime t)
+                      (deref result 5000 nil)
+                      (finally (future-cancel result)))))
+        launch {:op :cue/launch :launch {:mode :persistent}}]
+    (try
+      (is (= 409 (first (request "/api/run-signals/arm" {:body (merge (identity) source {:epoch -1 :cue-id :ember :sources [:control]})}))))
+      (is (= 400 (first (request "/api/run-signals/arm" {:body (merge (identity) source {:cue-id :ember :sources []})}))))
+      (let [[code {:keys [capture]}] (arm :ember)
+            id (:id capture)
+            finish #(request "/api/run-signals/finish" {:body (assoc (identity) :id id)})]
+        (is (= 200 code))
+        (is (= :armed (:phase capture)))
+        (let [stale (assoc launch :cue-id :ember :expected-epoch (dec (:epoch (identity))))
+              observers @(:observers runtime)]
+          (doseq [[time command-body] [[20 (assoc stale :command-id "stale-ordinary")]
+                                      [30 (assoc stale :command-id "stale-armed" :signal-capture-id id)]]]
+            (let [[status-code reply] (command time command-body)]
+              (is (= 422 status-code))
+              (is (= :rejected (:status reply)))
+              (is (= {:id id :phase :armed} (select-keys (status) [:id :phase])))
+              (is (nil? (:writer @(:run-signal-session runtime))))
+              (is (= observers @(:observers runtime)))
+              (is (empty? (some-> @(:live-runs runtime) :take-watches deref)))
+              (is (empty? (:instances (show/snapshot runtime)))))))
+        (is (= :accepted (get-in (command 100 (assoc launch :cue-id :ice :command-id "other" :signal-capture-id id)) [1 :status])))
+        (is (= :armed (:phase (status))))
+        (let [[code {:keys [instance-id]}] (command 200 (assoc launch :cue-id :ember :command-id "chosen" :signal-capture-id id
+                                                             :expected-epoch (:epoch (identity))))]
+          (is (= 200 code))
+          (is (= {:phase :recording :instance-id instance-id} (select-keys (status) [:phase :instance-id])))
+          (is (= 409 (first (finish))))
+          ((:features! (show/audio-callbacks runtime)) {:time-ms 200.0 :rms 0.6})
+          (is (= :accepted (get-in (command 300 {:op :param/set :command-id "level" :instance-id instance-id :param :level :value 0.63}) [1 :status])))
+          (is (= :accepted (:status (apply-at! runtime :command {:op :instance/end :instance-id instance-id :force? true} 400))))
+          (is (= {:phase :ready :take-id "studio-signals.2"} (select-keys (status) [:phase :take-id])))
+          (is (= :saving (get-in (finish) [1 :capture :phase])))
+          (show/tick! runtime 500)
+          (let [finished (loop [i 0]
+                           (let [capture (status)]
+                             (if (and (< i 400) (= :saving (:phase capture)))
+                               (do (Thread/sleep 5) (recur (inc i)))
+                               capture)))]
+            (is (= :saved (:phase finished)) (pr-str finished)))
+          (let [[recording :as recordings] (signal-recorder/recordings runtime)
+                [{:keys [id rows]} :as tracks] (:tracks recording)
+                encoded-id (java.net.URLEncoder/encode (str id) "UTF-8")
+                query (str "recording-id=" (:id capture) "&track-id=" encoded-id)]
+            (is (= recordings (get-in (request "/api/run-signals/recordings") [1 :recordings])))
+            (is (= instance-id (get-in recording [:attached-to :instance-id])))
+            (is (= "studio-signals.2" (get-in recording [:attached-to :take-id])))
+            (is (= ["control/web/ember/level@test-window" 1] [id rows]))
+            (is (= 1 (count tracks)))
+            (is (= [{:beat 0.0 :level 0.63 :peak 0.63 :onset? false}]
+                   (get-in (request "/api/run-signals/summary" {:query query}) [1 :cells])))
+            (is (= 400 (first (request "/api/run-signals/summary" {:query (str query "&from=invalid")})))))))
+      (let [old-epoch (:epoch (identity))]
+        (is (= :saved (:phase (status))))
+        (is (= :accepted (:status (apply-at! runtime :import {:source initial-backup} 550))))
+        (is (< old-epoch (:epoch (identity))))
+        (is (nil? (status)) "A restored show never advertises the previous epoch's capture")
+        (is (empty? (signal-recorder/recordings runtime))))
+      (let [id (get-in (arm :ember) [1 :capture :id])]
+        (is (= :pending (get-in (command 600 (assoc launch :cue-id :ember :command-id "queued" :grid {:beats 4}
+                                                   :signal-capture-id id)) [1 :status])))
+        (is (= :queued (:phase (status))))
+        (is (= :cancelled (get-in (command 700 {:op :cue/cancel-launch :command-id "cancel-queued"
+                                               :launch-command-id "queued" :reason :operator-cancel}) [1 :status])))
+        (is (= :failed (:phase (status))))
+        (is (= "The queued cue launch was cancelled." (:message (status))))
+        (is (empty? (signal-recorder/recordings runtime))))
+      (finally (show/stop! runtime)))))

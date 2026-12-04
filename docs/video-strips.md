@@ -4,7 +4,7 @@ Run Resolume or another Syphon sender on the same Mac, pick its feed, and lay pi
 
 ## Sources
 
-`[:settings :video :sources]` names the sources a show uses. They are saved with the show and reopened on load.
+`[:settings :video :sources]` names the sources a show uses. Working autosaves and manually saved shows reopen their video sources on load. Restoring a [timeline checkpoint](show-files.md#checkpoint-timeline) keeps existing connections whose settings match. Newly restored external sources show **Waiting for connection**. Choose **Connect** in the source list, or call `(show/video-action! runtime :edit {:op :activate-source :id source-id})` from the REPL.
 
 | Kind | Settings | Use |
 | --- | --- | --- |

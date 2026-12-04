@@ -56,14 +56,34 @@
   // A cue launcher track (#228). Other Tolglow tracks, such as the Capture
   // cue track the companion hosts after #680 setup, are never adopted by it.
   var LAUNCHER_NAME = /^Tolglow launcher(\s|$)/;
-  // Live stores a chain colour as the nearest entry of its palette, so a
-  // read-back this close to the requested colour is that colour: rewriting it
-  // would dirty the Set on every setup. Squared RGB distance.
-  var PALETTE_SNAP = 96 * 96;
-
   function fault(code, message) { var e = new Error(message); e.code = code; throw e; }
   function finite(n) { return typeof n === "number" && isFinite(n); }
   function integer(n, lo, hi) { return finite(n) && Math.floor(n) === n && n >= lo && n <= hi; }
+  // LiveAPI uses binary32 beats. Legacy Max [js] uses ES5, so round here
+  // with the float's spacing and use ties-to-even at the midpoint.
+  function beatSpacing(beat) {
+    var magnitude = Math.max(beat, Math.pow(2, -126));
+    var scale = Math.pow(2, Math.floor(Math.log(magnitude) / Math.LN2));
+    if (magnitude < scale) scale /= 2;
+    else if (magnitude >= scale * 2) scale *= 2;
+    return scale / Math.pow(2, 23);
+  }
+  function liveBeatFloat(beat) {
+    var upper = Math.pow(2, 128);
+    if (!finite(beat) || beat < 0 || beat >= upper) return NaN;
+    var spacing = beatSpacing(beat), units = beat / spacing, lower = Math.floor(units);
+    var fraction = units - lower;
+    var rounded = (lower + (fraction > 0.5 || (fraction === 0.5 && lower % 2 !== 0) ? 1 : 0)) * spacing;
+    return rounded < upper ? rounded : NaN;
+  }
+  // Length and end_time are separate LiveAPI floats. Account for the range
+  // of internal lengths that could have produced the observed source length.
+  function placementEnds(start, length) {
+    var center = liveBeatFloat(length), step = beatSpacing(center);
+    var below = center === step * Math.pow(2, 23) && center > Math.pow(2, -126) ? step / 2 : step;
+    return {first: liveBeatFloat(start + (center - below / 2)),
+      nominal: liveBeatFloat(start + length), last: liveBeatFloat(start + (center + step / 2))};
+  }
   function scalar(value) { return Array.isArray(value) ? value[0] : value; }
   function ids(value) {
     var out = [], i;
@@ -100,7 +120,10 @@
     this.slotWatches = {};
     this.relay = options.relay || null;
     this.watchSerial = 0;
+    this.runWatchRevision = 0;
     this.watchSession = options.watchSession || (String(new Date().getTime()) + "-" + Math.floor(Math.random() * 1e9));
+    this.parameterLayoutRevision = 0;
+    this.parameterLayoutBinding = null;
     // What the companion's own track is playing, for origin marking:
     // {host, slot, fired, changedAt, closers}. hostArrangement and hostRouted
     // are refreshed with the host track.
@@ -121,6 +144,8 @@
     // the track's input routing when the device reloads or moves, because a
     // rerun of setup on a configured Set writes (and so tells us) nothing.
     this.feed = null;
+    // The active launcher rack's observed palette choice for each MIDI note.
+    this.padColors = null;
   }
 
   Session.prototype.object = function (path) {
@@ -316,16 +341,26 @@
       ["float", "int", "enum"].indexOf(slot.type) >= 0 && finite(slot.min) && finite(slot.max) && slot.min < slot.max &&
       (slot.type !== "enum" || (Array.isArray(slot.choices) && slot.choices.length >= 2 && slot.choices.length <= 128));
   }
+  Session.prototype.parameterLayoutId = function () {
+    return this.watchSession + ":" + this.parameterLayoutRevision;
+  };
+  Session.prototype.requireParameterLayout = function (payload) {
+    if (payload["parameter-layout-id"] !== this.parameterLayoutId())
+      fault("stale-parameter-layout", "Read the current layout before changing parameter device slots");
+  };
   // Hand a slot layout to the device: names, ranges, units, choices and banks
   // are parameter attributes only the device's own patcher can change.
   Session.prototype.configureParameterDevice = function (payload, mark) {
+    this.requireParameterLayout(payload);
     var track = this.track(payload["track-id"], payload["expected-name"]);
     var device = this.parameterDevice(track, payload["device-id"], payload.ordinal), slots = payload.slots;
     if (!Array.isArray(slots) || slots.length > SLOTS || !slots.every(validSlot)) fault("slots", "Name up to " + SLOTS + " valid parameter slots");
     if (!this.relay) fault("relay-unavailable", "This companion cannot reach parameter devices");
+    // Drop the previous binding before Max can apply the new slot attributes.
+    this.parameterLayoutRevision++;
     mark();
     this.relay(Number(device.id), {slots: slots, banks: Array.isArray(payload.banks) ? payload.banks : []});
-    return {"device-id": "device:" + Number(device.id), relayed: slots.length};
+    return {"device-id": "device:" + Number(device.id), relayed: slots.length, "parameter-layout-id": this.parameterLayoutId()};
   };
   // Tolglow's values on the device's dials, clamped to each parameter's range.
   // Watched slots are written through the ids the watch already holds, and a
@@ -333,6 +368,7 @@
   // the companion's own, so the slot's observer does not report it back
   // (Tolglow also drops the echo; this saves the round trip).
   Session.prototype.setParameterValues = function (payload, mark) {
+    this.requireParameterLayout(payload);
     var track = this.track(payload["track-id"], payload["expected-name"]), self = this, values = payload.values;
     if (!Array.isArray(values) || values.length > SLOTS * 8) fault("values", "Name up to " + (SLOTS * 8) + " slot values");
     var trackId = Number(track.id), watched = {}, devices = null;
@@ -389,13 +425,22 @@
   };
   Session.prototype.slotPathByIndex = function (index, slot) { return "live_set tracks " + index + " clip_slots " + slot; };
 
-  Session.prototype.inspectSet = function () {
+  Session.prototype.inspectSet = function (payload) {
+    var binding = payload && payload["parameter-layout-binding"], bind = typeof binding === "string" && binding.length;
+    if (bind) this.requireParameterLayout(payload);
     var song = this.object("live_set"), self = this;
     this.hostTrackId(true);
     var numerator = Number(this.read(song, "signature_numerator")), denominator = Number(this.read(song, "signature_denominator"));
     var app = this.api("live_app"), version = null;
     if (app && Number(app.id)) version = [app.call("get_major_version"), app.call("get_minor_version"), app.call("get_bugfix_version")].map(scalar).join(".");
-    return {tracks: this.trackIds().map(function (id, index) { return self.describeTrack(id, index); }),
+    var tracks = this.trackIds().map(function (id, index) { return self.describeTrack(id, index); });
+    // A restore can move a logical parameter without changing its visible
+    // attributes. Final sync binds this read-back to the restored show session.
+    if (bind && binding !== this.parameterLayoutBinding) {
+      this.parameterLayoutBinding = binding;
+      this.parameterLayoutRevision++;
+    }
+    return {tracks: tracks, "parameter-layout-id": this.parameterLayoutId(), "run-watch-revision": this.runWatchRevision,
       tempo: Number(this.read(song, "tempo")),
       signature: {"beats-per-bar": numerator * 4 / denominator, "bars-per-phrase": 4},
       "can-capture-midi?": !!this.read(song, "can_capture_midi"), "live-version": version};
@@ -661,22 +706,63 @@
       "scene-created?": newScene};
   };
 
+  Session.prototype.placementClipKey = function (clip) {
+    var name = this.read(clip, "name"), data = this.readDictionary(clip.call("get_all_notes_extended"));
+    if (typeof name !== "string" || !data || !Array.isArray(data.notes)) return null;
+    // A copy has its own note IDs and may list the notes in a different order.
+    var notes = data.notes.map(function (note) {
+      return JSON.stringify([note.pitch, note.start_time, note.duration, note.velocity,
+        note.mute, note.probability, note.velocity_deviation, note.release_velocity]);
+    }).sort();
+    return JSON.stringify([name, notes]);
+  };
+
   // Copy a Session clip on this track into its Arrangement. An overlap or a
   // clip no longer on the track is refused before the write.
   Session.prototype.placeClip = function (payload, mark) {
     var track = this.track(payload["track-id"], payload["expected-name"]), clip = this.clip(payload["clip-id"]), self = this;
     var beat = payload["arrangement-beat"], length = Number(this.read(clip, "length"));
-    if (!finite(beat) || beat < 0) fault("placement-range", "Use a nonnegative arrangement beat");
+    var roundedBeat = liveBeatFloat(beat);
+    var ends = placementEnds(roundedBeat, length);
+    if (!finite(roundedBeat) || !finite(length) || length <= 0 || !finite(ends.last) || ends.nominal <= roundedBeat)
+      fault("placement-range", "Use a nonnegative arrangement beat and a source clip of known length");
     var onTrack = ids(track.get("clip_slots")).some(function (id, i) {
       return !!self.read(self.object({id: id}), "has_clip") && Number(self.object(self.slotPath(track, i) + " clip").id) === Number(clip.id);
     });
     if (!onTrack) fault("stale-clip", "That clip is no longer on the named track");
-    ids(track.get("arrangement_clips")).forEach(function (id) {
+    var inventory = track.get("arrangement_clips");
+    if (!Array.isArray(inventory)) fault("placement-unavailable", "Arrangement clip inventory is unavailable");
+    var before = ids(inventory);
+    before.forEach(function (id) {
       var c = self.object({id: id}), start = Number(self.read(c, "start_time")), end = Number(self.read(c, "end_time"));
-      if (!finite(start) || !finite(end) || (start < beat + length && beat < end))
+      // Compare half-open intervals at Live’s timing precision. Two adjacent
+      // clips can otherwise appear to overlap after double-precision addition.
+      var first = liveBeatFloat(Math.max(0, start)), last = liveBeatFloat(Math.max(0, end));
+      if (!finite(start) || !finite(end) || !finite(first) || !finite(last) || end < start || (first < ends.first && roundedBeat < last))
         fault("placement-overlap", "That range of the track's Arrangement already holds a clip");
+      if (first < ends.last && roundedBeat < last)
+        fault("placement-range", "Live timing precision cannot confirm clearance before the next clip");
     });
+    var source = this.placementClipKey(clip);
+    if (source === null) fault("placement-unavailable", "Source MIDI clip cannot be read back");
     mark(); track.call("duplicate_clip_to_arrangement", "id " + Number(clip.id), beat);
+
+    var after = ids(track.get("arrangement_clips"));
+    var added = after.filter(function (id) { return before.indexOf(id) === -1; });
+    var unconfirmed = "Arrangement placement is unconfirmed. Inspect the track before placing the clip again.";
+    if (after.length !== before.length + 1 || added.length !== 1 || added[0] === Number(clip.id) ||
+        before.some(function (id) { return after.indexOf(id) === -1; }))
+      fault("placement-unconfirmed", unconfirmed);
+    var placed = this.object({id: added[0]});
+    var start = this.read(placed, "start_time"), end = this.read(placed, "end_time");
+    // LiveAPI's destination_time and start_time are 32-bit floats.
+    var endBeat = liveBeatFloat(end), copiedLength = this.read(placed, "length");
+    var fullDuration = finite(endBeat) && end > start &&
+      liveBeatFloat(copiedLength) === liveBeatFloat(length) &&
+      ends.first <= endBeat && endBeat <= ends.last;
+    if (!this.read(placed, "is_midi_clip") || (start !== beat && start !== roundedBeat) ||
+        !fullDuration || this.placementClipKey(placed) !== source)
+      fault("placement-unconfirmed", unconfirmed);
     return {"arrangement-beat": beat};
   };
 
@@ -772,9 +858,13 @@
   // the previous set of watches; writes nothing to the Set.
   Session.prototype.watchRunTracks = function (payload) {
     var self = this, wanted = payload["track-ids"];
+    this.requireParameterLayout(payload);
+    if (payload["run-watch-revision"] !== this.runWatchRevision)
+      fault("stale-run-watch", "Inspect the current run watches before replacing them");
     if (!this.observe || !this.emit) fault("watch-unavailable", "This companion cannot observe track playback");
     if (!Array.isArray(wanted) || wanted.length > 512) fault("track-ids", "Name up to 512 run tracks");
     var tracks = wanted.map(function (id) { return self.track(id); });
+    this.runWatchRevision++;
     Object.keys(this.watches).forEach(function (id) { self.watches[id].close(); });
     this.watches = {};
     this.hostTrackId();
@@ -783,7 +873,8 @@
       entry.close = self.observe(id, "playing_slot_index", function (value) { self.playingChanged(id, value); }, null);
       self.watches[id] = entry;
     });
-    return {watching: tracks.length, "watching-slots": this.watchSlots(tracks)};
+    return {watching: tracks.length, "watching-slots": this.watchSlots(payload["parameter-devices?"] === false ? [] : tracks,
+      payload["parameter-layout-id"])};
   };
   Session.prototype.closeSlotWatches = function () {
     var self = this;
@@ -793,7 +884,7 @@
   // Observe value and automation_state of every slot of the parameter devices
   // on these tracks. Each change is read in the deferred callback and emitted
   // once, with automation_state: 1 is Live automation playing back.
-  Session.prototype.watchSlots = function (tracks) {
+  Session.prototype.watchSlots = function (tracks, layoutId) {
     var self = this, count = 0;
     this.closeSlotWatches();
     tracks.forEach(function (track) {
@@ -804,10 +895,10 @@
           // Seed the known value and state, as the track watch reads
           // playing_slot_index first: LiveAPI's first callback after
           // assigning `property` then reports nothing new.
-          var id = Number(parameter.id), entry = {track: trackId, slot: d.ordinal * SLOTS + index,
+          var id = Number(parameter.id), entry = {track: trackId, slot: d.ordinal * SLOTS + index, layoutId: layoutId,
             value: Number(self.read(parameter, "value")), state: Number(self.read(parameter, "automation_state")), own: [], closers: []};
           entry.reportedState = entry.state;
-          var changed = function () { self.slotChanged(id); };
+          var changed = function () { self.slotChanged(id, entry); };
           entry.closers.push(self.observe(id, "value", changed, null));
           entry.closers.push(self.observe(id, "automation_state", changed, null));
           self.slotWatches[id] = entry;
@@ -817,9 +908,9 @@
     });
     return count;
   };
-  Session.prototype.slotChanged = function (parameterId) {
+  Session.prototype.slotChanged = function (parameterId, watcher) {
     var entry = this.slotWatches[parameterId];
-    if (!entry) return;
+    if (!entry || entry !== watcher || entry.layoutId !== this.parameterLayoutId()) return;
     var parameter = this.api({id: parameterId});
     if (!parameter || !Number(parameter.id)) return;
     var value = Number(this.read(parameter, "value")), state = Number(this.read(parameter, "automation_state"));
@@ -836,7 +927,8 @@
       valueChanged = false;
     } else if (valueChanged) entry.own = [];
     entry.reportedState = state;
-    this.emit({type: "parameter-device-value", "track-id": "track:" + entry.track, slot: entry.slot, value: value,
+    this.emit({type: "parameter-device-value", "track-id": "track:" + entry.track, "parameter-layout-id": entry.layoutId,
+      slot: entry.slot, value: value,
       "automation-state": state, "value-changed?": valueChanged, "watch-session": this.watchSession, serial: ++this.watchSerial});
   };
   Session.prototype.playingChanged = function (trackId, value) {
@@ -884,10 +976,6 @@
     return {id: hostId, track: track, index: index, own: own, rack: rack, devices: deviceIds.length};
   };
   Session.prototype.rackPath = function (where) { return "live_set tracks " + where.index + " devices " + where.rack; };
-  function colorDistance(a, b) {
-    var d = function (shift) { return ((a >> shift) & 255) - ((b >> shift) & 255); };
-    return d(16) * d(16) + d(8) * d(8) + d(0) * d(0);
-  }
   Session.prototype.ensureLauncher = function (payload, mark) {
     var name = payload.name, row = payload["scroll-row"];
     if (typeof name !== "string" || !LAUNCHER_NAME.test(name) || name.length > 128)
@@ -945,6 +1033,9 @@
         fault("pad", "A pad needs a MIDI note, a name and a packed RGB color");
     });
     var found = this.launcherRack(payload), rack = found.rack, byNote = this.padsByNote(rack), insert = this.canInsert();
+    var rackId = Number(rack.id);
+    if (!this.padColors || this.padColors.rack !== rackId) this.padColors = {rack: rackId, byNote: {}};
+    var colors = this.padColors.byNote;
     var written = [], skipped = [];
     pads.forEach(function (p) {
       var pad = byNote[p.note], chains = pad ? ids(pad.get("chains")) : [], created = false, chain;
@@ -960,12 +1051,20 @@
         created = true;
       } else chain = self.object({id: chains[0]});
       var name = p.name.slice(0, 128);
-      var renamed = String(self.read(chain, "name")) !== name, auto = !!self.read(chain, "is_auto_colored");
-      if (renamed) { mark(); chain.set("name", name); }
-      if (renamed || auto || colorDistance(Number(self.read(chain, "color")), p.color) > PALETTE_SNAP) {
-        mark(); chain.set("is_auto_colored", 0); chain.set("color", p.color);
+      if (String(self.read(chain, "name")) !== name) { mark(); chain.set("name", name); }
+      var chainId = Number(chain.id), color = Number(self.read(chain, "color"));
+      var auto = !!self.read(chain, "is_auto_colored"), known = colors[p.note];
+      // Nearby RGB requests can snap to different swatches. Reuse a snap
+      // only for the same chain, request and current Live read-back.
+      var matches = known && known.chain === chainId && known.requested === p.color && known.selected === color;
+      if (auto || (color !== p.color && !matches)) {
+        mark();
+        if (auto) chain.set("is_auto_colored", 0);
+        chain.set("color", p.color);
+        color = Number(self.read(chain, "color"));
       }
-      written.push({note: p.note, name: String(self.read(chain, "name")), color: Number(self.read(chain, "color")), "chain-created?": created});
+      colors[p.note] = {chain: chainId, requested: p.color, selected: color};
+      written.push({note: p.note, name: String(self.read(chain, "name")), color: color, "chain-created?": created});
     });
     return {pads: written, skipped: skipped, "color-policy": "nearest-live-palette"};
   };
@@ -993,7 +1092,7 @@
 
   Session.prototype.run = function (op, payload, mark) {
     switch (op) {
-      case "inspect-set": return this.inspectSet();
+      case "inspect-set": return this.inspectSet(payload);
       case "ensure-launcher": return this.ensureLauncher(payload, mark);
       case "write-pads": return this.writePads(payload, mark);
       case "inspect-launcher": return this.inspectLauncher();

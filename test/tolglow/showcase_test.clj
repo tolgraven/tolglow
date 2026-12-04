@@ -254,26 +254,166 @@
         (is (empty? (:instances (:model @(:state runtime))))))
       (finally (show/stop! runtime)))))
 
-(deftest the-documented-config-starts-a-show-that-plays-its-timeline
-  (let [config (-> showcase/config
-                   (assoc :web-server false)
-                   (update :show merge {:recovery false :workspace-options nil}))
-        runtime (app/start! config)]
+(deftest stopping-a-player-cancels-its-active-ramp-with-an-empty-pending-queue
+  (let [source {:adapter :repl :session-id "operator"}
+        timeline {:id :stop-ramp :bpm 128 :meter showcase/meter :length {:bar 4}
+                  :events [{:at {:bar 0} :op :param/ramp :cue-id :haze :param :level :to 0.9 :over {:beats 4}}]}
+        runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})]
     (try
-      (is (= [:show :showcase-timeline] (get-in runtime [:application :loaded-components])))
-      (let [player (get-in runtime [:application :modules :showcase-timeline :player])
-            deadline (+ (System/currentTimeMillis) 20000)]
-        (while (and (< (System/currentTimeMillis) deadline)
-                    (< (:accepted (showcase/status player)) 7))
-          (Thread/sleep 50))
-        (let [status (showcase/status player)
-              snapshot (show/snapshot runtime)]
-          (is (>= (:accepted status) 7) "Two posts and the five opening binds")
-          (is (empty? (:outcomes status)))
-          (is (empty? (:rejected status)))
-          (is (= :first-light (:timeline status)))
-          (is (= {:type :preview} (get-in snapshot [:status :output])))
-          (is (= #{:haze :aurora :wash-tide} (into #{} (map :cue-id) (:instances snapshot))))
-          (is (empty? (keep :fault (:instances snapshot))))
-          (is (= 3 (count (get-in snapshot [:output :universes]))))))
-      (finally (app/stop! runtime)))))
+      (let [haze (show/submit! runtime {:op :cue/launch :cue-id :haze :launch {:params {:level 0.2}} :source source})
+            wash (show/submit! runtime {:op :cue/launch :cue-id :wash-tide :launch {:params {:level 0.2}} :source source})
+            wash-ramp (show/post-events! runtime [{:id "operator-wash" :op :param/ramp :at {:bar 0}
+                                                   :cue-id :wash-tide :param :level :to 0.8 :over {:beats 4}}]
+                                         {:source source})
+            player (showcase/play! runtime {:timeline timeline :origin 0.0})]
+        (doseq [t (range 0 500 25)] (show/tick! runtime t))
+        (let [id (:instance-id @haze)
+              wash-id (:instance-id @wash)
+              wash-level #(some (fn [instance]
+                                  (when (= wash-id (:instance-id instance)) (get-in instance [:params :level])))
+                                (:instances (show/parameter-sample runtime)))
+              {:keys [upcoming ramps]} (show/schedule runtime)
+              ramp-id (:event-id (first (remove #(= "operator-wash" (:event-id %)) ramps)))]
+          (is (= :accepted (:status @wash-ramp)))
+          (is (empty? upcoming))
+          (is (= 2 (count ramps)))
+          (showcase/stop! runtime player)
+          (show/tick! runtime 500)
+          (let [held (get-in @(:state runtime) [:model :instances id :params :level])
+                wash-before (wash-level)]
+            (is (and (number? held) (< 0.2 held 0.9)))
+            (is (= ["operator-wash"] (mapv :event-id (:ramps (show/schedule runtime)))))
+            (is (some #(and (= ramp-id (:event-id %)) (= :cancelled (:status %))) (:recent (show/schedule runtime))))
+            (show/tick! runtime 750)
+            (is (= held (get-in @(:state runtime) [:model :instances id :params :level])))
+            (is (< wash-before (wash-level)))
+            (is (= source (get-in @(:state runtime) [:model :instances id :source])))
+            (is (empty? (:rejected (showcase/status player)))))))
+      (finally (show/stop! runtime)))))
+
+(deftest stopping-a-player-preserves-other-work-and-releases-its-own-launches
+  (let [operator {:adapter :repl :session-id "operator"}
+        accent {:id :accent :match {:type :clock/beat :category :clock}
+                :actions [{:op :cue/launch :select {:ids [:wash-ember] :pick :first}
+                           :launch {:mode :one-shot :duration {:beats 3}}}]}
+        other-accent (assoc-in accent [:actions 0 :select :ids] [:dimmer-sweep])
+        timeline {:id :owned-work :bpm 128 :meter showcase/meter :length {:bar 4}
+                  :events [{:at {:bar 0} :op :cue/launch :cue-id :haze}
+                           {:at {:bar 0} :op :cue/launch :cue-id :rolling-volume :launch {:targets rig/tubes}}
+                           {:at {:bar 0} :op :subscriber/save :subscriber accent}
+                           {:at {:bar 0} :op :macro/run :macro-id :heavy-colour}
+                           {:at {:bar 0} :op :macro/run :macro-id :strobe-chase}
+                           {:at {:bar 3} :op :master/set :value 0.9}]}
+        runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})
+        committed-model #(get @(:state runtime) :model)]
+    (try
+      (let [macro (show/submit! runtime :composition-run {:id :mixed-movement :source operator})
+            haze (show/submit! runtime {:op :cue/launch :cue-id :haze :launch {:mode :one-shot :duration {:beats 6}}
+                                        :source operator})
+            other-event (show/post-events! runtime [{:id "operator-level" :op :master/set :at {:bar 3} :value 0.8}]
+                                           {:source operator})
+            subscriber (show/register-event-subscriber! runtime other-accent)
+            player (showcase/play! runtime {:timeline timeline :origin 0.0})]
+        (doseq [t (range 0 700 25)] (show/tick! runtime t))
+        (is (every? #(= :accepted (:status @%)) [macro haze other-event subscriber]))
+        (let [before (committed-model)
+              operator-haze (:instance-id @haze)
+              before-cues (set (map :cue-id (vals (:instances before))))]
+          (is (= #{:mixed-movement :heavy-colour :strobe-chase} (set (keys (:composition-runs before)))))
+          (is (every? before-cues [:haze :rolling-volume :wash-ember :dimmer-sweep]))
+          (is (= 2 (count (get-in before [:event-subscribers :subscribers]))))
+          (let [restart (show/submit! runtime :composition-run {:id :strobe-chase :source operator})]
+            (showcase/stop! runtime player)
+            (doseq [t (range 700 950 25)] (show/tick! runtime t))
+            (is (= :accepted (:status @restart))))
+          (let [after (committed-model)
+                active (remove #(= :releasing (:phase %)) (vals (:instances after)))
+                active-cues (set (map :cue-id active))]
+            (is (= #{:mixed-movement :strobe-chase} (set (keys (:composition-runs after)))))
+            (is (= operator (get-in after [:composition-runs :strobe-chase :requested-by])))
+            (is (= #{:haze :pinstripes :can-can :dimmer-sweep} (disj active-cues :strobe)))
+            (is (= [operator-haze] (into [] (keep #(when (= :haze (:cue-id %)) (:id %))) active)))
+            (is (= [other-accent] (get-in after [:event-subscribers :subscribers])))
+            (is (= ["operator-level"] (mapv :event-id (:upcoming (show/schedule runtime)))))
+            (is (empty? (:rejected (showcase/status player)))))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-stale-stop-cannot-remove-a-replacement-with-the-same-timeline-id
+  (let [timeline {:id :replace-player :bpm 128 :meter showcase/meter :length {:bar 4}
+                  :events [{:at {:bar 0} :op :cue/launch :cue-id :haze :sources (:haze looks/sources)}
+                           {:at {:bar 1} :op :master/set :value 0.6}]}
+        runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})]
+    (try
+      (let [first (showcase/play! runtime {:timeline timeline :origin 0.0})]
+        ;; The first post is still queued when the player is stopped.
+        (showcase/stop! runtime first)
+        (let [replacement (showcase/play! runtime {:timeline timeline :origin 0.25})]
+          (showcase/stop! runtime first)
+          (doseq [t (range 0 400 25)] (show/tick! runtime t))
+          (is (identical? replacement (showcase/play! runtime {:timeline timeline})))
+          (is (= 1 (count (:upcoming (show/schedule runtime)))))
+          (is (= [:haze] (mapv :cue-id (:instances (show/snapshot runtime)))))
+          (is (= 2 (:accepted (showcase/status replacement))))
+          (is (empty? (:missed (showcase/status replacement))))
+          (is (empty? (:rejected (showcase/status replacement))))
+          (testing "a refused stop keeps the observer available for a retry"
+            (dotimes [_ 256] (show/submit! runtime {:op :master/set :value 1.0}))
+            (is (= :queue-full (:code (peek (:rejected (showcase/stop! runtime replacement))))))
+            (is (identical? replacement (showcase/play! runtime {:timeline timeline})))
+            (doseq [t (range 400 650 25)] (show/tick! runtime t))
+            (showcase/stop! runtime replacement)
+            (show/tick! runtime 650)
+            (is (empty? (:upcoming (show/schedule runtime)))))))
+      (finally (show/stop! runtime)))))
+
+(deftest stopping-reports-a-cue-protected-after-the-player-launched-it
+  (let [timeline {:id :protect-running-cue :bpm 128 :meter showcase/meter :length {:bar 4}
+                  :events [{:at {:bar 0} :op :cue/launch :cue-id :haze}
+                           {:at {:bar 0} :op :cue/launch :cue-id :beam-shafts}
+                           {:at {:bar 3} :op :master/set :value 0.6}]}
+        runtime (show/create-runtime {:model (showcase/model) :workspace-options nil})]
+    (try
+      (let [player (showcase/play! runtime {:timeline timeline :origin 0.0})]
+        (show/tick! runtime 0)
+        (let [haze (get-in @(:state runtime) [:model :registry :cues :haze])
+              protect (show/submit! runtime {:op :cue/put :cue (-> haze (dissoc :version) (assoc :operator-only? true))
+                                              :source {:adapter :repl :session-id "operator"}})]
+          (show/tick! runtime 25)
+          (is (= :accepted (:status @protect)))
+          (let [haze-id (:id (some #(when (= :haze (:cue-id %)) %) (:instances (show/snapshot runtime))))]
+            (showcase/stop! runtime player)
+            (doseq [t (range 50 300 25)] (show/tick! runtime t))
+            (is (empty? (:upcoming (show/schedule runtime))))
+            (is (= [:haze] (mapv :cue-id (remove #(= :releasing (:phase %)) (:instances (show/snapshot runtime))))))
+            (let [receipt (first (:rejected (showcase/status player)))]
+              (is (= :showcase-cleanup-incomplete (:code receipt)))
+              (is (= [{:op :instance/end :instance-id haze-id :code :operator-owned}]
+                     (mapv #(select-keys % [:op :instance-id :code]) (:refusals receipt))))))))
+      (finally (show/stop! runtime)))))
+
+(deftest the-documented-configs-play-their-timelines-in-preview
+  (doseq [[config timeline accepted opening-cues]
+          [[showcase/config :first-light 7 #{:haze :aurora :wash-tide}]
+           [showcase/after-hours-config :after-hours 2 #{:haze :wash-tide :searchlight-drift :matrix-chase}]]]
+    (testing (name timeline)
+      (let [runtime (app/start! (-> config
+                                   (assoc :web-server false)
+                                   (update :show merge {:recovery false :workspace-options nil})))]
+        (try
+          (is (= [:show :showcase-timeline] (get-in runtime [:application :loaded-components])))
+          (let [player (get-in runtime [:application :modules :showcase-timeline :player])
+                deadline (+ (System/currentTimeMillis) 20000)]
+            (while (and (< (System/currentTimeMillis) deadline)
+                        (< (:accepted (showcase/status player)) accepted))
+              (Thread/sleep 50))
+            (let [status (showcase/status player)
+                  snapshot (show/snapshot runtime)]
+              (is (>= (:accepted status) accepted) "The opening scheduler posts and binds were accepted")
+              (is (empty? (:outcomes status)))
+              (is (empty? (:rejected status)))
+              (is (= timeline (:timeline status)))
+              (is (= {:type :preview} (get-in snapshot [:status :output])))
+              (is (= opening-cues (into #{} (map :cue-id) (:instances snapshot))))
+              (is (empty? (keep :fault (:instances snapshot))))
+              (is (= 3 (count (get-in snapshot [:output :universes]))))))
+          (finally (app/stop! runtime)))))))

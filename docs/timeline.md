@@ -26,12 +26,28 @@ and the REPL reads the same data. Issue
 (:meters view)
 ```
 
-Studio leases the same map over the state stream as the query
-`[:timeline/view {:bars n}]` or `[:timeline/view {:phrases n}]`. Omit the option
-for the default of eight bars per side. Supply one positive 32-bit integer count.
-The returned window gives the resolved bar count in both cases. It is projected on the stream worker from each
-committed frame, never on the lighting deadline, and only while a timeline is
-mounted. Nothing in the projection evaluates an effect, a waveform or a clock.
+Studio leases `[:timeline/view {:follow? true}]` over the state stream. The
+following view carries the selected `:request` in bars or phrases and the
+resolved `:window`. The no-options REPL read follows the same selection.
+Explicit `[:timeline/view {:bars n}]` and `[:timeline/view {:phrases n}]`
+queries use their requested window and accept any positive 32-bit count.
+
+```clojure
+(show/submit! runtime {:op :timeline/zoom :steps 1
+                       :source {:adapter :repl :session-id "repl"}})
+(show/timeline runtime)
+```
+
+A positive step zooms in, and a negative step zooms out. Larger counts move by
+multiple stops and stop at either end of the meter-aware scale. The show owner
+commits the window for every following viewer. A runtime starts at eight bars
+per side unless its `:timeline-window` option supplies another starting window.
+The selection survives show restarts and restores in that runtime. It is an
+operator preference, so show exports omit it.
+
+The stream worker projects each committed sample while the timeline is
+mounted. This work stays off the lighting deadline and does not evaluate an
+effect, waveform or clock.
 
 Positions are **zero-based** transport coordinates, as in the scheduler's `:at`:
 `{:bar 64 :beat 2}` is beat 258 in 4/4. Each event, ramp and section carries
@@ -180,9 +196,12 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
 
 - **Lanes**, top to bottom: **Events**, **Audio**, **Sections** and **Grid**.
   Select a lane's name to collapse it.
-- **Zoom** with **+** and **−** in the panel header, to move between ±1 bar and ±256
+- **Zoom** by spreading two fingers over the lanes to move closer, or pinching them
+  together for a wider view. The header **+** and **−** use the same levels from ±1 bar to ±256
   phrases around the playhead. The default is ±8 bars. A phrase window
-  follows the show meter when the number of bars per phrase changes.
+  follows the show meter when the number of bars per phrase changes. Turn the
+  mapped Push encoder clockwise to zoom in or counterclockwise to zoom out.
+  [Push 2 and Push 3 encoder mappings](repl-studio-parity.md#zoom-the-timeline-from-push)
 - **Events** are icons coloured by action category. Overlapping events take
   separate lines, up to six. When those are full (a dense stretch, a narrow
   screen), an event drops its caption and may cover a neighbour's caption,

@@ -6,6 +6,7 @@
             [clojure.string :as str]
             [tolglow.transit :as wire]
             [afterglow.control.model :as control]
+            [afterglow.control.edit-history :as edit-history]
             [afterglow.control.pages :as cue-pages]
             [afterglow.control.params :as params]
             [afterglow.control.system :as system]
@@ -25,6 +26,7 @@
             [tolglow.effects.prefabs :as prefabs]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.surface.link :as surface]
+            [tolglow.operator-levels :as operator-levels]
             [tolglow.modulation :as modulation]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.lighting-capacity :as capacity]
@@ -34,6 +36,7 @@
             [tolglow.personalities :as personalities]
             [tolglow.signals :as signals]
             [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.timeline :as timeline]
             [tolglow.composition.response :as response]
             [tolglow.composition.sequence :as sequence]
             [tolglow.composition :as composition]
@@ -52,6 +55,7 @@
             [tolglow.rig.pixel-storage :as pixel-storage]
             [tolglow.event-subscribers :as event-subscribers]
             [tolglow.human-holds :as human-holds]
+            [tolglow.integrations.live-devices :as live-devices]
             [tolglow.integrations.live-sync :as live-sync]
             [tolglow.repl.sessions :as repl-manager]
             [tolglow.sensors :as sensors]
@@ -311,15 +315,27 @@
 (defn- edit-label? [value]
   (or (keyword? value) (and (string? value) (not (empty? value)))))
 
+(defn- component-index? [value]
+  (and (natural? value) (<= value Integer/MAX_VALUE)))
+
 (defn- saved-edit-target? [target epoch]
   (when (vector? target)
-    (let [[kind id param archived-epoch] target]
-      (and (string? id) (not (empty? id)) (keyword? param)
-           (case kind
-             :instance-param (= 3 (count target))
-             :unavailable-instance-param (and (= 4 (count target)) (natural? archived-epoch)
-                                              (<= archived-epoch epoch))
-             false)))))
+    (let [[kind id param suffix component] target]
+      (or (operator-levels/target? target)
+          (and (string? id) (not (empty? id)) (keyword? param)
+               (case kind
+                 :instance-param (or (= 3 (count target))
+                                     (and (= 4 (count target)) (component-index? suffix)))
+                 :unavailable-instance-param (and (natural? suffix) (<= suffix epoch)
+                                                  (or (= 4 (count target))
+                                                      (and (= 5 (count target)) (component-index? component))))
+                 false))))))
+
+(defn- saved-color-state? [{:keys [value coordinates anchor] :as state}]
+  (let [rgb? #(params/valid-value? {:type :color} %)]
+    (and (= #{:value :coordinates :anchor} (set (keys state)))
+         (map? anchor) (= #{:value :coordinates} (set (keys anchor)))
+         (every? rgb? [value coordinates (:value anchor) (:coordinates anchor)]))))
 
 (defn- validate-edit-display! [display path]
   (check! (and (map? display) (seq display)
@@ -331,7 +347,7 @@
             path "Saved edit target display needs an ID and label")))
 
 (defn- saved-compound-edit? [target before after]
-  (and (#{:instance-param :unavailable-instance-param} (first target))
+  (and (= (case (first target) :instance-param 3 :unavailable-instance-param 4 nil) (count target))
        (or (and (vector? before) (vector? after) (pos? (count before))
                 (= (count before) (count after))
                 (every? registry/finite-number? before)
@@ -342,9 +358,9 @@
 (defn- validate-edit-history! [{:keys [epoch] :as model}]
   (let [path [:control :edit-history]
         history (get-in model path)
-        {:keys [limit nodes cursor next-id position generations open]} (when (map? history) history)]
+        {:keys [limit nodes cursor next-id position generations open colors]} (when (map? history) history)]
     (check! (and (map? history)
-                 (every? #{:limit :nodes :cursor :next-id :position :generations :open} (keys history))
+                 (every? #{:limit :nodes :cursor :next-id :position :generations :open :colors} (keys history))
                  (or (not (contains? history :open)) (= {} open)))
             path "Saved edit history must be a closed tree")
     (when (contains? history :position)
@@ -360,15 +376,24 @@
     (doseq [[target generation] generations]
       (check! (and (saved-edit-target? target epoch) (edit-counter? generation))
               (conj path :generations target) "Invalid saved edit target or generation"))
+    (when (contains? history :colors)
+      (let [families (into #{} (map edit-history/parameter-target) (keys generations))]
+        (check! (and (map? colors) (every? families (keys colors)))
+                (conj path :colors) "Saved color coordinates need retained history targets")
+        (doseq [[target state] colors]
+          (check! (and (= :instance-param (first target)) (= 3 (count target))
+                       (map? state) (saved-color-state? state)
+                       (= (:value state) (get-in model [:instances (second target) :params (nth target 2)])))
+                  (conj path :colors target) "Invalid saved color coordinates"))))
     (doseq [[id node] nodes]
       (let [node-path (conj path :nodes id)
-            {:keys [parent target actor control-id before after generation]} (when (map? node) node)]
+            {:keys [parent target actor control-id before after generation before-color]} (when (map? node) node)]
         (check! (and (edit-counter? id) (< id next-id)) node-path "Invalid saved edit node ID")
         (when-not (= {:parent nil} node)
           ;; Edits are appended and can only follow earlier nodes. With one
           ;; root this also proves each path terminates at that root.
           (check! (and (map? node) (= #{:parent :target :actor :control-id :before :after :generation}
-                                     (set (keys (dissoc node :target-display))))
+                                     (set (keys (dissoc node :target-display :before-color))))
                        (edit-counter? parent) (< parent id) (contains? nodes parent))
                   node-path "Saved edit must refer to an earlier parent")
           (check! (and (contains? generations target) (edit-counter? generation)
@@ -378,6 +403,11 @@
                        (or (and (registry/finite-number? before) (registry/finite-number? after))
                            (saved-compound-edit? target before after)))
                   node-path "Invalid saved edit labels or values")
+          (when (operator-levels/target? target)
+            (check! (and (<= 0 before 1) (<= 0 after 1)) node-path "Saved mixer levels must be in [0,1]"))
+          (when (contains? node :before-color)
+            (check! (and (map? before-color) (saved-color-state? before-color) (= before (:value before-color)))
+                    node-path "Invalid saved color coordinates for undo"))
           (when (contains? node :target-display)
             (validate-edit-display! (:target-display node) (conj node-path :target-display))))))
     (check! (= (set (keys generations)) (into #{} (keep :target) (vals nodes)))
@@ -404,6 +434,9 @@
   (validate-recent-cues! (:control model))
   (when (contains? (:control model) :edit-history) (validate-edit-history! model))
   (check! (map? (:extensions model {})) [:extensions] "Extensions must be an explicit map")
+  (when (contains? (:extensions model) (peek live-devices/saved-layouts-path))
+    (check! (live-devices/valid-saved-layouts? (get-in model live-devices/saved-layouts-path))
+            live-devices/saved-layouts-path "Invalid Live parameter device slot layout"))
   (when (contains? (:extensions model) variations/state-key)
     (check! (variations/valid-saved-state? (get-in model [:extensions variations/state-key]))
             [:extensions variations/state-key] "Invalid cue variation banks"))
@@ -610,17 +643,29 @@
     (cond-> document (get-in document [:frame-output :universes])
       (update-in [:frame-output :universes] unpack-universes))))
 
-(defn- prepare-edit-history [model]
-  (if-let [history (control/edit-history-snapshot model)]
-    (let [receipts (get-in model [:control :history])
-          gesture-ids (into #{} (keep (fn [[id receipt]]
-                                        (when (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
-                                                (get-in receipt [:command :op])) id))) receipts)]
-      (cond-> (assoc-in model [:control :edit-history] history)
-        (:modulation model) (update-in [:modulation :holds] modulation/portable-holds)
-        (seq gesture-ids) (update-in [:control :history] #(apply dissoc % gesture-ids))
-        (seq gesture-ids) (update-in [:control :history-order] #(filterv (complement gesture-ids) %))))
-    model))
+(defn- settle-component-holds-for-save [model committed]
+  (reduce-kv (fn [model [kind id param component :as target] {:keys [actor control-id gesture-id]}]
+               (if (and (= :instance-param kind) (some? component))
+                 (update model :modulation modulation/settle-gesture-hold id param
+                         [actor control-id gesture-id] (contains? committed target))
+                 model))
+             model
+             (get-in model [:control :edit-history :open] {})))
+
+(defn- prepare-control-history [model]
+  (let [{:keys [history committed-components]}
+        (control/edit-history-save-projection (operator-levels/settle-for-save model))
+        transient-ops (cond-> #{:timeline/zoom}
+                        history (into #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}))
+        receipts (get-in model [:control :history])
+        transient-ids (into #{} (keep (fn [[id receipt]]
+                                      (when (transient-ops (get-in receipt [:command :op])) id))) receipts)]
+    (cond-> model
+      (and history (:modulation model)) (settle-component-holds-for-save committed-components)
+      history (assoc-in [:control :edit-history] history)
+      (and history (:modulation model)) (update-in [:modulation :holds] modulation/portable-holds)
+      (seq transient-ids) (update-in [:control :history] #(apply dissoc % transient-ids))
+      (seq transient-ids) (update-in [:control :history-order] #(filterv (complement transient-ids) %)))))
 
 (defn- make-document [model frame-output validate?]
   (let [{:keys [model settled]} (control/settle-temporary-gestures-for-save model)
@@ -636,7 +681,10 @@
                   (cond-> (:knobs model) (update :knobs knobs/saved-state))
                   cue-timing/without-queue
                   cue-staging/without-stages
-                  prepare-edit-history
+                  group-channels/without-level-openings
+                  prepare-control-history
+                  (cond-> (contains? (:extensions model) (peek timeline/window-path))
+                    (update :extensions dissoc (peek timeline/window-path)))
                   save-auto)
         model ((if validate? validate-model normalize-model) model)]
     ;; A sampled temporary value may already be in the captured frame or
@@ -671,18 +719,22 @@
     (walk value)))
 
 (defn- restore-edit-history [history instance-ids epoch]
-  (let [rekey (fn [[kind id param :as target]]
+  (let [rekey (fn [[kind id param component :as target]]
                 (if (= :instance-param kind)
                   (if-let [new-id (get instance-ids id)]
-                    [kind new-id param]
+                    (cond-> [kind new-id param] (some? component) (conj component))
                     ;; This tag is never addressable, even when the old ID
                     ;; matches an instance assigned by this or a later restore.
-                    [:unavailable-instance-param id param epoch])
+                    (cond-> [:unavailable-instance-param id param epoch] (some? component) (conj component)))
                   target))]
-    (-> history
+    (cond-> (-> history
         (dissoc :open)
         (update :nodes update-vals #(if (:target %) (update % :target rekey) %))
-        (update :generations #(into {} (map (fn [[target generation]] [(rekey target) generation])) %)))))
+        (update :generations #(into {} (map (fn [[target generation]] [(rekey target) generation])) %)))
+      (:colors history)
+      (update :colors
+              #(into {} (keep (fn [[target color]]
+                                (when (get instance-ids (second target)) [(rekey target) color]))) %)))))
 
 (defn thaw
   "Validate schema 2 and return a complete replacement model. Preserve saved
@@ -695,7 +747,8 @@
           [:current-model] "Current model needs valid epoch/revision")
   ;; Device sessions never survive a restore, so every surface loads detached.
   ;; Document validation also repairs an older saved auto config (restore-auto).
-  (let [saved (-> (:model (validate-document! document)) cue-timing/without-queue cue-staging/without-stages saved-audio/restore validate-model audio-return/disarm
+  (let [saved (-> (:model (validate-document! document)) cue-timing/without-queue cue-staging/without-stages
+                  group-channels/without-level-openings saved-audio/restore validate-model audio-return/disarm
                   surface/detach-all)
         epoch (inc (max (:epoch current-model) (:epoch saved)))
         ordered (sort-by (juxt :order :id) (vals (:instances saved)))

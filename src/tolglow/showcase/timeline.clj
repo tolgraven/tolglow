@@ -19,6 +19,7 @@
   Neither function reads a clock or keeps state of its own."
   (:require [afterglow.render.easing :as easing]
             [afterglow.time :as time]
+            [tolglow.event-subscribers :as subscribers]
             [tolglow.registry :as registry]))
 
 (def actions
@@ -141,8 +142,8 @@
     :macro/run (str "Run " (name macro-id))
     :macro/stop (str "Stop " (name macro-id))))
 
-(defn- scheduled-event [id origin pass {:keys [op index beat] :as event}]
-  (merge {:id (str (name id) "/" pass "/" index) :label (label event) :op op :at {:beat (+ origin beat)}}
+(defn- scheduled-event [session origin pass {:keys [op index beat] :as event}]
+  (merge {:id (str session "/" pass "/" index) :label (label event) :op op :at {:beat (+ origin beat)}}
          (case op
            :cue/launch (cond-> (select-keys event [:cue-id])
                          (seq (:launch event)) (assoc :launch (:launch event)))
@@ -157,16 +158,38 @@
   [id]
   {:adapter :timeline :session-id (name id)})
 
+(defn- subscriber-for [player-id id]
+  (if player-id
+    (keyword (str "tolglow.showcase." player-id (when-let [ns (namespace id)] (str "." ns))) (name id))
+    id))
+
+(defn playback
+  "Give a live player its own command provenance and subscriber definitions.
+  A private replay uses the authored IDs in its fresh runtime."
+  [{:keys [id direct] :as prepared} player-id]
+  (let [source (cond-> (source id) player-id (update :session-id str "/" player-id))
+        subscriber-ids (into {} (keep (fn [{:keys [op subscriber]}]
+                                        (let [id (:id subscriber)]
+                                          (when (and (= :subscriber/save op) (keyword? id))
+                                            [id (subscriber-for player-id id)])))) direct)
+        retarget (fn [{:keys [op id] :as event}]
+                   (case op
+                     :subscriber/save (update-in event [:subscriber :id] #(get subscriber-ids % %))
+                     :subscriber/remove (assoc event :id (get subscriber-ids id id))
+                     event))]
+    (assoc prepared :source source :subscriber-ids (set (vals subscriber-ids)) :direct (mapv retarget direct))))
+
 (defn posts
   "`:schedule/post` commands for one pass whose beat 0 is transport beat
   `origin`. Events keep their order, so events on the same beat fire in the
   order they were authored."
-  [{:keys [id scheduled]} origin pass]
-  (vec (map-indexed
-        (fn [batch events]
-          {:op :schedule/post :command-id (str "timeline/" (name id) "/" pass "/post/" batch)
-           :source (source id) :events (mapv (partial scheduled-event id origin pass) events)})
-        (partition-all batch-limit scheduled))))
+  [{:keys [id scheduled] player-source :source} origin pass]
+  (let [{:keys [session-id] :as provenance} (or player-source (source id))]
+    (vec (map-indexed
+          (fn [batch events]
+            {:op :schedule/post :command-id (str "timeline/" session-id "/" pass "/post/" batch)
+             :source provenance :events (mapv (partial scheduled-event session-id origin pass) events)})
+          (partition-all batch-limit scheduled)))))
 
 (defn start
   "Direct-command state for one pass. `origin` is the transport beat of
@@ -218,11 +241,11 @@
 
 (defn- identified
   "Give every command a stable ID from the timeline, pass and send order."
-  [id pass sent operations]
+  [{:keys [session-id] :as source} pass sent operations]
   (map-indexed (fn [offset [type payload]]
                  (if (= :command type)
-                   [type (assoc payload :command-id (str "timeline/" (name id) "/" pass "/" (+ sent offset))
-                                :source (source id))]
+                   [type (assoc payload :command-id (str "timeline/" session-id "/" pass "/" (+ sent offset))
+                                :source source)]
                    [type payload]))
                operations))
 
@@ -230,7 +253,7 @@
   "Return `{:state next :operations [[type payload] ...]}`: the direct commands
   for the frame that will reach transport beat `horizon`. Operations are
   `tolglow.show/submit!` arguments in the order they must be applied."
-  [{:keys [id length direct]} {:keys [origin pass cursor waiting sent missed done?] :as state} model horizon]
+  [{:keys [id length direct] player-source :source} {:keys [origin pass cursor waiting sent missed done?] :as state} model horizon]
   (if done?
     {:state state :operations []}
     (let [local (- horizon origin)
@@ -244,4 +267,42 @@
                      :missed (into missed (:missed settled))
                      :sent (+ sent (count operations))
                      :done? (and (>= local length) (= (+ cursor due-count) (count direct))))
-       :operations (vec (identified id pass sent operations))})))
+       :operations (vec (identified (or player-source (source id)) pass sent operations))})))
+
+(defn- after-command [{:keys [model] :as result} command time-ms payload]
+  (let [{:keys [model events ack]} (command model payload time-ms)
+        result (-> result (assoc :model model) (update :events into events))]
+    (if (= :rejected (:status ack))
+      (let [refusal (merge (select-keys payload [:op :instance-id :macro-id :posted-by])
+                           (select-keys ack [:code :message :reason]))]
+        (-> result
+            (assoc-in [:ack :status] :rejected)
+            (assoc-in [:ack :code] :showcase-cleanup-incomplete)
+            (update-in [:ack :refusals] (fnil conj []) refusal)))
+      result)))
+
+(defn- owner [source]
+  (when (map? source) (select-keys source [:adapter :session-id])))
+
+(defn stop-owned
+  "Withdraw one player's work on the show owner after its last enqueued command."
+  [model {:keys [source subscriber-ids]} time-ms command]
+  (let [sources (into #{source} (map #(hash-map :adapter :event-subscriber :session-id (str %))) subscriber-ids)
+        own? #(contains? sources (owner %))
+        ramp-sources (into #{} (comp (map :source) (filter own?) (map owner))
+                           (get-in model [:event-subscribers :ramps]))
+        cancel (fn [result source]
+                 (after-command result command time-ms {:op :schedule/cancel :source source :posted-by source}))
+        cancelled (reduce cancel {:model model :events [] :ack {:status :accepted}} (sort-by :session-id (conj ramp-sources source)))
+        stopped (reduce (fn [result [id run]]
+                          (if (own? (:requested-by run))
+                            (after-command result command time-ms {:op :macro/stop :source source :macro-id id})
+                            result))
+                        cancelled (sort-by (comp pr-str key) (get-in cancelled [:model :composition-runs])))
+        model (:model stopped)
+        saved-ids (keep (comp subscriber-ids :id) (get-in model [:event-subscribers :subscribers]))
+        model (reduce #(subscribers/configure %1 {:op :remove :id %2}) model saved-ids)
+        owned-instances (filter (comp own? :source) (vals (:instances model)))]
+    (reduce (fn [result {:keys [id]}]
+              (after-command result command time-ms {:op :instance/end :instance-id id :source source}))
+            (assoc stopped :model model) (sort-by :order owned-instances))))

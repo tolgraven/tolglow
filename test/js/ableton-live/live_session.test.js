@@ -401,7 +401,7 @@ test("with notifications delivered later, as LiveAPI does, the value is kept ins
   // Run-track watch: the clip identity is read in the deferred task.
   const clip = { "length-beats": 2, notes: [{ pitch: 60, start: 0, duration: 2, velocity: 127 }] };
   const written = live.request("write-clip", { "track-id": "track:" + live.song.tracks[1].id, name: "A run 1 [r.1]", clip });
-  live.request("watch-run-tracks", { "track-ids": ["track:" + live.song.tracks[1].id] });
+  live.watchTracks({ "track-ids": ["track:" + live.song.tracks[1].id] });
   live.play(1, 0, 8);
   assert.equal(live.emitted.length, 0, "nothing is emitted inside the call");
   // The notification timer and the deferred Task it schedules each take one
@@ -420,7 +420,7 @@ test("watch-run-tracks reports each clip start and stop once, with the clip iden
   const clip = { "length-beats": 2, notes: [{ pitch: 60, start: 0, duration: 2, velocity: 127 }] };
   const written = live.request("write-clip", { "track-id": "track:" + a.id, name: "A run 1 [r.1]", clip });
   const writes = live.writes.length;
-  const r = live.request("watch-run-tracks", { "track-ids": ["track:" + a.id, "track:" + b.id] });
+  const r = live.watchTracks({ "track-ids": ["track:" + a.id, "track:" + b.id] });
   assert.deepEqual(r.result, { watching: 2, "watching-slots": 0 });
   assert.equal(live.writes.length, writes, "watching writes nothing");
   live.play(0, 0, 32); live.play(0, 0, 32); live.play(0, -2, 34);
@@ -428,10 +428,10 @@ test("watch-run-tracks reports each clip start and stop once, with the clip iden
     { type: "clip-started", "track-id": "track:" + a.id, "watch-session": live.session.watchSession, serial: 1, "slot-index": 0,
       "clip-id": written.result["clip-id"], "song-beat": 32 },
     { type: "clip-stopped", "track-id": "track:" + a.id, "watch-session": live.session.watchSession, serial: 2, "song-beat": 34 }]);
-  live.request("watch-run-tracks", { "track-ids": ["track:" + b.id] });
+  live.watchTracks({ "track-ids": ["track:" + b.id] });
   live.play(0, 0);
   assert.equal(live.emitted.length, 2, "a replaced watch no longer reports");
-  assert.equal(live.request("watch-run-tracks", { "track-ids": ["track:999"] }).error.code, "stale-track");
+  assert.equal(live.watchTracks({ "track-ids": ["track:999"] }).error.code, "stale-track");
 });
 
 // Cue launcher (#228): a Drum Rack after the companion on its own track,
@@ -509,13 +509,23 @@ test("the launcher never adopts Capture's cue track, and reports where pad hits 
 
 test("a chain colour Live snapped to its palette is not rewritten on the next setup; a changed cue colour is", () => {
   const live = liveSet({ tracks: [{ name: "Tolglow launcher page-1", drumRack: { 36: "Kick" } }], host: 0, launcher: true,
-    palette: [0xff3a34, 0x1aff2f, 0x10a4ee, 0xffffff] });
+    palette: [0xff3a34, 0xff3a74, 0x1aff2f, 0x10a4ee, 0xffffff] });
   const track = "track:" + live.song.tracks[0].id;
   live.request("write-pads", { "track-id": track, pads: [{ note: 36, name: "Ember", color: 0xff2200 }] });
   assert.equal(live.rackOf(0).chains[0].props.color, 0xff3a34, "Live keeps the nearest palette colour");
   const writes = live.writes.length;
   live.request("write-pads", { "track-id": track, pads: [{ note: 36, name: "Ember", color: 0xff2200 }] });
   assert.equal(live.writes.length, writes, "a rerun leaves the snapped colour alone");
+  const nearby = { "track-id": track, pads: [{ note: 36, name: "Ember", color: 0xff3a70 }] };
+  const edited = live.request("write-pads", nearby);
+  assert.equal(edited.status, "executed");
+  assert.equal(edited.result.pads[0].color, 0xff3a74, "an edit can select a nearby swatch");
+  assert.deepEqual(live.writes.slice(writes).map(({key}) => key), ["color"], "the rename and auto colour are already correct");
+  live.request("write-pads", nearby);
+  assert.equal(live.writes.length, writes + 1, "the new snapped colour is also a stable rerun");
+  live.rackOf(0).chains[0].props.color = 0xff3a34;
+  live.request("write-pads", nearby);
+  assert.equal(live.rackOf(0).chains[0].props.color, 0xff3a74, "setup restores the cue colour after an external edit");
   live.request("write-pads", { "track-id": track, pads: [{ note: 36, name: "Ember", color: 0x0000ff }] });
   assert.equal(live.rackOf(0).chains[0].props.color, 0x10a4ee, "a new cue colour is written");
 });
@@ -528,4 +538,42 @@ test("pad hits on the launcher track are live input until a clip plays there, th
   assert.equal(live.adapter.midi({ ...hit }).origin, "live-input", "a performer on the pads");
   live.play(0, 0);
   assert.equal(live.adapter.midi({ ...hit }).origin, "live-playback", "the recorded pad clip replaying");
+});
+
+test("adjacent Arrangement ranges use Live's timing precision", () => {
+  for (const [nextBeat, expected] of [[0.3, "executed"], [0.3 - 1 / 960, "rejected"]]) {
+    const live = liveSet({tracks: [{name: "Tolglow run a", clip: true}]});
+    const track = live.song.tracks[0], source = track.slots[0].clip;
+    source.props.length = 0.2;
+    const api = live.api({id: track.id});
+    api.call("duplicate_clip_to_arrangement", "id " + source.id, nextBeat);
+    const receipt = live.request("place-clip", {"track-id": "track:" + track.id,
+      "expected-name": track.props.name, "clip-id": "clip:" + source.id, "arrangement-beat": 0.1});
+    assert.equal(receipt.status, expected);
+    if (expected === "rejected") assert.equal(receipt.error.code, "placement-overlap");
+  }
+});
+
+test("a full triplet has independently rounded duration and Arrangement endpoints", () => {
+  const live = liveSet({tracks: [{name: "Tolglow run a", clip: true}]});
+  const track = live.song.tracks[0], source = track.slots[0].clip;
+  source.props.length = Math.fround(2 / 3);
+  const api = live.session.api;
+  live.session.api = selector => {
+    const object = api(selector);
+    if (object.id === track.id) {
+      const call = object.call;
+      object.call = (method, ...args) => {
+        const result = call(method, ...args);
+        if (method === "duplicate_clip_to_arrangement") {
+          live.entities[track.props.arrangement_clips.at(-1)].props.end_time = Math.fround(1 + 2 / 3);
+        }
+        return result;
+      };
+    }
+    return object;
+  };
+  const receipt = live.request("place-clip", {"track-id": "track:" + track.id, "clip-id": "clip:" + source.id,
+    "expected-name": track.props.name, "arrangement-beat": 1});
+  assert.equal(receipt.status, "executed");
 });
