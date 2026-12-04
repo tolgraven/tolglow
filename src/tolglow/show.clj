@@ -5816,8 +5816,12 @@
                     model (:model snapshot)
                     config (get-in model [:settings :controllers :push-display])
                     view (push-knobs/project-display model requested)
-                    mode (if (:pad-overlay view) :parameters
-                             (or (:display-mode view) (:mode config) :parameters))
+                    requested-mode (or (:display-mode view) (:mode config) :parameters)
+                    mode (if (:pad-overlay view) :parameters requested-mode)
+                    ;; The controller already presents a chooser as Parameters.
+                    ;; The committed display setting still selects the underlying Room.
+                    room-palette? (and (= :simulator (:mode config))
+                                       (= :color-pads (get-in view [:pad-overlay :layout])))
                     _ (reset! reading? (and (not (:pad-overlay view)) (contains? #{:parameters :audio} mode)))
                     view (cond-> (assoc view :display-mode mode)
                            (#{:parameters :audio} mode)
@@ -5838,6 +5842,9 @@
                                         {:room-parameter-overlay? true})))
                              :else view)
                     projected (cond-> (page-overview/project-display pages model visual)
+                                (or room-palette? (#{:simulator :rig} mode))
+                                (assoc :scene-owner [(:id runtime) (:show-id model) (:epoch model)])
+                                room-palette? (assoc :room-palette? true)
                                 (personalities/active model) (assoc :personality (:push (personality-views runtime model))))]
                 ;; Parameter projection rebuilds the view map. The blank frame
                 ;; must still acknowledge the generation that closed the pad grid.

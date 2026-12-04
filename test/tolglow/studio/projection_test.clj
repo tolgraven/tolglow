@@ -289,8 +289,14 @@
                   rig (project (assoc bank :display-mode :rig))
                   picker (project (assoc bank :target-picker {:open? true}))
                   pad (project (assoc bank :pad-overlay {:layout :beat-ratios}))
+                  ;; The Push transport forces pad choosers to Parameters before projection.
+                  palette (project (assoc bank :display-mode :parameters :pad-overlay {:layout :color-pads}))
                   catalog (project (assoc bank :display-mode :saved-shows :saved-show-catalog {:page 1}))]
               (is (= touches (:touched-parameters room)))
+              (is (= [(:id runtime) (:show-id model) (:epoch model)] (:scene-owner room) (:scene-owner palette)))
+              (is (= :parameters (:display-mode palette)))
+              (is (true? (:room-palette? palette)))
+              (is (not-any? #(contains? palette %) [:scene :parameters]))
               (is (map? (get-in rig [:scene :editor])))
               (is (nil? (:parameters rig)))
               (is (:open? (:target-picker picker)))
@@ -298,7 +304,12 @@
               (is (= :parameters (:display-mode pad)))
               (is (= :beat-ratios (get-in pad [:pad-overlay :layout])))
               (is (nil? (:scene pad)))
+              (is (nil? (:scene-owner pad)))
               (is (= {:page 1} (:saved-show-catalog catalog)))
-              (is (nil? (:scene catalog)))))
+              (is (nil? (:scene catalog))))
+            (is (= :accepted (:status (submit! :settings {:scope :controllers
+                                                          :values {:push-display {:mode :parameters}}}))))
+            (let [ordinary (project (assoc bank :display-mode :parameters :pad-overlay {:layout :color-pads}))]
+              (is (not-any? #(contains? ordinary %) [:scene-owner :room-palette?]))))
           (finally ((:close! transport) handle))))
       (finally (show/stop! runtime)))))
