@@ -2,9 +2,12 @@
   (:require [cljs.test :refer-macros [deftest is testing]]
             [clojure.string :as str]
             [re-frame.core :as rf]
+            [re-frame.db :as rf-db]
             [reagent.core :as r]
             ["react-dom/server" :refer [renderToStaticMarkup]]
-            [tolglow.studio.events-test :refer [base first-command transition]]
+            [tolglow.studio.events-test :refer [base first-command full-frame stream-event transition]]
+            [tolglow.studio.frame-stream :as frame-stream]
+            [tolglow.studio.projection :as projection]
             [tolglow.studio.timeline :as timeline]
             [tolglow.studio.timeline-model :as model]))
 
@@ -82,6 +85,31 @@
     (is (str/includes? (html [timeline/status-line store]) "Showing the previous sample."))
     (is (= :loading (timeline/projection-status true nil)))
     (is (= :ready (timeline/projection-status true {:value (assoc view :beat 21.0)})))))
+
+(deftest a-timeline-sample-is-unavailable-during-stream-reopen-and-resync
+  (let [original @rf-db/app-db
+        status (fn [db]
+                 (reset! rf-db/app-db db)
+                 (timeline/projection-status @(rf/subscribe [::timeline/stream-ready?]) {:value view}))
+        show (assoc (:show base) :runtime-id "host" :show-id "venue")
+        identity (projection/identity-of show)]
+    (try
+      (frame-stream/reset-all!)
+      (let [active (:db (full-frame base show))
+            reopening (:db (transition active [:studio/stream-opening (:session active) "connected"]))
+            desynced (:db (stream-event active {:protocol projection/protocol :kind :patch :base-token "missing"
+                                               :token "bad" :identity identity :changes []}))
+            fresh (:db (stream-event desynced {:protocol projection/protocol :kind :full :token "fresh"
+                                               :identity identity :view show}))]
+        (is (= :ready (status active)))
+        (doseq [waiting [reopening desynced]]
+          (is (true? (get-in waiting [:connection :connected?])))
+          (is (true? (:awaiting-full? waiting)))
+          (is (= :loading (status waiting))))
+        (is (= :ready (status fresh))))
+      (finally
+        (frame-stream/reset-all!)
+        (reset! rf-db/app-db original)))))
 
 (deftest installing-a-frame-only-touches-the-lanes-that-changed
   (let [store (store-with view)

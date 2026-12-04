@@ -59,8 +59,8 @@
         steps (atom [])
         ref! (pinch/listener-ref ready? #(swap! steps conj %))
         fire! (fn [type properties]
-                (let [event (js/Event. type #js {:cancelable true})]
-                  (doseq [[key value] properties]
+                (let [event (js/Event. type #js {:cancelable (get properties :cancelable true)})]
+                  (doseq [[key value] (dissoc properties :cancelable)]
                     (js/Object.defineProperty event (name key) #js {:value value}))
                   (.dispatchEvent node event)
                   (.-defaultPrevented event)))
@@ -75,11 +75,16 @@
       (is (false? (wheel! 1000 -70)))
       (reset! ready? true)
       (is (false? (wheel! 1100 -70)))
-      (is (true? (wheel! 1400 -70)))
+      (is (false? (fire! "wheel" {:ctrlKey true :deltaY -70 :timeStamp 1300 :cancelable false})))
+      (is (false? (fire! "gesturestart" {:scale 1 :timeStamp 1355})))
+      (is (false? (fire! "gesturechange" {:scale 2})))
+      (is (false? (fire! "gestureend" {})))
+      (is (false? (wheel! 1400 -70)) "Native wheel pulses keep this gesture active")
+      (is (true? (wheel! 1700 -70)))
       (is (false? (fire! "wheel" {:ctrlKey false :deltaY -70})))
       (reconnect!)
-      (is (false? (wheel! 1470 -70)))
-      (is (true? (wheel! 1730 70)))
+      (is (false? (wheel! 1770 -70)))
+      (is (true? (wheel! 2030 70)))
       (is (= [1 -1] @steps)))
     (testing "WebKit changes and duplicate wheel events stay native until a new gesture starts"
       (reset! steps [])
@@ -91,7 +96,7 @@
       (is (true? (fire! "gesturestart" {:scale 1})))
       (reconnect!)
       (is (false? (fire! "gesturechange" {:scale 2})))
-      (is (false? (wheel! 1800 -70)))
+      (is (false? (wheel! 2100 -70)))
       (is (true? (fire! "gesturestart" {:scale 1})) "A new start can replace a gesture with no end event")
       (is (true? (fire! "gesturechange" {:scale 0.5})))
       (is (true? (fire! "gestureend" {})))
@@ -114,5 +119,5 @@
       (is (true? (lift!)))
       (is (= [1] @steps)))
     (ref! nil)
-    (is (false? (wheel! 2000 -70)))
+    (is (false? (wheel! 2300 -70)))
     (is (= [1] @steps))))

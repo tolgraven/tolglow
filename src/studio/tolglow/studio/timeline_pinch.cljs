@@ -41,15 +41,16 @@
 
 (defn- trackpad-listeners [node available? source begin! advance! scale!]
   (let [last-wheel (volatile! nil)]
-    (letfn [(wheel [e]
+    (letfn [(wheel-gap? [now] (or (nil? @last-wheel) (> (- now @last-wheel) 240)))
+            (wheel [e]
               ;; Chromium and Firefox encode trackpad pinch as Ctrl+wheel.
-              (when (and (.-ctrlKey e) (.-cancelable e))
+              (when (.-ctrlKey e)
                 (cond
                   (contains? #{nil :wheel :native-wheel} @source)
                   (let [now (.-timeStamp e)
-                        fresh? (or (nil? @last-wheel) (> (- now @last-wheel) 240))]
+                        fresh? (wheel-gap? now)]
                     (vreset! last-wheel now)
-                    (if-not @available?
+                    (if-not (and @available? (.-cancelable e))
                       (vreset! source :native-wheel)
                       (when (or fresh? (not= :native-wheel @source))
                         (.preventDefault e)
@@ -58,11 +59,12 @@
                           (advance! (/ (* -1 unit (.-deltaY e)) 70))))))
 
                   ;; Safari can also deliver wheel events during its pinch.
-                  (and @available? (#{:gesture :touch} @source)) (.preventDefault e))))
+                  (and @available? (.-cancelable e) (#{:gesture :touch} @source)) (.preventDefault e))))
             (start [e]
               ;; Safari sends gesture events for trackpad magnification. Direct
               ;; touch has precedence on devices which emit both event families.
-              (when-not (#{:contacts :touch :scrolling} @source)
+              (when-not (or (#{:contacts :touch :scrolling} @source)
+                            (and (= :native-wheel @source) (not (wheel-gap? (.-timeStamp e)))))
                 (if (and @available? (.-cancelable e))
                   (do (.preventDefault e) (begin! :gesture (aget e "scale")))
                   (vreset! source :native-gesture))))

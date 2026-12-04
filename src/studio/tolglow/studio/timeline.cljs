@@ -27,7 +27,8 @@
 
 (rf/reg-sub ::settings (fn [db _] (settings db)))
 
-(rf/reg-sub ::connected? (fn [db _] (true? (get-in db [:connection :connected?]))))
+(rf/reg-sub ::stream-ready?
+  (fn [db _] (and (true? (get-in db [:connection :connected?])) (not (:awaiting-full? db)))))
 
 ;; On the main page's Perform view or in a detached Perform window (#669).
 (rf/reg-sub ::visible? (fn [db _] (view-tabs/shown? db :perform)))
@@ -498,7 +499,7 @@
   (or (part store :request) (window-request settings)))
 
 (defn- zoom-ready? [store]
-  (and (= :ready @(:status store)) @(rf/subscribe [::connected?])))
+  (and (= :ready @(:status store)) @(rf/subscribe [::stream-ready?])))
 
 (defn- zoom! [store steps]
   (when (zoom-ready? store)
@@ -542,12 +543,12 @@
 
 (defn- selection [store selected]
   (when-let [item (selected-item store selected)]
-    [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::connected?]))]))
+    [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::stream-ready?]))]))
 
 (defn projection-status
-  "A cached result is current only while the show stream is connected."
-  [connected? result]
-  (cond (or (not connected?) (nil? result)) :loading
+  "A cached result is current only while the show stream is synchronized."
+  [stream-ready? result]
+  (cond (or (not stream-ready?) (nil? result)) :loading
         (socket/behind? result) :stale
         (:error result) :error
         :else :ready))
@@ -558,7 +559,7 @@
   (r/track!
    (fn []
      (let [result @(rf/subscribe [:studio/remote-result [query-id {:follow? true}] :fresh])
-           status (projection-status @(rf/subscribe [::connected?]) result)
+           status (projection-status @(rf/subscribe [::stream-ready?]) result)
            note (socket/stale-note "The timeline" result)]
        (when (not= note @(:stale store)) (reset! (:stale store) note))
        (when (not= status @(:status store)) (reset! (:status store) status))
