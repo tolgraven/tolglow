@@ -270,7 +270,7 @@
                             [::knobs/set-value :look 0.75])
         [[kind request]] (:fx effects)]
     (is (= :studio/send-command kind))
-    (is (= {:op :knob/set :fields {:knob-id :look :value 0.75} :epoch 3 :runtime-id "r"}
+    (is (= {:op :knob/set :fields {:knob-id :look :value 0.75 :show-id :show} :epoch 3 :runtime-id "r"}
            (select-keys request [:op :fields :epoch :runtime-id])))
     (is (:typed? request))
     (is (= 0.75 (get-in effects [:db :ui :knobs :drafts :look :value])))
