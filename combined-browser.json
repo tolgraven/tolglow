@@ -1,0 +1,261 @@
+{
+  "pageErrors": [],
+  "first": {
+    "captureId": 1,
+    "downloadId": "8163b3d5-ca6a-4821-88e3-7aeb8ac03afe.0.1",
+    "cue": "red",
+    "barEnd": 16,
+    "notes": [
+      [
+        36,
+        0.25,
+        1.25,
+        127
+      ]
+    ],
+    "summary": "Capture 1 · 1 bar · 1 activation of red · 0 parameter moves"
+  },
+  "stale": {
+    "status": 409,
+    "body": {
+      "message": "The displayed capture is no longer available",
+      "details": {
+        "status": 409,
+        "code": "capture-superseded"
+      }
+    },
+    "input": {
+      "expected-epoch": 0,
+      "runtime-id": "8163b3d5-ca6a-4821-88e3-7aeb8ac03afe",
+      "capture?": false,
+      "download-id": "8163b3d5-ca6a-4821-88e3-7aeb8ac03afe.0.1"
+    },
+    "downloadStatus": 409,
+    "bridge": {
+      "operations": [
+        "inspect-set",
+        "ensure-track",
+        "configure-track",
+        "inspect-set"
+      ],
+      "selected": null,
+      "clips": []
+    },
+    "withheldFrames": 1
+  },
+  "current": {
+    "status": {
+      "retained-events": 4,
+      "running": 0,
+      "grid-beats": 0.25,
+      "captures": 2,
+      "bars": 8,
+      "cost": {
+        "cycles": 545,
+        "mean-us": 118.57203669724771,
+        "max-us": 8888.371,
+        "last-us": 63.823
+      },
+      "last": {
+        "unassigned": [],
+        "download-id": "8163b3d5-ca6a-4821-88e3-7aeb8ac03afe.0.2",
+        "capture-id": 2,
+        "bars": 1,
+        "start-beat": 16,
+        "lane-points": 0,
+        "cues": [
+          "blue"
+        ],
+        "length-beats": 4,
+        "notes": 1
+      },
+      "enabled?": true,
+      "latest-beat": 17.916492603999995,
+      "live": {
+        "desired": {
+          "route": "tolglow-buffer",
+          "tracks": [
+            {
+              "channel": 1,
+              "name": "Tolglow Capture",
+              "kind": "midi",
+              "arm?": true,
+              "monitor": "auto",
+              "input": {
+                "port": "Tolglow",
+                "channel": 16
+              },
+              "feed-channel": 16,
+              "host?": true
+            }
+          ]
+        },
+        "setup": {
+          "ready?": true,
+          "route": "tolglow-buffer",
+          "tracks": [
+            {
+              "channel": 1,
+              "track-id": "track:2",
+              "name": "Tolglow Capture"
+            }
+          ],
+          "problems": [],
+          "applied": []
+        },
+        "playback": {
+          "running": 0,
+          "unbound-dropped": 0,
+          "queued": 0,
+          "live-mode-return?": false,
+          "commands": 0,
+          "tracks": 1,
+          "events": 0,
+          "bound?": true,
+          "dropped": 0,
+          "surface-mode": "lighting",
+          "pending": 0,
+          "companion-host?": null
+        },
+        "sent": {
+          "status": "sent",
+          "clips": [
+            {
+              "channel": 1,
+              "track-id": "track:2",
+              "clip-id": "clip:101",
+              "slot-index": 0,
+              "scene-created?": false
+            }
+          ],
+          "partial-clips": [],
+          "capture-id": 2
+        },
+        "focus": {
+          "status": "executed",
+          "clip-id": "clip:101",
+          "view": "Detail/Clip"
+        }
+      }
+    },
+    "body": {
+      "length-beats": 4,
+      "lane-points": 0,
+      "bars": 1,
+      "capture-id": 2,
+      "start-beat": 16,
+      "cues": [
+        "blue"
+      ],
+      "status": "captured",
+      "unassigned": [],
+      "notes": 1,
+      "live": {
+        "status": "sent",
+        "clips": [
+          {
+            "channel": 1,
+            "track-id": "track:2",
+            "clip-id": "clip:101",
+            "slot-index": 0,
+            "scene-created?": false
+          }
+        ],
+        "partial-clips": [],
+        "capture-id": 2,
+        "setup": {
+          "ready?": true,
+          "route": "tolglow-buffer",
+          "tracks": [
+            {
+              "channel": 1,
+              "track-id": "track:2",
+              "name": "Tolglow Capture"
+            }
+          ],
+          "problems": [],
+          "applied": []
+        },
+        "focus": {
+          "status": "executed",
+          "clip-id": "clip:101",
+          "view": "Detail/Clip"
+        }
+      },
+      "download-id": "8163b3d5-ca6a-4821-88e3-7aeb8ac03afe.0.2"
+    },
+    "input": {
+      "expected-epoch": 0,
+      "runtime-id": "8163b3d5-ca6a-4821-88e3-7aeb8ac03afe",
+      "capture?": false,
+      "download-id": "8163b3d5-ca6a-4821-88e3-7aeb8ac03afe.0.2"
+    },
+    "fixture": {
+      "captureId": 2,
+      "downloadId": "8163b3d5-ca6a-4821-88e3-7aeb8ac03afe.0.2",
+      "cue": "blue",
+      "barEnd": 20,
+      "notes": [
+        [
+          37,
+          0.75,
+          1,
+          127
+        ]
+      ]
+    },
+    "summary": "Capture 2 · 1 bar · 1 activation of blue · 0 parameter moves",
+    "bridge": {
+      "operations": [
+        "inspect-set",
+        "ensure-track",
+        "configure-track",
+        "inspect-set",
+        "inspect-set",
+        "inspect-set",
+        "write-clip",
+        "show-clip"
+      ],
+      "selected": "clip:101",
+      "clips": [
+        {
+          "trackId": "track:2",
+          "trackName": "Tolglow Capture",
+          "slot": 0,
+          "id": "clip:101",
+          "name": "Tolglow capture 2",
+          "notes": [
+            [
+              37,
+              0.75,
+              1,
+              127
+            ]
+          ]
+        }
+      ]
+    },
+    "sendOps": [
+      "inspect-set",
+      "inspect-set",
+      "write-clip",
+      "show-clip"
+    ],
+    "focusOps": [
+      "show-clip"
+    ],
+    "download": {
+      "filename": "tolglow-capture-2.mid",
+      "bytes": 70,
+      "matchesRepl": true
+    }
+  },
+  "phone": {
+    "viewport": 390,
+    "document": 390,
+    "panelRight": 382,
+    "panelWidth": 372,
+    "panelContentWidth": 372
+  },
+  "passed": true
+}
