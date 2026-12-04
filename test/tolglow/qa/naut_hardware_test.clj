@@ -61,6 +61,48 @@
   (is (= :no-reply (:verdict (kit/probe! :x-touch-ext/firmware {:transport (:transport (kit/virtual-peer))
                                                                  :timeout-ms 100})))))
 
+(deftest probes-do-not-count-input-from-opening-the-listener-as-a-reply
+  (let [request (kit/mcu-version-request 0x15)
+        expected (first (device-answers request))
+        stale (assoc expected 10 0x31)
+        probe (fn [reply]
+                (kit/probe! :x-touch-ext/firmware
+                            {:timeout-ms 100
+                             :transport {:open! (fn [receive!]
+                                                  (receive! stale)
+                                                  receive!)
+                                         :send! (fn [receive! messages]
+                                                  (when (and reply (= [request] messages))
+                                                    (receive! reply)))
+                                         :close! (constantly nil)}}))]
+    (testing "a matching frame buffered as the listener opened is only diagnostic input"
+      (let [receipt (probe nil)]
+        (is (= :no-reply (:verdict receipt)))
+        (is (= 1 (:ignored receipt)))
+        (is (= [(kit/hex stale)] (mapv :hex (get-in receipt [:other-input :sample]))))))
+    (testing "a genuine reply is preferred over that older matching frame"
+      (let [receipt (probe expected)]
+        (is (= :answered (:verdict receipt)))
+        (is (= "V1.22" (get-in receipt [:decoded :ascii])))
+        (is (= 1 (:ignored receipt)))
+        (is (<= 0 (:elapsed-ms receipt)))))))
+
+(deftest probe-deadline-applies-to-arrival-even-when-send-returns-late
+  (let [request (kit/mcu-version-request 0x15)
+        reply (first (device-answers request))
+        probe (fn [send!]
+                (kit/probe! :x-touch-ext/firmware
+                            {:timeout-ms 500
+                             :transport {:open! identity
+                                         :send! (fn [receive! _] (send! #(receive! reply)))
+                                         :close! (constantly nil)}}))]
+    (is (= :answered (:verdict (probe (fn [respond!]
+                                       (respond!)
+                                       (Thread/sleep 550))))))
+    (is (= :no-reply (:verdict (probe (fn [respond!]
+                                       (Thread/sleep 550)
+                                       (respond!))))))))
+
 (deftest only-mcu-universal-identity-may-time-out
   (doseq [check (keys kit/probes)]
     (testing check
@@ -216,7 +258,123 @@
         receipt (kit/rate-check! {:transport transport :rates-hz [20] :seconds 1 :alternation-ms 50
                                   :operator {:confirm! (constantly true)}})]
     (is (= :responsive (:verdict receipt)))
+    (is (not-any? #(contains? receipt %) [:error :cleanup-error :measurement-verdict]))
     (is (< 10 (get-in receipt [:text 0 :messages]) 25))
     (is (< 10 (get-in receipt [:alternation :messages]) 25))
+    (is (= [:answered :answered]
+           (mapv #(get-in % [:probe-during :verdict]) (conj (:text receipt) (:alternation receipt)))))
+    (is (= (kit/rest-state false) (vec (take-last (count (kit/rest-state false)) @sent))))
     (is (= [0xf0 0 0 0x66 0x14 0x72 7 7 7 7 7 7 7 7 0xf7]
            (last (filter #(= 0x72 (nth % 5 nil)) @sent))) "the alternation ends on stable white")))
+
+
+(deftest display-only-rate-check-detects-an-in-burst-timeout
+  (let [firmware (kit/mcu-version-request 0x15)
+        attempts (atom 0)
+        {:keys [transport sent]} (kit/virtual-peer (fn [bytes]
+                                                    (when (and (= firmware bytes) (not= 2 (swap! attempts inc)))
+                                                      [[0xf0 0 0 0x66 0x15 0x14 0x31 0xf7]])))
+        receipt (kit/rate-check! {:transport transport :extender? true :display-only? true
+                                  :rates-hz [20] :seconds 1 :alternation-ms 50})
+        bytes @sent
+        queries (keep-indexed (fn [index message] (when (= firmware message) index)) bytes)]
+    (is (= :unresponsive (:verdict receipt)))
+    (is (= [:no-reply :answered]
+           (mapv #(get-in % [:probe-during :verdict]) (conj (:text receipt) (:alternation receipt)))))
+    (is (= :answered (get-in receipt [:text 0 :probe-after :verdict])))
+    (is (= 5 (count queries)))
+    (doseq [[probe-index command] [[1 0x12] [3 0x72]]
+            :let [index (nth queries probe-index nil)]]
+      (is (some? index))
+      (when index
+        (is (= [command command] (mapv #(nth (nth bytes %) 5 nil) [(dec index) (inc index)])))))
+    (is (every? (fn [message]
+                  (and (= [0xf0 0 0 0x66 0x15] (vec (take 5 message)))
+                       (contains? #{0x12 0x13 0x72} (nth message 5))))
+                bytes))
+    (is (= [[0x12 0] [0x72 7]] (mapv #(vec (take 2 (drop 5 %))) (take-last 2 bytes))))))
+
+(defn- lossy-rate-peer [failure]
+  (let [firmware (kit/mcu-version-request 0x15)
+        reply (first (device-answers firmware))
+        lost? (volatile! false)
+        opens (atom 0)
+        closes (atom [])
+        writes (atom [])]
+    {:opens opens :closes closes :writes writes
+     :transport {:open! (fn [receive!]
+                          (let [id (swap! opens inc)]
+                            (when @lost? (throw (ex-info "Selected MIDI port no longer exists" {})))
+                            {:id id :receive! receive!}))
+                 :send! (fn [{:keys [receive!]} messages]
+                          (swap! writes conj messages)
+                          (cond
+                            (and (= :alternation failure) (= 0x72 (nth (first messages) 5)))
+                            (do (vreset! lost? true) (throw (ex-info "Lost during color burst" {})))
+
+                            (and (= :cleanup failure) (= 2 (count messages)))
+                            (throw (ex-info "Lost during display cleanup" {}))
+
+                            :else (doseq [message messages :when (= firmware message)]
+                                    (receive! reply))))
+                 :close! (fn [{:keys [id]}]
+                           (swap! closes conj id)
+                           (when @lost? (throw (ex-info "Lost during burst session close" {}))))}}))
+
+(deftest display-only-loss-keeps-the-burst-error-and-completed-measurements
+  (let [{:keys [transport opens closes writes]} (lossy-rate-peer :alternation)
+        receipt (kit/rate-check! {:transport transport :extender? true :display-only? true
+                                  :rates-hz [20] :seconds 0.5 :alternation-ms 20})]
+    (is (= :error (:verdict receipt)))
+    (is (= :error (:measurement-verdict receipt)))
+    (is (= :display-only (:cleanup receipt)))
+    (is (= :alternation (get-in receipt [:error :stage])))
+    (is (= "Lost during color burst" (get-in receipt [:error :message])))
+    (is (= ["Lost during burst session close"] (mapv :message (get-in receipt [:error :suppressed]))))
+    (is (= "Selected MIDI port no longer exists" (get-in receipt [:cleanup-error :message])))
+    (is (= :answered (get-in receipt [:before :verdict])))
+    (is (= :answered (get-in receipt [:text 0 :probe-after :verdict])))
+    (is (nil? (:alternation receipt)))
+    (is (= 5 @opens) "cleanup attempted one reopen after the lost session")
+    (is (= [1 2 3 4] @closes) "only acquired sessions are closed")
+    (is (every? #(= [0xf0 0 0 0x66 0x15] (vec (take 5 %))) (apply concat @writes)))))
+
+(deftest display-only-cleanup-loss-keeps-completed-measurements-but-fails-the-check
+  (let [{:keys [transport opens closes writes]} (lossy-rate-peer :cleanup)
+        receipt (kit/rate-check! {:transport transport :extender? true :display-only? true
+                                  :rates-hz [20] :seconds 0.5 :alternation-ms 20})]
+    (is (= :error (:verdict receipt)))
+    (is (false? (kit/receipt-ok? receipt)))
+    (is (= :responsive (:measurement-verdict receipt)))
+    (is (= :display-only (:cleanup receipt)))
+    (is (= :cleanup (get-in receipt [:error :stage])))
+    (is (= "Lost during display cleanup" (get-in receipt [:cleanup-error :message])))
+    (is (= :answered (get-in receipt [:text 0 :probe-during :verdict])))
+    (is (= :answered (get-in receipt [:alternation :probe-during :verdict])))
+    (is (= :answered (get-in receipt [:after :verdict])))
+    (is (= 7 @opens))
+    (is (= [1 2 3 4 5 6 7] @closes) "cleanup closes the session even when its send throws")
+    (is (every? #(= [0xf0 0 0 0x66 0x15] (vec (take 5 %))) (apply concat @writes)))
+    (is (= [[0x12 0] [0x72 7]] (mapv #(vec (take 2 (drop 5 %))) (last @writes))))))
+
+(deftest rate-cli-reports-an-absent-midi-port-before-sending
+  (let [reported (atom nil)
+        selected (atom [])
+        stop (ex-info "Stop once the rate receipt reaches the reporter" {})
+        result (try
+                 (with-redefs-fn {#'kit/midi-transport (fn [role]
+                                                       (swap! selected conj role)
+                                                       (throw (ex-info "Expected exactly one matching MIDI port" {:matches []})))
+                                  #'kit/report! (fn [receipt _]
+                                                 (reset! reported receipt)
+                                                 (throw stop))}
+                   #(kit/-main "rate" "x-touch-ext" "--unattended" "--display-only"))
+                 (catch Exception error error))]
+    (is (identical? stop result))
+    (is (= [:x-touch-ext] @selected))
+    (is (= :x-touch-ext/rate (:check @reported)))
+    (is (= :error (:verdict @reported)))
+    (is (= :not-attempted (:cleanup @reported)))
+    (is (= :discovery (get-in @reported [:error :stage])))
+    (is (= "Expected exactly one matching MIDI port" (get-in @reported [:error :message])))
+    (is (false? (kit/receipt-ok? @reported)))))
