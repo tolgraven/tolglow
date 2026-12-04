@@ -214,6 +214,34 @@
           (is (pos? (writes)))))
       (finally (show/stop! rt)))))
 
+(deftest a-restart-during-live-setup-refuses-the-pending-write
+  (doseq [fresh? [false true]]
+    (let [{:keys [rt requests] :as host} (fixture)
+          app (studio/handler rt)
+          ready (promise)
+          resume (promise)
+          setup! live-capture/setup!]
+      (try
+        (start-bridge! host)
+        (perform! host)
+        (when-not fresh? (show/capture-phrase! rt))
+        (with-redefs [live-capture/setup! (fn [& args]
+                                           (let [verdict (apply setup! args)]
+                                             (deliver ready (:ready? verdict))
+                                             (when (= ::timeout (deref resume 10000 ::timeout))
+                                               (throw (ex-info "Setup did not resume" {})))
+                                             verdict))]
+          (let [result (future (request app :post "/api/capture/send" {:capture? fresh?}))]
+            (try
+              (is (true? (deref ready 10000 ::timeout)))
+              (let [restart (show/submit! rt {:op :show/restart})]
+                (show/tick! rt 5000)
+                (is (= :accepted (:status (deref restart 2000 nil)))))
+              (finally (deliver resume true)))
+            (is (= 409 (:status (deref result 10000 nil))))
+            (is (empty? (filter #{:write-clip :extend-clip} @requests)))))
+        (finally (deliver resume true) (show/stop! rt))))))
+
 (deftest one-validated-command-from-the-repl-studio-and-push
   (let [{:keys [rt]} (fixture)
         app (studio/handler rt)]

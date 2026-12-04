@@ -6956,34 +6956,37 @@
                       {:http/status 409 :reason :show-replaced})))
     snapshot))
 
-(defn- capture-current-phrase! [runtime state generation {:keys [bars end-beat] :as options}]
-  (let [entry (locking (:player-lock @state)
-                (let [limit (get-in (current-capture-state! state generation) [:buffer :bars])
-                      {:keys [epoch registry]} (:model @(:state runtime))]
-                  (when-not (or (nil? bars) (<= bars limit))
-                    (throw (ex-info (str "Capture takes 1-" limit " bars and a non-negative end beat")
-                                    {:bars bars :end-beat end-beat :http/status 400})))
-                  ;; Retrying buffer updates preserves each capture's ID and addresses.
-                  (loop []
-                    (let [{:keys [buffer layout captures] :as s} (current-capture-state! state generation)
-                          phrase (phrase-capture/capture buffer options)]
-                      (when (seq (:notes phrase))
-                        (when-not (= epoch (:epoch buffer))
-                          (throw (ex-info "The show changed. Capture again."
-                                          {:http/status 409 :reason :show-replaced})))
-                        (let [layout (phrase-clip/allocate-layout layout registry (phrase-clip/phrase-targets phrase))
-                              entry {:id (inc captures) :epoch epoch :phrase phrase :layout layout}
-                              entry (assoc entry :summary (capture-summary entry))]
-                          (if (compare-and-set! state s
-                                                (cond-> (assoc s :layout layout :captures (inc captures) :last entry)
-                                                  ;; Decode newly allocated addresses immediately.
-                                                  (:player s) (update :player phrase-clip/rebind-player layout
-                                                                      (get-in s [:player :track-channels]))))
-                            entry
-                            (recur))))))))]
-    (if entry
-      (assoc (capture-summary entry) :status :captured :phrase (:phrase entry))
-      {:status :empty :message "Nothing ran in the captured bars"})))
+(defn- require-take-epoch! [expected actual]
+  (when-not (= expected actual)
+    (throw (ex-info "The show changed. Capture again."
+                    {:http/status 409 :reason :show-replaced}))))
+
+(defn- capture-phrase-entry! [runtime state generation {:keys [bars] :as options}]
+  (locking (:player-lock @state)
+    (let [limit (get-in (current-capture-state! state generation) [:buffer :bars])
+          {:keys [epoch registry]} (:model @(:state runtime))]
+      (when-not (or (nil? bars) (<= bars limit))
+        (throw (ex-info (str "Capture takes 1-" limit " bars and a non-negative end beat")
+                        {:bars bars :end-beat (:end-beat options) :http/status 400})))
+      ;; Retrying buffer updates preserves each capture's ID and addresses.
+      (loop []
+        (let [{:keys [buffer layout captures] :as s} (current-capture-state! state generation)
+              phrase (phrase-capture/capture buffer options)]
+          (when (seq (:notes phrase))
+            (require-take-epoch! epoch (:epoch buffer))
+            (let [layout (phrase-clip/allocate-layout layout registry (phrase-clip/phrase-targets phrase))
+                  entry {:id (inc captures) :epoch (:epoch buffer) :phrase phrase :layout layout}
+                  entry (assoc entry :summary (capture-summary entry))
+                  next-state (cond-> (assoc s :layout layout :captures (inc captures) :last entry)
+                               (:player s) (update :player phrase-clip/rebind-player layout
+                                                   (get-in s [:player :track-channels])))]
+              (require-take-epoch! epoch (get-in @(:state runtime) [:model :epoch]))
+              (if (compare-and-set! state s next-state) entry (recur)))))))))
+
+(defn- capture-outcome [entry]
+  (if entry
+    (assoc (capture-summary entry) :status :captured :phrase (:phrase entry))
+    {:status :empty :message "Nothing ran in the captured bars"}))
 
 (defn capture-action!
   "Retrospective Capture (#671) and capture to Live (#680) for the REPL,
@@ -7030,7 +7033,7 @@
                        :cost {:cycles (:samples cost) :mean-us (/ (:total-ns cost) n 1000.0)
                               :max-us (/ (:max-ns cost) 1000.0) :last-us (/ (:last-ns cost) 1000.0)}
                        :captures captures))
-      :capture (capture-current-phrase! runtime state generation payload)
+      :capture (capture-outcome (capture-phrase-entry! runtime state generation payload))
       :smf (let [last (current-take runtime @state)]
              (when-not last (throw (ex-info "Capture a phrase first" {:http/status 409})))
              (let [{:keys [id phrase layout]} last
@@ -7173,22 +7176,23 @@
   [runtime conn {:keys [capture? focus?] :as options} generation]
   (let [state (:phrase-capture runtime)]
     (locking state
-      (let [captured (when-not (false? capture?)
-                       (settle-observers! runtime)
-                       (capture-current-phrase! runtime state generation (select-keys options [:bars :end-beat])))]
-        (if (= :empty (:status captured))
-          (assoc captured :live {:status :nothing-to-send})
-          (let [;; The capture this send made, never one another surface made meanwhile.
-                {:keys [id phrase] :as last} (if captured
-                                               {:id (:capture-id captured) :phrase (:phrase captured)}
-                                               (current-take runtime (current-capture-state! state generation)))
-                _ (when-not last (throw (ex-info "Capture a phrase first" {:http/status 409})))
-                summary (or (some-> captured (dissoc :phrase)) (assoc (capture-summary last) :status :captured))
+      (let [fresh? (not (false? capture?))
+            take (if fresh?
+                   (do (settle-observers! runtime)
+                       (capture-phrase-entry! runtime state generation (select-keys options [:bars :end-beat])))
+                   (current-take runtime (current-capture-state! state generation)))]
+        (cond
+          (and fresh? (nil? take)) (assoc (capture-outcome nil) :live {:status :nothing-to-send})
+          (nil? take) (throw (ex-info "Capture a phrase first" {:http/status 409}))
+          :else
+          (let [{:keys [id epoch phrase]} take
+                summary (assoc (capture-summary take) :status :captured)
                 verdict (capture-setup-verdict! runtime conn generation)
                 setup (live-capture/setup-summary verdict)
                 ;; Later captures only add addresses, so the current layout
                 ;; encodes this phrase exactly as its own did.
                 layout (:layout (current-capture-state! state generation))
+                _ (require-take-epoch! epoch (get-in @(:state runtime) [:model :epoch]))
                 written (if (:ready? verdict)
                           (live-capture/write! conn verdict phrase layout
                                                {:name (or (:name options) (str "Tolglow capture " id))
