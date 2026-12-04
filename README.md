@@ -17,3 +17,13 @@ bash /path/to/evidence/capture-live-1204-replay.sh /tmp/capture-live-replay
 ```
 
 The hardware follow-up covers CoreMIDI and the licensed Ableton Live application on a Mac. These captures used Chromium on Linux.
+
+## Replacement after a Send is admitted
+
+The probe pauses a saved-take request after admission and before any Live companion command. A REPL capture replaces the latest take while it waits. Send completes with take 1’s original eight-beat phrase. Take 2 remains the current selection. Run the probe from the same Tolglow checkout. [Raw receipt](admitted-take.txt)
+
+```sh
+java -cp "src:src/shared:resources:test:dev:$(lein classpath)" clojure.main /path/to/evidence/admitted-take.clj
+```
+
+Use Afterglow `dde534b4` for this combined rehearsal. The earlier Naut rehearsal pin `60eb97c5` predates the Push 2 effect-selection API required by this Tolglow revision and fails during namespace loading.
