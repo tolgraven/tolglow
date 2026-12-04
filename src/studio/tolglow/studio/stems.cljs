@@ -155,9 +155,10 @@
                               :on-click #(rf/dispatch [:stems/unroute-onset subscriber-id])} "×"]])
      (for [{:keys [route-id feature cue-id param knob-id]} ports]
        ^{:key (str "port-" (pr-str route-id))}
-       (if knob-id
-         [:li.stem-route {:data-kind "knob"} [:span (str (str/capitalize (wire feature)) " → knob " (knob-name knob-id))]]
-         [:li.stem-route {:data-kind "level"} [:span (str (str/capitalize (wire feature)) " → " (cue-name cue-id) " · " (wire param))]])))))
+       [:li.stem-route {:data-kind (if knob-id "knob" "level")}
+        [:span (str (str/capitalize (wire feature)) " → "
+                    (if knob-id (str "knob " (knob-name knob-id))
+                        (str (cue-name cue-id) " · " (wire param))))]]))))
 
 (defn- route-form [stem show knobs busy?]
   (let [choice (r/atom {:cue "" :param "" :knob ""})]
