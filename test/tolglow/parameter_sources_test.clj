@@ -486,11 +486,13 @@
   (let [rt (show/create-runtime {:model (live-model)})
         enqueue! (partial show/submit! rt)
         finish! (fn [receipt] (show/tick! rt 250) (deref receipt 1000 ::missing))
-        midi {:open! (constantly ::midi) :send! (fn [_ _]) :close! (fn [_])}]
+        midi {:open! (constantly ::midi) :send! (fn [_ _]) :close! (fn [_])}
+        display {:open! (constantly ::display) :render! (fn [_ _]) :close! (fn [_])}]
     (try
       (let [{:keys [instance-id]} (finish! (enqueue! {:op :cue/launch :cue-id :wash}))
             target {:instance-id instance-id :param :level}
-            device (show/connect-device! rt :push-2 {:session-id "period-picker" :midi midi :schedule! nil})
+            device (show/connect-device! rt :push-2 {:session-id "period-picker" :midi midi
+                                                    :display display :schedule! nil})
             {:keys [model! dispatch!]} (:options device)
             source #(period-picker/source (model!) target)
             entry #(get-in (model!) [:instances instance-id :parameter-bindings :level :binding])
