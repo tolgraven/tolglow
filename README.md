@@ -16,6 +16,8 @@ lein -o test tolglow.studio.section-reference-host-test \
 
 The exact Studio test run passed 782 tests and 6,064 assertions. See `studio-test.log`.
 
+A separate local parity run on the preceding head logged a 500 ms typed-layer fixture-render deadline miss during concurrent builds. The affected namespace passed in isolation on the final head with 3 tests and 12,964 assertions. See `local-parity-timeout.txt` and `typed-layer-recheck.log`.
+
 ## Reproduce the browser check
 
 From the exact Tolglow checkout, set `AFTERGLOW_ROOT` to the paired source, install the project dependencies, and build Studio. Set `receipt` to the directory containing this README.

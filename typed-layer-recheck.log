@@ -1,0 +1,7 @@
+Picked up JAVA_TOOL_OPTIONS: -Xmx1100m -XX:ActiveProcessorCount=2
+Picked up JAVA_TOOL_OPTIONS: -Xmx1100m -XX:ActiveProcessorCount=2
+
+lein test tolglow.typed-layers-host-test
+
+Ran 3 tests containing 12964 assertions.
+0 failures, 0 errors.

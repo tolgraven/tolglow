@@ -1,0 +1,32 @@
+Testing tolglow.native-composition-test
+
+Testing tolglow.typed-layers-host-test
+
+FAIL in (colour-modifiers-send-the-general-path-dmx-every-frame) (typed_layers_host_test.clj:104)
+:guard-hdr rich frame 9
+expected: (nil? (:error status))
+  actual: (not (nil? {:message "Frame worker deadline exceeded", :details {:type :afterglow.runtime.executor/timeout, :timeout-ms 500}}))
+
+FAIL in (colour-modifiers-send-the-general-path-dmx-every-frame) (typed_layers_host_test.clj:106)
+:guard-hdr rich frame 9
+expected: (= frame-number (:frame-number model))
+  actual: (not (= 9 8))
+
+ERROR in (colour-modifiers-send-the-general-path-dmx-every-frame) (pixel_modifiers.clj:100)
+Uncaught exception, not in assertion.
+expected: nil
+  actual: clojure.lang.ExceptionInfo: Expected one complete ArtDMX capture for the current tick
+{:frame-number 9, :captured-frame 8, :sends 1, :expected-universes #{1 2 9}, :actual-universes #{1 2 9}}
+ at tolglow.perf.pixel_modifiers$captured_packets_BANG_.invokeStatic (pixel_modifiers.clj:100)
+    tolglow.perf.pixel_modifiers$captured_packets_BANG_.invoke (pixel_modifiers.clj:94)
+    tolglow.typed_layers_host_test$tick_capture.invokeStatic (typed_layers_host_test.clj:109)
+    tolglow.typed_layers_host_test$tick_capture.invoke (typed_layers_host_test.clj:98)
+    tolglow.typed_layers_host_test$fn__123099$fn__123168$fn__123169.invoke (typed_layers_host_test.clj:127)
+    tolglow.typed_layers_host_test$fn__123099$fn__123168.invoke (typed_layers_host_test.clj:125)
+    tolglow.typed_layers_host_test$fn__123099.invokeStatic (typed_layers_host_test.clj:118)
+    tolglow.typed_layers_host_test/fn (typed_layers_host_test.clj:115)
+    clojure.test$test_var$fn__9894.invoke (test.clj:717)
+    clojure.test$test_var.invokeStatic (test.clj:717)
+    clojure.test$test_var.invoke (test.clj:708)
+    clojure.test$test_vars$fn__9920$fn__9925.invoke (test.clj:735)
+    clojure.test$default_fixture.invokeStatic (test.clj:687)
