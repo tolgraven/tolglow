@@ -79,3 +79,17 @@
                                          {:vector-encoders {:name "Gobo rotation" :start 0
                                                             :components [{:encoder 0 :label "X" :text "1" :color "#e8a083"}
                                                                          {:encoder 1 :label "Y" :text "2" :color "#aed39a"}]}})))))))
+
+(deftest waveform-period-paints-the-native-pad-orientation
+  (let [overlay {:layout :waveform-period :title "Ember · Level"
+                 :beats ["1" "2" "4" "8" "16" "32" "64" "128"]
+                 :cycles ["1/4" "1/2" "1" "2" "3" "4" "6" "8"]
+                 :current-period "1/2 beats" :pending-period "1/3 beats"
+                 :cells [{:position [0 7] :label "4"}
+                         {:position [0 3] :label "1/3" :selected? true}
+                         {:position [7 0] :label "16"}]}
+        drawn (push-2-display/render-view! (image) (assoc page-view :pad-overlay overlay))]
+    (is (= [37 56 64] (rgb drawn 395 40)) "Physical [0 7] is the top left")
+    (is (= [23 31 39] (rgb drawn 463 40)) "An uncaptured cell stays dark")
+    (is (= [196 246 176] (rgb drawn 395 96)) "[0 3], one beat over three cycles, is staged")
+    (is (= [37 56 64] (rgb drawn 871 138)) "Physical [7 0] is the bottom right")))

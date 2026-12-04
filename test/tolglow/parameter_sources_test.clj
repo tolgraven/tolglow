@@ -12,6 +12,7 @@
             [tolglow.show.programs :as programs]
             [tolglow.signals :as signals]
             [tolglow.studio.web :as web]
+            [tolglow.surface.period-picker :as period-picker]
             [tolglow.transit :as transit])
   (:import [java.io ByteArrayInputStream]))
 
@@ -479,6 +480,54 @@
             (is (nil? (source)))))
         (is (= :accepted (:status (bind! {:binding original}))))
         (is (= original (:binding (entry)))))
+      (finally (show/stop! rt)))))
+
+(deftest push-period-adapter-uses-the-sampled-source-and-awaits-owner-admission
+  (let [rt (show/create-runtime {:model (live-model)})
+        enqueue! (partial show/submit! rt)
+        finish! (fn [receipt] (show/tick! rt 250) (deref receipt 1000 ::missing))
+        midi {:open! (constantly ::midi) :send! (fn [_ _]) :close! (fn [_])}
+        display {:open! (constantly ::display) :render! (fn [_ _]) :close! (fn [_])}]
+    (try
+      (let [{:keys [instance-id]} (finish! (enqueue! {:op :cue/launch :cue-id :wash}))
+            target {:instance-id instance-id :param :level}
+            device (show/connect-device! rt :push-2 {:session-id "period-picker" :midi midi
+                                                    :display display :schedule! nil})
+            {:keys [model! dispatch!]} (:options device)
+            source #(period-picker/source (model!) target)
+            entry #(get-in (model!) [:instances instance-id :parameter-bindings :level :binding])
+            bind! #(enqueue! :modulation-bind (assoc target :binding %))
+            pick! #(dispatch! (period-picker/command target % [0 4]))
+            binding (assoc pulse :period {:beats 3/4} :phase 1/8 :inputs {:duty 0.35} :from 0.2 :to 0.8)]
+        (is (nil? (source)))
+        (is (= :accepted (:status (finish! (bind! binding)))))
+        (let [opened (source)
+              expected (assoc (entry) :period {:beats 1/3})
+              {:keys [status completion]} (pick! opened)]
+          (is (= {:beats 3/4} (:period opened)))
+          (is (= :pending status))
+          (is (false? (realized? completion)))
+          (is (= :accepted (:status (finish! completion))))
+          (is (= expected (entry)))
+          (is (ratio? (get-in (source) [:period :beats])))
+          (is (= {:beats 1/3}
+                 (get-in (show/snapshot rt) [:instances 0 :parameter-sources :level :sources 0 :binding :period])))
+          (is (= :stale-source (get-in (finish! (:completion (pick! opened))) [:details :reason]))))
+        (let [opened (source)
+              replacement (assoc saw :waveform :triangle :period {:bars 1} :phase 3/8)
+              replace-receipt (bind! replacement)
+              edit-receipt (:completion (pick! opened))]
+          (is (= :accepted (:status (finish! replace-receipt))))
+          (is (= :stale-source (get-in (deref edit-receipt 1000 ::missing) [:details :reason])))
+          (is (= {:bars 1} (:period (source))))
+          (is (= :triangle (:waveform (entry)))))
+        (let [opened (source)
+              detach-receipt (enqueue! :modulation-unbind target)
+              edit-receipt (:completion (pick! opened))]
+          (is (= :accepted (:status (finish! detach-receipt))))
+          (is (= :no-source (get-in (deref edit-receipt 1000 ::missing) [:details :reason])))
+          (is (nil? (source)))
+          (is (nil? (entry)))))
       (finally (show/stop! rt)))))
 
 (deftest stale-queued-moves-reject-and-committed-receipts-survive-supersession

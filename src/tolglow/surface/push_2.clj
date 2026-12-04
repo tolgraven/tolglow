@@ -57,6 +57,7 @@
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
             [tolglow.surface.push-history :as history]
+            [tolglow.surface.push-period :as period]
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.vector-encoders :as vectors]))
 
@@ -205,9 +206,9 @@
   which keep their profile use while the grid is closed); the knob page
   and Capture buttons are free and distinct from the grid's, and so are
   the vector takeover's LED buttons. Returns {:grid :capture :knob-button
-  :vectors :history-button :timeline-encoder :selection-ccs}."
-  [{:keys [knob-page capture-button cue-variations? timeline-zoom-encoder encoder-overlay
-           effect-selection? effect-selection-buttons] :as options}]
+  :vectors :history-button :timeline-encoder :selection-ccs :period-button}."
+  [{:keys [knob-page capture-button cue-variations? timeline-zoom-encoder encoder-overlay display native-display?
+           effect-selection? effect-selection-buttons period-button pad-overlay] :as options}]
   (let [grid (grid-options options)
         {:keys [buttons columns]} grid
         knob-button (:button knob-page)
@@ -256,10 +257,25 @@
           selection-ccs (when-not (false? effect-selection?)
                           (let [controls push-2/effect-selection-controls
                                 requested (or effect-selection-buttons (keys controls))]
-                            (into #{} (remove occupied) (keys (select-keys controls requested)))))]
+                            (into #{} (remove occupied) (keys (select-keys controls requested)))))
+          candidate (if (or (nil? period-button) (= :fixed-length period-button)) 90 period-button)
+          period-free? (and (cc? candidate)
+                            (or display native-display?)
+                            (not (contains? (into (into occupied profile-ccs) selection-ccs) candidate))
+                            (not (:host-button pad-overlay))
+                            (or (some? period-button) (nil? pad-overlay))
+                            (or (nil? encoder-overlay) knob-page (:button encoder-overlay)))]
+      (when (and (some? period-button) (not (false? period-button)) (not period-free?))
+        (throw (ex-info "Push 2 Period needs a free button CC and display"
+                        {:push-2/error :invalid-period-button :period-button period-button})))
       {:grid grid :capture capture-button :knob-button knob-button
        :vectors vectors :history-button history-button :timeline-encoder timeline-encoder
-       :selection-ccs selection-ccs})))
+       :selection-ccs selection-ccs :period-button (when period-free? candidate)})))
+
+(defn period-button!
+  "Fixed Length (CC 90) when free on a displayed session, or an explicit free CC."
+  [options]
+  (:period-button (validate-options! options)))
 
 (defn surface?
   "Whether these Push 2 options need this namespace's profile."
@@ -267,6 +283,7 @@
   (boolean (or (not (false? (:history-button options)))
                (not (false? (:timeline-zoom-encoder options)))
                (not (false? (:effect-selection? options)))
+               (period-button! options)
                (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
                (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))
@@ -310,12 +327,13 @@
   host's own overlay (the cue variations) when there is one. Opening the
   grid replaces that overlay; Note does not reopen it while the grid is open."
   [options host]
-  {:input (fn [overlay event model context]
-            (cond (contains? overlay ::mode) nil
-                  host ((:input host) overlay event model context)))
-   :project (fn [overlay model prior]
-              (cond (contains? overlay ::mode) (when (::mode overlay) (grid-projection options overlay model))
-                    host ((:project host) overlay model prior)))})
+  (assoc (select-keys host [:host-button])
+         :input (fn [overlay event model context]
+                  (cond (contains? overlay ::mode) nil
+                        host ((:input host) overlay event model context)))
+         :project (fn [overlay model prior]
+                    (cond (contains? overlay ::mode) (when (::mode overlay) (grid-projection options overlay model))
+                          host ((:project host) overlay model prior)))))
 
 (defn- sync-overlay
   "Put the grid's mode and chosen launch into the profile's overlay state.
@@ -362,6 +380,9 @@
 
         (and xy (= :note-off type) (cue-grid/owns? grid identity))
         (apply-grid (cue-grid/release grid identity))
+
+        (and xy (contains? (:pad-overlay-pressed state) note))
+        (underlying state event model envelope)
 
         (and xy (= :note-on type) (or (cue-grid/open? grid) (cue-grid/owns? grid identity)))
         (let [presented (or (:pad-overlay-presented state) (:acked grid))
@@ -706,21 +727,30 @@
   Afterglow active cue grid is never enabled; :cue-grid or :active-cue-grid?
   runs the Tolglow grid instead."
   [options]
-  (let [{:keys [grid capture knob-button vectors history-button timeline-encoder selection-ccs]} (validate-options! options)
+  (let [{:keys [grid capture knob-button vectors history-button timeline-encoder selection-ccs period-button]}
+        (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
+        host (cond-> (:pad-overlay options) period-button (period/overlay period-button false))
         afterglow-options (cond-> (-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
-                                             :history-button :timeline-zoom-encoder)
+                                             :history-button :timeline-zoom-encoder :period-button)
                                       (assoc :effect-selection-buttons selection-ccs))
-                            grid (assoc :pad-overlay (pad-overlay grid-config (:pad-overlay options)))
+                            host (assoc :pad-overlay host)
+                            grid (assoc :pad-overlay (pad-overlay grid-config host))
                             timeline-encoder (update :encoder-overlay timeline-overlay timeline-encoder))]
     (cond-> (push/isolate own-keys (push-2/profile afterglow-options))
       vectors (with-vector-encoders vectors)
       grid (with-cue-grid (assoc grid-config :buttons (:buttons grid) :leds default-leds))
       knob-button (with-knob-page-led knob-button default-leds)
       capture (with-capture-button capture)
-      (:staged-cue-launch options) (staging/with-staging staging-event {:grid (launch/grid options)
-                                                                      :requires-held-launch? (:requires-held-launch? options)})
+      (:staged-cue-launch options)
+      (staging/with-staging staging-event
+                            {:grid (launch/grid options)
+                             :requires-held-launch? (:requires-held-launch? options)
+                             :period-input? (when period-button
+                                              (fn [{:keys [type channel controller]}]
+                                                (and (= :control-change type) (= 0 channel) (= period-button controller))))})
+      period-button push/with-period-outbox
       history-button (history/with-navigation (partial history-event history-button)
                                               (partial button-message default-leds history-button)
                                               (and (:staged-cue-launch options) (= 119 history-button))))))

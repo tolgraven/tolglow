@@ -5,11 +5,12 @@
   Studio's Push display route reads (tolglow.controllers.push-knobs
   project-display: :knob and :knob-page :knobs), a vector spread over the
   encoders (#813, :vector-encoders from tolglow.surface.vector-encoders),
-  and leaves every other view to Afterglow's transports/render-view!. It only draws into an owned
+  or the LFO period pad matrix (#473). It leaves every other view to
+  Afterglow's transports/render-view!. It only draws into an owned
   BufferedImage; the transport sends the frame."
   (:require [afterglow.control.devices.transports :as transports]
             [clojure.string :as str])
-  (:import [java.awt Color Font RenderingHints]
+  (:import [java.awt Color Font Graphics2D RenderingHints]
            [java.awt.image BufferedImage]))
 
 (defn- label [id] (if (keyword? id) (name id) (str id)))
@@ -95,16 +96,67 @@
       image
       (finally (.dispose graphics)))))
 
+(defn- draw-centered! [^Graphics2D graphics ^String text x y]
+  (.drawString graphics text (int (- x (quot (.stringWidth (.getFontMetrics graphics) text) 2))) (int y)))
+
+(defn- draw-period-picker! [^BufferedImage image {:keys [title beats cycles current-period pending-period cells]}]
+  (let [graphics (.createGraphics image)
+        by-position (into {} (map (juxt :position identity)) cells)
+        foreground (Color. 235 240 246)
+        muted (Color. 161 180 191)
+        accent (Color. 196 246 176)]
+    (try
+      (.scale graphics (/ (.getWidth image) 960.0) (/ (.getHeight image) 160.0))
+      (.setRenderingHint graphics RenderingHints/KEY_TEXT_ANTIALIASING RenderingHints/VALUE_TEXT_ANTIALIAS_ON)
+      (.setColor graphics (Color. 9 12 18))
+      (.fillRect graphics 0 0 960 160)
+      (.setColor graphics (Color. 44 59 69))
+      (.drawLine graphics 322 12 322 147)
+      (.setColor graphics foreground)
+      (.setFont graphics (Font. "SansSerif" Font/BOLD 23))
+      (.drawString graphics "LFO period" 18 30)
+      (.setColor graphics muted)
+      (.setFont graphics (Font. "SansSerif" Font/PLAIN 13))
+      (.drawString graphics (clip (str title) 38) 18 49)
+      (.drawString graphics "Current" 18 78)
+      (.drawString graphics "Staged" 18 107)
+      (.drawString graphics "Period · Apply     Lift encoder · Cancel" 18 142)
+      (.setFont graphics (Font. "SansSerif" Font/BOLD 16))
+      (.setColor graphics foreground)
+      (.drawString graphics (str current-period) 81 78)
+      (.setColor graphics accent)
+      (.drawString graphics (or pending-period "Choose a pad") 81 107)
+      (.setColor graphics muted)
+      (.setFont graphics (Font. "SansSerif" Font/BOLD 11))
+      (draw-centered! graphics "Beats" 666 15)
+      (.drawString graphics "Cycles" 338 33)
+      (doseq [[column beat] (map-indexed vector beats)]
+        (draw-centered! graphics beat (+ 426 (* 68 column)) 33))
+      (doseq [[row cycle] (map-indexed vector cycles)
+              :let [top (+ 39 (* 14 row))]]
+        (.setColor graphics muted)
+        (draw-centered! graphics cycle 357 (+ top 10))
+        (doseq [column (range (count beats))
+                :let [x (+ 394 (* 68 column))
+                      {:keys [label selected?]} (get by-position [column (- 7 row)])]]
+          (.setColor graphics (cond selected? accent label (Color. 37 56 64) :else (Color. 23 31 39)))
+          (.fillRect graphics x top 64 12)
+          (.setColor graphics (cond selected? (Color. 18 34 22) label foreground :else muted))
+          (draw-centered! graphics (or label "—") (+ x 32) (+ top 10))))
+      image
+      (finally (.dispose graphics)))))
+
 (defn renderer
-  "A Wayang :renderer! that draws the knob panel or the vector panel when a
-  view has one and otherwise the parameter display of fallback (Afterglow's
-  transports/render-view!, as it is when the renderer is built)."
+  "A Wayang :renderer! for the period matrix, knobs and vector panels.
+  Other views use fallback (Afterglow's transports/render-view! by default)."
   ([] (renderer transports/render-view!))
   ([fallback]
    (fn [^BufferedImage image view]
-     (if-let [panel (or (knob-panel view) (vector-panel view))]
-       (transports/draw-effect-selection! (draw-panel! image panel) view)
-       (fallback image view)))))
+     (if (= :waveform-period (get-in view [:pad-overlay :layout]))
+       (draw-period-picker! image (:pad-overlay view))
+       (if-let [panel (or (knob-panel view) (vector-panel view))]
+         (transports/draw-effect-selection! (draw-panel! image panel) view)
+         (fallback image view))))))
 
 (defn render-view!
   "Draw a view into image with renderer's choice."

@@ -1,0 +1,254 @@
+(ns tolglow.surface.push-period-test
+  (:require [afterglow.control.codecs.push-2 :as push-2-midi]
+            [afterglow.control.devices.session :as session]
+            [afterglow.control.display :as display]
+            [clojure.test :refer [deftest is testing]]
+            [tolglow.show :as show]
+            [tolglow.surface.push :as push]
+            [tolglow.surface.push-2 :as push-2]
+            [tolglow.surface.push-3 :as push-3]
+            [tolglow.surface.push-vector-encoders-test :as capture]))
+
+(def ^:private fractional-pad [0 3])
+
+(def ^:private whole-pad [3 6])
+
+(def ^:private layout
+  (-> @#'capture/push-3-layout
+      (assoc :pads {fractional-pad {:channel 3 :note 12}
+                    whole-pad {:channel 3 :note 13}})
+      (assoc-in [:buttons :right] {:channel 4 :controller 23})
+      (assoc-in [:buttons :note] {:channel 4 :controller 28})))
+
+(def ^:private initial-binding
+  {:type :lfo :waveform :saw :period {:beats 4} :from 0.1 :to 0.8})
+
+(defn- binding! [{:keys [runtime owner!]} instance param binding]
+  (owner! #(deref (show/submit! runtime :modulation-bind {:instance-id instance :param param :binding binding})
+                  1000 ::timeout)))
+
+(defn- current-binding [{:keys [runtime]} instance param]
+  (get-in @(:state runtime) [:model :instances instance :parameter-bindings param :binding]))
+
+(defn- connect! [{:keys [display] :as harness} device-family id settings]
+  (case device-family
+    :push-2 (#'capture/connect-2! harness id (merge {:cue-variations? true :active-cue-grid? true} settings))
+    :push-3 (#'capture/connect-3!
+             harness id
+             (merge {:layout layout
+                     :display (assoc (display id) :device :push-3 :input :view :presentation-receipts? true)
+                     :cue-variation-pads? true
+                     :button-bindings {:note :variation/cycle}}
+                    settings))))
+
+(defn- pad-message [device-family [x y :as position] pressed?]
+  (case device-family
+    :push-2 [(if pressed? 0x90 0x80) (push-2-midi/pad-note x y) (if pressed? 127 0)]
+    :push-3 [(if pressed? 0x93 0x83) (get-in layout [:pads position :note]) (if pressed? 127 0)]))
+
+(defn- button-messages [device-family]
+  (case device-family
+    :push-2 [[0xb0 90 127] [0xb0 90 0]]
+    :push-3 [[0xb4 23 127] [0xb4 23 0]]))
+
+(defn- pair! [emit! [down up]]
+  (emit! down up))
+
+(defn- present! [{:keys [settle! owner!] :as harness} device-family id]
+  (case device-family
+    :push-2 (settle! id)
+    :push-3 (owner! #(display/presented! (#'capture/view harness id)))))
+
+(defn- refresh! [harness device-family id device]
+  (case device-family
+    :push-2 (#'capture/refresh! harness id device)
+    :push-3 (#'capture/refresh-3! harness device)))
+
+(defn- prepared [harness]
+  (let [instance (:instance-id (#'capture/submit! harness {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}}))]
+    (is (string? instance))
+    (is (= :accepted (:status (binding! harness instance :a initial-binding))))
+    instance))
+
+(deftest native-period-picker-stages-and-applies-the-exact-shared-ratio
+  (doseq [[device-family settings] [[:push-2 {}]
+                                    [:push-3 {:expression-mode :poly-aftertouch}]
+                                    [:push-3 {:expression-mode :mono-aftertouch}]]]
+    (testing (str [device-family settings])
+      (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)
+            id "period"
+            emit! (partial input! id)
+            period! #(pair! emit! (button-messages device-family))
+            pad! (fn [position down?] (emit! (pad-message device-family position down?)))
+            frame #(get (#'capture/view h id) :pad-overlay)
+            present #(present! h device-family id)]
+        (try
+          (let [instance (prepared h)
+                device (connect! h device-family id settings)
+                original (current-binding h instance :a)
+                current #(current-binding h instance :a)
+                [press release] (button-messages device-family)]
+            (refresh! h device-family id device)
+            (period!)
+            (is (nil? (frame)) "A button press alone cannot pick a parameter")
+            (emit! [0x90 0 127])
+            (period!)
+            (is (= :waveform-period (:layout (frame))))
+            (is (= "4 beats" (:current-period (frame))))
+            (is (= ["1/4" "1/2" "1" "2" "3" "4" "6" "8"] (:cycles (frame))))
+            (is (= (if (= :push-2 device-family) 64 2) (count (:cells (frame))))
+                "Partial Push 3 captures leave the original matrix positions intact")
+            (pad! fractional-pad true)
+            (pad! fractional-pad false)
+            (is (nil? (:pending-period (frame))) "The first frame has no presentation receipt")
+            (present)
+            (pad! fractional-pad true)
+            (is (= "1/3 beats" (:pending-period (frame))))
+            (is (= [fractional-pad] (into [] (comp (filter :selected?) (map :position)) (:cells (frame)))))
+            (is (= original (current)) "Staging changes feedback only")
+            (period!)
+            (is (= original (current)) "Apply waits for the staged frame as well")
+            (present)
+            ;; A second encoder retains its normal edit path without moving the
+            ;; LFO draft away from the originating hold.
+            (emit! [0x90 1 127] [0xb0 72 1] [0x80 1 0])
+            (is (< 0.5 (:b (#'capture/params h instance))))
+            (emit! press press release)
+            (tick!)
+            (is (= (assoc original :period {:beats 1/3}) (current)))
+            (is (= :accepted (:status (push/period-receipt device))))
+            (pad! fractional-pad false)
+            (is (empty? (get-in (session/snapshot device)
+                                [:local (if (= :push-2 device-family) :pad-overlay-pressed :pad-overlay-pads)])))
+            (refresh! h device-family id device)
+            (present)
+            (period!)
+            (is (= "1/3 beats" (:current-period (frame))))
+            (present)
+            (pad! whole-pad true)
+            (pad! whole-pad false)
+            (present)
+            (is (= "16 beats" (:pending-period (frame))))
+            (emit! [0x80 0 0])
+            (period!)
+            (tick!)
+            (is (= {:beats 1/3} (:period (current))) "Lift before Apply discards the draft")
+            (refresh! h device-family id device)
+            (present)
+            (emit! [0x90 0 127])
+            (period!)
+            (present)
+            (pad! whole-pad true)
+            (pad! whole-pad false)
+            (present)
+            (period!)
+            (tick!)
+            (is (= (assoc original :period {:beats 16}) (current)))
+            (is (= :accepted (:status (push/period-receipt device))))
+            (refresh! h device-family id device)
+            (present)
+            (period!)
+            (present)
+            (pad! fractional-pad true)
+            (pad! fractional-pad false)
+            (present)
+            (let [previous-apply (push/period-receipt device)]
+              (is (= :accepted (:status (binding! h instance :a (assoc initial-binding :period {:beats 8} :from 0.2)))))
+              (period!)
+              (tick!)
+              (is (= {:beats 8} (:period (current))) "A rebind invalidates the presented draft")
+              (is (= 0.2 (:from (current))))
+              (is (= previous-apply (push/period-receipt device))))
+            (emit! [0x80 0 0])
+            (is (empty? (:errors (session/snapshot device)))))
+          (finally (show/stop! runtime)))))))
+
+(deftest staged-cue-keeps-its-display-while-period-encoder-is-held
+  (doseq [device-family [:push-2 :push-3]]
+    (testing (name device-family)
+      (let [model (assoc (#'capture/model @#'capture/bank)
+                         :pages {:main {:id :main :name "Main" :rows 8 :columns 8 :cells {[0 0] :c0}}})
+            {:keys [runtime input!] :as h} (#'capture/harness model)
+            id "stage-before-period"
+            staged-layout (-> layout
+                              (assoc-in [:pads [0 0]] {:channel 0 :note 36})
+                              (assoc-in [:buttons :delete] {:channel 0 :controller 118})
+                              (assoc-in [:buttons :undo] {:channel 0 :controller 119}))]
+        (try
+          (let [instance (prepared h)
+                device (connect! h device-family id
+                                 (case device-family
+                                   :push-2 {:staged-cue-launch true}
+                                   :push-3 {:staged-cue-launch {:cancel-button :delete :undo-button :undo}
+                                            :layout staged-layout}))
+                emit! (partial input! id)
+                frame #(#'capture/view h id)]
+            (refresh! h device-family id device)
+            (emit! [0x90 0 127] [0xb0 49 127] [0x90 36 100] [0xb0 49 0])
+            (refresh! h device-family id device)
+            (is (some? (:stage-id (frame))))
+            (pair! emit! (button-messages device-family))
+            (refresh! h device-family id device)
+            (is (some? (:stage-id (frame))))
+            (is (nil? (get-in (session/snapshot device) [:local :pad-overlay]))
+                "Period cannot open behind the staged launch")
+            (is (= {:beats 4} (:period (current-binding h instance :a)))))
+          (finally (show/stop! runtime)))))))
+
+(deftest a-held-period-pad-keeps-ownership-when-the-select-grid-opens
+  (doseq [device-family [:push-2 :push-3]]
+    (testing (name device-family)
+      (let [{:keys [runtime input!] :as h} (#'capture/harness)
+            id "select-with-pad-held"
+            emit! (partial input! id)
+            grid-button (if (= :push-2 device-family)
+                          [[0xb0 48 127] [0xb0 48 0]]
+                          [[0xb4 28 127] [0xb4 28 0]])
+            ledger (if (= :push-2 device-family) :pad-overlay-pressed :pad-overlay-pads)]
+        (try
+          (let [instance (prepared h)
+                device (connect! h device-family id
+                                 (if (= :push-3 device-family)
+                                   {:cue-variation-pads? false :button-bindings {}
+                                    :cue-grid {:buttons {:note :cue-grid/select}}} {}))
+                local #(:local (session/snapshot device))]
+            (refresh! h device-family id device)
+            (emit! [0x90 0 127])
+            (pair! emit! (button-messages device-family))
+            (present! h device-family id)
+            (emit! (pad-message device-family fractional-pad true))
+            (is (= 1 (count (get (local) ledger))))
+            (emit! [0x80 0 0])
+            (refresh! h device-family id device)
+            (present! h device-family id)
+            (pair! emit! grid-button)
+            (refresh! h device-family id device)
+            (is (= :select (get-in (local) [:tolglow.surface.push/grid :mode])))
+            (emit! (pad-message device-family fractional-pad true))
+            (is (= 1 (count (get (local) ledger))))
+            (is (empty? (get-in (local) [:tolglow.surface.push/grid :pads])))
+            (emit! (pad-message device-family fractional-pad false))
+            (is (empty? (get (local) ledger)))
+            (is (= {:beats 4} (:period (current-binding h instance :a)))))
+          (finally (show/stop! runtime)))))))
+
+(deftest period-assignments-respect-the-existing-profile
+  (let [push-3-options {:layout layout :expression-mode :poly-aftertouch
+                        :display {:presentation-receipts? true}
+                        :encoder-bindings {:e0 {:param :a}}}]
+    (is (= 90 (push-2/period-button! {:native-display? true})))
+    (is (nil? (push-2/period-button! {})))
+    (is (nil? (push-2/period-button! {:period-button false})))
+    (is (nil? (push-2/period-button! {:native-display? true :temporary-encoder-modifier 90})))
+    (is (nil? (push-2/period-button! {:native-display? true :pad-overlay {:input identity :project identity}})))
+    (is (= 117 (push-2/period-button! {:native-display? true :period-button 117})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"free button"
+                          (push-2/period-button! {:native-display? true :period-button 90 :capture-button 90})))
+    (is (= :right (push-3/period-button! push-3-options)))
+    (is (nil? (push-3/period-button! (assoc push-3-options :period-button false))))
+    (is (nil? (push-3/period-button! (assoc push-3-options :button-bindings {:right :page-right}))))
+    (is (nil? (push-3/period-button! (assoc push-3-options :capture-button :right))))
+    (is (nil? (push-3/period-button! (assoc push-3-options :expression-mode :mpe))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"free captured button"
+                          (push-3/period-button! (assoc push-3-options :button-bindings {:right :page-right}
+                                                       :period-button :right))))))
