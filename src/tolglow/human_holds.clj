@@ -245,11 +245,12 @@
   (let [b (beat model)]
     (->> (holds model)
          (keep (fn [[_ hold]]
-                 (when (covers? model hold b)
-                   (cond-> {:destination (:destination hold) :touched? (touched? hold)
-                            :touched-beat (:touched-beat hold) :until-beat (until-beat model hold)}
-                     (:source hold) (assoc :source (:source hold))
-                     (:released-beat hold) (assoc :released-beat (:released-beat hold))))))
+                 (let [end (until-beat model hold)]
+                   (when (or (nil? end) (< b end))
+                     (cond-> {:destination (:destination hold) :touched? (nil? end)
+                              :touched-beat (:touched-beat hold) :until-beat end}
+                       (:source hold) (assoc :source (:source hold))
+                       (:released-beat hold) (assoc :released-beat (:released-beat hold)))))))
          (sort-by (comp pr-str :destination))
          vec)))
 
