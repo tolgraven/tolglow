@@ -389,6 +389,32 @@ it is text of 1 to 128 characters, from any source; anything else is dropped. Th
 session stays the poster: cancel, move and same-line order compare only the
 adapter and session.
 
+### Agent changes to a running parameter
+
+Two agents share the same allowance when they change the same parameter on the
+same running instance. The default is two changes per transport bar. A direct
+set or nudge that changes the target uses one, as does a scheduled set or the
+start of a scheduled ramp when it fires. An existing ramp can finish all its
+samples. A performer can still change the parameter from Push or the REPL.
+
+A refused direct command returns `:code :rate-limited`. A refused scheduled
+action records `:status :cancelled` and `:reason :rate-limited`. The receipt
+identifies the instance, parameter, zero-based bar and limit. A write to a
+second instance or parameter has its own allowance.
+
+For example, set a limit of four through Studio’s Transit `POST /api/settings`
+or send this payload to the show owner’s `:settings` operation from the REPL.
+
+```clojure
+{:scope :agent-rate-limits :values {:retargets-per-bar 4}}
+```
+
+Edits take effect on the next bar line. Zero blocks new agent retargets on
+these paths. The show saves the setting and starts with fresh counts on restore.
+Starting a linked-knob envelope has separate admission rules and can still
+retarget its linked parameters. The remaining controls and the performer-facing
+settings panel are tracked in [#831](https://github.com/tolgraven/tolglow/issues/831).
+
 ## Commands
 
 These are owner commands with the usual receipts. A command ID,
