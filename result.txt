@@ -3,16 +3,17 @@ Testing user
 {:case :legacy-same-show-deletes-edited-action, :status :accepted, :message nil, :removed [[:routing/stem-kick :ice]], :remaining [[:stem-snare-flash :flash]]}
 {:case :expected-row-refuses-if-already-gone, :status :rejected, :message "The subscriber changed since editing began", :removed [], :remaining [[:stem-snare-flash :flash]]}
 {:captured-memory-packets 4}
-{:catalog-row {:id :routing/stem-kick, :match {:type :audio/onset, :emitter-id :stem/kick}, :actions [{:op :cue/launch, :select {:ids [:ember], :pick :first}, :grid {:beats 1/4}}]}, :typed-id :routing/stem-kick, :ui-label "routing/stem-kick"}
+{:catalog-row {:id :routing/stem-kick, :match {:type :audio/onset, :emitter-id :stem/kick}, :actions [{:op :cue/launch, :select {:ids [:ember], :pick :first}, :grid {:beats 1/4}, :launch {:mode :one-shot}}]}, :typed-id :routing/stem-kick, :ui-label "routing/stem-kick"}
 {:case :rendered-id-text-is-not-a-valid-server-id, :status :rejected, :message "Unknown subscriber operation or id", :removed [], :remaining [[:routing/stem-kick :ember] [:stem-snare-flash :flash]]}
 {:case :stringified-nested-op-is-not-exact-definition, :status :rejected, :message "The subscriber changed since editing began", :removed [], :remaining [[:routing/stem-kick :ember] [:stem-snare-flash :flash]]}
+{:case :display-route-is-not-exact-definition, :status :rejected, :message "The subscriber changed since editing began", :removed [], :remaining [[:routing/stem-kick :ember] [:stem-snare-flash :flash]]}
 {:case :fresh-complete-typed-catalog-row-removes-ember, :status :accepted, :message nil, :removed [[:routing/stem-kick :ember]], :remaining [[:stem-snare-flash :flash]]}
-{:captured-memory-packets 3}
+{:captured-memory-packets 4}
 {:replacement-show "show-b", :epoch-a 0, :epoch-b 1, :displayed [[:routing/stem-kick :ember]], :current [[:routing/stem-kick :ice] [:stem-snare-flash :flash]]}
 {:case :old-owner-refused, :status :rejected, :message "Show stopped or session changed", :removed [], :remaining [[:routing/stem-kick :ice] [:stem-snare-flash :flash]]}
 {:case :new-owner-expected-old-row-refused, :status :rejected, :message "The subscriber changed since editing began", :removed [], :remaining [[:routing/stem-kick :ice] [:stem-snare-flash :flash]]}
 {:case :legacy-old-row-removes-different-current-action, :status :accepted, :message nil, :removed [[:routing/stem-kick :ice]], :remaining [[:stem-snare-flash :flash]]}
 {:captured-memory-packets 4}
 
-Ran 3 tests containing 28 assertions.
+Ran 3 tests containing 32 assertions.
 0 failures, 0 errors.
