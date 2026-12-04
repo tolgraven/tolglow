@@ -80,12 +80,20 @@
                                  cue-pads/query-id (cue-pads/studio-surface (:cue-pad-previews runtime))
                                  run-signals/query-id (partial run-signals/studio-surface runtime)}
                       :client-fault! #(faults/offer! (:effect-logs runtime) [%])
-                      :observe-status! #(connections/observe-status! (:connections runtime) %)
+                      :observe-status! (fn [invalidate!]
+                                         (let [detach-connections! (connections/observe-status! (:connections runtime) invalidate!)
+                                               detach-capture! (show/observe-capture-status! runtime invalidate!)]
+                                           (fn []
+                                             (try (detach-connections!)
+                                                  (finally (when detach-capture! (detach-capture!)))))))
                       :capture-status (fn []
-                                        (let [status (connections/status-at-commit (:connections runtime))]
+                                        (let [status (connections/status-at-commit (:connections runtime))
+                                              capture (show/capture-projection-at-commit runtime)]
                                           (fn [committed]
                                             (when-let [view (status committed)]
-                                              (assoc view :section-reference (show/section-reference-status runtime committed))))))})
+                                              (assoc view
+                                                     :capture (when capture (capture committed))
+                                                     :section-reference (show/section-reference-status runtime committed))))))})
             compute (workers/create (get-in runtime [:compute :pool]) (System/getenv "TOLGLOW_COMPUTE_TOKEN")
                                     {:guest-bridge (System/getenv "TOLGLOW_AUDIENCE_COMPUTE_TOKEN")
                                      :verification (keyword (or (System/getenv "TOLGLOW_AUDIENCE_VERIFICATION") "full"))})

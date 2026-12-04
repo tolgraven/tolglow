@@ -214,3 +214,66 @@
                                  {:beat 1 :controller 1 :value 10}
                                  {:beat 1/2 :controller 39 :value 127} {:beat 1/2 :controller 64 :value 1}]))
       "a coarse-only write keeps the fine value; non-lane controllers are ignored"))
+
+(deftest a-note-off-after-its-own-launch-in-one-batch-ends-it
+  (let [layout (layout-for phrase)
+        pitch (get-in layout [:cues :wash :pitch])
+        on {:type :note-on :note pitch :velocity 127 :channel 1}
+        off {:type :note-off :note pitch :velocity 0 :channel 1}
+        p0 (clip/player layout {:bridge-id "b"})
+        ack (fn [p id instance] (clip/acknowledge p {:command-id id :status :accepted :instance-id instance} (envelope "x")))]
+    (testing "a short note (or a burst after a stall) whose on and off share a batch: the launch is ended when its receipt arrives"
+      (let [{p :player launch :commands} (clip/play p0 [on off] (envelope "a"))]
+        (is (= [:cue/launch] (mapv :op launch)))
+        (let [{p :player end :commands} (ack p "a/0" "0:1")]
+          (is (= [{:op :instance/end :instance-id "0:1"}] (mapv #(select-keys % [:op :instance-id]) end)))
+          (is (empty? (:runs p))))))
+    (testing "on, off, on in one batch: the first run ends and the second stays"
+      (let [{p :player launches :commands} (clip/play p0 [on off on] (envelope "b"))
+            {p :player first-end :commands} (ack p "b/0" "0:1")
+            {p :player second-end :commands} (ack p "b/1" "0:2")]
+        (is (= [:cue/launch :cue/launch] (mapv :op launches)))
+        (is (= [:instance/end] (mapv :op first-end)))
+        (is (empty? second-end))
+        (is (= ["0:2"] (mapv :instance-id (:runs p))))))
+    (testing "a legato retrigger keeps its order: the off ends the older run, the new launch stays"
+      (let [{p :player} (clip/play p0 [on] (envelope "c"))
+            {p :player} (ack p "c/0" "0:1")
+            {p :player commands :commands} (clip/play p [off on] (envelope "d"))]
+        (is (= [[:instance/end "0:1"] [:cue/launch nil]] (mapv (juxt :op :instance-id) commands)))
+        (is (= 1 (count (:runs p))))))))
+
+(deftest a-stalled-batch-releases-both-the-held-and-retriggered-note
+  (let [layout (layout-for phrase)
+        pitch (get-in layout [:cues :wash :pitch])
+        on {:type :note-on :note pitch :velocity 100 :channel 1}
+        off (assoc on :velocity 0)
+        {held :player} (clip/play (clip/player layout) [on] (envelope "held"))
+        {bound :player} (clip/acknowledge held {:command-id "held/0" :status :accepted :instance-id "0:1"} (envelope "ack"))
+        {pending :player commands :commands} (clip/play bound [off on off] (envelope "burst"))
+        {done :player ends :commands} (clip/acknowledge pending {:command-id "burst/1" :status :accepted :instance-id "0:2"} (envelope "ack"))]
+    (is (= [[:instance/end "0:1"] [:cue/launch nil]] (mapv (juxt :op :instance-id) commands)))
+    (is (= [[:instance/end "0:2"]] (mapv (juxt :op :instance-id) ends)))
+    (is (empty? (:runs done)))))
+
+(deftest a-bound-clip-retrigger-replaces-its-own-unreleased-note
+  (let [layout (layout-for phrase)
+        on {:type :note-on :note (get-in layout [:cues :wash :pitch]) :velocity 100 :channel 1 :track-id "cue-track"}
+        off (assoc on :type :note-off)
+        initial (clip/player layout {} {"cue-track" 1 "other-track" 1})
+        {two :player} (clip/play initial [on (assoc on :track-id "other-track")] (envelope "first"))
+        bind-run (fn [p cmd instance] (:player (clip/acknowledge p {:command-id cmd :status :accepted :instance-id instance} (envelope "ack"))))
+        both (-> two (bind-run "first/0" "0:1") (bind-run "first/1" "0:2"))
+        {renewed :player cmds :commands} (clip/play both [on] (envelope "renew"))
+        bound (bind-run renewed "renew/1" "0:3")
+        {done :player ends :commands} (clip/play bound [off] (envelope "off"))]
+    (is (= [[:instance/end "0:1"] [:cue/launch nil]] (mapv (juxt :op :instance-id) cmds)))
+    (is (= [[:instance/end "0:3"]] (mapv (juxt :op :instance-id) ends)))
+    (is (= ["0:2"] (mapv :instance-id (:runs done))))
+    (testing "a short replacement in one batch releases both runs on its track"
+      (let [{pending :player starts :commands} (clip/play both [on off] (envelope "short"))
+            {finished :player stops :commands}
+            (clip/acknowledge pending {:command-id "short/1" :status :accepted :instance-id "0:3"} (envelope "ack"))]
+        (is (= [[:instance/end "0:1"] [:cue/launch nil]] (mapv (juxt :op :instance-id) starts)))
+        (is (= [[:instance/end "0:3"]] (mapv (juxt :op :instance-id) stops)))
+        (is (= ["0:2"] (mapv :instance-id (:runs finished))))))))
