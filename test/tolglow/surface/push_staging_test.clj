@@ -29,7 +29,7 @@
          (case kind
            :push-2 {:staged-cue-launch true :timeout-ms 60000}
            :push-3 {:user-mode? true :expression-mode :poly-aftertouch
-                    :encoder-bindings {:encoder-1 {:param :level}}
+                    :encoder-bindings {:encoder-1 {:param :level :step 0.125}}
                     :staged-cue-launch {:cancel-button :delete :undo-button :undo}
                     :layout {:pads {[0 0] {:channel 0 :note 36}}
                              :buttons {:shift {:channel 0 :controller 49}
@@ -46,11 +46,12 @@
          time (atom 0)
          receive! (atom nil)
          views (atom [])
+         midi-sent (atom [])
          commands (atom [])
          delay-next (atom nil)
          refuse-next (atom nil)
          midi {:open! (fn [receive] (reset! receive! receive) :capture)
-               :send! (fn [_ _])
+               :send! (fn [_ messages] (swap! midi-sent into messages))
                :close! (fn [_])}
          display (cond-> {:open! (constantly :capture)
                           :render! (fn [_ view] (swap! views conj view))
@@ -58,7 +59,7 @@
                    (= :push-3 kind) (assoc :device :push-3 :input :view))
          submit! show/submit!]
      (try
-       (with-redefs [show/now-ms (constantly @time)
+       (with-redefs [show/now-ms (fn [_] (if (:capture-clock? overrides) @time 0))
                      show/submit! (fn submit-and-tick
                                     ([owner command] (submit-and-tick owner :command command nil))
                                     ([owner type command] (submit-and-tick owner type command nil))
@@ -75,14 +76,15 @@
                                        receipt)))]
          (let [connect! (fn []
                           (let [device (show/connect-device! runtime kind
-                                                             (merge (options kind grid) (dissoc overrides :runtime-options)
+                                                             (merge (options kind grid)
+                                                                    (dissoc overrides :runtime-options :capture-clock?)
                                                                     {:midi midi :display display}))]
                             (when (= :push-2 kind)
                               (doseq [index (range 128)]
                                 (@receive! (assoc (push-2-midi/palette-write 0 index [0 0 0 0]) 6 4))))
                             device))]
            (run {:runtime runtime :device (connect!) :receive! receive! :time time
-                 :commands commands :views views :delay-next delay-next :refuse-next refuse-next
+                 :commands commands :views views :midi-sent midi-sent :delay-next delay-next :refuse-next refuse-next
                  :enqueue! #(submit! runtime %1 %2 nil)
                  :reconnect! (fn [] (show/disconnect-device! runtime "staging") (connect!))})))
        (finally (show/stop! runtime))))))
@@ -97,6 +99,10 @@
 (def ^:private pad-down [0x90 36 100])
 
 (def ^:private pad-up [0x80 36 0])
+
+(def ^:private right-pad-down [0x90 37 100])
+
+(def ^:private right-pad-up [0x80 37 0])
 
 (def ^:private touch-down [0x90 0 127])
 
@@ -122,19 +128,174 @@
 
 (defn- owner-ops [commands] (mapv (comp :op :command) @commands))
 
-(defn- studio-history! [runtime choice]
-  (let [{:keys [current-id position nodes]} (show/operator-history runtime)
-        node-id (:id (last (filter #(= current-id (:parent-id %)) nodes)))
+(defn- studio-history!
+  ([runtime choice]
+   (let [{:keys [current-id nodes]} (show/operator-history runtime)
+         node-id (:id (last (filter #(= current-id (:parent-id %)) nodes)))]
+     (studio-history! runtime choice node-id)))
+  ([runtime choice node-id]
+   (let [{:keys [current-id position]} (show/operator-history runtime)
         request (cond-> {:op choice :runtime-id (:id runtime) :expected-epoch 0
                          :expected-cursor current-id :expected-history-position position
                          :command-id (str "studio-" choice "-" position)}
-                  (= "history/redo" choice) (assoc :node-id node-id))
+                  (#{"history/redo" "history/select"} choice) (assoc :node-id node-id))
         app (access/listener-handler (studio/handler runtime) {})
         response (app {:request-method :post :uri "/api/command"
                        :headers {"host" "localhost" "content-type" "application/json"
                                  "x-tolglow-form" "studio-v1" "accept" "application/transit+json"}
                        :body (ByteArrayInputStream. (.getBytes ^String (json/write-str request) "UTF-8"))})]
-    [(:status response) (transit/decode (:body response))]))
+     [(:status response) (transit/decode (:body response))])))
+
+(defn- with-dimmer-capture [kind overrides run]
+  (let [packets (atom [])
+        fixture {:id :left :universe 1 :address 1 :channels {:dimmer 1}}
+        model (assoc-in (model) [:rig :fixtures] [fixture])
+        sink {:send! (fn [universes _]
+                       (when-let [^bytes packet (get universes 1)]
+                         (swap! packets conj (bit-and 255 (aget packet 0)))))}]
+    (with-capture kind :off (assoc overrides :capture-clock? true :runtime-options {:model model :sink sink})
+      #(run (assoc % :packets packets)))))
+
+(defn- live-level [runtime] (get-in (first (instances runtime)) [:params :level]))
+
+(deftest both-pushes-travel-running-history-and-defer-a-redo-fork-to-studio
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-dimmer-capture kind {:staged-cue-launch nil}
+        (fn [{:keys [runtime device time commands views midi-sent packets] :as capture}]
+          (send! capture pad-down pad-up touch-down detent touch-up)
+          (is (= [0.375 96] [(live-level runtime) (peek @packets)]))
+          (send! capture undo-down undo-down undo-up)
+          (is (= [0.25 64] [(live-level runtime) (peek @packets)]))
+          (let [undos (filter #(= :history/undo (get-in % [:command :op])) @commands)]
+            (is (= 1 (count undos)))
+            (is (= [1 1 :accepted] (let [{:keys [command ack]} (first undos)]
+                                    [(:expected-cursor command) (:expected-history-position command) (:status ack)])))
+            (is (str/starts-with? (get-in (first undos) [:authority :operator-id]) (name kind))))
+          (send! capture shift-down undo-down undo-up shift-up)
+          (is (= [0.375 96] [(live-level runtime) (peek @packets)]))
+          (send! capture undo-down undo-up touch-down detent detent touch-up)
+          (is (= [0.5 128] [(live-level runtime) (peek @packets)]))
+          (send! capture undo-down undo-up)
+          (let [count-before (count @commands)
+                tree (show/operator-history runtime)]
+            (send! capture shift-down undo-down undo-up shift-up)
+            (is (= count-before (count @commands)))
+            (is (= tree (show/operator-history runtime)))
+            (is (= [0.25 64] [(live-level runtime) (peek @packets)]))
+            (is (= "Choose a redo branch in Studio" (:title (peek @views))))
+            (is (some #{[0xb0 119 127]} @midi-sent))
+            (is (= 200 (first (studio-history! runtime "history/select" 1))))
+            (is (= [0.375 96] [(live-level runtime) (peek @packets)])))
+          (show/tick! runtime (swap! time + 1600))
+          (session/refresh! device)
+          (is (not= "Choose a redo branch in Studio" (:title (peek @views))))
+          (is (= [[0xb0 119 127] [0xb0 119 0]]
+                 (into [] (filter #(= [0xb0 119] (vec (take 2 %)))) @midi-sent)))
+          (is (empty? (:errors (session/snapshot device)))))))))
+
+(deftest staged-undo-keeps-its-lift-and-general-navigation-resumes-afterward
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-capture kind :off
+        (fn [{:keys [runtime commands] :as capture}]
+          (send! capture pad-down pad-up touch-down detent touch-up undo-down)
+          (is (= 0.25 (live-level runtime)))
+          (is (:stage-id (open-stage! capture)))
+          ;; The lift is still owned by the earlier general press.
+          (send! capture undo-up touch-down detent touch-up undo-down)
+          (is (= 0.25 (stage-level runtime)))
+          (send! capture delete-down delete-up undo-down undo-up pad-up)
+          (is (empty? (show/staged-cues runtime)))
+          (is (= 2 (count (filter #{:history/undo} (owner-ops commands)))))
+          (send! capture shift-down undo-down undo-up shift-up)
+          (is (= 0.375 (live-level runtime)))
+          (is (= :history/redo (peek (owner-ops commands)))))))))
+
+(defn- cancel-from-repl! [{:keys [runtime time enqueue!]} {:keys [stage-id sequence]}]
+  (let [receipt (enqueue! :command (merge (select-keys (show/snapshot runtime) [:show-id :epoch])
+                                          {:op :cue-stage/cancel :stage-id stage-id :stage-sequence sequence
+                                           :command-id (str "other-operator-cancel/" stage-id)
+                                           :source {:adapter :repl :session-id "history-fixture"}}))]
+    (show/tick! runtime (swap! time inc))
+    (deref receipt 1000 nil)))
+
+(deftest external-stage-cancellation-releases-fresh-undo-but-keeps-a-held-lift
+  (doseq [kind [:push-2 :push-3] held? [false true]]
+    (testing (str (name kind) (if held? " held Undo" " fresh Undo"))
+      (with-capture kind :off
+        (fn [{:keys [runtime commands] :as capture}]
+          (send! capture pad-down pad-up touch-down detent touch-up)
+          (let [stage (open-stage! capture)]
+            (when held? (send! capture undo-down))
+            (is (= :accepted (:status (cancel-from-repl! capture stage))))
+            (is (empty? (show/staged-cues runtime)))
+            (when held?
+              (send! capture undo-down undo-up)
+              (is (not-any? #{:history/undo} (owner-ops commands)))
+              (is (= 0.375 (live-level runtime))))
+            (send! capture undo-down undo-up)
+            (is (= 0.25 (live-level runtime)))
+            (is (= :history/undo (peek (owner-ops commands))))))))))
+
+(deftest a-pending-stage-open-still-owns-a-new-undo-press
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-capture kind :off
+        (fn [{:keys [runtime device time delay-next commands] :as capture}]
+          (send! capture pad-down pad-up touch-down detent touch-up)
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture undo-down undo-up)
+              (is (not-any? #{:history/undo} (owner-ops commands)))
+              (is (= 0.375 (live-level runtime)))
+              (show/tick! runtime (swap! time inc))
+              (session/refresh! device)
+              (is (= :staged (:status (first (show/staged-cues runtime)))))
+              (send! capture delete-down delete-up pad-up))))))))
+
+(deftest custom-history-bindings-preserve-existing-undo-address-owners
+  (with-capture :push-2 :off {:staged-cue-launch nil :history-button 120 :temporary-encoder-modifier 119}
+    (fn [{:keys [runtime commands] :as capture}]
+      (send! capture pad-down pad-up touch-down detent touch-up undo-down touch-down detent)
+      (is (= 0.5 (live-level runtime)))
+      (send! capture touch-up undo-up)
+      (is (= 0.375 (live-level runtime)))
+      (is (= :gesture/cancel (peek (owner-ops commands))))
+      (is (not-any? #{:history/undo} (owner-ops commands)))
+      (send! capture [0xb0 120 127] [0xb0 120 0])
+      (is (= 0.25 (live-level runtime)))
+      (is (= :history/undo (peek (owner-ops commands))))))
+  (let [layout (-> (:layout (options :push-3 :off))
+                   (assoc-in [:buttons :custom-undo] {:channel 3 :controller 110})
+                   (assoc-in [:buttons :fine] {:channel 0 :controller 75}))
+        overrides {:staged-cue-launch nil :layout layout :history-button :custom-undo
+                   :button-bindings {:undo :transport :fine :shift}}]
+    (with-capture :push-3 :off overrides
+      (fn [{:keys [runtime commands] :as capture}]
+        (send! capture pad-down pad-up touch-down detent touch-up undo-down undo-up)
+        (is (= :transport/set (peek (owner-ops commands))))
+        (is (= 0.375 (live-level runtime)))
+        (send! capture [0xb3 110 127] [0xb3 110 0])
+        (is (= 0.25 (live-level runtime)))
+        (send! capture [0xb0 75 127] [0xb3 110 127] [0xb3 110 0] [0xb0 75 0])
+        (is (= 0.375 (live-level runtime)))
+        (is (= [:history/undo :history/redo] (vec (take-last 2 (owner-ops commands)))))))))
+
+(deftest occupied-defaults-and-opt-out-do-not-claim-a-history-button
+  (doseq [[kind overrides] [[:push-2 {:capture-button 119}]
+                             [:push-3 {:button-bindings {:undo :transport}}]
+                             [:push-2 {:history-button false}]
+                             [:push-3 {:history-button false}]]]
+    (with-capture kind :off (assoc overrides :staged-cue-launch nil)
+      (fn [{:keys [runtime commands] :as capture}]
+        (send! capture pad-down pad-up touch-down detent touch-up undo-down undo-up)
+        (is (= 0.375 (live-level runtime)))
+        (is (not-any? #{:history/undo} (owner-ops commands)))
+        (when (:button-bindings overrides)
+          (is (= :transport/set (peek (owner-ops commands)))))))))
 
 (deftest both-pushes-edit-and-travel-the-same-stage-as-studio
   (doseq [kind [:push-2 :push-3]]
@@ -393,3 +554,226 @@
                 (is (empty? (show/staged-cues runtime)))
                 (is (empty? (instances runtime)))
                 (is (nil? (:failure (session/snapshot device))))))))))))
+
+(deftest the-next-shifted-pad-press-rearms-after-stage-retirement-before-feedback
+  (doseq [kind [:push-2 :push-3] retire-by [:external-cancel :grid-fire]]
+    (testing (str (name kind) " " (name retire-by))
+      (with-capture kind {:bars 1} {:capture-clock? true}
+        (fn [{:keys [runtime time commands views device] :as capture}]
+          (send! capture shift-down pad-down pad-up)
+          (let [{old-id :stage-id :as queued} (first (show/staged-cues runtime))
+                before-view (peek @views)
+                prior-count (count @commands)]
+            (is (= :scheduled (:status queued)))
+            (is (= "Queued Ember" (:title before-view)))
+            (case retire-by
+              :external-cancel (is (= :accepted (:status (cancel-from-repl! capture queued))))
+              :grid-fire (show/tick! runtime (reset! time 2001)))
+            (is (empty? (show/staged-cues runtime)))
+            (is (= (if (= retire-by :grid-fire) 1 0) (count (instances runtime))))
+            (is (= before-view (peek @views)))
+            (send! capture pad-down)
+            (let [{new-id :stage-id status :status} (first (show/staged-cues runtime))]
+              (is (= :staged status))
+              (is (and (string? new-id) (not= old-id new-id)))
+              (is (= [:cue-stage/open] (subvec (owner-ops commands) prior-count)))
+              (is (= "Staged Ember" (:title (peek @views))))
+              (when new-id
+                (send! capture shift-up touch-down detent pad-up detent touch-up)
+                (is (= :scheduled (:status (first (show/staged-cues runtime)))))
+                (is (= 1 (count (filter #(= [:cue-stage/launch new-id]
+                                           ((juxt :op :stage-id) (:command %))) @commands))))
+                (show/tick! runtime (reset! time 4003))
+                (is (= (if (= retire-by :grid-fire) [0.25 0.375] [0.375])
+                       (sort (map #(get-in % [:params :level]) (instances runtime))))))
+              (is (empty? (:errors (session/snapshot device))))
+              (send! capture pad-up shift-up))))))))
+
+(deftest a-held-pad-lift-after-outside-cancel-does-not-submit-a-launch
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-capture kind :off {:capture-clock? true}
+        (fn [{:keys [runtime commands views device] :as capture}]
+          (send! capture shift-down pad-down shift-up touch-down detent)
+          (let [stage (first (show/staged-cues runtime))
+                shown (peek @views)
+                prior-count (count @commands)]
+            (is (= :staged (:status stage)))
+            (is (= :accepted (:status (cancel-from-repl! capture stage))))
+            (is (= shown (peek @views)))
+            (send! capture pad-up detent touch-up)
+            (is (= [] (subvec (owner-ops commands) prior-count)))
+            (is (empty? (instances runtime)))
+            (is (empty? (:errors (session/snapshot device))))))))))
+
+(deftest fresh-staged-pad-keeps-ownership-while-the-retired-pad-and-encoder-lift
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (let [show-model (model)
+            show-model (-> show-model
+                           (assoc-in [:registry :cues :pearl]
+                                     (assoc (get-in show-model [:registry :cues :ember]) :id :pearl :name "Pearl"))
+                           (assoc-in [:pages :main :cells [1 0]] :pearl))
+            overrides (cond-> {:capture-clock? true :runtime-options {:model show-model}}
+                        (= :push-3 kind)
+                        (assoc :layout (assoc-in (:layout (options kind :off)) [:pads [1 0]] {:channel 0 :note 37})))]
+        (with-capture kind :off overrides
+          (fn [{:keys [runtime commands views device] :as capture}]
+            (send! capture shift-down pad-down touch-down detent)
+            (let [{old-id :stage-id :as retired} (first (show/staged-cues runtime))
+                  shown (peek @views)]
+              (is (= :accepted (:status (cancel-from-repl! capture retired))))
+              (is (= shown (peek @views)))
+              (send! capture right-pad-down)
+              (let [{new-id :stage-id cue-id :cue-id} (first (show/staged-cues runtime))
+                    prior-count (count @commands)]
+                (is (= :pearl cue-id))
+                (is (and (string? new-id) (not= old-id new-id)))
+                (send! capture pad-up detent touch-up)
+                (is (= [] (subvec (owner-ops commands) prior-count)))
+                (is (empty? (instances runtime)))
+                (when new-id
+                  (is (= new-id (:stage-id (first (show/staged-cues runtime)))))
+                  (is (= 0.25 (stage-level runtime)))
+                  (send! capture shift-up touch-down detent right-pad-up touch-up right-pad-up)
+                  (is (= [[:pearl 0.375]]
+                         (mapv (juxt :cue-id #(get-in % [:params :level])) (instances runtime))))
+                  (is (= 1 (count (filter #{:cue-stage/launch} (owner-ops commands))))))
+                (is (empty? (:errors (session/snapshot device))))))))))))
+
+(deftest a-lift-queued-before-open-admission-does-not-launch-a-retired-stage
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-capture kind :off {:capture-clock? true}
+        (fn [{:keys [runtime time delay-next commands device] :as capture}]
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture pad-up)
+              (is (= [:cue-stage/open] (owner-ops commands)))
+              (show/tick! runtime (swap! time inc))
+              (let [stage (first (show/staged-cues runtime))]
+                (is (= :staged (:status stage)))
+                (is (= :accepted (:status (cancel-from-repl! capture stage)))))
+              (session/refresh! device)
+              (is (= [:cue-stage/open] (owner-ops commands)))
+              (is (empty? (instances runtime)))
+              (is (empty? (:errors (session/snapshot device)))))))))))
+
+(deftest a-new-open-receipt-waits-for-a-model-that-can-show-the-stage
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-capture kind :off {:capture-clock? true}
+        (fn [{:keys [runtime time delay-next commands device] :as capture}]
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture pad-up)
+              (is (= [:cue-stage/open] (owner-ops commands)))
+              (let [model! (get-in device [:options :model!])
+                    stale (model!)
+                    first-read? (atom true)
+                    read! (fn []
+                            (if (compare-and-set! first-read? true false)
+                              (do (show/tick! runtime (swap! time inc)) stale)
+                              (model!)))]
+                ;; Deliver the actual owner receipt after the refresh has read
+                ;; the older model, while the newly opened stage is still live.
+                (session/refresh! (assoc-in device [:options :model!] read!)))
+              (is (= [:cue-stage/open :cue-stage/launch] (owner-ops commands)))
+              (is (= [0.25] (mapv #(get-in % [:params :level]) (instances runtime))))
+              (is (empty? (:errors (session/snapshot device)))))))))))
+
+
+(deftest a-held-touch-can-edit-after-delayed-stage-admission
+  (doseq [kind [:push-2 :push-3] stale-reading? [false true]]
+    (testing (str (name kind) ", stale read " stale-reading?)
+      (with-capture kind :off {:capture-clock? true}
+        (fn [{:keys [runtime time delay-next commands device views] :as capture}]
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture touch-down detent)
+              (is (= [:cue-stage/open] (owner-ops commands)))
+              (let [stale ((get-in device [:options :model!]))]
+                (show/tick! runtime (swap! time inc))
+                (session/refresh! (cond-> device stale-reading?
+                                    (assoc-in [:options :model!] (constantly stale)))))
+              (is (= 0.25 (stage-level runtime)))
+              (is (empty? (instances runtime)))
+              (send! capture detent)
+              (is (= 0.375 (stage-level runtime)))
+              (is (= 0.375 (get-in (peek @views) [:parameters 0 :value])))
+              (send! capture pad-up touch-up)
+              (is (= [:cue-stage/open :gesture/begin :gesture/sample :cue-stage/launch]
+                     (owner-ops commands)))
+              (is (= [0.375] (mapv #(get-in % [:params :level]) (instances runtime))))
+              (is (= [{:before 0.25 :after 0.375}]
+                     (into [] (comp (filter :parameter) (map #(select-keys % [:before :after])))
+                           (:nodes (show/operator-history runtime)))))
+              (is (empty? (:errors (session/snapshot device)))))))))))
+
+
+(deftest a-touch-before-open-cannot-edit-a-released-or-retired-stage
+  (doseq [kind [:push-2 :push-3] finish [:pad-release :encoder-release :delete :external-cancel]]
+    (testing (str (name kind) " " (name finish))
+      (with-capture kind :off {:capture-clock? true}
+        (fn [{:keys [runtime time delay-next commands device] :as capture}]
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture touch-down detent)
+              (case finish
+                :pad-release (send! capture pad-up)
+                :encoder-release (send! capture touch-up)
+                :delete (send! capture delete-down delete-up pad-up)
+                :external-cancel nil)
+              (is (= [:cue-stage/open] (owner-ops commands)))
+              (show/tick! runtime (swap! time inc))
+              (when (= :external-cancel finish)
+                (is (= :accepted (:status (cancel-from-repl! capture (first (show/staged-cues runtime)))))))
+              (session/refresh! device)
+              (send! capture detent pad-up touch-up)
+              (is (= (case finish
+                       (:pad-release :encoder-release) [:cue-stage/open :cue-stage/launch]
+                       :delete [:cue-stage/open :cue-stage/cancel]
+                       :external-cancel [:cue-stage/open])
+                     (owner-ops commands)))
+              (is (= (if (#{:pad-release :encoder-release} finish) [0.25] [])
+                     (mapv #(get-in % [:params :level]) (instances runtime))))
+              (is (empty? (show/staged-cues runtime)))
+              (is (empty? (:nodes (show/operator-history runtime))))
+              (is (empty? (:errors (session/snapshot device)))))))))))
+
+
+
+(deftest stale-cue-cannot-acquire-a-held-touch-or-launch
+  (doseq [kind [:push-2 :push-3]]
+    (testing (name kind)
+      (with-capture kind :off {:capture-clock? true}
+        (fn [{:keys [runtime time delay-next device commands enqueue!] :as capture}]
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            (fn []
+              (reset! delay-next :cue-stage/open)
+              (is (nil? (open-stage! capture)))
+              (send! capture touch-down)
+              (show/tick! runtime (swap! time inc))
+              (let [page (get-in @(:state runtime) [:model :pages :main])
+                    envelope (select-keys (show/snapshot runtime) [:show-id :epoch])]
+                (doseq [command [{:op :page/put :page (assoc page :cells {}) :command-id "clear-page"}
+                                 {:op :cue/delete :cue-id :ember :command-id "delete-ember"}]]
+                  (let [receipt (enqueue! :command (merge envelope command {:source {:adapter :repl}}))]
+                    (show/tick! runtime (swap! time inc))
+                    (is (= :accepted (:status (deref receipt 1000 nil)))))))
+              (is (= :stale (:status (first (show/staged-cues runtime)))))
+              (session/refresh! device)
+              (send! capture detent pad-up touch-up)
+              (is (= [:cue-stage/open :cue-stage/launch] (owner-ops commands)))
+              (is (= :rejected (get-in (peek @commands) [:ack :status])))
+              (is (empty? (instances runtime)))
+              (is (empty? (:nodes (show/operator-history runtime))))
+              (is (empty? (:errors (session/snapshot device)))))))))))

@@ -689,8 +689,8 @@
                               :banks (mapv (partial mapv #(mod % live-devices/slots-per-device)) (get-in spec [:banks o]))}
                              {:cue-id cue-id :lane lane :device o :parameter-device? true}])))))
 
-(defn- inspect! [conn]
-  (let [r (live/request! conn :inspect-set {})]
+(defn- inspect! [request! payload]
+  (let [r (request! :inspect-set payload)]
     (when-not (= :executed (:status r)) (fail! "Live Set could not be inspected" {:receipt r}))
     (:result r)))
 
@@ -716,18 +716,28 @@
   be bound is created ungrouped and reported). An indeterminate receipt stops
   the run and nothing is retried: the next sync inspects the Set and finds a
   clip or track that was written after all by its name.
+  An optional :check-current! runs before every companion request and can
+  abort the rest of the plan when its show has been replaced.
   Returns {:complete? :applied [{:op :status ..}] :tracks :groups :clips
            :problems :set}."
   ([conn record] (sync! conn record {}))
-  ([conn record options]
-   (let [before (inspect! conn)
+  ([conn record {:keys [check-current! parameter-layout-binding] :as options}]
+   (let [request! (fn [op payload]
+                    (when check-current! (check-current!))
+                    (live/request! conn op payload))
+         before (inspect! request! {})
          plan (mirror-plan before record options)
-         run (reduce (fn [{:keys [bindings] :as acc} [op payload {:keys [binds] :as meta}]]
+         run (reduce (fn [{:keys [bindings parameter-layout-id] :as acc} [op payload {:keys [binds] :as meta}]]
                        (let [resolved (resolve-refs payload bindings)
                              ungrouped? (and (contains? payload :group-track-id) (not (contains? resolved :group-track-id)))]
                          (if (nil? resolved)
                            (update acc :applied conj (merge meta {:op op :status :skipped}))
-                           (let [receipt (live/request! conn op resolved)
+                           (let [configure? (= :configure-parameter-device op)
+                                 receipt (if configure?
+                                           (if (string? parameter-layout-id)
+                                             (request! op (assoc resolved :parameter-layout-id parameter-layout-id))
+                                             {:status :rejected :code :parameter-layout-unavailable})
+                                           (request! op resolved))
                                  status (:status receipt)
                                  entry (cond-> (merge meta {:op op :status status})
                                          (not= :executed status)
@@ -736,12 +746,21 @@
                                          ungrouped? (assoc :ungrouped? true))
                                  acc (update acc :applied conj entry)]
                              (case status
-                               :executed (cond-> acc binds (assoc-in [:bindings binds] (get-in receipt [:result (or (:bind-field meta) :track-id)])))
-                               :rejected (cond-> acc binds (update :bindings dissoc binds))
+                               :executed (cond-> acc
+                                           binds (assoc-in [:bindings binds] (get-in receipt [:result (or (:bind-field meta) :track-id)]))
+                                           ;; Each accepted configuration advances the revision for the next device.
+                                           configure? (assoc :parameter-layout-id (get-in receipt [:result :parameter-layout-id])))
+                               :rejected (if (and configure? (= :stale-parameter-layout (get-in entry [:error :code])))
+                                           (reduced (assoc acc :stopped? true))
+                                           (cond-> acc binds (update :bindings dissoc binds)))
                                :indeterminate (reduced (assoc acc :stopped? true)))))))
-                     {:bindings (:bindings plan) :applied [] :stopped? false}
+                     {:bindings (:bindings plan) :applied [] :stopped? false :parameter-layout-id (:parameter-layout-id before)}
                      (:steps plan))
-         after (inspect! conn)
+         ;; A stopped plan can still read back Live, but only a settled plan can bind writes.
+         bind-layout? (and parameter-layout-binding (string? (:parameter-layout-id run)) (not (:stopped? run)))
+         after (inspect! request! (if bind-layout?
+                                    {:parameter-layout-binding parameter-layout-binding :parameter-layout-id (:parameter-layout-id run)}
+                                    {}))
          verdict (mirror-plan after record options)
          failures (vec (for [{:keys [status error] :as a} (:applied run) :when (#{:rejected :indeterminate} status)]
                          (merge (select-keys a [:op :take-id :cue-id :lane :binds :placement? :device]) {:code (or (:code error) status) :status status})))]
@@ -755,6 +774,7 @@
       ;; {[cue-id lane] {:present :missing :stale :devices}} for each bound
       ;; lane track whose channel has a parameter-device spec (#625).
       :parameter-devices (:devices verdict {})
+      :parameter-layout-id (when bind-layout? (:parameter-layout-id after))
       :problems (into (:problems verdict) failures)
       :set after})))
 

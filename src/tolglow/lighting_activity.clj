@@ -3,6 +3,7 @@
   performance control, not a measurement of electrical power or a safety limit."
   (:require [afterglow.render.frame :as frame]
             [afterglow.render.dmx :as dmx]
+            [afterglow.render.fields :as field-data]
             [afterglow.runtime.events :as events]
             [clojure.set :as set]
             [tolglow.fixtures.shutter :as shutter-profile]
@@ -21,7 +22,9 @@
 
 (defn- unit ^double [^double x] (min 1.0 (max 0.0 x)))
 
-(defn- channel-value [universes {:keys [coarse fine inverted-from] :as channel}]
+(defn delivered-channel
+  "Read the raw coarse byte and decoded logical control from a committed packet."
+  [universes {:keys [coarse fine inverted-from] :as channel}]
   (when coarse
     (let [read-byte (fn [[u i]] (bit-and 255 (int (nth (get universes u) i))))
           hi (read-byte coarse)
@@ -33,15 +36,17 @@
 (defn- shutter [fixture universes]
   (let [attr (if (contains? (:compiled-channels fixture) :strobe) :strobe :shutter)
         channel (get-in fixture [:compiled-channels attr])]
-    (if-let [{:keys [byte value]} (channel-value universes channel)]
+    (if-let [{:keys [byte value]} (delivered-channel universes channel)]
       (shutter-profile/response attr channel byte value)
       [true 0.0])))
 
-(defn- emit-direction [fixture universes]
+(defn delivered-direction
+  "Project the delivered pan and tilt through the installed mount calibration."
+  [fixture universes]
   (let [{:keys [pan tilt]} (:compiled-channels fixture)]
     (when (or pan tilt)
-      (:direction (frame/fixture-pose fixture {:pan (get (channel-value universes pan) :value 0.5)
-                                               :tilt (get (channel-value universes tilt) :value 0.5)})))))
+      (:direction (frame/fixture-pose fixture {:pan (get (delivered-channel universes pan) :value 0.5)
+                                               :tilt (get (delivered-channel universes tilt) :value 0.5)})))))
 
 (defn- write-field [by-target id field owner opacity blend]
   (if (and (measured-fields field) (pos? opacity))
@@ -59,15 +64,34 @@
   (or (keys (:outputs batch))
       (mapv :attribute (get-in batch [:field-request :group :cpu-plan :outputs]))))
 
-(defn- assignments [fields {:keys [source assignments batch]}]
+(defn- assignments-with-neutral [fields {:keys [source assignments batch ::neutral]}]
   (let [owner (when-let [id (:effect-id source)] [id (:effect-version source)])
-        assigned (reduce (fn [m {:keys [target-id attribute opacity blend]}]
-                           (write-field m target-id attribute owner (or opacity 1) (or blend :replace)))
-                         fields assignments)
+        neutral-rows (:assignments neutral)
+        neutral-columns (:batch neutral)
+        assigned (reduce-kv (fn [m i {:keys [target-id attribute opacity blend]}]
+                              (write-field m target-id attribute (when-not (contains? neutral-rows i) owner)
+                                           (or opacity 1) (or blend :replace)))
+                            fields (or assignments []))
         attributes (batch-fields batch)]
-    (reduce (fn [m id]
-              (reduce (fn [m attr] (write-field m id attr owner (:opacity batch 1.0) (:blend batch :replace)))
-                      m attributes)) assigned (:target-ids batch))))
+    (reduce-kv (fn [m i id]
+                 (reduce (fn [m attr]
+                           (let [neutral (get neutral-columns attr)]
+                             (write-field m id attr (when-not (or (= neutral :all) (contains? neutral i)) owner)
+                                          (:opacity batch 1.0) (:blend batch :replace))))
+                         m attributes))
+               assigned (or (:target-ids batch) []))))
+
+(defn- assignments [fields {:keys [source assignments batch ::neutral] :as block}]
+  (if neutral
+    (assignments-with-neutral fields block)
+    (let [owner (when-let [id (:effect-id source)] [id (:effect-version source)])
+          assigned (reduce (fn [m {:keys [target-id attribute opacity blend]}]
+                             (write-field m target-id attribute owner (or opacity 1) (or blend :replace)))
+                           fields assignments)
+          attributes (batch-fields batch)]
+      (reduce (fn [m id]
+                (reduce (fn [m attr] (write-field m id attr owner (:opacity batch 1.0) (:blend batch :replace)))
+                        m attributes)) assigned (:target-ids batch)))))
 
 (defn- crossfade [before after alpha]
   (cond
@@ -177,48 +201,132 @@
 (defn- opacity-class [x]
   (cond (or (nil? x) (== 1.0 (double x))) :opaque (pos? x) :partial :else :muted))
 
-(defn emission-writer-targets
-  "Identify the heads each actual source contributes emission to after native
-  layering, opaque replacements and device-channel precedence. Reuse a prior
-  result when only values or nonzero partial opacity change."
-  [patch blocks previous]
+(defn- neutral-blend? [blend] (or (= blend :max) (= blend :add)))
+
+(defn- zero-light? [value]
+  (if (vector? value) (every? zero? value) (zero? value)))
+
+(defn- neutral-column [n {:keys [components values] :as field}]
+  (let [^doubles values values
+        width (int components)
+        zero-row? (fn [i]
+                    (loop [c 0]
+                      (or (= width c)
+                          (and (zero? (aget values (+ (* i width) c))) (recur (inc c))))))]
+    (if (field-data/uniform-field? field)
+      (when (zero-row? 0) :all)
+      (not-empty (into #{} (filter zero-row?) (range n))))))
+
+(defn- zero-literal? [{:keys [op value args]}]
+  (case op
+    :const (zero-light? value)
+    ;; fx/intensity and fx/color wrap their literals in a unit clamp.
+    :clamp (let [[input low high] args]
+             (and (= :const (:op input)) (zero-light? (:value input))
+                  (= {:op :const :value 0.0} low) (= {:op :const :value 1.0} high)))
+    false))
+
+(defn- neutral-batch-columns [{:keys [target-ids blend outputs field-request]}]
+  (when (neutral-blend? blend)
+    (if outputs
+      (into {} (keep (fn [[attr field]]
+                       (when (light-fields attr)
+                         (when-let [rows (neutral-column (count target-ids) field)]
+                           [attr rows])))) outputs)
+      ;; These exact zeros are known without evaluating an arbitrary deferred
+      ;; expression again or mistaking CPU values for native GPU readback.
+      (into {}
+            (keep (fn [[attr expression]]
+                    (when (and (light-fields attr)
+                               (or (some-> (get-in field-request [:scales attr]) zero?)
+                                   (zero-literal? expression)))
+                      [attr :all])))
+            (get-in field-request [:group :expressions])))))
+
+(defn- neutral-writes [{:keys [assignments batch]}]
+  ;; Zero MAX/ADD has no positive emission to attribute. Retain the field
+  ;; itself so direct channel writes still take precedence over :color.
+  (let [rows (into #{} (keep-indexed (fn [i {:keys [attribute blend value]}]
+                                      (when (and (light-fields attribute) (neutral-blend? blend) (zero-light? value))
+                                        i))) assignments)
+        columns (neutral-batch-columns batch)]
+    (when (or (seq rows) (seq columns))
+      {:assignments rows :batch columns})))
+
+(defn- parent-dimmer-targets [patch]
+  (reduce (fn [targets {:keys [id fixture-id]}]
+            (if (and (some? fixture-id) (not= id fixture-id)
+                     (get-in patch [:by-id fixture-id :compiled-channels :dimmer]))
+              (update targets fixture-id (fnil conj []) id)
+              targets))
+          {} (:fixtures patch)))
+
+(defn- add-writer-targets [targets shares ids]
+  (reduce-kv (fn [m [source _version] share]
+               (if (pos? share) (update m source (fnil into #{}) ids) m))
+             targets shares))
+
+(defn- writer-targets [patch blocks previous guard?]
   (let [shape (ownership-shape blocks)
+        neutral (when guard? (mapv neutral-writes blocks))
+        same-patch? (identical? patch (:patch previous))
         alpha (mapv (fn [[layer member batch rows]]
                       [(opacity-class layer) (opacity-class member) (opacity-class batch)
                        (mapv opacity-class rows)]) (opacities blocks))]
-    (if (and (identical? patch (:patch previous)) (= shape (:shape previous)) (= alpha (:alpha previous)))
+    (if (and same-patch? (= shape (:shape previous))
+             (= alpha (:alpha previous)) (= neutral (:neutral previous)))
       previous
       (let [;; Keep cue instances distinct even when they run the same effect.
             tagged (mapv (fn [block]
                            (assoc block :source (when-let [source (:source block)] {:effect-id source}))) blocks)
-            by-head (owners tagged)]
-        {:patch patch :shape shape :alpha alpha
-         :targets (reduce-kv
-                   (fn [acc id fields]
-                     (if-let [fixture (get-in patch [:by-id id])]
-                       (reduce-kv (fn [m [source _version] share]
-                                    (if (pos? share) (update m source (fnil conj #{}) id) m))
-                                  acc (light-shares fields fixture)) acc))
-                   {} by-head)}))))
+            tagged (if guard? (mapv #(assoc %1 ::neutral %2) tagged neutral) tagged)
+            children (when guard?
+                       (or (when same-patch? (:children previous)) (parent-dimmer-targets patch)))
+            targets (reduce-kv
+                     (fn [acc id fields]
+                       (if-let [fixture (get-in patch [:by-id id])]
+                         (cond-> (add-writer-targets acc (light-shares fields fixture) [id])
+                           (contains? children id) (add-writer-targets (:dimmer fields) (children id)))
+                         acc))
+                     {} (owners tagged))]
+        (cond-> {:patch patch :shape shape :alpha alpha :targets targets}
+          guard? (assoc :neutral neutral :children children))))))
 
-(defn- layout [patch levels indices]
+(defn emission-writer-targets
+  "Identify the heads each source contributes emission to after native
+  layering, opaque replacements and device-channel precedence. Reuse a prior
+  result when only values or nonzero partial opacity change."
+  [patch blocks previous]
+  (writer-targets patch blocks previous false))
+
+(defn guard-writer-targets
+  "Attribute light for the flash guard, including actual shared dimmer routes.
+  A sampled zero MAX or ADD has no writer share. Attribution for nonzero
+  competing blends and unknown deferred values is structural."
+  [patch blocks previous]
+  (writer-targets patch blocks previous true))
+
+(defn- layout [patch levels indices capture-movement?]
   (let [total (reduce + 0.0 (map :global-maximum (vals levels)))
         groups (reduce-kv
                 (fn [groups id meter]
                   (reduce (fn [groups group]
                             (let [[sum n] (groups group [0.0 0])]
                               (assoc groups group [(+ sum (:global-maximum meter)) (inc n)])))
-                          groups (distinct (get-in patch [:by-id id :groups])))) {} levels)]
-    {:groups (keys groups) :count-weight (/ 1.0 (max 1 (count levels)))
-     :rows (mapv (fn [[id {:keys [global-maximum]}]]
-                   (let [fixture (get-in patch [:by-id id])]
-                     {:id id :fixture fixture :index (::frame/index fixture) :meter-index (some-> (get indices id) first)
-                      :moving? (some (:channels fixture) [:pan :tilt])
-                      :shutter? (some (:channels fixture) [:strobe :shutter]) :weight (if (pos? total) (/ global-maximum total) 0.0)
-                      :groups (mapv (fn [id]
-                                      (let [[sum n] (groups id)]
-                                        [id (if (pos? sum) (/ global-maximum sum) 0.0) (/ 1.0 n)]))
-                                    (distinct (:groups fixture)))})) levels)}))
+                          groups (distinct (get-in patch [:by-id id :groups])))) {} levels)
+        rows (mapv (fn [[id {:keys [global-maximum]}]]
+                     (let [fixture (get-in patch [:by-id id])]
+                       {:id id :fixture fixture :index (::frame/index fixture) :meter-index (some-> (get indices id) first)
+                        :moving? (some (:channels fixture) [:pan :tilt])
+                        :shutter? (some (:channels fixture) [:strobe :shutter]) :weight (if (pos? total) (/ global-maximum total) 0.0)
+                        :groups (mapv (fn [id]
+                                        (let [[sum n] (groups id)]
+                                          [id (if (pos? sum) (/ global-maximum sum) 0.0) (/ 1.0 n)]))
+                                      (distinct (:groups fixture)))}))
+                   levels)]
+    (cond-> {:groups (keys groups) :count-weight (/ 1.0 (max 1 (count levels))) :rows rows}
+      (and capture-movement? (not-any? #(seq (:groups %)) (:fixtures patch)))
+      (assoc :movement-indices (zipmap (map :id (filter :moving? rows)) (range))))))
 
 (deftype GroupShare [id ^double weight ^double fraction])
 
@@ -314,6 +422,11 @@
         ^doubles before (:levels prior)
         poses (object-array n)
         ^objects old-poses (:poses prior)
+        ;; The look reader can regroup the movement already measured here.
+        ;; Only the full activity meter on an ungrouped rig needs mover samples.
+        movement-indices (when mixes (:movement-indices layout))
+        ^doubles movement-values (when (seq movement-indices)
+                                   (double-array (count movement-indices)))
         writers (when mixes (object-array n))
         ^objects old-writers (:writers prior)
         fade (if dt (Math/exp (/ (- (double dt)) 0.18)) 0.0)
@@ -345,7 +458,7 @@
             edge (* (max old-light light) (min 1.0 (* change slope-scale)))
             trail (if before (* (aget before (+ j 4)) fade) 0.0)
             flash (max edge (if (< trail 0.0001) 0.0 trail))
-            pose (when moving? (emit-direction fixture (:universes frame)))
+            pose (when moving? (delivered-direction fixture (:universes frame)))
             movement (if moving? (* light (motion pose (when old-poses (aget old-poses i)) dt)) 0.0)
             strobe (* light (double strobing))]
         (aset samples j light)
@@ -354,6 +467,8 @@
         (aset samples (+ j 3) b)
         (aset samples (+ j 4) flash)
         (aset poses i pose)
+        (when (and movement-values moving?)
+          (aset-double movement-values (int (movement-indices id)) movement))
         (add! scene weight count-weight light flash movement strobe)
         (when mixes
           (let [^SourceMix mix (aget mixes (.-recipe row))
@@ -378,7 +493,8 @@
                       (reduce (fn [m [[id version] values]]
                                 (if (and (contains? m id) (< (or version 0) (or (get-in m [id :version]) 0))) m
                                   (assoc m id (assoc (summary values) :version version)))) {} effects))]
-      {:samples {:levels samples :poses poses :writers writers}
+      {:samples (cond-> {:levels samples :poses poses :writers writers}
+                  movement-indices (assoc :movement {:indices movement-indices :values movement-values}))
        :report (cond-> {:scene (summary scene)}
                  mixes (assoc :groups (update-vals group-totals summary) :effects by-effect))})))
 
@@ -398,8 +514,9 @@
              (zero? (get-in before [:scene :movement])) (zero? (get-in before [:scene :flashing]))
              (same-packets? packets (:packets previous)))
       {:state (assoc previous :time-ms time-ms :packets packets) :report before}
-      (let [base (if same-rig? (:layout previous)
-                   (layout patch (or (:source-capacities meter) source-levels) (:writers-by-head meter)))
+      (let [base (if (and same-rig? same-mode?) (:layout previous)
+                   (layout patch (or (:source-capacities meter) source-levels)
+                           (:writers-by-head meter) (not scene-only?)))
             plan (cond
                    (and scene-only? same-rig? same-mode?) (:plan previous)
                    scene-only? (scene-plan base)

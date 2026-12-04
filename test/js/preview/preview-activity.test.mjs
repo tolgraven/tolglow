@@ -32,3 +32,29 @@ test('intersection, document visibility, window focus and page lifecycle all gat
   assert.equal(disconnected, 1);
   assert.deepEqual(studioActivity, changes);
 });
+
+test('a replacement activity preserves owners and waits for page restoration', () => {
+  const doc = Object.assign(new EventTarget(), {hidden: true, hasFocus: () => false});
+  const win = Object.assign(new EventTarget(), {IntersectionObserver: class {observe() {} disconnect() {}}});
+  const canvas = new EventTarget(), changes = [];
+  const original = new PreviewActivity(canvas, () => {}, doc, win);
+  const lease = detail => canvas.dispatchEvent(new CustomEvent('tolglow-preview-external', {detail}));
+  lease({owner: 'airplay', active: true}); lease(true);
+  win.dispatchEvent(new Event('pagehide'));
+  original.dispose();
+
+  const replacement = new PreviewActivity(canvas, active => changes.push(active), doc, win);
+  replacement.inheritLeases(original);
+  assert.equal(replacement.active, false);
+  lease({owner: 'airplay', active: false});
+  win.dispatchEvent(new Event('pageshow'));
+  assert.equal(replacement.active, true);
+  assert.deepEqual([...original.externalOwners], ['airplay', 'pip']);
+  lease(false);
+  assert.equal(replacement.active, false);
+  replacement.dispose();
+  lease(true);
+  replacement.inheritLeases(original);
+  assert.equal(replacement.active, false);
+  assert.deepEqual(changes, [true, false]);
+});

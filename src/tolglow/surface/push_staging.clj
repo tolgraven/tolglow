@@ -22,6 +22,13 @@
         stage (staging/stage model stage-id)]
     (when (= stage-sequence (:sequence stage)) stage)))
 
+(defn owns-history?
+  "Keep an admitted stage, a pending open, or a button press awaiting its lift."
+  [state model]
+  (or (contains? (::buttons state) :history)
+      (some? (current-stage state model))
+      (= :cue-stage/open (get-in state [::stage :pending 0 :op]))))
+
 (defn parameter-bank
   "The Push 2 bank of staged parameters shared by input and display."
   [state stage]
@@ -36,6 +43,12 @@
 
 (defn- clear-stage [state]
   (clear-touches (dissoc state ::stage)))
+
+(defn- retire-stage [state model]
+  (if (and (::stage state) (nil? (current-stage state model))
+           (nil? (get-in state [::stage :pending])))
+    (clear-stage state)
+    state))
 
 (defn- pad-cue [state model [x y]]
   (let [[left bottom] (:origin state)]
@@ -112,41 +125,62 @@
         {:state (update state ::stage dissoc :release)
          :commands [(merge (stage-command state :cue-stage/launch) release)]}))))
 
-(defn- settle-stage [{:keys [state] :as base}]
+(defn- observe-stage [state model]
   (let [[command completion] (get-in state [::stage :pending])
-        state (if (and completion (realized? completion)) (apply-ack state command @completion) state)]
-    (if-let [result (stage-actions state)]
-      (-> base (assoc :state (:state result)) (update :commands (fnil into []) (:commands result)))
-      (assoc base :state state))))
+        receipt (when (and completion (realized? completion)) @completion)
+        revision (:revision receipt)]
+    ;; A receipt can arrive after this model snapshot. Keep the pending owner
+    ;; until the snapshot can distinguish a new opening from a retired one.
+    (if (and (some? revision) (< (:revision model) revision))
+      {:state state :refresh-model? true}
+      {:state (retire-stage (if receipt (apply-ack state command receipt) state) model)})))
 
-(defn- touch [state stage {:keys [key param step down?]} envelope]
-  (let [current (get-in state [::touches key])
-        schema (get-in stage [:definition :params param])]
+(defn- settle-stage [{:keys [state] :as base}]
+  (if-let [result (stage-actions state)]
+    (-> base (assoc :state (:state result)) (update :commands (fnil into []) (:commands result)))
+    base))
+
+(defn- begin-touch [state stage {:keys [key param step]} envelope]
+  (let [schema (get-in stage [:definition :params param])]
+    (when (and (= :staged (:status stage)) (#{:number :integer} (:type schema)))
+      (let [gesture (merge (stage-command state :gesture/begin)
+                           {:control-id key :gesture-id (:command-id envelope) :param param})]
+        {:state (assoc-in state [::touches key] {:gesture gesture :step step :sequence 0})
+         :commands [gesture]}))))
+
+(defn- touch [state stage {:keys [key down?] :as event} envelope]
+  (let [current (get-in state [::touches key])]
     (if down?
       (if (contains? (::touches state) key)
         {:state state}
-        (let [selection (when (and (= :staged (:status stage)) (#{:number :integer} (:type schema)))
-                          (merge (stage-command state :gesture/begin)
-                                 {:control-id key :gesture-id (:command-id envelope) :param param}))]
-          {:state (assoc-in state [::touches key] (when selection {:gesture selection :step step :sequence 0}))
-           :commands (when selection [selection])}))
+        (or (begin-touch state stage event envelope)
+            ;; Hold the device control while Open is pending. Resolve the
+            ;; parameter against the admitted stage on the next detent.
+            {:state (assoc-in state [::touches key]
+                              (when (= :cue-stage/open (get-in state [::stage :pending 0 :op]))
+                                {:awaiting-stage? true}))}))
       {:state (-> state
                   (update ::touches dissoc key)
                   (assoc-in [::tails key] (+ 200 (:time-ms envelope))))
        ;; The owner supplies the last committed sample sequence.
        :commands (when-let [gesture (:gesture current)] [(assoc gesture :op :gesture/end)])})))
 
-(defn- turn [state stage {:keys [key delta fine?]}]
-  (let [{:keys [gesture step sequence pending-value]} (get-in state [::touches key])
+(defn- turn [state stage {:keys [key delta fine?] :as event} envelope]
+  (let [begin (when (get-in state [::touches key :awaiting-stage?])
+                (begin-touch state stage event envelope))
+        state (:state begin state)
+        result (or begin {:state state})
+        {:keys [gesture step sequence pending-value]} (get-in state [::touches key])
         param (:param gesture)
         schema (get-in stage [:definition :params param])
         value (or pending-value (get-in stage [:params param]))]
     (if (and gesture (= :staged (:status stage)) (#{:number :integer} (:type schema)))
       (let [next (edit/edit (cond-> schema step (assoc :step step)) value delta {:fine? fine?})]
-        (if (= value next) {:state state}
-            {:state (update-in state [::touches key :sequence] inc)
-             :commands [(assoc gesture :op :gesture/sample :sequence (inc sequence) :value next)]}))
-      {:state state})))
+        (cond-> result
+          (not= value next) (-> (update-in [:state ::touches key :sequence] inc)
+                                (update :commands (fnil conj []) (assoc gesture :op :gesture/sample
+                                                                       :sequence (inc sequence) :value next)))))
+      result)))
 
 (defn- gesture-ack [state {:keys [op control-id gesture-id value]} {:keys [status]}]
   (let [path [::touches control-id]]
@@ -191,7 +225,7 @@
                (touch state stage event envelope))
       :turn (when (or touched? (and held? available?)
                       (and available? (> (get-in state [::tails key] 0) (:time-ms envelope))))
-              (turn state stage event))
+              (turn state stage event envelope))
       :bank (when held?
               {:state (if down?
                         (let [{:keys [index count]} (parameter-bank state stage)]
@@ -203,7 +237,7 @@
                   (update :state #(-> % clear-touches
                                       (update ::stage dissoc :pad :release :error)
                                       (update ::stage assoc :cancel? true :cancel-retries 2)))))
-      :history (when (or stage-id (contains? (::buttons state) kind))
+      :history (when (owns-history? state model)
                  (press-action state kind down? (when (and down? stage-id) (travel model stage-id shift?))))
       nil)))
 
@@ -250,9 +284,11 @@
          :fence-captured-commands? true
          :unique-command-prefix? true
          :input (fn [state event model envelope]
-                  (or (when-let [normalized (translate state event model)]
-                        (some-> (event-result state model normalized envelope options) settle-stage))
-                      (input state event model envelope)))
+                  (let [{:keys [state] :as observed} (observe-stage state model)
+                        result (or (when-let [normalized (translate state event model)]
+                                     (event-result state model normalized envelope options))
+                                   (input state event model envelope))]
+                    (settle-stage (merge observed result))))
          :ack (fn [state command receipt]
                 (cond
                   (stage-operations (:op command))
@@ -267,18 +303,19 @@
 
                   :else (if ack (ack state command receipt) {:state state})))
          :reconcile (fn [state model]
-                      (settle-stage (or (when reconcile (reconcile state model)) {:state state})))
+                      (let [base (or (when reconcile (reconcile state model)) {:state state})]
+                        (settle-stage (merge base (observe-stage (:state base state) model)))))
          :feedback (fn [state model envelope]
-                     (let [base (or (when feedback (feedback state model envelope)) {:state state})
-                           local (:state base state)
+                     (let [{observed :state} (observe-stage state model)
+                           base (or (when feedback (feedback observed model envelope)) {:state observed})
+                           local (:state base observed)
                            stage (current-stage local model)
-                           local (if (and (::stage local) (nil? stage) (nil? (get-in local [::stage :pending])))
-                                   (clear-stage local) local)
                            base-view (or (:display base) (::base-view local))
                            shown (if (and stage base-view)
                                    (display base-view model local stage parameter-ids) base-view)]
-                       (cond-> (assoc (dissoc base :display) :state (assoc local ::base-view base-view ::shown shown))
-                         (and shown (not= shown (::shown state))) (assoc :display shown))))
+                       (settle-stage
+                        (cond-> (assoc (dissoc base :display) :state (assoc local ::base-view base-view ::shown shown))
+                          (and shown (not= shown (::shown state))) (assoc :display shown)))))
          :reset-model (fn [state]
                         (apply dissoc (if reset-model (reset-model state) state)
                                [::stage ::pads ::buttons ::touches ::tails ::base-view ::shown]))

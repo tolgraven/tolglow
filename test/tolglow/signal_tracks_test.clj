@@ -10,6 +10,7 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.demo :as demo]
             [tolglow.effects.parameter-sources :as parameter-sources]
+            [tolglow.integrations.live-devices :as live-devices]
             [tolglow.persistence :as persistence]
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
@@ -18,6 +19,7 @@
             [tolglow.show :as show]
             [tolglow.show.recovery :as recovery]
             [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.signal-tracks.gesture-curve :as gesture-curve]
             [tolglow.signal-tracks.recorder :as recorder]
             [tolglow.stems :as stems]
             [tolglow.transit :as wire])
@@ -83,6 +85,21 @@
         "each row is resolved by the frame whose beat it was recorded at")
     (is (= [:accepted :accepted] (keep #(when (re-find #"^Signal track" (:label %)) (:status %)) (:gestures replay))))))
 
+(deftest unpaced-takes-evaluate-effects-without-the-live-worker-deadline
+  (let [p (control-passage :level [0.7 0.35])
+        timed-mappings (atom 0)]
+    (with-redefs [executor/map-work (fn [_ _ jobs]
+                                     (when (seq jobs)
+                                       (swap! timed-mappings inc)
+                                       (throw (ex-info "Timed worker unavailable" {:type ::executor/timeout})))
+                                     [])]
+      (let [take (rehearsal/run-take p {:record-signals? true})
+            replay (rehearsal/run-take p {:signal-tracks (:signal-tracks take)})]
+        (is (zero? @timed-mappings))
+        (is (some (comp seq :lit) (:frames take)))
+        (is (= {} (:status take) (:status replay)))
+        (is (= (digests take) (digests replay)))))))
+
 (defn- run-with-rehearsal-worker-deadline [at-ms run]
   (let [tick! show/tick!
         map-work executor/map-work
@@ -112,7 +129,7 @@
   (let [p (control-passage :level [0.7 0.35])
         bundle (:signal-tracks (rehearsal/run-take p {:record-signals? true}))
         [replay {:keys [model status]}]
-        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:signal-tracks bundle}))
+        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:signal-tracks bundle :worker-timeout-ms 500}))
         {:keys [delivered undelivered]} (:signal-replay replay)
         track "control/push-3/chorus-wash/level@push-3-rehearsal"]
     (is (= ::executor/timeout (get-in status [:error :details :type])))
@@ -128,7 +145,7 @@
                  :onsets [{:beat 0.125 :stem :kick}]
                  :levels [{:beat 0.125 :stem :bass :level 0.45}])
         [{bundle :signal-tracks} {:keys [model status]}]
-        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:record-signals? true}))
+        (run-with-rehearsal-worker-deadline 250.0 #(rehearsal/run-take p {:record-signals? true :worker-timeout-ms 500}))
         track #(signal-tracks/track bundle %)
         onset (track "event/stem/kick/onset")
         level (track "stem/bass/level")
@@ -497,6 +514,128 @@
 (defn- controller-write [instance-id session-id value]
   {:op :param/set :param :level :value value :instance-id instance-id
    :source {:adapter :push-3 :session-id session-id}})
+
+(deftest operator-gesture-traces-record-each-commit-even-when-another-write-wins-the-frame
+  (let [runtime (show/create-runtime {:workers 1 :workspace-options nil :recovery false})
+        authority {:operator-id "push-3/trace"}
+        options {:attached-to {:kind :rehearsal-take} :sources #{:control}}]
+    (try
+      (let [id (ember! runtime)
+            ordinary (recorder/attach! runtime (assoc options :id "ordinary"))
+            capture (recorder/attach! runtime (assoc options :id "gesture" :record-gestures? true))
+            gesture {:instance-id id :param :level :control-id :encoder :gesture-id "accent"
+                     :source {:adapter :push-3 :session-id "trace"}}
+            sample (fn [sequence value] {:op :gesture/sample :sequence sequence :value value
+                                          :command-id (str "accent-" sequence)})
+            run! (fn [time submissions]
+                   (let [replies (mapv (fn [[command trusted?]]
+                                         (show/submit! runtime :command command (when trusted? authority))) submissions)]
+                     (show/tick! runtime time)
+                     (mapv #(deref % 5000 nil) replies)))
+            overwrite {:op :param/set :instance-id id :param :level :value 0.4 :source {:adapter :automation}}
+            second-gesture (assoc gesture :gesture-id "superseded")]
+        (is (= [:accepted :accepted :accepted :accepted :accepted :accepted :accepted :rejected]
+               (mapv :status
+                     (run! 125.0 [[(merge gesture {:op :gesture/begin :temporary? true}) true]
+                                  [(merge gesture (sample 1 0.25)) true]
+                                  [(merge gesture (sample 2 0.25)) true]
+                                  [(merge gesture (sample 3 0.55)) true]
+                                  [(merge gesture (sample 3 0.55)) true]
+                                  [(assoc gesture :op :gesture/cancel) true]
+                                  [overwrite false]
+                                  [(merge gesture (sample 4 0.35)) false]]))))
+        (is (= [:accepted :accepted :accepted :accepted]
+               (mapv :status
+                     (run! 250.0 [[(merge second-gesture {:op :gesture/begin :temporary? true}) true]
+                                  [(merge second-gesture (assoc (sample 1 0.3) :command-id "second-sample")) true]
+                                  [(assoc overwrite :value 0.9) false]
+                                  [(assoc second-gesture :op :gesture/cancel) true]]))))
+        (doseq [[index source] [[1 {:adapter :automation}]
+                                [2 {:adapter :push-3 :session-id "trace" :origin :live-playback}]]]
+          (let [non-human (assoc gesture :source source :gesture-id (str "non-human-" index))]
+            (is (= [:accepted :accepted :accepted]
+                   (mapv :status
+                         (run! (+ 250.0 (* 125.0 index))
+                               [[(assoc non-human :op :gesture/begin :temporary? true) true]
+                                [(assoc non-human :op :gesture/sample :sequence 1 :value 0.35) true]
+                                [(assoc non-human :op :gesture/cancel) true]]))))))
+        (is (= 0.9 (get-in @(:state runtime) [:model :instances id :params :level])))
+        (let [bundle (wire/decode (wire/encode (recorder/finish! capture)))
+              track (signal-tracks/track bundle "control/push-3/ember/level@trace")]
+          (is (= bundle (signal-tracks/validate-bundle bundle)))
+          (is (= #{"control/push-3/ember/level@trace"} (set (keys (get-in bundle [:recording :tracks])))))
+          (is (empty? (:tracks (recorder/finish! ordinary))))
+          (is (= [0.25 0.55 0.7 0.3] (mapv #(nth % 2) (:rows track))))
+          (is (= [125.0 125.0 125.0 250.0] (mapv second (:rows track))))
+          (is (= [0 1 2 3] (mapv first (:row-order track))))
+          (is (= [:gesture/sample :gesture/sample :gesture/cancel :gesture/sample]
+                 (mapv #(get-in track [:gesture-rows % 3]) (range 4))))
+          (is (= track (gesture-curve/expand (gesture-curve/compact track 0.1))))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-bounded-continuous-curve-replays-in-the-raw-operation-order-and-keeps-integer-steps
+  (let [model (assoc-in (demo/model) [:registry :effects :ember :params :steps]
+                        {:type :integer :default 0 :bounds [0 8]})
+        new-runtime #(show/create-runtime {:model model :workers 1 :workspace-options nil :recovery false})
+        capture-runtime (new-runtime)
+        authority {:operator-id "push-3/curve"}
+        times (mapv #(* 25.0 %) (range 1 65))]
+    (try
+      (let [id (ember! capture-runtime)
+            capture (recorder/attach! capture-runtime {:id "curve" :sources #{:control} :record-gestures? true
+                                                       :attached-to {:kind :rehearsal-take}})
+            continuous {:instance-id id :param :level :control-id :encoder :gesture-id "curve"
+                        :source {:adapter :push-3 :session-id "curve"}}
+            discrete (assoc continuous :param :steps :control-id :click :gesture-id "steps")
+            queue! (fn [gesture command] (show/submit! capture-runtime :command (merge gesture command) authority))
+            begin (mapv #(queue! % {:op :gesture/begin}) [continuous discrete])]
+        (doseq [[index time-ms] (map-indexed vector times)]
+          (let [sample (queue! continuous {:op :gesture/sample :sequence (inc index)
+                                           :value (+ 0.15 (* 0.009 index) (* 0.001 (Math/sin (double index))))})
+                step (when (= index 10)
+                       (mapv (fn [sequence value] (queue! discrete {:op :gesture/sample :sequence sequence :value value}))
+                             [1 2 3] [3 7 2]))]
+            (show/tick! capture-runtime time-ms)
+            (is (= :accepted (:status (deref sample 5000 nil))))
+            (is (every? #(= :accepted (:status (deref % 5000 nil))) step))))
+        (is (every? #(= :accepted (:status (deref % 5000 nil))) begin))
+        (let [raw (recorder/finish! capture)
+              track (signal-tracks/track raw "control/push-3/ember/level@curve")
+              steps (signal-tracks/track raw "control/push-3/ember/steps@curve")
+              ratios (update track :rows #(mapv (fn [row index] (assoc row 2 (/ (inc index) 65))) % (range)))
+              curve (gesture-curve/compact track 0.003)
+              packed (wire/decode (wire/encode curve))
+              bounded (gesture-curve/replay-bundle raw packed)
+              replay! (fn [bundle]
+                        (let [runtime (new-runtime)]
+                          (try
+                            (let [id (ember! runtime)
+                                  cursor (signal-tracks/replay-start (signal-tracks/replay-cursor bundle)
+                                                                     (:model @(:state runtime)))]
+                              (loop [cursor cursor, times times, values [], writes []]
+                                (if-let [t (first times)]
+                                  (let [[entries cursor] (signal-tracks/due cursor t)
+                                        commands (mapv signal-tracks/replay-command entries)
+                                        result (owner-commands! runtime t commands)]
+                                    (is (every? #(= :accepted (:status %)) result))
+                                    (recur cursor (next times)
+                                           (conj values (get-in @(:state runtime) [:model :instances id :params :level]))
+                                           (into writes (map (juxt :param :value)) commands)))
+                                  {:values values :writes writes :delivered (:delivered cursor)})))
+                            (finally (show/stop! runtime)))))
+              replayed (replay! raw)
+              approximated (replay! bounded)
+              errors (map #(Math/abs (double (- %1 %2))) (:values replayed) (:values approximated))]
+          (is (= 67 (:delivered replayed) (:delivered approximated)))
+          (is (= (mapv first (:writes replayed)) (mapv first (:writes approximated))))
+          (is (= [[:steps 3] [:steps 7] [:steps 2]] (filterv #(= :steps (first %)) (:writes approximated))))
+          (is (= steps (gesture-curve/expand (gesture-curve/compact steps 10))))
+          (is (= ratios (gesture-curve/expand (gesture-curve/compact ratios 10))))
+          (is (= (:row-order track) (:row-order (gesture-curve/expand packed))))
+          (is (<= (reduce max errors) (:max-error curve) 0.003))
+          (is (< (count (:knots (:track curve))) 10))
+          (is (< (count (wire/encode curve)) (count (wire/encode track))))))
+      (finally (show/stop! capture-runtime)))))
 
 (deftest crossed-controller-writes-survive-transit-and-full-restore-in-committed-order
   ;; Raw bundles captured by the two different version one writers in #885.
@@ -1045,6 +1184,64 @@
               (is (nil? (recorder/bundle rt "scratch-race")))
               (is (<= (backup-bytes (show/export-show-source rt)) limit))))))
       (finally (deliver resume true) (show/stop! rt)))))
+
+(deftest an-independent-live-layout-change-invalidates-the-save-size-proof
+  (let [bundle (padded-bundle "layout-race" (.repeat "y" 8192))
+        large-keys (mapv (fn [n] [(keyword (str "fixture-parameter-" n "-" (.repeat "x" 128))) nil]) (range 32))
+        large-layouts {:cue (assoc (live-devices/allocate nil large-keys) :seeded? true)}
+        small-layouts {:cue (assoc (live-devices/allocate nil [[:level nil]]) :seeded? true)}
+        equal-layouts (update-in small-layouts [:cue :next] bigint)
+        check-size persistence/check-prepared-signal-save!
+        basis-var (ns-resolve 'tolglow.show 'current-signal-save-basis?)
+        verify @basis-var]
+    (is (= small-layouts equal-layouts))
+    (is (not (identical? small-layouts equal-layouts)))
+    (doseq [[initial replacement expected] [[nil large-layouts :rejected]
+                                            [small-layouts equal-layouts :accepted]]]
+      (testing (if (= expected :rejected) "layout growth" "structurally equal replacement")
+        (let [rt (show/create-runtime {:workspace-options nil})
+              runs (:live-runs rt)
+              measured-layouts (atom [])
+              verified (promise)
+              resume (promise)
+              publish-layouts! (fn [layouts]
+                                 (locking (:player-lock @runs)
+                                   (swap! runs assoc-in [:devices :layouts] layouts)))]
+          (try
+            (when initial (publish-layouts! initial))
+            (show/tick! rt 0.0)
+            (let [limit (+ (backup-bytes (show/export-show-source rt)) 10240)]
+              (with-redefs-fn
+                {#'persistence/max-document-characters limit
+                 #'persistence/check-prepared-signal-save! (fn [model output cache]
+                                                             (swap! measured-layouts conj (get-in model live-devices/saved-layouts-path))
+                                                             (check-size model output cache))
+                 basis-var (fn [runtime basis]
+                             (let [matches? (verify runtime basis)]
+                               (when (and matches? (deliver verified true))
+                                 (deref resume 10000 nil))
+                               matches?))}
+                (fn []
+                  (let [receipt (recorder/store! rt bundle)]
+                    (show/tick! rt 25.0)
+                    (is (true? (deref verified 10000 false)))
+                    (is (= [initial] @measured-layouts) "The signal write fit before the layout change")
+                    ;; Live sync publishes its layout under its own lock while the
+                    ;; signal writer is between its first check and model update.
+                    (publish-layouts! replacement)
+                    (deliver resume true)
+                    (let [ack (deref receipt 10000 nil)]
+                      (is (= expected (:status ack)))
+                      (when (= expected :rejected)
+                        (is (re-find #"16 MiB UTF-8" (:message ack "")))))
+                    (is (= 2 (count @measured-layouts)))
+                    (is (identical? initial (first @measured-layouts)))
+                    (is (identical? replacement (second @measured-layouts)))
+                    (is (= (when (= expected :accepted) bundle) (recorder/bundle rt "layout-race")))
+                    (let [source (show/export-show-source rt)]
+                      (is (= replacement (get-in (persistence/read-string source) (into [:model] live-devices/saved-layouts-path))))
+                      (is (<= (backup-bytes source) limit)))))))
+            (finally (deliver resume true) (show/stop! rt))))))))
 
 (deftest deferred-signal-writes-keep-put-and-remove-order
   (let [rt (harness)

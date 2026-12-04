@@ -171,6 +171,12 @@
 (def ^:private receipt-keys
   [:status :ok? :error :code :message :revision :event-ids :due-beats :late? :late-beats :instance-id :replayed?])
 
+(defn- receipt-revision [receipt]
+  (let [revision (or (:revision receipt)
+                     (when (= "tolglow-look-preview/1" (get receipt "schema"))
+                       (get-in receipt ["id" "rev"])))]
+    (when (integer? revision) revision)))
+
 (defn- bounded-receipt
   "The receipt fields a reader needs, each a scalar or a short list of
   scalars, and the digest of the whole result. Report redaction separately
@@ -185,6 +191,7 @@
                                    (sequential? v) (let [items (vec (take receipt-items v))]
                                                      (when (every? portable-item? items) [k items])))))
                          (select-keys result receipt-keys)))
+        selected (if-let [revision (receipt-revision result)] (assoc selected :revision revision) selected)
         safe (scrub selected)]
     {:value (assoc (walk/postwalk #(clip % message-chars) (or safe {})) :digest (digest result))
      :redacted? (not= selected safe)}))
@@ -542,13 +549,10 @@
   model refuses a command whose :expected-revision is not the current one."
   #{"launch_cue" "stop_instance" "set_parameter" "knob_candidate" "schedule_events" "cancel_scheduled"})
 
-(def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting"})
+(def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting" "preview_look"})
 
 (defn- tool-class [op]
   (cond (guarded-tools op) :guarded (read-only-tools op) :read-only :else :unguarded))
-
-(defn- receipt-revision [receipt]
-  (when (and (map? receipt) (integer? (:revision receipt))) (:revision receipt)))
 
 (defn- stale-receipt?
   "True when receipt shows the show moved off expected: the owner refused

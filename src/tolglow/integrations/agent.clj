@@ -55,11 +55,23 @@
                              :link {:type "object"} :link-id id-schema}
                 :required ["op"] :additionalProperties false}})
 
+(def look-preview-tool
+  {:name "preview_look"
+   :description "Measure a proposed cue launch against the committed packet. Supply optional cue parameter overrides and up to 16 increasing tick offsets from the committed clock. Returns the final measurement and changed look paths."
+   :parameters {:type "object"
+                :properties {:cue-id id-schema :params {:type "object"}
+                             :offsets {:type "array" :maxItems 16
+                                       :items (-> musical-duration
+                                                  (assoc :description "One positive tick offset in beats, bars, phrases or ms.")
+                                                  (assoc-in [:properties :ms] {:type "number" :minimum 0}))}}
+                :required ["cue-id"] :additionalProperties false}})
+
 (def default-tools
   "Provider-neutral tool declarations for the studio's semantic dispatcher.
   Definitions/auto policy still undergo domain validation in that dispatcher."
   [{:name "inspect_show" :description "Read rig, registry, pages, active instances and auto policy."
     :parameters {:type "object" :properties {} :additionalProperties false}}
+   look-preview-tool
    {:name "publish_effect" :description "Validate and publish a declarative effect definition with stable id and increasing version."
     :parameters {:type "object" :properties {:definition {:type "object"}} :required ["definition"] :additionalProperties false}}
    {:name "put_cue" :description "Create or update a cue referencing a registered effect."

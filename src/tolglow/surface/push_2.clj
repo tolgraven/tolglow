@@ -54,6 +54,7 @@
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
+            [tolglow.surface.push-history :as history]
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.vector-encoders :as vectors]))
 
@@ -134,6 +135,44 @@
 (defn- modifier-cc [{:keys [temporary-encoder-modifier]}]
   (if (integer? temporary-encoder-modifier) temporary-encoder-modifier 57))
 
+(defn- history-button! [{:keys [history-button staged-cue-launch cue-variations? encoder-overlay] :as options}
+                         occupied]
+  (when-not (false? history-button)
+    (let [button (or history-button 119)
+          free? (and (integer? button) (<= 0 button 127)
+                     (not (or (profile-ccs button) (occupied button) (= button (modifier-cc options))
+                              (= button (:button encoder-overlay))
+                              (and staged-cue-launch (= button 118))
+                              (and cue-variations? (#{50 58} button)))))]
+      (when (and (some? history-button) (not free?))
+        (throw (ex-info "Push 2 history needs a free button CC"
+                        {:push-2/error :invalid-history-button :history-button history-button})))
+      (when free? button))))
+
+(defn- timeline-encoder! [configured occupied]
+  ;; Ableton's Push 2 map names CC 14 the top-left Tempo Encoder.
+  ;; The host's existing BPM and master controls use CC 15 and 79.
+  (when-not (false? configured)
+    (let [cc (or configured 14)
+          free? (and (integer? cc) (<= 0 cc 127) (not (occupied cc)))]
+      (when (and (some? configured) (not free?))
+        (throw (ex-info "Push 2 timeline zoom needs a free relative encoder CC"
+                        {:push-2/error :invalid-timeline-encoder :timeline-zoom-encoder configured})))
+      (when free? cc))))
+
+(defn- timeline-overlay [overlay cc]
+  ;; The existing host overlay sees the original event first.
+  (let [input (:input overlay)
+        zoom (fn [state {:keys [type channel controller raw-value]}]
+               (when (and (= :control-change type) (= cc controller) (= 0 channel))
+                 {:state state :commands (push/timeline-zoom-commands (codec/signed-encoder raw-value))}))]
+    (cond
+      (not overlay) {:input (fn [state event _model _context] (zoom state event))
+                     :project (constantly nil)}
+      (ifn? input) (assoc overlay :input (fn [state event model context]
+                                           (or (input state event model context) (zoom state event))))
+      :else overlay)))
+
 (defn vector-options
   "The vector takeover options, normalized to {:linger-ms :buttons :leds},
   or nil when off. :buttons are eight CCs, one under each track encoder,
@@ -164,8 +203,8 @@
   which keep their profile use while the grid is closed); the knob page
   and Capture buttons are free and distinct from the grid's, and so are
   the vector takeover's LED buttons. Returns {:grid :capture :knob-button
-  :vectors}."
-  [{:keys [knob-page capture-button cue-variations?] :as options}]
+  :vectors :history-button :timeline-encoder}."
+  [{:keys [knob-page capture-button cue-variations? timeline-zoom-encoder encoder-overlay] :as options}]
   (let [grid (grid-options options)
         {:keys [buttons columns]} grid
         knob-button (:button knob-page)
@@ -200,16 +239,25 @@
                      (not (and (true? cue-variations?) (#{50 58} capture-button))))
         (throw (ex-info "The Push 2 Capture button must be a button CC no other Push 2 control uses"
                         {:push-2/error :invalid-capture-button :capture-button capture-button}))))
-    {:grid grid :capture capture-button :knob-button knob-button
-     :vectors (vector-options options (cond-> (into taken (keys buttons))
-                                        knob-button (conj knob-button)
-                                        capture-button (conj capture-button)
-                                        (true? cue-variations?) (into #{50 58})))}))
+    (let [reserved (cond-> (into taken (keys buttons))
+                     knob-button (conj knob-button)
+                     capture-button (conj capture-button)
+                     (true? cue-variations?) (into #{50 58}))
+          vectors (vector-options options reserved)
+          history-button (history-button! options (into (hash-set capture-button knob-button)
+                                                        (concat (keys buttons) (:buttons vectors))))
+          timeline-encoder (timeline-encoder! timeline-zoom-encoder
+                                              (into (into profile-ccs reserved)
+                                                    (concat (:buttons vectors) [history-button (:button encoder-overlay)])))]
+      {:grid grid :capture capture-button :knob-button knob-button
+       :vectors vectors :history-button history-button :timeline-encoder timeline-encoder})))
 
 (defn surface?
   "Whether these Push 2 options need this namespace's profile."
   [options]
-  (boolean (or (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
+  (boolean (or (not (false? (:history-button options)))
+               (not (false? (:timeline-zoom-encoder options)))
+               (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
                (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))
 
@@ -431,13 +479,11 @@
 (defn with-capture-button
   "Claim one button CC: a press queues a host capture."
   [profile button]
-  (let [{:keys [input]} profile]
-    (assoc profile
-           :unique-command-prefix? true
-           :input (fn [state {:keys [type controller raw-value] :as event} model envelope]
-                    (if (and (:ready? state) (= :control-change type) (= button controller))
-                      {:state (cond-> state (pos? raw-value) (push/capture-press envelope))}
-                      (input state event model envelope))))))
+  (push/with-capture-button
+   profile
+   (fn [state {:keys [type controller raw-value]}]
+     (when (and (:ready? state) (= :control-change type) (= button controller))
+       (pos? raw-value)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Vector takeover (#813)
@@ -639,23 +685,33 @@
         (and cc? (#{118 119} controller))
         {:kind (if (= 118 controller) :cancel :history) :down? (pos? raw-value) :shift? (:shift? state)}))))
 
+(defn- history-event [button state {:keys [type controller raw-value]}]
+  (when (and (= :control-change type) (= button controller))
+    {:down? (pos? raw-value) :redo? (:shift? state)
+     :ready? (and (:ready? state) (nil? (:fault state)))}))
+
 (defn profile
   "The Afterglow Push 2 profile for options with this namespace's parts. The
   Afterglow active cue grid is never enabled; :cue-grid or :active-cue-grid?
   runs the Tolglow grid instead."
   [options]
-  (let [{:keys [grid capture knob-button vectors]} (validate-options! options)
+  (let [{:keys [grid capture knob-button vectors history-button timeline-encoder]} (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
-        afterglow-options (cond-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch)
-                            grid (assoc :pad-overlay (pad-overlay grid-config (:pad-overlay options))))]
+        afterglow-options (cond-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
+                                         :history-button :timeline-zoom-encoder)
+                            grid (assoc :pad-overlay (pad-overlay grid-config (:pad-overlay options)))
+                            timeline-encoder (update :encoder-overlay timeline-overlay timeline-encoder))]
     (cond-> (push/isolate own-keys (push-2/profile afterglow-options))
       vectors (with-vector-encoders vectors)
       grid (with-cue-grid (assoc grid-config :buttons (:buttons grid) :leds default-leds))
       knob-button (with-knob-page-led knob-button default-leds)
       capture (with-capture-button capture)
       (:staged-cue-launch options) (staging/with-staging staging-event {:grid (launch/grid options)
-                                                                          :requires-held-launch? (:requires-held-launch? options)}))))
+                                                                      :requires-held-launch? (:requires-held-launch? options)})
+      history-button (history/with-navigation (partial history-event history-button)
+                                              (partial button-message default-leds history-button)
+                                              (and (:staged-cue-launch options) (= 119 history-button))))))
 
 (def grid-state push/grid-state)
 

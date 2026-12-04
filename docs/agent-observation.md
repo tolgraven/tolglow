@@ -49,6 +49,35 @@ token store: the HTTP body is the canonical wire JSON of what
 `show/agent-observation` returns, and a session started at the REPL continues
 over HTTP.
 
+In Studio, **Debug → Agent observation** reads snapshots and deltas from
+these endpoints on demand. The view shows its session ID and the wire token,
+digest, and wake reasons for each read. See the
+[Studio Debug guide](studio-debug.md#agent-observation).
+
+## WebSocket transport
+
+Studio's same-origin WebSocket delivers the same JSON envelopes as the HTTP
+endpoint. Use the same session name and profile across Studio and the REPL.
+
+```text
+/api/agent/observation/stream?session=planner&profile=compact
+/api/agent/observation/stream?session=planner&profile=compact&base=o-8fcd98e1c53c3ae5
+```
+
+Opening with no base starts a snapshot. Supply an applied token to continue
+reading from it. The server falls back to a snapshot for an expired token
+or a different profile, show or epoch. After applying each envelope, send
+`{"op":"ack","token":"…"}` with that envelope's token. Each socket has one
+outstanding envelope. An ACK after a wake advances from its applied token
+to the latest committed frame without replaying the intervening frames.
+
+The worker projects on bar boundaries and committed wakes for transport,
+rig, catalog, goals, running cues, schedule structure, master, blackout,
+audio sections and flash guard transitions. Ordinary ramp progress rides
+the musical grid. Close the socket to release its lease on pause, leaving
+the view or changing profile. With no leases, frame commits leave the
+observation worker idle. Manual HTTP reads remain available for a fixed capture.
+
 ## Sessions and bases
 
 Each consumer names a `session` (a short identifier). A reader without one
@@ -125,12 +154,12 @@ prefix. Tables are `{legend, rows}` with rows keyed by the show's own IDs.
 
 | Section | Content |
 | --- | --- |
-| `rig` | Raw metres (`pos`, scene contract axes) and normalised `npos` (-1…1 over the rig's bounding box), fixture types with kind, capabilities, beam angle and watts, groups with normalised centroid and extent, counts by kind, density, room size and the version 1 rig descriptor `sig` |
+| `rig` | Raw metres (`pos`, scene contract axes) and normalised `npos` (-1…1 over the rig's bounding box), fixture types with kind, capabilities, beam angle and watts, patch groups and declared roles with normalised centroid and extent, counts by kind, density, room size and the rig descriptor `sig` |
 | `catalog` | Effects as `[ver, cats, params]` with each parameter `[type, default, bounds, unit, recommended]`, and cues as `[effect, prio, params]`. Scene-owner, show-control and code-cue entries are left out |
 | `goals` | Operator goals from #857, in `order` with `by`. This is an ordered array when it fits, or a marked first page when it exceeds the section budget |
 | `clock` | Beat, zero-based position, bpm, meter, playing, source, the next bar and phrase lines, the tempo map (one open segment) |
 | `run` | Running instances: cue, effect, version, phase, priority, opacity, start and end beat, owner, parameter values, and `operator` (true for a scene-owner, show-control or code-cue instance, which stays with the operator) |
-| `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner, end_ms]`, the last eight outcomes `[id, status, reason]` |
+| `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner, end_ms]`, the last eight outcomes `[id, status, reason]` with a fourth `code` when both a reason and a code are available |
 | `audio` | `ok: false` without fresh analysis (older than two seconds); otherwise energy, RMS, relative energy, bands, breakdown and class with their age in beats |
 | `look` | L0 meters and L1 group rows, below |
 | `budgets` | Frame deadline, instance count, schedule capacity, and the lighting budget when one is set |
@@ -156,22 +185,101 @@ validates `:unit`.
 Quantisation: normalised values and beats to three decimals, metres and
 colours to two.
 
+### Rig roles and descriptor
+
+The rig and its group geometry use the same normalised coordinates as
+[fixture roles and retargeting](fixture-roles.md). The fixture rows list
+patch groups and declared role groups together. On a rig with declared
+roles, the groups legend appends a boolean `role` column. A true row is
+usable as an ordinary group selector. An ordinal declaration such as
+`front.wash.1` also supplies its base role when the rig has no explicit
+base declaration. Proposed roles appear in the role authoring workflow.
+
+Observation `rig.sig.v` 2 carries the 16 fields of canonical
+[`reference/signature` v1](fixture-roles.md#reference-rigs-and-rigsig) in `x`,
+rounded to three decimals. `class` gives the nearest canonical rig class,
+calculated before rounding. An observation with `sig.v` 1 uses the earlier
+15-field vector. Compare descriptors using their version's field order.
+For a paged rig, read the descriptor at page path `rig` and role membership
+at `rig.fixtures` and `rig.groups`.
+
 ### Look
 
-The look reads the delivered output frame the owner committed:
+Version 3 of the look reads the complete committed DMX packet using the
+calibrated fixture meter. A closed shutter contributes zero visible light.
+The meter applies each emitter's response and any shared dimmer channel.
+Only visible light sources contribute to these counts. The observation and
+`(show/look runtime)` use the same projection on the reader's thread.
+If the frame owner reports an error, the look carries `status: unavailable`
+and empty meters and rows until a successful frame.
 
-- **L0 meters**: `lit` (share of heads emitting more than 1/255) and `level`
-  (mean of each head's brightest emitted component), plus `brightness`,
-  `coverage`, `flashing`, `movement`, `strobe` and `activity` when the
-  lighting activity meter runs (`:settings :lighting-activity :enabled?`).
-- **L1 groups**: per patched group (or per fixture kind on a rig without
-  groups) `[n, lit, level, rgb, aim, spread, zoom, strobe]`. `aim` is the mean
-  committed beam direction of lit movers and `spread` is one minus its length.
-- **L5 fixtures** (`full` only): `[level, rgb, strobe]` per lit head, paged.
+- **L0 meters** include `lit`, the share of visible heads delivering more than
+  1/255 of their own capacity, and `level`, the mean of their local brightness.
+  `global_level` averages the same delivered outputs against the brightest
+  full-white source in the rig. A weaker head can reach local level 1.0 while
+  its global level remains lower. `brightness` weights each source by its
+  full-white capacity, as the stage meter does.
+- **Stage activity** supplies `brightness`, `coverage`, `flashing`,
+  `movement`, `strobe` and `activity` when the lighting activity meter runs
+  (`:settings :lighting-activity :enabled?`). The committed budget supplies
+  `budget_use_w`, `budget_limit_w` and `budget_active` when enabled.
+- **L1 groups** give `n`, `lit`, `level`, `rgb`, `aim`, `spread`, `zoom`,
+  `strobe`, `motion` and `global_level` per patched group. `rgb` gives the colour of the
+  summed visible output from lit heads and scales the largest component to
+  1.0. `aim` averages calibrated world-space beam directions of lit moving
+  heads. `spread` is one minus the length of that mean direction.
+  `zoom` and `strobe` use the decoded 0–1 channel controls.
+  `motion` uses the stage activity meter, when enabled. Spatial rows average
+  the measured movement with the same fixture-capacity weights as patched groups.
+- **Spatial fallback** applies when the rig has no patched groups. The look
+  splits visible fixtures at their lateral midpoint in X and by height in Y.
+  Height bands start at the lowest visible fixture and span at least 0.5 m,
+  widening as needed to fit seven bands. IDs such as `spatial-left-1` count
+  bands from the bottom. A fixture on the midpoint belongs to the right side.
+  Fixtures with omitted positions share `spatial-unpositioned`. The bounds use
+  only authored positions, including an explicitly patched origin. The look
+  shows only occupied buckets, up to fifteen, and keeps their
+  membership fixed until the rig changes. These IDs describe the look.
+- **L5 fixtures** (`full` only) gives paged `[level, rgb, strobe]` rows per
+  lit head.
 
-Palette, luminance and rhythm statistics (L2), coverage maps (L3) and
-rendered views (L4, [#851](https://github.com/tolgraven/tolglow/issues/851))
-are not implemented.
+Strobe rates in Hz, palette, luminance and rhythm
+statistics (L2), and coverage maps (L3) remain open under
+[#850](https://github.com/tolgraven/tolglow/issues/850).
+
+### Candidate look
+
+Call `show/hypothetical-look` with the registered cue launches and tick offsets
+for the [owner-backed forecast](headless-modules.md). The copied launch starts
+at the committed clock. With no offsets it measures that instant. With offsets
+it measures the final supplied tick. Include intermediate ticks for stateful
+effects whose output depends on the evaluation cadence.
+
+The Studio HTTP preview and the `preview_look` agent tool accept one cue with
+optional launch parameter overrides and up to 16 offsets. For example, POST
+this JSON to `/api/agent/observation/preview`.
+
+```json
+{"cue-id":"ember","params":{"level":0.6},"offsets":[{"bars":1}]}
+```
+
+The response schema is `tolglow-look-preview/1`. Its `id` identifies the
+captured committed frame and `v` is the look layer version. With status `ok`,
+`baseline` and `candidate` use the same compact look fields, rig plan and
+captured frame number. Both measure the packet through the calibrated fixture
+meter. They omit temporal activity and budget reports. Group motion is null.
+The candidate uses the raw copied forecast. Live output shaping, guard and
+budget policies may change the eventual delivered packet.
+
+`changes` uses the observation's set/remove paths rooted at `look`. Apply it
+to `{"look": baseline}` to get `{"look": candidate}`. If the changes exceed
+the observation operation cap, a single set replaces `look`. An unavailable
+preview returns the capture identity, look version and refusal `reason`.
+Examples include a missing owner render, a failed effect, unsupported
+captured input and a future offset while transport is stopped.
+If the complete preview exceeds 128 KiB as canonical UTF-8 JSON, the
+response reports `look-preview-too-large`.
+Rendered views are tracked under [#851](https://github.com/tolgraven/tolglow/issues/851).
 
 ## IDs in the observation and in commands
 
@@ -187,13 +295,14 @@ several IDs, and the observation no longer fails on such a pair. A tagged ID
 stays valid after its twin is removed.
 
 An agent names what it saw. `show/dispatch-tool!`, the agent and REPL tool
-boundary, first checks `:expected-epoch`, then normalises the arguments as it
-always has, then resolves the references each tool declares
+boundary, checks the show and `:expected-epoch` before resolving the references
+each tool declares in the normalised arguments
 (`agent-observation/tool-references`) against the latest committed show,
 inverting exactly the naming above. Only declared paths are read: a cue,
 effect, instance, event, fixture or group ID; an event's `select.ids`; a
 `param`; the keys of a parameter map (`launch.params`, a cue's `params`, a
-lighting scene's `params`); and an auto configuration's `scope.cue-ids`. A
+lighting scene's `params`); and `scope.cue-ids` in an auto configuration or
+one of its sections, including scheduled configurations. A
 `~` digest resolves to the ID it names. A plain ID resolves by its wire form,
 else by the show's own name for it, so the text `"wash"` names the cue
 `:wash`. A parameter resolves among the parameters of the instance, cue or
@@ -228,9 +337,19 @@ them). The refusal has the owner's refusal shape, so callers such as
 (show/resolve-observed-ids runtime "launch_cue" {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis token})
 ```
 
-Reasons are `:unknown-id`, `:ambiguous-id` and `:stale-id`. `:stale-id` means
-the session's basis observation showed the ID and the show no longer has it;
-it needs `:session` and `:basis`. Venue tools (`set_lighting_scene`,
+Reasons are `:unknown-id`, `:ambiguous-id` and `:stale-id`. A host can supply
+the retained observation in the metadata for `show/dispatch-tool!`.
+
+```clojure
+(show/dispatch-tool! runtime "launch_cue" {:cue-id "~5e7cb0d6de07"}
+                     (assoc metadata :observation {:session "planner" :basis token}))
+```
+
+The token must still belong to that session, show and epoch. Otherwise the
+call returns `:stale-basis` at `[:basis]` before resolving any references. A
+valid basis gives a removed ID it showed the reason `:stale-id` at its
+argument path. Calls without a basis use the committed show's identities.
+Venue tools (`set_lighting_scene`,
 `set_lighting_budget`) pass an identity the boundary resolved through
 unchanged instead of looking it up by name again.
 
@@ -429,9 +548,8 @@ runs on the owner.
 
 ## Not implemented
 
-Audio sections and feel, human holds and recent commands,
+Projected audio sections and feel, human holds and recent commands,
 `budgets.forecast` ([#830](https://github.com/tolgraven/tolglow/issues/830)),
-L2–L4 look layers, push cadence and the reserved wake reasons, the
+L2–L4 look layers, the reserved budget and inspect-reply wake reasons, the
 `translation` kind ([#888](https://github.com/tolgraven/tolglow/issues/888)),
-a catalogue limited per session to the cues that session may use, and a
-Studio view of the observation.
+and a catalogue limited per session to the cues that session may use.
