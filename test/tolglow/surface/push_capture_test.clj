@@ -8,6 +8,7 @@
             [afterglow.control.model :as control]
             [clojure.data.json :as json]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.integrations.phrase-clip :as clip]
             [tolglow.show :as show]
             [tolglow.studio :as studio]))
 
@@ -102,6 +103,40 @@
         (is (empty? @sent) "Nothing is sent to the Push")
         (is (empty? (:errors (session/snapshot device)))))
       (finally (show/stop! rt)))))
+
+(deftest a-push-capture-cannot-store-a-take-after-the-show-stops
+  (let [rt (runtime {:phrase-capture {:bars 2}})
+        receiver (atom nil)
+        allocating (promise)
+        resume (promise)
+        allocate clip/allocate-layout]
+    (try
+      (perform! rt)
+      (show/connect-device! rt :push-3
+                            {:session-id "push3-capture" :user-mode? true :schedule! nil
+                             :expression-mode :poly-aftertouch
+                             :layout {:pads {[0 0] {:channel 0 :note 36}}
+                                      :buttons {:capture {:channel 0 :controller 65}}}
+                             :capture-button :capture :transport (transport receiver (atom []))})
+      (let [receive! @receiver
+            stored #(select-keys @(:phrase-capture rt) [:captures :last :layout])
+            before (stored)]
+        (with-redefs [clip/allocate-layout (fn [layout registry targets]
+                                           (deliver allocating true)
+                                           (when-not (deref resume 5000 false)
+                                             (throw (ex-info "Push capture did not resume" {})))
+                                           (allocate layout registry targets))]
+          (let [pending (future (receive! [0xb0 65 127]) :returned)]
+            (try
+              (is (true? (deref allocating 5000 false)))
+              (is (= :stopped (deref (future (show/stop! rt) :stopped) 1000 nil)))
+              (finally (deliver resume true)))
+            (is (= :returned (deref pending 5000 nil)))))
+        (is (= before (stored)))
+        (receive! [0xb0 65 0])
+        (receive! [0xb0 65 127])
+        (is (= before (stored))))
+      (finally (deliver resume true) (show/stop! rt)))))
 
 (deftest capture-buttons-are-checked-and-a-disabled-capture-keeps-the-session
   (let [rt (runtime {:phrase-capture false})

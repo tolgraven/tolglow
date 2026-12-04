@@ -71,8 +71,38 @@
 (defn record! [manager command acknowledgement]
   (ingest! manager {:type :record/command :command command :ack acknowledgement}))
 
-(defn handoff! [manager mode envelope]
-  (ingest! manager {:type :live/handoff :mode (if (string? mode) (keyword mode) mode) :envelope envelope}))
+(defn handoff!
+  "Hand the surface to mode (:live or :lighting): the bridge releases held
+  activations and tells the companion. With request-id, the companion's
+  receipt for that handoff is kept for handoff-receipt."
+  ([manager mode envelope] (handoff! manager mode envelope nil))
+  ([manager mode envelope request-id]
+   (ingest! manager (cond-> {:type :live/handoff :mode (if (string? mode) (keyword mode) mode) :envelope envelope}
+                      request-id (assoc :request-id request-id)))))
+
+(defn- remember-handoff! [manager id receipt]
+  (swap! (:state manager) update :handoff-receipts #(vec (take-last 16 (conj (or % []) [id receipt])))))
+
+(defn companion-capture
+  "What the companion said about its capture host in a recent status:
+  {:capture-host track-id-or-nil :capture-playing? bool}, or nil when no
+  status sampled within (max 1500 (* 3 poll-ms)) ms carries it. A companion
+  that reloaded has forgotten its host until setup runs again (#680)."
+  [manager]
+  (let [{:keys [recording config]} @(:state manager)
+        now ((get-in manager [:options :now-ms]))
+        ;; The freshness recording-at uses: an older status (a failing poll,
+        ;; a device reloaded since) confirms nothing.
+        limit (max 1500 (* 3 (get-in config [:live :poll-ms] 500)))]
+    (when (and (contains? recording :capture-host) (number? (:sampled-at-ms recording))
+               (<= (- now (:sampled-at-ms recording)) limit))
+      {:capture-host (:capture-host recording) :capture-playing? (true? (:capture-playing? recording))})))
+
+(defn handoff-receipt
+  "The companion's receipt for a handoff! request-id, or nil while none has
+  arrived. The last 16 are kept."
+  [manager request-id]
+  (some (fn [[id receipt]] (when (= id request-id) receipt)) (:handoff-receipts @(:state manager))))
 (declare receive-ack!)
 (defn acknowledge! [manager note acknowledgement envelope]
   (receive-ack! manager note acknowledgement envelope))
@@ -106,24 +136,37 @@
         (commands! manager run (:commands result)))
       (catch Exception error (emit! manager run {:type :sync/error :error (error-data error)})))))
 
-(defn- live-request! [manager run id op payload]
+(defn- queue-live-request! [manager run id op payload ready?]
   (let [{:keys [transport handle]} (:live @(:resources run))]
-    (if-not transport
-      (do (emit! manager run {:type :live/execution :id id :op op :status :rejected :error {:code :not-connected}}) false)
+    (cond
+      (or (nil? transport) @(:cancelled? run)) :not-connected
       (enqueue-io! manager run
                    (fn []
-                     (let [start ((get-in manager [:options :now-ms]))
-                           status-version @(:status-version run)
-                           response (try ((:request! transport) handle id op
-                                          (cond-> payload (= op :inspect)
-                                            (assoc :sync-session-id (:id run)
-                                                   :expected-bridge-id (get-in @(:state manager) [:config :live :bridge-id]))))
-                                         (catch Exception error {:id id :status :indeterminate :error (error-data error)}))
-                           end ((get-in manager [:options :now-ms]))]
-                       (queue! manager run {:type :live/response :op op :response response :payload payload
-                                            :time-ms (/ (+ start end) 2.0) :received-at-ms end :round-trip-ms (- end start)
-                                            :status-version status-version})
-                       (when (= op :inspect) (reset! (:poll-pending? run) false))))))))
+                     (when (or (nil? ready?) (ready?))
+                       (let [start ((get-in manager [:options :now-ms]))
+                             status-version @(:status-version run)
+                             [response disconnected?]
+                             (try [((:request! transport) handle id op
+                                    (cond-> payload (= op :inspect)
+                                      (assoc :sync-session-id (:id run)
+                                             :expected-bridge-id (get-in @(:state manager) [:config :live :bridge-id])))) false]
+                                  (catch Exception error
+                                    [{:id id :status :indeterminate :error (error-data error)}
+                                     (true? (:live/not-sent? (ex-data error)))]))
+                             end ((get-in manager [:options :now-ms]))]
+                         (queue! manager run {:type :live/response :op op :response response :payload payload
+                                              :time-ms (/ (+ start end) 2.0) :received-at-ms end :round-trip-ms (- end start)
+                                              :status-version status-version :disconnected? disconnected?})
+                         (when (= op :inspect) (reset! (:poll-pending? run) false)))))) nil
+
+      @(:cancelled? run) :not-connected
+      :else :queue-full)))
+
+(defn- live-request! [manager run id op payload]
+  (let [rejection (queue-live-request! manager run id op payload nil)]
+    (when (= :not-connected rejection)
+      (emit! manager run {:type :live/execution :id id :op op :status :rejected :error {:code rejection}}))
+    (nil? rejection)))
 
 (defn bridge-connected?
   "Has the running Live bridge opened its companion connection? Until then,
@@ -131,6 +174,15 @@
   [manager]
   (let [{:keys [active]} @(:state manager)]
     (boolean (and active (get-in @(:resources active) [:live :transport])))))
+
+(defn capture-return-connected?
+  "Whether the running bridge can receive Capture playback. The bridge opens
+  its HTTP transport before contacting Max, so retain a confirmed disconnect
+  until the companion answers again."
+  [manager]
+  (let [{:keys [active status capture-disconnected?]} @(:state manager)]
+    (boolean (and (= :running status) active (get-in @(:resources active) [:live :transport])
+                  (not capture-disconnected?)))))
 
 (defn companion-transport
   "A live-connection transport ({:open! :request! :close!}) that sends each
@@ -144,8 +196,10 @@
   Refused as never sent: without a running bridge (:not-connected), with a
   full queue, or when the bridge stops or rebinds before the operation left
   its queue (:not-sent, reported at once). No receipt within the wait after
-  the operation started is indeterminate."
-  [manager]
+  the operation started is indeterminate. An optional admission predicate is
+  checked on the I/O worker before handing a request to the companion."
+  ([manager] (companion-transport manager (constantly true)))
+  ([manager admit?]
   {:open! (fn [_] :live-bridge)
    :close! (fn [_] nil)
    :request! (fn [_ id op payload]
@@ -158,16 +212,21 @@
                      generation (some-> active :binding-generation deref)
                      wait-ms (+ 1000 (* 4 (get-in config [:live :timeout-ms] 2000)))
                      not-sent (fn [message] (ex-info message {:live/not-sent? true :live/code :not-sent}))
+                     retired (fn [] (ex-info "The show changed before the Live operation was sent"
+                                             {:live/not-sent? true :live/code :show-replaced}))
                      dropped? (fn []
                                 (let [^java.util.concurrent.ExecutorService io (:io active)]
                                   (or (not (identical? active (:active @(:state manager))))
                                       (not= generation @(:binding-generation active))
                                       (and io (.isShutdown io)))))]
+                 (when-not (admit?) (throw (retired)))
                  (when-not transport
                    (throw (ex-info "Connect the Live bridge first" {:live/not-sent? true})))
                  (when-not (enqueue-io! manager active
                                         (fn [] (when (compare-and-set! claim :queued :running)
-                                                 (deliver reply (try ((:request! transport) handle id op payload)
+                                                 (deliver reply (try (if (admit?)
+                                                                       ((:request! transport) handle id op payload)
+                                                                       (retired))
                                                                      (catch Exception error error))))))
                    (throw (ex-info "The Live bridge's request queue is full" {:live/not-sent? true})))
                  (loop [waited 0]
@@ -176,12 +235,14 @@
                        (instance? Exception result) (throw result)
                        (not= ::waiting result) result
                        (and (= :queued @claim) (dropped?) (compare-and-set! claim :queued :abandoned))
-                       (throw (not-sent "The Live bridge stopped or rebound before sending the operation"))
+                       (throw (if (admit?)
+                                (not-sent "The Live bridge stopped or rebound before sending the operation")
+                                (retired)))
                        (>= waited wait-ms)
                        (throw (if (compare-and-set! claim :queued :abandoned)
                                 (not-sent "The Live bridge did not reach the operation in time; it was not sent")
                                 (ex-info "No receipt from the Live bridge in time" {:wait-ms wait-ms})))
-                       :else (recur (+ waited 25)))))))})
+                       :else (recur (+ waited 25)))))))}))
 
 (defn edit-observed-parameter! [manager op id]
   (when-not (live-params/valid-id? id)
@@ -245,6 +306,15 @@
           max-progress (+ 1/4 (* 999 (/ elapsed-ms 60000.0)))]
       (> (- (:beat current) (:beat previous)) max-progress))))
 
+(defn- surface-changed! [manager run mode]
+  (when-let [changed! (:surface-mode! (run-callbacks run))]
+    (try
+      (changed! mode)
+      (catch Exception error
+        (let [details (error-data error)]
+          (swap! (:state manager) assoc :last-error details)
+          (emit! manager run {:type :sync/error :error details}))))))
+
 (defn- current-handoff? [run]
   (= *input-generation* @(:binding-generation run)))
 
@@ -268,26 +338,58 @@
           (do (swap! state with-handoff-mode bridge (get-in previous [:config :live :mode]))
               nil))))))
 
-(defn- apply-handoff! [manager run mode envelope]
+(defn- apply-handoff! [manager run mode envelope & [defer-capture-feedback?]]
   (when-let [result (commit-handoff! manager run mode envelope)]
     (when (and envelope (current-handoff? run))
       (commands! manager run (:commands result)))
     (doseq [event (:events result) :while (current-handoff? run)]
-      (emit! manager run event))))
+      (emit! manager run event))
+    (when (and (not defer-capture-feedback?) (current-handoff? run))
+      (surface-changed! manager run mode))
+    result))
 
 (defn- reconcile-handoff! [manager run mode]
   (when-not (= mode (get-in @(:state manager) [:config :live :mode]))
     (let [envelope (when-let [envelope! (:envelope! (run-callbacks run))] (envelope!))]
-      (apply-handoff! manager run mode envelope)))
-  ;; A restart during an envelope or feedback callback still needs its own readback.
-  (locking (:lock manager)
-    (when (current-handoff? run)
-      (reset! (:pending-handoff run) nil))))
+      (apply-handoff! manager run mode envelope true))))
+
+(defn- reject-handoff! [manager run id code]
+  (let [receipt {:id id :status :rejected :error {:code code}}]
+    (remember-handoff! manager id receipt)
+    (emit! manager run (assoc receipt :type :live/execution :op :handoff))
+    false))
+
+(defn- send-handoff!
+  "Reserve the ordered companion request before changing local ownership.
+  Only the latest admitted request may roll the surface back."
+  ([manager run mode] (send-handoff! manager run mode (str (UUID/randomUUID)) nil))
+  ([manager run mode id on-admit!]
+   (let [ready (promise)
+         generation (or *input-generation* @(:binding-generation run))
+         ready? #(and @ready (not @(:cancelled? run)) (= generation @(:binding-generation run)))]
+     (if-let [rejection (queue-live-request! manager run id :handoff {:mode mode} ready?)]
+       (reject-handoff! manager run id rejection)
+       (try
+         (swap! (:state manager) assoc :last-handoff-id id)
+         ;; A rejected enqueue did not supersede any interrupted request.
+         ;; Record admitted intent before callbacks can coincide with rebind.
+         (reset! (:pending-handoff run) id)
+         (when on-admit!
+           ;; An older initial status sample cannot initiate a second handoff.
+           (reset! (:setup-mode? run) true)
+           (on-admit!))
+         true
+         ;; Release held lighting cues and update feedback before the
+         ;; companion opens its MIDI gate.
+         (finally (deliver ready true)))))))
 
 (defn- process-status! [manager run result at-ms round-trip-ms request-op]
-  (let [config (:config @(:state manager)) source (get-in config [:live :source-id])
+  (let [{:keys [config] previous :recording} @(:state manager) source (get-in config [:live :source-id])
         transport (:clock result)
         mode (some-> (:mode result) keyword)
+        pending-readback? (= ::inspect-mode @(:pending-handoff run))
+        ;; Unsolicited status may have been sent before the handoff.
+        readback-mode (when (and pending-readback? (= :inspect request-op) (#{:live :lighting} mode)) mode)
         recording (assoc result :sampled-at-ms at-ms :round-trip-ms round-trip-ms)]
     (when-not (and (map? result) (finite? at-ms) (<= 0 at-ms)
                    (finite? round-trip-ms) (<= 0 round-trip-ms)
@@ -303,14 +405,10 @@
         (apply-clock! manager run (cond-> clock (forward-jump? previous sample) (assoc :discontinuity? true)))
         (when (or sample (:discontinuity? transport))
           (reset! (:polled-position run) sample))))
-    (if (= ::inspect-mode @(:pending-handoff run))
-      ;; Once rebound, only an inspect issued on this binding can resolve the
-      ;; interrupted handoff. Unsolicited status may have been sent before it.
-      (when (and (= :inspect request-op) (#{:live :lighting} mode))
-        (reconcile-handoff! manager run mode))
-      (when (and (:mode result) (compare-and-set! (:setup-mode? run) false true)
-                 (not= mode (get-in config [:live :mode])))
-        (live-request! manager run (str (UUID/randomUUID)) :handoff {:mode (get-in config [:live :mode])})))
+    (when (and (not pending-readback?) (:mode result)
+               (compare-and-set! (:setup-mode? run) false true)
+               (not= mode (get-in config [:live :mode])))
+      (send-handoff! manager run (get-in config [:live :mode])))
     (when-let [rack (get-in result [:destination :rack-device-index])]
       (let [pair [(:destination-id result) rack]]
         (when (not= pair @(:mirrored-pair run))
@@ -321,7 +419,21 @@
     (when (and (true? (get-in result [:capabilities :observe-parameters?]))
                (compare-and-set! (:setup-watchers? run) false true))
       (update-parameter-watchers! manager run))
-    (swap! (:state manager) (fn [state] (assoc state :previous-recording (:recording state) :recording recording)))
+    (let [changed? (when readback-mode (reconcile-handoff! manager run readback-mode))]
+      (swap! (:state manager) (fn [state] (assoc state :previous-recording (:recording state) :recording recording
+                                                :capture-disconnected? false)))
+      ;; Capture's notification consults the companion status to decide
+      ;; whether an already-playing clip will still deliver its note-offs.
+      (when readback-mode
+        (when (and changed? (current-handoff? run))
+          (surface-changed! manager run readback-mode))
+        ;; Keep the readback intent if any callback triggered another restart.
+        (locking (:lock manager)
+          (when (current-handoff? run)
+            (reset! (:pending-handoff run) nil)))))
+    (when (and (:capture-host previous) (contains? result :capture-host)
+               (not= (:capture-host previous) (:capture-host result)))
+      (emit! manager run {:type :live/capture-return-lost :reason :capture-host-changed}))
     (emit! manager run {:type :live/status :status recording})))
 
 (defn- midi-control! [manager run event]
@@ -338,14 +450,14 @@
         (doseq [notice (:events result)] (emit! manager run notice))
         (commands! manager run (:commands result))))))
 
-(defn- receive-handoff! [manager run {:keys [mode envelope]}]
-  (when-not (#{:live :lighting} mode) (fail! :invalid-surface-mode "Unknown surface mode"))
-  (let [id (when (:live @(:resources run)) (str (UUID/randomUUID)))]
-    ;; Record intent before local notifications. A restart can invalidate
-    ;; this binding while a notification is still in progress.
-    (reset! (:pending-handoff run) id)
+(defn- receive-handoff! [manager run {:keys [mode envelope request-id]}]
+  (when-not (#{:lighting :live} mode)
+    (fail! :invalid-surface-mode "Unknown surface mode"))
+  (if (and (nil? request-id) (not (get-in @(:state manager) [:config :live :enabled?])))
+    ;; MIDI-only sessions have no companion to mirror.
     (apply-handoff! manager run mode envelope)
-    (when id (live-request! manager run id :handoff {:mode mode}))))
+    (send-handoff! manager run mode (or request-id (str (UUID/randomUUID)))
+                   #(apply-handoff! manager run mode envelope))))
 
 (defn- receive-recording! [manager run {:keys [command ack]} at]
   (let [{:keys [config recording previous-recording]} @(:state manager)
@@ -382,9 +494,7 @@
             (swap! (:state manager) update-in [:parameter-watch :skipped] (fnil conj []) diagnostic)
             (emit! manager run (assoc diagnostic :type :live/parameter-lost))))))))
 
-(defn- receive-response! [manager run {:keys [op response status-version time-ms round-trip-ms payload]}]
-  (when (and (= :handoff op) (#{:executed :rejected} (some-> (:status response) keyword)))
-    (swap! (:pending-handoff run) #(when-not (= % (:id response)) %)))
+(defn- receive-response! [manager run {:keys [op response status-version time-ms round-trip-ms payload disconnected?]}]
   (when (and (= :executed (:status response)) (#{:inspect :configure-destination} op))
     (if (= status-version @(:status-version run))
       (process-status! manager run (:result response) time-ms round-trip-ms op)
@@ -395,10 +505,29 @@
                           (swap! (:state manager) assoc :parameter-watch (:result response)))
       :describe-selected-parameter (remember-learned-parameter! manager run (:id payload) (:result response))
       nil))
+  (when (= :handoff op)
+    (let [kw #(if (string? %) (keyword %) %)
+          response (cond-> (update response :status kw) (get-in response [:error :code]) (update-in [:error :code] kw))]
+    (remember-handoff! manager (:id response) response)
+    ;; The companion refused or lost a handoff to Live: Tolglow takes the
+    ;; surface back, so both sides agree on lighting. A lost one also tells
+    ;; the companion, once.
+    (when (and (current-handoff? run)
+               (not= :executed (:status response)) (= :live (some-> (:mode payload) name keyword))
+               (= :live (get-in @(:state manager) [:config :live :mode]))
+               (= (:id response) (:last-handoff-id @(:state manager))))
+      (apply-handoff! manager run :lighting (some-> (:envelope! (run-callbacks run)) (apply [])))
+      (when (and (= :indeterminate (:status response)) (current-handoff? run))
+        (send-handoff! manager run :lighting)))
+    (when (and (#{:executed :rejected} (:status response)) (current-handoff? run))
+      (swap! (:pending-handoff run) #(when-not (= % (:id response)) %)))))
   (when (#{:place-in-arrangement :describe-selected-parameter :watch-parameters} op)
     (swap! (:state manager) assoc :last-execution response))
   (if (= :inspect op)
     (when-not (= :executed (:status response))
+      (when (and disconnected? (= status-version @(:status-version run)) (not (:capture-disconnected? @(:state manager))))
+        (swap! (:state manager) assoc :recording nil :previous-recording nil :capture-disconnected? true)
+        (emit! manager run {:type :live/capture-return-lost :reason :companion-disconnected}))
       (swap! (:state manager) assoc :last-error (:error response)))
     (emit! manager run (assoc response :type :live/execution :op op))))
 
@@ -411,10 +540,14 @@
     :live/forget-parameter (do (swap! (:state manager) update-in [:config :live :observed-parameters] dissoc (:id event))
                                (update-parameter-watchers! manager run))
     :live/midi (let [at (:time-ms event at)
-                     message (assoc (:event event) :source-id (get-in @(:state manager) [:config :live :source-id]) :time-ms at)]
+                     message (assoc (:event event) :source-id (get-in @(:state manager) [:config :live :source-id]) :time-ms at)
+                     capture-playback! (:capture-playback! (run-callbacks run))]
                  (when-not (= :tolglow-feedback (:origin message))
                    (midi/observe-midi! manager run message :live :live-playback at))
-                 (midi-control! manager run message))
+                 ;; Clip playback from a capture track (#680) belongs to the
+                 ;; show's capture decoder, never also to the pad mappings.
+                 (when-not (and capture-playback! (true? (capture-playback! message)))
+                   (midi-control! manager run message)))
     :live/run-clip (when-let [run-clip! (:run-clip! (run-callbacks run))] (run-clip! (:event event)))
     :live/parameter-device (when-let [device! (:parameter-device! (run-callbacks run))] (device! (:event event)))
     :live/acknowledgement (receive-ack! manager (:note event) (:ack event) (:envelope event))
@@ -426,7 +559,8 @@
 
 
 (defn- prepare-state [state _phase]
-  (assoc state :bridge (bridge (:config state)) :recording nil :previous-recording nil :parameter-watch nil))
+  (assoc state :bridge (bridge (:config state)) :recording nil :previous-recording nil :parameter-watch nil
+               :capture-disconnected? false))
 
 (defn- run-state []
   {:status-version (atom 0) :parameter-generation (atom nil) :setup-watchers? (atom false) :setup-mode? (atom false) :mirrored-pair (atom nil)
@@ -453,7 +587,10 @@
                   (reset! (:pending-handoff run) ::inspect-mode)
                   (reset! (:setup-mode? run) true)
                   (reset! (:next-poll run) 0)))
-    :stopping (release-held! manager run)))
+    :stopping (do (when (:live @(:resources run))
+                    (swap! (:state manager) assoc :recording nil :previous-recording nil)
+                    (emit! manager run {:type :live/capture-return-lost :reason :sync-stopped}))
+                  (release-held! manager run))))
 
 (defn- adapter [factory]
   {:defaults settings/defaults :normalize settings/normalize

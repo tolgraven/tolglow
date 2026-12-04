@@ -57,7 +57,7 @@
   human and system-owner sources. :live-midi is the Ableton bridge: Live
   arrangement playback is automated, while a performer's own Live input
   (origin :live-input) counts as a human surface."
-  #{:agent :auto :autopilot :event-subscriber :reactive :scheduler :timeline :live-clip :live-run-clip
+  #{:agent :auto :autopilot :event-subscriber :reactive :scheduler :timeline :live-clip :live-run-clip :live-capture-clip
     :live-device :live-midi :audio-return :spatial :spatial-cue :composition :knob :knob-candidate :scene-draft :sensor})
 
 (defn- adapter [source]
