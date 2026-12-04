@@ -1042,6 +1042,15 @@ After an optimized build, run `lein run -m tolglow.qa.performance-layout target/
 
 In **Perform → Live**, each running parameter has a **Source** action. Choose a registered waveform, enter its period in beats, bars or phrases (fractions such as `3/2` work), and set its phase and output range. Color, vector, integer and choice parameters keep their own value types. Grouped XYZ controls share one source editor with an axis selector. Changes apply to the selected running instance.
 
+Open **Beats × Cycles** in the source editor to choose how many cycles fit
+across a span of beats. Select the cell at **4** beats and **3** cycles for a
+period of **4/3 beats per cycle**. On a narrow screen, swipe across the grid
+for more beat columns. With a keyboard, tab into the grid, move with the arrow
+keys and press Enter or Space to select. **Attach LFO** or **Update LFO**
+commits the draft. **Cancel** discards it. You can still type a period and
+select beats, bars or phrases. Fractions such as `1/3` remain exact when you
+reopen the editor. For a Pulse, **Duty** sets the fraction of each cycle spent high.
+
 The knob still edits the base value. Editing the base or choosing **Use base value** temporarily gives it control, **Resume LFO** resumes the generator, and **Detach LFO** removes that binding. Source details also identify random controllers, live patches, Live automation, spatial inputs, response envelopes and fixture blocks when the server reports them.
 
 Manual controls use the available strip width. A running source adds an observed result to the strip. When several parameters are driven, the monitor selector switches between them. A steady signal still drives its chart. Using the manual base or encountering a source error removes the trace when that was the only driver. Its source controls remain available. A fixture block shows the native result for the fixture named above its chart. Its source editor can select a different fixture. When the rig has no matching fixtures, the monitor reports that state. Waveform selectors always preview the registered shape. These shape previews describe the selected waveform; time histories show samples from the show.

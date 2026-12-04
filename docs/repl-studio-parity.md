@@ -496,6 +496,24 @@ is rejected; use **Set priority** or `:instance/set-priority` for the whole
 layer. The remaining gap is a Push or OSC control surface for the hysteresis
 fields; both can still bind the waveform through the shared command.
 
+### Pick a running waveform's period
+
+In **Perform → Live → Source**, open **Beats × Cycles**. The **4** beat column
+and **3** cycle row enter `4/3` beats per cycle. **Attach LFO** or **Update
+LFO** sends the exact period through the typed `/api/modulation/bind` route.
+The REPL can submit the same binding with the current instance ID:
+
+```clojure
+(show/submit! runtime :modulation-bind
+  {:instance-id instance-id :param :level
+   :binding {:type :lfo :waveform :sine :period {:beats 4/3} :from 0.0 :to 1.0}})
+```
+
+`show/snapshot` reports the committed `:binding :period` in the instance's
+`:parameter-sources`. Studio reads the same fraction when the editor opens.
+To check the round trip, submit `4/3` from Studio and read it in the REPL,
+then bind `1/3` from the REPL and reopen **Source**. [Issue #473](https://github.com/tolgraven/tolglow/issues/473)
+
 ### Move a running waveform to another input or activation
 
 In an LFO's **Source** editor, **Destination** lists the free parameters of
