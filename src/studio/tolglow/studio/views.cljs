@@ -141,16 +141,30 @@
      [:span.nav-key {:aria-hidden true} shortcut]]))
 
 (defn- navigation-rail [current]
-  (r/with-let [observer (when (exists? js/ResizeObserver)
-                         (js/ResizeObserver.
-                          (fn [entries]
-                            (let [rail (.-target (aget entries 0))]
-                              (reveal-nav-link! (.querySelector rail "a[aria-current=page]"))))))
-               observe! (fn [rail]
-                          (when observer
-                            (.disconnect observer)
-                            (when rail (.observe observer rail))))]
-    [:nav {:aria-label "Studio views" :ref observe!}
+  (r/with-let [rail (volatile! nil)
+               reveal-current! (fn []
+                                 (when-let [element @rail]
+                                   (reveal-nav-link! (.querySelector element "a[aria-current=page]"))))
+               viewport (volatile! [(.-innerWidth js/window) (.-innerHeight js/window)])
+               viewport-resized! (fn []
+                                   (let [[old-width old-height] @viewport
+                                         width (.-innerWidth js/window)
+                                         height (.-innerHeight js/window)]
+                                     (vreset! viewport [width height])
+                                     ;; A coalesced width change can reset scrollLeft and report the original size.
+                                     (when (or (not= width old-width) (= height old-height))
+                                       (reveal-current!))))
+               observer (when (exists? js/ResizeObserver)
+                          (js/ResizeObserver. reveal-current!))
+               bind-rail! (fn [element]
+                            (vreset! rail element)
+                            (when observer
+                              (.disconnect observer)
+                              (when element (.observe observer element)))
+                            (if element
+                              (.addEventListener js/window "resize" viewport-resized!)
+                              (.removeEventListener js/window "resize" viewport-resized!)))]
+    [:nav {:aria-label "Studio views" :ref bind-rail!}
      (for [link pages/navigation]
        ^{:key (:route link)} [navigation-link current link])]))
 
