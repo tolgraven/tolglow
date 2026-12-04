@@ -122,8 +122,8 @@
               left (- (.-left link-box) (.-left rail-box))
               right (- (.-right link-box) (.-right rail-box))]
           (cond
-            (neg? left) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.floor left)))
-            (pos? right) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.ceil right)))))))))
+            (< left -0.5) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.floor left)))
+            (> right 0.5) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.ceil right)))))))))
 
 (defn- navigation-link [current {:keys [route label short-label icon shortcut]}]
   (let [current? (= route current)]
@@ -140,6 +140,20 @@
      [:span.nav-short {:aria-hidden true} (or short-label label)]
      [:span.nav-key {:aria-hidden true} shortcut]]))
 
+(defn- navigation-rail [current]
+  (r/with-let [observer (when (exists? js/ResizeObserver)
+                         (js/ResizeObserver.
+                          (fn [entries]
+                            (let [rail (.-target (aget entries 0))]
+                              (reveal-nav-link! (.querySelector rail "a[aria-current=page]"))))))
+               observe! (fn [rail]
+                          (when observer
+                            (.disconnect observer)
+                            (when rail (.observe observer rail))))]
+    [:nav {:aria-label "Studio views" :ref observe!}
+     (for [link pages/navigation]
+       ^{:key (:route link)} [navigation-link current link])]))
+
 (def ^:private sidebar-paths [[:ui :view] [:connection :connected?] [:show :status :output :type]])
 
 (defn- sidebar [db]
@@ -147,9 +161,7 @@
     [:aside.sidebar
      [:a.brand {:href (nav/href :home) :aria-label "Tolglow studio home"}
       [:span.brand-mark "t" [:span "g"]] [:span "tolglow" [:small "LIGHT IN MOTION"]]]
-     [:nav {:aria-label "Studio views"}
-      (for [link pages/navigation]
-        ^{:key (:route link)} [navigation-link (:view ui) link])]
+     [navigation-rail (:view ui)]
      [:div.sidebar-bottom
       [:div.connection [:i#connection-dot {:class (if (:connected? connection) "connected" "failed")}]
        [:span#connection-label (if (:connected? connection) "Studio connected" "Connecting to studio")]]

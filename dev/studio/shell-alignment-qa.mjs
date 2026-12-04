@@ -108,6 +108,13 @@ async function verifyPhoneNavigation(page, id, report) {
   await current(debug, '/debug');
   await page.goto(origin + '/debug');
   await current(debug, '/debug');
+  if (id === 'phone-320') {
+    const phone = page.viewportSize();
+    await page.setViewportSize({width: 1024, height: 768});
+    await current(debug, '/debug');
+    await page.setViewportSize(phone);
+    await current(debug, '/debug');
+  }
 }
 
 async function verify(page, id, width) {
