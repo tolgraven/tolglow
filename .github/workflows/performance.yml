@@ -104,13 +104,18 @@ jobs:
           remaining=$(( PROFILE_DEADLINE - $(date +%s) ))
           rc=0
           if (( remaining > 0 )); then
+            timeout_log=$(mktemp)
+            trap 'rm -f "$timeout_log"' EXIT
             printf '%s\tstarted\t%s\t\t\n' "$workload" "$(date -u +%FT%TZ)" >> "$timings"
             SECONDS=0
             # Kill the group at the deadline, including children holding a log pipe.
-            timeout --verbose --signal=KILL "${remaining}s" "$@" || rc=$?
+            # Keep the timer diagnostic separate from the workload's stderr.
+            timeout --verbose --signal=KILL "${remaining}s" \
+              bash -c 'exec "$@" 2>&3 3>&-' bash "$@" 3>&2 2>"$timeout_log" || rc=$?
+            cat "$timeout_log" >&2
             if (( rc == 0 )); then
               status=completed
-            elif (( rc == 137 && SECONDS >= remaining )); then
+            elif (( rc == 137 )) && [[ $(<"$timeout_log") == *KILL* ]]; then
               rc=124
               status=timed_out
             else
