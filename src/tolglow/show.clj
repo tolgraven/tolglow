@@ -5983,7 +5983,11 @@
   Linked knobs: on Push 3 bind a captured encoder with :encoder-bindings
   {id {:target :knob :knob-id k}}; on Push 2 set :knob-page {:button cc
   :knob-ids [k ...]} to toggle the track encoders onto up to eight knobs;
-  its button is lit while the page is shown."
+  its button is lit while the page is shown.
+  To edit an attached LFO's period, hold its parameter encoder and press the
+  free Fixed Length button on Push 2 or the captured Right button on a Push 3
+  with a supported layout and display. Select a pad, then press the button
+  again to apply. Set :period-button false to disable the picker."
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
   (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])]
@@ -6011,13 +6015,19 @@
             knob-page (when (and (= :push-2 kind) (contains? options :knob-page))
                         (push-knobs/push-2-encoder-overlay (:knob-page options) options))
             options (cond-> options (= :push-3 kind) push-knobs/push-3-options)
+            period-button (case kind
+                            :push-2 (push-2-surface/period-button! options)
+                            :push-3 (push-3-surface/period-button! options)
+                            nil)
+            options (cond-> options
+                      (#{:push-2 :push-3} kind) (assoc :period-button (or period-button false)))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
             push-3-grid? (and (= :push-3 kind) (some? (:cue-grid options)))
             _ (when push-3-grid? (push-3-surface/validate-options! options))
             ;; Push 2 surface parts (#706): cue grid, knob page LED, Capture button.
             push-2-surface? (and (= :push-2 kind) (push-2-surface/surface? options))
             push-2-grid? (and push-2-surface? (some? (push-2-surface/grid-options options)))
-            push-period? (and (#{:push-2 :push-3} kind) (some? (:period-button options)))
+            push-period? (some? period-button)
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))

@@ -490,8 +490,7 @@
     (try
       (let [{:keys [instance-id]} (finish! (enqueue! {:op :cue/launch :cue-id :wash}))
             target {:instance-id instance-id :param :level}
-            device (show/connect-device! rt :push-2 {:session-id "period-picker" :period-button :fixed-length
-                                                    :midi midi :schedule! nil})
+            device (show/connect-device! rt :push-2 {:session-id "period-picker" :midi midi :schedule! nil})
             {:keys [model! dispatch!]} (:options device)
             source #(period-picker/source (model!) target)
             entry #(get-in (model!) [:instances instance-id :parameter-bindings :level :binding])
@@ -509,20 +508,22 @@
           (is (= :accepted (:status (finish! completion))))
           (is (= expected (entry)))
           (is (ratio? (get-in (source) [:period :beats])))
+          (is (= {:beats 1/3}
+                 (get-in (show/snapshot rt) [:instances 0 :parameter-sources :level :sources 0 :binding :period])))
           (is (= :stale-source (get-in (finish! (:completion (pick! opened))) [:details :reason]))))
         (let [opened (source)
               replacement (assoc saw :waveform :triangle :period {:bars 1} :phase 3/8)
               replace-receipt (bind! replacement)
               edit-receipt (:completion (pick! opened))]
           (is (= :accepted (:status (finish! replace-receipt))))
-          (is (= :stale-source (get-in @edit-receipt [:details :reason])))
+          (is (= :stale-source (get-in (deref edit-receipt 1000 ::missing) [:details :reason])))
           (is (= {:bars 1} (:period (source))))
           (is (= :triangle (:waveform (entry)))))
         (let [opened (source)
               detach-receipt (enqueue! :modulation-unbind target)
               edit-receipt (:completion (pick! opened))]
           (is (= :accepted (:status (finish! detach-receipt))))
-          (is (= :no-source (get-in @edit-receipt [:details :reason])))
+          (is (= :no-source (get-in (deref edit-receipt 1000 ::missing) [:details :reason])))
           (is (nil? (source)))
           (is (nil? (entry)))))
       (finally (show/stop! rt)))))

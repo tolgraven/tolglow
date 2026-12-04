@@ -279,15 +279,18 @@
 (defn with-staging
   "Add held-pad staging to a translated Push profile. Translate returns
   stage events with cue coordinates and the device's encoder identity."
-  [{:keys [input feedback ack reconcile stop reset-model] :as profile} translate {:keys [parameter-ids] :as options}]
+  [{:keys [input feedback ack reconcile stop reset-model stale-input] :as profile}
+   translate {:keys [parameter-ids period-input?] :as options}]
   (assoc profile
          :fence-captured-commands? true
          :unique-command-prefix? true
          :input (fn [state event model envelope]
                   (let [{:keys [state] :as observed} (observe-stage state model)
-                        result (or (when-let [normalized (translate state event model)]
-                                     (event-result state model normalized envelope options))
-                                   (input state event model envelope))]
+                        result (if (and (::stage state) period-input? (period-input? event))
+                                 {:state (if stale-input (stale-input state event envelope) state)}
+                                 (or (when-let [normalized (translate state event model)]
+                                       (event-result state model normalized envelope options))
+                                     (input state event model envelope)))]
                     (settle-stage (merge observed result))))
          :ack (fn [state command receipt]
                 (cond
