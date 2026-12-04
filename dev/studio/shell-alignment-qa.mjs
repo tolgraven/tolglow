@@ -114,6 +114,15 @@ async function verifyPhoneNavigation(page, id, report) {
     await current(debug, '/debug');
     await page.setViewportSize(phone);
     await current(debug, '/debug');
+
+    await page.evaluate(() => document.documentElement.style.setProperty('--studio-nav-inset', '34px'));
+    await current(debug, '/debug');
+    const safeArea = await nav.evaluate(rail => ({
+      clearance: innerHeight - rail.getBoundingClientRect().bottom,
+      clientHeight: rail.clientHeight, scrollHeight: rail.scrollHeight
+    }));
+    assert.ok(safeArea.clearance >= 34, id + ' bottom safe-area clearance');
+    assert.equal(safeArea.scrollHeight, safeArea.clientHeight, id + ' no vertical nav overflow');
   }
 }
 

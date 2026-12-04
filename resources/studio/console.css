@@ -296,8 +296,13 @@
   .workspace { margin-left: 72px; }
 }
 @media (max-width: 600px) {
+  :root {
+    --studio-nav-inset: max(4px,env(safe-area-inset-bottom));
+    --studio-nav-height: calc(63px + var(--studio-nav-inset));
+  }
+  .workspace { padding-bottom: calc(var(--studio-nav-height) + 1px); }
   .workspace main { padding-inline: 8px; }
-  .sidebar { padding-inline: 4px; }
+  .sidebar { height: var(--studio-nav-height); padding: 0 4px var(--studio-nav-inset); }
   .sidebar nav {
     display: grid;
     grid-template-columns: none;
