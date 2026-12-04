@@ -252,12 +252,12 @@ async function checkRingsOverlay(page, card, where) {
   if (where === 'narrow-phone detail') await overlay.evaluate(panel => panel.scrollIntoView({block: 'center'}));
   const knobs = await overlay.evaluate(panel => [...panel.querySelectorAll('[role=slider]')].map(k => {
     const b = k.getBoundingClientRect(), hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-    return {w: b.width, mine: Boolean(hit && panel.contains(hit))};
+    return {w: b.width, mine: hit?.closest('[role=slider]') === k};
   }));
   assert.equal(knobs.length, 4, `${where}: one knob per ring`);
   for (const knob of knobs) {
     assert.ok(knob.w >= 32, `${where}: ring knobs keep a usable size`);
-    assert.ok(knob.mine, `${where}: the overlay takes presses on its knobs`);
+    assert.ok(knob.mine, `${where}: a press reaches its expanded knob`);
   }
   return async (path) => {
     if (path) await card.screenshot({path});
