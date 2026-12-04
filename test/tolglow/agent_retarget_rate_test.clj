@@ -271,6 +271,7 @@
         (testing "a third authored move is refused and continuation stays free"
           (let [rejected (knob-at! runtime 375 "agent-a" "extra" knob-id {:op "nudge" :delta -0.5})]
             (is (= [:rejected :rate-limited] ((juxt :status :code) rejected)))
+            (is (= "extra" (:command-id rejected)))
             (is (= (limit-context left 0) (select-keys (:details rejected) [:destination :bar :limit]))))
           (is (= 0.8 (:value (knob-state runtime knob-id))))
           (is (= :accepted (:status (turn! 425 "agent-a" "same-exhausted" 0.8))))
@@ -301,6 +302,7 @@
           (is (= [:rejected :rate-limited] ((juxt :status :code) rejected)))
           (is (= (limit-context left 0) (select-keys (:details rejected) [:destination :bar :limit])))
           (is (= links (:links (knob-state runtime knob-id))))
+          (is (= :accepted (:status (knob! 375 "same-link" {:op "link" :link (level-envelope-link 2)}))))
           (show/tick! runtime 775)
           (is (= [191 0] @frame) "The admitted two-beat envelope still has its rate")
           (show/tick! runtime 1225)
@@ -320,7 +322,7 @@
         (is (= :accepted (:status (set-at! runtime 125 "agent-a" "right-first" right :level 0.2))))
         (is (= :accepted (:status (set-at! runtime 225 "agent-b" "right-second" right :level 0.4))))
         (let [before (knob-state runtime knob-id)
-              rejected (knob-at! runtime 325 "agent-a" "both-links" knob-id {:op "set" :value 0.8})]
+              rejected (knob-at! runtime 325 "agent-a" "both-links" knob-id {:op "set" :value 0.45})]
           (is (= [:rejected :rate-limited] ((juxt :status :code) rejected)))
           (is (= (limit-context right 0) (select-keys (:details rejected) [:destination :bar :limit])))
           (is (= before (knob-state runtime knob-id)))
@@ -350,5 +352,11 @@
             (is (not= left restored))
             (is (some? (launch! runtime 350 :right)))
             (show/tick! runtime 725)
-            (is (= [255 0] @frame) "The restored launch finishes its move and the later launch stays untouched"))))
+            (is (= [255 0] @frame) "The restored launch finishes its move and the later launch stays untouched")
+            (let [{:keys [history history-order]} (get-in @(:state runtime) [:model :control])
+                  source (some (fn [id]
+                                 (let [{:keys [op instance-id param source]} (get-in history [id :command])]
+                                   (when (and (= :param/set op) (= restored instance-id) (= :level param)) source)))
+                               (rseq history-order))]
+              (is (= {:adapter :agent :session-id "agent-a"} (select-keys source [:adapter :session-id])))))))
       (finally (show/stop! runtime)))))
