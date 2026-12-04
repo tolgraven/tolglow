@@ -1,0 +1,468 @@
+{
+  "revision": "459916a3cf212eaf8b2553f4df10fcd1f73b1c32",
+  "paired": "dde534b4618eab0747e04ef53177df9b087c9127",
+  "mainJsSha256": "8add030da76452d503786ff44f53d111c3f404c49e85ec36f576d12a6d2c5201",
+  "version": "27.2",
+  "platform": "Linux WPE WebKit via Playwright, synthetic cancelable DOM events",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+  "heldBeforeRelease": 1,
+  "transport": [
+    "client-handshake",
+    "upstream-handshake",
+    "browser-acknowledged-projection",
+    "active-connection-terminated",
+    "offline-upgrade-rejected",
+    "reconnect-admitted-with-server-messages-held",
+    "client-handshake",
+    "browser-resubscribed-before-release",
+    "upstream-handshake",
+    "server-messages-released",
+    "browser-acknowledged-projection",
+    "active-connection-terminated",
+    "reconnect-admitted-without-holding-messages",
+    "client-handshake",
+    "upstream-handshake",
+    "browser-acknowledged-projection"
+  ],
+  "views": [
+    {
+      "label": "initial-connected",
+      "bars": 8,
+      "ready": true,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 8.828125,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    },
+    {
+      "label": "zoomed-connected",
+      "bars": 4,
+      "ready": true,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 17.65625,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    },
+    {
+      "label": "socket-lost",
+      "bars": 4,
+      "ready": false,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 17.65625,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    },
+    {
+      "label": "reopened-awaiting-full",
+      "bars": 4,
+      "ready": false,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 17.65625,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    },
+    {
+      "label": "synchronized",
+      "bars": 4,
+      "ready": true,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 17.65625,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    },
+    {
+      "label": "fresh pinch accepted",
+      "bars": 2,
+      "ready": true,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 35.3125,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    },
+    {
+      "label": "reverse accepted",
+      "bars": 4,
+      "ready": true,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 17.65625,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    },
+    {
+      "label": "touch accepted",
+      "bars": 2,
+      "ready": true,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 35.3125,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    },
+    {
+      "label": "resynchronized without holding messages",
+      "bars": 2,
+      "ready": true,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 35.3125,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    },
+    {
+      "label": "final accepted",
+      "bars": 4,
+      "ready": true,
+      "width": 565,
+      "centerPx": 1,
+      "ppb": 17.65625,
+      "scrollX": 0,
+      "scrollY": 0,
+      "scale": 1
+    }
+  ],
+  "reports": [
+    {
+      "label": "ordinary wheel",
+      "events": [
+        {
+          "type": "wheel",
+          "constructor": "WheelEvent",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "connected ctrl-wheel",
+      "events": [
+        {
+          "type": "wheel",
+          "constructor": "WheelEvent",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "start while connected",
+      "events": [
+        {
+          "type": "gesturestart",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "interrupted pinch",
+      "events": [
+        {
+          "type": "gesturechange",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gestureend",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "offline Safari-shaped pinch",
+      "events": [
+        {
+          "type": "gesturestart",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gesturechange",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gestureend",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "offline touch-shaped pinch",
+      "events": [
+        {
+          "type": "touchstart",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "touchmove",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "touchend",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "offline ctrl-wheel",
+      "events": [
+        {
+          "type": "wheel",
+          "constructor": "WheelEvent",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "awaiting snapshot ctrl-wheel",
+      "events": [
+        {
+          "type": "wheel",
+          "constructor": "WheelEvent",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "awaiting snapshot fresh gesture start",
+      "events": [
+        {
+          "type": "gesturestart",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "old gesture after resync",
+      "events": [
+        {
+          "type": "gesturechange",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gestureend",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "fresh Safari-shaped pinch",
+      "events": [
+        {
+          "type": "gesturestart",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gesturechange",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gestureend",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "fresh Safari-shaped reverse",
+      "events": [
+        {
+          "type": "gesturestart",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gesturechange",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gestureend",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "fresh touch-shaped pinch",
+      "events": [
+        {
+          "type": "touchstart",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "touchmove",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "touchend",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "start before unattended reconnect",
+      "events": [
+        {
+          "type": "gesturestart",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "old gesture with no events during reconnect",
+      "events": [
+        {
+          "type": "gesturechange",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gestureend",
+          "constructor": "Event",
+          "prevented": false,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    },
+    {
+      "label": "fresh pinch after unattended reconnect",
+      "events": [
+        {
+          "type": "gesturestart",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gesturechange",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        },
+        {
+          "type": "gestureend",
+          "constructor": "Event",
+          "prevented": true,
+          "trusted": false,
+          "cancelable": true
+        }
+      ]
+    }
+  ],
+  "posts": [
+    {
+      "operation": "timeline/zoom",
+      "steps": 1
+    },
+    {
+      "operation": "timeline/zoom",
+      "steps": 1
+    },
+    {
+      "operation": "timeline/zoom",
+      "steps": -1
+    },
+    {
+      "operation": "timeline/zoom",
+      "steps": 1
+    },
+    {
+      "operation": "timeline/zoom",
+      "steps": -1
+    }
+  ],
+  "responses": [
+    200,
+    200,
+    200,
+    200,
+    200
+  ],
+  "pageErrors": []
+}
