@@ -193,17 +193,20 @@
       (cond-> model (empty? (get-in model [:event-subscribers :holds])) (update :event-subscribers dissoc :holds)))
     (update model :event-subscribers dissoc :holds)))
 
+(defn- find-hold [model destination blocks?]
+  (let [k (destination-key destination)
+        current (holds model)]
+    (if (and (= :instance (:target k)) (:instance-id k))
+      (some (fn [[hk hold]] (when (and (= (:instance-id k) (:instance-id hk)) (blocks? hold)) hold))
+            (sort-by (comp pr-str key) current))
+      (when-let [hold (get current k)] (when (blocks? hold) hold)))))
+
 (defn holding
   "The hold that keeps agents off destination at beat b, or nil. An instance
   destination with no parameter (ending an instance) is held by any hold on
   that instance."
   [model destination b]
-  (let [k (destination-key destination)
-        current (holds model)]
-    (if (and (= :instance (:target k)) (:instance-id k))
-      (some (fn [[hk hold]] (when (and (= (:instance-id k) (:instance-id hk)) (covers? model hold b)) hold))
-            (sort-by (comp pr-str key) current))
-      (when-let [hold (get current k)] (when (covers? model hold b) hold)))))
+  (find-hold model destination #(covers? model % b)))
 
 (defn- ended? [before after]
   (or (nil? after) (and (= :releasing (:phase after)) (not= :releasing (:phase before)))))
@@ -228,6 +231,12 @@
   before this beat is refused; a later one is checked again when due."
   [model hold]
   (if (touched? hold) (grace-end model (beat model)) (until-beat model hold)))
+
+(defn admission-hold
+  "The hold that rules out an agent's due beat at admission. For an instance
+  end, check the earliest possible end of every hold on that instance."
+  [model destination due]
+  (find-hold model destination #(< due (known-end model %))))
 
 (defn refusal
   "ex-info data for an agent write a hold refuses."
