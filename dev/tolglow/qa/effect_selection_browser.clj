@@ -36,7 +36,6 @@
                                       :schedule! nil
                                       :layout {:buttons {:solo {:channel 0 :controller 61}
                                                          :mute {:channel 0 :controller 60}}}
-                                      :button-bindings {:solo :effect-selection/solo :mute :effect-selection/mute}
                                       :transport {:open! (fn [receive!] (reset! receiver receive!) :midi)
                                                   :send! (fn [_ _]) :close! (fn [_])}
                                       :display {:device :push-3 :input :view :open! (constantly :display)

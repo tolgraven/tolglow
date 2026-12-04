@@ -9,7 +9,9 @@
             [tolglow.compiler :as compiler]
             [tolglow.composition :as composition]
             [tolglow.persistence :as persistence]
-            [tolglow.show :as show]))
+            [tolglow.show :as show]
+            [tolglow.surface.push-2 :as push-2]
+            [tolglow.surface.push-3 :as push-3]))
 
 (defn- submit [model payload]
   (control/apply-command model (merge {:command-id (str "test:" (:revision model))
@@ -280,14 +282,12 @@
               display {:device kind :input :view :open! (constantly :display)
                        :render! (fn [_ view] (reset! displayed view)) :close! (fn [_])}
               options (merge {:session-id "selection" :schedule! nil :display display :transport transport}
-                             (case kind
-                               :push-2 {:effect-selection? true}
-                               :push-3 (cond-> {:user-mode? true :expression-mode expression
-                                               :layout {:buttons {:solo {:channel 0 :controller 61}
-                                                                  :mute {:channel 0 :controller 60}}}
-                                               :button-bindings {:solo :effect-selection/solo :mute :effect-selection/mute}}
-                                         (= :mpe expression) (assoc :zone {:manager-channel 0 :member-channels [1 2 3]}
-                                                                    :mpe-note-cells {36 [0 0]}))))
+                             (when (= :push-3 kind)
+                               (cond-> {:user-mode? true :expression-mode expression
+                                        :layout {:buttons {:solo {:channel 0 :controller 61}
+                                                           :mute {:channel 0 :controller 60}}}}
+                                 (= :mpe expression) (assoc :zone {:manager-channel 0 :member-channels [1 2 3]}
+                                                            :mpe-note-cells {36 [0 0]}))))
               ready! #(when (= :push-2 kind)
                         (doseq [index (range 128)]
                           (@receiver (assoc (push-2-codec/palette-write 0 index [0 0 0 0]) 6 4))))
@@ -344,8 +344,53 @@
                 (is (= ["0:1"] (included!)) "A plain press also follows an additive show default")
                 (is (= :accepted (:status (studio! (operation :solo "0:1")))))
                 (is (= :accepted (:status (studio! {:op :instance/end :instance-id "0:3"}))))
-                (session/refresh! device)
+                (let [before (:revision (snapshot))]
+                  (input! 61 127 0)
+                  (is (= before (:revision (snapshot))) "A press against the retired display target sends no command"))
                 (is (= ["0:2" "0:1"] (included!)))
                 (is (= (pop baseline) (params!)))
-                (is (= [64 128 0 64] (dmx!)))))
+                (is (= [64 128 0 64] (dmx!)))
+                (is (= :accepted (:status (studio! {:op :instance/end :instance-id "0:1"}))))
+                (session/refresh! device)
+                (is (= "0:2" (:instance-id @displayed)))
+                (input! 61 127 0)
+                (is (= {:soloed? true :muted? false :suppressed-by nil} (:effect-selection @displayed))
+                    "A fresh press acts on the newly displayed effect")))
             (finally (show/stop! runtime))))))))
+
+(deftest automatic-push-selection-respects-existing-button-assignments
+  (let [model (three-effects)
+        press (fn [profile status cc]
+                (let [state (cond-> (:initial-state profile) (= :push-2 (:id profile)) (assoc :ready? true))]
+                  ((:input profile) state ((get profile :decode identity) [status cc 127])
+                   model {:command-id "button" :time-ms 0})))
+        commands (fn [profile status cc] (:commands (press profile status cc)))
+        push-3-options {:user-mode? true :expression-mode :poly-aftertouch
+                        :layout {:buttons {:solo {:channel 0 :controller 61}
+                                           :mute {:channel 0 :controller 60}
+                                           :other {:channel 0 :controller 65}}}}]
+    (testing "Push 2 claims each unassigned button independently"
+      (let [profile (push-2/profile {:capture-button 61})]
+        (is (= "button" (get-in (press profile 0xb0 61) [:state :tolglow.surface.push/capture :id])))
+        (is (= :mute (:control (first (commands profile 0xb0 60))))))
+      (is (empty? (commands (push-2/profile {:effect-selection? false}) 0xb0 61))))
+    (testing "Push 3 respects an existing binding and a remapped Solo"
+      (let [profile (push-3/profile (assoc push-3-options :button-bindings {:solo :blackout :other :effect-selection/solo}))]
+        (is (= :blackout/set (:op (first (commands profile 0xb0 61)))))
+        (is (= :solo (:control (first (commands profile 0xb0 65)))))
+        (is (= :mute (:control (first (commands profile 0xb0 60))))))
+      (let [profile (push-3/profile (assoc push-3-options :capture-button :solo))]
+        (is (= "button" (get-in (press profile 0xb0 61) [:state :tolglow.surface.push/capture :id])))
+        (is (= :mute (:control (first (commands profile 0xb0 60))))))
+      (let [profile (push-3/profile (assoc push-3-options :effect-selection? false
+                                          :button-bindings {:other :effect-selection/solo}))]
+        (is (empty? (commands profile 0xb0 61)))
+        (is (empty? (commands profile 0xb0 60)))
+        (is (= :solo (:control (first (commands profile 0xb0 65)))))))
+    (testing "A named MPE member-channel capture remains on the expression lane"
+      (let [profile (push-3/profile (-> push-3-options
+                                        (assoc :expression-mode :mpe :zone {:manager-channel 0 :member-channels [1 2 3]}
+                                               :mpe-note-cells {36 [0 0]})
+                                        (assoc-in [:layout :buttons :solo :channel] 1)))]
+        (is (empty? (commands profile 0xb1 61)))
+        (is (= :mute (:control (first (commands profile 0xb0 60)))))))))

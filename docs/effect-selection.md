@@ -86,16 +86,21 @@ Solo** from the committed show state. Solo and Mute can appear together for an
 effect that is selected by both. Use Studio's layer and category rows for group
 selection.
 
-- **Push 2**. Set `:effect-selection? true` when connecting. This reserves the
-  dedicated Mute and Solo buttons (CC 60 and 61, respectively).
+- **Push 2**. The dedicated Mute and Solo buttons (CC 60 and 61, respectively)
+  work on the normal Tolglow connection when they are free. An existing button
+  assignment keeps priority. Set `:effect-selection? false` to opt out.
 - **Push 3**. Capture your chosen User Mode buttons in `:layout :buttons`, then
-  bind their IDs in `:button-bindings`. For example, use
+  name them `:solo` and `:mute` to use the defaults when those names are free.
+  To remap, bind captured IDs in `:button-bindings`. For example, use
   `{:my-solo :effect-selection/solo :my-mute :effect-selection/mute}` for the
   captured IDs `:my-solo` and `:my-mute`. MPE uses fixed control channels outside
   the member zone. Use the profile's Shift button or explicitly bind a captured
-  button to `:shift`.
+  button to `:shift`. Set `:effect-selection? false` to disable automatic
+  bindings while keeping explicit assignments.
 
-Disconnecting drops the controller's held buttons and leaves committed Solo
+If the displayed effect ends before a button press, the press sends no command.
+Once the view updates, a fresh press acts on the effect now shown. Disconnecting
+drops the controller's held buttons and leaves committed Solo
 and Mute in place. Reconnecting starts with the configured defaults. Push 2's
 addresses are source-derived. Push 3 uses the connected layout. The captures
 below exercise injected MIDI and display transports, and physical gestures
@@ -135,6 +140,7 @@ restore. Commands with `:additive? false` and with the field omitted verify
 that a preceding additive action has no effect on later commands. The Push
 replay runs the same show owner with a Studio source and captured Push 2,
 Push 3 User Mode and Push 3 MPE inputs. It checks repeated presses, Shift
-release, selection feedback, disconnect and reconnect, removal of the
-selected effect, and ordered parameter and DMX values.
+release, selection feedback, disconnect and reconnect, removal of the selected
+effect before and after refreshing the display, and ordered parameter and DMX
+values.
 [Replay and lifecycle tests](../test/tolglow/effects/selection_test.clj)

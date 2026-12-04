@@ -642,7 +642,11 @@
         vector-encoders (when (some? (:vector-encoders options)) (validate-vector-encoders! options))
         history-button (history-button! options)
         timeline-encoder (timeline-encoder! options)
-        afterglow-options (cond-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder)
+        reserved (into (hash-set (:capture-button options) history-button
+                                 (:cancel-button staging-config) (:undo-button staging-config))
+                       (concat (keys buttons) (:buttons vector-encoders)))
+        afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder)
+                                      (assoc :effect-selection-reserved-buttons reserved))
                             timeline-encoder (bind-timeline-encoder timeline-encoder))]
     (cond-> (push/isolate own-keys (push-3/profile afterglow-options))
       vector-encoders

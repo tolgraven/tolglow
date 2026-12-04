@@ -5,7 +5,7 @@
   selection are device-independent (tolglow.surface.cue-grid,
   tolglow.surface.push), the same code the Push 3 mapping runs.
 
-  Each part is opt-in and every control it does not claim behaves as before.
+  Each part claims only its assigned controls.
   - :cue-grid {:buttons {cc action} :columns n} (#545), or the older
     :active-cue-grid? true with default-buttons: Select and Reorder pad modes
     over the running launches, paged by the committed surface window, with
@@ -18,8 +18,8 @@
     linked-knob page is on the track encoders.
   - :capture-button cc (#671): a press runs the host's :capture! once,
     outside the session lock.
-  - :effect-selection? true (#532): Solo and Mute toggle the selected launch.
-    Hold Shift to add or remove it from the current selection.
+  - Solo and Mute toggle the selected launch when those buttons are free.
+    Hold Shift to add or remove it. :effect-selection? false opts out.
   - :vector-encoders true or {:linger-ms n :buttons [cc x8] :leds {...}}
     (#813): touching the track encoder of a ring, XY or XY+Z vector spreads
     its components over consecutive track encoders, even over a full bank
@@ -205,18 +205,14 @@
   which keep their profile use while the grid is closed); the knob page
   and Capture buttons are free and distinct from the grid's, and so are
   the vector takeover's LED buttons. Returns {:grid :capture :knob-button
-  :vectors :history-button :timeline-encoder}."
+  :vectors :history-button :timeline-encoder :selection-ccs}."
   [{:keys [knob-page capture-button cue-variations? timeline-zoom-encoder encoder-overlay effect-selection?] :as options}]
   (let [grid (grid-options options)
         {:keys [buttons columns]} grid
         knob-button (:button knob-page)
-        selection-ccs (when effect-selection? (set (keys push-2/effect-selection-controls)))
-        taken (cond-> (into (hash-set 49 57 59 (modifier-cc options)) selection-ccs)
+        taken (cond-> (hash-set 49 57 59 (modifier-cc options))
                 (:staged-cue-launch options) (into #{118 119}))
         cc? #(and (integer? %) (<= 0 % 127))]
-    (when (some #(contains? selection-ccs %) [knob-button (:button encoder-overlay) (modifier-cc options)])
-      (throw (ex-info "Push 2 Solo and Mute need their dedicated button CCs free"
-                      {:push-2/error :conflicting-effect-selection-buttons})))
     (when (and (some? (:staged-cue-launch options))
                (not (or (false? (:staged-cue-launch options))
                         (and (true? (:staged-cue-launch options))
@@ -251,19 +247,23 @@
                      (true? cue-variations?) (into #{50 58}))
           vectors (vector-options options reserved)
           history-button (history-button! options (into (hash-set capture-button knob-button)
-                                                        (concat (keys buttons) (:buttons vectors) selection-ccs)))
+                                                        (concat (keys buttons) (:buttons vectors))))
           timeline-encoder (timeline-encoder! timeline-zoom-encoder
                                               (into (into profile-ccs reserved)
-                                                    (concat (:buttons vectors) [history-button (:button encoder-overlay)])))]
+                                                    (concat (:buttons vectors) [history-button (:button encoder-overlay)])))
+          occupied (into reserved (concat (:buttons vectors) [history-button timeline-encoder (:button encoder-overlay)]))
+          selection-ccs (when-not (false? effect-selection?)
+                          (into #{} (remove occupied) (keys push-2/effect-selection-controls)))]
       {:grid grid :capture capture-button :knob-button knob-button
-       :vectors vectors :history-button history-button :timeline-encoder timeline-encoder})))
+       :vectors vectors :history-button history-button :timeline-encoder timeline-encoder
+       :selection-ccs selection-ccs})))
 
 (defn surface?
   "Whether these Push 2 options need this namespace's profile."
   [options]
   (boolean (or (not (false? (:history-button options)))
                (not (false? (:timeline-zoom-encoder options)))
-               (:effect-selection? options)
+               (not (false? (:effect-selection? options)))
                (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
                (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))
@@ -702,11 +702,12 @@
   Afterglow active cue grid is never enabled; :cue-grid or :active-cue-grid?
   runs the Tolglow grid instead."
   [options]
-  (let [{:keys [grid capture knob-button vectors history-button timeline-encoder]} (validate-options! options)
+  (let [{:keys [grid capture knob-button vectors history-button timeline-encoder selection-ccs]} (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
-        afterglow-options (cond-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
-                                         :history-button :timeline-zoom-encoder)
+        afterglow-options (cond-> (-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
+                                             :history-button :timeline-zoom-encoder)
+                                      (assoc :effect-selection-buttons selection-ccs))
                             grid (assoc :pad-overlay (pad-overlay grid-config (:pad-overlay options)))
                             timeline-encoder (update :encoder-overlay timeline-overlay timeline-encoder))]
     (cond-> (push/isolate own-keys (push-2/profile afterglow-options))
