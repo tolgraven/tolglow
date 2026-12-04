@@ -1171,8 +1171,30 @@
                            (false? answer) :operator-rejected
                            :else :sent)})))
 
+(defn- with-rate-session [transport f]
+  (let [failure (volatile! nil)
+        close! (:close! transport)]
+    (with-session (assoc transport :close!
+                         (fn [handle]
+                           (try (close! handle)
+                                (catch Throwable close-error
+                                  (if-let [primary @failure]
+                                    ;; Keep the error that interrupted the measurement or restoration first.
+                                    (when-not (identical? primary close-error)
+                                      (.addSuppressed ^Throwable primary close-error))
+                                    (throw close-error))))))
+      (fn [send! elapsed received]
+        (try (f send! elapsed received)
+             (catch Throwable error
+               (vreset! failure error)
+               (throw error)))))))
+
+(defn- rate-error-data [^Throwable error stage]
+  (cond-> (assoc (error-data error) :stage stage)
+    (seq (.getSuppressed error)) (assoc :suppressed (mapv error-data (.getSuppressed error)))))
+
 (defn- rate-burst! [transport {:keys [request reply?]} period-ms total-ms message-fn]
-  (with-session transport
+  (with-rate-session transport
     (fn [send! elapsed received]
       (let [start (elapsed) n (volatile! 0) durations (transient []) probe-at (volatile! nil)]
         (while (< (- (elapsed) start) total-ms)
@@ -1199,62 +1221,71 @@
                            :else {:verdict :not-exercised})})))))
 
 
+(defn- measure-display-rates!
+  [{:keys [transport extender? rates-hz seconds alternation-ms operator]
+    :or {rates-hz [10 25 50] seconds 5 alternation-ms 20}} white]
+  (let [probe-id (if extender? :x-touch-ext/firmware :x-touch/firmware)
+        latency #(select-keys % [:verdict :elapsed-ms])
+        probe-firmware! #(probe! probe-id {:transport transport})
+        run #(rate-burst! transport (get probes probe-id) %1 (* 1000 seconds) %2)
+        stage (volatile! :before)
+        measured (volatile! {:text []})]
+    (try
+      (vswap! measured assoc :before (probe-firmware!))
+      (vreset! stage :text)
+      (doseq [hz rates-hz]
+        (let [text (run (/ 1000.0 hz)
+                        (fn [n] (xt-codec/text extender? 0 0 (format "%-56s" (str "Tolglow rate " hz " Hz #" n)))))
+              after-text (probe-firmware!)]
+          (vswap! measured update :text conj
+                  (assoc text :requested-hz hz :probe-after (latency after-text)))))
+      (vreset! stage :alternation)
+      (let [alternation (run alternation-ms
+                             (fn [n] (xt-codec/colors extender? (vec (repeat 8 (if (even? n) 1 4))))))]
+        (vswap! measured assoc :alternation (assoc alternation :interval-ms alternation-ms)))
+      (vreset! stage :steady-white)
+      (with-rate-session transport (fn [send! _ _] (send! [white])))
+      (vreset! stage :after)
+      (let [after (probe-firmware!)]
+        (vswap! measured #(-> % (assoc :after after)
+                                (assoc-in [:alternation :probe-after] (latency after)))))
+      (vreset! stage :operator)
+      (let [answer (when operator
+                     ((:confirm! operator) "During the red/blue alternation, did strips look a stable magenta/purple without visible flicker?"))
+            {:keys [before after text alternation] :as results} @measured
+            observations (concat [before after (:probe-during alternation)]
+                                 (mapcat (juxt :probe-during :probe-after) text))]
+        (assoc results :answer answer
+               :verdict (if (every? #(= :answered (:verdict %)) observations) :responsive :unresponsive)))
+      (catch Throwable error
+        (assoc @measured :verdict :error :error (rate-error-data error @stage))))))
+
+(defn- restore-rate-display! [transport messages]
+  (try
+    (with-rate-session transport (fn [send! _ _] (send! messages)))
+    nil
+    (catch Throwable error (rate-error-data error :cleanup))))
+
+(defn- rate-receipt [extender? port]
+  {:check (if extender? :x-touch-ext/rate :x-touch/rate) :issues [310]
+   :device (xt-codec/device-id extender?) :port port :at (str (Instant/now))})
+
 (defn rate-check!
   "Measure text and native-color send rates and firmware replies before,
   during and after the bursts. With display-only?, cleanup blanks the top row
   and sets steady white. The default cleanup uses the full rest-state.
   A lost transport leaves completed measurements and any cleanup error in the receipt."
-  [{:keys [transport extender? rates-hz seconds alternation-ms operator port display-only?]
-    :or {rates-hz [10 25 50] seconds 5 alternation-ms 20}}]
+  [{:keys [transport extender? port display-only?] :as options}]
   (let [extender? (boolean extender?)
-        device (xt-codec/device-id extender?)
-        probe-id (if extender? :x-touch-ext/firmware :x-touch/firmware)
-        latency #(select-keys % [:verdict :elapsed-ms])
-        probe-firmware! #(probe! probe-id {:transport transport})
         white (xt-codec/colors extender? (vec (repeat 8 7)))
         cleanup (if display-only?
                   [(xt-codec/text extender? 0 0 (apply str (repeat 56 \space))) white]
                   (rest-state extender?))
-        run #(rate-burst! transport (get probes probe-id) %1 (* 1000 seconds) %2)
-        stage (volatile! :before)
-        measured (volatile! {:text []})
-        measurement
-        (try
-          (vswap! measured assoc :before (probe-firmware!))
-          (vreset! stage :text)
-          (doseq [hz rates-hz]
-            (let [text (run (/ 1000.0 hz)
-                            (fn [n] (xt-codec/text extender? 0 0 (format "%-56s" (str "Tolglow rate " hz " Hz #" n)))))
-                  after-text (probe-firmware!)]
-              (vswap! measured update :text conj
-                      (assoc text :requested-hz hz :probe-after (latency after-text)))))
-          (vreset! stage :alternation)
-          (let [alternation (run alternation-ms
-                                 (fn [n] (xt-codec/colors extender? (vec (repeat 8 (if (even? n) 1 4))))))]
-            (vswap! measured assoc :alternation (assoc alternation :interval-ms alternation-ms)))
-          (vreset! stage :steady-white)
-          (with-session transport (fn [send! _ _] (send! [white])))
-          (vreset! stage :after)
-          (let [after (probe-firmware!)]
-            (vswap! measured #(-> % (assoc :after after)
-                                    (assoc-in [:alternation :probe-after] (latency after)))))
-          (vreset! stage :operator)
-          (let [answer (when operator
-                         ((:confirm! operator) "During the red/blue alternation, did strips look a stable magenta/purple without visible flicker?"))
-                {:keys [before after text alternation] :as results} @measured
-                observations (concat [before after (:probe-during alternation)]
-                                     (mapcat (juxt :probe-during :probe-after) text))]
-            (assoc results :answer answer
-                   :verdict (if (every? #(= :answered (:verdict %)) observations) :responsive :unresponsive)))
-          (catch Throwable error
-            (assoc @measured :verdict :error :error (assoc (error-data error) :stage @stage))))
-        cleanup-error (try
-                        (with-session transport (fn [send! _ _] (send! cleanup)))
-                        nil
-                        (catch Throwable error (assoc (error-data error) :stage :cleanup)))]
-    (cond-> (assoc measurement :check (if extender? :x-touch-ext/rate :x-touch/rate) :issues [310]
-                   :device device :port port :at (str (Instant/now))
-                   :cleanup (if display-only? :display-only :full-rest))
+        measurement (measure-display-rates! (assoc options :extender? extender?) white)
+        receipt (assoc (merge (rate-receipt extender? port) measurement)
+                       :cleanup (if display-only? :display-only :full-rest))
+        cleanup-error (restore-rate-display! transport cleanup)]
+    (cond-> receipt
       cleanup-error (assoc :measurement-verdict (:verdict measurement) :verdict :error :cleanup-error cleanup-error)
       (and cleanup-error (nil? (:error measurement))) (assoc :error cleanup-error))))
 
@@ -1441,12 +1472,18 @@
                   [(report! (lcd-check! {:transport (midi-transport role) :extender? (= :x-touch-ext role)
                                          :operator confirming :port (role-port role :output)})
                             [:check :verdict :messages :pattern-ms :after :answer])])
-          "rate" (let [role (unit-role target)]
-                   [(report! (rate-check! {:transport (midi-transport role) :extender? (= :x-touch-ext role)
-                                            :display-only? (flags "--display-only")
-                                           :operator confirming :port (role-port role :output)})
-                             [:check :verdict :measurement-verdict :text :alternation :before :after :answer
-                              :cleanup :error :cleanup-error])])
+          "rate" (let [role (unit-role target)
+                       extender? (= :x-touch-ext role)
+                       transport (try {:value (midi-transport role)}
+                                      (catch Throwable error {:error (rate-error-data error :discovery)}))
+                       receipt (if-let [error (:error transport)]
+                                 (assoc (rate-receipt extender? (get-in roles [role :name]))
+                                        :text [] :cleanup :not-attempted :verdict :error :error error)
+                                 (rate-check! {:transport (:value transport) :extender? extender?
+                                               :display-only? (flags "--display-only")
+                                               :operator confirming :port (role-port role :output)}))]
+                   [(report! receipt [:check :verdict :measurement-verdict :text :alternation :before :after :answer
+                                      :cleanup :error :cleanup-error])])
           "push-3-mode" (let [mode (keyword target)]
                           [(report! (push-3-mode! mode {:transport (midi-transport :push-3) :port (role-port :push-3 :output)})
                                     nil)])

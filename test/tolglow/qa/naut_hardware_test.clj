@@ -317,7 +317,9 @@
 
                             :else (doseq [message messages :when (= firmware message)]
                                     (receive! reply))))
-                 :close! (fn [{:keys [id]}] (swap! closes conj id))}}))
+                 :close! (fn [{:keys [id]}]
+                           (swap! closes conj id)
+                           (when @lost? (throw (ex-info "Lost during burst session close" {}))))}}))
 
 (deftest display-only-loss-keeps-the-burst-error-and-completed-measurements
   (let [{:keys [transport opens closes writes]} (lossy-rate-peer :alternation)
@@ -328,6 +330,7 @@
     (is (= :display-only (:cleanup receipt)))
     (is (= :alternation (get-in receipt [:error :stage])))
     (is (= "Lost during color burst" (get-in receipt [:error :message])))
+    (is (= ["Lost during burst session close"] (mapv :message (get-in receipt [:error :suppressed]))))
     (is (= "Selected MIDI port no longer exists" (get-in receipt [:cleanup-error :message])))
     (is (= :answered (get-in receipt [:before :verdict])))
     (is (= :answered (get-in receipt [:text 0 :probe-after :verdict])))
@@ -353,3 +356,25 @@
     (is (= [1 2 3 4 5 6 7] @closes) "cleanup closes the session even when its send throws")
     (is (every? #(= [0xf0 0 0 0x66 0x15] (vec (take 5 %))) (apply concat @writes)))
     (is (= [[0x12 0] [0x72 7]] (mapv #(vec (take 2 (drop 5 %))) (last @writes))))))
+
+(deftest rate-cli-reports-an-absent-midi-port-before-sending
+  (let [reported (atom nil)
+        selected (atom [])
+        stop (ex-info "Stop once the rate receipt reaches the reporter" {})
+        result (try
+                 (with-redefs-fn {#'kit/midi-transport (fn [role]
+                                                       (swap! selected conj role)
+                                                       (throw (ex-info "Expected exactly one matching MIDI port" {:matches []})))
+                                  #'kit/report! (fn [receipt _]
+                                                 (reset! reported receipt)
+                                                 (throw stop))}
+                   #(kit/-main "rate" "x-touch-ext" "--unattended" "--display-only"))
+                 (catch Exception error error))]
+    (is (identical? stop result))
+    (is (= [:x-touch-ext] @selected))
+    (is (= :x-touch-ext/rate (:check @reported)))
+    (is (= :error (:verdict @reported)))
+    (is (= :not-attempted (:cleanup @reported)))
+    (is (= :discovery (get-in @reported [:error :stage])))
+    (is (= "Expected exactly one matching MIDI port" (get-in @reported [:error :message])))
+    (is (false? (kit/receipt-ok? @reported)))))
