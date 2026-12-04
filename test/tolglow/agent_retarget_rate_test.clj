@@ -75,20 +75,38 @@
 
 (def ^:private studio-headers {"host" "localhost" "accept" "application/transit+json"})
 
-(defn- studio-limit [handler]
-  (let [response (handler {:request-method :get :uri "/api/settings" :headers studio-headers})]
+(defn- studio-read [handler uri]
+  (let [response (handler {:request-method :get :uri uri :headers studio-headers})]
     (is (= 200 (:status response)))
-    (get-in (transit/decode (:body response)) [:agent-rate-limits :retargets-per-bar])))
+    (transit/decode (:body response))))
 
-(defn- studio-settings-at! [runtime handler time-ms limit]
-  (let [payload {:scope "agent-rate-limits" :values {:retargets-per-bar limit}
-                 :runtime-id (:id runtime) :expected-epoch (get-in @(:state runtime) [:model :epoch])}
-        response (dispatch-at! time-ms
-                   #(handler {:request-method :post :uri "/api/settings"
-                              :headers (assoc studio-headers "content-type" "application/transit+json"
-                                                             "x-tolglow-form" "studio-v1")
-                              :body (ByteArrayInputStream. (.getBytes ^String (transit/encode payload) StandardCharsets/UTF_8))}))]
-    [(:status response) (transit/decode (:body response))]))
+(defn- studio-limit [handler]
+  (get-in (studio-read handler "/api/settings") [:agent-rate-limits :retargets-per-bar]))
+
+(defn- rate-status [runtime handler]
+  (let [owner (:agent-rate-limits (show/snapshot runtime))
+        studio (:agent-rate-limits (studio-read handler "/api/state"))]
+    (is (= owner studio))
+    owner))
+
+(defn- bar-limits [rate-status]
+  ((juxt :bar :current-retargets-per-bar :next-retargets-per-bar) rate-status))
+
+(defn- source-count [session-id count]
+  {:source {:adapter :agent :session-id session-id} :count count})
+
+(defn- studio-settings-at!
+  ([runtime handler time-ms limit] (studio-settings-at! runtime handler time-ms limit {}))
+  ([runtime handler time-ms limit editing-basis]
+   (let [payload (merge editing-basis
+                        {:scope "agent-rate-limits" :values {:retargets-per-bar limit}
+                         :runtime-id (:id runtime) :expected-epoch (get-in @(:state runtime) [:model :epoch])})
+         response (dispatch-at! time-ms
+                    #(handler {:request-method :post :uri "/api/settings"
+                               :headers (assoc studio-headers "content-type" "application/transit+json"
+                                                              "x-tolglow-form" "studio-v1")
+                               :body (ByteArrayInputStream. (.getBytes ^String (transit/encode payload) StandardCharsets/UTF_8))}))]
+     [(:status response) (transit/decode (:body response))])))
 
 (defn- settings-at! [runtime time-ms source limit]
   (submit-at! runtime time-ms :settings {:scope :agent-rate-limits
@@ -182,39 +200,61 @@
 (deftest operator-rate-settings-take-effect-at-the-next-seven-eight-bar-and-survive-restore
   (let [{:keys [runtime frame]} (harness 7/2)
         handler (studio/handler runtime)
+        status #(rate-status runtime handler)
         write! (fn [time-ms instance-id value]
                  (set-at! runtime time-ms "settings-agent" (str "settings-level-" time-ms) instance-id :level value))]
     (try
       (let [left (launch! runtime :left)]
+        (is (= [0 2 2] (bar-limits (status))))
         (is (= :accepted (:status (write! 250 left 0.2))))
         (testing "Studio writes the shared setting, while agent and invalid requests leave it intact"
-          (let [[status ack] (studio-settings-at! runtime handler 500 1)]
-            (is (= [200 :accepted] [status (:status ack)])))
+          (let [basis {:expected-retargets-per-bar 2}
+                [status ack] (studio-settings-at! runtime handler 500 1 basis)]
+            (is (= [200 :accepted] [status (:status ack)]))
+            (let [[status ack] (studio-settings-at! runtime handler 525 7 basis)]
+              (is (= [422 :rejected] [status (:status ack)]))
+              (is (= {:code :stale-retarget-limit :current 1} (:details ack)))
+              (is (= 1 (studio-limit handler)))))
           (let [ack (settings-at! runtime 550 {:adapter :agent :session-id "settings-agent"} 5)]
             (is (= [:rejected :operator-required] [(:status ack) (get-in ack [:details :code])])))
           (let [[status ack] (studio-settings-at! runtime handler 575 -1)]
             (is (= [422 :rejected :invalid-agent-rate-limits] [status (:status ack) (get-in ack [:details :code])])))
-          (is (= 1 (studio-limit handler))))
+          (is (= 1 (studio-limit handler)))
+          (is (= [0 2 1] (bar-limits (status)))))
         (testing "the previous budget lasts until beat 3.5, then the Studio limit applies"
           (is (= :accepted (:status (write! 600 left 0.4))))
           (is (= [:rejected :rate-limited {:bar 0 :limit 2}] (rate-receipt (write! 1749 left 0.6))))
+          (let [before-line (status)]
+            (is (= [0 2 1] (bar-limits before-line)))
+            (is (= [(source-count "settings-agent" 1)] (:refusals before-line))))
           (is (= [102 0] @frame))
-          (is (= :accepted (:status (write! 1750 left 0.8))))
+          (show/tick! runtime 1750)
           (is (= 3.5 (:beat (show/schedule runtime))))
+          (is (= [1 1 1] (bar-limits (status))) "The next budget is visible before any write in this bar")
+          (is (= :accepted (:status (write! 1750 left 0.8))))
           (is (= [:rejected :rate-limited {:bar 1 :limit 1}] (rate-receipt (write! 1760 left 0.6))))
+          (is (= [(source-count "settings-agent" 2)] (:refusals (status))))
           (is (= [204 0] @frame)))
         (let [source (show/export-show-source runtime)
-              saved (:model (persistence/read-string source))]
+              saved (:model (persistence/read-string source))
+              epoch (:epoch (show/snapshot runtime))]
           (testing "the REPL edits the same setting for the following bar"
             (is (= :accepted (:status (settings-at! runtime 1770 repl 0))))
             (is (= 0 (studio-limit handler)))
+            (is (= [1 1 0] (bar-limits (status))))
             (is (= [:rejected :rate-limited {:bar 1 :limit 1}] (rate-receipt (write! 1780 left 0.6))))
-            (is (= [:rejected :rate-limited {:bar 2 :limit 0}] (rate-receipt (write! 3500 left 0.6)))))
+            (is (= [:rejected :rate-limited {:bar 2 :limit 0}] (rate-receipt (write! 3500 left 0.6))))
+            (is (= [(source-count "settings-agent" 4)] (:refusals (status)))))
           (testing "restore carries the saved limit into a fresh budget in the saved bar"
             (is (= 1 (get-in saved [:settings :agent-rate-limits :retargets-per-bar])))
             (is (nil? (get-in saved [:extensions :tolglow.agent-retargets/windows])))
             (is (= :accepted (:status (submit-at! runtime 3510 :import {:source source}))))
+            (is (= (inc epoch) (:epoch (studio-read handler "/api/state"))))
             (is (= 1 (studio-limit handler)))
+            (let [restored-status (status)]
+              (is (= [1 1 1] (bar-limits restored-status)))
+              (is (= [] (:refusals restored-status)))
+              (is (= 0 (:other-refusals restored-status))))
             (let [restored (:model @(:state runtime))
                   restored-id (first (keys (:instances restored)))
                   time-ms (:time-ms restored)]
@@ -223,6 +263,7 @@
               (is (= :accepted (:status (write! (+ time-ms 10) restored-id 0.4))))
               (is (= [:rejected :rate-limited {:bar 1 :limit 1}]
                      (rate-receipt (write! (+ time-ms 20) restored-id 0.6))))
+              (is (= [(source-count "settings-agent" 1)] (:refusals (status))))
               (is (= [102 0] @frame))))))
       (finally (show/stop! runtime)))))
 
