@@ -15,13 +15,15 @@ of actual instances; releasing instances remain visually distinct until the
 engine retires them.
 
 * **Toggle** launches a persistent instance or releases active instances for that
-  cue. **One-shot** uses the cue's declared duration. **Hold** launches on pointer
-  down and releases its exact instance on pointer up/cancel.
+  cue. **One-shot** uses the cue's declared duration. **Hold** sends a launch on
+  pointer down and releases it on pointer up or cancellation.
 * Touch pointers have independent ownership. Cancellation, lost capture, window
-  blur, hidden visibility and page exit release held instances. If release
-  precedes acknowledgement, the arriving instance ID is immediately ended with
-  the original epoch. The session heartbeat supports the shell's final lease
-  timeout if a browser disappears completely.
+  blur, hidden visibility and page exit release holds. With **Launch grid** off,
+  Studio releases the instance by ID. If release precedes acknowledgement, Studio
+  ends the instance when its ID arrives, using the original show epoch. With a
+  grid selected, Studio releases by the original press command ID. The owner
+  cancels the queued launch or ends that press's running instance. The session
+  heartbeat supports the final lease timeout if a browser disappears completely.
 * A 500 ms long press opens cue actions in toggle/one-shot mode; Edit grid also
   makes ordinary taps open actions. Users can copy a cue,
   paste a new cue into an empty cell, assign an existing library cue, clear a
