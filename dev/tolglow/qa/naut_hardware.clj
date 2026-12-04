@@ -1202,7 +1202,8 @@
 (defn rate-check!
   "Measure text and native-color send rates and firmware replies before,
   during and after the bursts. With display-only?, cleanup blanks the top row
-  and sets steady white. The default cleanup uses the full rest-state."
+  and sets steady white. The default cleanup uses the full rest-state.
+  A lost transport leaves completed measurements and any cleanup error in the receipt."
   [{:keys [transport extender? rates-hz seconds alternation-ms operator port display-only?]
     :or {rates-hz [10 25 50] seconds 5 alternation-ms 20}}]
   (let [extender? (boolean extender?)
@@ -1214,31 +1215,48 @@
         cleanup (if display-only?
                   [(xt-codec/text extender? 0 0 (apply str (repeat 56 \space))) white]
                   (rest-state extender?))
-        before (probe-firmware!)
-        run #(rate-burst! transport (get probes probe-id) %1 (* 1000 seconds) %2)]
-    (try
-      (let [texts (mapv (fn [hz]
-                          (assoc (run (/ 1000.0 hz)
-                                      (fn [n] (xt-codec/text extender? 0 0 (format "%-56s" (str "Tolglow rate " hz " Hz #" n)))))
-                                 :requested-hz hz :probe-after (latency (probe-firmware!))))
-                        rates-hz)
-            alternation (assoc (run alternation-ms
-                                    (fn [n] (xt-codec/colors extender? (vec (repeat 8 (if (even? n) 1 4))))))
-                               :interval-ms alternation-ms)
-            _ (with-session transport (fn [send! _ _] (send! [white])))
-            after (probe-firmware!)
-            answer (when operator
-                     ((:confirm! operator) "During the red/blue alternation, did strips look a stable magenta/purple without visible flicker?"))
-            observations (concat [before after (:probe-during alternation)]
-                                 (mapcat (juxt :probe-during :probe-after) texts))]
-        {:check (if extender? :x-touch-ext/rate :x-touch/rate) :issues [310] :device device :port port
-         :at (str (Instant/now)) :before before :after after :text texts
-         :alternation (assoc alternation :probe-after (latency after))
-         :cleanup (if display-only? :display-only :full-rest)
-         :answer answer
-         :verdict (if (every? #(= :answered (:verdict %)) observations) :responsive :unresponsive)})
-      (finally
-        (with-session transport (fn [send! _ _] (send! cleanup)))))))
+        run #(rate-burst! transport (get probes probe-id) %1 (* 1000 seconds) %2)
+        stage (volatile! :before)
+        measured (volatile! {:text []})
+        measurement
+        (try
+          (vswap! measured assoc :before (probe-firmware!))
+          (vreset! stage :text)
+          (doseq [hz rates-hz]
+            (let [text (run (/ 1000.0 hz)
+                            (fn [n] (xt-codec/text extender? 0 0 (format "%-56s" (str "Tolglow rate " hz " Hz #" n)))))
+                  after-text (probe-firmware!)]
+              (vswap! measured update :text conj
+                      (assoc text :requested-hz hz :probe-after (latency after-text)))))
+          (vreset! stage :alternation)
+          (let [alternation (run alternation-ms
+                                 (fn [n] (xt-codec/colors extender? (vec (repeat 8 (if (even? n) 1 4))))))]
+            (vswap! measured assoc :alternation (assoc alternation :interval-ms alternation-ms)))
+          (vreset! stage :steady-white)
+          (with-session transport (fn [send! _ _] (send! [white])))
+          (vreset! stage :after)
+          (let [after (probe-firmware!)]
+            (vswap! measured #(-> % (assoc :after after)
+                                    (assoc-in [:alternation :probe-after] (latency after)))))
+          (vreset! stage :operator)
+          (let [answer (when operator
+                         ((:confirm! operator) "During the red/blue alternation, did strips look a stable magenta/purple without visible flicker?"))
+                {:keys [before after text alternation] :as results} @measured
+                observations (concat [before after (:probe-during alternation)]
+                                     (mapcat (juxt :probe-during :probe-after) text))]
+            (assoc results :answer answer
+                   :verdict (if (every? #(= :answered (:verdict %)) observations) :responsive :unresponsive)))
+          (catch Throwable error
+            (assoc @measured :verdict :error :error (assoc (error-data error) :stage @stage))))
+        cleanup-error (try
+                        (with-session transport (fn [send! _ _] (send! cleanup)))
+                        nil
+                        (catch Throwable error (assoc (error-data error) :stage :cleanup)))]
+    (cond-> (assoc measurement :check (if extender? :x-touch-ext/rate :x-touch/rate) :issues [310]
+                   :device device :port port :at (str (Instant/now))
+                   :cleanup (if display-only? :display-only :full-rest))
+      cleanup-error (assoc :measurement-verdict (:verdict measurement) :verdict :error :cleanup-error cleanup-error)
+      (and cleanup-error (nil? (:error measurement))) (assoc :error cleanup-error))))
 
 (defn rest!
   "Leave one unit at rest (see rest-state) and return the messages sent."
@@ -1427,7 +1445,8 @@
                    [(report! (rate-check! {:transport (midi-transport role) :extender? (= :x-touch-ext role)
                                             :display-only? (flags "--display-only")
                                            :operator confirming :port (role-port role :output)})
-                             [:check :verdict :text :alternation :before :after :answer :cleanup])])
+                             [:check :verdict :measurement-verdict :text :alternation :before :after :answer
+                              :cleanup :error :cleanup-error])])
           "push-3-mode" (let [mode (keyword target)]
                           [(report! (push-3-mode! mode {:transport (midi-transport :push-3) :port (role-port :push-3 :output)})
                                     nil)])
