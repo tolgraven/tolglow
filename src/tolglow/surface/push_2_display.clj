@@ -5,11 +5,12 @@
   Studio's Push display route reads (tolglow.controllers.push-knobs
   project-display: :knob and :knob-page :knobs), a vector spread over the
   encoders (#813, :vector-encoders from tolglow.surface.vector-encoders),
-  or the LFO period pad matrix (#473). It leaves every other view to
+  or the LFO period and shape pad matrix (#473). It leaves every other view to
   Afterglow's transports/render-view!. It only draws into an owned
   BufferedImage; the transport sends the frame."
   (:require [afterglow.control.devices.transports :as transports]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [tolglow.surface.waveform-picker-display :as waveform-picker])
   (:import [java.awt Color Font Graphics2D RenderingHints]
            [java.awt.image BufferedImage]))
 
@@ -99,12 +100,16 @@
 (defn- draw-centered! [^Graphics2D graphics ^String text x y]
   (.drawString graphics text (int (- x (quot (.stringWidth (.getFontMetrics graphics) text) 2))) (int y)))
 
-(defn- draw-period-picker! [^BufferedImage image {:keys [title beats cycles current-period pending-period cells]}]
+(defn- draw-period-picker!
+  [^BufferedImage image {:keys [title beats current-period pending-period current-shape pending-shape cells] :as overlay}]
   (let [graphics (.createGraphics image)
+        {:keys [heading columns-label rows-label rows shape-label fixed-shape? button-label]} (waveform-picker/panel overlay)
         by-position (into {} (map (juxt :position identity)) cells)
         foreground (Color. 235 240 246)
         muted (Color. 161 180 191)
-        accent (Color. 196 246 176)]
+        accent (Color. 196 246 176)
+        current-y (if shape-label 91 78)
+        pending-y (if shape-label 114 107)]
     (try
       (.scale graphics (/ (.getWidth image) 960.0) (/ (.getHeight image) 160.0))
       (.setRenderingHint graphics RenderingHints/KEY_TEXT_ANTIALIASING RenderingHints/VALUE_TEXT_ANTIALIAS_ON)
@@ -114,28 +119,34 @@
       (.drawLine graphics 322 12 322 147)
       (.setColor graphics foreground)
       (.setFont graphics (Font. "SansSerif" Font/BOLD 23))
-      (.drawString graphics "LFO period" 18 30)
+      (.drawString graphics heading 18 30)
       (.setColor graphics muted)
       (.setFont graphics (Font. "SansSerif" Font/PLAIN 13))
+      (when fixed-shape? (.drawString graphics "Shape fixed" 235 78))
       (.drawString graphics (clip (str title) 38) 18 49)
-      (.drawString graphics "Current" 18 78)
-      (.drawString graphics "Staged" 18 107)
-      (.drawString graphics "Period · Apply     Lift encoder · Cancel" 18 142)
+      (when shape-label
+        (.drawString graphics "Period" 81 70)
+        (.drawString graphics (clip shape-label 17) 210 70))
+      (.drawString graphics "Current" 18 current-y)
+      (.drawString graphics "Staged" 18 pending-y)
+      (.drawString graphics (str "Period · " button-label "     Lift encoder · Cancel") 18 142)
       (.setFont graphics (Font. "SansSerif" Font/BOLD 16))
       (.setColor graphics foreground)
-      (.drawString graphics (str current-period) 81 78)
+      (.drawString graphics (str current-period) 81 current-y)
+      (when shape-label (.drawString graphics (or current-shape "—") 210 current-y))
       (.setColor graphics accent)
-      (.drawString graphics (or pending-period "Choose a pad") 81 107)
+      (.drawString graphics (or pending-period "Choose a pad") 81 pending-y)
+      (when shape-label (.drawString graphics (or pending-shape "—") 210 pending-y))
       (.setColor graphics muted)
       (.setFont graphics (Font. "SansSerif" Font/BOLD 11))
-      (draw-centered! graphics "Beats" 666 15)
-      (.drawString graphics "Cycles" 338 33)
+      (draw-centered! graphics columns-label 666 15)
+      (.drawString graphics rows-label 338 33)
       (doseq [[column beat] (map-indexed vector beats)]
         (draw-centered! graphics beat (+ 426 (* 68 column)) 33))
-      (doseq [[row cycle] (map-indexed vector cycles)
+      (doseq [[row label] (map-indexed vector rows)
               :let [top (+ 39 (* 14 row))]]
         (.setColor graphics muted)
-        (draw-centered! graphics cycle 357 (+ top 10))
+        (draw-centered! graphics label 357 (+ top 10))
         (doseq [column (range (count beats))
                 :let [x (+ 394 (* 68 column))
                       {:keys [label selected?]} (get by-position [column (- 7 row)])]]
@@ -147,7 +158,7 @@
       (finally (.dispose graphics)))))
 
 (defn renderer
-  "A Wayang :renderer! for the period matrix, knobs and vector panels.
+  "A Wayang :renderer! for the waveform matrix, knobs and vector panels.
   Other views use fallback (Afterglow's transports/render-view! by default)."
   ([] (renderer transports/render-view!))
   ([fallback]
