@@ -1,0 +1,292 @@
+{
+  "origin": "http://127.0.0.1:46373",
+  "startedAt": "2026-12-04T11:26:22.858Z",
+  "checks": {
+    "Chromium magnification follows the timeline lanes and yields to the browser offline": true,
+    "keyboard zoom preserves focus at both ends and offline": {
+      "commands": [
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        -1,
+        -1,
+        -1,
+        1,
+        -1
+      ],
+      "focusChecks": [
+        {
+          "description": "Tab reaches the next zoom control",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "zoom out keeps focus at the widest level",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "Shift+Tab returns to zoom in at the widest level",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "zoom in keeps focus at the closest level",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "Tab reaches zoom out at the closest level",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "the focused control stays focused when the stream disconnects",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "both zoom controls remain keyboard discoverable offline",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        },
+        {
+          "description": "the focused control stays focused on reconnect",
+          "focused": true,
+          "width": 44,
+          "height": 44,
+          "outlineWidth": 2,
+          "outlineOffset": -3,
+          "outlineStyle": "solid",
+          "outlineWithinHeader": true
+        }
+      ],
+      "liveStatus": "8 bars on each side of the playhead"
+    }
+  },
+  "measurements": {
+    "zoomGestures": {
+      "trackpad": [
+        {
+          "name": "before",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 0,
+          "prevented": 0,
+          "commands": []
+        },
+        {
+          "name": "spread",
+          "bars": 4,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 15,
+          "prevented": 15,
+          "commands": [
+            1
+          ]
+        },
+        {
+          "name": "pinch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 15,
+          "prevented": 15,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "outside-lanes",
+          "bars": 8,
+          "browserScale": 2,
+          "centerPx": 0,
+          "events": 11,
+          "prevented": 0,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "offline",
+          "bars": 8,
+          "browserScale": 1.999999761581421,
+          "centerPx": 0,
+          "events": 7,
+          "prevented": 0,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "reconnected-spread",
+          "bars": 4,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 18,
+          "prevented": 18,
+          "commands": [
+            1,
+            -1,
+            1
+          ]
+        },
+        {
+          "name": "reconnected-pinch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 15,
+          "prevented": 15,
+          "commands": [
+            1,
+            -1,
+            1,
+            -1
+          ]
+        }
+      ],
+      "touch": [
+        {
+          "name": "before",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 0,
+          "prevented": 0,
+          "commands": []
+        },
+        {
+          "name": "spread",
+          "bars": 4,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 9,
+          "prevented": 7,
+          "commands": [
+            1
+          ]
+        },
+        {
+          "name": "pinch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 9,
+          "prevented": 7,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "carried-over-touch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 9,
+          "prevented": 1,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "offline",
+          "bars": 8,
+          "browserScale": 2.0234241485595703,
+          "centerPx": 0,
+          "events": 12,
+          "prevented": 0,
+          "commands": [
+            1,
+            -1
+          ]
+        },
+        {
+          "name": "reconnected-spread",
+          "bars": 4,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 9,
+          "prevented": 7,
+          "commands": [
+            1,
+            -1,
+            1
+          ]
+        },
+        {
+          "name": "reconnected-pinch",
+          "bars": 8,
+          "browserScale": 1,
+          "centerPx": 0,
+          "events": 9,
+          "prevented": 7,
+          "commands": [
+            1,
+            -1,
+            1,
+            -1
+          ]
+        }
+      ]
+    }
+  },
+  "result": "passed",
+  "finishedAt": "2026-12-04T11:26:48.529Z"
+}
