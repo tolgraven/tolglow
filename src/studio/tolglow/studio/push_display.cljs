@@ -48,6 +48,7 @@
   (let [view (if (map? view) view {})]
     (-> (select-keys view [:title :page :origin :status :master :blackout? :bpm :selected
                           :cue :effect :swatch :category-colors :page-overview :display-mode :scene :room-parameter-overlay?
+                          :scene-owner :room-palette?
                           :audio-waveform :instance-id
                           :parameter-bank :active-effect-navigation :touched-parameter :fine? :musical-timing])
         (assoc :effect-selection (select-keys (:effect-selection view) [:soloed? :muted? :suppressed-by])
@@ -524,6 +525,24 @@
   (let [cue (:cue view) effect (:effect view) accent (widgets/color-css (or (:swatch view) (:color cue)))
         active? (:active? cue) audio? (contains? #{:audio "audio"} (:display-mode view))
         room? (#{:simulator "simulator"} (:display-mode view))
+        rig? (#{:rig "rig"} (:display-mode view))
+        overlay (:pad-overlay view)
+        layout (:layout overlay)
+        color? (#{:color-pads "color-pads"} layout)
+        selector (cond
+                   (#{:beat-ratios "beat-ratios"} layout) [ratio-overlay overlay]
+                   (#{:xyz-pads "xyz-pads"} layout) [xyz-overlay overlay]
+                   color? [color-pad-overlay overlay]
+                   ;; A touched knob encoder shows its value even while knob looks are open.
+                   (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
+                   (#{:knob-presets "knob-presets"} layout) [knob-preset-overlay overlay]
+                   (and overlay (not (#{:cue-grid "cue-grid"} layout))) [variation-overlay overlay]
+                   (get-in view [:target-picker :open?]) [target-choices (:target-picker view)]
+                   (knob-model view) [knob-display (knob-model view)])
+        scene? (and (or room? rig?) (nil? selector))
+        owner (:scene-owner view)
+        park? (and color? (true? (:room-palette? view))
+                   (vector? owner) (= 3 (count owner)) (every? some? owner))
         global (global-control-model view)]
     [:main#push-display {:style {"--push-accent" accent} :aria-label "Push lighting display"
                         :class (str (when audio? "audio-mode ") (when global "global-control-active"))}
@@ -546,30 +565,25 @@
          [:span.push-master (str (widgets/number-label (when (widgets/finite? (:master view)) (* 100 (:master view)))) "%")]])
       [:span.push-status {:class (cond (:blackout? view) "blackout" (:releasing? cue) "releasing" active? "active")}
        (cond (:blackout? view) "BLACKOUT" (:releasing? cue) "RELEASE" active? "PLAYING" :else (widgets/label (:status view)))]]
-     (cond
-       (#{:beat-ratios "beat-ratios"} (get-in view [:pad-overlay :layout])) [ratio-overlay (:pad-overlay view)]
-       (#{:xyz-pads "xyz-pads"} (get-in view [:pad-overlay :layout])) [xyz-overlay (:pad-overlay view)]
-       (#{:color-pads "color-pads"} (get-in view [:pad-overlay :layout])) [color-pad-overlay (:pad-overlay view)]
-       ;; A touched knob encoder shows its value even while knob looks are open.
-       (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
-       (#{:knob-presets "knob-presets"} (get-in view [:pad-overlay :layout])) [knob-preset-overlay (:pad-overlay view)]
-       (and (:pad-overlay view) (not (#{:cue-grid "cue-grid"} (get-in view [:pad-overlay :layout]))))
-       [variation-overlay (:pad-overlay view)]
-       (get-in view [:target-picker :open?]) [target-choices (:target-picker view)]
-       (knob-model view) [knob-display (knob-model view)]
-       room? [scene/view view (when (true? (:room-parameter-overlay? view)) [room-parameters view])]
-       (#{:rig "rig"} (:display-mode view)) [scene/view view]
-       (contains? #{:pages "pages"} (:display-mode view)) [pages/view view]
-       (contains? #{:block-trace "block-trace"} (:display-mode view)) [trace/plot (:trace-samples view) true (:trace-options view)]
-       audio? [:<> [:section.push-audio {:aria-label "Captured audio display"} [widgets/audio-waveform (:audio-waveform view)]]
-        [parameters view true]]
-       :else [:<> [parameters view false]
-        [:footer.push-cells
-         (for [index (range 8) :let [cell (get (:cells view) index)
-                                    color (widgets/color-css (:color cell))
-                                    text (or (:name cell) (get (:labels view) index) "—")]]
-           ^{:key index} [:div.push-cell {:style {"--cell-color" color} :class (when (:active? cell) "active")}
-                         [:i] [:span text]])]])]))
+     (when (or scene? park?)
+       (with-meta [scene/view (if park? {:parked? true} view)
+                   (when (and scene? room? (true? (:room-parameter-overlay? view))) [room-parameters view])]
+         {:key (pr-str [(if (and scene? rig?) :rig :room) owner])}))
+     (when-not scene?
+       (or selector
+           (cond
+             (contains? #{:pages "pages"} (:display-mode view)) [pages/view view]
+             (contains? #{:block-trace "block-trace"} (:display-mode view))
+             [trace/plot (:trace-samples view) true (:trace-options view)]
+             audio? [:<> [:section.push-audio {:aria-label "Captured audio display"} [widgets/audio-waveform (:audio-waveform view)]]
+                     [parameters view true]]
+             :else [:<> [parameters view false]
+                    [:footer.push-cells
+                     (for [index (range 8) :let [cell (get (:cells view) index)
+                                                color (widgets/color-css (:color cell))
+                                                text (or (:name cell) (get (:labels view) index) "—")]]
+                       ^{:key index} [:div.push-cell {:style {"--cell-color" color} :class (when (:active? cell) "active")}
+                                     [:i] [:span text]])]])))]))
 
 (defn- checkpoint-time [milliseconds]
   (when (and (widgets/finite? milliseconds) (<= 0 milliseconds 8640000000000000))
