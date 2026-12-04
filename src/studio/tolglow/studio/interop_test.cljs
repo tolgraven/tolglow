@@ -110,6 +110,18 @@
     (is (not (interop/consistent? input (assoc lane :revision 5))))
     (is (not (interop/consistent? input (assoc-in lane [:identity :epoch] 2))))))
 
+(deftest the-rig-draft-keeps-the-committed-fixtures-for-the-live-pixel-order
+  (let [fixtures (fn [ids] (mapv #(hash-map :id %) ids))
+        draft {:fixtures (fixtures ["A0" "A1" "A2" "B0" "B1"])}
+        committed {:fixtures (fixtures ["A0" "A1" "B0" "B1" "B2"])}
+        show {:runtime-id "r" :show-id "main" :epoch 2 :revision 5 :rig committed}
+        input (interop/room-input show draft)]
+    (is (= draft (:rig input)))
+    (is (identical? (:fixtures committed) (:committed-fixtures input)))
+    (is (= 5 (:revision input)))
+    (is (not (contains? (interop/room-input show) :committed-fixtures)))
+    (is (not (contains? (interop/room-input show (assoc committed :room {:width 20})) :committed-fixtures)))))
+
 (deftest lane-values-convert-like-presented-preview-data-and-reuse-unchanged-fixtures
   (let [typed (transit/decode (transit/encode
                                {:truss/spot {:emitted-color [1 0.5 0] :mode :gobo/spin :phase (transit/->BeatFraction "1" "4")

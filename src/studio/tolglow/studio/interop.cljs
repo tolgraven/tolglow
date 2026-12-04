@@ -110,9 +110,15 @@
   "The structural part of a show that a Room renders. Frame clocks, fixture
   and audition values, master, blackout, cut intents and atmosphere arrive on
   the :room frame lane at their exact token instead, so a show frame does not
-  change this value or render the Room component."
-  [show]
-  (when show (select-keys show room-keys)))
+  change this value or render the Room component. A draft retains the source
+  fixture order of the committed frame alongside its own geometry."
+  ([show]
+   (when show (select-keys show room-keys)))
+  ([show draft]
+   (when-let [input (room-input show)]
+     (let [committed (get-in input [:rig :fixtures])]
+       (cond-> (assoc input :rig draft)
+         (not= committed (:fixtures draft)) (assoc :committed-fixtures committed))))))
 
 (defn consistent?
   "Whether a lane frame belongs to the same server show and revision as the
@@ -243,6 +249,15 @@
       (aset this "laneValues" converted)
       converted)))
 
+(defn- draft-pixels! [this committed target pixels values]
+  (let [{old-committed :committed old-target :target :keys [js-committed project]} (aget this "draftPixels")]
+    (if (and project (identical? old-committed committed) (identical? old-target target))
+      (project pixels values)
+      (let [source (if (identical? old-committed committed) js-committed (preview-data committed))
+            project ((aget this "draftPixelProjector") source target)]
+        (aset this "draftPixels" {:committed committed :target target :js-committed source :project project})
+        (project pixels values)))))
+
 (defn- update-preview! [this engine show lane-frame owner]
   ;; Preserve the shared rig across frame updates, including worker transfers.
   (let [rig (:rig show)
@@ -274,7 +289,11 @@
     (aset frame "rig" js-rig)
     (let [output (preview-output {:output (cond-> {} (some? (:atmosphere lane-frame)) (assoc :atmosphere (:atmosphere lane-frame)))})]
       (when values (aset output "values" values))
-      (when-let [pixels (room-pixels owner lane-frame)] (aset output "pixels" pixels))
+      (when-let [packed (room-pixels owner lane-frame)]
+        (when-let [pixels (if (contains? show :committed-fixtures)
+                            (draft-pixels! this (:committed-fixtures show) (some-> js-rig (aget "fixtures")) packed values)
+                            packed)]
+          (aset output "pixels" pixels)))
       (aset frame "output" output))
     (aset frame "cut?" (boolean (or (:cut? lane-frame)
                                     (some #(#{"effect/reloaded" "instance/finished" :effect/reloaded :instance/finished}
@@ -387,6 +406,7 @@
                                                           #js [(.querySelector root "canvas")
                                                                (.querySelector root ".preview-status")])]
                           (aset this "engine" engine)
+                          (aset this "draftPixelProjector" (aget module "draftPixelProjector"))
                           (when (aget this "foreign") (external-window! this (.querySelector root "canvas")))
                           (swap! engines assoc-in [:previews owner] engine)
                           (when (fn? (aget engine "onNavigationChange"))

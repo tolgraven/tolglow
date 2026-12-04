@@ -28,6 +28,49 @@ export function pixelFrame(frame, count) {
 const CUT = 1, STROBE = 2, MISSING_COLOR = 4;
 const same = (a, b) => a === b || (Number.isNaN(a) && Number.isNaN(b));
 
+function diffuserIds(fixtures) {
+  return pixelOrder((fixtures || []).filter(diffusedPixel))
+    .flatMap(({pixels}) => pixels.map(({id}) => String(id)));
+}
+
+function writeKeyedPixel(row, rgba, at, shutters, shutter) {
+  const color = row?.['emitted-color'];
+  const hasColor = Array.isArray(color) && color.length === 3 && color.every(Number.isFinite);
+  if (hasColor) rgba.set(color, at);
+  rgba[at + 3] = (row?.['cut?'] ? CUT : 0) |
+    (row?.strobe > 0 || row?.channels?.strobe > 0 ? STROBE : 0) |
+    (hasColor ? 0 : MISSING_COLOR);
+  shutters[shutter] = row?.shutter ?? NaN;
+  shutters[shutter + 1] = row?.channels?.shutter ?? NaN;
+}
+
+// Studio compiles this once per committed/draft fixture pair. A packed sample
+// belongs to the committed slot order, which can differ even at equal counts.
+export function draftPixelProjector(committedFixtures, draftFixtures) {
+  const source = diffuserIds(committedFixtures), target = diffuserIds(draftFixtures);
+  if (source.length === target.length && target.every((id, i) => id === source[i])) return frame => frame;
+  const byId = new Map(source.map((id, i) => [id, i]));
+  const slots = target.map(id => byId.get(id));
+
+  return (frame, values) => {
+    if (!target.length || !pixelFrame(frame, source.length)) return null;
+    const rgba = new Float32Array(target.length * 4);
+    const shutters = new Float64Array(target.length * 2);
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i], at = i * 4, shutter = i * 2;
+      if (slot === undefined) {
+        const id = target[i];
+        writeKeyedPixel(values && Object.hasOwn(values, id) ? values[id] : undefined, rgba, at, shutters, shutter);
+      } else {
+        for (let field = 0; field < 4; field++) rgba[at + field] = frame.rgba[slot * 4 + field];
+        shutters[shutter] = frame.shutters[slot * 2];
+        shutters[shutter + 1] = frame.shutters[slot * 2 + 1];
+      }
+    }
+    return {rgba, shutters};
+  };
+}
+
 export function samplePixelColors(previous, current, amount, output) {
   const {rgba, shutters} = current;
   for (let at = 0, shutter = 0; at < rgba.length; at += 4, shutter += 2) {
