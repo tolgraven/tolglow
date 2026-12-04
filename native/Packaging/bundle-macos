@@ -17,7 +17,7 @@ mkdir "$work/helpers"
 build_bridge() {
   local repo="$work/$1" revision="$2" source="$3" output="$work/helpers/$4"
   test "$(git -C "$repo" rev-parse HEAD)" = "$revision"
-  git -C "$repo" checkout -- "$source"
+  git -C "$repo" checkout --no-overlay "$revision" -- "$source"
   "$repo/$source/build" "$output"
   codesign --force --sign - "$output"
 }
