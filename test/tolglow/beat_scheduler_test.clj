@@ -146,6 +146,34 @@
     (doseq [period [100 5000]]
       (is (= dense (boundary-scenario period {} marks)) (str "frame spacing " period)))))
 
+(deftest posting-a-cue-on-a-fractional-bar-line-fires-on-that-owner-tick
+  (let [line (/ 5.0 7.0)
+        next-line (/ 10.0 7.0)
+        meter {:beats-per-bar 5/7 :bars-per-phrase 4}]
+    ;; At 500/7 BPM each bar takes 600 ms.
+    (doseq [[sample-ms sample-beat due-beat fire-ms] [[(Math/nextDown 600.0) (Math/nextDown line) line 600]
+                                                     [600 line line 600]
+                                                     [(Math/nextUp 600.0) (Math/nextUp line) next-line 1200]]]
+      (testing (str "posting at beat " sample-beat)
+        (let [{:keys [rt packets]} (harness (update (live-model) :transport assoc :bpm 500/7 :meter meter))
+              output #(dimmer (peek @packets))]
+          (try
+            (show/tick! rt sample-ms)
+            (is (= sample-beat (beat rt)))
+            (is (= 0 (output)))
+            (let [posted (at! rt sample-ms {:op :schedule/post :source {:adapter :repl :session-id "boundary"}
+                                            :events [{:id "fractional-bar-cue" :op :cue/launch :cue-id :wash
+                                                      :grid {:bars 1}
+                                                      :launch {:mode :persistent :params {:level 1.0}}}]})]
+              (is (= {:status :accepted :due-beats [due-beat]} (select-keys posted [:status :due-beats])))
+              (when (< sample-ms fire-ms)
+                (is (= 0 (output)))
+                (show/tick! rt fire-ms)))
+            (is (= 255 (output)))
+            (is (= [["fractional-bar-cue" :fired due-beat fire-ms]]
+                   (mapv (juxt :event-id :status :at-beat :time-ms) (recent rt))))
+            (finally (show/stop! rt))))))))
+
 (deftest tempo-changes-preserve-the-exact-cue-and-ramp-boundaries
   ;; Beat two at 1000 ms, then 750 ms per beat until beat 8.5 at 5875 ms.
   (let [five [(Math/nextDown 3250.0) 3250 3275]
