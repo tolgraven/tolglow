@@ -17,6 +17,7 @@
 // to TIMELINE_QA_MATCHED_DISPLAY_RECEIPT while the browser is running.
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
 // TIMELINE_QA_ONLY=zoom-accessibility checks keyboard focus and the zoom status on a live show.
+// TIMELINE_QA_ONLY=zoom-gestures replays Chromium-synthesized trackpad-style and touch gestures.
 // TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
 // section geometry and raw display-frame motion without running stock scenarios.
 // For TIMELINE_QA_ONLY=waveform,recording, create the waveform-study file in
@@ -32,6 +33,8 @@ import {compareTimelineBudget, frameCostSummary, installCallbackMeter,
   installTimelineBudgetControls, timelineBudgetOrder} from './timeline-frame-cost.mjs';
 import {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion,
   checkInitialDesktopMotion, recordDesktopMotion} from './timeline-desktop-diagnostics.mjs';
+
+import {checkZoomGestures} from './timeline-zoom-gestures.mjs';
 
 const [origin = 'http://127.0.0.1:4191', output = 'target/timeline-qa/out', control = 'target/timeline-qa/control'] = process.argv.slice(2);
 const only = process.env.TIMELINE_QA_ONLY;
@@ -55,14 +58,14 @@ async function state() {
   return response.json();
 }
 
-async function launch(name, {width, height, touch = false, scale = 1, headed = false, reducedMotion}) {
+async function launch(name, {width, height, touch = false, mobile = false, scale = 1, headed = false, reducedMotion}) {
   const profile = resolve(output, '..', 'chrome-profile-' + name + '-' + Date.now());
   const context = await chromium.launchPersistentContext(profile, {
     executablePath, headless: !headed,
     args: [...(headed ? [] : ['--headless=new']), ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
            '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
            '--autoplay-policy=no-user-gesture-required'],
-    viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: false, reducedMotion,
+    viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: mobile, reducedMotion,
   });
   const page = context.pages()[0] || await context.newPage();
   const problems = [];
@@ -803,6 +806,13 @@ async function zoomAccessibility() {
   }
 }
 
+async function zoomGestures() {
+  const measurements = {};
+  report.measurements.zoomGestures = measurements;
+  await checkZoomGestures({launch, origin, output, decodeCommand: plain, measurements});
+  pass('Chromium magnification follows the timeline lanes and yields to the browser offline');
+}
+
 async function measureTimelineRoom(page, ms) {
   const {passDiagnostic, ...room} = await page.evaluate(measureRoom, ms);
   const rows = passDiagnostic?.rows ?? [];
@@ -1109,12 +1119,13 @@ async function desktopDiagnostics() {
 }
 
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, 'zoom-accessibility': zoomAccessibility, budget: frameBudget, 'matched-budget': matchedFrameBudget, waveform, 'waveform-legacy': waveformLegacy,
+  phone, zoom, 'zoom-gestures': zoomGestures, 'zoom-accessibility': zoomAccessibility,
+  budget: frameBudget, 'matched-budget': matchedFrameBudget, waveform, 'waveform-legacy': waveformLegacy,
   recording, 'desktop-diagnostics': desktopDiagnostics};
 try {
   for (const [name, step] of Object.entries(steps)) {
     const enabled = only ? only.split(',').includes(name) :
-      !['desktop-diagnostics', 'waveform-legacy', 'matched-budget'].includes(name) && (name !== 'waveform' || waveformStudy);
+      !['desktop-diagnostics', 'waveform-legacy', 'matched-budget', 'zoom-gestures'].includes(name) && (name !== 'waveform' || waveformStudy);
     if (enabled) await step();
   }
   report.result ??= 'passed';
