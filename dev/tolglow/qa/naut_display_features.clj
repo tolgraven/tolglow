@@ -472,7 +472,7 @@
                                                (or backend {:open! push3-usb/open! :write! push3-usb/write! :close! push3-usb/close!}))
         claim-start (System/nanoTime)
         claim-local (local-time)
-        _ (println (str claim-local " claiming the Push 3 display (bus " bus ", address " address "); expect about 25 s"))
+        _ (println (str claim-local " claiming the Push 3 display (bus " bus ", address " address ")"))
         shared (shared-sink (push3-display/sink {:bus bus :address address :backend instrumented}))
         claim-ms (/ (- (System/nanoTime) claim-start) 1e6)
         states (try

@@ -646,12 +646,10 @@ worktree, and Live quit:
 dev/qa/naut-hardware/push3-display.sh show-features 15 4310   # seconds per state, Studio port
 ```
 
-It claims the display once (about 25 s), then holds each state in the order of
-the table under "Push 3 display-dependent states", with one state added since
-that run: since #729 the variation cycle opens a knob-look overlay (eight
-top-row slots, `:knob-presets`) after the parameter rows, so the run now holds
-`knob-looks` after `variation-rows` and presses Up once more to close the
-overlay. It writes one receipt with a per-state entry (input, presented view,
+The current script claims the display once and presents 17 states. Compared with
+the November table, it also shows the knob-look overlay after the variation rows,
+the Tint palette opened from the Room, and the return to the Room on encoder lift.
+It writes one receipt with a per-state entry (input, presented view,
 frames captured, transfers, PNG and its SHA-256). Each PNG and view come from
 the same completed display transfer. The CLI succeeds when every expected
 view is presented and the scripted input checks pass. A failure during startup
@@ -662,11 +660,11 @@ with a replay backend and an injected capture. The REPL session above remains
 the way to drive the same states from the real controls once check 2 has a
 layout.
 
-With #949, the completed frame selected for each scripted Room state must
-retain the scene and carry current Level and Tint readouts. The expected
-touched sets are empty, Level only, then Level and Tint together. Capture a
-new receipt when running the updated check on Naut. The November 26 table
-records the older projection.
+Room frames include the scene and current Level, Tint and Width readouts.
+Level and Width are scalar parameters, so both expand together while the Room
+is visible. Touching Tint opens the color palette. Lifting Tint restores the
+Room with Level still expanded if its encoder is still held. The November 26
+table records what the earlier version displayed.
 
 ## Not covered
 

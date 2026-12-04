@@ -15,9 +15,8 @@
 #                                    tolglow.qa.naut-display-features. Needs node_modules and a Studio
 #                                    production build. Input is a virtual Push 3; no MIDI port is opened.
 #
-# libusb_init on this Mac stalls 5 s for each of five unrelated USB devices
-# (hubs and a drive), so claiming the display takes about 25 s before the
-# first frame. That is libusb's macOS enumeration, not the Push 3.
+# On the original Naut run, libusb_init spent about 25 s enumerating USB
+# devices. The receipt measures the current claim and first-frame times.
 #
 # inspect and show-chart refuse while another process (Live's Push3 helper) holds
 # a user client on the display interface. libusb's macOS open asks other device
