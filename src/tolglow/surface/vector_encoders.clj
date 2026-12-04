@@ -22,10 +22,13 @@
   bytes. The state map lives under one add-on key of the device: :open, the
   running takeover, and :held, slots whose physical touch the takeover took
   (their lifts and turns stay its own until they lift, even after it closes)."
-  (:require [tolglow.authoring.parameter-controls :as controls]
+  (:require [clojure.string :as str]
+            [tolglow.authoring.parameter-controls :as controls]
             [tolglow.param-nudge :as param-nudge]
             [tolglow.visualization.control-geometry :as geometry]
-            [tolglow.visualization.parameter-views :as views]))
+            [tolglow.visualization.parameter-views :as views])
+  (:import [java.math BigDecimal]
+           [java.util Locale]))
 
 (def initial-state {:open nil :held #{}})
 
@@ -187,12 +190,24 @@
   (when-let [[low high] (controls/bounds schema)]
     (when (number? v) (/ (- (double (max low (min high v))) low) (- high low)))))
 
+(defn- format-number [pattern value]
+  (String/format Locale/ROOT pattern (object-array [value])))
+
+(defn- scientific-text [value]
+  (let [[mantissa exponent] (str/split (format-number "%.2e" (BigDecimal. (double value))) #"e" 2)]
+    (str (str/replace mantissa #"\.?0+$" "") "e" (Long/parseLong exponent))))
+
 (defn- text [schema v]
-  (if (number? v)
-    (if (= :integer (:type schema))
-      (str (long v))
-      (format (str "%." (controls/decimal-places schema) "f") (double v)))
-    "—"))
+  (cond
+    (not (controls/finite? v)) "—"
+    (= :integer (:type schema)) (str (long v))
+    :else
+    (let [fixed (format-number (str "%." (controls/decimal-places schema) "f") (double v))]
+      (if (re-matches #"-?0(?:\.0+)?" fixed)
+        (if (and (nil? (:dmx-bits schema)) (not (zero? v)))
+          (scientific-text v)
+          (str/replace-first fixed #"^-" ""))
+        fixed))))
 
 (defn cache-readout
   "Resolve the component schemas and destination width once for this open
