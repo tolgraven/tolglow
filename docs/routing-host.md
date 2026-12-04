@@ -14,9 +14,9 @@ Inventory is bounded to 128 recently observed sources, pending input to 1,024 ob
 
 ## Configuration and command ownership
 
-`POST /api/patch/save` takes `{:source "<one EDN graph>"}`. Saving validates the graph and resolves destination cue/parameter identities against the registry, including pinned effect versions. Keyword/string identities are resolved only when they identify an existing object; source port strings stay strings. Destinations currently target numeric or integer parameters and must fit the declared parameter bounds. Integer destinations use integral endpoints and round writes to an in-bounds integer.
+`POST /api/patch/save` takes `{:source "<one EDN graph>"}`. Saving validates the graph and resolves destination cue and parameter identities against the registry, including pinned effect versions. Cue parameters must be numeric or integer and fit their declared bounds. Integer destinations use integral endpoints and round writes to an in-bounds integer. A linked knob destination uses the exact keyword or string ID with a range within 0–1. A save that names a removed knob is refused, even when a knob with the same spelling is present under the other ID type.
 
-Saving a new graph does not enable it. `POST /api/patch/enabled` takes `{:enabled? true|false}`. Changed graphs need an increasing revision. An identical save preserves progress. Save/toggle boundaries clear captured gates and queued input, so enabling requires fresh input. Disabling leaves the last canonical parameter value in place. A new gate-off without a captured gate-on does not attach itself to a newly launched cue.
+Saving leaves the enable state in place by default. Pass `:enable? true` on a save to commit the validated patch and enable it in one owner operation. The REPL stem helpers use this option and share the same receipt under `:saved` and `:enabled`. `POST /api/patch/enabled` takes `{:enabled? true|false}` for a separate toggle. Changed graphs need an increasing revision. An identical save preserves progress. Save and toggle boundaries clear captured gates and queued input, so enabling requires fresh input. Disabling leaves the last canonical parameter value in place. A new gate-off without a captured gate-on has no captured launch to address.
 
 The model field is:
 
@@ -39,7 +39,7 @@ Schema-2 show files include the complete graph, progress, queue, input receipts,
 
 The shared [clock rebasing helper](clock-domains.md) shifts routing envelope/source/route beat anchors, queued observation beats, and inventory clock beats on source changes or seeks. Millisecond coordinates do not move. Accepted pre-loop input can have a negative historical beat after a loop to zero; it is applied at the next available owner coordinate, retains its original historical clock for timeout accounting, and reports `:late-sample-clamped`. Ordinary advancing frames do not rebase again.
 
-`GET /api/patch` and regular studio snapshots expose `{:enabled? ... :spec ... :source "..." :sources [...] :values [...] :diagnostics [...]}`. Each source has `:source-id`; destination values are maps with `:destination-id`, `:instance-id`, and `:value`, avoiding JSON maps with vector keys. Regular polling includes this projection. No transport is started by reading it.
+`GET /api/patch` and regular Studio snapshots expose `{:enabled? ... :spec ... :source "..." :sources [...] :values [...] :diagnostics [...]}`. Each source has `:source-id`. Each destination row has a `:destination-id` and `:value`, plus the `:instance-id` of a cue parameter or the `:knob-id` of a linked knob. Regular polling includes this projection. Reading it leaves the transport state unchanged.
 
 ## Software ingress and checks
 
