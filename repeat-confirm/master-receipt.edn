@@ -1,0 +1,5 @@
+{:profile :push-2, :case :submitted-before-registration, :reply {:status :rejected, :message "Checkpoint restore belongs to a retired device session", :details {:code :stale-device-session}}, :registered? false, :opened 2, :closed 1}
+{:profile :push-2, :case :submitted-after-registration, :status :accepted, :epoch 2, :opened 3, :closed 2}
+{:profile :push-3, :case :submitted-before-registration, :reply {:status :rejected, :message "Checkpoint restore belongs to a retired device session", :details {:code :stale-device-session}}, :registered? false, :opened 2, :closed 1}
+{:profile :push-3, :case :submitted-after-registration, :status :accepted, :epoch 2, :opened 3, :closed 2}
+{:test 1, :pass 68, :fail 0, :error 0}

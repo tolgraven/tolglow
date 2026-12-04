@@ -1,0 +1,9 @@
+Revision	Profile	Gate	Observed order	MIDI opens	Old MIDI closes
+5e482efb	push-2	display-first	Restored presented -> replacement registered	2	1
+5e482efb	push-2	registration-first	replacement registered -> Restored presented	2	1
+5e482efb	push-3	display-first	Restored presented -> replacement registered	2	1
+5e482efb	push-3	registration-first	replacement registered -> Restored presented	2	1
+bb63298e	push-2	display-first	Restored presented -> replacement registered	2	1
+bb63298e	push-2	registration-first	replacement registered -> Restored presented	2	1
+bb63298e	push-3	display-first	Restored presented -> replacement registered	2	1
+bb63298e	push-3	registration-first	replacement registered -> Restored presented	2	1
