@@ -5,7 +5,7 @@ it. Examples are the keyhole bloom, the colour guard, the shading bloom and
 the darkening sparkle. Afterglow composes eligible colour modifiers from typed
 colour columns into an owned typed batch. The original compact implementation
 merged in Afterglow #175.
-[Afterglow's native layer notes](https://github.com/tolgraven/afterglow/blob/82cbf2bcd52a5a98b956b47ed252f37165c15b93/doc/architecture/native-layers.md#typed-colour-layers)
+[Afterglow's native layer notes](https://github.com/tolgraven/afterglow/blob/84335e5c9fc19413896fb8ba0b2ec79a3e53338b/doc/architecture/native-layers.md#typed-colour-layers)
 
 ```sh
 AFTERGLOW_ROOT=../afterglow lein with-profile +benchmark run -m tolglow.perf.pixel-modifiers [warmup samples [pixels]]
