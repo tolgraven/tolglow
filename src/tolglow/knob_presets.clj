@@ -6,6 +6,7 @@
   commits all stored knobs in one owner command; parameters and knobs the slot
   does not name are not written. See docs/linked-knobs.md#knob-looks."
   (:require [afterglow.time :as time]
+            [tolglow.human-holds :as holds]
             [tolglow.knobs :as knobs]))
 
 (def state-key
@@ -88,12 +89,15 @@
   "Set every stored knob that still exists, in creation order, through the
   linked-knob operation. Return [model events outcomes writes missing]. Link
   IDs in outcomes and writes are [knob-id link-id], unique across knobs."
-  [model values]
+  [model values {:keys [source command-id]}]
   (let [present (filter #(contains? values (:id %)) (ordered-knobs model))
         missing (vec (sort-by str (remove (set (map :id present)) (keys values))))]
     (conj (reduce (fn [[model events outcomes writes] {:keys [id]}]
-                    (let [{next-model :model knob-events :events {:keys [links] knob-writes :writes} :result}
-                          (knobs/apply-operation model {:op :knob/set :knob-id id :value (get values id)})
+                    (let [turn (cond-> {:op :knob/set :knob-id id :value (get values id)}
+                                 (holds/agent-source? source)
+                                 (assoc :source source :command-id (str command-id "/knob/" (pr-str id))))
+                          {next-model :model knob-events :events {:keys [links] knob-writes :writes} :result}
+                          (knobs/apply-operation model turn)
                           composite #(update % :link-id (fn [link-id] [id link-id]))]
                       [next-model (into events knob-events)
                        (into outcomes (map #(assoc (composite %) :knob-id id)) links)
@@ -123,7 +127,7 @@
       :knob-preset/recall
       (do
         (when-not stored (fail! :empty-knob-preset "That look is empty" {:slot slot}))
-        (let [[next-model events outcomes writes missing] (recall-writes model stored)]
+        (let [[next-model events outcomes writes missing] (recall-writes model stored command)]
           (when (= (count missing) (count stored))
             (fail! :knob-preset-unavailable "None of that look's knobs exist any more" {:slot slot :missing missing}))
           {:model (assoc-in next-model [:extensions state-key :selected] slot)

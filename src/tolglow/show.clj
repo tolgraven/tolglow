@@ -1236,9 +1236,11 @@
   "Admit a new owner command with the shared per-bar agent retarget limit."
   ([model payload time-ms] (command model payload time-ms nil))
   ([model payload time-ms authority]
+   (command model payload time-ms authority true))
+  ([model payload time-ms authority charge-retarget?]
    (let [result (command-with-budget model payload time-ms authority)
          command-id (get-in result [:ack :command-id])
-         destination (when (and (= :accepted (get-in result [:ack :status]))
+         destination (when (and charge-retarget? (= :accepted (get-in result [:ack :status]))
                                 (#{:param/set :param/nudge} (:op payload))
                                 (human-holds/agent-source? (:source payload))
                                 (not (human-write? payload authority)))
