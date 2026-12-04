@@ -6903,20 +6903,35 @@
                               :companion-host? companion?)
                  stale (assoc :stale stale))}))
 
-(defn- capture-readout [runtime {:keys [last] :as state}]
+(defn- current-take [runtime state]
+  (let [take (:last state)]
+    (when (= (:epoch take) (get-in @(:state runtime) [:model :epoch]))
+      take)))
+
+(defn- capture-readout [runtime state]
   (let [manager (connections/sync (:connections runtime))]
     {:enabled? true
-     :last (some-> last capture-summary)
+     :last (some-> (current-take runtime state) capture-summary)
      :live (capture-live-status state (get-in (sync/export-state manager) [:config :live :mode])
                                (capture-forwarding? runtime) (live-sync/capture-return-connected? manager))}))
 
-(defn capture-projection
-  "The last capture, Live setup, sends, focus and decoder status as published
-  by the capture owner. The Studio stream reads it without settling observers
-  or traversing the growing capture buffer."
+(defn capture-projection-at-commit
+  "Freeze the Live readout and take summary for the Studio status worker."
   [runtime]
   (let [state (some-> (:phrase-capture runtime) deref)]
-    (when (:enabled? state) (capture-readout runtime state))))
+    (when (:enabled? state)
+      (let [take-epoch (get-in state [:last :epoch])
+            readout (capture-readout runtime state)]
+        (fn [committed]
+          (if (= take-epoch (get-in committed [:model :epoch]))
+            readout
+            (assoc readout :last nil)))))))
+
+(defn capture-projection
+  "Return the same Capture readout that Studio projects for the current show."
+  [runtime]
+  (when-let [project (capture-projection-at-commit runtime)]
+    (project @(:state runtime))))
 
 (defn observe-capture-status!
   "Invalidate an interested status reader when a visible capture field changes.
@@ -6944,17 +6959,20 @@
 (defn- capture-current-phrase! [runtime state generation {:keys [bars end-beat] :as options}]
   (let [entry (locking (:player-lock @state)
                 (let [limit (get-in (current-capture-state! state generation) [:buffer :bars])
-                      registry (:registry (:model @(:state runtime)))]
+                      {:keys [epoch registry]} (:model @(:state runtime))]
                   (when-not (or (nil? bars) (<= bars limit))
                     (throw (ex-info (str "Capture takes 1-" limit " bars and a non-negative end beat")
                                     {:bars bars :end-beat end-beat :http/status 400})))
                   ;; Retrying buffer updates preserves each capture's ID and addresses.
                   (loop []
-                    (let [{:keys [buffer layout captures] :as s} @state
+                    (let [{:keys [buffer layout captures] :as s} (current-capture-state! state generation)
                           phrase (phrase-capture/capture buffer options)]
                       (when (seq (:notes phrase))
+                        (when-not (= epoch (:epoch buffer))
+                          (throw (ex-info "The show changed. Capture again."
+                                          {:http/status 409 :reason :show-replaced})))
                         (let [layout (phrase-clip/allocate-layout layout registry (phrase-clip/phrase-targets phrase))
-                              entry {:id (inc captures) :phrase phrase :layout layout}
+                              entry {:id (inc captures) :epoch epoch :phrase phrase :layout layout}
                               entry (assoc entry :summary (capture-summary entry))]
                           (if (compare-and-set! state s
                                                 (cond-> (assoc s :layout layout :captures (inc captures) :last entry)
@@ -7013,7 +7031,7 @@
                               :max-us (/ (:max-ns cost) 1000.0) :last-us (/ (:last-ns cost) 1000.0)}
                        :captures captures))
       :capture (capture-current-phrase! runtime state generation payload)
-      :smf (let [{:keys [last]} @state]
+      :smf (let [last (current-take runtime @state)]
              (when-not last (throw (ex-info "Capture a phrase first" {:http/status 409})))
              (let [{:keys [id phrase layout]} last
                    clips (phrase-clip/phrase->clips phrase layout)
@@ -7163,7 +7181,7 @@
           (let [;; The capture this send made, never one another surface made meanwhile.
                 {:keys [id phrase] :as last} (if captured
                                                {:id (:capture-id captured) :phrase (:phrase captured)}
-                                               (:last (current-capture-state! state generation)))
+                                               (current-take runtime (current-capture-state! state generation)))
                 _ (when-not last (throw (ex-info "Capture a phrase first" {:http/status 409})))
                 summary (or (some-> captured (dissoc :phrase)) (assoc (capture-summary last) :status :captured))
                 verdict (capture-setup-verdict! runtime conn generation)

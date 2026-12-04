@@ -88,11 +88,11 @@
                                                   (finally (when detach-capture! (detach-capture!)))))))
                       :capture-status (fn []
                                         (let [status (connections/status-at-commit (:connections runtime))
-                                              capture (show/capture-projection runtime)]
+                                              capture (show/capture-projection-at-commit runtime)]
                                           (fn [committed]
                                             (when-let [view (status committed)]
                                               (assoc view
-                                                     :capture capture
+                                                     :capture (when capture (capture committed))
                                                      :section-reference (show/section-reference-status runtime committed))))))})
             compute (workers/create (get-in runtime [:compute :pool]) (System/getenv "TOLGLOW_COMPUTE_TOKEN")
                                     {:guest-bridge (System/getenv "TOLGLOW_AUDIENCE_COMPUTE_TOKEN")
