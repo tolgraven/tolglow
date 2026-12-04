@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: tolgraven/afterglow
-          ref: 84335e5c9fc19413896fb8ba0b2ec79a3e53338b
+          ref: 1ef2523c53ed5f4541c67f525feafb5bd2e25455
           path: afterglow
       - uses: actions/setup-java@v6.3.0
         with:
@@ -85,7 +85,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: tolgraven/afterglow
-          ref: 84335e5c9fc19413896fb8ba0b2ec79a3e53338b
+          ref: 1ef2523c53ed5f4541c67f525feafb5bd2e25455
           path: afterglow
       - uses: actions/setup-java@v6.3.0
         with:
@@ -195,7 +195,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: tolgraven/afterglow
-          ref: 84335e5c9fc19413896fb8ba0b2ec79a3e53338b
+          ref: 1ef2523c53ed5f4541c67f525feafb5bd2e25455
           path: afterglow
       - uses: actions/setup-java@v6.3.0
         with:

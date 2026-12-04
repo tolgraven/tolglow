@@ -146,6 +146,34 @@
     (doseq [period [100 5000]]
       (is (= dense (boundary-scenario period {} marks)) (str "frame spacing " period)))))
 
+(deftest posting-a-cue-on-a-fractional-bar-line-fires-on-that-owner-tick
+  (let [line (/ 5.0 7.0)
+        next-line (/ 10.0 7.0)
+        meter {:beats-per-bar 5/7 :bars-per-phrase 4}]
+    ;; At 500/7 BPM each bar takes 600 ms.
+    (doseq [[sample-ms sample-beat due-beat fire-ms] [[(Math/nextDown 600.0) (Math/nextDown line) line 600]
+                                                     [600 line line 600]
+                                                     [(Math/nextUp 600.0) (Math/nextUp line) next-line 1200]]]
+      (testing (str "posting at beat " sample-beat)
+        (let [{:keys [rt packets]} (harness (update (live-model) :transport assoc :bpm 500/7 :meter meter))
+              output #(dimmer (peek @packets))]
+          (try
+            (show/tick! rt sample-ms)
+            (is (= sample-beat (beat rt)))
+            (is (= 0 (output)))
+            (let [posted (at! rt sample-ms {:op :schedule/post :source {:adapter :repl :session-id "boundary"}
+                                            :events [{:id "fractional-bar-cue" :op :cue/launch :cue-id :wash
+                                                      :grid {:bars 1}
+                                                      :launch {:mode :persistent :params {:level 1.0}}}]})]
+              (is (= {:status :accepted :due-beats [due-beat]} (select-keys posted [:status :due-beats])))
+              (when (< sample-ms fire-ms)
+                (is (= 0 (output)))
+                (show/tick! rt fire-ms)))
+            (is (= 255 (output)))
+            (is (= [["fractional-bar-cue" :fired due-beat fire-ms]]
+                   (mapv (juxt :event-id :status :at-beat :time-ms) (recent rt))))
+            (finally (show/stop! rt))))))))
+
 (deftest tempo-changes-preserve-the-exact-cue-and-ramp-boundaries
   ;; Beat two at 1000 ms, then 750 ms per beat until beat 8.5 at 5875 ms.
   (let [five [(Math/nextDown 3250.0) 3250 3275]
@@ -355,6 +383,40 @@
         (show/tick! rt (Math/nextUp 8000.0))
         (is (= (Math/nextUp 16.0) (beat rt))))
       (finally (show/stop! rt)))))
+
+(deftest owner-uses-the-same-binary-rounding-for-cue-grid-lines
+  ;; Each bar lasts 600 ms and its exact beat lies midway between two doubles.
+  ;; The nearest even double is above the first midpoint and below the second.
+  (doseq [[bar-beats published] [[9007199254740995/9007199254740992 1.0000000000000004]
+                                 [9007199254741005/9007199254740992 1.0000000000000013]]]
+    (testing (str "a one-bar grid with " bar-beats " beats per bar")
+      (let [{:keys [rt packets]}
+            (harness (-> (live-model)
+                         (update :transport assoc :bpm (* 100 bar-beats)
+                                 :meter {:beats-per-bar bar-beats :bars-per-phrase 4})
+                         (update-in [:rig :fixtures] conj {:id :right :universe 1 :address 2
+                                                         :channels {:dimmer 1}})))
+            output #(mapv (fn [address] (bit-and 255 (nth (peek @packets) address))) [18 19])]
+        (try
+          (let [queued (show/submit! rt :cue-schedule {:grid {:bars 1}
+                                                      :command (boundary-cue "quantized" :left 1.0)})]
+            (show/tick! rt 599)
+            (is (= {:status :pending :due-beat bar-beats}
+                   (select-keys (deref queued 1000 ::missing) [:status :due-beat]))))
+          (is (= [published] (mapv :due-beat (:pending-cue-launches (show/snapshot rt)))))
+          (is (= [0 0] (output)))
+          (let [posted (at! rt 600 {:op :schedule/post :source {:adapter :repl :session-id "boundary"}
+                                   :events [{:id "posted" :op :cue/launch :cue-id :wash :grid {:bars 1}
+                                             :launch {:mode :persistent :params {:level 1.0}}}]})]
+            (is (= {:status :accepted :due-beats [published]}
+                   (select-keys posted [:status :due-beats]))))
+          (is (= published (beat rt)))
+          (is (= {:status :fired :due-beat bar-beats :admitted-at {:beat published :time-ms 600}}
+                 (select-keys (show/quantized-cue-status rt "quantized") [:status :due-beat :admitted-at])))
+          (is (= [["posted" :fired published 600]]
+                 (mapv (juxt :event-id :status :at-beat :time-ms) (recent rt))))
+          (is (= [255 255] (output)))
+          (finally (show/stop! rt)))))))
 
 (defn- due [rt] (mapv (juxt :event-id :due-beat) (:upcoming (show/schedule rt))))
 

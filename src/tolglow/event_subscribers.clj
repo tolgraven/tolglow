@@ -9,6 +9,7 @@
             [afterglow.time :as time]
             [afterglow.control.model :as control]
             [afterglow.control.params :as params]
+            [afterglow.control.quantization :as quantization]
             [afterglow.render.easing :as easing]
             [afterglow.runtime.events :as staging]
             [afterglow.runtime.faults :as faults]
@@ -396,12 +397,6 @@
 (defn- delay-beats [action meter]
   (if-let [d (:delay action)] (time/duration->beats d meter) 0))
 
-(defn- ceil-exact [q]
-  (if (ratio? q)
-    (let [n (numerator q) d (denominator q) f (quot n d)]
-      (if (neg? n) f (inc f)))
-    q))
-
 (defn position-beat
   "Published beat of a zero-based {:beat :bar :phrase} position in meter."
   [at meter]
@@ -411,13 +406,10 @@
      (+' (rationalize (:beat at 0)) (beat-time/interval-position beats-per-bar bars)))))
 
 (defn grid-beat
-  "Next grid boundary at or after beat, counted from beat zero in the current
-  meter. An exact boundary is due now, matching cue_timing's quantized launches."
+  "Published beat of the first grid line at or after beat, counted from beat zero.
+  A post on the current line is due on the same tick as a quantized cue launch."
   [grid beat meter]
-  (let [{:keys [source meter]} (time/normalize-duration grid meter)
-        interval (time/duration->beats (update-vals source rationalize) (update meter :beats-per-bar rationalize))
-        index (ceil-exact (/ (rationalize beat) interval))]
-    (beat-time/beat-double (beat-time/interval-position interval index))))
+  (quantization/next-grid-beat grid {:beat beat :meter meter}))
 
 (defn step-due
   "Resolve one action's timing to [due-beat anchor]. :delay follows base (the

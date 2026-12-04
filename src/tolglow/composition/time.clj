@@ -1,6 +1,7 @@
 (ns tolglow.composition.time
   "Authoring facade over the shared explicit musical clock."
-  (:require [afterglow.time :as time]))
+  (:require [afterglow.control.quantization :as quantization]
+            [afterglow.time :as time]))
 
 (def default-meter time/default-meter)
 
@@ -27,11 +28,4 @@
   [beats-per-interval intervals]
   (*' (rationalize beats-per-interval) (rationalize intervals)))
 
-(defn beat-double
-  "Round once to the published beat coordinate."
-  [beat]
-  ;; Ratio.doubleValue rounds to DECIMAL64 first. That can collapse doubles
-  ;; beside a grid line onto the line.
-  (if (ratio? beat)
-    (.doubleValue (.decimalValue ^clojure.lang.Ratio beat java.math.MathContext/DECIMAL128))
-    (double beat)))
+(def beat-double quantization/beat-double)
