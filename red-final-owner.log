@@ -1,0 +1,133 @@
+lein test tolglow.agent-retarget-rate-test
+
+lein test :only tolglow.agent-retarget-rate-test/a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge
+
+FAIL in (a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge) (agent_retarget_rate_test.clj:148)
+the initial visit had no writes
+expected: (= [1 0 1] (status))
+  actual: (not (= [1 0 1] [1N 1 1]))
+
+lein test :only tolglow.agent-retarget-rate-test/a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge
+
+FAIL in (a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge) (agent_retarget_rate_test.clj:149)
+the initial visit had no writes
+expected: (= [:rejected :rate-limited {:bar 1, :limit 0}] (rate-receipt (set-at! runtime 200 "agent" "revisit" left :level 0.4)))
+  actual: (not (= [:rejected :rate-limited {:bar 1, :limit 0}] [:accepted nil {}]))
+
+lein test :only tolglow.agent-retarget-rate-test/a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge
+
+FAIL in (a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge) (agent_retarget_rate_test.clj:151)
+the initial visit had no writes
+expected: (= [0 0] (clojure.core/deref frame))
+  actual: (not (= [0 0] [102 0]))
+
+lein test :only tolglow.agent-retarget-rate-test/a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge
+
+FAIL in (a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge) (agent_retarget_rate_test.clj:148)
+the initial visit refused a write
+expected: (= [1 0 1] (status))
+  actual: (not (= [1 0 1] [1N 1 1]))
+
+lein test :only tolglow.agent-retarget-rate-test/a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge
+
+FAIL in (a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge) (agent_retarget_rate_test.clj:149)
+the initial visit refused a write
+expected: (= [:rejected :rate-limited {:bar 1, :limit 0}] (rate-receipt (set-at! runtime 200 "agent" "revisit" left :level 0.4)))
+  actual: (not (= [:rejected :rate-limited {:bar 1, :limit 0}] [:accepted nil {}]))
+
+lein test :only tolglow.agent-retarget-rate-test/a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge
+
+FAIL in (a-visited-bar-keeps-its-limit-after-an-adjacent-phase-nudge) (agent_retarget_rate_test.clj:151)
+the initial visit refused a write
+expected: (= [0 0] (clojure.core/deref frame))
+  actual: (not (= [0 0] [102 0]))
+
+lein test :only tolglow.agent-retarget-rate-test/an-explicit-bar-and-the-next-bar-grid-use-the-same-decimal-meter-line
+
+FAIL in (an-explicit-bar-and-the-next-bar-grid-use-the-same-decimal-meter-line) (agent_retarget_rate_test.clj:282)
+expected: (= [6.3 6.3 6.3 6.3] (mapv :due-beat (:upcoming (show/schedule runtime))))
+  actual: (not (= [6.3 6.3 6.3 6.3] [6.3 6.300000000000001 6.300000000000001 6.300000000000001]))
+
+lein test :only tolglow.agent-retarget-rate-test/an-explicit-bar-and-the-next-bar-grid-use-the-same-decimal-meter-line
+
+FAIL in (an-explicit-bar-and-the-next-bar-grid-use-the-same-decimal-meter-line) (agent_retarget_rate_test.clj:294)
+expected: (= {:status :cancelled, :reason :rate-limited, :bar 3, :limit 0} (select-keys (outcome runtime id) [:status :reason :bar :limit]))
+  actual: (not (= {:status :cancelled, :reason :rate-limited, :bar 3, :limit 0} {}))
+
+lein test :only tolglow.agent-retarget-rate-test/an-explicit-bar-and-the-next-bar-grid-use-the-same-decimal-meter-line
+
+FAIL in (an-explicit-bar-and-the-next-bar-grid-use-the-same-decimal-meter-line) (agent_retarget_rate_test.clj:294)
+expected: (= {:status :cancelled, :reason :rate-limited, :bar 3, :limit 0} (select-keys (outcome runtime id) [:status :reason :bar :limit]))
+  actual: (not (= {:status :cancelled, :reason :rate-limited, :bar 3, :limit 0} {}))
+
+lein test :only tolglow.agent-retarget-rate-test/an-explicit-bar-and-the-next-bar-grid-use-the-same-decimal-meter-line
+
+FAIL in (an-explicit-bar-and-the-next-bar-grid-use-the-same-decimal-meter-line) (agent_retarget_rate_test.clj:294)
+expected: (= {:status :cancelled, :reason :rate-limited, :bar 3, :limit 0} (select-keys (outcome runtime id) [:status :reason :bar :limit]))
+  actual: (not (= {:status :cancelled, :reason :rate-limited, :bar 3, :limit 0} {}))
+
+lein test :only tolglow.agent-retarget-rate-test/the-allowance-and-scheduled-retarget-share-a-fractional-bar-line
+
+FAIL in (the-allowance-and-scheduled-retarget-share-a-fractional-bar-line) (agent_retarget_rate_test.clj:260)
+expected: (= [1 0 0] (status))
+  actual: (not (= [1 0 0] [0N 2 0]))
+
+lein test :only tolglow.agent-retarget-rate-test/the-allowance-and-scheduled-retarget-share-a-fractional-bar-line
+
+FAIL in (the-allowance-and-scheduled-retarget-share-a-fractional-bar-line) (agent_retarget_rate_test.clj:261)
+expected: (= {:status :cancelled, :reason :rate-limited, :bar 1, :limit 0} (select-keys (outcome runtime "next-bar") [:status :reason :bar :limit]))
+  actual: (not (= {:status :cancelled, :reason :rate-limited, :bar 1, :limit 0} {:status :fired}))
+
+lein test :only tolglow.agent-retarget-rate-test/the-allowance-and-scheduled-retarget-share-a-fractional-bar-line
+
+FAIL in (the-allowance-and-scheduled-retarget-share-a-fractional-bar-line) (agent_retarget_rate_test.clj:263)
+expected: (= [0 0] (clojure.core/deref frame))
+  actual: (not (= [0 0] [204 0]))
+
+lein test :only tolglow.agent-retarget-rate-test/an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance
+
+FAIL in (an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance) (agent_retarget_rate_test.clj:567)
+direct
+expected: (= [:rejected :rate-limited {:bar 0, :limit 2}] (rate-receipt (write! 375 "same-value" value)))
+  actual: (not (= [:rejected :rate-limited {:bar 0, :limit 2}] [:accepted nil {}]))
+
+lein test :only tolglow.agent-retarget-rate-test/an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance
+
+FAIL in (an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance) (agent_retarget_rate_test.clj:584)
+direct
+expected: (= (if (#{:direct :scheduled} mode) [204 0] captured) (clojure.core/deref frame))
+  actual: (not (= [204 0] [128 0]))
+
+lein test :only tolglow.agent-retarget-rate-test/an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance
+
+FAIL in (an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance) (agent_retarget_rate_test.clj:574)
+scheduled
+expected: (= {:status :cancelled, :reason :rate-limited, :bar 0, :limit 2} (select-keys (outcome runtime "equal-value") [:status :reason :bar :limit]))
+  actual: (not (= {:status :cancelled, :reason :rate-limited, :bar 0, :limit 2} {:status :fired}))
+
+lein test :only tolglow.agent-retarget-rate-test/an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance
+
+FAIL in (an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance) (agent_retarget_rate_test.clj:584)
+scheduled
+expected: (= (if (#{:direct :scheduled} mode) [204 0] captured) (clojure.core/deref frame))
+  actual: (not (= [204 0] [128 0]))
+
+lein test :only tolglow.agent-retarget-rate-test/an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance
+
+FAIL in (an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance) (agent_retarget_rate_test.clj:578)
+available
+expected: (= [:rejected :rate-limited {:bar 0, :limit 2}] (rate-receipt (write! 400 "extra" 0.7)))
+  actual: (not (= [:rejected :rate-limited {:bar 0, :limit 2}] [:accepted nil {}]))
+
+lein test :only tolglow.agent-retarget-rate-test/an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance
+
+FAIL in (an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance) (agent_retarget_rate_test.clj:584)
+available
+expected: (= (if (#{:direct :scheduled} mode) [204 0] captured) (clojure.core/deref frame))
+  actual: (not (= [128 0] [179 0]))
+
+Ran 14 tests containing 305 assertions.
+19 failures, 0 errors.
+Subprocess failed (exit code: 1)
+Error encountered performing task 'test' with profile(s): 'base,system,user,provided,dev,offline'
+Subprocess failed (exit code: 1)

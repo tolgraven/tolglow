@@ -1,0 +1,376 @@
+{
+  "route": "/perform",
+  "section": "Live",
+  "browser": "Chromium 156.0.8078.79",
+  "assets": {
+    "/studio/js/main.js": "aa58874a065298ddc4450021fcaac1352bac82523c2a82324db59d7bfa15914d",
+    "/studio/compute/runtime/transport.js": "ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69",
+    "/studio/agent-goals.css": "350a707271629e9c9305e9113dade848cc375c79ca7132734184894244927ffa"
+  },
+  "initial": {
+    "current": 2,
+    "configured": 2
+  },
+  "desktopSave": {
+    "request": "POST /api/settings",
+    "status": 200,
+    "configured": 1,
+    "revision": 2
+  },
+  "phoneSave": {
+    "request": "POST /api/settings",
+    "status": 200,
+    "configured": 4,
+    "revision": 7
+  },
+  "staleReceipt": {
+    "status": 422,
+    "expectedLimit": 2,
+    "attemptedLimit": 7,
+    "configuredLimit": 1
+  },
+  "repl": {
+    "status": "accepted",
+    "revision": 6
+  },
+  "instanceId": "0:1",
+  "confirmedOwnerCommands": [
+    {
+      "request": {
+        "op": "advance",
+        "ms": 250
+      },
+      "reply": {
+        "beat": 0.5,
+        "agent-rate-limits": {
+          "bar": 0,
+          "current-retargets-per-bar": 2,
+          "next-retargets-per-bar": 2,
+          "refusals": [],
+          "other-refusals": 0
+        },
+        "configured-limit": 2,
+        "level": 0,
+        "fixture-count": 0,
+        "capture": {
+          "frames": 303,
+          "nonempty-packets": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "retarget",
+        "command": "bar-0-first",
+        "source": "lighting-assistant",
+        "value": 0.2
+      },
+      "reply": {
+        "status": "accepted",
+        "command-id": "bar-0-first"
+      }
+    },
+    {
+      "request": {
+        "op": "retarget",
+        "command": "bar-0-second",
+        "source": "cue-assistant",
+        "value": 0.4
+      },
+      "reply": {
+        "status": "accepted",
+        "command-id": "bar-0-second"
+      }
+    },
+    {
+      "request": {
+        "op": "retarget",
+        "command": "bar-0-third",
+        "source": "lighting-assistant",
+        "value": 0.6
+      },
+      "reply": {
+        "status": "rejected",
+        "code": "rate-limited",
+        "details": {
+          "destination": {
+            "target": "param",
+            "instance-id": "0:1",
+            "param": "level"
+          },
+          "bar": 0,
+          "limit": 2
+        },
+        "command-id": "bar-0-third"
+      }
+    },
+    {
+      "request": {
+        "op": "readback"
+      },
+      "reply": {
+        "beat": 0.5,
+        "agent-rate-limits": {
+          "bar": 0,
+          "current-retargets-per-bar": 2,
+          "next-retargets-per-bar": 1,
+          "refusals": [
+            {
+              "source": {
+                "adapter": "agent",
+                "session-id": "lighting-assistant"
+              },
+              "count": 1
+            }
+          ],
+          "other-refusals": 0
+        },
+        "configured-limit": 1,
+        "level": 0.4,
+        "fixture-count": 0,
+        "capture": {
+          "frames": 364,
+          "nonempty-packets": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "advance",
+        "ms": 2000
+      },
+      "reply": {
+        "beat": 4,
+        "agent-rate-limits": {
+          "bar": 1,
+          "current-retargets-per-bar": 1,
+          "next-retargets-per-bar": 1,
+          "refusals": [
+            {
+              "source": {
+                "adapter": "agent",
+                "session-id": "lighting-assistant"
+              },
+              "count": 1
+            }
+          ],
+          "other-refusals": 0
+        },
+        "configured-limit": 1,
+        "level": 0.4,
+        "fixture-count": 0,
+        "capture": {
+          "frames": 373,
+          "nonempty-packets": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "retarget",
+        "command": "bar-1-first",
+        "source": "lighting-assistant",
+        "value": 0.6
+      },
+      "reply": {
+        "status": "accepted",
+        "command-id": "bar-1-first"
+      }
+    },
+    {
+      "request": {
+        "op": "retarget",
+        "command": "bar-1-second",
+        "source": "cue-assistant",
+        "value": 0.8
+      },
+      "reply": {
+        "status": "rejected",
+        "code": "rate-limited",
+        "details": {
+          "destination": {
+            "target": "param",
+            "instance-id": "0:1",
+            "param": "level"
+          },
+          "bar": 1,
+          "limit": 1
+        },
+        "command-id": "bar-1-second"
+      }
+    },
+    {
+      "request": {
+        "op": "readback"
+      },
+      "reply": {
+        "beat": 4,
+        "agent-rate-limits": {
+          "bar": 1,
+          "current-retargets-per-bar": 1,
+          "next-retargets-per-bar": 1,
+          "refusals": [
+            {
+              "source": {
+                "adapter": "agent",
+                "session-id": "lighting-assistant"
+              },
+              "count": 1
+            },
+            {
+              "source": {
+                "adapter": "agent",
+                "session-id": "cue-assistant"
+              },
+              "count": 1
+            }
+          ],
+          "other-refusals": 0
+        },
+        "configured-limit": 1,
+        "level": 0.6,
+        "fixture-count": 0,
+        "capture": {
+          "frames": 378,
+          "nonempty-packets": 0
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "repl-limit",
+        "value": 3
+      },
+      "reply": {
+        "status": "accepted",
+        "revision": 6
+      }
+    },
+    {
+      "request": {
+        "op": "readback"
+      },
+      "reply": {
+        "beat": 4,
+        "agent-rate-limits": {
+          "bar": 1,
+          "current-retargets-per-bar": 1,
+          "next-retargets-per-bar": 4,
+          "refusals": [
+            {
+              "source": {
+                "adapter": "agent",
+                "session-id": "lighting-assistant"
+              },
+              "count": 1
+            },
+            {
+              "source": {
+                "adapter": "agent",
+                "session-id": "cue-assistant"
+              },
+              "count": 1
+            }
+          ],
+          "other-refusals": 0
+        },
+        "configured-limit": 4,
+        "level": 0.6,
+        "fixture-count": 0,
+        "capture": {
+          "frames": 403,
+          "nonempty-packets": 0
+        }
+      }
+    }
+  ],
+  "screens": {
+    "desktop": {
+      "geometry": {
+        "width": 1440,
+        "height": 900,
+        "panel": {
+          "x": 601.734375,
+          "y": 354.75,
+          "width": 817.265625,
+          "height": 191
+        },
+        "controls": {
+          "input": {
+            "x": 735.390625,
+            "y": 367.75,
+            "width": 54.5,
+            "height": 32
+          },
+          "save": {
+            "x": 799.890625,
+            "y": 369.75,
+            "width": 74.015625,
+            "height": 28
+          },
+          "refusals": {
+            "x": 617.734375,
+            "y": 449.75,
+            "width": 132.6875,
+            "height": 16.5
+          },
+          "rows": {
+            "x": 617.734375,
+            "y": 490.75,
+            "width": 364,
+            "height": 41
+          }
+        },
+        "documentWidth": 1440
+      },
+      "socketPaths": [
+        "/api/state/stream"
+      ],
+      "consoleErrors": []
+    },
+    "phone": {
+      "geometry": {
+        "width": 390,
+        "height": 844,
+        "panel": {
+          "x": 9,
+          "y": 320.09375,
+          "width": 372,
+          "height": 203
+        },
+        "controls": {
+          "input": {
+            "x": 142.65625,
+            "y": 333.09375,
+            "width": 54.5,
+            "height": 44
+          },
+          "save": {
+            "x": 207.15625,
+            "y": 333.09375,
+            "width": 74.015625,
+            "height": 44
+          },
+          "refusals": {
+            "x": 25,
+            "y": 427.09375,
+            "width": 132.6875,
+            "height": 16.5
+          },
+          "rows": {
+            "x": 25,
+            "y": 468.09375,
+            "width": 340,
+            "height": 41
+          }
+        },
+        "documentWidth": 390
+      },
+      "socketPaths": [
+        "/api/state/stream"
+      ],
+      "consoleErrors": []
+    }
+  },
+  "hardware": "Fixtureless show using an in-memory sink and an exact logical bar boundary"
+}

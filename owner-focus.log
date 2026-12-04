@@ -1,0 +1,32 @@
+WARNING: agent already refers to: #'clojure.core/agent in namespace: tolglow.beat-scheduler-test, being replaced by: #'tolglow.beat-scheduler-test/agent
+
+lein test tolglow.agent-retarget-rate-test
+
+lein test tolglow.beat-scheduler-test
+Dec 04, 2026 7:34:49 PM tolglow.effects.faults$create$fn__67611 invoke
+WARNING: {:epoch 0, :event-id "early", :run 1, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "early", :time-ms 20, :step 0, :message "Scene and show-control instances stay with the operator"}
+Dec 04, 2026 7:35:24 PM tolglow.effects.faults$create$fn__67611 invoke
+WARNING: {:epoch 0, :event-id "bad", :run 1, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "bad", :class "clojure.lang.ExceptionInfo", :stacktrace ["tolglow.event_subscribers$check.invokeStatic(event_subscribers.clj:107)" "tolglow.event_subscribers$check.invoke(event_subscribers.clj:106)" "tolglow.event_subscribers$start_ramp.invokeStatic(event_subscribers.clj:1023)" "tolglow.event_subscribers$start_ramp.invoke(event_subscribers.clj:999)" "tolglow.event_subscribers$perform_global$fn__43666.invoke(event_subscribers.clj:1467)" "tolglow.event_subscribers$guarded.invokeStatic(event_subscribers.clj:1365)" "tolglow.event_subscribers$guarded.invoke(event_subscribers.clj:1353)" "tolglow.event_subscribers$perform_global.invokeStatic(event_subscribers.clj:1466)" "tolglow.event_subscribers$perform_global.invoke(event_subscribers.clj:1449)" "tolglow.event_subscribers$perform.invokeStatic(event_subscribers.clj:1505)" "tolglow.event_subscribers$perform.invoke(event_subscribers.clj:1476)" "tolglow.event_subscribers$advance_runs$fn__43793.invoke(event_subscribers.clj:1661)" "tolglow.event_subscribers$advance_runs.invokeStatic(event_subscribers.clj:1658)" "tolglow.event_subscribers$advance_runs.invoke(event_subscribers.clj:1641)" "tolglow.event_subscribers$advance.invokeStatic(event_subscribers.clj:1683)" "tolglow.event_subscribers$advance.invoke(event_subscribers.clj:1674)" "tolglow.show$owner_cycle_BANG_$fn__77588.invoke(show.clj:5074)" "tolglow.show$owner_cycle_BANG_.invokeStatic(show.clj:5071)" "tolglow.show$owner_cycle_BANG_.invoke(show.clj:4884)" "tolglow.show$tick_BANG_.invokeStatic(show.clj:4860)" "tolglow.show$tick_BANG_.invoke(show.clj:4844)" "tolglow.show$tick_BANG_.invokeStatic(show.clj:4849)" "tolglow.show$tick_BANG_.invoke(show.clj:4844)" "tolglow.beat_scheduler_test$at_BANG_.invokeStatic(beat_scheduler_test.clj:47)"], :time-ms 200, :step 0, :message "Ramp endpoints need equal shapes"}
+Dec 04, 2026 7:35:24 PM tolglow.effects.faults$create$fn__67611 invoke
+WARNING: {:epoch 0, :event-id "bad-set", :run 2, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "bad-set", :code :invalid-params, :time-ms 1500, :step 0, :message "Invalid parameters"}
+
+lein test tolglow.lighting-budget-bound-test
+Dec 04, 2026 7:35:25 PM tolglow.effects.faults$create$fn__67611 invoke
+WARNING: {:epoch 0, :event-id "raise", :run 1, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "raise", :code :agent-budget-loosening, :time-ms 975, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:cues :limit-cue :level] :current] [[:cues :limit-cue :level] :latent] [[:instances \"0:1\" :level] :instance]]"}
+Dec 04, 2026 7:35:25 PM tolglow.effects.faults$create$fn__67611 invoke
+WARNING: {:epoch 0, :event-id "swell", :run 2, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "swell", :code :agent-budget-loosening, :time-ms 1800, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:cues :limit-cue :level] :current] [[:cues :limit-cue :level] :latent] [[:instances \"0:1\" :level] :instance]]"}
+Dec 04, 2026 7:35:25 PM tolglow.effects.faults$create$fn__67611 invoke
+WARNING: {:epoch 0, :event-id "cut", :run 2, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "cut", :code :agent-budget-loosening, :time-ms 1225, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:instances \"0:1\" :level] :ramp]]"}
+Dec 04, 2026 7:35:28 PM tolglow.effects.faults$create$fn__67611 invoke
+WARNING: {:epoch 0, :event-id "relaunch", :run 1, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "relaunch", :code :agent-budget-loosening, :time-ms 1075, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:cues :limit-cue :level] :current]]"}
+Dec 04, 2026 7:35:28 PM tolglow.effects.faults$create$fn__67611 invoke
+WARNING: {:epoch 0, :event-id "end", :run 2, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "end", :code :agent-budget-loosening, :time-ms 1900, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:cues :limit-cue :level] :current] [[:cues :limit-cue :level] :latent]]"}
+Dec 04, 2026 7:35:28 PM tolglow.effects.faults$create$fn__67611 invoke
+WARNING: {:epoch 0, :event-id "macro", :run 1, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "macro", :code :agent-budget-loosening, :time-ms 600, :step 0, :message "An agent may not raise a lighting budget limit bound to a cue parameter: [[[:compositions :with-limit :slots \"slot-0\"] :macro]]"}
+
+lein test tolglow.ramp-handover-test
+
+lein test tolglow.typed-layers-host-test
+
+Ran 83 tests containing 15664 assertions.
+0 failures, 0 errors.
