@@ -5,8 +5,10 @@
             [afterglow.output.artnet :as artnet]
             [clojure.test :refer [deftest is testing]]
             [tolglow.clock :as clock]
+            [tolglow.effects :as fx]
             [tolglow.effects.parameter-sources :as sources]
             [tolglow.modulation :as modulation]
+            [tolglow.modulation.period-grid :as period-grid]
             [tolglow.modulation-test :as fixture]
             [tolglow.show :as show]
             [tolglow.show.programs :as programs]
@@ -17,6 +19,14 @@
   (:import [java.io ByteArrayInputStream]))
 
 (def saw {:type :lfo :waveform :saw :period {:beats 1} :from 0.0 :to 1.0})
+
+(deftest waveform-grid-cells-carry-exact-periods-and-shape-values
+  (is (= {:period {:beats 1/3}} (period-grid/cell :cycles [0 4])))
+  (is (= {:period {:beats 2} :inputs {:duty 1/3}} (period-grid/cell :width [1 3])))
+  (is (= {:period {:beats 128} :inputs {:slope 2/3}} (period-grid/cell :slope [7 5])))
+  (is (= ["0%" "12.5%" "25%" "33⅓%" "50%" "66⅔%" "75%" "100%"]
+         (mapv (partial period-grid/axis-text :width) (range 8))))
+  (is (= "35%" (period-grid/shape-text 0.35))))
 
 (defn- bind-to [model param binding]
   (sources/bind model {:instance-id "0:1" :param param :binding binding}))
@@ -514,6 +524,13 @@
                  (get-in (show/snapshot rt) [:instances 0 :parameter-sources :level :sources 0 :binding :period])))
           (is (= :stale-source (get-in (finish! (:completion (pick! opened))) [:details :reason]))))
         (let [opened (source)
+              expected (-> (entry) (assoc :period {:beats 2}) (assoc-in [:inputs :duty] 1/3))
+              result (dispatch! (period-picker/command target opened :width [1 3]))]
+          (is (= 0.35 (get-in opened [:shape-axes :width :value])))
+          (is (= :accepted (:status (finish! (:completion result)))))
+          (is (= expected (entry)))
+          (is (= 1/3 (get-in (source) [:shape-axes :width :value]))))
+        (let [opened (source)
               replacement (assoc saw :waveform :triangle :period {:bars 1} :phase 3/8)
               replace-receipt (bind! replacement)
               edit-receipt (:completion (pick! opened))]
@@ -528,6 +545,63 @@
           (is (= :no-source (get-in (deref edit-receipt 1000 ::missing) [:details :reason])))
           (is (nil? (source)))
           (is (nil? (entry)))))
+      (finally (show/stop! rt)))))
+
+(deftest running-shape-patches-use-the-current-schema-and-keep-other-settings
+  (let [schema (fx/parameter 0)
+        waveform {:id :editable-edge :version 1 :range [0 1]
+                  :params {:duty (assoc schema :default 1/2 :semantic/type :duty-cycle)
+                           :slope (assoc schema :semantic/type :edge-slope)
+                           :floor schema}
+                  :expression (fx/mix (fx/mix (fx/param signals/phase-input) (fx/param :floor) (fx/param :duty))
+                                      (fx/param :floor) (fx/param :slope))}
+        registry (signals/publish (signals/new-registry) waveform)
+        rt (show/create-runtime {:model (assoc (live-model) :waveforms registry)})
+        enqueue! (partial show/submit! rt)
+        finish! (fn [receipt] (show/tick! rt 250) (deref receipt 1000 ::missing))
+        source #(get-in (show/snapshot rt) [:instances 0 :parameter-sources :level :sources 0])
+        initial (assoc pulse :waveform :editable-edge :inputs {:duty 1/4 :floor 2/5}
+                       :period {:bars 2} :phase 3/8 :from 0.2 :to 0.9)]
+    (try
+      (let [{:keys [instance-id]} (finish! (enqueue! {:op :cue/launch :cue-id :wash}))
+            address {:instance-id instance-id :param :level}
+            bind! #(finish! (enqueue! :modulation-bind (merge address %)))
+            refusal! (fn [expected edit reason]
+                       (let [before (source)
+                             revision (:revision (show/snapshot rt))
+                             ack (bind! {:expected-source expected :binding edit})]
+                         (is (= :rejected (:status ack)))
+                         (is (= reason (get-in ack [:details :reason])))
+                         (is (= before (source)))
+                         (is (= revision (:revision (show/snapshot rt))))))]
+        (is (= :accepted (:status (bind! {:binding initial}))))
+        (let [opened (:identity (source))
+              edit {:period {:beats 4} :inputs {:slope 2/3}}]
+          (is (= {:input :slope :label "Edge slope" :default 0 :value 0}
+                 (get-in (source) [:shape-axes :slope])))
+          (is (= 1/4 (get-in (source) [:shape-axes :width :value])))
+          (refusal! nil edit :stale-source)
+          (refusal! opened {:inputs {:slope 2}} :invalid-shape-value)
+          (refusal! opened {:inputs {:slope 0 :duty 0}} :unsupported-shape-axis)
+          (refusal! opened {:inputs {:floor 0}} :unsupported-shape-axis)
+          (refusal! opened {:period {:beats 1/2048} :inputs {:slope 1/3}} :period-out-of-range)
+          (is (= :accepted (:status (bind! {:expected-source opened :binding (transit/decode (transit/encode edit))}))))
+          (is (= (-> initial (assoc :period {:beats 4}) (assoc-in [:inputs :slope] 2/3)) (:binding (source))))
+          (is (= 2/3 (get-in (source) [:shape-axes :slope :value])))
+          (refusal! opened edit :stale-source))
+        (let [opened (:identity (source))
+              before (:binding (source))]
+          (is (= :accepted (:status (bind! {:expected-source opened :binding {:period {:beats 1/3}}}))))
+          (is (= (assoc before :period {:beats 1/3}) (:binding (source))))
+          (is (= :accepted (:status (bind! {:expected-source (:identity (source)) :binding {:inputs {:duty 7/8}}}))))
+          (is (= (-> before (assoc :period {:beats 1/3}) (assoc-in [:inputs :duty] 7/8)) (:binding (source))))
+          (let [captured (:identity (source))]
+            (is (= :accepted (:status (bind! {:binding saw}))))
+            (is (empty? (:shape-axes (source))))
+            (refusal! captured {:inputs {:duty 1/3}} :stale-source)
+            (refusal! (:identity (source)) {:inputs {:duty 1/3}} :unsupported-shape-axis)
+            (is (= :accepted (:status (finish! (enqueue! :modulation-unbind address)))))
+            (refusal! captured {:inputs {:slope 1/3}} :no-source))))
       (finally (show/stop! rt)))))
 
 (deftest stale-queued-moves-reject-and-committed-receipts-survive-supersession
