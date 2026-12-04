@@ -213,3 +213,55 @@
                             (show/connect-device! rt :push-3 options)))
       (is (nil? @receiver))
       (finally (show/stop! rt)))))
+
+(deftest push-3-mpe-capture-hold-survives-a-scheduled-cue-receipt
+  (doseq [gestures? [false true]]
+    (testing (str "Cue gestures " (if gestures? "enabled" "disabled"))
+      (let [rt (runtime
+                {:phrase-capture {:bars 2}
+                 :model (control/new-show
+                         {:show-id :push-capture-scheduled :transport {:playing? true :beat 0.0 :bpm 120.0}
+                          :registry (assoc-in registry [:cues :member-wash]
+                                              {:id :member-wash :version 1 :effect-id :wash :held true})
+                          :pages {:main {:id :main :cells {[0 0] :member-wash}}}
+                          :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}})})
+            receiver (atom nil)
+            time-ms (atom 3500)
+            submit! show/submit!
+            options (assoc mpe-capture-options :cue-gestures? gestures? :launch-grid {:beats 4}
+                           :param-mappings {:level :slide} :transport (transport receiver (atom [])))
+            down [0xb4 74 127] up [0xb4 74 0]]
+        (try
+          (perform! rt)
+          (with-redefs [show/now-ms (fn [_] @time-ms)
+                        show/submit! (fn submit-and-tick
+                                       ([owner command] (submit-and-tick owner :command command nil))
+                                       ([owner type command] (submit-and-tick owner type command nil))
+                                       ([owner type command authority]
+                                        (let [reply (submit! owner type command authority)]
+                                          (show/tick! owner (swap! time-ms inc))
+                                          reply)))]
+            (let [device (show/connect-device! rt :push-3 options)
+                  receive! @receiver]
+              (receive! down)
+              (is (= 1 (captures rt)))
+              (receive! [0x91 36 100])
+              (let [{:keys [command-id status]} (:last-ack (session/snapshot device))]
+                (is (= :pending status))
+                (show/tick! rt (reset! time-ms 4100))
+                (session/refresh! device)
+                (let [{:keys [status instance-id]} (show/quantized-cue-status rt command-id)
+                      path (if gestures? [:local :controls :cue-gesture :selection :instance-id]
+                               [:local :mpe :selected-instance])]
+                  (is (= :fired status))
+                  (is (string? instance-id))
+                  (is (= instance-id (get-in (session/snapshot device) path)))))
+              (receive! down)
+              (is (= 1 (captures rt)))
+              (receive! up)
+              (is (= 1 (captures rt)))
+              (receive! down)
+              (is (= 2 (captures rt)))
+              (receive! [0x81 36 0])
+              (is (empty? (:errors (session/snapshot device))))))
+          (finally (show/stop! rt)))))))
