@@ -217,6 +217,8 @@
   (fn [{:keys [db]} _]
     (let [s (state db)
           {:keys [sync audio section-reference]} (get-in db [:show :connection-status])
+          selection-changed? (not= (:selected-profile-id section-reference)
+                                   (get-in s [:section-reference :selected-profile-id]))
           config (:config sync)
           initialize-sync? (and config (not (:sync-dirty? s))
                                 (or (not (:sync-form-loaded? s)) (not= config (get-in s [:sync :config]))))
@@ -226,8 +228,7 @@
       (when (:visible? s)
         (cond-> {:db (update db :connections
                        #(cond-> (assoc % :sync sync :audio audio :section-reference section-reference)
-                          (= (:profile-choice s) (or (:selected-profile-id section-reference) ""))
-                          (dissoc :profile-choice)
+                          selection-changed? (dissoc :profile-choice)
                           initialize-sync?
                           (merge {:sync-form-loaded? true
                                   :sync-form (reduce (fn [out k] (update out k (partial merge (get sync-defaults k))))
@@ -486,6 +487,8 @@
     (when (current? db request-token)
       {:db (-> db (update-in [:connections :pending] disj operation)
                  (cond-> (= operation :audio-start) (update :connections merge {:audio-dirty? false :audio-form-loaded? true})
+                   (and (= operation :reference-select-profile) (= "accepted" (:status result)))
+                   (update :connections dissoc :profile-choice)
                    (false? (:accepted? result)) (assoc-in [:connections :errors operation] "The connection could not accept that action. Check its current status.")))})))
 (rf/reg-event-fx :connections/audio-start
   (fn [{:keys [db]} _]

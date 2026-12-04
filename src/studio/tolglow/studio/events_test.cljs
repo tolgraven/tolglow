@@ -1840,7 +1840,7 @@
 
 (deftest saved-track-selection-uses-registered-id-and-follows-the-pushed-selection
   (let [reference {:status "aligned" :selected-profile-id "first"
-                   :profiles [{:id "first" :label "First"} {:id "revised" :label "Revised"}]}
+                   :profiles [{:id "first" :label "First"} {:id "revised" :label "Revised"} {:id "latest" :label "Latest"}]}
         db (-> base (assoc-in [:show :runtime-id] "reference-host")
                     (assoc-in [:show :epoch] 5)
                     (assoc-in [:show :connection-status :section-reference] reference))
@@ -1853,14 +1853,19 @@
         receipt (conj (:on-success request) {:status "accepted"})
         acknowledged (:db (transition waiting receipt))
         selected (assoc-in acknowledged [:show :connection-status :section-reference :selected-profile-id] "revised")
-        committed (:db (transition selected [:connections/pushed]))]
+        committed (:db (transition selected [:connections/pushed]))
+        replaced (assoc-in edited [:show :connection-status :section-reference :selected-profile-id] "latest")
+        changed-by-repl (:db (transition replaced [:connections/pushed]))]
     (is (= "/api/section-reference/select-profile" (:path request)))
     (is (= {:runtime-id "reference-host" :expected-epoch 5 :profile-id "revised"} (:body request)))
     (is (contains? (get-in waiting [:connections :pending]) :reference-select-profile))
     (is (nil? (:db (transition (assoc-in waiting [:show :epoch] 6) receipt))))
     (is (= "first" (get-in acknowledged [:connections :section-reference :selected-profile-id])))
+    (is (nil? (get-in acknowledged [:connections :profile-choice])))
     (is (= "revised" (get-in committed [:connections :section-reference :selected-profile-id])))
     (is (nil? (get-in committed [:connections :profile-choice])))
+    (is (= "latest" (get-in changed-by-repl [:connections :section-reference :selected-profile-id])))
+    (is (nil? (get-in changed-by-repl [:connections :profile-choice])))
     (is (nil? (get-in (transition edited [:connections/close]) [:db :connections :profile-choice])))
     (is (nil? (get-in (transition committed [:connections/action :reference-select-profile ""]) [:fx 0 1 :body :profile-id])))))
 
