@@ -7,7 +7,10 @@ export class PreviewActivity {
     this.abort = new AbortController();
     const signal = this.abort.signal;
     const refresh = () => {
-      const active = this.pageActive && (this.externalOwners.size > 0 || (this.inViewport && this.visibleDocument && this.focused));
+      const visibleCanvas = this.inViewport && this.visibleDocument
+        && (this.focused || this.externalOwners.has('room-window'));
+      const externalOutput = this.externalOwners.has('airplay') || this.externalOwners.has('pip');
+      const active = this.pageActive && (visibleCanvas || externalOutput);
       if (active === this.active) return;
       this.active = active;
       // The Studio leases server-side fields on exactly the same gates as the GPU.
