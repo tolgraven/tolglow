@@ -40,6 +40,7 @@
             [tolglow.controllers.push-variations :as push-variations]
             [tolglow.controllers.push-xyz :as push-xyz]
             [tolglow.surface.link :as surface]
+            [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
             [tolglow.surface.push-staging :as push-staging]
@@ -75,6 +76,7 @@
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.knob-presets :as knob-presets]
             [tolglow.agent-goals :as agent-goals]
+            [tolglow.agent-retargets :as retargets]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.lighting-levels :as lighting-levels]
@@ -100,6 +102,7 @@
             [tolglow.automation.prediction-inputs :as prediction-inputs]
             [tolglow.demo :as demo]
             [tolglow.composition :as composition]
+            [tolglow.composition.time :as beat-time]
             [tolglow.output :as output]
             [tolglow.studio.display :as display]
             [afterglow.output.retirement :as retirement]
@@ -355,6 +358,7 @@
                                         (:frame-revision audition) (assoc :frame-revision (:frame-revision audition)))))
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
+            :agent-rate-limits (retargets/projection model)
             :operator-history (operator-history/project (:id runtime) model)
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
             :history-command-outcomes (:history-command-outcomes snapshot [])
@@ -851,6 +855,7 @@
          _ (lighting-scenes/validate-state! model)
          _ (personalities/validate-state! model)
          _ (lighting/validate! (:settings model))
+         _ (retargets/validate-settings! (get-in model [:settings retargets/settings-scope] {}))
          _ (capability-rules/settings (get-in model [:settings capability-rules/settings-scope]))
          _ (group-channels/validate-state! model)
          _ (when (contains? (:settings model) :section-patterns)
@@ -920,7 +925,7 @@
                         (merge {:trusted-source? (get-in options [:reactive-options :trusted-source?] false)}
                                (:event-callback-options options)))
       :effect-logs (effect-faults/create {:log! (:effect-log! options) :log-file (:fault-log-file options)})
-      :state (atom {:model (effect-keyframes/without-checkpoints model)
+      :state (atom {:model (-> model effect-keyframes/without-checkpoints retargets/visit)
                     :keyframes (effect-keyframes/restored model)
                     :output (render/resolve-frame patch [] {:include-values? (not batch?) :compact-values? batch?})
                     :status {}})
@@ -1078,6 +1083,7 @@
         clock (musical-time/frame-clock {:time-ms time-ms :transport (:transport model)})]
     (cond-> (-> model
                 subscribers/restart
+                retargets/clear
                 spatial/clear-session
                 ;; A candidate (#667) was drafted from launches the restart ends.
                 knob-candidates/restart
@@ -1254,17 +1260,37 @@
 
 (declare ^:private command*)
 
-(defn- command
-  "Admit one owner command through `command*`, then hold its source to the
-  budget limits bound to a cue parameter (#901): an agent command that would
-  raise one is rejected with code :agent-budget-loosening and leaves the model
-  as it was. Grid launches, linked knob writes and every other caller that is
-  handed this function go through the same check."
-  ([model payload time-ms] (command model payload time-ms nil))
+(defn- command-with-budget
+  "Apply an owner command and guard lighting limits bound to cue parameters."
+  ([model payload time-ms] (command-with-budget model payload time-ms nil))
   ([model payload time-ms authority]
    (let [result (command* model payload time-ms authority)]
      (budget-policy/guard-result
       model (assoc payload :command-id (or (:command-id payload) (get-in result [:ack :command-id]))) result))))
+
+(defn- command
+  "Admit a new owner command with the shared per-bar agent retarget limit."
+  ([model payload time-ms] (command model payload time-ms nil))
+  ([model payload time-ms authority]
+   (command model payload time-ms authority true))
+  ([model payload time-ms authority charge-retarget?]
+   (let [result (command-with-budget model payload time-ms authority)
+         command-id (get-in result [:ack :command-id])
+         destination (when (and charge-retarget? (= :accepted (get-in result [:ack :status]))
+                                (not (:replayed? result))
+                                (#{:param/set :param/nudge} (:op payload))
+                                (human-holds/agent-source? (:source payload))
+                                (not (human-write? payload authority)))
+                       (first (written-destinations result payload)))]
+     (if (and destination (subscribers/parameter-retarget? model (:model result) destination knobs/parameter-motion-override?))
+       (let [{updated :model :keys [refusal]} (retargets/admit model (:model result) destination)]
+         (if refusal
+           {:model (retargets/record-refusal model (:source payload) command-id) :events []
+            :ack (merge (select-keys model [:show-id :epoch :revision])
+                        {:command-id command-id :status :rejected :code :rate-limited
+                         :message "Agent parameter retarget limit reached for this bar" :details refusal})}
+           (assoc result :model updated)))
+       result))))
 
 (defn- command*
   ([model payload time-ms] (command* model payload time-ms nil))
@@ -1880,6 +1906,7 @@
   "Host operations the beat scheduler applies through the show owner."
   [runtime]
   {:auto/configure #(scheduled-auto-configure runtime %1 %2)
+   :parameter-motion-override? knobs/parameter-motion-override?
    :capture-auto-turns? (:capture-auto-turns? runtime)})
 
 (def ^:private edit-history-ops
@@ -2377,6 +2404,14 @@
         (throw (ex-info "Settings require a named scope and portable values" {})))
       (when (and (= scope capability-rules/settings-scope) (human-holds/agent-source? (:source payload)))
         (throw (ex-info "Capability substitutions are operator settings" {:code :operator-required})))
+      (when (= scope retargets/settings-scope)
+        (when (human-holds/agent-source? (:source payload))
+          (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
+        (when (contains? payload :expected-retargets-per-bar)
+          (let [current (retargets/configured-limit model)]
+            (when (not= current (:expected-retargets-per-bar payload))
+              (throw (ex-info "Another operator changed the retarget limit. Review the current value before applying."
+                              {:code :stale-retarget-limit :current current}))))))
       (when (and (= scope :output) (contains? values :presentation))
         (output-scheduler/validate-options (:presentation values)))
       ;; Video settings are validated and recorded for undo only through :video-mapping.
@@ -2406,9 +2441,12 @@
                   (when (human-holds/agent-source? (:source payload))
                     (throw (ex-info "Agents cannot change how long a performer's hold keeps them off a control" {})))
                   (human-holds/validate-settings! settings))
+              _ (when (= scope retargets/settings-scope) (retargets/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
-              model (cond-> model (= scope human-holds/settings-scope) human-holds/expire)
+              model (cond-> model
+                      (= scope human-holds/settings-scope) human-holds/expire
+                      (= scope retargets/settings-scope) retargets/visit)
               updated (-> (if (= scope :fog-control)
                             (fog-control/configure model values)
                             (assoc-in model [:settings scope] settings))
@@ -2544,12 +2582,27 @@
                   (or adopted
                       (compiler-context fixtures (:batch? runtime) (:compute runtime) (compile-submit (:compile-worker runtime)))))))))
 
-(defn- advance-transport [model time-ms]
-  (let [transport (:transport model)
-        previous (:time-ms transport (:time-ms model 0))
-        delta (max 0 (- time-ms previous))
-        beat (+ (:beat transport 0.0) (if (:playing? transport) (* delta (/ (:bpm transport) 60000.0)) 0.0))]
-    (update model :transport assoc :time-ms time-ms :beat beat)))
+(defn- advance-transport [model time-ms segment]
+  (let [{:keys [beat bpm playing?] :or {beat 0.0} :as transport} (:transport model)
+        previous-ms (:time-ms transport (:time-ms model 0))
+        same-position? (and segment (= previous-ms (:sample-ms segment)) (= beat (:sample-beat segment)))
+        ;; Tempo and playback edits start a segment at the last sample; a
+        ;; seek or restore supplies its own origin.
+        segment (if (and same-position? (>= time-ms previous-ms)
+                         (= bpm (:bpm segment)) (= playing? (:playing? segment)))
+                  segment
+                  {:origin-ms (rationalize (min time-ms previous-ms))
+                   :origin-beat (if same-position? (:exact-beat segment) (rationalize beat))
+                   :rate (/ (rationalize bpm) 60000)
+                   :bpm bpm :playing? playing?})
+        ;; Round once at publication. Rounding elapsed beats before adding the
+        ;; origin can reach a line early, even within one tempo segment.
+        exact-beat (if playing?
+                     (+ (:origin-beat segment) (* (- (rationalize time-ms) (:origin-ms segment)) (:rate segment)))
+                     (:origin-beat segment))
+        beat (beat-time/beat-double exact-beat)]
+    [(assoc transport :time-ms time-ms :beat beat)
+     (assoc segment :sample-ms time-ms :sample-beat beat :exact-beat exact-beat)]))
 
 (defn- auto-plans [runtime fixtures]
   (delay
@@ -3152,22 +3205,22 @@
           (vreset! cache {:fixtures fixtures :look look :block block})
           block)))))
 
-(defn- source-clock-model [runtime model time-ms]
+(defn- source-clock-model [runtime model time-ms segment]
   (let [{:keys [selected-source selection-epoch clock follow-transport?]}
         (session/clock-at (connections/sync (:connections runtime)) time-ms)
         local-fallback? (and (false? follow-transport?) (or (nil? clock) (:stale? clock)))
         before (:transport model)
-        model (assoc-in model [:transport :source-selection-epoch] selection-epoch)]
+        model (assoc-in model [:transport :source-selection-epoch] selection-epoch)
+        [local-clock segment] (when (or (= :manual selected-source) local-fallback?)
+                                (advance-transport model time-ms segment))]
     (if-let [captured (cond
                         (= :manual selected-source)
-                        (assoc (:transport (advance-transport model time-ms))
-                               :source :manual :source-epoch 0 :confidence 1.0)
+                        (assoc local-clock :source :manual :source-epoch 0 :confidence 1.0)
 
                         local-fallback?
                         ;; Tempo-only Link must never change local playback just
                         ;; because a peer has not arrived or has disconnected.
-                        (assoc (:transport (advance-transport model time-ms))
-                               :source selected-source :source-epoch nil :confidence nil)
+                        (assoc local-clock :source selected-source :source-epoch nil :confidence nil)
 
                         clock
                         (cond-> (assoc clock :source selected-source)
@@ -3205,10 +3258,10 @@
         [(if (and (false? follow-transport?) (false? (:playing? captured)))
            (assoc-in model [:transport :link-phase-held?] true)
            (update model :transport dissoc :link-phase-held?))
-         confidence clock-rebase])
+         confidence clock-rebase segment])
       [(update model :transport assoc :time-ms time-ms :playing? false
                :source selected-source :source-epoch nil)
-       nil nil])))
+       nil nil nil])))
 
 (defn- consume-sync! [runtime model]
   (let [captured (locking (:sync-input runtime)
@@ -4516,8 +4569,11 @@
                               prior-output)) command control-view prior-output))
         model (autopilot/start-hdr-clock (or (:model prepared) model) time-ms)
         hdr? (or conductor? (get-in model [:settings :hdr :enabled?]))
+        ;; The transport holds HDR signals on show time. Keep applying them
+        ;; to the running-cues pause look while the conductor's decisions wait.
+        hdr-bypass? (or calibrating? hard-off? (pause-look/ambient-look model))
         hdr-scope (when hdr? (autopilot/standalone-scope (:hdr-scope before) model patch))
-        hdr-opts (when hdr? (or (autopilot/render-options (assoc model :time-ms time-ms) prepared suspended?
+        hdr-opts (when hdr? (or (autopilot/render-options (assoc model :time-ms time-ms) prepared hdr-bypass?
                                                            control-view hdr-scope) {}))
         ;; HDR values apply after the engine, so they can follow its reload
         ;; decision as the spatial masks do. Autopilot decisions above cannot:
@@ -4525,7 +4581,7 @@
         candidate-hdr (when (and hdr? last-good-samples (not= candidate-view control-view))
                         (or (autopilot/render-options (assoc model :time-ms time-ms)
                                                       (some-> prepared (assoc-in [:context :modulation-view] candidate-view))
-                                                      suspended? candidate-view hdr-scope) {}))
+                                                      hdr-bypass? candidate-view hdr-scope) {}))
         hdr-for (fn [result] (if (and candidate-hdr (not= :fallback (:reload-inputs result))) candidate-hdr hdr-opts))
         modulation-result (modulation/advance (:modulation model) (reading model)
                                                {:time-ms time-ms :transport (:transport model)})
@@ -5209,13 +5265,14 @@
                  physical-now ((:now-ms (:publisher runtime)))
                  frame-reference (when-let [input (get-in runtime [:section-reference :input])]
                                    (assoc @input :frame-at-ms (or (:deadline-ms output-slot) physical-now)))
-                 [clock-model audio-clock-confidence clock-rebase] (source-clock-model runtime (:model before) time-ms)
+                 [clock-model audio-clock-confidence clock-rebase segment]
+                 (source-clock-model runtime (:model before) time-ms (::clock-segment before))
                  ;; Millisecond show progress stands still over an interval that
                  ;; began stopped, as beat progress does (#699).
                  held-ms (let [previous (:model before)]
                            (if (false? (get-in previous [:transport :playing?]))
                              (max 0 (- time-ms (get-in previous [:transport :time-ms] (:time-ms previous 0)))) 0))
-                 clock-model (show-clock/hold clock-model held-ms)
+                 clock-model (retargets/visit (show-clock/hold clock-model held-ms))
                  ;; Draft commands edit this cycle's view; it is published only after the frame commits.
                  draft-initial @(:scene-draft runtime)
                  draft-view (atom draft-initial)
@@ -5279,7 +5336,12 @@
                             (vswap! video-admissions assoc id (get-in (:model result) [:settings :video :sources id]))))
                         (when-let [[key handler] (:inline-registration result)]
                           (when (fn? handler) (vswap! inline-registrations assoc key handler)))
-                        [(:model result) (conj receipts [reply (:ack result) command (:replayed? result) gesture-write])
+                        [(cond-> (:model result)
+                           (or (not (identical? (:transport model) (get-in result [:model :transport])))
+                               (not= (:epoch model) (get-in result [:model :epoch]))
+                               (:restore? result))
+                           retargets/visit)
+                         (conj receipts [reply (:ack result) command (:replayed? result) gesture-write])
                          (or restored? (:restore? result))
                          (if (:restore? result) (:restored-output result) restored-output)
                          (conj processed message) held])))
@@ -5350,8 +5412,8 @@
                                      (composition/advance time-ms) (advance-auto time-ms runtime)
                                      (audio-return/advance (duplex/frame-input! (:audio-returns runtime)) time-ms routing/admit-sync)
                                      (routing/advance time-ms routing-command)
-                                     ;; Linked-knob envelope moves commit the steps they cross (#667).
-                                     (knobs/advance-envelopes time-ms command)
+                                     ;; The derived samples of a linked-knob envelope are not new retargets.
+                                     (knobs/advance-envelopes time-ms command-with-budget)
                                      ;; Macro, automation and routing writes above can override a ramp this frame.
                                      (subscribers/advance-ramps time-ms))]
                        (render-frame runtime before model time-ms
@@ -5371,8 +5433,9 @@
                                                :ack ack :emitter-id (or (get-in message [:authority :operator-id])
                                                                       (get-in message [:payload :source :adapter]))}))
                                           message-receipts))
-                 ;; Confidence belongs to this live clock sample and its resource generation.
+                 ;; The local segment and confidence belong to this clock sample and its resource generation.
                  next-state (assoc next-state
+                                   ::clock-segment (when-not (or restored? @restarted-generation) segment)
                                    :checkpoint-results (checkpoint-results before message-receipts)
                                    :video-admissions (when-let [admissions @video-admissions]
                                                        (select-keys admissions (keys (get-in model [:settings :video :sources]))))
@@ -6298,7 +6361,11 @@
   Linked knobs: on Push 3 bind a captured encoder with :encoder-bindings
   {id {:target :knob :knob-id k}}; on Push 2 set :knob-page {:button cc
   :knob-ids [k ...]} to toggle the track encoders onto up to eight knobs;
-  its button is lit while the page is shown."
+  its button is lit while the page is shown.
+  To edit an attached LFO's period, hold its parameter encoder and press the
+  free Fixed Length button on Push 2 or the captured Right button on a Push 3
+  with a supported layout and display. Select a pad, then press the button
+  again to apply. Set :period-button false to disable the picker."
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
   (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])]
@@ -6326,17 +6393,24 @@
             knob-page (when (and (= :push-2 kind) (contains? options :knob-page))
                         (push-knobs/push-2-encoder-overlay (:knob-page options) options))
             options (cond-> options (= :push-3 kind) push-knobs/push-3-options)
+            period-button (case kind
+                            :push-2 (push-2-surface/period-button! options)
+                            :push-3 (push-3-surface/period-button! options)
+                            nil)
+            options (cond-> options
+                      (#{:push-2 :push-3} kind) (assoc :period-button (or period-button false)))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
             push-3-grid? (and (= :push-3 kind) (some? (:cue-grid options)))
             _ (when push-3-grid? (push-3-surface/validate-options! options))
             ;; Push 2 surface parts (#706): cue grid, knob page LED, Capture button.
             push-2-surface? (and (= :push-2 kind) (push-2-surface/surface? options))
             push-2-grid? (and push-2-surface? (some? (push-2-surface/grid-options options)))
+            push-period? (some? period-button)
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
             push-3-surface? (and (= :push-3 kind)
-                                 (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
+                                 (or push-3-grid? push-period? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
@@ -6396,14 +6470,15 @@
                       (assoc :display (push-native-display runtime))
                       (and (= kind :push-2) (not (contains? options :feedback-source)))
                       (assoc :feedback-source (cue-pads/push-feedback (:cue-pad-previews runtime) #(deref (:state runtime)))))
-            device (open! (merge options {:model! #(let [model (:model @(:state runtime))]
+            device (open! (merge options {:model! #(let [{:keys [model parameter-samples]} @(:state runtime)]
                                                       (when-not (= epoch (:epoch model))
                                                         (throw (ex-info "Device belongs to a previous show epoch" {})))
-                                                      model)
+                                                      (cond-> model push-period? (period-picker/with-samples (:sources parameter-samples))))
                                           :now-ms! #(now-ms runtime)
                                           :dispatch! (fn [command]
                                                        (heartbeat! runtime id)
                                                        (let [payload (assoc command :expected-epoch epoch)
+                                                             period-edit? (and push-period? (= :modulation-bind (:op command)))
                                                              gesture? (and gesture-source (= gesture-source (:source command))
                                                                            (or (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
                                                                                 (:op command))
@@ -6411,7 +6486,7 @@
                                                              quantized? (or (= :cue/cancel-launch (:op command))
                                                                             (and (= :cue/launch (:op command))
                                                                                  (contains? command :grid)))
-                                                             deferred? (or quantized?
+                                                             deferred? (or period-edit? quantized?
                                                                            (and x-touch? gesture?
                                                                                 (or (= :gesture/sample (:op command))
                                                                                     (::x-touch/retried-begin? command))))
@@ -6420,6 +6495,12 @@
                                                              staged-action? (and push-source (= push-source (:source command))
                                                                                  (push-staging/stage-operations (:op command)))
                                                              reply (cond
+                                                                     period-edit?
+                                                                     ;; Surface picks may change its period and one supported shape axis.
+                                                                     (submit! runtime :modulation-bind
+                                                                              (assoc (select-keys payload [:instance-id :param :expected-source :expected-epoch])
+                                                                                     :binding (select-keys (:binding payload) [:period :inputs])))
+
                                                                      (or gesture? history?)
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
@@ -6432,7 +6513,7 @@
                                                                      :else (submit! runtime payload))
                                                              receipt (deref reply (if deferred? 0 device-command-wait-ms)
                                                                             (cond-> {:status :pending :command-id (:command-id command)}
-                                                                              gesture? (assoc :completion reply)))
+                                                                              (or gesture? period-edit?) (assoc :completion reply)))
                                                              group-address (when (and x-touch? gesture?)
                                                                              (group-channels/level-edit-address (:edit-target command)))
                                                              receipt (cond-> receipt

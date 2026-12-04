@@ -5,17 +5,35 @@
             [afterglow.output.artnet :as artnet]
             [clojure.test :refer [deftest is testing]]
             [tolglow.clock :as clock]
+            [tolglow.effects :as fx]
             [tolglow.effects.parameter-sources :as sources]
             [tolglow.modulation :as modulation]
+            [tolglow.modulation.period-grid :as period-grid]
             [tolglow.modulation-test :as fixture]
             [tolglow.show :as show]
             [tolglow.show.programs :as programs]
             [tolglow.signals :as signals]
             [tolglow.studio.web :as web]
+            [tolglow.surface.period-picker :as period-picker]
             [tolglow.transit :as transit])
   (:import [java.io ByteArrayInputStream]))
 
 (def saw {:type :lfo :waveform :saw :period {:beats 1} :from 0.0 :to 1.0})
+
+(deftest waveform-grid-cells-carry-exact-periods-and-shape-values
+  (is (= {:period {:beats 1/3}} (period-grid/cell :cycles [0 4])))
+  (is (= {:period {:beats 2} :inputs {:duty 1/3}} (period-grid/cell :width [1 3])))
+  (is (= {:period {:beats 128} :inputs {:slope 2/3}} (period-grid/cell :slope [7 5])))
+  (is (= ["0%" "12.5%" "25%" "33⅓%" "50%" "66⅔%" "75%" "100%"]
+         (mapv (partial period-grid/axis-text :width) (range 8))))
+  (is (= "35%" (period-grid/shape-text 0.35)))
+  (let [schema {:type :number :bounds [0 1] :default 1/2}
+        legacy {:params {:duty schema :slope schema}}
+        shaped (assoc-in legacy [:params :slope :semantic/type] :edge-slope)]
+    (is (= #{:width} (set (keys (period-grid/shape-axes legacy {})))))
+    (is (= {:input :duty :label "Pulse width" :default 1/2 :value 1/3}
+           (:width (period-grid/shape-axes shaped {:duty 1/3}))))
+    (is (= 1/2 (get-in (period-grid/shape-axes shaped {}) [:slope :value])))))
 
 (defn- bind-to [model param binding]
   (sources/bind model {:instance-id "0:1" :param param :binding binding}))
@@ -58,7 +76,7 @@
         seek (assoc frame :beat 3/4)
         changed (bind-to model :level (assoc pulse :inputs {:duty 0.1} :phase 1/8))
         builtin (some #(when (= :pulse (:id %)) %) (signals/builtin-waveforms))
-        altered-template (assoc builtin :version 2 :expression {:op :const :value 0.37})
+        altered-template (assoc builtin :version (inc (:version builtin)) :expression {:op :const :value 0.37})
         replaced (assoc model :waveforms (signals/publish (signals/new-registry) altered-template))]
     (is (= 1.0 (value first-sample)))
     (is (= 0.0 (value (sample model seek))))
@@ -417,6 +435,183 @@
                           (sources/bind model {:instance-id "missing" :from-param :level :param :step
                                                :expected-source nil :binding {:from 0 :to 1}})))))
 
+(deftest running-waveform-edits-require-the-current-source-when-guarded
+  (let [rt (show/create-runtime {:model (live-model)})
+        enqueue! (partial show/submit! rt)
+        tick! #(show/tick! rt 250)
+        submit! (fn [type payload] (let [receipt (enqueue! type payload)] (tick!) @receipt))
+        snapshot #(show/snapshot rt)
+        source #(get-in (snapshot) [:instances 0 :parameter-sources :level :sources 0])
+        app (web/app {:submit! enqueue! :heartbeat! (constantly nil)})
+        original (assoc pulse :period {:beats 1/2} :phase 0.25 :from 0.2 :to 0.8 :inputs {:duty 0.35})]
+    (try
+      (let [{:keys [instance-id]} (submit! :command {:op :cue/launch :cue-id :wash})
+            address {:instance-id instance-id :param :level :runtime-id (:id rt) :expected-epoch (:epoch (snapshot))}
+            bind! #(submit! :modulation-bind (merge address %))
+            entry #(get-in @(:state rt) [:model :instances instance-id :parameter-bindings :level])
+            refused! (fn [patch reason]
+                       (let [before (entry)
+                             revision (:revision (snapshot))
+                             ack (bind! patch)]
+                         (is (= :rejected (:status ack)))
+                         (is (= reason (get-in ack [:details :reason])))
+                         (is (= before (entry)))
+                         (is (= revision (:revision (snapshot))))))]
+        (is (= :accepted (:status (bind! {:binding original}))))
+        (refused! {:binding {:period {:beats 1/3}}} :stale-source)
+        (refused! {:expected-source (:identity (source)) :binding {:period {:beats 1/2048}}}
+                  :period-out-of-range)
+        (let [shown (source)
+              period {:beats 1/3}
+              patch {:expected-source (:identity shown) :binding {:period period} :request-id "period"}
+              wire (transit/encode (merge address patch))
+              response (app {:request-method :post :uri "/api/modulation/bind"
+                             :headers {"host" "localhost" "accept" "application/transit+json"
+                                       "content-type" "application/transit+json"}
+                             :body (ByteArrayInputStream. (.getBytes wire "UTF-8"))})]
+          (is (re-find #"tolglow/ratio.v1" wire))
+          (is (= :pending (:status (transit/decode (:body response)))))
+          (tick!)
+          (is (= :accepted (:status (last (:parameter-source-outcomes (snapshot))))))
+          (is (= (assoc (:binding shown) :period period) (:binding (entry))))
+          (is (ratio? (get-in (source) [:binding :period :beats])))
+          (is (not= (:identity shown) (:identity (source))))
+          (refused! patch :stale-source))
+        (let [shown (source)
+              newer (assoc saw :waveform :triangle :phase 0.5)
+              full {:expected-source (:identity shown) :binding newer}
+              stale-period (assoc full :binding {:period {:bars 2}})]
+          (is (= :accepted (:status (bind! full))))
+          (is (= :triangle (get-in (source) [:binding :waveform])))
+          (refused! stale-period :stale-source)
+          (refused! (assoc full :binding (:binding shown)) :stale-source)
+          (let [current (source)
+                patch (assoc stale-period :expected-source (:identity current))]
+            (is (= :accepted (:status (bind! patch))))
+            (is (= (assoc (:binding current) :period {:bars 2}) (:binding (entry)))))
+          (let [shown (source)
+                patch (assoc stale-period :expected-source (:identity shown))]
+            (is (= :accepted (:status (submit! :modulation-unbind address))))
+            (refused! patch :no-source)
+            (refused! (assoc patch :binding original) :no-source)
+            (is (nil? (source)))))
+        (is (= :accepted (:status (bind! {:binding original}))))
+        (is (= original (:binding (entry)))))
+      (finally (show/stop! rt)))))
+
+(deftest push-period-adapter-uses-the-sampled-source-and-awaits-owner-admission
+  (let [rt (show/create-runtime {:model (live-model)})
+        enqueue! (partial show/submit! rt)
+        finish! (fn [receipt] (show/tick! rt 250) (deref receipt 1000 ::missing))
+        midi {:open! (constantly ::midi) :send! (fn [_ _]) :close! (fn [_])}
+        display {:open! (constantly ::display) :render! (fn [_ _]) :close! (fn [_])}]
+    (try
+      (let [{:keys [instance-id]} (finish! (enqueue! {:op :cue/launch :cue-id :wash}))
+            target {:instance-id instance-id :param :level}
+            device (show/connect-device! rt :push-2 {:session-id "period-picker" :midi midi
+                                                    :display display :schedule! nil})
+            {:keys [model! dispatch!]} (:options device)
+            source #(period-picker/source (model!) target)
+            entry #(get-in (model!) [:instances instance-id :parameter-bindings :level :binding])
+            bind! #(enqueue! :modulation-bind (assoc target :binding %))
+            pick! #(dispatch! (period-picker/command target % [0 4]))
+            binding (assoc pulse :period {:beats 3/4} :phase 1/8 :inputs {:duty 0.35} :from 0.2 :to 0.8)]
+        (is (nil? (source)))
+        (is (= :accepted (:status (finish! (bind! binding)))))
+        (let [opened (source)
+              expected (assoc (entry) :period {:beats 1/3})
+              {:keys [status completion]} (pick! opened)]
+          (is (= {:beats 3/4} (:period opened)))
+          (is (= :pending status))
+          (is (false? (realized? completion)))
+          (is (= :accepted (:status (finish! completion))))
+          (is (= expected (entry)))
+          (is (ratio? (get-in (source) [:period :beats])))
+          (is (= {:beats 1/3}
+                 (get-in (show/snapshot rt) [:instances 0 :parameter-sources :level :sources 0 :binding :period])))
+          (is (= :stale-source (get-in (finish! (:completion (pick! opened))) [:details :reason]))))
+        (let [opened (source)
+              expected (-> (entry) (assoc :period {:beats 2}) (assoc-in [:inputs :duty] 1/3))
+              result (dispatch! (period-picker/command target opened :width [1 3]))]
+          (is (= 0.35 (get-in opened [:shape-axes :width :value])))
+          (is (= :accepted (:status (finish! (:completion result)))))
+          (is (= expected (entry)))
+          (is (= 1/3 (get-in (source) [:shape-axes :width :value]))))
+        (let [opened (source)
+              replacement (assoc saw :waveform :triangle :period {:bars 1} :phase 3/8)
+              replace-receipt (bind! replacement)
+              edit-receipt (:completion (pick! opened))]
+          (is (= :accepted (:status (finish! replace-receipt))))
+          (is (= :stale-source (get-in (deref edit-receipt 1000 ::missing) [:details :reason])))
+          (is (= {:bars 1} (:period (source))))
+          (is (= :triangle (:waveform (entry)))))
+        (let [opened (source)
+              detach-receipt (enqueue! :modulation-unbind target)
+              edit-receipt (:completion (pick! opened))]
+          (is (= :accepted (:status (finish! detach-receipt))))
+          (is (= :no-source (get-in (deref edit-receipt 1000 ::missing) [:details :reason])))
+          (is (nil? (source)))
+          (is (nil? (entry)))))
+      (finally (show/stop! rt)))))
+
+(deftest running-shape-patches-use-the-current-schema-and-keep-other-settings
+  (let [schema (fx/parameter 0)
+        waveform {:id :editable-edge :version 1 :range [0 1]
+                  :params {:duty (assoc schema :default 1/2 :semantic/type :duty-cycle)
+                           :slope (assoc schema :semantic/type :edge-slope)
+                           :floor schema}
+                  :expression (fx/mix (fx/mix (fx/param signals/phase-input) (fx/param :floor) (fx/param :duty))
+                                      (fx/param :floor) (fx/param :slope))}
+        registry (signals/publish (signals/new-registry) waveform)
+        rt (show/create-runtime {:model (assoc (live-model) :waveforms registry)})
+        enqueue! (partial show/submit! rt)
+        finish! (fn [receipt] (show/tick! rt 250) (deref receipt 1000 ::missing))
+        source #(get-in (show/snapshot rt) [:instances 0 :parameter-sources :level :sources 0])
+        initial (assoc pulse :waveform :editable-edge :inputs {:duty 1/4 :floor 2/5}
+                       :period {:bars 2} :phase 3/8 :from 0.2 :to 0.9)]
+    (try
+      (let [{:keys [instance-id]} (finish! (enqueue! {:op :cue/launch :cue-id :wash}))
+            address {:instance-id instance-id :param :level}
+            bind! #(finish! (enqueue! :modulation-bind (merge address %)))
+            refusal! (fn [expected edit reason]
+                       (let [before (source)
+                             revision (:revision (show/snapshot rt))
+                             ack (bind! {:expected-source expected :binding edit})]
+                         (is (= :rejected (:status ack)))
+                         (is (= reason (get-in ack [:details :reason])))
+                         (is (= before (source)))
+                         (is (= revision (:revision (show/snapshot rt))))))]
+        (is (= :accepted (:status (bind! {:binding initial}))))
+        (let [opened (:identity (source))
+              edit {:period {:beats 4} :inputs {:slope 2/3}}
+              slope (get-in (source) [:shape-axes :slope])]
+          (is (= {:input :slope :label "Edge slope"} (select-keys slope [:input :label])))
+          (is (== 0 (:default slope) (:value slope)))
+          (is (= 1/4 (get-in (source) [:shape-axes :width :value])))
+          (refusal! nil edit :stale-source)
+          (refusal! opened {:inputs {:slope 2}} :invalid-shape-value)
+          (refusal! opened {:inputs {:slope 0 :duty 0}} :unsupported-shape-axis)
+          (refusal! opened {:inputs {:floor 0}} :unsupported-shape-axis)
+          (refusal! opened {:period {:beats 1/2048} :inputs {:slope 1/3}} :period-out-of-range)
+          (is (= :accepted (:status (bind! {:expected-source opened :binding (transit/decode (transit/encode edit))}))))
+          (is (= (-> initial (assoc :period {:beats 4}) (assoc-in [:inputs :slope] 2/3)) (:binding (source))))
+          (is (= 2/3 (get-in (source) [:shape-axes :slope :value])))
+          (refusal! opened edit :stale-source))
+        (let [opened (:identity (source))
+              before (:binding (source))]
+          (is (= :accepted (:status (bind! {:expected-source opened :binding {:period {:beats 1/3}}}))))
+          (is (= (assoc before :period {:beats 1/3}) (:binding (source))))
+          (is (= :accepted (:status (bind! {:expected-source (:identity (source)) :binding {:inputs {:duty 7/8}}}))))
+          (is (= (-> before (assoc :period {:beats 1/3}) (assoc-in [:inputs :duty] 7/8)) (:binding (source))))
+          (let [captured (:identity (source))]
+            (is (= :accepted (:status (bind! {:binding saw}))))
+            (is (empty? (:shape-axes (source))))
+            (refusal! captured {:inputs {:duty 1/3}} :stale-source)
+            (refusal! (:identity (source)) {:inputs {:duty 1/3}} :unsupported-shape-axis)
+            (is (= :accepted (:status (finish! (enqueue! :modulation-unbind address)))))
+            (refusal! captured {:inputs {:slope 1/3}} :no-source))))
+      (finally (show/stop! rt)))))
+
 (deftest stale-queued-moves-reject-and-committed-receipts-survive-supersession
   (let [model (assoc-in (live-model) [:registry :effects :wash :params :step]
                         {:type :integer :bounds [1 5] :default 1})
@@ -601,6 +796,13 @@
                                            :expected-source identity :binding {:from 0.0 :to 1.0}} changes)
                              frame))
         reason (fn [f] (try (f) nil (catch clojure.lang.ExceptionInfo error (:reason (ex-data error)))))]
+    (testing "launch phase still wraps when moving a restored version-one Pulse"
+      (let [legacy (get-in (signals/new-registry) [:versions [:pulse 1]])
+            old (-> model (assoc :waveforms (signals/new-registry [legacy]))
+                    (bind-to :level (assoc saw :waveform :pulse :phase 1/8)))
+            seen (get-in (sources/sample old frame {}) [:sources "0:1" :level :identity])
+            moved (move old :expected-source seen)]
+        (is (== 1/8 (get-in moved [:instances "0:2" :parameter-bindings :level :binding :phase])))))
     (testing "the waveform leaves its input and keeps its launch phase on the other activation"
       (let [moved (move model)
             sampled (sources/sample moved frame {})]

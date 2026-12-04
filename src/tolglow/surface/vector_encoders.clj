@@ -22,10 +22,13 @@
   bytes. The state map lives under one add-on key of the device: :open, the
   running takeover, and :held, slots whose physical touch the takeover took
   (their lifts and turns stay its own until they lift, even after it closes)."
-  (:require [tolglow.authoring.parameter-controls :as controls]
+  (:require [clojure.string :as str]
+            [tolglow.authoring.parameter-controls :as controls]
             [tolglow.param-nudge :as param-nudge]
             [tolglow.visualization.control-geometry :as geometry]
-            [tolglow.visualization.parameter-views :as views]))
+            [tolglow.visualization.parameter-views :as views])
+  (:import [java.math BigDecimal]
+           [java.util Locale]))
 
 (def initial-state {:open nil :held #{}})
 
@@ -187,25 +190,72 @@
   (when-let [[low high] (controls/bounds schema)]
     (when (number? v) (/ (- (double (max low (min high v))) low) (- high low)))))
 
+(defn- format-number [pattern value]
+  (String/format Locale/ROOT pattern (object-array [value])))
+
+(defn- compact-decimal [label]
+  (if (str/includes? label ".")
+    (-> label (str/replace #"0+$" "") (str/replace #"\.$" ""))
+    label))
+
+(defn- scientific-text [digits value]
+  (let [number (if (integer? value) (bigdec value) (BigDecimal. (double value)))
+        [mantissa exponent] (str/split (format-number (str "%." (dec digits) "e") number) #"e" 2)]
+    (str (compact-decimal mantissa) "e" (Long/parseLong exponent))))
+
+(def ^:private readout-width 12) ; The native Push 2 value column's character limit.
+
+(defn- fit-text [label value]
+  (if (<= (count label) readout-width)
+    label
+    (let [compact (compact-decimal label)]
+      (if (<= (count compact) readout-width) compact (scientific-text 6 value)))))
+
 (defn- text [schema v]
-  (if (number? v)
-    (if (= :integer (:type schema))
-      (str (long v))
-      (format (str "%." (controls/decimal-places schema) "f") (double v)))
-    "—"))
+  (cond
+    (not (controls/finite? v)) "—"
+    (= :integer (:type schema)) (let [value (long v)] (fit-text (str value) value))
+    :else
+    (let [value (double v)
+          fixed (format-number (str "%." (controls/decimal-places schema) "f") value)
+          rounded-zero? (re-matches #"-?0(?:\.0+)?" fixed)]
+      (if (and rounded-zero? (nil? (:dmx-bits schema)) (not (zero? value)))
+        (scientific-text 3 value)
+        (fit-text (if rounded-zero? (str/replace-first fixed #"^-" "") fixed) value)))))
+
+(defn cache-readout
+  "Resolve the component schemas and destination width once for this open
+  takeover and committed definition, targets and patch. The cache stays in
+  metadata so device snapshots need only the operator's interaction state."
+  [{:keys [open] :as state} model]
+  (if-let [{:keys [instance-id param]} open]
+    (let [{:keys [definition targets] :as instance} (get-in model [:instances instance-id])
+          fixtures (get-in model [:rig :fixtures])
+          previous (::readout (meta open))]
+      (if (and previous (identical? fixtures (:fixtures previous))
+               (identical? definition (:definition previous)) (identical? targets (:targets previous)))
+        state
+        (update state :open vary-meta assoc ::readout
+                {:fixtures fixtures :definition definition :targets targets
+                 :schemas (some-> (get-in definition [:params param]) param-nudge/component-schemas)
+                 :bits (param-nudge/fine-bits model instance param)})))
+    state))
 
 (defn projection
   "What the display shows for the running takeover: the parameter, the
   first slot and one entry per component with its slot, label, value,
-  readout text, position in its bounds (nil if unbounded), ring colour and
-  whether its encoder is touched. nil when closed."
-  [{:keys [open]} model]
-  (when open
-    (let [value (committed model open)]
-      {:instance-id (:instance-id open) :param (:param open) :name (:name open) :start (:start open)
+  readout text at the destination's precision, position in its bounds
+  (nil if unbounded), ring colour and whether its encoder is touched.
+  nil when closed."
+  [state model]
+  (when-let [{:keys [instance-id param start] :as open} (:open (cache-readout state model))]
+    (let [value (committed model open)
+          {:keys [bits schemas]} (::readout (meta open))]
+      {:instance-id instance-id :param param :name (:name open) :start start
        :components (mapv (fn [{:keys [index label schema color]}]
-                           (let [slot (+ (:start open) index)
-                                 v (when (vector? value) (nth value index nil))]
+                           (let [slot (+ start index)
+                                 v (when (vector? value) (nth value index nil))
+                                 schema (cond-> (get schemas index schema) bits (assoc :dmx-bits bits))]
                              {:encoder slot :component index :label label :value v :text (text schema v)
                               :amount (amount schema v) :color color
                               :touched? (contains? (:touched open) slot)}))

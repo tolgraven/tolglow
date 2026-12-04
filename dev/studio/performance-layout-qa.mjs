@@ -173,8 +173,11 @@ async function verifyControls(page,touch,profile) {
   const current=await scope.locator('svg path').first().getAttribute('d');
   await page.waitForFunction(previous=>document.querySelector('.strip-monitor svg path')?.getAttribute('d')!==previous,current);
   assert.equal(await period.inputValue(),'1/4','A real pushed sample preserves the edited draft');
+  const draftPeriod=await period.elementHandle();
   await activate(edit.getByRole('button',{name:'Update LFO',exact:true}));
-  await page.waitForFunction(()=>document.querySelector('input[aria-label="Source period"]').value==='0.25');
+  await page.waitForFunction(previous=>!previous.isConnected,draftPeriod);
+  await draftPeriod.dispose();
+  assert.equal(await period.inputValue(),'1/4','The new committed source keeps its exact period');
   await activate(edit.getByRole('button',{name:'Use base value',exact:true}));
   await edit.getByRole('button',{name:'Resume LFO',exact:true}).waitFor();
   await scope.waitFor({state:'detached'});

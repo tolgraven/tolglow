@@ -212,16 +212,27 @@
         (is (= {:text full :truncated? false} (pretty/edn-within definition {:max-chars (count full)})))
         (is (= (str (subs full 0 40) "...") (pretty/edn definition {:max-chars 40})))))))
 
+(deftype ^:private PrintTrackedKey [label printed])
+
+(defmethod print-method PrintTrackedKey [^PrintTrackedKey k ^java.io.Writer writer]
+  (vswap! (.-printed k) conj (.-label k))
+  (.write writer ^String (.-label k)))
+
 (deftest an-elided-huge-map-or-set-sorts-only-what-it-shows
-  (let [m (into {} (map (fn [i] [(keyword (str "k" i)) i])) (range 1000000))
+  ;; Comparing nonnumeric keys uses their printed form. Track which keys the
+  ;; printer examines, including ones that would only be touched by a full sort.
+  (let [printed (volatile! #{})
+        m (into {} (map (fn [i] [(PrintTrackedKey. (str ":k" i) printed) i])) (range 4096))
         s (set (keys m))
-        timed (fn [f] (let [started (System/nanoTime) r (f)] [r (/ (- (System/nanoTime) started) 1e6)]))
-        [{:keys [text]} map-ms] (timed #(pretty/edn-within m {:length 64 :level 10 :max-chars 8192}))
-        [set-text set-ms] (timed #(pretty/edn s {:length 3}))]
-    (is (< map-ms 500) (str "map took " map-ms " ms"))
-    (is (< set-ms 500) (str "set took " set-ms " ms"))
-    (testing "the entries *print-length* would show, in sorted order"
-      (let [shown (re-seq #":k\d+" text)]
-        (is (= 64 (count shown)))
-        (is (= (sort (map str (take 64 (keys m)))) shown))))
-    (is (= (str "#{" (str/join " " (sort (map str (take 3 s)))) " ...}") set-text))))
+        label (fn [^PrintTrackedKey k] (.-label k))]
+    (testing "a hash map prints and sorts only its *print-length* prefix"
+      (let [expected (sort (map label (take 64 (keys m))))
+            {:keys [text]} (pretty/edn-within m {:length 64 :level 10 :max-chars 8192})]
+        (is (= 64 (count @printed)) "distinct map keys printed or compared")
+        (is (= expected (re-seq #":k\d+" text)))))
+    (testing "a hash set prints and sorts only its *print-length* prefix"
+      (vreset! printed #{})
+      (let [expected (sort (map label (take 3 s)))
+            text (pretty/edn s {:length 3})]
+        (is (= 3 (count @printed)) "distinct set elements printed or compared")
+        (is (= (str "#{" (str/join " " expected) " ...}") text))))))
