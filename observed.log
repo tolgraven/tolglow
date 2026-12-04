@@ -1,0 +1,15 @@
+#1200 e5ff83a7343823e1cd4752f606592388fc028dfe
+#1202 49fbf573edd417e22d3776e2e6e39ddfd49d0e53
+Afterglow bf798e99af8ff9f86a67e24d4e17ab58e0107dad
+SIGNED ZERO {:stored 0, :push3-slot 2, :native-push2 "0.000", :raw-bits "0", :zero? true, :width nil, :studio "0", :sample :zero, :case :continuous, :push3-browser "0", :push3-projection "0.000"}
+SIGNED ZERO {:stored -1.234e-7, :push3-slot 2, :native-push2 "-0.000", :raw-bits "be808ffde1023e12", :zero? false, :width nil, :studio "-1.23e-7", :sample :tiny-negative, :case :continuous, :push3-browser "-1.23e-7", :push3-projection "-0.000"}
+SIGNED ZERO {:stored -0.0, :push3-slot 2, :native-push2 "-0.000", :raw-bits "8000000000000000", :zero? true, :width nil, :studio "0", :sample :negative-zero, :case :continuous, :push3-browser "0", :push3-projection "-0.000"}
+SIGNED ZERO {:stored -0.001, :push3-slot 2, :native-push2 "-0.001", :raw-bits "bf50624dd2f1a9fc", :zero? false, :width nil, :studio "-0.001", :sample :visible-negative, :case :continuous, :push3-browser "-0.001", :push3-projection "-0.001"}
+SIGNED ZERO {:stored 1.234e-7, :push3-slot 2, :native-push2 "0.000", :raw-bits "3e808ffde1023e12", :zero? false, :width nil, :studio "1.23e-7", :sample :tiny-positive, :case :continuous, :push3-browser "1.23e-7", :push3-projection "0.000"}
+SIGNED ZERO {:stored 0, :push3-slot 0, :native-push2 "0.0000", :raw-bits "0", :zero? true, :width 16, :studio "0", :sample :zero, :case :showcase-aim, :push3-browser "0", :push3-projection "0.0000"}
+SIGNED ZERO {:stored -1.234e-7, :push3-slot 0, :native-push2 "-0.0000", :raw-bits "be808ffde1023e12", :zero? false, :width 16, :studio "0", :sample :tiny-negative, :case :showcase-aim, :push3-browser "0", :push3-projection "-0.0000"}
+SIGNED ZERO {:stored -0.0, :push3-slot 0, :native-push2 "-0.0000", :raw-bits "8000000000000000", :zero? true, :width 16, :studio "0", :sample :negative-zero, :case :showcase-aim, :push3-browser "0", :push3-projection "-0.0000"}
+SIGNED ZERO {:stored -0.001, :push3-slot 0, :native-push2 "-0.0010", :raw-bits "bf50624dd2f1a9fc", :zero? false, :width 16, :studio "-0.001", :sample :visible-negative, :case :showcase-aim, :push3-browser "-0.001", :push3-projection "-0.0010"}
+SIGNED ZERO {:stored 1.234e-7, :push3-slot 0, :native-push2 "0.0000", :raw-bits "3e808ffde1023e12", :zero? false, :width 16, :studio "0", :sample :tiny-positive, :case :showcase-aim, :push3-browser "0", :push3-projection "0.0000"}
+Ran 787 tests containing 6162 assertions.
+0 failures, 0 errors.
