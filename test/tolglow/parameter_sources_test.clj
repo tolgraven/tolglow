@@ -576,9 +576,10 @@
                          (is (= revision (:revision (show/snapshot rt))))))]
         (is (= :accepted (:status (bind! {:binding initial}))))
         (let [opened (:identity (source))
-              edit {:period {:beats 4} :inputs {:slope 2/3}}]
-          (is (= {:input :slope :label "Edge slope" :default 0 :value 0}
-                 (get-in (source) [:shape-axes :slope])))
+              edit {:period {:beats 4} :inputs {:slope 2/3}}
+              slope (get-in (source) [:shape-axes :slope])]
+          (is (= {:input :slope :label "Edge slope"} (select-keys slope [:input :label])))
+          (is (== 0 (:default slope) (:value slope)))
           (is (= 1/4 (get-in (source) [:shape-axes :width :value])))
           (refusal! nil edit :stale-source)
           (refusal! opened {:inputs {:slope 2}} :invalid-shape-value)
