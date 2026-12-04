@@ -886,6 +886,33 @@ The renderer itself takes `setLightBudget(n)` (`null` for Auto), and
 preview show, picks each budget in headless Chrome, checks the Room's full
 lights and reloads to check the restored choice.
 
+## Limit agent changes to a running parameter
+
+By default, agents share two changes per musical bar for each running instance and parameter. For example, if one agent sets a wash level and another starts a ramp on the same level, a third change receives `:rate-limited`. The admitted ramp can still finish. A set that leaves the value unchanged and a retry of an accepted command spend no additional allowance. Push and REPL performers can still move the control. A parameter bound to a lighting-budget ceiling follows the existing ceiling policy, including its rules for tightening and loosening that ceiling.
+
+From the REPL of a running show, set the allowance to three with:
+
+```clojure
+@(show/submit! runtime :settings
+   {:scope :agent-rate-limits
+    :values {:retargets-per-bar 3}
+    :source {:adapter :repl}})
+```
+
+The owner acknowledges the setting immediately and uses it when the transport enters a new bar. Nudging the transport back to an adjacent bar retains that bar’s original allowance. Zero prevents new ordinary agent retargets. Saving the show preserves the setting. Loading it starts fresh counts.
+
+In **Perform → Live → Goals**, edit **Retargets per bar** and apply the change. The panel shows both the allowance for the playing bar and the configured allowance for the next new bar. Expand **Rate-limited retargets** to see which agent sessions have tried to exceed it. Counts accumulate during the running show and reset on restore. Up to 64 source rows are retained, with further sources counted together.
+
+Read the same values from the running REPL:
+
+```clojure
+(select-keys (:agent-rate-limits (show/snapshot runtime))
+             [:bar :current-retargets-per-bar :next-retargets-per-bar
+              :refusals :other-refusals])
+```
+
+Studio submits the same settings command through Transit at `POST /api/settings`. It includes the runtime ID, epoch and the configured value the operator began editing. The editor also checks the show ID before applying a reply. If a second operator saves first, the first editor sees the conflict and can review the new value before applying another change.
+
 ## Schedule events and ramps on the beat clock
 
 Both surfaces read and change one projection: `:schedule` in the show

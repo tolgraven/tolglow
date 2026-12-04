@@ -75,6 +75,7 @@
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.knob-presets :as knob-presets]
             [tolglow.agent-goals :as agent-goals]
+            [tolglow.agent-retargets :as retargets]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.lighting-levels :as lighting-levels]
@@ -100,6 +101,7 @@
             [tolglow.automation.prediction-inputs :as prediction-inputs]
             [tolglow.demo :as demo]
             [tolglow.composition :as composition]
+            [tolglow.composition.time :as beat-time]
             [tolglow.output :as output]
             [tolglow.studio.display :as display]
             [afterglow.output.retirement :as retirement]
@@ -355,6 +357,7 @@
                                         (:frame-revision audition) (assoc :frame-revision (:frame-revision audition)))))
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
+            :agent-rate-limits (retargets/projection model)
             :operator-history (operator-history/project (:id runtime) model)
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
             :history-command-outcomes (:history-command-outcomes snapshot [])
@@ -819,6 +822,7 @@
          _ (lighting-scenes/validate-state! model)
          _ (personalities/validate-state! model)
          _ (lighting/validate! (:settings model))
+         _ (retargets/validate-settings! (get-in model [:settings retargets/settings-scope] {}))
          _ (capability-rules/settings (get-in model [:settings capability-rules/settings-scope]))
          _ (group-channels/validate-state! model)
          _ (when (contains? (:settings model) :section-patterns)
@@ -888,7 +892,7 @@
                         (merge {:trusted-source? (get-in options [:reactive-options :trusted-source?] false)}
                                (:event-callback-options options)))
       :effect-logs (effect-faults/create {:log! (:effect-log! options) :log-file (:fault-log-file options)})
-      :state (atom {:model (effect-keyframes/without-checkpoints model)
+      :state (atom {:model (-> model effect-keyframes/without-checkpoints retargets/visit)
                     :keyframes (effect-keyframes/restored model)
                     :output (render/resolve-frame patch [] {:include-values? (not batch?) :compact-values? batch?})
                     :status {}})
@@ -1046,6 +1050,7 @@
         clock (musical-time/frame-clock {:time-ms time-ms :transport (:transport model)})]
     (cond-> (-> model
                 subscribers/restart
+                retargets/clear
                 spatial/clear-session
                 ;; A candidate (#667) was drafted from launches the restart ends.
                 knob-candidates/restart
@@ -1222,17 +1227,37 @@
 
 (declare ^:private command*)
 
-(defn- command
-  "Admit one owner command through `command*`, then hold its source to the
-  budget limits bound to a cue parameter (#901): an agent command that would
-  raise one is rejected with code :agent-budget-loosening and leaves the model
-  as it was. Grid launches, linked knob writes and every other caller that is
-  handed this function go through the same check."
-  ([model payload time-ms] (command model payload time-ms nil))
+(defn- command-with-budget
+  "Apply an owner command and guard lighting limits bound to cue parameters."
+  ([model payload time-ms] (command-with-budget model payload time-ms nil))
   ([model payload time-ms authority]
    (let [result (command* model payload time-ms authority)]
      (budget-policy/guard-result
       model (assoc payload :command-id (or (:command-id payload) (get-in result [:ack :command-id]))) result))))
+
+(defn- command
+  "Admit a new owner command with the shared per-bar agent retarget limit."
+  ([model payload time-ms] (command model payload time-ms nil))
+  ([model payload time-ms authority]
+   (command model payload time-ms authority true))
+  ([model payload time-ms authority charge-retarget?]
+   (let [result (command-with-budget model payload time-ms authority)
+         command-id (get-in result [:ack :command-id])
+         destination (when (and charge-retarget? (= :accepted (get-in result [:ack :status]))
+                                (not (:replayed? result))
+                                (#{:param/set :param/nudge} (:op payload))
+                                (human-holds/agent-source? (:source payload))
+                                (not (human-write? payload authority)))
+                       (first (written-destinations result payload)))]
+     (if (and destination (subscribers/parameter-retarget? model (:model result) destination knobs/parameter-motion-override?))
+       (let [{updated :model :keys [refusal]} (retargets/admit model (:model result) destination)]
+         (if refusal
+           {:model (retargets/record-refusal model (:source payload) command-id) :events []
+            :ack (merge (select-keys model [:show-id :epoch :revision])
+                        {:command-id command-id :status :rejected :code :rate-limited
+                         :message "Agent parameter retarget limit reached for this bar" :details refusal})}
+           (assoc result :model updated)))
+       result))))
 
 (defn- command*
   ([model payload time-ms] (command* model payload time-ms nil))
@@ -1848,6 +1873,7 @@
   "Host operations the beat scheduler applies through the show owner."
   [runtime]
   {:auto/configure #(scheduled-auto-configure runtime %1 %2)
+   :parameter-motion-override? knobs/parameter-motion-override?
    :capture-auto-turns? (:capture-auto-turns? runtime)})
 
 (def ^:private edit-history-ops
@@ -2345,6 +2371,14 @@
         (throw (ex-info "Settings require a named scope and portable values" {})))
       (when (and (= scope capability-rules/settings-scope) (human-holds/agent-source? (:source payload)))
         (throw (ex-info "Capability substitutions are operator settings" {:code :operator-required})))
+      (when (= scope retargets/settings-scope)
+        (when (human-holds/agent-source? (:source payload))
+          (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
+        (when (contains? payload :expected-retargets-per-bar)
+          (let [current (retargets/configured-limit model)]
+            (when (not= current (:expected-retargets-per-bar payload))
+              (throw (ex-info "Another operator changed the retarget limit. Review the current value before applying."
+                              {:code :stale-retarget-limit :current current}))))))
       (when (and (= scope :output) (contains? values :presentation))
         (output-scheduler/validate-options (:presentation values)))
       ;; Video settings are validated and recorded for undo only through :video-mapping.
@@ -2374,9 +2408,12 @@
                   (when (human-holds/agent-source? (:source payload))
                     (throw (ex-info "Agents cannot change how long a performer's hold keeps them off a control" {})))
                   (human-holds/validate-settings! settings))
+              _ (when (= scope retargets/settings-scope) (retargets/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
-              model (cond-> model (= scope human-holds/settings-scope) human-holds/expire)
+              model (cond-> model
+                      (= scope human-holds/settings-scope) human-holds/expire
+                      (= scope retargets/settings-scope) retargets/visit)
               updated (-> (if (= scope :fog-control)
                             (fog-control/configure model values)
                             (assoc-in model [:settings scope] settings))
@@ -2530,11 +2567,7 @@
         exact-beat (if playing?
                      (+ (:origin-beat segment) (* (- (rationalize time-ms) (:origin-ms segment)) (:rate segment)))
                      (:origin-beat segment))
-        ;; Clojure's Ratio.doubleValue rounds to DECIMAL64 first, which can
-        ;; collapse the doubles immediately beside a grid line onto the line.
-        beat (if (ratio? exact-beat)
-               (.doubleValue (.decimalValue ^clojure.lang.Ratio exact-beat java.math.MathContext/DECIMAL128))
-               (double exact-beat))]
+        beat (beat-time/beat-double exact-beat)]
     [(assoc transport :time-ms time-ms :beat beat)
      (assoc segment :sample-ms time-ms :sample-beat beat :exact-beat exact-beat)]))
 
@@ -4903,7 +4936,7 @@
                  held-ms (let [previous (:model before)]
                            (if (false? (get-in previous [:transport :playing?]))
                              (max 0 (- time-ms (get-in previous [:transport :time-ms] (:time-ms previous 0)))) 0))
-                 clock-model (show-clock/hold clock-model held-ms)
+                 clock-model (retargets/visit (show-clock/hold clock-model held-ms))
                  ;; Draft commands edit this cycle's view; it is published only after the frame commits.
                  draft-initial @(:scene-draft runtime)
                  draft-view (atom draft-initial)
@@ -4966,7 +4999,12 @@
                             (vswap! video-admissions assoc id (get-in (:model result) [:settings :video :sources id]))))
                         (when-let [[key handler] (:inline-registration result)]
                           (when (fn? handler) (vswap! inline-registrations assoc key handler)))
-                        [(:model result) (conj receipts [reply (:ack result) command (:replayed? result) gesture-write])
+                        [(cond-> (:model result)
+                           (or (not (identical? (:transport model) (get-in result [:model :transport])))
+                               (not= (:epoch model) (get-in result [:model :epoch]))
+                               (:restore? result))
+                           retargets/visit)
+                         (conj receipts [reply (:ack result) command (:replayed? result) gesture-write])
                          (or restored? (:restore? result))
                          (if (:restore? result) (:restored-output result) restored-output)
                          (conj processed message) held])))
@@ -5037,8 +5075,8 @@
                                      (composition/advance time-ms) (advance-auto time-ms runtime)
                                      (audio-return/advance (duplex/frame-input! (:audio-returns runtime)) time-ms routing/admit-sync)
                                      (routing/advance time-ms routing-command)
-                                     ;; Linked-knob envelope moves commit the steps they cross (#667).
-                                     (knobs/advance-envelopes time-ms command)
+                                     ;; The derived samples of a linked-knob envelope are not new retargets.
+                                     (knobs/advance-envelopes time-ms command-with-budget)
                                      ;; Macro, automation and routing writes above can override a ramp this frame.
                                      (subscribers/advance-ramps time-ms))]
                        (render-frame runtime before model time-ms

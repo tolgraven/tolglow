@@ -12,10 +12,12 @@
             [afterglow.render.easing :as easing]
             [afterglow.runtime.events :as staging]
             [afterglow.runtime.faults :as faults]
+            [tolglow.agent-retargets :as retargets]
             [tolglow.automation.random :as random]
             [tolglow.composition :as composition]
             [tolglow.composition.handover :as handover]
             [tolglow.composition.step-schedule :as step-schedule]
+            [tolglow.composition.time :as beat-time]
             [tolglow.composition.tween :as tween]
             [tolglow.human-holds :as holds]
             [tolglow.modulation :as modulation]
@@ -401,17 +403,21 @@
     q))
 
 (defn position-beat
-  "Beat of a zero-based {:beat :bar :phrase} position in meter."
+  "Published beat of a zero-based {:beat :bar :phrase} position in meter."
   [at meter]
-  (let [{:keys [beats-per-bar bars-per-phrase]} (time/normalize-meter meter)]
-    (+ (:beat at 0) (* (:bar at 0) beats-per-bar) (* (:phrase at 0) beats-per-bar bars-per-phrase))))
+  (let [{:keys [beats-per-bar bars-per-phrase]} (time/normalize-meter meter)
+        bars (+' (rationalize (:bar at 0)) (*' (rationalize (:phrase at 0)) bars-per-phrase))]
+    (beat-time/beat-double
+     (+' (rationalize (:beat at 0)) (beat-time/interval-position beats-per-bar bars)))))
 
 (defn grid-beat
   "Next grid boundary at or after beat, counted from beat zero in the current
   meter. An exact boundary is due now, matching cue_timing's quantized launches."
   [grid beat meter]
-  (let [interval (rationalize (time/duration->beats grid meter))]
-    (double (* interval (ceil-exact (/ (rationalize beat) interval))))))
+  (let [{:keys [source meter]} (time/normalize-duration grid meter)
+        interval (time/duration->beats (update-vals source rationalize) (update meter :beats-per-bar rationalize))
+        index (ceil-exact (/ (rationalize beat) interval))]
+    (beat-time/beat-double (beat-time/interval-position interval index))))
 
 (defn step-due
   "Resolve one action's timing to [due-beat anchor]. :delay follows base (the
@@ -420,7 +426,7 @@
   after base. Absolute steps do not move with a clock rebase."
   [action base origin meter]
   (cond
-    (contains? action :at) [(double (position-beat (:at action) meter)) :absolute]
+    (contains? action :at) [(position-beat (:at action) meter) :absolute]
     (contains? action :grid) [(grid-beat (:grid action) base meter) :absolute]
     (contains? action :in) [(double (+ origin (time/duration->beats (:in action) meter))) :relative]
     :else [(+ base (delay-beats action meter)) :relative]))
@@ -1108,6 +1114,16 @@
     (and (map? a) (map? b)) (and (= (set (keys a)) (set (keys b))) (every? #(same-value? (get a %) (get b %)) (keys a)))
     :else (= a b)))
 
+(defn parameter-retarget?
+  "A parameter set changes its committed value or interrupts a running move."
+  ([before after destination] (parameter-retarget? before after destination nil))
+  ([before after destination motion-override?]
+   (let [ramps (get-in before [:event-subscribers :ramps])]
+     (or (not (same-value? (current-value before destination) (current-value after destination)))
+         (and (not (identical? ramps (get-in after [:event-subscribers :ramps])))
+              (some (same-destination destination) ramps))
+         (and motion-override? (motion-override? before after destination))))))
+
 (defn- hold-ramp
   "Commit the ramp's current frame value and return it if the hold succeeded."
   [model {:keys [destination] :as ramp} now]
@@ -1353,7 +1369,18 @@
                            (cond-> {:reason :human-held :destination (:destination ended)}
                              (:source ended) (assoc :held-by (:source ended))))
           (not (identical? before (get-in performed [:event-subscribers :last-error]))) performed
+          (not (identical? (get-in model [::yields :entries]) (get-in performed [::yields :entries]))) performed
           :else (-> performed (note-writer run destination) (hold-human-write run destination)))))))
+
+(defn- charge-retarget [before after run destination op host]
+  (if (and (= :param (:target destination)) (:scheduled run) (agent-source? (run-source run))
+           (or (= :param/ramp op) (parameter-retarget? before after destination (:parameter-motion-override? host))))
+    (let [{:keys [model refusal]} (retargets/admit before after destination)]
+      (if refusal
+        (-> (retargets/record-refusal before (run-source run))
+            (update-in [::yields :entries] (fnil conj []) (assoc refusal :reason :rate-limited)))
+        model))
+    after))
 
 (defn- command-base [model run now]
   {:show-id (:show-id model) :epoch (:epoch model) :time-ms now :source (run-source run)})
@@ -1381,23 +1408,23 @@
          ;; nor cut short an operator's ramp of one above its target (#901).
          result (budget-policy/guard-result model cmd result)]
      (if (= :accepted (get-in result [:ack :status]))
-       (:model result)
+       (charge-retarget model (:model result) run destination (:op cmd) host)
        (report model run (get-in result [:ack :message] "Action rejected")
                (select-keys (:ack result) [:code]))))))
 
-(defn- perform-target [model run action id base cmd-id now]
+(defn- perform-target [model run action id base cmd-id now host]
   (let [destination (when (#{:param :opacity} (destination-target action))
                       (cond-> {:target (destination-target action) :instance-id id}
                         (= :param (destination-target action)) (assoc :param (:param action))))]
     (guarded model run (hold-destination action id)
              (fn [model]
                (if (= :param/ramp (:op action))
-                 (try (start-ramp model run action destination now)
+                 (try (charge-retarget model (start-ramp model run action destination now) run destination (:op action) host)
                       (catch clojure.lang.ExceptionInfo error
                         (report model run (.getMessage error) (select-keys (ex-data error) [:code]))))
-                 (apply-step model run base cmd-id (command action id) destination))))))
+                 (apply-step model run base cmd-id (command action id) destination host))))))
 
-(defn- select-and-perform [model run action now budget]
+(defn- select-and-perform [model run action now budget host]
   (let [seed (get-in model [:event-subscribers :seed])
         human? (human-source? (run-source run))
         [seed targets] (if (:targets run) [seed (:targets run)]
@@ -1409,7 +1436,7 @@
                           ;; Checked again when due: a non-human poster never acts on a protected instance.
                           (if (and (not human?) (instance-target? action) (protected-instance? model id))
                             (report model run "Scene and show-control instances stay with the operator")
-                            (perform-target model run action id base (command-id model run n) now))))
+                            (perform-target model run action id base (command-id model run n) now host))))
                       (assoc-in model [:event-subscribers :seed] seed) (range offset stop))
         model (if (and (:scheduled run) (empty? targets))
                 (report model run (if (and (not human?) (some #(protected-instance? model %) (get-in action [:select :ids])))
@@ -1473,7 +1500,7 @@
      nil (dec budget)]
 
     (or (contains? action :select) (#{:cue/launch :effect/launch} (:op action)) (instance-ops (:op action)))
-    (select-and-perform model run action now budget)
+    (select-and-perform model run action now budget host)
 
     :else [(perform-global model run action now host) nil (dec budget)]))
 
@@ -1527,7 +1554,9 @@
       (remember model
                 (cond
                   (and (identical? error before) (seq entries) (= (count entries) (:targets yields)))
-                  (run-entry model run :cancelled (dissoc (first entries) :destination) now)
+                  (let [entry (first entries)]
+                    (run-entry model run :cancelled
+                               (cond-> entry (not= :rate-limited (:reason entry)) (dissoc :destination)) now))
 
                   :else
                   (run-entry model run (if (identical? error before) :fired :rejected)
