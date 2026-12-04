@@ -57,12 +57,14 @@
   (tool-at! runtime time-ms session command-id "set_parameter"
             {:instance-id instance-id :param param :value value}))
 
-(defn- launch! [runtime target]
-  (let [receipt (command-at! runtime 0 {:op :cue/launch :cue-id :wash
-                                        :source repl
-                                        :launch {:mode :persistent :targets [target]}})]
-    (is (= :accepted (:status receipt)))
-    (:instance-id receipt)))
+(defn- launch!
+  ([runtime target] (launch! runtime 0 target))
+  ([runtime time-ms target]
+   (let [receipt (command-at! runtime time-ms {:op :cue/launch :cue-id :wash
+                                              :source repl
+                                              :launch {:mode :persistent :targets [target]}})]
+     (is (= :accepted (:status receipt)))
+     (:instance-id receipt))))
 
 (defn- outcome [runtime event-id]
   (last (filter #(= event-id (:event-id %)) (:recent (show/schedule runtime)))))
@@ -238,4 +240,115 @@
         (is (= [51 102 153 204 255 255]
                (mapv (fn [time-ms] (show/tick! runtime time-ms) (first @frame)) [225 325 425 525 625 725])))
         (is (= 1.0 (get-in @(:state runtime) [:model :instances left :params :level]))))
+      (finally (show/stop! runtime)))))
+
+(defn- level-envelope-link [beats]
+  {:id "level" :destination {:kind :param :cue-id :wash :param :level}
+   :range [0.0 1.0] :envelope {:attack {:beats beats} :release {:beats beats}}})
+
+(defn- knob-at! [runtime time-ms session command-id knob-id fields]
+  (tool-at! runtime time-ms session command-id "knob" (assoc fields :knob-id knob-id)))
+
+(defn- knob-state [runtime knob-id]
+  (get-in @(:state runtime) [:model :knobs :knobs knob-id]))
+
+(deftest agents-share-the-allowance-for-starting-and-retargeting-a-knob-envelope
+  (let [{:keys [runtime frame]} (harness 4)
+        knob-id "moving-level"
+        turn! (fn [time-ms agent command-id value]
+                (knob-at! runtime time-ms agent command-id knob-id {:op "set" :value value}))]
+    (try
+      (let [left (launch! runtime :left)]
+        (is (= :accepted (:status (command-at! runtime 50 {:op :knob/create :knob-id knob-id :name "Moving level"
+                                                            :source repl :value 0.0 :links [(level-envelope-link 1)]}))))
+        (testing "unchanged turns before or during a move do not spend an allowance"
+          (is (= :accepted (:status (turn! 75 "agent-a" "same-start-a" 0.0))))
+          (is (= :accepted (:status (turn! 100 "agent-b" "same-start-b" 0.0))))
+          (is (= :accepted (:status (turn! 125 "agent-a" "start" 1.0))))
+          (is (= :accepted (:status (turn! 225 "agent-b" "same-target" 1.0))))
+          (is (= [51 0] @frame))
+          (is (= :accepted (:status (turn! 325 "agent-b" "retarget" 0.8)))))
+        (testing "a third authored move is refused and continuation stays free"
+          (let [rejected (knob-at! runtime 375 "agent-a" "extra" knob-id {:op "nudge" :delta -0.5})]
+            (is (= [:rejected :rate-limited] ((juxt :status :code) rejected)))
+            (is (= (limit-context left 0) (select-keys (:details rejected) [:destination :bar :limit]))))
+          (is (= 0.8 (:value (knob-state runtime knob-id))))
+          (is (= :accepted (:status (turn! 425 "agent-a" "same-exhausted" 0.8))))
+          (is (some? (launch! runtime 450 :right)))
+          (show/tick! runtime 550)
+          (is (= [204 0] @frame) "The admitted move completes without writing the later launch"))
+        (testing "a human can turn the knob in the same bar after both agent slots were spent"
+          (is (= :accepted (:status (command-at! runtime 650 {:op :knob/set :knob-id knob-id
+                                                               :source repl :value 0.4}))))
+          (show/tick! runtime 1150)
+          (is (= [102 102] @frame))))
+      (finally (show/stop! runtime)))))
+
+(deftest replacing-a-moving-link-spends-an-allowance-and-keeps-the-last-admitted-envelope
+  (let [{:keys [runtime frame]} (harness 4)
+        knob-id "agent-owned-level"
+        knob! (fn [time-ms command-id fields]
+                (knob-at! runtime time-ms "agent-a" command-id knob-id fields))]
+    (try
+      (let [left (launch! runtime :left)]
+        (is (= :accepted (:status (knob! 25 "create" {:op "create" :name "Agent level" :value 0.0}))))
+        (is (= :accepted (:status (knob! 50 "add" {:op "link" :link (level-envelope-link 1)}))))
+        (is (= :accepted (:status (knob! 125 "start" {:op "set" :value 1.0}))))
+        (let [replacement (knob! 225 "replace" {:op "link" :link (level-envelope-link 2)})
+              links (:links (knob-state runtime knob-id))
+              rejected (knob! 325 "extra-link" {:op "link" :link (assoc (level-envelope-link 1) :range [0.0 0.5])})]
+          (is (= [:accepted true] ((juxt :status :replaced?) replacement)))
+          (is (= [:rejected :rate-limited] ((juxt :status :code) rejected)))
+          (is (= (limit-context left 0) (select-keys (:details rejected) [:destination :bar :limit])))
+          (is (= links (:links (knob-state runtime knob-id))))
+          (show/tick! runtime 775)
+          (is (= [191 0] @frame) "The admitted two-beat envelope still has its rate")
+          (show/tick! runtime 1225)
+          (is (= [255 0] @frame))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-move-with-an-exhausted-target-does-not-write-sibling-links-or-spend-their-allowance
+  (let [{:keys [runtime frame]} (harness 4)
+        knob-id "two-links"]
+    (try
+      (let [left (launch! runtime :left)
+            right (launch! runtime :right)
+            trim {:id "trim" :destination {:kind :param :instance-id left :param :trim} :range [0.0 1.0]}]
+        (is (= :accepted (:status (command-at! runtime 50 {:op :knob/create :knob-id knob-id :name "Two links"
+                                                            :source repl :value 0.0
+                                                            :links [trim (level-envelope-link 1)]}))))
+        (is (= :accepted (:status (set-at! runtime 125 "agent-a" "right-first" right :level 0.2))))
+        (is (= :accepted (:status (set-at! runtime 225 "agent-b" "right-second" right :level 0.4))))
+        (let [before (knob-state runtime knob-id)
+              rejected (knob-at! runtime 325 "agent-a" "both-links" knob-id {:op "set" :value 0.8})]
+          (is (= [:rejected :rate-limited] ((juxt :status :code) rejected)))
+          (is (= (limit-context right 0) (select-keys (:details rejected) [:destination :bar :limit])))
+          (is (= before (knob-state runtime knob-id)))
+          (show/tick! runtime 825)
+          (is (= [0 102] @frame) "Neither the immediate write nor the envelope was admitted"))
+        (is (= :accepted (:status (set-at! runtime 925 "agent-a" "trim-first" left :trim 0.2))))
+        (is (= :accepted (:status (set-at! runtime 1025 "agent-b" "trim-second" left :trim 0.4))))
+        (is (= [:rejected :rate-limited]
+               ((juxt :status :code) (set-at! runtime 1125 "agent-b" "trim-third" left :trim 0.6))))
+        (is (= [102 102] @frame)))
+      (finally (show/stop! runtime)))))
+
+(deftest restoring-an-agent-envelope-keeps-only-its-original-destinations
+  (let [{:keys [runtime frame]} (harness 4)
+        knob-id "saved-envelope"]
+    (try
+      (let [left (launch! runtime :left)]
+        (is (= :accepted (:status (command-at! runtime 50 {:op :knob/create :knob-id knob-id :name "Saved envelope"
+                                                            :source repl :value 0.0 :links [(level-envelope-link 1)]}))))
+        (is (= :accepted (:status (knob-at! runtime 125 "agent-a" "saved-turn" knob-id {:op "set" :value 1.0}))))
+        (show/tick! runtime 225)
+        (is (= [51 0] @frame))
+        (let [source (show/export-show-source runtime)]
+          (is (= :accepted (:status (submit-at! runtime 250 :import {:source source}))))
+          (let [restored (first (keys (get-in @(:state runtime) [:model :instances])))]
+            (is (some? restored))
+            (is (not= left restored))
+            (is (some? (launch! runtime 350 :right)))
+            (show/tick! runtime 725)
+            (is (= [255 0] @frame) "The restored launch finishes its move and the later launch stays untouched"))))
       (finally (show/stop! runtime)))))
