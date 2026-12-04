@@ -418,9 +418,11 @@ or send this payload to the show owner’s `:settings` operation from the REPL.
 
 Edits take effect on the next bar line. Zero blocks new agent retargets on
 these paths. The show saves the setting and starts with fresh counts on restore.
-Starting a linked-knob envelope has separate admission rules and can still
-retarget its linked parameters. The remaining controls and the performer-facing
-settings panel are tracked in [#831](https://github.com/tolgraven/tolglow/issues/831).
+A linked-knob move needs an allowance at every running parameter it would
+retarget. If any destination refuses, the whole move is declined and its
+previously admitted envelope can finish. The Perform view shows the current
+and configured allowances and the number of refusals by agent session.
+[Studio and REPL controls](repl-studio-parity.md#limit-agent-changes-to-a-running-parameter)
 
 ## Commands
 

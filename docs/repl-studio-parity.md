@@ -883,7 +883,17 @@ From the REPL of a running show, set the allowance to three with:
 
 The owner acknowledges the setting immediately and applies it at the next bar line in the show's meter. Zero prevents new ordinary agent retargets. Saving the show preserves the setting. Loading it starts fresh counts.
 
-Studio's Transit API reads the setting with `GET /api/settings` and submits it with `POST /api/settings` on the current runtime and epoch. The dedicated operator control and per-source counters are tracked in [#831](https://github.com/tolgraven/tolglow/issues/831).
+In **Perform → Live → Goals**, edit **Retargets per bar** and apply the change. The panel shows both the allowance for the playing bar and the configured allowance for the next new bar. Expand **Rate-limited retargets** to see which agent sessions have tried to exceed it. Counts accumulate during the running show and reset on restore. Up to 64 source rows are retained, with further sources counted together.
+
+Read the same values from the running REPL:
+
+```clojure
+(select-keys (:agent-rate-limits (show/snapshot runtime))
+             [:bar :current-retargets-per-bar :next-retargets-per-bar
+              :refusals :other-refusals])
+```
+
+Studio submits the same settings command through Transit at `POST /api/settings`. It includes the runtime identity, show ID, epoch and the configured value the operator began editing. If a second operator saves first, the first editor sees the conflict and can review the new value before applying another change.
 
 ## Schedule events and ramps on the beat clock
 
