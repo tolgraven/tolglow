@@ -171,8 +171,9 @@
   expression is not assumed to be periodic."
   [{:keys [id expression]}]
   (boolean (or (and (keyword? id) (= "audio" (namespace id)))
-               (when-let [builtin (get-in @builtins [:waveforms id])]
-                 (.equals ^Object (:expression builtin) expression)))))
+               (some (fn [[[known-id _] builtin]]
+                       (and (= known-id id) (.equals ^Object (:expression builtin) expression)))
+                     (:versions @builtins)))))
 
 (defn- carried-phase
   "Keep a cue-launch waveform's phase continuous when it moves to another

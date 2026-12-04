@@ -796,6 +796,13 @@
                                            :expected-source identity :binding {:from 0.0 :to 1.0}} changes)
                              frame))
         reason (fn [f] (try (f) nil (catch clojure.lang.ExceptionInfo error (:reason (ex-data error)))))]
+    (testing "launch phase still wraps when moving a restored version-one Pulse"
+      (let [legacy (get-in (signals/new-registry) [:versions [:pulse 1]])
+            old (-> model (assoc :waveforms (signals/new-registry [legacy]))
+                    (bind-to :level (assoc saw :waveform :pulse :phase 1/8)))
+            seen (get-in (sources/sample old frame {}) [:sources "0:1" :level :identity])
+            moved (move old :expected-source seen)]
+        (is (== 1/8 (get-in moved [:instances "0:2" :parameter-bindings :level :binding :phase])))))
     (testing "the waveform leaves its input and keeps its launch phase on the other activation"
       (let [moved (move model)
             sampled (sources/sample moved frame {})]
