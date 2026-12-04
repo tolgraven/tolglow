@@ -711,7 +711,11 @@
             wave (if (some? waveform)
                    (some #(when (= waveform (:id %)) %) catalog)
                    (first catalog))
-            axes (when (= (:id wave) (get-in lfo [:binding :waveform])) (:shape-axes lfo))
+            current-waveform? (and lfo (= (:id wave) (get-in lfo [:binding :waveform])))
+            axes (if current-waveform? (:shape-axes lfo) (grid/shape-axes wave inputs))
+            preview-wave (cond-> wave
+                           (and current-waveform? (get (:identity lfo) 3))
+                           (assoc :version (get (:identity lfo) 3)))
             update! (fn [key value] (swap! form assoc key value))
             update-period! (fn [key value] (swap! form #(-> % (assoc key value) (dissoc :period-choice))))
             update-endpoint! (fn [key value] (swap! (if destination move form) assoc key value))
@@ -795,7 +799,7 @@
           [endpoint "From" (or target-schema schema) from #(update-endpoint! :from %)]
           [endpoint "To" (or target-schema schema) to #(update-endpoint! :to %)]]
          (when-not destination
-           [period-picker form blocked? axes preview-key wave])
+           [period-picker form blocked? axes preview-key preview-wave])
          (when (and (not destination) (seq (:params wave)))
            [:div.source-fields
             (for [[key input] (:params wave)] ^{:key key}
