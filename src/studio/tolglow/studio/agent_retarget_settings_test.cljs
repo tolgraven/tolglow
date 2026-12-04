@@ -44,10 +44,11 @@
                                      :refusals [{:source {:adapter :agent :session-id "mix-agent"} :count 3}
                                                 {:source {:adapter :agent} :count 2}]
                                      :other-refusals 1)))
-        markup (html db)]
+        markup (html db)
+        input (re-find #"<input[^>]*>" markup)]
     (is (str/includes? markup "aria-label=\"Agent retargets\""))
     (is (str/includes? markup "for=\"agent-retarget-limit\">Retargets per bar"))
-    (is (re-find #"type=\"number\" min=\"0\" step=\"1\".*value=\"0\"" markup))
+    (is (every? #(str/includes? input %) ["type=\"number\"" "min=\"0\"" "step=\"1\"" "value=\"0\""]))
     (is (str/includes? markup "This bar: 2 · Configured: 0 · New bars use the configured limit."))
     (is (str/includes? markup "<summary>Rate-limited retargets · 6</summary>"))
     (is (str/includes? markup "<li><span>mix-agent</span><strong>3</strong></li>"))
@@ -91,7 +92,7 @@
         committed (projection-view show-identity 11 2 4)
         conflict (install refused committed)
         revised (edit conflict 4 "1")]
-    (is (str/includes? (html refused) "role=\"alert\">The configured limit changed."))
+    (is (re-find #"<p[^>]*role=\"alert\"[^>]*>The configured limit changed\." (html refused)))
     (is (= "0" (:text (::limits/form conflict))))
     (is (str/includes? (html (install draft committed)) "Edit your value again"))
     (is (nil? (:studio/http (transition conflict [::limits/save show-identity]))))
