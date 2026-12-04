@@ -17,10 +17,10 @@
    :expression hard-expression
    :discontinuities [{:channel :value :phase 0.0} {:channel :value :phase-param :duty}]})
 
-(defn- ramps [width edge denominator]
+(defn- ramps [width edge denominator scale-offset]
   (let [p {:op :fract :args [phase]}
-        rise (fx/clamp p 0 edge)
-        fall (fx/clamp (fx/subtract p width) 0 edge)]
+        rise (fx/clamp (scale-offset p) 0 edge)
+        fall (fx/clamp (scale-offset (fx/subtract p width)) 0 edge)]
     (fx/divide (fx/subtract rise fall) denominator)))
 
 (defn- floor-of [x]
@@ -36,14 +36,19 @@
         slope (fx/clamp (fx/param :slope))
         shorter {:op :min :args [width (fx/subtract 1 width)]}
         edge (fx/multiply slope shorter)
-        instant (fx/subtract 1 (ceiling-of edge))
+        ;; Dividing by a subnormal float can overflow its reciprocal on a GPU.
+        ;; A power of two preserves the slope and brings every represented
+        ;; binary32 edge into the normal range. Flushed edges use the hard limit.
+        scale-offset #(fx/multiply % 16777216.0)
+        scaled-edge (scale-offset edge)
+        instant (fx/subtract 1 (ceiling-of (fx/clamp scaled-edge)))
         ;; At positive slope the two duty endpoints are constant, including
         ;; wrapped phases whose fract rounds to 1. The zero-slope case keeps
         ;; every rounding detail of the original expression.
         limit (fx/clamp hard-expression (floor-of width) (ceiling-of width))
         boundary (fx/mix hard-expression limit (ceiling-of slope))]
     (fx/add (fx/multiply instant boundary)
-            (ramps width edge (fx/add edge instant)))))
+            (ramps width scaled-edge (fx/add scaled-edge instant) scale-offset))))
 
 (def shaped
   (-> hard
@@ -79,7 +84,7 @@
               amount (max 0.0 (min 1.0 (double (:value slope))))
               e (* amount (min d (- 1.0 d)))]
           (cond
-            (>= e Float/MIN_NORMAL) (ramps d e e)
+            (>= e Float/MIN_NORMAL) (ramps d e e identity)
             ;; A GLSL float may flush subnormals to zero. Its runtime guard
             ;; must survive lowering if a folded divisor could disappear.
             (pos? e) expr

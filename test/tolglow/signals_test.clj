@@ -99,6 +99,18 @@
     (is (every? #(or (not= :const (:op %)) (>= (:value %) Float/MIN_NORMAL)) denominators))
     (is (== 0.5 ((ir/compile-expression expression) {:params {:p (* 0.5 1.0e-25 1.0e-25)}})))))
 
+(deftest subnormal-pulse-edges-keep-a-normal-divisor-on-the-plateau
+  (let [registry (signals/new-registry)
+        inputs {:duty 0.25 :slope 1.0e-40}
+        context {:params (assoc inputs :p 0.125)}]
+    (doseq [params [inputs {:duty (fx/param :duty) :slope (fx/param :slope)}]]
+      (let [expr (signals/sample registry :pulse {:phase (fx/param :p) :params params})
+            divisors (for [node (tree-seq :args :args expr) :when (= :divide (:op node))]
+                       ((ir/compile-expression (second (:args node))) context))]
+        (is (seq divisors))
+        (is (every? #(>= % Float/MIN_NORMAL) divisors))
+        (is (== 1.0 ((ir/compile-expression expr) context)))))))
+
 (deftest custom-waveforms-compose-by-lowering-existing-templates
   (let [initial (signals/new-registry)
         body (fx/multiply (signals/sample initial :sine {:phase (fx/param signals/phase-input)})
