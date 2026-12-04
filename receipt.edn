@@ -1,0 +1,2 @@
+{:case :keyhole, :frames 12, :packets 36, :values-and-order :equal, :packets-equal true}
+{:case :keyhole-translucent, :frames 12, :packets 36, :values-and-order :equal, :packets-equal true}
