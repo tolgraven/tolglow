@@ -4200,8 +4200,11 @@
                               prior-output)) command control-view prior-output))
         model (autopilot/start-hdr-clock (or (:model prepared) model) time-ms)
         hdr? (or conductor? (get-in model [:settings :hdr :enabled?]))
+        ;; The transport holds HDR signals on show time. Keep applying them
+        ;; to the running-cues pause look while the conductor's decisions wait.
+        hdr-bypass? (or calibrating? hard-off? (pause-look/ambient-look model))
         hdr-scope (when hdr? (autopilot/standalone-scope (:hdr-scope before) model patch))
-        hdr-opts (when hdr? (or (autopilot/render-options (assoc model :time-ms time-ms) prepared suspended?
+        hdr-opts (when hdr? (or (autopilot/render-options (assoc model :time-ms time-ms) prepared hdr-bypass?
                                                            control-view hdr-scope) {}))
         ;; HDR values apply after the engine, so they can follow its reload
         ;; decision as the spatial masks do. Autopilot decisions above cannot:
@@ -4209,7 +4212,7 @@
         candidate-hdr (when (and hdr? last-good-samples (not= candidate-view control-view))
                         (or (autopilot/render-options (assoc model :time-ms time-ms)
                                                       (some-> prepared (assoc-in [:context :modulation-view] candidate-view))
-                                                      suspended? candidate-view hdr-scope) {}))
+                                                      hdr-bypass? candidate-view hdr-scope) {}))
         hdr-for (fn [result] (if (and candidate-hdr (not= :fallback (:reload-inputs result))) candidate-hdr hdr-opts))
         modulation-result (modulation/advance (:modulation model) (reading model)
                                                {:time-ms time-ms :transport (:transport model)})
