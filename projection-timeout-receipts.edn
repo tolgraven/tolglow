@@ -1,0 +1,9 @@
+{:tolglow "a61060a5186ace5b5fd8ce99eecdabb173447cd7"
+ :afterglow "dde534b4618eab0747e04ef53177df9b087c9127"
+ :java "21.0.13"
+ :poll-timeout-ms 2000
+ :normal-output ["Ran 1 tests containing 18 assertions."
+                 "0 failures, 0 errors."]
+ :fault-injections [
+  {:mode :delayed, :capture-entered? true, :exception ["Expected captured display projection" {:frame nil, :poll-attempt 1, :poll-elapsed-ms 2000.631351, :display-worker {:status :active, :submitted 1, :captured 0, :dropped 0}}], :assertions {:test 1, :pass 0, :fail 0, :error 1}}
+  {:mode :failed, :capture-entered? true, :exception ["Expected captured display projection" {:frame nil, :poll-attempt 1, :poll-elapsed-ms 2000.321895, :display-worker {:status :failed, :submitted 1, :captured 0, :dropped 0, :error "Injected fixture capture failure"}}], :assertions {:test 1, :pass 0, :fail 0, :error 1}}]}
