@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import {writeFile,readFile,access} from 'node:fs/promises';
+import {join} from 'node:path';
+import {setTimeout as pause} from 'node:timers/promises';
+import {pathToFileURL} from 'node:url';
+const {chromium}=await import(pathToFileURL(join(process.cwd(),'node_modules/playwright-core/index.mjs')).href);
+const [dir,output]=process.argv.slice(2);
+const base='http://127.0.0.1:'+(await readFile(join(dir,'port'),'utf8')).trim();
+const browser=await chromium.launch({executablePath:process.env.CHROME_BIN ?? '/usr/bin/chromium',args:['--disable-dev-shm-usage']});
+try {
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  const errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.goto(base+'/connections',{waitUntil:'domcontentloaded'});
+  const panel=page.locator('section[aria-label="Capture"]');
+  const link=panel.getByRole('link',{name:'Download MIDI clip'});
+  await link.waitFor();
+  await panel.scrollIntoViewIfNeeded();
+  const before=await link.getAttribute('href');
+  assert.match(before,/last\.mid\?take=.*\.1$/);
+  await panel.screenshot({path:join(output,'capture-first-take.png')});
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Page.setWebLifecycleState',{state:'frozen'});
+  await writeFile(join(dir,'another'),'');
+  for(let i=0;i<300;i++){try{await access(join(dir,'second'));break;}catch{await pause(50);}}
+  const saved=(await readFile(join(dir,'second'),'utf8')).trim();
+  const stale=await page.request.get(base+before);
+  assert.equal(stale.status(),409);
+  assert.match(await stale.text(),/no longer available/);
+  await cdp.send('Page.setWebLifecycleState',{state:'active'});
+  await page.waitForFunction(id=>document.querySelector('#capture-download')?.getAttribute('href')?.endsWith(id),saved);
+  const current=await link.getAttribute('href');
+  assert.notEqual(current,before);
+  const pending=page.waitForEvent('download');
+  await link.click();
+  const file=await pending;
+  assert.equal(file.suggestedFilename(),'tolglow-capture-2.mid');
+  const bytes=await readFile(await file.path());
+  assert.deepEqual(bytes,await readFile(join(dir,'repl.mid')));
+  await panel.screenshot({path:join(output,'capture-current-take.png')});
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({first:before,current,staleStatus:stale.status(),filename:file.suggestedFilename(),bytes:bytes.length,errors}));
+} finally {await browser.close();}
