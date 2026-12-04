@@ -527,9 +527,14 @@
   other programs and predictive samples with the raw forecast's diagnostics."
   [fixtures programs]
   (let [plans (into {} (comp (filter plain-look-program?)
-                            (map (fn [program] [program (delay (compile-look-program program fixtures))])))
+                            (map (fn [program]
+                                   [program {:program program
+                                             :step (delay (compile-look-program program fixtures))}])))
                     programs)]
     (fn [definition]
-      (if-let [plan (get plans definition)]
-        @plan
-        (compiler/compile-effect definition)))))
+      (let [{:keys [program step]} (get plans definition)]
+        ;; Clojure equality can conflate authored Float and Double literals,
+        ;; as well as the two signed zeros. The plan captures the literal bits.
+        (if (and step (.equals ^Object program definition))
+          @step
+          (compiler/compile-effect definition))))))

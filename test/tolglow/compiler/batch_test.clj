@@ -124,6 +124,28 @@
       (is (= 196 (pack (compiler/compile-effect program) input)))
       (is (= 196 (pack (compile-look program) input))))))
 
+(deftest measured-look-plan-reuse-preserves-literal-type-and-sign
+  (let [patch (render/compile-patch [{:id :lamp :position [0.0 0.0 0.0] :universe 1 :address 1
+                                     :channels {:dimmer 1}}])
+        program (fn [value] {:id :literal :version 1 :outputs {:dimmer value}})
+        float-program (program (float 1.0))
+        double-program (program 1.0)
+        negative-zero (program -0.0)
+        positive-zero (program 0.0)
+        compile-level (batch/look-compiler (:fixtures patch) [double-program float-program])
+        compile-zero (batch/look-compiler (:fixtures patch) [negative-zero positive-zero])]
+    (is (= double-program float-program))
+    (is (identical? (compile-level double-program) (compile-level (program 1.0))))
+    (let [step (compile-level float-program)
+          writes (blocks (step (look-input float-program patch)))]
+      (is (= [:assignments] (mapv :kind writes)))
+      (is (instance? Float (get-in writes [0 :assignments 0 :value]))))
+    (is (= negative-zero positive-zero))
+    (let [step (compile-zero negative-zero)
+          writes (blocks (step (look-input negative-zero patch)))]
+      (is (= Long/MIN_VALUE
+             (Double/doubleToRawLongBits (double (get-in writes [0 :assignments 0 :value]))))))))
+
 (deftest selectors-duplicate-attributes-and-blends-match-the-scalar-compiler
   (let [definition {:id :layers :version 1 :targets [:a :b]
                     :params {:level {:type :number :default 0.7 :bounds [0 1]}}
