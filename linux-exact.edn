@@ -1,0 +1,12 @@
+{:java "21.0.13", :clojure "1.12.7", :processors 2}
+
+Testing tolglow.audio.shape-test
+
+Ran 13 tests containing 170 assertions.
+0 failures, 0 errors.
+
+Testing tolglow.audio.shape-test
+
+Ran 13 tests containing 170 assertions.
+0 failures, 0 errors.
+{:exact-point-cases 160, :exact-extractions 1098}
