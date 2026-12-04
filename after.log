@@ -1,0 +1,14 @@
+{:stored 0.0, :push3-slot 2, :native-push2 "0.000", :raw-bits "0", :zero? true, :width nil, :sample :zero, :case :continuous, :push3-projection "0.000"}
+{:stored -1.234E-7, :push3-slot 2, :native-push2 "-1.23e-7", :raw-bits "be808ffde1023e12", :zero? false, :width nil, :sample :tiny-negative, :case :continuous, :push3-projection "-1.23e-7"}
+{:stored -0.0, :push3-slot 2, :native-push2 "0.000", :raw-bits "8000000000000000", :zero? true, :width nil, :sample :negative-zero, :case :continuous, :push3-projection "0.000"}
+{:stored -0.001, :push3-slot 2, :native-push2 "-0.001", :raw-bits "bf50624dd2f1a9fc", :zero? false, :width nil, :sample :visible-negative, :case :continuous, :push3-projection "-0.001"}
+{:stored 1.234E-7, :push3-slot 2, :native-push2 "1.23e-7", :raw-bits "3e808ffde1023e12", :zero? false, :width nil, :sample :tiny-positive, :case :continuous, :push3-projection "1.23e-7"}
+{:stored 0.0, :push3-slot 0, :native-push2 "0.0000", :raw-bits "0", :zero? true, :width 16, :sample :zero, :case :showcase-aim, :push3-projection "0.0000"}
+{:stored -1.234E-7, :push3-slot 0, :native-push2 "0.0000", :raw-bits "be808ffde1023e12", :zero? false, :width 16, :sample :tiny-negative, :case :showcase-aim, :push3-projection "0.0000"}
+{:stored -0.0, :push3-slot 0, :native-push2 "0.0000", :raw-bits "8000000000000000", :zero? true, :width 16, :sample :negative-zero, :case :showcase-aim, :push3-projection "0.0000"}
+{:stored -0.001, :push3-slot 0, :native-push2 "-0.0010", :raw-bits "bf50624dd2f1a9fc", :zero? false, :width 16, :sample :visible-negative, :case :showcase-aim, :push3-projection "-0.0010"}
+{:stored 1.234E-7, :push3-slot 0, :native-push2 "0.0000", :raw-bits "3e808ffde1023e12", :zero? false, :width 16, :sample :tiny-positive, :case :showcase-aim, :push3-projection "0.0000"}
+{:stored -1.7976931348623157E308, :push3-slot 2, :native-push2 "-1.79769e308", :raw-bits "ffefffffffffffff", :zero? false, :width nil, :sample :large-negative, :case :large-negative, :push3-projection "-1.79769e308"}
+{:stored -9.9999999999E10, :push3-slot 2, :native-push2 "-99999999999", :raw-bits "c2374876e7ff0000", :zero? false, :width nil, :sample :wide-negative-integer, :case :large-negative, :push3-projection "-99999999999"}
+{:stored 1.7976931348623157E308, :push3-slot 2, :native-push2 "1.79769e308", :raw-bits "7fefffffffffffff", :zero? false, :width nil, :sample :large-positive, :case :large-positive, :push3-projection "1.79769e308"}
+{:stored 9.99999999999E11, :push3-slot 2, :native-push2 "999999999999", :raw-bits "426d1a94a1ffe000", :zero? false, :width nil, :sample :wide-positive-integer, :case :large-positive, :push3-projection "999999999999"}
