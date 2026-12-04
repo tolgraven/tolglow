@@ -4,6 +4,8 @@
 
 (def path [:ui :audio-lfo :forms])
 
+(def link-path [:ui :audio-lfo :knob-forms])
+
 (defn owner [db] (projection/identity-of (get-in db [:server-projection :view])))
 
 (defn connected? [db]
@@ -17,7 +19,11 @@
   (and pending (not (:uncertain? pending))))
 
 (defn settle [db]
-  (if-let [forms (not-empty (get-in db path))]
+  (let [db (if-let [links (not-empty (get-in db link-path))]
+             (let [current (into {} (filter (fn [[id form]] (current? db (:owner form) id))) links)]
+               (if (= links current) db (assoc-in db link-path current)))
+             db)]
+    (if-let [forms (not-empty (get-in db path))]
     (let [{:keys [audio-lfos revision] :as view} (get-in db [:server-projection :view])
           identity (projection/identity-of view)
           ids (into #{} (map :id) audio-lfos)
@@ -30,5 +36,5 @@
                                                   form)]
                                     (when (or (seq (:edits current)) (:pending current) (:error current))
                                       [id current]))))) forms)]
-      (if (= forms settled) db (assoc-in db path settled)))
-    db))
+        (if (= forms settled) db (assoc-in db path settled)))
+      db)))

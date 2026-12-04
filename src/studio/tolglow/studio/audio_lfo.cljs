@@ -3,11 +3,14 @@
   the same :audio-lfo/* owner commands as the REPL. The source chart draws the
   last window the capture worker measured; the LFO chart draws the morph from
   the previous shape to the target, as the owner samples it at this frame's
-  transport beat. See docs/audio-shaped-lfo.md."
+  transport beat. A linked knob can drive an LFO's band and morph time: the
+  card links one with the same :knob/* commands and turns it like the Knobs
+  panel. See docs/audio-shaped-lfo.md."
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.audio-lfo-drafts :as drafts]
             [tolglow.studio.events :as events]
+            [tolglow.studio.knobs :as knobs]
             [tolglow.studio.projection :as projection]
             [tolglow.studio.numeric-display :as display]
             [tolglow.studio.parameter-widgets :as widgets]
@@ -92,6 +95,43 @@
                           window (assoc :window window)
                           morph (assoc :morph morph)
                           (some? smoothing) (assoc :smoothing smoothing))}})))
+
+;; Linked knobs (#676) ------------------------------------------------------------
+
+(def knob-fields [["band" "Band"] ["morph" "Morph time"]])
+
+(def morph-beats
+  "Morph endpoints for a knob link, in beats. The link steps through preferred
+  musical ratios between them."
+  [["0.25" "¼ beat" 0.25] ["0.5" "½ beat" 0.5] ["1" "1 beat" 1] ["2" "2 beats" 2] ["4" "4 beats" 4] ["8" "8 beats" 8]])
+
+(defn knob-form-defaults [field]
+  (if (= "morph" field) {:field "morph" :from "1" :to "8"} {:field "band" :from "sub" :to "high"}))
+
+(defn- knob-label [field] (some (fn [[k text]] (when (= k field) text)) knob-fields))
+
+(defn knob-link-payload
+  "The shared link or create command, using the typed ID selected in the form."
+  [lfo form choices]
+  (let [{:keys [field from to knob]} (merge (knob-form-defaults (:field form "band")) form)
+        knob-id (some #(when (= knob (:value %)) (:id %)) choices)
+        lfo-key (events/wire-id (:id lfo))
+        range (case field
+                "morph" [(choice-value morph-beats from) (choice-value morph-beats to)]
+                "band" (mapv #(when (some (fn [[value]] (= value %)) bands) (keyword %)) [from to])
+                nil)
+        link (cond-> {:id (str lfo-key "-" field)
+                      :destination {:kind :audio-lfo :lfo-id (keyword lfo-key) :field (keyword field)}
+                      :range range}
+               (= "morph" field) (assoc :quantize {:ratios :preferred}))
+        taken (set (map (comp events/wire-id :id) choices))]
+    (cond
+      (and (nil? knob-id) (not= "new" knob)) {:error "Choose a knob, or a new one."}
+      (or (nil? range) (some nil? range) (= (first range) (second range))) {:error "Choose two different endpoints."}
+      (= "new" knob) [:knob/create {:knob-id (first (remove taken (map #(str "knob-" %) (iterate inc 1))))
+                                    :name (str (get-in lfo [:config :name] lfo-key) " " (str/lower-case (knob-label field)))
+                                    :links [link]}]
+      :else [:knob/link {:knob-id knob-id :link link}])))
 
 (defn new-lfo-id
   "A keyword ID from a display name that no projected LFO already uses."
@@ -199,6 +239,49 @@
   (fn [{:keys [db]} [_ lfo-id]]
     (send db :audio-lfo/remove {:lfo-id (keyword (events/wire-id lfo-id))})))
 
+(rf/reg-event-db ::edit-link
+  (fn [db [_ owner id field value]]
+    (if (drafts/current? db owner id)
+      (update-in db (conj drafts/link-path id)
+                 (fn [draft]
+                   (let [fields (:fields draft)
+                         fields (if (= :field field)
+                                  (assoc (knob-form-defaults value) :knob (:knob fields))
+                                  (assoc fields field value))]
+                     (assoc (dissoc draft :error) :owner owner :fields fields))))
+      db)))
+
+(rf/reg-event-fx ::link-knob [(rf/inject-cofx :studio/unique)]
+  (fn [{:keys [db unique]} [_ owner id]]
+    (let [path (conj drafts/link-path id)
+          {:keys [fields request-id] :as draft} (get-in db path)
+          view (get-in db [:server-projection :view])]
+      (when (and (= owner (:owner draft)) (drafts/current? db owner id)
+                 (drafts/connected? db) (nil? request-id))
+        (let [lfo (some #(when (= id (:id %)) %) (:audio-lfos view))
+              result (knob-link-payload lfo fields (knobs/options (get-in view [:knobs :knobs])))]
+          (if-let [error (:error result)]
+            {:db (assoc-in db (conj path :error) error)}
+            (let [[op body] result
+                  reply [::link-result owner id unique]
+                  [effect request] (events/command db op (assoc body :show-id (:show-id owner))
+                                                    (conj reply :receipt) (:epoch owner) nil (:runtime-id owner))]
+              {:db (assoc-in db path (assoc (dissoc draft :error) :request-id unique :submitted fields))
+               :fx [[effect (assoc request :typed? true :on-failure (conj reply :failed))]]})))))))
+
+(rf/reg-event-db ::link-result
+  (fn [db [_ owner id request-id outcome reply]]
+    (let [path (conj drafts/link-path id)
+          draft (get-in db path)]
+      (if (and (drafts/current? db owner id) (= request-id (:request-id draft)))
+        (let [accepted? (and (= :receipt outcome) (= "accepted" (:status reply)))
+              finished (dissoc draft :request-id :submitted)]
+          (cond
+            (not accepted?) (assoc-in db path (assoc finished :error (events/error-message reply)))
+            (= (:submitted draft) (:fields draft)) (update-in db drafts/link-path dissoc id)
+            :else (assoc-in db path finished)))
+        db))))
+
 ;; Views
 
 (defn- input-value [event] (.. event -target -value))
@@ -253,7 +336,38 @@
    [:select {:value value :on-change change!}
     (for [[key text] choices] ^{:key key} [:option {:value key} text])]])
 
-(defn- lfo-card [ui owner lfo meter connected? durations]
+(defn- knob-section
+  "The knobs that drive this LFO, each with its slider, and a form to link one."
+  [owner id lfo-name links draft choices knob-values connected?]
+  (let [form (:fields draft)
+        {:keys [field from to knob]} (merge (knob-form-defaults (:field form "band")) form)
+        edit! (fn [key] #(rf/dispatch [::edit-link owner id key (input-value %)]))
+        endpoints (if (= "morph" field) morph-beats bands)
+        labels (into {} (map (juxt :id :label)) choices)]
+    [:div.audio-lfo-knobs
+     (for [{:keys [knob-id knob-name link-id value field]} links
+           :let [name (get labels knob-id knob-name)
+                 value (get knob-values knob-id value)
+                 destination (knob-label (events/wire-id field))]]
+       ^{:key (pr-str [knob-id link-id])}
+       [:label.audio-lfo-knob {:data-knob-id (events/wire-id knob-id) :data-field (events/wire-id field)}
+        [:span (str name " → " (str/lower-case destination))
+         [:output (.toFixed (js/Number value) 3)]]
+        [:input {:type "range" :min 0 :max 1 :step 0.001 :value value :disabled (not connected?)
+                 :aria-label (str name " knob on " lfo-name " " (str/lower-case destination))
+                 :on-change #(rf/dispatch [::knobs/set-value knob-id (js/parseFloat (input-value %)) owner])}]])
+     [:div.audio-lfo-form.audio-lfo-knob-form
+      [select "Knob drives" field knob-fields (edit! :field)]
+      [select "From" from endpoints (edit! :from)]
+      [select "To" to endpoints (edit! :to)]
+      [select "Knob" (or knob "") (into [["" "Choose…"] ["new" "New knob"]]
+                                        (map (juxt :value :label)) choices)
+       (edit! :knob)]
+      [:button.button {:type "button" :disabled (or (not connected?) (:request-id draft) (str/blank? knob))
+                       :on-click #(rf/dispatch [::link-knob owner id])} "Link knob"]]
+     (when-let [error (:error draft)] [:p.knob-error {:role "alert"} error])]))
+
+(defn- lfo-card [ui owner lfo meter connected? {:keys [durations links]} choices knob-values]
   (let [key (events/wire-id (:id lfo))
         id (keyword key)
         draft (get-in ui [:forms id])
@@ -288,22 +402,26 @@
       [:button.button {:type "button" :disabled (or (not connected?) (drafts/pending? draft))
                        :on-click #(rf/dispatch [::apply owner id])} "Apply"]]
      (when (drafts/pending? draft) [:p.small.muted {:role "status"} "Waiting for the show to confirm Apply."])
-     (when-let [error (:error draft)] [:p.knob-error {:role "alert"} error])]))
+     (when-let [error (:error draft)] [:p.knob-error {:role "alert"} error])
+     [knob-section owner id (:name config) links (get-in ui [:knob-forms id]) choices knob-values connected?]]))
 
 (rf/reg-sub ::view
   (fn [db _]
-    {:lfos (get-in db [:show :audio-lfos])
-     :durations (into {} (map (fn [{:keys [id config]}]
-                                [(events/wire-id id) (select-keys config [:window :morph])]))
-                      (get-in db [:server-projection :view :audio-lfos]))
-     :meter (get-in db [:show :transport :meter])
-     :connected? (drafts/connected? db) :owner (drafts/owner db) :ui (get-in db ui-path)}))
+    (let [view (get-in db [:server-projection :view])
+          knob-list (get-in view [:knobs :knobs])]
+      {:lfos (get-in db [:show :audio-lfos])
+       :details (into {} (map (fn [{:keys [id config knobs]}]
+                                [(events/wire-id id) {:durations (select-keys config [:window :morph]) :links knobs}]))
+                      (:audio-lfos view))
+       :meter (get-in db [:show :transport :meter]) :choices (knobs/options knob-list)
+       :knob-values (into {} (map (fn [knob] [(:id knob) (or (knobs/draft-value db knob) (:value knob))])) knob-list)
+       :connected? (drafts/connected? db) :owner (drafts/owner db) :ui (get-in db ui-path)})))
 
 (defn panel
   "Connections panel listing every audio-shaped LFO. It subscribes to its own
   slice of the projection, since the Connections view passes only a few keys."
   []
-  (let [{:keys [lfos meter connected? ui durations owner]} @(rf/subscribe [::view])
+  (let [{:keys [lfos meter connected? ui details owner choices knob-values]} @(rf/subscribe [::view])
         error (:error ui)]
     [:section.audio-lfo-panel.panel {:aria-label "Audio-shaped LFOs"}
      [:div.panel-top [:strong "Audio LFOs"]
@@ -311,7 +429,7 @@
      [:div.audio-lfo-body
       (if (seq lfos)
         (for [lfo lfos :let [id (events/wire-id (:id lfo))]]
-          ^{:key id} [lfo-card ui owner lfo meter connected? (get durations id)])
+          ^{:key id} [lfo-card ui owner lfo meter connected? (get details id) choices knob-values])
         [:p.small.muted "No audio LFOs yet. Each one appears as a waveform in the LFO picker."])
       [:div.audio-lfo-create
        [:input {:type "text" :placeholder "New audio LFO name" :aria-label "New audio LFO name"

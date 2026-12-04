@@ -5,6 +5,7 @@
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
             [tolglow.studio.audio-lfo-drafts :as drafts]
+            [tolglow.studio.knobs :as knobs]
             [tolglow.studio.projection :as projection]
             [tolglow.transit :as wire]
             [tolglow.studio.audio-lfo :as audio-lfo]))
@@ -159,3 +160,41 @@
     (let [points (audio-lfo/trace-points [0.0 0.25 -0.25] true)]
       (is (= ["0.00,20.00" "50.00,2.00" "100.00,38.00"] (str/split points #" ")))))
   (is (= "0.00,38.00 100.00,2.00" (audio-lfo/trace-points [0.0 js/NaN 1.0] false)) "non-finite samples are dropped"))
+
+(deftest a-knob-set-morph-time-stays-in-the-form
+  (let [config {:band "bass" :extract "envelope" :window {:bars 1} :morph {:beats (wire/->BeatFraction "4" "3")} :smoothing 0
+                :on-silence "hold"}
+        form (audio-lfo/form-of config)
+        command (command-of (apply-edits (edit-field (initial-view) :smoothing "0.25")))]
+    (is (= "current" (:morph form)))
+    (is (= ["current" "4/3 beats"] (first (audio-lfo/duration-choices audio-lfo/morphs (:morph config)))))
+    (is (= {:smoothing 0.25} (get-in command [:fields :config])))))
+
+(deftest the-card-links-a-knob-with-the-same-knob-commands
+  (let [lfo {:id "bass" :config {:name "Bass"}}
+        choices (knobs/options [{:id "knob-1" :name "Sweep"} {:id "lift" :name "Lift"} {:id :lift :name "Lift"}])]
+    (doseq [id ["lift" :lift]]
+      (is (= [:knob/link {:knob-id id
+                          :link {:id "bass-band" :destination {:kind :audio-lfo :lfo-id :bass :field :band}
+                                 :range [:sub :high]}}]
+             (audio-lfo/knob-link-payload lfo {:knob (knobs/choice-token id)} choices))))
+    (is (= [:knob/create {:knob-id "knob-2" :name "Bass morph time"
+                          :links [{:id "bass-morph" :destination {:kind :audio-lfo :lfo-id :bass :field :morph}
+                                   :range [0.5 8] :quantize {:ratios :preferred}}]}]
+           (audio-lfo/knob-link-payload lfo {:field "morph" :from "0.5" :knob "new"} choices)))
+    (is (re-find #"Choose a knob" (:error (audio-lfo/knob-link-payload lfo {} choices))))
+    (is (re-find #"different" (:error (audio-lfo/knob-link-payload lfo {:knob (knobs/choice-token "lift") :from "mid" :to "mid"} choices))))))
+
+(deftest a-link-draft-and-reply-follow-the-owning-show
+  (let [edited (:db (transition (initial-view) [::audio-lfo/edit-link show-identity :guitar :knob "new"]))
+        sent (transition edited [::audio-lfo/link-knob show-identity :guitar])
+        command (command-of sent)]
+    (is (:typed? command))
+    (is (= :knob/create (:op command)))
+    (doseq [other [(assoc show-identity :runtime-id "replacement")
+                   (assoc show-identity :show-id :other)
+                   (assoc show-identity :epoch 2)]]
+      (let [fresh (projected (:db sent) other 3)]
+        (is (nil? (get-in fresh (conj drafts/link-path :guitar))))
+        (is (nil? (command-of (transition fresh [::audio-lfo/link-knob show-identity :guitar]))))
+        (is (= fresh (:db (transition fresh (conj (:on-failure command) "Retired show")))))))))

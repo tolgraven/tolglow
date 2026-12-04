@@ -39,7 +39,7 @@ Schema-2 show files include the complete graph, progress, queue, input receipts,
 
 The shared [clock rebasing helper](clock-domains.md) shifts routing envelope/source/route beat anchors, queued observation beats, and inventory clock beats on source changes or seeks. Millisecond coordinates do not move. Accepted pre-loop input can have a negative historical beat after a loop to zero; it is applied at the next available owner coordinate, retains its original historical clock for timeout accounting, and reports `:late-sample-clamped`. Ordinary advancing frames do not rebase again.
 
-`GET /api/patch` and regular studio snapshots expose `{:enabled? ... :spec ... :source "..." :sources [...] :values [...] :diagnostics [...]}`. Each source has `:source-id`; destination values are maps with `:destination-id`, `:instance-id`, and `:value`, avoiding JSON maps with vector keys. Regular polling includes this projection. No transport is started by reading it.
+`GET /api/patch` and regular Studio snapshots expose `{:enabled? ... :spec ... :source "..." :sources [...] :values [...] :diagnostics [...]}`. Each source has `:source-id`. Each destination row has a `:destination-id` and `:value`, plus the `:instance-id` of a cue parameter or the `:knob-id` of a linked knob. Regular polling includes this projection. Reading it leaves the transport state unchanged.
 
 ## Software ingress and checks
 
