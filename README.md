@@ -34,3 +34,5 @@ wait
 ```
 
 All show runs used preview-only output or disposable capture sinks. The position clock was controlled for this check.
+
+Merged as `156167019a677da27de3e1d1a3f4cfa59aa3e715` after exact-head Studio packaging and pure and parity on Java 17, 21 and 25 passed. [Hosted checks](https://github.com/tolgraven/tolglow/actions/runs/47271704257)
