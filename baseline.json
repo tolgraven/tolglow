@@ -1,0 +1,367 @@
+{
+  "tolglow" : "09d32253c2d792d04a77df0828d495cc116e57c8",
+  "afterglow" : "4b8bfbc3bece325e5078f55570cb8b3eb7fbd09d",
+  "meter" : {
+    "beats-per-bar" : "5/7",
+    "bars-per-phrase" : 4
+  },
+  "bpm" : "500/7",
+  "grace-bars" : 1,
+  "output" : {
+    "type" : "captured ArtDmx",
+    "universe" : 1,
+    "channel" : 1
+  },
+  "cases" : [ {
+    "posted" : {
+      "status" : "rejected",
+      "code" : "human-held",
+      "details" : {
+        "index" : 0,
+        "errors" : [ {
+          "path" : [ "events", 0 ],
+          "message" : "A performer holds {:target :param, :instance-id \"0:1\", :param :level} until beat 1.428571428571429; agents stay off it until then"
+        } ],
+        "reason" : "human-held",
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "held-by" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "touched?" : false,
+        "until-beat" : 1.428571428571429
+      }
+    },
+    "release-ms" : 599.9999999999999,
+    "frames" : [ {
+      "ms" : 1199,
+      "beat" : 1.4273809523809524,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 1.428571428571429,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857142
+      } ]
+    }, {
+      "ms" : 1200,
+      "beat" : 1.4285714285714286,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 1.428571428571429,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857142
+      } ]
+    }, {
+      "ms" : 1799,
+      "beat" : 2.1416666666666666,
+      "dimmer" : 102,
+      "holds" : [ ]
+    }, {
+      "ms" : 1800,
+      "beat" : 2.142857142857143,
+      "dimmer" : 102,
+      "holds" : [ ]
+    } ],
+    "compact" : [ [ "0:1/level", 1.429 ] ],
+    "hold" : {
+      "destination" : {
+        "target" : "param",
+        "instance-id" : "0:1",
+        "param" : "level"
+      },
+      "touched?" : false,
+      "touched-beat" : 0.23809523809523808,
+      "until-beat" : 1.428571428571429,
+      "source" : {
+        "adapter" : "push-3",
+        "session-id" : "push"
+      },
+      "released-beat" : 0.7142857142857142
+    },
+    "gesture-statuses" : [ "accepted", "accepted", "accepted" ],
+    "outcome" : { },
+    "instance-id" : "0:1",
+    "id" : "one sample before",
+    "refused" : {
+      "status" : "rejected",
+      "code" : "human-held",
+      "details" : {
+        "reason" : "human-held",
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "held-by" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "touched?" : false,
+        "until-beat" : 1.428571428571429
+      }
+    },
+    "target-bar" : 2
+  }, {
+    "posted" : {
+      "status" : "rejected",
+      "code" : "human-held",
+      "details" : {
+        "index" : 0,
+        "errors" : [ {
+          "path" : [ "events", 0 ],
+          "message" : "A performer holds {:target :param, :instance-id \"0:1\", :param :level} until beat 2.142857142857143; agents stay off it until then"
+        } ],
+        "reason" : "human-held",
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "held-by" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "touched?" : false,
+        "until-beat" : 2.142857142857143
+      }
+    },
+    "release-ms" : 600.0,
+    "frames" : [ {
+      "ms" : 1199,
+      "beat" : 1.4273809523809524,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 2.142857142857143,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857143
+      } ]
+    }, {
+      "ms" : 1200,
+      "beat" : 1.4285714285714286,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 2.142857142857143,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857143
+      } ]
+    }, {
+      "ms" : 1799,
+      "beat" : 2.1416666666666666,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 2.142857142857143,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857143
+      } ]
+    }, {
+      "ms" : 1800,
+      "beat" : 2.142857142857143,
+      "dimmer" : 102,
+      "holds" : [ ]
+    } ],
+    "compact" : [ [ "0:1/level", 2.143 ] ],
+    "hold" : {
+      "destination" : {
+        "target" : "param",
+        "instance-id" : "0:1",
+        "param" : "level"
+      },
+      "touched?" : false,
+      "touched-beat" : 0.23809523809523808,
+      "until-beat" : 2.142857142857143,
+      "source" : {
+        "adapter" : "push-3",
+        "session-id" : "push"
+      },
+      "released-beat" : 0.7142857142857143
+    },
+    "gesture-statuses" : [ "accepted", "accepted", "accepted" ],
+    "outcome" : { },
+    "instance-id" : "0:1",
+    "id" : "on the bar line",
+    "refused" : {
+      "status" : "rejected",
+      "code" : "human-held",
+      "details" : {
+        "reason" : "human-held",
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "held-by" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "touched?" : false,
+        "until-beat" : 2.142857142857143
+      }
+    },
+    "target-bar" : 2
+  }, {
+    "posted" : {
+      "status" : "accepted",
+      "due-beats" : [ 2.142857142857143 ]
+    },
+    "release-ms" : 600.0000000000001,
+    "frames" : [ {
+      "ms" : 1199,
+      "beat" : 1.4273809523809524,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 2.142857142857143,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857144
+      } ]
+    }, {
+      "ms" : 1200,
+      "beat" : 1.4285714285714286,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 2.142857142857143,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857144
+      } ]
+    }, {
+      "ms" : 1799,
+      "beat" : 2.1416666666666666,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 2.142857142857143,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857144
+      } ]
+    }, {
+      "ms" : 1800,
+      "beat" : 2.142857142857143,
+      "dimmer" : 204,
+      "holds" : [ ]
+    } ],
+    "compact" : [ [ "0:1/level", 2.143 ] ],
+    "hold" : {
+      "destination" : {
+        "target" : "param",
+        "instance-id" : "0:1",
+        "param" : "level"
+      },
+      "touched?" : false,
+      "touched-beat" : 0.23809523809523808,
+      "until-beat" : 2.142857142857143,
+      "source" : {
+        "adapter" : "push-3",
+        "session-id" : "push"
+      },
+      "released-beat" : 0.7142857142857144
+    },
+    "gesture-statuses" : [ "accepted", "accepted", "accepted" ],
+    "outcome" : {
+      "event-id" : "first-permitted",
+      "status" : "fired"
+    },
+    "instance-id" : "0:1",
+    "id" : "one sample after",
+    "refused" : {
+      "status" : "rejected",
+      "code" : "human-held",
+      "details" : {
+        "reason" : "human-held",
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "held-by" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "touched?" : false,
+        "until-beat" : 2.142857142857143
+      }
+    },
+    "target-bar" : 3
+  } ]
+}

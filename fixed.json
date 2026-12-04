@@ -1,0 +1,293 @@
+{
+  "tolglow" : "c02f37e12ffc5061fdb26fa2e0d5b8c1c6e4dc32",
+  "afterglow" : "66dde0b4e195f4138329d03d5c455d1dffe2c59f",
+  "meter" : {
+    "beats-per-bar" : "5/7",
+    "bars-per-phrase" : 4
+  },
+  "bpm" : "500/7",
+  "grace-bars" : 1,
+  "output" : {
+    "type" : "captured ArtDmx",
+    "universe" : 1,
+    "channel" : 1
+  },
+  "cases" : [ {
+    "posted" : {
+      "status" : "accepted",
+      "due-beats" : [ 1.4285714285714286 ]
+    },
+    "release-ms" : 599.9999999999999,
+    "frames" : [ {
+      "ms" : 1199,
+      "beat" : 1.4273809523809524,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 1.4285714285714286,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857142
+      } ]
+    }, {
+      "ms" : 1200,
+      "beat" : 1.4285714285714286,
+      "dimmer" : 204,
+      "holds" : [ ]
+    }, {
+      "ms" : 1799,
+      "beat" : 2.1416666666666666,
+      "dimmer" : 204,
+      "holds" : [ ]
+    }, {
+      "ms" : 1800,
+      "beat" : 2.142857142857143,
+      "dimmer" : 204,
+      "holds" : [ ]
+    } ],
+    "compact" : [ [ "0:1/level", 1.429 ] ],
+    "hold" : {
+      "destination" : {
+        "target" : "param",
+        "instance-id" : "0:1",
+        "param" : "level"
+      },
+      "touched?" : false,
+      "touched-beat" : 0.23809523809523808,
+      "until-beat" : 1.4285714285714286,
+      "source" : {
+        "adapter" : "push-3",
+        "session-id" : "push"
+      },
+      "released-beat" : 0.7142857142857142
+    },
+    "gesture-statuses" : [ "accepted", "accepted", "accepted" ],
+    "outcome" : {
+      "event-id" : "first-permitted",
+      "status" : "fired"
+    },
+    "instance-id" : "0:1",
+    "id" : "one sample before",
+    "refused" : {
+      "status" : "rejected",
+      "code" : "human-held",
+      "details" : {
+        "reason" : "human-held",
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "held-by" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "touched?" : false,
+        "until-beat" : 1.4285714285714286
+      }
+    },
+    "target-bar" : 2
+  }, {
+    "posted" : {
+      "status" : "accepted",
+      "due-beats" : [ 1.4285714285714286 ]
+    },
+    "release-ms" : 600.0,
+    "frames" : [ {
+      "ms" : 1199,
+      "beat" : 1.4273809523809524,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 1.4285714285714286,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857143
+      } ]
+    }, {
+      "ms" : 1200,
+      "beat" : 1.4285714285714286,
+      "dimmer" : 204,
+      "holds" : [ ]
+    }, {
+      "ms" : 1799,
+      "beat" : 2.1416666666666666,
+      "dimmer" : 204,
+      "holds" : [ ]
+    }, {
+      "ms" : 1800,
+      "beat" : 2.142857142857143,
+      "dimmer" : 204,
+      "holds" : [ ]
+    } ],
+    "compact" : [ [ "0:1/level", 1.429 ] ],
+    "hold" : {
+      "destination" : {
+        "target" : "param",
+        "instance-id" : "0:1",
+        "param" : "level"
+      },
+      "touched?" : false,
+      "touched-beat" : 0.23809523809523808,
+      "until-beat" : 1.4285714285714286,
+      "source" : {
+        "adapter" : "push-3",
+        "session-id" : "push"
+      },
+      "released-beat" : 0.7142857142857143
+    },
+    "gesture-statuses" : [ "accepted", "accepted", "accepted" ],
+    "outcome" : {
+      "event-id" : "first-permitted",
+      "status" : "fired"
+    },
+    "instance-id" : "0:1",
+    "id" : "on the bar line",
+    "refused" : {
+      "status" : "rejected",
+      "code" : "human-held",
+      "details" : {
+        "reason" : "human-held",
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "held-by" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "touched?" : false,
+        "until-beat" : 1.4285714285714286
+      }
+    },
+    "target-bar" : 2
+  }, {
+    "posted" : {
+      "status" : "accepted",
+      "due-beats" : [ 2.142857142857143 ]
+    },
+    "release-ms" : 600.0000000000001,
+    "frames" : [ {
+      "ms" : 1199,
+      "beat" : 1.4273809523809524,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 2.142857142857143,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857144
+      } ]
+    }, {
+      "ms" : 1200,
+      "beat" : 1.4285714285714286,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 2.142857142857143,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857144
+      } ]
+    }, {
+      "ms" : 1799,
+      "beat" : 2.1416666666666666,
+      "dimmer" : 102,
+      "holds" : [ {
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "touched?" : false,
+        "touched-beat" : 0.23809523809523808,
+        "until-beat" : 2.142857142857143,
+        "source" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "released-beat" : 0.7142857142857144
+      } ]
+    }, {
+      "ms" : 1800,
+      "beat" : 2.142857142857143,
+      "dimmer" : 204,
+      "holds" : [ ]
+    } ],
+    "compact" : [ [ "0:1/level", 2.143 ] ],
+    "hold" : {
+      "destination" : {
+        "target" : "param",
+        "instance-id" : "0:1",
+        "param" : "level"
+      },
+      "touched?" : false,
+      "touched-beat" : 0.23809523809523808,
+      "until-beat" : 2.142857142857143,
+      "source" : {
+        "adapter" : "push-3",
+        "session-id" : "push"
+      },
+      "released-beat" : 0.7142857142857144
+    },
+    "gesture-statuses" : [ "accepted", "accepted", "accepted" ],
+    "outcome" : {
+      "event-id" : "first-permitted",
+      "status" : "fired"
+    },
+    "instance-id" : "0:1",
+    "id" : "one sample after",
+    "refused" : {
+      "status" : "rejected",
+      "code" : "human-held",
+      "details" : {
+        "reason" : "human-held",
+        "destination" : {
+          "target" : "param",
+          "instance-id" : "0:1",
+          "param" : "level"
+        },
+        "held-by" : {
+          "adapter" : "push-3",
+          "session-id" : "push"
+        },
+        "touched?" : false,
+        "until-beat" : 2.142857142857143
+      }
+    },
+    "target-bar" : 3
+  } ]
+}
