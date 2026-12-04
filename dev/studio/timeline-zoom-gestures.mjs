@@ -10,8 +10,9 @@ async function gestureInput(page, cdp, lanes, touch) {
   await page.evaluate(types => {
     window.timelineQaGestureEvents = [];
     for (const type of types) document.addEventListener(type, event => {
-      window.timelineQaGestureEvents.push({type, trusted: event.isTrusted, prevented: event.defaultPrevented,
-        inLanes: !!event.target.closest?.('.timeline-lanes'), ctrl: event.ctrlKey});
+      window.timelineQaGestureEvents.push({type, trusted: event.isTrusted, cancelable: event.cancelable,
+        prevented: event.defaultPrevented, inLanes: !!event.target.closest?.('.timeline-lanes'),
+        ctrl: event.ctrlKey, touches: event.touches?.length});
     }, {passive: true});
   }, touch ? ['touchstart', 'touchmove', 'touchend'] : ['wheel']);
 
@@ -164,8 +165,10 @@ async function checkZoomGesture(device, {launch, origin, output, decodeCommand, 
       await touchMoves(held, spreadOffsets);
       const events = await record('carried-over-touch', 8, {browserZoom: null});
       assert.ok(events.some(event => event.type === 'touchstart' && event.prevented));
-      assert.ok(events.some(event => event.type === 'touchmove'));
-      assert.ok(events.filter(event => event.type === 'touchmove').every(event => !event.prevented));
+      const moves = events.filter(event => event.type === 'touchmove');
+      assert.ok(moves.some(event => event.inLanes && event.touches === 2 && event.cancelable),
+        'the held two-finger touch delivered a cancelable move inside the reconnected lanes');
+      assert.ok(moves.every(event => !event.prevented));
       assert.deepEqual(commands, [1, -1], 'touches held across reconnect submit no timeline command');
       await resetBrowserScale();
     }
