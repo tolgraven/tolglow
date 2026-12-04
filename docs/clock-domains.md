@@ -99,6 +99,10 @@ host time for a show that has never stopped.
   use. The play frame loses nothing, because that interval was stopped time.
   Observation of delivered light keeps the host clock and, like the rolling
   statistics, counts only intervals that began playing.
+- **HDR rendering.** The running-cues pause look keeps applying standalone or
+  conductor HDR at the held show time. Ambient lighting, blackout, master
+  zero and calibration take precedence. Operator changes such as moving the
+  master fader still apply immediately while stopped.
 - **Output response.** A transport stop no longer bypasses the response. On
   the stop frame it advances over the last playing interval, then stands still,
   and play continues from that level with no jump on either edge. Blackout,
