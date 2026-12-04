@@ -6766,13 +6766,40 @@
             (shutdown!))
     (throw (ex-info "Unknown audio operation" {:operation operation}))))
 
-(defn- capture-summary [{:keys [id phrase layout]}]
+(defn- capture-download-id [runtime {:keys [epoch id]}]
+  (str (:id runtime) "." epoch "." id))
+
+(defn- capture-summary [runtime {:keys [id phrase layout] :as entry}]
   (let [bpb (get-in phrase [:meter :beats-per-bar] 4)]
-    {:capture-id id :length-beats (double (:length-beats phrase)) :bars (long (/ (:length-beats phrase) bpb))
+    {:capture-id id :download-id (capture-download-id runtime entry)
+     :length-beats (double (:length-beats phrase)) :bars (long (/ (:length-beats phrase) bpb))
      :start-beat (some-> (get-in phrase [:source :start-beat]) double)
      :notes (count (:notes phrase)) :cues (vec (distinct (map :cue-id (:notes phrase))))
      :lane-points (reduce + 0 (map (comp count :points) (:lanes phrase)))
      :unassigned (:unassigned layout)}))
+
+(defn- capture-in-epoch [entry epoch]
+  (when (= (:epoch entry) epoch) entry))
+
+(defn last-capture-at-commit
+  "Freeze the latest take for the Studio status worker. An outcome from a
+  retired show epoch cannot become the new show's downloadable take."
+  [runtime]
+  (let [entry (some-> (:phrase-capture runtime) deref :last)
+        epoch (:epoch entry)
+        summary (when entry (capture-summary runtime entry))]
+    (fn [committed]
+      (when (= epoch (get-in committed [:model :epoch])) summary))))
+
+(defn observe-last-capture!
+  "Notify status consumers only when the saved take changes."
+  [runtime invalidate!]
+  (let [state (:phrase-capture runtime)
+        key (Object.)]
+    (add-watch state key (fn [_ _ before after]
+                           (when-not (identical? (:last before) (:last after))
+                             (invalidate!))))
+    #(remove-watch state key)))
 
 (defn- require-capture-session! [runtime {:keys [runtime-id expected-epoch]}]
   (let [{:keys [epoch] :as model} (:model @(:state runtime))]
@@ -6812,10 +6839,20 @@
         ;; A restore can commit before the first observer fold of the new epoch.
         phrase (when (= epoch (:epoch buffer)) (phrase-capture/capture buffer options))]
     (if (seq (:notes phrase))
-      (assoc (capture-summary (save-capture! runtime state epoch registry phrase)) :status :captured :phrase phrase)
+      (assoc (capture-summary runtime (save-capture! runtime state epoch registry phrase)) :status :captured :phrase phrase)
       (locking (:lock runtime)
         (require-capture-session! runtime {:expected-epoch epoch})
         {:status :empty :message "Nothing ran in the captured bars"}))))
+
+(defn- capture-for-download [runtime state request]
+  (locking (:lock runtime)
+    (let [epoch (:epoch (require-capture-session! runtime {}))
+          take (capture-in-epoch (:last @state) epoch)]
+      (when (and (contains? request :download-id)
+                 (or (nil? take) (not= (capture-download-id runtime take) (:download-id request))))
+        (throw (ex-info "The displayed capture is no longer available"
+                        {:http/status 409 :code :capture-superseded})))
+      (or take (throw (ex-info "Capture a phrase first" {}))))))
 
 (defn capture-action!
   "Retrospective Capture (#671) for the REPL and Studio. The runtime folds
@@ -6825,7 +6862,8 @@
     :capture -> capture the last bars ({:bars n :end-beat b} optional) as a
                 phrase, extend the saved MIDI layout and keep it as the last capture
     :smf     -> {:filename :bytes} Standard MIDI File of the last capture on the
-                layout's cue channel (cue notes and lanes share it by default)
+                layout's cue channel. Pass {:download-id id} from a summary to
+                require that take; a superseded take returns a conflict.
   The layout is kept for the runtime's lifetime, so later captures address
   the same pitches and controllers; it is not yet saved with the show."
   [runtime operation payload]
@@ -6835,22 +6873,20 @@
       (throw (ex-info "Phrase capture is disabled for this show" {:operation operation})))
     (case operation
       :status (let [{:keys [buffer cost captures last]} @state
+                    epoch (get-in @(:state runtime) [:model :epoch])
                     n (max 1 (:samples cost))]
                 {:enabled? true :bars (:bars buffer) :grid-beats (double (:grid-beats buffer))
                  :retained-events (count (:events buffer)) :running (count (:open buffer))
                  :latest-beat (:last-beat buffer)
                  :cost {:cycles (:samples cost) :mean-us (/ (:total-ns cost) n 1000.0)
                         :max-us (/ (:max-ns cost) 1000.0) :last-us (/ (:last-ns cost) 1000.0)}
-                 :captures captures :last (some-> last capture-summary)})
+                 :captures captures :last (when-let [take (capture-in-epoch last epoch)] (capture-summary runtime take))})
       :capture (capture-last-bars! runtime state payload)
-      :smf (let [{:keys [last]} @state]
-             (when-not last (throw (ex-info "Capture a phrase first" {})))
-             (let [{:keys [id phrase layout]} last
-                   clips (phrase-clip/phrase->clips phrase layout)
-                   channel (:channel layout)]
-               {:filename (str "tolglow-capture-" id ".mid")
-                :bytes (phrase-clip/clip->smf (get clips channel) channel
-                                              {:bpm (or (get-in phrase [:source :bpm]) 120)})}))
+      :smf (let [{:keys [id phrase layout]} (capture-for-download runtime state payload)
+                 channel (:channel layout)
+                 clip (get (phrase-clip/phrase->clips phrase layout) channel)]
+             {:filename (str "tolglow-capture-" id ".mid")
+              :bytes (phrase-clip/clip->smf clip channel {:bpm (or (get-in phrase [:source :bpm]) 120)})})
       (throw (ex-info "Unknown capture operation" {:operation operation})))))
 
 (defn capture-phrase!

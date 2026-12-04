@@ -196,7 +196,11 @@ running. `(show/capture-action! rt :status {})` reports the running numbers.
 Studio's **Connections → Capture** panel runs the same operation and shows the
 summary. Its `POST /api/capture/capture` carries the tab's `runtime-id` and
 `expected-epoch`. If the show has changed, the request returns HTTP 409.
-The panel offers the last capture as a MIDI clip (`GET /api/capture/last.mid`).
+The panel links to the displayed take with `GET /api/capture/last.mid?take=<download-id>`.
+If Push or the REPL saves a newer take before the tab updates, the old link returns
+HTTP 409. The unqualified `GET /api/capture/last.mid` still downloads the latest
+take in the current show. At the REPL, pass the summary’s `:download-id` to
+`:smf` to select the displayed take.
 The MIDI layout stays with the runtime so later captures address the same
 pitches and controllers.
 

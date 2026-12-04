@@ -474,8 +474,9 @@
     ;; The cue launcher's 64 pads (#228): the same projection as show/live-launcher.
     "/api/live-launcher" (read-action live-launcher! :status "Cue launcher unavailable" #(query-fields % {:page-id nil}))
     "/api/capture/last.mid" (available capture! "Phrase capture unavailable"
-                                       (fn [_]
-                                         (let [{:keys [filename bytes]} (capture! :smf {})]
+                                       (fn [request]
+                                         (let [id (get-in request [:query-params "take"])
+                                               {:keys [filename bytes]} (capture! :smf (if (nil? id) {} {:download-id id}))]
                                            {:status 200 :body bytes
                                             :headers {"Content-Type" "audio/midi" "Cache-Control" "no-store"
                                                       "Content-Disposition" (str "attachment; filename=\"" filename "\"")}})))
