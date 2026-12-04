@@ -46,14 +46,17 @@
     (is (= :effect (get-in by-id [:browser-effects :view :catalog :kind])))
     (doseq [[state touches encoders] [[:room-untouched #{} []]
                                       [:room-one-touch #{:level} ["encoder-2"]]
-                                      [:room-two-touch #{:level :tint} ["encoder-2" "encoder-3"]]]]
+                                      [:room-two-touch #{:level :width} ["encoder-2" "encoder-4"]]]]
       (let [{:keys [view device-touches]} (get by-id state)]
         (is (= :simulator (:display-mode view)) (name state))
         (is (true? (:scene? view)) (name state))
         (is (true? (:room-parameter-overlay? view)) (name state))
         (is (= touches (set (:touched view))) (name state))
         (is (= encoders device-touches) (name state))))
-    (is (= [:level :tint] (get-in by-id [:parameters-two-touch :view :touched])))))
+    (is (= :color-pads (get-in by-id [:room-color-palette :view :overlay :layout])))
+    (is (= [:level] (get-in by-id [:room-after-palette :view :touched])))
+    (is (true? (get-in by-id [:room-after-palette :view :scene?])))
+    (is (= [:level :width] (get-in by-id [:parameters-two-touch :view :touched])))))
 
 (deftest qualification-requires-completed-frames-and-observed-behavior
   (let [out-dir (.toFile (Files/createTempDirectory "naut-frame-evidence-" (make-array FileAttribute 0)))

@@ -49,19 +49,21 @@
 
 (defn feature-model
   "The demo show with Ember's period as an exact beat ratio (#529) and a
-  colour tint (a compound value for #530), as in variation-control-test."
+  colour tint for the palette, and a second scalar for simultaneous Room readouts."
   []
   (-> (demo/model)
       (assoc-in [:registry :effects :ember :params :period]
                 {:type :number :default 1 :bounds [1/4 4] :semantic/type :beat-ratio
                  :ratio-components {:numerator [1 9] :denominator [1 11]}})
       (assoc-in [:registry :effects :ember :params :tint] {:type :color :default [0.9 0.4 0.15]})
-      (assoc-in [:registry :effects :ember :param-order] [:period :level :tint])))
+      (assoc-in [:registry :effects :ember :params :width] {:type :number :default 0.5 :bounds [0 1]})
+      (assoc-in [:registry :effects :ember :param-order] [:period :level :tint :width])))
 
 (def push-options
   {:session-id "naut-push-3-display" :user-mode? true :expression-mode :poly-aftertouch
    :cue-variation-pads? true :layout synthetic-layout
-   :encoder-bindings {:encoder-1 {:param :period} :encoder-2 {:param :level} :encoder-3 {:param :tint}}
+   :encoder-bindings {:encoder-1 {:param :period} :encoder-2 {:param :level}
+                      :encoder-3 {:param :tint} :encoder-4 {:param :width}}
    :button-bindings {:up :variation/cycle :left :page-left :right :page-right}})
 
 ;; ---------------------------------------------------------------------------
@@ -106,7 +108,7 @@
        (every? (into #{} (keep (fn [{:keys [param effective-value]}]
                                 (when (some? effective-value) param)))
                      (:parameters view))
-               [:level :tint])
+               [:level :tint :width])
        (= expected-touches (set (touched-params view)))))
 
 (defn- summarize-view [view]
@@ -354,15 +356,29 @@
       :verify {:encoder-touches #(= ["encoder-2"] (:device-touches %))}}
 
      {:id :room-two-touch :issues [530] :hold-ms hold-ms
-      :about "#530 Room preview with encoders 2 and 3 (level, tint) touched"
-      :enter! (fn [ctx] (emit-actions! ctx [[:touch :encoder-3]]) {})
-      :expect #(room-readouts? % #{:level :tint})
+      :about "#530 Room preview with Level and Width expanded together"
+      :enter! (fn [ctx] (emit-actions! ctx [[:touch :encoder-4]]) {})
+      :expect #(room-readouts? % #{:level :width})
       :after! (fn [ctx _]
                 (let [touches (device-touches ctx)]
-                  (emit-actions! ctx [[:untouch :encoder-3] [:untouch :encoder-2]])
-                  (settings! ctx :parameters)
+                  (emit-actions! ctx [[:untouch :encoder-4]])
                   {:device-touches touches}))
-      :verify {:encoder-touches #(= ["encoder-2" "encoder-3"] (:device-touches %))}}
+      :verify {:encoder-touches #(= ["encoder-2" "encoder-4"] (:device-touches %))}}
+
+     {:id :room-color-palette :issues [529 530] :hold-ms short-hold
+      :about "Touch Tint while Level stays held to open its color palette"
+      :enter! (fn [ctx] (emit-actions! ctx [[:touch :encoder-3]]) {})
+      :expect #(and (= :color-pads (get-in % [:pad-overlay :layout]))
+                    (= #{:level :tint} (set (touched-params %))))}
+
+     {:id :room-after-palette :issues [529 530] :hold-ms short-hold
+      :about "Lift Tint to restore the Room with Level still expanded"
+      :enter! (fn [ctx] (emit-actions! ctx [[:untouch :encoder-3]]) {})
+      :expect #(room-readouts? % #{:level})
+      :after! (fn [ctx _]
+                (emit-actions! ctx [[:untouch :encoder-2]])
+                (settings! ctx :parameters)
+                {})}
 
      {:id :parameters-one-touch :issues [530] :hold-ms hold-ms
       :about "#530 Parameter page with encoder 2 (level) touched"
@@ -370,10 +386,11 @@
       :expect #(and (= :parameters (:display-mode %)) (= [:level] (vec (distinct (keep :param (:touched-parameters %))))))}
 
      {:id :parameters-two-touch :issues [530] :hold-ms hold-ms
-      :about "#530 Parameter page with encoders 2 and 3 (level, tint) touched"
-      :enter! (fn [ctx] (emit-actions! ctx [[:touch :encoder-3]]) {})
-      :expect #(and (= :parameters (:display-mode %)) (= #{:level :tint} (into #{} (keep :param) (:touched-parameters %))))
-      :after! (fn [ctx _] (emit-actions! ctx [[:untouch :encoder-3] [:untouch :encoder-2]]) {})}]))
+      :about "#530 Parameter page with Level and Width expanded together"
+      :enter! (fn [ctx] (emit-actions! ctx [[:touch :encoder-4]]) {})
+      :expect #(and (= :parameters (:display-mode %)) (nil? (:pad-overlay %))
+                    (= #{:level :width} (into #{} (keep :param) (:touched-parameters %))))
+      :after! (fn [ctx _] (emit-actions! ctx [[:untouch :encoder-4] [:untouch :encoder-2]]) {})}]))
 
 (defn- transfer-snapshot [stats]
   (select-keys @stats [:header-transfers :payload-transfers :bytes :errors]))
