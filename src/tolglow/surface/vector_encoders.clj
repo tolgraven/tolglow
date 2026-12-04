@@ -193,21 +193,35 @@
 (defn- format-number [pattern value]
   (String/format Locale/ROOT pattern (object-array [value])))
 
-(defn- scientific-text [value]
-  (let [[mantissa exponent] (str/split (format-number "%.2e" (BigDecimal. (double value))) #"e" 2)]
-    (str (str/replace mantissa #"\.?0+$" "") "e" (Long/parseLong exponent))))
+(defn- compact-decimal [label]
+  (if (str/includes? label ".")
+    (-> label (str/replace #"0+$" "") (str/replace #"\.$" ""))
+    label))
+
+(defn- scientific-text [digits value]
+  (let [number (if (integer? value) (bigdec value) (BigDecimal. (double value)))
+        [mantissa exponent] (str/split (format-number (str "%." (dec digits) "e") number) #"e" 2)]
+    (str (compact-decimal mantissa) "e" (Long/parseLong exponent))))
+
+(def ^:private readout-width 12) ; The native Push 2 value column's character limit.
+
+(defn- fit-text [label value]
+  (if (<= (count label) readout-width)
+    label
+    (let [compact (compact-decimal label)]
+      (if (<= (count compact) readout-width) compact (scientific-text 6 value)))))
 
 (defn- text [schema v]
   (cond
     (not (controls/finite? v)) "—"
-    (= :integer (:type schema)) (str (long v))
+    (= :integer (:type schema)) (let [value (long v)] (fit-text (str value) value))
     :else
-    (let [fixed (format-number (str "%." (controls/decimal-places schema) "f") (double v))]
-      (if (re-matches #"-?0(?:\.0+)?" fixed)
-        (if (and (nil? (:dmx-bits schema)) (not (zero? v)))
-          (scientific-text v)
-          (str/replace-first fixed #"^-" ""))
-        fixed))))
+    (let [value (double v)
+          fixed (format-number (str "%." (controls/decimal-places schema) "f") value)
+          rounded-zero? (re-matches #"-?0(?:\.0+)?" fixed)]
+      (if (and rounded-zero? (nil? (:dmx-bits schema)) (not (zero? value)))
+        (scientific-text 3 value)
+        (fit-text (if rounded-zero? (str/replace-first fixed #"^-" "") fixed) value)))))
 
 (defn cache-readout
   "Resolve the component schemas and destination width once for this open

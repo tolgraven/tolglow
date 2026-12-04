@@ -350,12 +350,16 @@
 
 (defn- refresh-3! [{:keys [owner!]} device] (owner! #(push-3/refresh! device)))
 
-(deftest vector-readouts-distinguish-tiny-continuous-values-from-zero
+(deftest vector-readouts-preserve-scale-in-native-columns
   (doseq [{:keys [show-model cue parameter slot launch push-3-options readings]}
-          [{:show-model (assoc-in (model bank) [:registry :effects :rig :params :offset :bounds] [-0.5 0.5])
+          [{:show-model (assoc-in (model bank) [:registry :effects :rig :params :offset :bounds]
+                                 [(- Double/MAX_VALUE) Double/MAX_VALUE])
             :cue :c0 :parameter :offset :slot 2
             :readings [[-1.234e-7 "-1.23e-7"] [-0.0 "0.000"] [1.234e-7 "1.23e-7"]
-                       [(- Double/MIN_VALUE) "-4.94e-324"] [-0.001 "-0.001"]]}
+                       [(- Double/MIN_VALUE) "-4.94e-324"] [-0.001 "-0.001"]
+                       [(- Double/MAX_VALUE) "-1.79769e308"] [Double/MAX_VALUE "1.79769e308"]
+                       [-12345678901234567.0 "-1.23457e16"]
+                       [-99999999999.0 "-99999999999"] [999999999999.0 "999999999999"]]}
            {:show-model (assoc-in (showcase/model) [:transport :playing?] false)
             :cue :searchlight-drift :parameter :center :slot 0 :launch {:targets [:beam-1]}
             :push-3-options {:encoder-bindings {:e0 {:param :center}}}
@@ -373,7 +377,9 @@
                                                   :value (assoc initial 0 value)}))))
             (refresh! h "push2" push2)
             (refresh-3! h push3)
-            (is (= label (get-in (push-2-display/vector-panel (view h "push2")) [:columns slot :text])))
+            (let [column (get-in (push-2-display/vector-panel (view h "push2")) [:columns slot])]
+              (is (= label (:text column)))
+              (is (= (str (if (= cue :c0) "Offset" "Centre") " X") (:label column))))
             (is (= label (get-in (view h "push3") [:vector-encoders :components 0 :text])))
             (is (= (Double/doubleToRawLongBits value)
                    (Double/doubleToRawLongBits (get-in (params h id) [parameter 0]))))))
