@@ -29,13 +29,15 @@
 
 (def ^:private agent {:adapter :agent :session-id "agent-run"})
 
-(defn- harness []
-  (let [packets (atom [])
-        sink {:send! (fn [universes _]
-                       ;; ArtDmx data starts at byte 18; capture the wire packet itself.
-                       (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}]
-    {:rt (show/create-runtime {:model (live-model) :sink sink :workspace-options nil})
-     :packets packets}))
+(defn- harness
+  ([] (harness (live-model)))
+  ([model]
+   (let [packets (atom [])
+         sink {:send! (fn [universes _]
+                        ;; ArtDmx data starts at byte 18; capture the wire packet itself.
+                        (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}]
+     {:rt (show/create-runtime {:model model :sink sink :workspace-options nil})
+      :packets packets})))
 
 (defn- dimmer [packet] (bit-and 255 (nth packet 18)))
 
@@ -50,6 +52,144 @@
 (defn- level [rt id] (get-in @(:state rt) [:model :instances id :params :level]))
 
 (defn- recent [rt] (get-in (show/snapshot rt) [:schedule :recent]))
+
+(defn- boundary-cue [id fixture value]
+  {:command-id id :op :cue/launch :cue-id :wash :source {:adapter :repl :session-id "boundary"}
+   :launch {:mode :persistent :targets [fixture] :params {:level value}}})
+
+(defn- boundary-scenario [period tempo-changes marks]
+  (let [fixtures (mapv (fn [id address] {:id id :universe 1 :address address :channels {:dimmer 1}})
+                       [:beat-grid :bar-grid :set :ramp] (range 1 5))
+        {:keys [rt packets]} (harness (assoc (live-model) :rig {:fixtures fixtures}))
+        sample (fn []
+                 (let [{:keys [upcoming recent ramps]} (show/schedule rt)]
+                   {:beat (beat rt)
+                    :cues (mapv (fn [id]
+                                  (select-keys (show/quantized-cue-status rt id)
+                                               [:status :due-beat :admitted-at]))
+                                ["beat-grid" "bar-grid"])
+                    :upcoming (mapv :event-id upcoming)
+                    :recent (mapv (juxt :event-id :status :at-beat :time-ms) recent)
+                    :ramps (mapv (juxt :event-id :start :end) ramps)
+                    :dmx (mapv #(bit-and 255 (nth (peek @packets) %)) (range 18 22))}))
+        ticks (filter #(< 25 %) (range period (apply max marks) period))
+        times (sort (into marks (concat (keys tempo-changes) ticks)))]
+    (try
+      (let [set-id (:instance-id (at! rt 0 (boundary-cue "set-base" :set 0.0)))
+            ramp-id (:instance-id (at! rt 0 (boundary-cue "ramp-base" :ramp 0.0)))
+            beat-cue (show/submit! rt :cue-schedule {:grid {:beats 5}
+                                                     :command (boundary-cue "beat-grid" :beat-grid 1.0)})
+            bar-cue (show/submit! rt :cue-schedule {:grid {:bars 2}
+                                                    :command (boundary-cue "bar-grid" :bar-grid 1.0)})
+            plan (show/submit! rt {:op :schedule/post :source agent
+                                   :events [{:id "set-on-five" :op :param/set :instance-id set-id :param :level
+                                             :value 0.8 :at {:beat 5}}
+                                            {:id "ramp-on-eight" :op :param/ramp :instance-id ramp-id :param :level
+                                             :to 1.0 :over {:beats 1} :at {:beat 8}}]})]
+        (show/tick! rt 25)
+        (is (= [:pending :pending :accepted]
+               (mapv #(-> % (deref 1000 ::missing) :status) [beat-cue bar-cue plan])))
+        (reduce (fn [frames t]
+                  (if-let [bpm (get tempo-changes t)]
+                    (is (= :accepted (:status (at! rt t {:op :transport/set :transport {:bpm bpm}}))))
+                    (show/tick! rt t))
+                  (cond-> frames (contains? marks t) (assoc t (sample))))
+                (sorted-map) times))
+      (finally (show/stop! rt)))))
+
+(defn- check-boundary-frames [frames [before-five five after-five] [before-eight eight after-eight]
+                              [before-nine nine after-nine]]
+  (let [pending-five {:status :pending :due-beat 5N}
+        pending-eight {:status :pending :due-beat 8N}
+        fired-five {:status :fired :due-beat 5N :admitted-at {:beat 5.0 :time-ms five}}
+        fired-eight {:status :fired :due-beat 8N :admitted-at {:beat 8.0 :time-ms eight}}
+        set-outcome ["set-on-five" :fired 5.0 five]
+        ramp-outcome ["ramp-on-eight" :fired 8.0 eight]]
+    (testing "the beat-grid cue and scheduled set first reach the wire at beat five"
+      (is (< (:beat (frames before-five)) 5.0))
+      (is (= {:cues [pending-five pending-eight] :upcoming ["set-on-five" "ramp-on-eight"]
+              :recent [] :ramps [] :dmx [0 0 0 0]}
+             (dissoc (frames before-five) :beat)))
+      (is (= {:beat 5.0 :cues [fired-five pending-eight] :upcoming ["ramp-on-eight"]
+              :recent [set-outcome] :ramps [] :dmx [255 0 204 0]}
+             (frames five)))
+      (is (> (:beat (frames after-five)) 5.0))
+      (is (= (dissoc (frames five) :beat) (dissoc (frames after-five) :beat))))
+    (testing "the bar-grid cue and ramp start together at beat eight"
+      (is (< (:beat (frames before-eight)) 8.0))
+      (is (= (dissoc (frames five) :beat) (dissoc (frames before-eight) :beat)))
+      (is (= {:beat 8.0 :cues [fired-five fired-eight] :upcoming []
+              :recent [set-outcome ramp-outcome] :ramps [["ramp-on-eight" 8.0 9.0]]
+              :dmx [255 255 204 0]}
+             (frames eight)))
+      (is (> (:beat (frames after-eight)) 8.0))
+      (is (= (dissoc (frames eight) :beat :dmx) (dissoc (frames after-eight) :beat :dmx)))
+      (is (< 0 (peek (:dmx (frames after-eight))) 255)))
+    (testing "the ramp completes exactly once at beat nine"
+      (is (= [["ramp-on-eight" 8.0 9.0]] (:ramps (frames before-nine))))
+      (is (< (peek (:dmx (frames before-nine))) 255))
+      (is (= {:beat 9.0 :cues [fired-five fired-eight] :upcoming []
+              :recent [set-outcome ramp-outcome ["ramp-on-eight" :completed 9.0 nine]]
+              :ramps [] :dmx [255 255 204 255]}
+             (frames nine)))
+      (is (= (dissoc (frames nine) :beat) (dissoc (frames after-nine) :beat))))))
+
+(deftest exact-cue-boundaries-are-independent-of-owner-tick-partition
+  (let [five [(Math/nextDown 2500.0) 2500 2525]
+        eight [(Math/nextDown 4000.0) 4000 4025]
+        nine [4475 4500 4525]
+        marks (into #{(Math/nextUp 2500.0) (Math/nextUp 4000.0)} (concat five eight nine))
+        dense (boundary-scenario 25 {} marks)]
+    (check-boundary-frames dense five eight nine)
+    (is (< 5.0 (:beat (dense (Math/nextUp 2500.0)))))
+    (is (< 8.0 (:beat (dense (Math/nextUp 4000.0)))))
+    (doseq [period [100 5000]]
+      (is (= dense (boundary-scenario period {} marks)) (str "frame spacing " period)))))
+
+(deftest tempo-changes-preserve-the-exact-cue-and-ramp-boundaries
+  ;; Beat two at 1000 ms, then 750 ms per beat until beat 8.5 at 5875 ms.
+  (let [five [(Math/nextDown 3250.0) 3250 3275]
+        eight [5475 5500 5525]
+        nine [6350 6375 6400]
+        marks (into #{1000 5875} (concat five eight nine))
+        frames (boundary-scenario 25 {1000 80.0, 5875 60.0} marks)]
+    (is (= 2.0 (:beat (frames 1000))))
+    (is (= 8.5 (:beat (frames 5875))))
+    (check-boundary-frames frames five eight nine)))
+
+(deftest restoring-a-paused-show-resumes-toward-its-exact-cue-boundary
+  (let [{:keys [rt packets]} (harness)
+        play! (fn [t playing?]
+                (is (= :accepted (:status (at! rt t {:op :transport/set :transport {:playing? playing?}})))))]
+    (try
+      (is (= :accepted (:status (at! rt 25 {:op :schedule/post :source agent
+                                            :events [{:id "on-five" :op :cue/launch :cue-id :wash
+                                                      :launch {:mode :persistent :params {:level 1.0}}
+                                                      :at {:beat 5}}]}))))
+      (doseq [t (range 50 1250 25)] (show/tick! rt t))
+      (play! 1250 false)
+      (show/tick! rt 5000)
+      (is (= 2.5 (beat rt)))
+      (let [backup (show/export-show-source rt)]
+        (play! 5000 true)
+        (show/tick! rt 6000)
+        (is (= 4.5 (beat rt)))
+        (let [restore (show/submit! rt :import {:source backup})]
+          (show/tick! rt 6100)
+          (is (= :accepted (:status (deref restore 1000 ::missing)))))
+        (is (= {:beat 2.5 :playing? false}
+               (select-keys (:transport (show/snapshot rt)) [:beat :playing?])))
+        (play! 7000 true)
+        (doseq [t (range 7025 8250 25)] (show/tick! rt t))
+        (is (< (beat rt) 5.0))
+        (is (= 0 (dimmer (peek @packets))))
+        (is (empty? (recent rt)))
+        (show/tick! rt 8250)
+        (is (= 5.0 (beat rt)))
+        (is (= 255 (dimmer (peek @packets))))
+        (show/tick! rt 8275)
+        (is (= [["on-five" :fired 5.0 8250]] (mapv (juxt :event-id :status :at-beat :time-ms) (recent rt)))))
+      (finally (show/stop! rt)))))
 
 (defn- ramp-scenario
   "Launch a wash, ramp it 0 -> 1 over 8 beats with ease-in-out, halve the tempo
@@ -178,6 +318,43 @@
                 (show/tick! rt time-ms))]
     (sync/select-source! manager :midi-clock)
     (assoc h :step! step!)))
+
+(deftest manual-transport-starts-from-the-sought-source-position
+  (let [{:keys [rt step! packets]} (clocked-harness)
+        manager (connections/sync (:connections rt))
+        selection-epoch #(get-in (show/snapshot rt) [:transport :source-selection-epoch])]
+    (try
+      (step! 14.5 7250 true)
+      (let [manual-epoch (inc (selection-epoch))
+            launch! (fn [id]
+                      (show/submit! rt :cue-schedule {:grid {:phrases 1}
+                                                      :command (boundary-cue id :left 1.0)}))]
+        (sync/select-source! manager :manual)
+        (show/tick! rt 7250)
+        (is (= 14.5 (beat rt)))
+        (is (= manual-epoch (selection-epoch)))
+        (let [queued (launch! "next-phrase")]
+          (show/tick! rt 7275)
+          (is (= {:status :pending :due-beat 16N}
+                 (select-keys (deref queued 1000 ::missing) [:status :due-beat]))))
+        (doseq [t (range 7300 8000 25)] (show/tick! rt t))
+        (show/tick! rt (Math/nextDown 8000.0))
+        (is (= (Math/nextDown 16.0) (beat rt)))
+        (is (= :pending (:status (show/quantized-cue-status rt "next-phrase"))))
+        (is (= 0 (dimmer (peek @packets))))
+        (let [launch (launch! "on-grid")]
+          (show/tick! rt 8000)
+          (is (= 16.0 (beat rt)))
+          (is (= manual-epoch (selection-epoch)))
+          (is (= {:status :pending :due-beat 16N}
+                 (select-keys (deref launch 1000 ::missing) [:status :due-beat])))
+          (doseq [id ["next-phrase" "on-grid"]]
+            (is (= {:status :fired :due-beat 16N :admitted-at {:beat 16.0 :time-ms 8000}}
+                   (select-keys (show/quantized-cue-status rt id) [:status :due-beat :admitted-at]))))
+          (is (= 255 (dimmer (peek @packets)))))
+        (show/tick! rt (Math/nextUp 8000.0))
+        (is (= (Math/nextUp 16.0) (beat rt))))
+      (finally (show/stop! rt)))))
 
 (defn- due [rt] (mapv (juxt :event-id :due-beat) (:upcoming (show/schedule rt))))
 

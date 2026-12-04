@@ -2511,12 +2511,31 @@
                   (or adopted
                       (compiler-context fixtures (:batch? runtime) (:compute runtime) (compile-submit (:compile-worker runtime)))))))))
 
-(defn- advance-transport [model time-ms]
-  (let [transport (:transport model)
-        previous (:time-ms transport (:time-ms model 0))
-        delta (max 0 (- time-ms previous))
-        beat (+ (:beat transport 0.0) (if (:playing? transport) (* delta (/ (:bpm transport) 60000.0)) 0.0))]
-    (update model :transport assoc :time-ms time-ms :beat beat)))
+(defn- advance-transport [model time-ms segment]
+  (let [{:keys [beat bpm playing?] :or {beat 0.0} :as transport} (:transport model)
+        previous-ms (:time-ms transport (:time-ms model 0))
+        same-position? (and segment (= previous-ms (:sample-ms segment)) (= beat (:sample-beat segment)))
+        ;; Tempo and playback edits start a segment at the last sample; a
+        ;; seek or restore supplies its own origin.
+        segment (if (and same-position? (>= time-ms previous-ms)
+                         (= bpm (:bpm segment)) (= playing? (:playing? segment)))
+                  segment
+                  {:origin-ms (rationalize (min time-ms previous-ms))
+                   :origin-beat (if same-position? (:exact-beat segment) (rationalize beat))
+                   :rate (/ (rationalize bpm) 60000)
+                   :bpm bpm :playing? playing?})
+        ;; Round once at publication. Rounding elapsed beats before adding the
+        ;; origin can reach a line early, even within one tempo segment.
+        exact-beat (if playing?
+                     (+ (:origin-beat segment) (* (- (rationalize time-ms) (:origin-ms segment)) (:rate segment)))
+                     (:origin-beat segment))
+        ;; Clojure's Ratio.doubleValue rounds to DECIMAL64 first, which can
+        ;; collapse the doubles immediately beside a grid line onto the line.
+        beat (if (ratio? exact-beat)
+               (.doubleValue (.decimalValue ^clojure.lang.Ratio exact-beat java.math.MathContext/DECIMAL128))
+               (double exact-beat))]
+    [(assoc transport :time-ms time-ms :beat beat)
+     (assoc segment :sample-ms time-ms :sample-beat beat :exact-beat exact-beat)]))
 
 (defn- auto-plans [runtime fixtures]
   (delay
@@ -3067,22 +3086,22 @@
           (vreset! cache {:fixtures fixtures :look look :block block})
           block)))))
 
-(defn- source-clock-model [runtime model time-ms]
+(defn- source-clock-model [runtime model time-ms segment]
   (let [{:keys [selected-source selection-epoch clock follow-transport?]}
         (session/clock-at (connections/sync (:connections runtime)) time-ms)
         local-fallback? (and (false? follow-transport?) (or (nil? clock) (:stale? clock)))
         before (:transport model)
-        model (assoc-in model [:transport :source-selection-epoch] selection-epoch)]
+        model (assoc-in model [:transport :source-selection-epoch] selection-epoch)
+        [local-clock segment] (when (or (= :manual selected-source) local-fallback?)
+                                (advance-transport model time-ms segment))]
     (if-let [captured (cond
                         (= :manual selected-source)
-                        (assoc (:transport (advance-transport model time-ms))
-                               :source :manual :source-epoch 0 :confidence 1.0)
+                        (assoc local-clock :source :manual :source-epoch 0 :confidence 1.0)
 
                         local-fallback?
                         ;; Tempo-only Link must never change local playback just
                         ;; because a peer has not arrived or has disconnected.
-                        (assoc (:transport (advance-transport model time-ms))
-                               :source selected-source :source-epoch nil :confidence nil)
+                        (assoc local-clock :source selected-source :source-epoch nil :confidence nil)
 
                         clock
                         (cond-> (assoc clock :source selected-source)
@@ -3120,10 +3139,10 @@
         [(if (and (false? follow-transport?) (false? (:playing? captured)))
            (assoc-in model [:transport :link-phase-held?] true)
            (update model :transport dissoc :link-phase-held?))
-         confidence clock-rebase])
+         confidence clock-rebase segment])
       [(update model :transport assoc :time-ms time-ms :playing? false
                :source selected-source :source-epoch nil)
-       nil nil])))
+       nil nil nil])))
 
 (defn- consume-sync! [runtime model]
   (let [captured (locking (:sync-input runtime)
@@ -4873,7 +4892,8 @@
                  physical-now ((:now-ms (:publisher runtime)))
                  frame-reference (when-let [input (get-in runtime [:section-reference :input])]
                                    (assoc @input :frame-at-ms (or (:deadline-ms output-slot) physical-now)))
-                 [clock-model audio-clock-confidence clock-rebase] (source-clock-model runtime (:model before) time-ms)
+                 [clock-model audio-clock-confidence clock-rebase segment]
+                 (source-clock-model runtime (:model before) time-ms (::clock-segment before))
                  ;; Millisecond show progress stands still over an interval that
                  ;; began stopped, as beat progress does (#699).
                  held-ms (let [previous (:model before)]
@@ -5034,8 +5054,9 @@
                                                :ack ack :emitter-id (or (get-in message [:authority :operator-id])
                                                                       (get-in message [:payload :source :adapter]))}))
                                           message-receipts))
-                 ;; Confidence belongs to this live clock sample and its resource generation.
+                 ;; The local segment and confidence belong to this clock sample and its resource generation.
                  next-state (assoc next-state
+                                   ::clock-segment (when-not (or restored? @restarted-generation) segment)
                                    :checkpoint-results (checkpoint-results before message-receipts)
                                    :video-admissions (when-let [admissions @video-admissions]
                                                        (select-keys admissions (keys (get-in model [:settings :video :sources]))))
