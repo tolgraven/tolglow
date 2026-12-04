@@ -3,9 +3,9 @@
 A colour modifier is a native layer member that rewrites the colour beneath
 it. Examples are the keyhole bloom, the colour guard, the shading bloom and
 the darkening sparkle. Afterglow composes eligible colour modifiers from typed
-colour columns into an owned typed batch. The implementation merged in
-Afterglow #175 and is included in Tolglow's paired revision `b80b3452`.
-[Afterglow's native layer notes](https://github.com/tolgraven/afterglow/blob/b80b3452fd36fa34712bffc4abcf3521f6c6c5ee/doc/architecture/native-layers.md#typed-colour-layers)
+colour columns into an owned typed batch. The original compact implementation
+merged in Afterglow #175.
+[Afterglow's native layer notes](https://github.com/tolgraven/afterglow/blob/82cbf2bcd52a5a98b956b47ed252f37165c15b93/doc/architecture/native-layers.md#typed-colour-layers)
 
 ```sh
 AFTERGLOW_ROOT=../afterglow lein with-profile +benchmark run -m tolglow.perf.pixel-modifiers [warmup samples [pixels]]
@@ -52,9 +52,10 @@ frame owner and the effect workers.
 
 ## Historical RGB measurements
 
-These November runs used a 2,048-head RGB rig on a shared Apple M4 Pro with
-OpenJDK 25.0.2 and a fixed 768 MiB heap. Each case ran 100 warmup and 300
-measured frames. [Raw reports](../benchmarks/2026-11-28-pixel-modifiers.edn)
+These November runs used the compact runtime (`:batch? true`) on a
+2,048-head RGB rig on a shared Apple M4 Pro with OpenJDK 25.0.2 and a fixed
+768 MiB heap. Each case ran 100 warmup and 300 measured frames.
+[Raw reports](../benchmarks/2026-11-28-pixel-modifiers.edn)
 
 | Run | Tolglow | Afterglow | One-minute load average |
 | --- | --- | --- | --- |
@@ -109,12 +110,15 @@ product and the composition report. The raw file keeps that run as
 
 ## Limits
 
-The default `:batch? true` runtime can compose typed colour batches. A
-`:batch? false` runtime emits assignment rows and uses the general path for
-modifiers that write input rows. A transform-only member such as the hue
-turn remains eligible for typed composition. Multi-member groups, dynamic
-`:targets :previous` and transforms of other attributes use the general
-path. Frame metadata reports typed composition or the fallback reason.
+The default `:batch? true` runtime can compose typed colour batches.
+The rich runtime (`:batch? false`) can also use typed composition for
+eligible colour assignment rows from a single member. The host acceptance
+test compares compact and rich ArtDMX against the general path on every
+frame, and checks fixture values and target order in rich mode.
+Member writes to attributes other than `:color`, multi-member groups,
+dynamic `:targets :previous` and transforms of other attributes use the
+general path. Frame metadata reports typed composition or the fallback reason.
+[Host acceptance test](../../test/tolglow/typed_layers_host_test.clj)
 
 The measurements exclude Studio and preview projection, and network or
 device output. The 25 ms counts describe measured owner tick durations.
