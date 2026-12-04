@@ -118,6 +118,12 @@
 (defn- bounded-ports [ports]
   (into {} (take-last max-ports (sort-by (fn [[id value]] [(:observed-at-ms value) (str id)]) ports))))
 
+(defn- enqueue-observation [routing observation source-id]
+  (cond
+    (not (contains? (get-in routing [:spec :sources]) source-id)) routing
+    (>= (count (:pending routing)) max-pending) (diagnostic routing {:code :input-overflow :source-id source-id})
+    :else (update routing :pending conj (assoc observation :source-id source-id))))
+
 (defn- admit [model observations]
   (let [captured (clock model (get-in model [:transport :time-ms] (:time-ms model)))
         routing
@@ -134,12 +140,16 @@
                       port (-> (select-keys admitted [:source-id :kind :value :gate? :confidence :observed-at-ms :clock :port])
                                (assoc :range (or (get-in observation [:port :range]) (if (= :midi kind) [0 127] [0.0 1.0]))))
                       routing (update routing :ports #(bounded-ports (assoc % source-id port)))]
-                  (cond
-                    (not (:enabled? routing)) routing
-                    (not (contains? (get-in routing [:spec :sources]) source-id)) routing
-                    (>= (count (:pending routing)) max-pending)
-                    (diagnostic routing {:code :input-overflow :source-id source-id})
-                    :else (update routing :pending conj admitted))))))
+                  (if-not (:enabled? routing)
+                    routing
+                    (let [;; A saved audio route may name the same physical stem port
+                          ;; with a keyword. Keep the telemetry on its canonical ID.
+                          stem-alias (when (and (string? source-id) (= :audio (:origin observation))
+                                                (#{:stem/level :stem/onset} (get-in observation [:port :signal])))
+                                       (keyword source-id))]
+                      (cond-> (enqueue-observation routing admitted source-id)
+                        (= :audio (get-in routing [:spec :sources stem-alias :kind]))
+                        (enqueue-observation admitted stem-alias))))))))
           (state model) observations)]
     (assoc model :routing routing)))
 

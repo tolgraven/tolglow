@@ -7,6 +7,7 @@
             [clojure.data.json :as json]
             [afterglow.control.model :as control]
             [tolglow.audio.stem-fixtures :as fixtures]
+            [tolglow.audio.stem-routes :as stem-routes]
             [tolglow.connections :as connections]
             [tolglow.show :as show]
             [tolglow.stems :as stems]
@@ -217,6 +218,36 @@
         (is (apply = held) (pr-str (distinct held)))
         (is (not= (first held) (reduce max after)))))))
 
+
+(deftest a-saved-keyword-audio-port-feeds-each-route-that-shares-it
+  (let [source (stem-routes/port-id :guitar :level)
+        alias (keyword source)
+        unrelated {:kind :control :range [0.0 1.0] :timeout {:beats 4} :min-confidence 0.0}
+        spec (-> nil
+                 (stem-routes/with-knob-route :guitar :swell {})
+                 (stem-routes/with-level-route :guitar :wash :level {}))
+        stored (-> spec
+                   (assoc :sources {alias (get-in spec [:sources source]) :control/auxiliary unrelated})
+                   (update :routes #(mapv (fn [route] (assoc route :source alias)) %)))
+        route! (fn [runtime]
+                 (let [lfo (show/submit! runtime {:op :audio-lfo/configure :lfo-id :swell :config {:band :sub}})
+                       knob (show/submit! runtime {:op :knob/create :knob-id :swell :name "Swell"
+                                                  :links [{:id "band" :destination {:kind :audio-lfo :lfo-id :swell :field :band}
+                                                           :range [:sub :full] :envelope {}}]})
+                       initial (show/submit! runtime :patch-save {:source (pr-str stored)})]
+                   (show/tick! runtime 0.0)
+                   (let [{:keys [saved enabled]} (stems/route-knob! runtime :guitar :swell)]
+                     [lfo knob initial saved enabled])))
+        {:keys [levels model]} (run-stems! (fixtures/render {:bpm 120.0 :bars 2}) (fn [_ _]) route!)
+        saved (get-in model [:routing :spec])]
+    (is (= (mapv :id (:routes stored)) (mapv :id (:routes saved))))
+    (is (= [alias alias] (mapv :source (:routes saved))))
+    (is (= unrelated (get-in saved [:sources :control/auxiliary])))
+    (is (contains? (get-in model [:routing :ports]) source))
+    (is (nil? (get-in model [:routing :ports alias])))
+    (is (some (fn [[_ _ level]] (> (or level 0) 0.4)) levels) "the cue route receives the observed guitar level")
+    (is (some (fn [[_ _ _ band]] (#{:low-mid :mid :high :full} band)) levels)
+        "the same port also turns the knob and changes the audio LFO band")))
 
 (deftest a-stem-and-manual-knob-turn-keep-their-own-modulation-provenance
   (doseq [envelope [nil {:attack {:beats 1}}]]
