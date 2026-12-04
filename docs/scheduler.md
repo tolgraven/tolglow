@@ -398,7 +398,9 @@ start of a scheduled ramp when it fires. An existing ramp can finish all its
 samples. A performer can still change the parameter from Push or the REPL.
 
 A refused direct command returns `:code :rate-limited`. A refused scheduled
-action records `:status :cancelled` and `:reason :rate-limited`. The receipt
+action records `:status :cancelled` and `:reason :rate-limited`. If the action
+can still apply to other selected instances, it fires for those instances and
+lists the skipped destinations under `:yielded`. The receipt
 identifies the instance, parameter, zero-based bar and limit. A write to a
 second instance or parameter has its own allowance.
 
