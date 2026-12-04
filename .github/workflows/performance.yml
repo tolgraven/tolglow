@@ -78,7 +78,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: show-performance-${{ github.event.pull_request.number || ((inputs.compare_afterglow_ref || inputs.compare_tolglow_ref) && github.run_id) || 'master' }}
+  group: profile-timeout-qualification-1159-${{ github.run_id }}
   cancel-in-progress: false
 jobs:
   profile:
@@ -213,9 +213,18 @@ jobs:
           AFTERGLOW_ROOT: ../afterglow
         run: |
           set -euo pipefail
-          ./bin/profile-master --heads 100,1000,10000 --movers 0,8 --workers 1,2 \
-            --warmup 40 --samples 120 --output ../performance-artifact/report.edn \
+          ./bin/profile-master --heads 10 --movers 0 --workers 1 \
+            --warmup 1 --samples 2 --output ../performance-artifact/report.edn \
             2>&1 | tee ../performance-artifact/run.log
+      - name: Set a ten-second verification deadline
+        shell: bash
+        run: echo "PROFILE_DEADLINE=$(( $(date +%s) + 10 ))" >> "$GITHUB_ENV"
+      - name: Deliberate slow verification workload
+        working-directory: tolglow
+        shell: bash ../profile-workload forced-slow bash -eo pipefail {0}
+        run: sleep 40
+      - name: Reject unexpected success of the forced slow workload
+        run: exit 1
       - name: Profile dense 3D rigs with independent ArtDMX capture
         if: hashFiles('tolglow/dev/tolglow/perf/venue_rig.clj') != ''
         working-directory: tolglow
