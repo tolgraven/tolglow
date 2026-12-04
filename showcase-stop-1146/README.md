@@ -6,9 +6,9 @@ The operator launches Haze and Wash tide and starts the Mixed movement macro fro
 
 - `frames.csv` contains the committed parameter samples, the capture-sink frame and fog DMX byte, and owner/cue flags for the chart.
 - `receipt.edn` records the held value and the scheduler's cancellation result.
-- `showcase-stop-capture.png` plots the committed measurements.
+- `showcase-stop-capture.gif` shows the measured values and lifetimes in capture order. `showcase-stop-capture.png` is the static plot.
 
-From the cited Tolglow checkout with the cited Afterglow fork configured, generate the data and raster chart using `capture.clj` and `render.py` from this evidence branch. The Python step requires Matplotlib.
+From the cited Tolglow checkout with the cited Afterglow fork configured, generate the data, static plot and GIF using `capture.clj` and `render.py` from this evidence branch. The Python step requires Matplotlib and Pillow.
 
 ```bash
 lein classpath /tmp/showcase-stop-classpath
