@@ -38,12 +38,14 @@
 
 (def ^:private operator {:operator-id :front-of-house})
 
-(defn- harness []
-  (let [packets (atom [])
-        sink {:send! (fn [universes _]
-                       (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}]
-    {:rt (show/create-runtime {:model (live-model) :sink sink :workspace-options nil})
-     :packets packets}))
+(defn- harness
+  ([] (harness {}))
+  ([options]
+   (let [packets (atom [])
+         sink {:send! (fn [universes _]
+                        (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}]
+     {:rt (show/create-runtime (merge {:model (live-model) :sink sink :workspace-options nil} options))
+      :packets packets})))
 
 (defn- dimmer [packets] (bit-and 255 (nth (peek @packets) 18)))
 
@@ -365,7 +367,9 @@
            {:label "instance created by a same-beat launch" :filler-count 126 :scheduled-launch? true
             :agent-select {:cue-id :scheduled-wash} :human-select {:effect-id :wash}}]]
     (testing label
-      (let [{:keys [rt packets]} (harness)]
+      ;; Allow more time for the real effect workers in this fixture. The
+      ;; assertions exercise the scheduler's 128-command limit per owner tick.
+      (let [{:keys [rt packets]} (harness {:worker-timeout-ms 10000})]
         (try
           (let [id (when-not scheduled-launch? (launch! rt))
                 fillers (mapv (fn [i] {:id (str "filler-" i) :op :variable/set :variable :filler
@@ -394,6 +398,7 @@
                    (:status (at! rt 500 {:op :schedule/post :source repl
                                          :events [(change "human" 0.9 human-select {:grid {:beats 4}})]}))))
             (show/tick! rt 2000)
+            (is (nil? (get-in @(:state rt) [:status :error])) "The first due frame commits")
             (is (= first-dimmer (dimmer packets)))
             (is (= :fired (:status (outcome rt (str "filler-" (dec filler-count))))))
             (when scheduled-launch?
@@ -402,6 +407,7 @@
             (doseq [event-id ["a" "b"]]
               (is (empty? (outcome rt event-id))))
             (show/tick! rt 2020)
+            (is (nil? (get-in @(:state rt) [:status :error])) "The next due frame commits")
             (is (= 230 (dimmer packets)))
             (is (= :fired (:status (outcome rt "human"))))
             (doseq [event-id ["a" "b"]]
