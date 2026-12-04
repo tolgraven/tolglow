@@ -18,6 +18,8 @@
     linked-knob page is on the track encoders.
   - :capture-button cc (#671): a press runs the host's :capture! once,
     outside the session lock.
+  - :effect-selection? true (#532): Solo and Mute toggle the selected launch.
+    Hold Shift to add or remove it from the current selection.
   - :vector-encoders true or {:linger-ms n :buttons [cc x8] :leds {...}}
     (#813): touching the track encoder of a ring, XY or XY+Z vector spreads
     its components over consecutive track encoders, even over a full bank
@@ -204,13 +206,17 @@
   and Capture buttons are free and distinct from the grid's, and so are
   the vector takeover's LED buttons. Returns {:grid :capture :knob-button
   :vectors :history-button :timeline-encoder}."
-  [{:keys [knob-page capture-button cue-variations? timeline-zoom-encoder encoder-overlay] :as options}]
+  [{:keys [knob-page capture-button cue-variations? timeline-zoom-encoder encoder-overlay effect-selection?] :as options}]
   (let [grid (grid-options options)
         {:keys [buttons columns]} grid
         knob-button (:button knob-page)
-        taken (cond-> (hash-set 49 57 59 (modifier-cc options))
+        selection-ccs (when effect-selection? (set (keys push-2/effect-selection-controls)))
+        taken (cond-> (into (hash-set 49 57 59 (modifier-cc options)) selection-ccs)
                 (:staged-cue-launch options) (into #{118 119}))
         cc? #(and (integer? %) (<= 0 % 127))]
+    (when (some #(contains? selection-ccs %) [knob-button (:button encoder-overlay) (modifier-cc options)])
+      (throw (ex-info "Push 2 Solo and Mute need their dedicated button CCs free"
+                      {:push-2/error :conflicting-effect-selection-buttons})))
     (when (and (some? (:staged-cue-launch options))
                (not (or (false? (:staged-cue-launch options))
                         (and (true? (:staged-cue-launch options))
@@ -245,7 +251,7 @@
                      (true? cue-variations?) (into #{50 58}))
           vectors (vector-options options reserved)
           history-button (history-button! options (into (hash-set capture-button knob-button)
-                                                        (concat (keys buttons) (:buttons vectors))))
+                                                        (concat (keys buttons) (:buttons vectors) selection-ccs)))
           timeline-encoder (timeline-encoder! timeline-zoom-encoder
                                               (into (into profile-ccs reserved)
                                                     (concat (:buttons vectors) [history-button (:button encoder-overlay)])))]
@@ -257,6 +263,7 @@
   [options]
   (boolean (or (not (false? (:history-button options)))
                (not (false? (:timeline-zoom-encoder options)))
+               (:effect-selection? options)
                (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
                (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))

@@ -1,5 +1,7 @@
 (ns tolglow.effects.selection-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
+            [afterglow.control.codecs.push-2 :as push-2-codec]
+            [afterglow.control.devices.session :as session]
             [afterglow.control.effect-selection :as selection]
             [afterglow.control.model :as control]
             [afterglow.control.views :as views]
@@ -264,3 +266,86 @@
       (is (= ["0:2" "0:1"] (:included-instance-ids (do (send (solo "0:1")) (snapshot)))))
       (is (= :invalid-value (:code (send (assoc (solo "0:3" :exclusive) :additive? true)))))
       (finally (show/stop! runtime)))))
+
+(deftest push-solo-and-mute-replay-through-the-show-owner
+  (let [fixtures (mapv (fn [id address] {:id id :universe 1 :address address :channels {:dimmer 1}})
+                       [:wash :side :accent :blend] (range 1 5))
+        initial (reduce #(command %1 {:op :cue/launch :cue-id %2}) (scene fixtures) [:wash :side :accent])]
+    (doseq [[kind expression] [[:push-2 nil] [:push-3 :poly-aftertouch] [:push-3 :mpe]]]
+      (testing (str kind " " expression)
+        (let [runtime (show/create-runtime {:model initial :workers 1 :workspace-options nil})
+              receiver (atom nil) displayed (atom nil) clock (atom 0)
+              transport {:open! (fn [input] (reset! receiver input) :midi)
+                         :send! (fn [_ _]) :close! (fn [_])}
+              display {:device kind :input :view :open! (constantly :display)
+                       :render! (fn [_ view] (reset! displayed view)) :close! (fn [_])}
+              options (merge {:session-id "selection" :schedule! nil :display display :transport transport}
+                             (case kind
+                               :push-2 {:effect-selection? true}
+                               :push-3 (cond-> {:user-mode? true :expression-mode expression
+                                               :layout {:buttons {:solo {:channel 0 :controller 61}
+                                                                  :mute {:channel 0 :controller 60}}}
+                                               :button-bindings {:solo :effect-selection/solo :mute :effect-selection/mute}}
+                                         (= :mpe expression) (assoc :zone {:manager-channel 0 :member-channels [1 2 3]}
+                                                                    :mpe-note-cells {36 [0 0]}))))
+              ready! #(when (= :push-2 kind)
+                        (doseq [index (range 128)]
+                          (@receiver (assoc (push-2-codec/palette-write 0 index [0 0 0 0]) 6 4))))
+              submit! show/submit!
+              send! (fn send-and-tick
+                      ([owner payload] (send-and-tick owner :command payload nil))
+                      ([owner type payload] (send-and-tick owner type payload nil))
+                      ([owner type payload authority]
+                       (let [reply (submit! owner type payload authority)] (show/tick! owner (swap! clock inc)) reply)))
+              studio! #(deref (send! runtime (assoc % :source {:adapter :web :session-id "studio"})) 1000 ::timeout)
+              input! (fn [cc & values] (doseq [value values] (@receiver [0xb0 cc value])))
+              snapshot #(show/snapshot runtime)
+              included! #(get-in (snapshot) [:effect-selection :included-instance-ids])
+              params! #(mapv :params (views/active-instances (:model @(:state runtime))))
+              dmx! #(mapv (partial bit-and 255) (take 4 (get-in @(:state runtime) [:output :universes 1])))
+              baseline (params!)]
+          (try
+            (show/tick! runtime 0)
+            (with-redefs [show/submit! send! show/now-ms (fn [_] @clock)]
+              (let [device (show/connect-device! runtime kind options)]
+                (ready!)
+                (is (= [64 128 191 191] (dmx!)))
+                (is (= :accepted (:status (studio! (operation :solo "0:1")))))
+                (session/refresh! device)
+                (is (= :solo (get-in @displayed [:effect-selection :suppressed-by])))
+                (input! 49 127)
+                (let [before (:revision (snapshot))]
+                  (input! 61 127 127 0)
+                  (is (= (inc before) (:revision (snapshot))) "One committed action per fresh press"))
+                (is (= ["0:1" "0:3"] (included!)))
+                (is (= [64 0 191 191] (dmx!)))
+                (input! 49 0)
+                (input! 61 127 0)
+                (is (= ["0:3"] (included!)) "Releasing Shift restores the exclusive default")
+                (input! 60 127 0)
+                (is (= [] (included!)))
+                (is (= [0 0 0 0] (dmx!)))
+                (is (= {:soloed? true :muted? true :suppressed-by :mute} (:effect-selection @displayed)))
+                (is (= baseline (params!)))
+                (input! 49 127)
+                (let [old-input @receiver]
+                  (session/reconnect! device)
+                  (ready!)
+                  (is (= [] (included!)) "Disconnect keeps the committed selection")
+                  (is (= :accepted (:status (studio! (operation :solo "0:1" true)))))
+                  (old-input [0xb0 61 127])
+                  (is (= ["0:1"] (included!)) "Input from the old transport generation is ignored")
+                  (input! 61 127 0)
+                  (is (= [] (included!)) "Reconnect clears the held Shift modifier")
+                  (is (empty? (:errors (session/snapshot device)))))
+                (is (= :accepted (:status (studio! {:op :effect-selection/configure :modes {:solo :additive}}))))
+                (is (= :accepted (:status (studio! (operation :solo "0:1")))))
+                (input! 61 127 0)
+                (is (= ["0:1"] (included!)) "A plain press also follows an additive show default")
+                (is (= :accepted (:status (studio! (operation :solo "0:1")))))
+                (is (= :accepted (:status (studio! {:op :instance/end :instance-id "0:3"}))))
+                (session/refresh! device)
+                (is (= ["0:2" "0:1"] (included!)))
+                (is (= (pop baseline) (params!)))
+                (is (= [64 128 0 64] (dmx!)))))
+            (finally (show/stop! runtime))))))))
