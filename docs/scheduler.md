@@ -397,6 +397,11 @@ set or nudge that changes the target uses one, as does a scheduled set or the
 start of a scheduled ramp when it fires. An existing ramp can finish all its
 samples. A performer can still change the parameter from Push or the REPL.
 
+A parameter that supplies a lighting-budget ceiling keeps its own admission
+rules. An agent can tighten the ceiling, and its permitted relaxation stays
+within the operator’s limit. Other parameters on that cue retain the per-bar
+allowance. [Lighting-budget authority](https://github.com/tolgraven/tolglow/issues/901)
+
 A refused direct command returns `:code :rate-limited`. A refused scheduled
 action records `:status :cancelled` and `:reason :rate-limited`. If the action
 can still apply to other selected instances, it fires for those instances and
