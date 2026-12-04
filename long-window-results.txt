@@ -1,0 +1,11 @@
+:older-no-meter {:meter {:beats-per-bar 4, :bars-per-phrase 4}, :request {:phrases 256}, :window {:bars 1024, :phrases 256, :past-beats 4096.0, :future-beats 4096.0}, :epoch 1, :wider-enabled false}
+:older-custom-meter {:meter {:beats-per-bar 7/2, :bars-per-phrase 1}, :request {:phrases 256}, :window {:bars 256, :phrases 256, :past-beats 896.0, :future-beats 896.0}, :epoch 2, :wider-enabled false} :explicit-read {:bars 400, :past-beats 1400.0, :future-beats 1400.0}
+:studio-window {:follow? true} :meter {:beats-per-bar 7/2, :bars-per-phrase 1} :window {:bars 256, :phrases 256, :past-beats 896.0, :future-beats 896.0}
+:studio-window {:bars 400} :meter {:beats-per-bar 7/2, :bars-per-phrase 1} :window {:bars 400, :past-beats 1400.0, :future-beats 1400.0}
+:studio-window {:phrases 256} :meter {:beats-per-bar 7/2, :bars-per-phrase 1} :window {:bars 256, :phrases 256, :past-beats 896.0, :future-beats 896.0}
+:studio-window {:follow? true} :meter {:beats-per-bar 7/2, :bars-per-phrase 1} :window {:bars 400, :past-beats 1400.0, :future-beats 1400.0}
+:studio-window {:bars 400} :meter {:beats-per-bar 7/2, :bars-per-phrase 1} :window {:bars 400, :past-beats 1400.0, :future-beats 1400.0}
+:studio-window {:phrases 256} :meter {:beats-per-bar 7/2, :bars-per-phrase 1} :window {:bars 256, :phrases 256, :past-beats 896.0, :future-beats 896.0}
+:startup-override-before {:meter {:beats-per-bar 7/2, :bars-per-phrase 1}, :request {:bars 400}, :window {:bars 400, :past-beats 1400.0, :future-beats 1400.0}, :epoch 1, :wider-enabled false} :after-zoom-in-and-out {:meter {:beats-per-bar 7/2, :bars-per-phrase 1}, :request {:phrases 256}, :window {:bars 256, :phrases 256, :past-beats 896.0, :future-beats 896.0}, :epoch 1, :wider-enabled false}
+Ran 1 tests containing 24 assertions.
+0 failures, 0 errors.
