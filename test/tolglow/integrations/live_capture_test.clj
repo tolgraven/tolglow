@@ -344,7 +344,7 @@
             committed @(:state rt)
             later (update-in committed [:model :epoch] inc)]
         (is (= :captured (:status take)))
-        (with-redefs-fn {#'show/capture-summary (fn [entry] (swap! calls inc) (summary entry))}
+        (with-redefs-fn {#'show/capture-summary (fn [runtime entry] (swap! calls inc) (summary runtime entry))}
           (fn []
             (let [project (show/capture-projection-at-commit rt)]
               (is (= 1 @calls))
