@@ -344,9 +344,12 @@
                 (is (= ["0:1"] (included!)) "A plain press also follows an additive show default")
                 (is (= :accepted (:status (studio! (operation :solo "0:1")))))
                 (is (= :accepted (:status (studio! {:op :instance/end :instance-id "0:3"}))))
-                (let [before (:revision (snapshot))]
+                (let [before (:revision (snapshot))
+                      prior-ack (:last-ack (session/snapshot device))]
                   (input! 61 127 0)
-                  (is (= before (:revision (snapshot))) "A press against the retired display target sends no command"))
+                  (is (= before (:revision (snapshot))))
+                  (is (= prior-ack (:last-ack (session/snapshot device)))
+                      "A press against the retired display target sends no command"))
                 (is (= ["0:2" "0:1"] (included!)))
                 (is (= (pop baseline) (params!)))
                 (is (= [64 128 0 64] (dmx!)))
@@ -379,6 +382,9 @@
         (is (= :blackout/set (:op (first (commands profile 0xb0 61)))))
         (is (= :solo (:control (first (commands profile 0xb0 65)))))
         (is (= :mute (:control (first (commands profile 0xb0 60))))))
+      (let [profile (push-3/profile (assoc push-3-options :button-bindings {:other :effect-selection/solo}))]
+        (is (empty? (commands profile 0xb0 61)) "Remapping Solo leaves the original button free")
+        (is (= :solo (:control (first (commands profile 0xb0 65))))))
       (let [profile (push-3/profile (assoc push-3-options :capture-button :solo))]
         (is (= "button" (get-in (press profile 0xb0 61) [:state :tolglow.surface.push/capture :id])))
         (is (= :mute (:control (first (commands profile 0xb0 60))))))
