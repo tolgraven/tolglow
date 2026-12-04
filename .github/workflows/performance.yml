@@ -222,6 +222,24 @@ jobs:
           ./bin/profile-master --heads 10 --movers 0 --workers 1 \
             --warmup 1 --samples 2 --output ../performance-artifact/report.edn \
             2>&1 | tee ../performance-artifact/run.log
+      - name: Verify a natural failure closes the inherited log pipe
+        working-directory: tolglow
+        shell: bash
+        run: |
+          status=0
+          SECONDS=0
+          python3 ../profile-workload natural-leader-exit bash -c '
+            (
+              trap "" TERM
+              echo "Natural-exit child started"
+              touch "$1"
+              sleep 40
+            ) &
+            while [[ ! -f "$1" ]]; do sleep .02; done
+            exit 23
+          ' bash "$RUNNER_TEMP/natural-child-started" \
+            | tee ../performance-artifact/natural-leader-exit.log || status=$?
+          [[ "$status" == 23 && "$SECONDS" -lt 3 ]]
       - name: Set a ten-second verification deadline
         shell: bash
         run: |
