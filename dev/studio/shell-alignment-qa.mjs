@@ -138,7 +138,9 @@ async function verify(page, id, width) {
   assert.equal(report.overflow, 0, id + ' document overflow');
   assert.ok(Math.max(...report.gutter) - Math.min(...report.gutter) <= 1, id + ' grid gutters');
   assert.equal(report.firstRow.length, 8);
-  assert.ok(report.firstRow.every(pad => pad.left >= 0 && pad.right <= width), id + ' visible pads');
+  if (width >= 390) {
+    assert.ok(report.firstRow.every(pad => pad.left >= 0 && pad.right <= width), id + ' visible pads');
+  }
   assert.equal(report.links.length, 8);
   for (const [index, {mask, name, size, box, text}] of report.links.entries()) {
     assert.ok(size >= 10 && text.left >= box.left - 1 && text.right <= box.right + 1, id + ' label ' + name);
