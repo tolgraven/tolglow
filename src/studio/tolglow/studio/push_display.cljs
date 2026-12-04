@@ -50,7 +50,8 @@
                           :cue :effect :swatch :category-colors :page-overview :display-mode :scene :room-parameter-overlay?
                           :audio-waveform :instance-id
                           :parameter-bank :active-effect-navigation :touched-parameter :fine? :musical-timing])
-        (assoc :touched-parameters (vec (take 8 (:touched-parameters view)))
+        (assoc :effect-selection (select-keys (:effect-selection view) [:soloed? :muted? :suppressed-by])
+               :touched-parameters (vec (take 8 (:touched-parameters view)))
                :personality (personality (:personality view))
                :saved-show-catalog (saved-show-catalog (:saved-show-catalog view))
                :pad-overlay (when-let [overlay (:pad-overlay view)]
@@ -249,6 +250,14 @@
                                      :title (str (widgets/label (:cue-id effect)) " · " (widgets/label (:phase effect)))}])]])
      (when-let [label (bank-label (:parameter-bank view))] [:span.push-bank label])
      (when (:fine? view) [:span.push-fine "Fine"])]))
+
+(defn- effect-selection-status [{:keys [soloed? muted? suppressed-by]}]
+  (when (or soloed? muted? (#{:solo "solo"} suppressed-by))
+    [:div.push-effect-selection {:aria-label "Effect Solo and Mute"}
+     (when soloed? [:span {:data-effect-selection "solo"} "Solo"])
+     (when muted? [:span {:data-effect-selection "mute"} "Mute"])
+     (when (#{:solo "solo"} suppressed-by)
+       [:span {:data-effect-selection "excluded"} "Excluded by Solo"])]))
 
 (defn- parameter-id [parameter] (or (:param parameter) (:id parameter)))
 
@@ -524,6 +533,7 @@
         [:span.push-personality {:title name} [:img {:src icon :alt (or name "Track feel")}]])
       [:span.push-page (widgets/label (:page view))]
       [:strong.push-selection (or (:name cue) (:name effect) (some-> (:selected view) widgets/label) "Choose a cue")]
+      [effect-selection-status (:effect-selection view)]
       (if-let [armed (get-in view [:target-picker :armed])]
         [:span.push-armed-target (str "Next cue → " (:label armed))]
         [navigation view])
