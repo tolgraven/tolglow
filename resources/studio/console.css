@@ -296,10 +296,25 @@
   .workspace { margin-left: 72px; }
 }
 @media (max-width: 600px) {
+  :root {
+    --studio-nav-inset: max(4px,env(safe-area-inset-bottom));
+    --studio-nav-height: calc(63px + var(--studio-nav-inset));
+  }
+  .workspace { padding-bottom: calc(var(--studio-nav-height) + 1px); }
   .workspace main { padding-inline: 8px; }
-  .sidebar { padding-inline: 4px; }
-  .sidebar nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(44px,1fr); gap: 0; overflow-x: auto; scrollbar-width: none; }
-  .sidebar .nav-item { min-height: 48px; }
+  .sidebar { height: var(--studio-nav-height); padding: 0 4px var(--studio-nav-inset); }
+  .sidebar nav {
+    display: grid;
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(max-content,1fr);
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .sidebar .nav-item { min-width: 44px; min-height: 48px; padding-inline: 6px; white-space: nowrap; border-radius: 8px; }
+  .sidebar .nav-item[aria-current="page"] { background: #2a3326; }
+  .sidebar .nav-item:focus-visible { outline-offset: -2px; }
   .topbar .transport-group { gap: 4px; }
   .topbar .session-title .eyebrow { font-size: 8px; }
 }

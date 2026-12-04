@@ -113,15 +113,46 @@
     [:input.studio-file-input {:id (if mobile? "mobile-import-show" "import-show") :type "file"
                                :accept ".transit,.edn,application/transit+json" :on-change import-selection!}]]])
 
+(defn- reveal-nav-link! [^js link]
+  (when link
+    (let [rail (.-parentElement link)]
+      (when (< (.-clientWidth rail) (.-scrollWidth rail))
+        (let [link-box (.getBoundingClientRect link)
+              rail-box (.getBoundingClientRect rail)
+              left (- (.-left link-box) (.-left rail-box))
+              right (- (.-right link-box) (.-right rail-box))]
+          (cond
+            (< left -0.5) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.floor left)))
+            (> right 0.5) (set! (.-scrollLeft rail) (+ (.-scrollLeft rail) (js/Math.ceil right)))))))))
+
 (defn- navigation-link [current {:keys [route label short-label icon shortcut]}]
-  [:a.nav-item {:href (nav/href route) :class (when (= route current) "selected")
-                :data-view (name route) :aria-label label :title label
-                :aria-current (when (= route current) "page")}
-   [:span.nav-icon {:aria-hidden true
-                    :style {"--nav-icon" (str "url('/studio/icons/lucide/" (name icon) ".svg')")}}]
-   [:span.nav-title label]
-   [:span.nav-short {:aria-hidden true} (or short-label label)]
-   [:span.nav-key {:aria-hidden true} shortcut]])
+  (let [current? (= route current)]
+    [:a.nav-item {:href (nav/href route) :class (when current? "selected")
+                  :data-view (name route) :aria-label label :title label
+                  :aria-current (when current? "page")
+                  :on-focus (fn [event]
+                              (let [link (.-currentTarget event)]
+                                (when (.matches link ":focus-visible") (reveal-nav-link! link))))
+                  :ref (when current? reveal-nav-link!)}
+     [:span.nav-icon {:aria-hidden true
+                      :style {"--nav-icon" (str "url('/studio/icons/lucide/" (name icon) ".svg')")}}]
+     [:span.nav-title label]
+     [:span.nav-short {:aria-hidden true} (or short-label label)]
+     [:span.nav-key {:aria-hidden true} shortcut]]))
+
+(defn- navigation-rail [current]
+  (r/with-let [observer (when (exists? js/ResizeObserver)
+                         (js/ResizeObserver.
+                          (fn [entries]
+                            (let [rail (.-target (aget entries 0))]
+                              (reveal-nav-link! (.querySelector rail "a[aria-current=page]"))))))
+               observe! (fn [rail]
+                          (when observer
+                            (.disconnect observer)
+                            (when rail (.observe observer rail))))]
+    [:nav {:aria-label "Studio views" :ref observe!}
+     (for [link pages/navigation]
+       ^{:key (:route link)} [navigation-link current link])]))
 
 (def ^:private sidebar-paths [[:ui :view] [:connection :connected?] [:show :status :output :type]])
 
@@ -130,9 +161,7 @@
     [:aside.sidebar
      [:a.brand {:href (nav/href :home) :aria-label "Tolglow studio home"}
       [:span.brand-mark "t" [:span "g"]] [:span "tolglow" [:small "LIGHT IN MOTION"]]]
-     [:nav {:aria-label "Studio views"}
-      (for [link pages/navigation]
-        ^{:key (:route link)} [navigation-link (:view ui) link])]
+     [navigation-rail (:view ui)]
      [:div.sidebar-bottom
       [:div.connection [:i#connection-dot {:class (if (:connected? connection) "connected" "failed")}]
        [:span#connection-label (if (:connected? connection) "Studio connected" "Connecting to studio")]]
