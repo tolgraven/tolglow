@@ -1,0 +1,28 @@
+2026-12-04T00:08:14Z
+Phase compare
+tolglow 53cedcb97cd3788ac2a018206875a45f604e67ac
+afterglow-A b191f62a1a4f48bf97af9c85d461fa2254aa32e6
+afterglow-B 6f75a8d8ed2d38d299613b3ba377e7fc41e0aa85
+evidence e288b3f32d046d809d8c2367cedf202b53d42a69
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+arm64
+51539607552
+14
+10
+4
+Now drawing from 'AC Power'
+ -InternalBattery-0	80%; AC attached; not charging present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+ 1:08  up 21:05, 2 users, load averages: 3.12 3.01 3.38
+openjdk version "25.0.2" 2026-01-20 LTS
+OpenJDK Runtime Environment Microsoft-13053609 (build 25.0.2+10-LTS)
+OpenJDK 64-Bit Server VM Microsoft-13053609 (build 25.0.2+10-LTS, mixed mode, sharing)
+Leiningen 2.13.1 on Java 25.0.2 OpenJDK 64-Bit Server VM
+8f17a943db9d38cd2a5e866bdd5d5852b76a66e8fa2f9190d2c43f0f6251ef9e  cpu_controls.py
+2e4c36cbaef717d0fa589a1f95e4c526a1cb6c35b48dc92e6dbb30d6f8595b5c  leiningen-2.13.1-standalone.jar
+add7ab6eb3c83333e34654d52368fd41d6070ff2406880a7e6eef43482ef11fa  replay.clj
+6dd51bda70478bdb086ba1cbfb313e1d6aec382aaef0d62e6658c8d26cd968ab  compare.clj

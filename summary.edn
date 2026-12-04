@@ -1,0 +1,328 @@
+[{:source-revisions
+  {:tolglow "53cedcb97cd3788ac2a018206875a45f604e67ac",
+   :afterglow "b191f62a1a4f48bf97af9c85d461fa2254aa32e6"},
+  :completed-slots-with-all-stages 240,
+  :stages
+  {:producer
+   {:returned 240,
+    :non-returned 0,
+    :cpu-samples 240,
+    :elapsed-ms {:p50 7.8625, :p95 9.685541, :p99 13.269375},
+    :producer-cpu-ms {:p50 7.476, :p95 8.721, :p99 9.348}},
+   :resolve-frame
+   {:returned 240,
+    :non-returned 0,
+    :cpu-samples 240,
+    :elapsed-ms {:p50 2.30325, :p95 2.604375, :p99 6.365667},
+    :producer-cpu-ms {:p50 2.292, :p95 2.581, :p99 2.903}}},
+  :publisher
+  {:sent 240,
+   :sent-with-current-source 226,
+   :no-publisher-row 0,
+   :publisher-skipped-slots 0,
+   :publisher-attempts-without-send 0,
+   :expired-before-send 0,
+   :late-sink-entries 0},
+  :allocated-bytes-per-completed 7781730.666666667,
+  :renders
+  {:nominal-slots 240,
+   :renders 240,
+   :completed-renders 240,
+   :no-producer-row 0,
+   :complete-within-25-ms 240,
+   :ready-for-deadline 226},
+  :window-resources
+  {:from-ms 4138.123542,
+   :to-ms 10144.473958,
+   :process-cpu-ms 3350.756,
+   :all-thread-allocated-bytes 1867615360,
+   :collector-time-ms 37},
+  :sink-universe-check? true,
+  :sink-universe-counts {18 240},
+  :incomplete-packets 0,
+  :environment
+  {:java "25.0.2",
+   :clojure "1.12.7",
+   :os "Mac OS X",
+   :arch "aarch64",
+   :processors 1,
+   :max-heap-bytes 778502144},
+  :input "weighted-resolve-A1.edn",
+  :source-counts
+  {:current 226, :held 14, :older 0, :idle 0, :late-delivery 0},
+  :rig
+  {:transport :in-memory-artdmx,
+   :spatial-sampling {:workers 1, :partitions 2, :min-fixtures 4096},
+   :frame-rate 40,
+   :mixed-chart true,
+   :washes 8,
+   :adaptive-keyframes {:enabled? true},
+   :volumes 4,
+   :moving-heads 64,
+   :selection #{:position :beam},
+   :pixels 2048,
+   :active-effect-ids
+   [:spatial
+    :gain
+    :accent
+    :movement
+    :projected-white
+    :wash-0
+    :wash-1
+    :wash-2
+    :wash-3
+    :wash-4
+    :wash-5
+    :wash-6
+    :wash-7
+    "venue-field-0"
+    "venue-field-1"
+    "venue-field-2"
+    "venue-field-3"],
+   :workers 2}}
+ {:source-revisions
+  {:tolglow "53cedcb97cd3788ac2a018206875a45f604e67ac",
+   :afterglow "6f75a8d8ed2d38d299613b3ba377e7fc41e0aa85"},
+  :completed-slots-with-all-stages 240,
+  :stages
+  {:producer
+   {:returned 240,
+    :non-returned 0,
+    :cpu-samples 240,
+    :elapsed-ms {:p50 7.843125, :p95 9.129833, :p99 12.543375},
+    :producer-cpu-ms {:p50 7.434, :p95 8.526, :p99 8.798}},
+   :resolve-frame
+   {:returned 240,
+    :non-returned 0,
+    :cpu-samples 240,
+    :elapsed-ms {:p50 2.090666, :p95 2.436167, :p99 5.86975},
+    :producer-cpu-ms {:p50 2.079, :p95 2.355, :p99 2.669}}},
+  :publisher
+  {:sent 240,
+   :sent-with-current-source 234,
+   :no-publisher-row 0,
+   :publisher-skipped-slots 0,
+   :publisher-attempts-without-send 0,
+   :expired-before-send 0,
+   :late-sink-entries 0},
+  :allocated-bytes-per-completed 6708835.2,
+  :renders
+  {:nominal-slots 240,
+   :renders 240,
+   :completed-renders 240,
+   :no-producer-row 0,
+   :complete-within-25-ms 240,
+   :ready-for-deadline 234},
+  :window-resources
+  {:from-ms 4155.795833,
+   :to-ms 10149.425875,
+   :process-cpu-ms 3295.579,
+   :all-thread-allocated-bytes 1610120448,
+   :collector-time-ms 39},
+  :sink-universe-check? true,
+  :sink-universe-counts {18 240},
+  :incomplete-packets 0,
+  :environment
+  {:java "25.0.2",
+   :clojure "1.12.7",
+   :os "Mac OS X",
+   :arch "aarch64",
+   :processors 1,
+   :max-heap-bytes 778502144},
+  :input "weighted-resolve-B1.edn",
+  :source-counts
+  {:current 234, :held 6, :older 0, :idle 0, :late-delivery 0},
+  :rig
+  {:transport :in-memory-artdmx,
+   :spatial-sampling {:workers 1, :partitions 2, :min-fixtures 4096},
+   :frame-rate 40,
+   :mixed-chart true,
+   :washes 8,
+   :adaptive-keyframes {:enabled? true},
+   :volumes 4,
+   :moving-heads 64,
+   :selection #{:position :beam},
+   :pixels 2048,
+   :active-effect-ids
+   [:spatial
+    :gain
+    :accent
+    :movement
+    :projected-white
+    :wash-0
+    :wash-1
+    :wash-2
+    :wash-3
+    :wash-4
+    :wash-5
+    :wash-6
+    :wash-7
+    "venue-field-0"
+    "venue-field-1"
+    "venue-field-2"
+    "venue-field-3"],
+   :workers 2}}
+ {:source-revisions
+  {:tolglow "53cedcb97cd3788ac2a018206875a45f604e67ac",
+   :afterglow "6f75a8d8ed2d38d299613b3ba377e7fc41e0aa85"},
+  :completed-slots-with-all-stages 239,
+  :stages
+  {:producer
+   {:returned 239,
+    :non-returned 0,
+    :cpu-samples 239,
+    :elapsed-ms {:p50 7.720292, :p95 9.61375, :p99 13.218292},
+    :producer-cpu-ms {:p50 7.29, :p95 8.513, :p99 8.978}},
+   :resolve-frame
+   {:returned 239,
+    :non-returned 0,
+    :cpu-samples 239,
+    :elapsed-ms {:p50 2.040875, :p95 2.388625, :p99 3.195333},
+    :producer-cpu-ms {:p50 2.037, :p95 2.349, :p99 2.678}}},
+  :publisher
+  {:sent 240,
+   :sent-with-current-source 231,
+   :no-publisher-row 0,
+   :publisher-skipped-slots 0,
+   :publisher-attempts-without-send 0,
+   :expired-before-send 0,
+   :late-sink-entries 0},
+  :allocated-bytes-per-completed 6436032.635983263,
+  :renders
+  {:nominal-slots 240,
+   :renders 239,
+   :completed-renders 239,
+   :no-producer-row 1,
+   :complete-within-25-ms 239,
+   :ready-for-deadline 231},
+  :window-resources
+  {:from-ms 4125.930167,
+   :to-ms 10134.283667,
+   :process-cpu-ms 3357.486,
+   :all-thread-allocated-bytes 1538211800,
+   :collector-time-ms 35},
+  :sink-universe-check? true,
+  :sink-universe-counts {18 240},
+  :incomplete-packets 0,
+  :environment
+  {:java "25.0.2",
+   :clojure "1.12.7",
+   :os "Mac OS X",
+   :arch "aarch64",
+   :processors 1,
+   :max-heap-bytes 778502144},
+  :input "weighted-resolve-B2.edn",
+  :source-counts
+  {:current 231, :held 9, :older 0, :idle 0, :late-delivery 0},
+  :rig
+  {:transport :in-memory-artdmx,
+   :spatial-sampling {:workers 1, :partitions 2, :min-fixtures 4096},
+   :frame-rate 40,
+   :mixed-chart true,
+   :washes 8,
+   :adaptive-keyframes {:enabled? true},
+   :volumes 4,
+   :moving-heads 64,
+   :selection #{:position :beam},
+   :pixels 2048,
+   :active-effect-ids
+   [:spatial
+    :gain
+    :accent
+    :movement
+    :projected-white
+    :wash-0
+    :wash-1
+    :wash-2
+    :wash-3
+    :wash-4
+    :wash-5
+    :wash-6
+    :wash-7
+    "venue-field-0"
+    "venue-field-1"
+    "venue-field-2"
+    "venue-field-3"],
+   :workers 2}}
+ {:source-revisions
+  {:tolglow "53cedcb97cd3788ac2a018206875a45f604e67ac",
+   :afterglow "b191f62a1a4f48bf97af9c85d461fa2254aa32e6"},
+  :completed-slots-with-all-stages 240,
+  :stages
+  {:producer
+   {:returned 240,
+    :non-returned 0,
+    :cpu-samples 240,
+    :elapsed-ms {:p50 7.964667, :p95 11.438166, :p99 14.108917},
+    :producer-cpu-ms {:p50 7.5, :p95 8.904, :p99 9.682}},
+   :resolve-frame
+   {:returned 240,
+    :non-returned 0,
+    :cpu-samples 240,
+    :elapsed-ms {:p50 2.247458, :p95 2.833625, :p99 7.518083},
+    :producer-cpu-ms {:p50 2.245, :p95 2.686, :p99 3.122}}},
+  :publisher
+  {:sent 240,
+   :sent-with-current-source 231,
+   :no-publisher-row 0,
+   :publisher-skipped-slots 0,
+   :publisher-attempts-without-send 0,
+   :expired-before-send 0,
+   :late-sink-entries 0},
+  :allocated-bytes-per-completed 7808747.7,
+  :renders
+  {:nominal-slots 240,
+   :renders 240,
+   :completed-renders 240,
+   :no-producer-row 0,
+   :complete-within-25-ms 240,
+   :ready-for-deadline 231},
+  :window-resources
+  {:from-ms 4146.522125,
+   :to-ms 10149.701792,
+   :process-cpu-ms 3377.913,
+   :all-thread-allocated-bytes 1874099448,
+   :collector-time-ms 46},
+  :sink-universe-check? true,
+  :sink-universe-counts {18 240},
+  :incomplete-packets 0,
+  :environment
+  {:java "25.0.2",
+   :clojure "1.12.7",
+   :os "Mac OS X",
+   :arch "aarch64",
+   :processors 1,
+   :max-heap-bytes 778502144},
+  :input "weighted-resolve-A2.edn",
+  :source-counts
+  {:current 231, :held 9, :older 0, :idle 0, :late-delivery 0},
+  :rig
+  {:transport :in-memory-artdmx,
+   :spatial-sampling {:workers 1, :partitions 2, :min-fixtures 4096},
+   :frame-rate 40,
+   :mixed-chart true,
+   :washes 8,
+   :adaptive-keyframes {:enabled? true},
+   :volumes 4,
+   :moving-heads 64,
+   :selection #{:position :beam},
+   :pixels 2048,
+   :active-effect-ids
+   [:spatial
+    :gain
+    :accent
+    :movement
+    :projected-white
+    :wash-0
+    :wash-1
+    :wash-2
+    :wash-3
+    :wash-4
+    :wash-5
+    :wash-6
+    :wash-7
+    "venue-field-0"
+    "venue-field-1"
+    "venue-field-2"
+    "venue-field-3"],
+   :workers 2}}]
