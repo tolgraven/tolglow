@@ -43,8 +43,8 @@ test('a detached Room needs a visible intersection but can render without focus'
     disconnect() {}
   };
   const gate = new PreviewActivity(canvas, active => changes.push(active), doc, win);
-  const lease = active => canvas.dispatchEvent(new CustomEvent('tolglow-preview-external', {
-    detail: {owner: 'room-window', active}
+  const lease = (active, owner = 'room-window') => canvas.dispatchEvent(new CustomEvent('tolglow-preview-external', {
+    detail: {owner, active}
   }));
   lease(true);
   assert.equal(gate.active, false, 'a detached Room awaits its first intersection');
@@ -58,10 +58,16 @@ test('a detached Room needs a visible intersection but can render without focus'
   doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange'));
   intersect(0);
   assert.equal(gate.active, false, 'scrolling offscreen suspends the detached Room');
+  doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange'));
+  lease(true, 'another-output');
+  assert.equal(gate.active, true, 'another output owner can present from the hidden popup');
+  lease(false, 'another-output');
+  assert.equal(gate.active, false, 'the popup lease alone cannot present while hidden');
+  doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange'));
   intersect(1);
   lease(false);
   assert.equal(gate.active, false, 'releasing the window owner restores the focus requirement');
-  assert.deepEqual(changes, [true, false, true, false, true, false]);
+  assert.deepEqual(changes, [true, false, true, false, true, false, true, false]);
   gate.dispose();
 });
 
