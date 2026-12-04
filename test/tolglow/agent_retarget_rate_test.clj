@@ -75,10 +75,12 @@
 
 (def ^:private studio-headers {"host" "localhost" "accept" "application/transit+json"})
 
-(defn- studio-read [handler uri]
-  (let [response (handler {:request-method :get :uri uri :headers studio-headers})]
-    (is (= 200 (:status response)))
-    (transit/decode (:body response))))
+(defn- studio-read
+  ([handler uri] (studio-read handler uri nil))
+  ([handler uri query]
+   (let [response (handler {:request-method :get :uri uri :query-string query :headers studio-headers})]
+     (is (= 200 (:status response)))
+     (transit/decode (:body response)))))
 
 (defn- studio-limit [handler]
   (get-in (studio-read handler "/api/settings") [:agent-rate-limits :retargets-per-bar]))
@@ -248,6 +250,7 @@
           (testing "restore carries the saved limit into a fresh budget in the saved bar"
             (is (= 1 (get-in saved [:settings :agent-rate-limits :retargets-per-bar])))
             (is (nil? (get-in saved [:extensions :tolglow.agent-retargets/windows])))
+            (is (nil? (get-in saved [:extensions :tolglow.agent-retargets/refusals])))
             (is (= :accepted (:status (submit-at! runtime 3510 :import {:source source}))))
             (is (= (inc epoch) (:epoch (studio-read handler "/api/state"))))
             (is (= 1 (studio-limit handler)))
@@ -292,6 +295,93 @@
 
 (defn- knob-state [runtime knob-id]
   (get-in @(:state runtime) [:model :knobs :knobs knob-id]))
+
+(deftest retarget-refusals-group-direct-scheduled-and-linked-writes-by-session
+  (let [{:keys [runtime]} (harness 4)
+        handler (studio/handler runtime)
+        dispatch! (fn [time-ms session run tool arguments]
+                    (dispatch-at! time-ms
+                      #(show/dispatch-tool! runtime tool arguments
+                         {:conversation-id session :run-id run :actor (str run "-actor") :command-id run})))
+        post! (fn [time-ms]
+                (dispatch! time-ms "session-a" "plan" "schedule_events"
+                           {:events [{:id "two-targets" :op :param/set :cue-id :wash
+                                      :param :level :value 0.75 :at {:beat 5}}]}))
+        turn! (fn [time-ms knob-id]
+                (dispatch! time-ms "session-b" knob-id "knob" {:op "set" :knob-id knob-id :value 0.5}))]
+    (try
+      (let [left (launch! runtime :left)
+            right (launch! runtime :right)
+            direct! (fn [time-ms]
+                      (dispatch! time-ms "session-a" "direct" "set_parameter"
+                                 {:instance-id left :param :level :value 0.25}))
+            expected {:status :cancelled :reason :rate-limited :bar 1 :limit 0}
+            envelope (level-envelope-link 1)]
+        (doseq [[id link] [["immediate" (dissoc envelope :envelope)] ["ramped" envelope]]]
+          (is (= :accepted (:status (command-at! runtime 50 {:op :knob/create :knob-id id :name id
+                                                             :source repl :value 0.0 :links [link]})))))
+        (is (not= left right))
+        (is (= :accepted (:status (settings-at! runtime 100 repl 0))))
+        (let [posted (post! 2020)
+              {:keys [runtime-id epoch revision]} (studio-read handler "/api/state")]
+          (is (= :accepted (:status posted)))
+          (is (= [] (:refusals (rate-status runtime handler))) "Posting does not attempt the retarget")
+          (doseq [time-ms [2100 2150]]
+            (is (= [:rejected :rate-limited {:bar 1 :limit 0}] (rate-receipt (direct! time-ms)))))
+          (let [query (str "runtime-id=" runtime-id "&epoch=" epoch "&revision=" revision)
+                partial (studio-read handler "/api/state" query)]
+            (is (true? (:partial? partial)) "The denial leaves the authoring revision unchanged")
+            (is (= [(source-count "session-a" 1)] (get-in partial [:agent-rate-limits :refusals]))))
+          (doseq [time-ms [2200 2250]]
+            (let [receipt (turn! time-ms "immediate")]
+              (is (= :accepted (:status receipt)))
+              (is (= [[:rejected :rate-limited]] (mapv (juxt :status :code) (:links receipt))))))
+          (doseq [time-ms [2300 2350]]
+            (is (= [:rejected :rate-limited {:bar 1 :limit 0}] (rate-receipt (turn! time-ms "ramped")))))
+          (is (= #{(source-count "session-a" 1) (source-count "session-b" 3)}
+                 (set (:refusals (rate-status runtime handler)))))
+          (show/tick! runtime 2501)
+          (is (= expected (select-keys (outcome runtime "two-targets") (keys expected))))
+          (is (= posted (post! 2510)))
+          (let [due (rate-status runtime handler)]
+            (is (= #{(source-count "session-a" 3) (source-count "session-b" 3)} (set (:refusals due))))
+            (is (= 0 (:other-refusals due)))
+            (is (= :accepted (:status (settings-at! runtime 2600 repl 1))))
+            (is (= :accepted (:status (direct! 4010))) "The same refused ID can still be admitted in the next bar")
+            (is (= (:refusals due) (:refusals (rate-status runtime handler)))))))
+      (finally (show/stop! runtime)))))
+
+(deftest retarget-refusal-source-rows-are-bounded-and-retained
+  (let [{:keys [runtime]} (harness 4)
+        handler (studio/handler runtime)]
+    (try
+      (let [left (launch! runtime :left)
+            refuse! (fn [id session]
+                      (show/submit! runtime {:op :param/set :instance-id left :param :level :value 0.5
+                                             :command-id id :source {:adapter :agent :session-id session}}))
+            named-sources (mapv #(str "session-" %) (range 66))]
+        (is (= :accepted (:status (settings-at! runtime 100 repl 0))))
+        (let [replies (into [(refuse! "overlong-label" (apply str (repeat 129 "x")))
+                             (refuse! "anonymous" nil)]
+                            (map #(refuse! % %)) named-sources)]
+          (show/tick! runtime 2000)
+          (is (= {:rate-limited 68} (frequencies (map #(:code (deref % 1000 ::timeout)) replies)))))
+        (let [known (set (cons {:source {:adapter :agent} :count 1}
+                               (map #(source-count % 1) (take 63 named-sources))))
+              before (rate-status runtime handler)]
+          (is (= known (set (:refusals before))))
+          (is (= 64 (count (:refusals before))))
+          (is (= 4 (:other-refusals before)))
+          (let [replies [(refuse! "retained-again" (first named-sources))
+                         (refuse! "overflow-again" (peek named-sources))]]
+            (show/tick! runtime 2100)
+            (is (= [:rate-limited :rate-limited]
+                   (mapv #(:code (deref % 1000 ::timeout)) replies))))
+          (let [after (rate-status runtime handler)]
+            (is (= (-> known (disj (source-count "session-0" 1)) (conj (source-count "session-0" 2)))
+                   (set (:refusals after))))
+            (is (= 5 (:other-refusals after))))))
+      (finally (show/stop! runtime)))))
 
 (deftest agents-share-the-allowance-for-starting-and-retargeting-a-knob-envelope
   (let [{:keys [runtime frame]} (harness 4)
