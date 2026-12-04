@@ -83,15 +83,15 @@
 
 (deftest same-name-knobs-stay-distinct-in-the-stem-form-after-reopening
   (let [knobs [{:id :swell :name "Swell"} {:id "swell" :name "Swell"}]
-        db {:show {:knobs {:knobs [{:id "swell" :name "Swell"} {:id "swell" :name "Swell"}]}}
+        db {:show {:runtime-id "runtime" :epoch 1
+                   :knobs {:knobs [{:id "swell" :name "Swell"} {:id "swell" :name "Swell"}]}}
             :server-projection {:view {:knobs {:knobs knobs}}}}
         choices (mapv :value (patchbay/knob-options db))
-        select (fn [state value]
-                 (reset! rf-db/app-db state)
-                 (let [event [:stems/route-knob "guitar" value]
-                       handlers (registrar/get-handler :event (first event))
-                       effects (:effects (interceptor/execute event (remove #(= :do-fx (:id %)) handlers)))]
-                   (get-in effects [:studio/http :body :source])))
+        run-event (fn [state event]
+                    (reset! rf-db/app-db state)
+                    (let [handlers (registrar/get-handler :event (first event))]
+                      (:effects (interceptor/execute event (remove #(= :do-fx (:id %)) handlers)))))
+        select (fn [state value] (get-in (run-event state [:stems/route-knob "guitar" value]) [:studio/http :body :source]))
         saved (reduce (fn [state value] (assoc-in state [:show :patch :source] (select state value))) db choices)
         _ (reset! rf-db/app-db saved)
         audio {:state "running" :config {:stems [{:id "guitar" :channel 1 :preset "guitar"}]}}
@@ -103,4 +103,11 @@
     (is (.includes html "Swell (&quot;swell&quot;)"))
     (doseq [value choices]
       (is (= (update (stems/current-spec saved) :revision inc)
-             (reader/read-string (select saved value)))))))
+             (reader/read-string (select saved value)))))
+    (testing "a saved route cannot enable routing for a replacement show"
+      (let [sent (run-event db [:stems/route-knob "guitar" (first choices)])
+            callback (conj (get-in sent [:studio/http :on-success]) {:status "accepted"})
+            reply (run-event (:db sent) callback)]
+        (is (= {:runtime-id "runtime" :expected-epoch 1 :enabled? true}
+               (get-in reply [:studio/http :body])))
+        (is (nil? (:studio/http (run-event (assoc-in (:db sent) [:show :epoch] 2) callback))))))))

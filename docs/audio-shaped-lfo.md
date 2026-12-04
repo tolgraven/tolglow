@@ -205,11 +205,13 @@ targets, the shape the morph started from, the target and the current morph as
 the owner samples it, with a progress bar. **Band**, **Shape from**,
 **Window**, **Morph over**, **Smoothing**, **In silence** and **Apply** send
 `:audio-lfo/configure`; **Remove** and **Add audio LFO** send the other owner
-commands. **Morph over** also lists a time a knob set that is not one of its
-choices, so Apply keeps it. Below the form each knob that drives the LFO has
+commands. Both duration selectors show the owner's exact custom period.
+Apply sends only edited fields, so a knob or REPL change to any untouched
+field stays in the show. Below the form each knob that drives the LFO has
 its slider (the same `:knob/set` as the Knobs panel), and **Knob drives**,
 **From**, **To**, **Knob** and **Link knob** link an existing or new knob to the
-band or morph time with `:knob/link` or `:knob/create`. The waveform appears in every LFO picker with its glyph.
+band or morph time with `:knob/link` or `:knob/create`. The waveform appears
+in every LFO picker with its glyph.
 
 `lein run -m tolglow.qa.audio-lfo-studio <port> <control-dir>` runs a
 preview-only show with two LFOs on a paced synthetic input and the Breathe

@@ -93,19 +93,41 @@
                    :on-success [:stems/routed (str stem " level now drives " cue-id " · " param ".")]
                    :on-failure [:stems/failed]}}))
 
-(rf/reg-event-fx :stems/route-knob
-  (fn [{:keys [db]} [_ stem knob]]
-    (let [knob-id (patchbay/selected-knob-id db knob)
-          spec (stem-routes/with-knob-route (current-spec db) (keyword stem) knob-id {})]
-      {:db (assoc-in db [:stems :pending] [stem :knob])
-       :studio/http {:path "/api/patch/save" :body (merge (show-identity db) {:source (pr-str spec)})
-                     :on-success [:stems/knob-saved stem knob] :on-failure [:stems/failed]}})))
+(defn- pending-route? [pending identity]
+  (and pending (or (not= :knob (second pending)) (= identity (nth pending 2)))))
+
+(defn- current-knob-route? [db request]
+  (and (= request (get-in db [:stems :pending])) (pending-route? request (show-identity db))))
+
+(rf/reg-event-fx :stems/route-knob [(rf/inject-cofx :studio/unique)]
+  (fn [{:keys [db unique]} [_ stem knob]]
+    (let [owner (show-identity db)
+          choice (some #(when (= knob (:value %)) %) (patchbay/knob-options db))]
+      (when (and choice (not (pending-route? (get-in db [:stems :pending]) owner)))
+        (let [spec (stem-routes/with-knob-route (current-spec db) (keyword stem) (:id choice) {})
+              request [stem :knob owner unique]]
+          {:db (assoc-in db [:stems :pending] request)
+           :studio/http {:path "/api/patch/save" :body (assoc owner :source (pr-str spec))
+                         :on-success [:stems/knob-saved request (:label choice)]
+                         :on-failure [:stems/knob-failed request]}})))))
 
 (rf/reg-event-fx :stems/knob-saved
-  (fn [{:keys [db]} [_ stem knob]]
-    {:studio/http {:path "/api/patch/enabled" :body (merge (show-identity db) {:enabled? true})
-                   :on-success [:stems/routed (str stem " level now turns knob " knob ".")]
-                   :on-failure [:stems/failed]}}))
+  (fn [{:keys [db]} [_ [stem _ owner :as request] label]]
+    (when (current-knob-route? db request)
+      {:studio/http {:path "/api/patch/enabled" :body (assoc owner :enabled? true)
+                     :on-success [:stems/knob-enabled request (str stem " level now turns knob " label ".")]
+                     :on-failure [:stems/knob-failed request]}})))
+
+(rf/reg-event-fx :stems/knob-enabled
+  (fn [{:keys [db]} [_ request notice]]
+    (when (current-knob-route? db request)
+      {:dispatch [:stems/routed notice]})))
+
+(rf/reg-event-db :stems/knob-failed
+  (fn [db [_ request error]]
+    (if (current-knob-route? db request)
+      (-> db (assoc-in [:stems :error] (events/error-message error)) (update :stems dissoc :pending))
+      db)))
 
 (rf/reg-event-fx :stems/routed
   (fn [{:keys [db]} [_ notice]]
@@ -114,7 +136,9 @@
 
 (rf/reg-sub :stems/state (fn [db _] (:stems db)))
 
-(rf/reg-sub :stems/show (fn [db _] {:show (:show db) :knobs (patchbay/knob-options db) :spec (current-spec db)}))
+(rf/reg-sub :stems/show
+  (fn [db _]
+    {:show (:show db) :knobs (patchbay/knob-options db) :spec (current-spec db) :identity (show-identity db)}))
 
 (defn- level-text [level-db] (if (number? level-db) (str (.toFixed level-db 1) " dB") "—"))
 
@@ -231,7 +255,7 @@
     :reagent-render
     (fn [s]
       (let [{:keys [subscribers pending error notice]} @(rf/subscribe [:stems/state])
-            {:keys [show knobs spec]} @(rf/subscribe [:stems/show])
+            {:keys [show knobs spec identity]} @(rf/subscribe [:stems/show])
             audio (:audio s) running? (contains? #{"starting" "running" "stopping"} (:state audio))
             width (js/Number (get-in s [:audio-form :channels]))
             configured (get-in audio [:config :stems])
@@ -251,6 +275,6 @@
            [:div.stem-cards
             (for [stem configured]
               ^{:key (wire (:id stem))}
-              [stem-card stem (feature-of (:id stem)) (get routes (keyword (wire (:id stem)))) show knobs (some? pending)])])
+              [stem-card stem (feature-of (:id stem)) (get routes (keyword (wire (:id stem)))) show knobs (pending-route? pending identity)])])
          (when error [:p.connection-error {:role "alert"} error])
          (when notice [:p.small {:role "status"} notice])]))}))
