@@ -1,0 +1,31 @@
+diff --git a/src/tolglow/audio/shape_worker.clj b/src/tolglow/audio/shape_worker.clj
+--- a/src/tolglow/audio/shape_worker.clj
++++ b/src/tolglow/audio/shape_worker.clj
+@@ -12,6 +12,10 @@
+ 
+ (def ^ThreadMXBean threads (ManagementFactory/getThreadMXBean))
+ 
++(def ^:dynamic *diagnostic-ordinals*
++  "Optional external order control for the isolated six-job profiling replay."
++  nil)
++
+ (defn start!
+   "Start a worker. publish! receives {lfo-id extraction} for each finished job,
+   on the worker thread. The result map preserves the job's metadata, and the
+@@ -21,9 +25,14 @@
+    (let [pending (atom {})
+          signal (Semaphore. 0)
+          state (atom :running)
++         ordinals *diagnostic-ordinals*
+          work (fn [trigger acquired-ns acquired-cpu-ns]
+-                (let [[jobs] (reset-vals! pending {})]
+-                  (doseq [[id job] (sort-by key (fn [a b] (compare (str a) (str b))) jobs)]
++                (let [[jobs] (reset-vals! pending {})
++                      ordered (sort-by key (fn [a b] (compare (str a) (str b))) jobs)
++                      scheduled (if (and ordinals (seq ordered))
++                                  (let [items (vec ordered)] (mapv items @ordinals))
++                                  ordered)]
++                  (doseq [[id job] scheduled]
+                     (when (not= :cancelled @state)
+                       (try
+                         (let [entered-ns (System/nanoTime)
