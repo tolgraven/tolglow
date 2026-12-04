@@ -61,9 +61,11 @@ cues.
   bytes to address each patched RGBW pixel and moving head. Missing, unexpected
   or short universes are recorded. Each receipt also retains the first head’s
   four actual pan/tilt bytes.
-- `:effect-sampling` counts actual direct, future endpoint and interpolated
-  instance frames. Each render carries its per-instance call count, and
-  `:worker-calls` totals those observations by registered effect. The four
+- `:effect-sampling` counts actual direct, future endpoint, interpolated and
+  constant-reuse instance frames. A zero-call render with Afterglow's committed
+  constant-window marker reports `:constant-reused`. Each render carries its
+  per-instance call count. `:worker-calls` totals those observations by
+  registered effect. The four
   committed pose counts, rejected controls and faulted instances reveal an
   inactive workload. `:show-output-exercised?` requires delivered pixel light,
   changing delivered aim, complete universe coverage, changes to all four
