@@ -2,7 +2,8 @@
   "Show-owner admission for new agent retargets of a running parameter (#831).
   The count belongs to the destination and the transport bar, across agents.
   State is private to the running show. No clocks or side effects run here."
-  (:require [afterglow.time :as time]))
+  (:require [afterglow.time :as time]
+            [tolglow.lighting-budget.agent-policy :as budget-policy]))
 
 (def settings-scope :agent-rate-limits)
 
@@ -55,11 +56,14 @@
 
 (defn admit
   "Charge one successful retarget in the proposed model, or return refusal
-  details. The caller keeps the previous model on refusal."
+  details. The caller runs the bound-budget policy first. A parameter that
+  policy protects can still tighten a budget after the retarget limit."
   [before after destination]
-  (let [{:keys [bar entry] :as window} (window before)
-        limit (:limit entry)
-        used (get-in entry [:counts destination] 0)]
-    (if (< used limit)
-      {:model (remember after (assoc-in window [:entry :counts destination] (inc used)))}
-      {:refusal {:destination destination :bar bar :limit limit}})))
+  (if (budget-policy/bound-parameter? before destination)
+    {:model after}
+    (let [{:keys [bar entry] :as window} (window before)
+          limit (:limit entry)
+          used (get-in entry [:counts destination] 0)]
+      (if (< used limit)
+        {:model (remember after (assoc-in window [:entry :counts destination] (inc used)))}
+        {:refusal {:destination destination :bar bar :limit limit}}))))
