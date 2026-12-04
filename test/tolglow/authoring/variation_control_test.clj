@@ -274,24 +274,26 @@
   (let [runtime (show/create-runtime {:model (fixture-model) :workspace-options nil})
         receive (atom nil)
         transfer (atom nil)
+        display-handle (atom nil)
         staged (LinkedBlockingQueue.)
         image (BufferedImage. 960 160 BufferedImage/TYPE_INT_RGB)
         sink (push-3-display/sink {:backend {:open! (constantly :captured)
                                             :write! (fn [_ _]) :close! (fn [_])}
                                   :schedule! #(do (reset! transfer %) (fn []))})
-        screen (assoc (display/transport
-                        {:presentation-receipts? true :max-fps 60
-                         :capture {:open! (constantly :capture) :capture! (fn [_ view] view) :close! (fn [_])}
-                         :sink (assoc sink :render-with-receipt!
-                                           (fn [handle view receipt]
-                                             ((:render-with-receipt! sink) handle image receipt)
-                                             (.add staged
-                                                   (if-let [overlay (:pad-overlay view)]
-                                                     (assoc overlay :captured-level
-                                                            (some #(when (= :level (:param %)) (:value %))
-                                                                  (:parameters view)))
-                                                     {}))))})
-                      :device :push-3 :input :view)
+        transport (display/transport
+                    {:presentation-receipts? true :max-fps 60
+                     :capture {:open! (constantly :capture) :capture! (fn [_ view] view) :close! (fn [_])}
+                     :sink (assoc sink :render-with-receipt!
+                                       (fn [handle view receipt]
+                                         ((:render-with-receipt! sink) handle image receipt)
+                                         (.add staged
+                                               (if-let [overlay (:pad-overlay view)]
+                                                 (assoc overlay :captured-level
+                                                        (some #(when (= :level (:param %)) (:value %))
+                                                              (:parameters view)))
+                                                 {}))))})
+        screen (assoc transport :device :push-3 :input :view
+                      :open! #(reset! display-handle ((:open! transport))))
         options {:session-id "push3-variation-capture" :user-mode? true :expression-mode :poly-aftertouch
                  :cue-variation-pads? true :schedule! nil :display screen
                  :layout {:pads {[0 0] {:channel 3 :note 12} [0 1] {:channel 3 :note 13}}
@@ -309,11 +311,17 @@
                         :close! (fn [_])}}
         next-frame! (fn [expected?]
                       (loop [attempt 0]
-                        (let [frame (.poll staged 2 TimeUnit/SECONDS)]
+                        (let [started (System/nanoTime)
+                              frame (.poll staged 2 TimeUnit/SECONDS)]
                           (cond
                             (and frame (expected? frame)) frame
                             (or (nil? frame) (= 15 attempt))
-                            (throw (ex-info "Expected captured display projection" {:frame frame}))
+                            (throw (ex-info "Expected captured display projection"
+                                            {:frame frame :poll-attempt (inc attempt)
+                                             :poll-elapsed-ms (/ (- (System/nanoTime) started) 1.0e6)
+                                             :display-worker (when-let [handle @display-handle]
+                                                               (select-keys ((:status! transport) handle)
+                                                                            [:status :submitted :captured :dropped :error]))}))
                             :else (recur (inc attempt))))))]
     (try
       (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
