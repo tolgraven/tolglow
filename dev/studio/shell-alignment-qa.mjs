@@ -67,6 +67,31 @@ async function scrollToEnd(page, {box, scrollWidth}) {
   } finally { await cdp.detach(); }
 }
 
+async function verifyCueGridScroll(page, id) {
+  const grid = page.locator('.cue-grid-scroll');
+  const documentPosition = () => page.evaluate(() => [scrollX, scrollY, document.documentElement.scrollWidth]);
+  const [, originalTop] = await documentPosition();
+  await grid.scrollIntoViewIfNeeded();
+  const before = await documentPosition();
+  const box = await grid.boundingBox();
+  const scrollWidth = await grid.evaluate(element => element.scrollWidth);
+  await page.mouse.move(box.x + box.width / 2, box.y + 28);
+  await page.mouse.wheel(scrollWidth, 0);
+  await page.waitForFunction(() => {
+    const grid = document.querySelector('.cue-grid-scroll');
+    const pad = grid.querySelector('.cue-cell[data-x="7"][data-y="0"]');
+    const rail = grid.getBoundingClientRect();
+    const box = pad.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return grid.scrollLeft > 0 && box.left >= rail.left - 1 && box.right <= rail.right + 1 && pad.contains(hit);
+  }, null, {timeout: 4000});
+  assert.deepEqual(await documentPosition(), before, id + ' cue scroll stays inside the grid');
+  await grid.evaluate((element, top) => {
+    element.scrollLeft = 0;
+    scrollTo(0, top);
+  }, originalTop);
+}
+
 async function verifyPhoneNavigation(page, id, report) {
   const nav = page.getByRole('navigation', {name: 'Studio views'});
   const perform = nav.getByRole('link', {name: 'Perform', exact: true});
@@ -140,6 +165,8 @@ async function verify(page, id, width) {
   assert.equal(report.firstRow.length, 8);
   if (width >= 390) {
     assert.ok(report.firstRow.every(pad => pad.left >= 0 && pad.right <= width), id + ' visible pads');
+  } else {
+    await verifyCueGridScroll(page, id);
   }
   assert.equal(report.links.length, 8);
   for (const [index, {mask, name, size, box, text}] of report.links.entries()) {
