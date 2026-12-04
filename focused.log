@@ -1,0 +1,49 @@
+Picked up JAVA_TOOL_OPTIONS: -Xmx1000m -XX:ActiveProcessorCount=2
+Picked up JAVA_TOOL_OPTIONS: -Xmx1000m -XX:ActiveProcessorCount=2
+
+lein test tolglow.studio.section-reference-host-test
+
+lein test tolglow.integrations.reference-position-test
+
+lein test tolglow.integrations.track-profile-test
+
+lein test tolglow.integrations.section-patterns-test
+
+lein test tolglow.timeline-test
+Dec 04, 2026 5:11:33 AM tolglow.effects.faults$create$fn__66524 invoke
+WARNING: {:epoch 0, :event-id "nothing", :run 4, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "nothing", :time-ms 1125, :step 0, :message "No current target matches this scheduled action"}
+2026-12-04T05:11:34.943Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-04T05:11:35.043Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@2daedf22{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@40cce7ba{STARTED}}
+2026-12-04T05:11:35.052Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@57bb198c{HTTP/1.1, (http/1.1)}{127.0.0.1:33019}
+2026-12-04T05:11:35.053Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@17854625{STARTING}[12.1.14,sto=0] @112ms
+2026-12-04T05:11:35.855Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@17854625{STOPPING}[12.1.14,sto=0]
+2026-12-04T05:11:35.865Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@57bb198c{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-04T05:11:35.974Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-04T05:11:36.001Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@2c9bd843{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@7ad84260{STARTED}}
+2026-12-04T05:11:36.003Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@7b07be15{HTTP/1.1, (http/1.1)}{127.0.0.1:39181}
+2026-12-04T05:11:36.004Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@3a96dc38{STARTING}[12.1.14,sto=0] @30ms
+Dec 04, 2026 5:11:36 AM tolglow.studio.query_stream$open_lease invokeStatic
+WARNING: Could not open Studio query :timeline/view
+clojure.lang.ExceptionInfo: A timeline window needs one positive 32-bit count in :bars or :phrases {:options {:bars 0}}
+	at tolglow.timeline$options.invokeStatic(timeline.clj:53)
+	at tolglow.timeline$options.invoke(timeline.clj:46)
+	at tolglow.studio$bind_BANG_$fn__83082$fn__83112.invoke(studio.clj:78)
+	at tolglow.studio.query_stream$open_lease.invokeStatic(query_stream.clj:557)
+	at tolglow.studio.query_stream$open_lease.invoke(query_stream.clj:554)
+	at tolglow.studio.query_stream$acquire_current_BANG_.invokeStatic(query_stream.clj:611)
+	at tolglow.studio.query_stream$acquire_current_BANG_.invoke(query_stream.clj:606)
+	at tolglow.studio.query_stream$reconcile_current_BANG_.invokeStatic(query_stream.clj:643)
+	at tolglow.studio.query_stream$reconcile_current_BANG_.invoke(query_stream.clj:624)
+	at tolglow.studio.state_stream$deliver_latest_BANG_.invokeStatic(state_stream.clj:213)
+	at tolglow.studio.state_stream$deliver_latest_BANG_.invoke(state_stream.clj:208)
+	at tolglow.studio.state_stream$run_worker.invokeStatic(state_stream.clj:246)
+	at tolglow.studio.state_stream$run_worker.invoke(state_stream.clj:241)
+	at tolglow.studio.state_stream$create$fn__82110$fn__82112.invoke(state_stream.clj:266)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
+
+2026-12-04T05:11:36.247Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@3a96dc38{STOPPING}[12.1.14,sto=0]
+2026-12-04T05:11:36.252Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@7b07be15{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+
+Ran 47 tests containing 764 assertions.
+0 failures, 0 errors.

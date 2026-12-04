@@ -1,0 +1,22 @@
+
+> tolglow-studio@0.1.0 studio:build
+> npm run preview:build && node js/compute/build.mjs && shadow-cljs release studio compute-worker
+
+
+> tolglow-studio@0.1.0 preview:build
+> node js/preview/build.mjs
+
+
+  resources/studio/preview.js         814.8kb
+  resources/studio/preview-worker.js  800.7kb
+  resources/studio/airplay.js         185.0kb
+
+⚡ Done in 853ms
+shadow-cljs - config: /dev/shm/tolglow-514-profiles-final/release/shadow-cljs.edn
+shadow-cljs - running: lein with-profile +cljs run -m shadow.cljs.devtools.cli --npm release studio compute-worker
+Picked up JAVA_TOOL_OPTIONS: -Xmx1400m -XX:ActiveProcessorCount=2
+Picked up JAVA_TOOL_OPTIONS: -Xmx1400m -XX:ActiveProcessorCount=2
+[:studio] Compiling ...
+[:studio] Build completed. (305 files, 218 compiled, 0 warnings, 158.48s)
+[:compute-worker] Compiling ...
+[:compute-worker] Build completed. (66 files, 12 compiled, 0 warnings, 12.82s)

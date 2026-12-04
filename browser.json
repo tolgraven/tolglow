@@ -1,0 +1,36 @@
+{
+  "chromium": "156.0.8078.79",
+  "viewports": [
+    {
+      "width": 1440,
+      "height": 900,
+      "hasTouch": false,
+      "cardWidth": 615,
+      "selectHeight": 44,
+      "applyHeight": 44
+    },
+    {
+      "width": 820,
+      "height": 1180,
+      "hasTouch": true,
+      "cardWidth": 708,
+      "selectHeight": 44,
+      "applyHeight": 44
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "hasTouch": true,
+      "cardWidth": 374,
+      "selectHeight": 44,
+      "applyHeight": 44
+    }
+  ],
+  "matchedSections": [
+    "B",
+    "A"
+  ],
+  "replSelectionSupersededLocalDraft": true,
+  "reappliedAfterRestore": true,
+  "errors": []
+}
