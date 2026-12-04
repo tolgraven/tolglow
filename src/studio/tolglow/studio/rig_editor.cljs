@@ -585,7 +585,7 @@
                              :calibration-target (get-in state [:calibration :target])
                              :calibration-points (mapv :target (get-in state [:calibration :samples]))))
           projection (merge (select-keys state [:tool :plane :plane-value :snap]) tool-data)
-          show (assoc (or (:server-presentation db) (:show db)) :rig rig :editor projection)]
+          show (assoc (or (:server-presentation db) (:show db)) :editor projection)]
     [:section.panel.rig-editor {:aria-label "Three dimensional rig and movement editor" :data-tool (:tool state)}
      [:div.panel-top [:span.section-label "Rig editor"] [:span.small.muted (if (get-in db [:ui :rig-dirty?]) "Unsaved rig draft" "Rig saved")]]
      [:div.rig-editor-toolbar
@@ -598,7 +598,7 @@
        [:button.button {:on-click #(dispatch! [:rig-editor/cancel])} "Discard draft"]]]
      [:div.rig-editor-layout
       [:div.rig-editor-scene
-       [spatial-preview/scene (interop/room-input show) (get-in db [:server-projection :view :settings :spatial])]
+       [spatial-preview/scene (interop/room-input show rig) (get-in db [:server-projection :view :settings :spatial])]
        [camera/controls]
        [:div.rig-view-controls
         [:label "Camera view" [:select {:aria-label "Rig camera view" :value (get-in db [:ui :preview-settings :camera] "audience")

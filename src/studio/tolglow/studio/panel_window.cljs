@@ -115,7 +115,7 @@
             update! (fn [_]
                       (when (current? id generation)
                         (socket/present-queries! surface (when-not (.-hidden doc)
-                                                           #{[:spatial/scene] [:run-signals/status]}))))]
+                                                           (conj socket/room-queries [:run-signals/status])))))]
         (.addEventListener doc "visibilitychange" update! options)
         (update! nil))
       (socket/present-preview! surface true))))

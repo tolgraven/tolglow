@@ -5,6 +5,7 @@
             [tolglow.studio.frame-stream :as frame-stream]
             [tolglow.studio.observations :as observations]
             [tolglow.studio.projection :as projection]
+            [tolglow.studio.state-socket :as state-socket]
             [tolglow.transit :as transit]
             [reagent.core :as r]
             [re-frame.core :as rf]))
@@ -109,9 +110,15 @@
   "The structural part of a show that a Room renders. Frame clocks, fixture
   and audition values, master, blackout, cut intents and atmosphere arrive on
   the :room frame lane at their exact token instead, so a show frame does not
-  change this value or render the Room component."
-  [show]
-  (when show (select-keys show room-keys)))
+  change this value or render the Room component. A draft retains the source
+  fixture order of the committed frame alongside its own geometry."
+  ([show]
+   (when show (select-keys show room-keys)))
+  ([show draft]
+   (when-let [input (room-input show)]
+     (let [committed (get-in input [:rig :fixtures])]
+       (cond-> (assoc input :rig draft)
+         (not= committed (:fixtures draft)) (assoc :committed-fixtures committed))))))
 
 (defn consistent?
   "Whether a lane frame belongs to the same server show and revision as the
@@ -128,6 +135,18 @@
   [owner lane-frame]
   (let [{:keys [values audition]} (:value lane-frame)]
     (if (and audition (= :perform owner)) audition values)))
+
+(defn room-pixels
+  "Use the packed query result only for its matching live Room frame."
+  [owner lane-frame]
+  (when-not (and (= :perform owner) (get-in lane-frame [:value :audition]))
+    (let [remote (frame-stream/baseline :remote)
+          {:keys [value stale]} (get-in remote [:value :results [:room/pixels]])]
+      (when (and value (not stale) (= (:token lane-frame) (:token remote))
+                 (= (:frame-number lane-frame) (:frame-number value))
+                 (= (:revision lane-frame) (:revision value))
+                 (= (select-keys (:identity lane-frame) [:show-id :epoch]) (select-keys value [:show-id :epoch])))
+        (js-obj "rgba" (:rgba value) "shutters" (:shutters value))))))
 
 (defn room-feed
   "Own one Room's consumer of the :room frame lane. (deliver! input lane-frame)
@@ -230,6 +249,15 @@
       (aset this "laneValues" converted)
       converted)))
 
+(defn- draft-pixels! [this committed target pixels values]
+  (let [{old-committed :committed old-target :target :keys [js-committed project]} (aget this "draftPixels")]
+    (if (and project (identical? old-committed committed) (identical? old-target target))
+      (project pixels values)
+      (let [source (if (identical? old-committed committed) js-committed (preview-data committed))
+            project ((aget this "draftPixelProjector") source target)]
+        (aset this "draftPixels" {:committed committed :target target :js-committed source :project project})
+        (project pixels values)))))
+
 (defn- update-preview! [this engine show lane-frame owner]
   ;; Preserve the shared rig across frame updates, including worker transfers.
   (let [rig (:rig show)
@@ -261,6 +289,11 @@
     (aset frame "rig" js-rig)
     (let [output (preview-output {:output (cond-> {} (some? (:atmosphere lane-frame)) (assoc :atmosphere (:atmosphere lane-frame)))})]
       (when values (aset output "values" values))
+      (when-let [packed (room-pixels owner lane-frame)]
+        (when-let [pixels (if (contains? show :committed-fixtures)
+                            (draft-pixels! this (:committed-fixtures show) (some-> js-rig (aget "fixtures")) packed values)
+                            packed)]
+          (aset output "pixels" pixels)))
       (aset frame "output" output))
     (aset frame "cut?" (boolean (or (:cut? lane-frame)
                                     (some #(#{"effect/reloaded" "instance/finished" :effect/reloaded :instance/finished}
@@ -344,6 +377,12 @@
                          (let [active? (boolean (.-detail event))]
                            (when-not active? ((:clear! cadence)))
                            ;; Frames pause on the same gates as the GPU.
+                           (if active?
+                             (when-not (aget this "pixelQueryRelease")
+                               (aset this "pixelQueryRelease" (state-socket/retain-query! [:room/pixels])))
+                             (when-let [release! (aget this "pixelQueryRelease")]
+                               (release!)
+                               (aset this "pixelQueryRelease" nil)))
                            (feed-activity! (aget this "feed") active?)
                            (when changed (changed active?))))]
            (aset this "bitmapCadence" cadence)
@@ -367,6 +406,7 @@
                                                           #js [(.querySelector root "canvas")
                                                                (.querySelector root ".preview-status")])]
                           (aset this "engine" engine)
+                          (aset this "draftPixelProjector" (aget module "draftPixelProjector"))
                           (when (aget this "foreign") (external-window! this (.querySelector root "canvas")))
                           (swap! engines assoc-in [:previews owner] engine)
                           (when (fn? (aget engine "onNavigationChange"))
@@ -390,6 +430,7 @@
      (fn [this]
        (aset this "alive" false)
        (feed-stop! (aget this "feed"))
+       (when-let [release! (aget this "pixelQueryRelease")] (release!))
        (when-let [unsubscribe (aget this "navigation-unsubscribe")] (unsubscribe))
        (when-let [handler (aget this "fullscreen-handler")]
          (.removeEventListener js/document "fullscreenchange" handler)

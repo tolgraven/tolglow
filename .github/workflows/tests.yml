@@ -139,6 +139,7 @@ jobs:
         run: |
           npm run studio:test
           npm run studio:build
+          git diff --exit-code --stat HEAD -- resources/studio/airplay.js resources/studio/preview.js resources/studio/preview-worker.js
       - name: Check compact cue controls and Studio navigation across viewports
         id: layouts
         working-directory: tolglow
