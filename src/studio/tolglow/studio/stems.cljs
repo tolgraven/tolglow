@@ -51,8 +51,6 @@
 
 (defn- edit! [path value] (rf/dispatch-sync [:connections/edit path value]))
 
-(defn- show-identity [db] {:runtime-id (get-in db [:show :runtime-id]) :expected-epoch (get-in db [:show :epoch])})
-
 (defn current-spec
   "The running patch exactly as saved: the projection's EDN source keeps
   keyword identities that the JSON view turns into text."
@@ -60,42 +58,58 @@
   (when-let [source (get-in db [:show :patch :source])]
     (try (reader/read-string source) (catch :default _ nil))))
 
-(rf/reg-event-fx :stems/load-subscribers
-  (fn [_ _] {:subscribers/http {:ok [:stems/subscribers] :fail [:stems/failed]}}))
-
-(rf/reg-event-db :stems/subscribers
-  (fn [db [_ catalog]] (-> db (assoc-in [:stems :subscribers] (vec (:subscribers catalog))) (update :stems dissoc :error))))
-
-(rf/reg-event-db :stems/failed
-  (fn [db [_ message]] (-> db (assoc-in [:stems :error] (events/error-message message)) (update :stems dissoc :pending))))
-
-(rf/reg-event-fx :stems/route-onset
-  (fn [{:keys [db]} [_ stem cue-id]]
-    {:db (assoc-in db [:stems :pending] [stem :onset])
-     :subscribers/http {:body (merge (show-identity db)
-                                     {:op :save :subscriber (stem-routes/onset-subscriber (keyword stem) (keyword cue-id))})
-                        :ok [:stems/routed (str "Every " stem " onset now launches " cue-id ".")] :fail [:stems/failed]}}))
-
-(rf/reg-event-fx :stems/unroute-onset
-  (fn [{:keys [db]} [_ subscriber-id]]
-    {:subscribers/http {:body (merge (show-identity db) {:op :remove :id (keyword (wire subscriber-id))})
-                        :ok [:stems/routed (str "Removed " (wire subscriber-id) ".")] :fail [:stems/failed]}}))
-
-(defn- patch-owner [db]
+(defn- show-owner [db]
   (projection/identity-of (or (get-in db [:server-projection :view]) (:show db))))
 
-(def ^:private patch-route-path [:stems :patch-route])
+(defn- owned-edit [db route]
+  (let [edit (get-in db [:stems route])]
+    (when (= (:owner edit) (show-owner db)) edit)))
 
-(defn- current-patch-route [db]
-  (let [route (get-in db patch-route-path)]
-    (when (= (:owner route) (patch-owner db)) route)))
+(defn- subscriber-definitions [db]
+  (get-in db [:server-projection :view :event-subscribers :subscribers] []))
+
+(defn- onset-ready? [db]
+  (and (get-in db [:connection :connected?]) (not (:awaiting-full? db))
+       (map? (get-in db [:server-projection :view :event-subscribers]))
+       (vector? (subscriber-definitions db))))
+
+(defn- edit-onset [{:keys [db unique]} owner operation notice]
+  (when (and (= owner (show-owner db)) (onset-ready? db)
+             (nil? (:request-id (owned-edit db :onset-route))))
+    (let [request {:owner owner :request-id unique}]
+      {:db (assoc-in db [:stems :onset-route] request)
+       :subscribers/http {:body (assoc operation :runtime-id (:runtime-id owner) :expected-epoch (:epoch owner))
+                          :ok [:stems/onset-result request notice]
+                          :fail [:stems/onset-result request nil]}})))
+
+(rf/reg-event-fx :stems/route-onset [(rf/inject-cofx :studio/unique)]
+  (fn [coeffects [_ owner stem cue-id]]
+    (edit-onset coeffects owner {:op :save :subscriber (stem-routes/onset-subscriber (keyword stem) (keyword cue-id))}
+                (str "Every " stem " onset now launches " cue-id "."))))
+
+(rf/reg-event-fx :stems/unroute-onset [(rf/inject-cofx :studio/unique)]
+  (fn [coeffects [_ owner subscriber]]
+    (when-let [id (:id subscriber)]
+      (edit-onset coeffects owner {:op :remove :id id :expected-subscriber subscriber}
+                  (str "Removed " (wire id) ".")))))
+
+(rf/reg-event-fx :stems/onset-result
+  (fn [{:keys [db]} [_ request notice reply]]
+    (when (and request (= request (owned-edit db :onset-route)))
+      (let [finished {:owner (:owner request)}
+            accepted? (and notice (= :accepted (:status reply)))]
+        (cond-> {:db (assoc-in db [:stems :onset-route]
+                               (if accepted? (assoc finished :notice notice)
+                                   (assoc finished :error (events/error-message reply))))}
+          (and (not accepted?) (:stream-id db) (onset-ready? db))
+          (assoc :studio/stream-reply [(:stream-id db) {:op :resync}]))))))
 
 (defn- save-stem-patch [{:keys [db unique]} build-spec notice]
-  (let [owner (patch-owner db)]
-    (when-not (or (get-in db [:stems :pending]) (:request-id (current-patch-route db)))
+  (let [owner (show-owner db)]
+    (when-not (or (:request-id (owned-edit db :onset-route)) (:request-id (owned-edit db :patch-route)))
       (let [request {:owner owner :request-id unique}
             spec (build-spec (current-spec db))]
-        {:db (assoc-in db patch-route-path request)
+        {:db (assoc-in db [:stems :patch-route] request)
          :studio/http {:path "/api/patch/save"
                        :body {:runtime-id (:runtime-id owner) :expected-epoch (:epoch owner)
                               :source (pr-str spec) :enable? true}
@@ -117,28 +131,24 @@
 
 (rf/reg-event-db :stems/route-result
   (fn [db [_ request notice reply]]
-    (if (and request (= request (current-patch-route db)))
+    (if (and request (= request (owned-edit db :patch-route)))
       (let [finished {:owner (:owner request)}]
-        (assoc-in db patch-route-path
+        (assoc-in db [:stems :patch-route]
                   (if (and notice (contains? #{:accepted "accepted"} (:status reply)))
                     (assoc finished :notice notice)
                     (assoc finished :error (events/error-message reply)))))
       db)))
 
-(rf/reg-event-fx :stems/routed
-  (fn [{:keys [db]} [_ notice]]
-    {:db (-> db (assoc-in [:stems :notice] notice) (update :stems dissoc :pending :error))
-     :dispatch [:stems/load-subscribers]}))
-
-(rf/reg-sub :stems/state (fn [db _] (:stems db)))
-
 (rf/reg-sub :stems/show
   (fn [db _]
-    {:show (:show db) :knobs (patchbay/knob-options db) :spec (current-spec db) :patch-route (current-patch-route db)}))
+    {:show (:show db) :knobs (patchbay/knob-options db) :spec (current-spec db)
+     :subscriber-definitions (subscriber-definitions db)
+     :onset {:owner (show-owner db) :ready? (onset-ready? db) :edit (owned-edit db :onset-route)}
+     :patch-route (owned-edit db :patch-route)}))
 
 (defn- level-text [level-db] (if (number? level-db) (str (.toFixed level-db 1) " dB") "—"))
 
-(defn- route-lines [cues knobs {:keys [onsets ports]}]
+(defn- route-lines [cues knobs {:keys [onsets ports]} {:keys [owner ready? edit by-id]}]
   (let [cue-name (fn [id] (or (some #(when (= (wire id) (wire (:id %))) (:name %)) cues) (wire id)))
         knob-name (fn [id] (or (some #(when (= id (:id %)) (:label %)) knobs) (wire id)))]
     (concat
@@ -148,7 +158,8 @@
        [:li.stem-route {:data-kind "onset"}
         [:span (str "Onset → launch " (str/join ", " (map cue-name (:ids select))) (when-not enabled? " · disabled"))]
         [:button.icon-button {:type "button" :aria-label (str "Remove " (wire subscriber-id))
-                              :on-click #(rf/dispatch [:stems/unroute-onset subscriber-id])} "×"]])
+                              :disabled (or (not ready?) (:request-id edit))
+                              :on-click #(rf/dispatch [:stems/unroute-onset owner (get by-id subscriber-id)])} "×"]])
      (for [{:keys [route-id feature cue-id param knob-id]} ports]
        ^{:key (str "port-" (pr-str route-id))}
        [:li.stem-route {:data-kind (if knob-id "knob" "level")}
@@ -156,9 +167,9 @@
                     (if knob-id (str "knob " (knob-name knob-id))
                         (str (cue-name cue-id) " · " (wire param))))]]))))
 
-(defn- route-form [stem show knobs busy?]
+(defn- route-form [stem show knobs busy? onset]
   (let [choice (r/atom {:cue "" :param "" :knob ""})]
-    (fn [stem show knobs busy?]
+    (fn [stem show knobs busy? {:keys [owner ready?]}]
       (let [{:keys [cue param knob]} @choice
             params (patchbay/parameter-options show cue)]
         [:div.stem-route-form
@@ -166,8 +177,8 @@
           [:select {:aria-label (str stem " cue") :value cue :on-change #(swap! choice assoc :cue (text %) :param "")}
            [:option {:value ""} "Choose a cue"]
            (for [c (:cues show)] ^{:key (wire (:id c))} [:option {:value (wire (:id c))} (or (:name c) (wire (:id c)))])]]
-         [:button.button {:type "button" :disabled (or busy? (str/blank? cue))
-                          :on-click #(rf/dispatch [:stems/route-onset stem cue])} "Launch on onset"]
+         [:button.button {:type "button" :disabled (or busy? (not ready?) (str/blank? cue))
+                          :on-click #(rf/dispatch [:stems/route-onset owner stem cue])} "Launch on onset"]
          [:label [:span "Parameter"]
           [:select {:aria-label (str stem " parameter") :value param :disabled (str/blank? cue)
                     :on-change #(swap! choice assoc :param (text %))}
@@ -199,7 +210,7 @@
       :component-will-unmount (fn [_] (some-> @timer js/clearTimeout))
       :reagent-render (fn [_count] [:i.stem-onset {:class (when @lit? "lit") :aria-hidden true}])})))
 
-(defn- stem-card [{:keys [id channel preset]} feature routes show knobs busy?]
+(defn- stem-card [{:keys [id channel preset]} feature routes show knobs busy? onset]
   (let [count (:onset-count feature)
         stem (wire id) level (max 0 (min 1 (or (:level feature) 0)))]
     [:article.stem-card {:aria-label (str "Stem " stem)}
@@ -219,9 +230,9 @@
                                        "—")]]
       [:div [:small "Last onset"] [:strong (if (number? (:last-onset-beat feature))
                                              (str "beat " (.toFixed (:last-onset-beat feature) 2)) "—")]]]
-     (let [lines (route-lines (:cues show) knobs routes)]
+     (let [lines (route-lines (:cues show) knobs routes onset)]
        (if (seq lines) [:ul.stem-routes lines] [:p.small.muted "Not routed yet."]))
-     [route-form stem show knobs busy?]]))
+     [route-form stem show knobs busy? onset]]))
 
 (defn- editor [s width running?]
   (let [rows (get-in s [:audio-form :stems] [])
@@ -245,36 +256,31 @@
                                              (conj (vec rows) {:id "" :channel (str (min (max 1 width) (inc (count rows)))) :preset "full"}))}
       "+ Add stem"]]))
 
-(def panel
-  (r/create-class
-   {:display-name "InstrumentStems"
-    :component-did-mount (fn [_] (rf/dispatch [:stems/load-subscribers]))
-    :reagent-render
-    (fn [s]
-      (let [{:keys [subscribers pending error notice]} @(rf/subscribe [:stems/state])
-            {:keys [show knobs spec patch-route]} @(rf/subscribe [:stems/show])
-            audio (:audio s) running? (contains? #{"starting" "running" "stopping"} (:state audio))
-            width (js/Number (get-in s [:audio-form :channels]))
-            configured (get-in audio [:config :stems])
-            ;; Stem levels change on every frame; they arrive on the :connections lane.
-            features (get-in (or (:audio-features @(rf/subscribe [:connections/live])) (:features audio)) [:stems])
-            routes (stem-routes/routes subscribers spec)
-            feature-of (fn [id] (or (get features (keyword (wire id))) (get features (wire id))))]
-        [:details.stem-panel {:open (boolean (or (seq configured) (seq (get-in s [:audio-form :stems]))))}
-         [:summary [:span.section-label "INSTRUMENT STEMS"]
-          [:span.small.muted (if (seq configured) (str (count configured) " stems from this capture") "Name channels of a multichannel input")]]
-         [:p.small.muted "Each stem reads one channel: its onsets can launch cues and its level can drive a parameter. While the transport is stopped, stems launch nothing and their routes hold."]
-         ;; Stems are part of the capture configuration: edit them while stopped.
-         (if (and running? (seq configured))
-           [:p.small.muted "Stop capture to rename stems or change their channels."]
-           [editor s width running?])
-         (when (and running? (seq configured))
-           [:div.stem-cards
-            (for [stem configured]
-              ^{:key (wire (:id stem))}
-              [stem-card stem (feature-of (:id stem)) (get routes (keyword (wire (:id stem)))) show knobs
-               (or pending (:request-id patch-route))])])
-         (when error [:p.connection-error {:role "alert"} error])
-         (when notice [:p.small {:role "status"} notice])
-         (when-let [error (:error patch-route)] [:p.connection-error {:role "alert"} error])
-         (when-let [notice (:notice patch-route)] [:p.small {:role "status"} notice])]))}))
+(defn panel [s]
+  (let [{:keys [show knobs spec subscriber-definitions onset patch-route]} @(rf/subscribe [:stems/show])
+        onset (assoc onset :by-id (into {} (map (juxt :id identity)) subscriber-definitions))
+        audio (:audio s) running? (contains? #{"starting" "running" "stopping"} (:state audio))
+        width (js/Number (get-in s [:audio-form :channels]))
+        configured (get-in audio [:config :stems])
+        ;; Stem levels change on every frame; they arrive on the :connections lane.
+        features (get-in (or (:audio-features @(rf/subscribe [:connections/live])) (:features audio)) [:stems])
+        routes (stem-routes/routes subscriber-definitions spec)
+        feature-of (fn [id] (or (get features (keyword (wire id))) (get features (wire id))))]
+    [:details.stem-panel {:open (boolean (or (seq configured) (seq (get-in s [:audio-form :stems]))))}
+     [:summary [:span.section-label "INSTRUMENT STEMS"]
+      [:span.small.muted (if (seq configured) (str (count configured) " stems from this capture") "Name channels of a multichannel input")]]
+     [:p.small.muted "Each stem reads one channel: its onsets can launch cues and its level can drive a parameter. While the transport is stopped, stems launch nothing and their routes hold."]
+     ;; Stems are part of the capture configuration: edit them while stopped.
+     (if (and running? (seq configured))
+       [:p.small.muted "Stop capture to rename stems or change their channels."]
+       [editor s width running?])
+     (when (and running? (seq configured))
+       [:div.stem-cards
+        (for [stem configured]
+          ^{:key (wire (:id stem))}
+          [stem-card stem (feature-of (:id stem)) (get routes (keyword (wire (:id stem)))) show knobs
+           (or (get-in onset [:edit :request-id]) (:request-id patch-route)) onset])])
+     (when-let [error (get-in onset [:edit :error])] [:p.connection-error {:role "alert"} error])
+     (when-let [notice (get-in onset [:edit :notice])] [:p.small {:role "status"} notice])
+     (when-let [error (:error patch-route)] [:p.connection-error {:role "alert"} error])
+     (when-let [notice (:notice patch-route)] [:p.small {:role "status"} notice])]))
