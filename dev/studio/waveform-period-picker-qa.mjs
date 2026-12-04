@@ -154,7 +154,7 @@ async function conflictChecks() {
     const opened = await ownerLfo();
     if (!await grid.isVisible()) await summary.click();
     await cell(grid, /^1 beat ÷ 3 cycles /).click();
-    assert.equal(await periodInput.inputValue(), '1/3');
+    await until('the exact period to reach the draft', async () => (await periodInput.inputValue()) === '1/3');
     assert.deepEqual(await ownerLfo(), opened);
     if (operation === 'replace') await still(page, editor, 'conflict-01');
 
@@ -215,6 +215,7 @@ async function conflictChecks() {
         const current = await ownerLfo();
         return current.waveform === 'sine' && current.period.bars === 5;
       });
+      await until('the full update to settle in the editor', () => update.isEnabled());
       await alert.waitFor({state: 'hidden'});
       await summary.waitFor();
       pass('the current source still accepts a guarded multi-field update');
