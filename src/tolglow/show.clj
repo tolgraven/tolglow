@@ -2178,6 +2178,7 @@
                         :ack {:status :accepted :id (:id payload)}}
     :composition-run {:model (composition/start model (:id payload) time-ms (requester payload)) :ack {:status :accepted}}
     :composition-stop {:model (composition/stop model (:id payload) time-ms) :ack {:status :accepted}}
+    ;; Dependent on any held definition, so cleanup admits releases against the latest protection.
     :showcase-stop (showcase-timeline/stop-owned model payload time-ms command)
     :response
     (let [definition (assoc payload :enabled? true :state (envelope/initial-state
