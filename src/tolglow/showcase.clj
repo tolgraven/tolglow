@@ -4,9 +4,10 @@
   recorded 32-bar timeline at 128 BPM that plays on the beat-clock scheduler,
   and the 16-bar `after-hours` timeline for the cues mined from tolglow-web.
 
-  Run it with `lein run --config tolglow.showcase/config`. Output stays in the
-  preview unless the command line selects a physical sink. Loading this
-  namespace builds data and opens nothing.
+  Run it with `lein run --config tolglow.showcase/config` or select the second
+  timeline with `lein run --config tolglow.showcase/after-hours-config`.
+  Output stays in the preview unless the command line selects a physical sink.
+  Loading this namespace builds data and opens nothing.
 
   From a REPL:
 
@@ -328,7 +329,7 @@
 (defn- unhappy-outcomes
   "Scheduled events of this timeline that did not simply fire or complete."
   [prepared model]
-  (let [prefix (str (name (:id prepared)) "/")]
+  (let [prefix (str (get-in prepared [:source :session-id]) "/")]
     (into #{}
           (comp (filter #(and (string? (:event-id %)) (.startsWith ^String (:event-id %) prefix)
                               (not (#{:fired :completed} (:status %)))))
@@ -368,6 +369,26 @@
                  (update :accepted + (- (count done) (count rejected)))
                  (update :rejected into (map deref) rejected))))))
 
+(defn- start-player! [runtime {:keys [loop?] :as options} player-id]
+  (let [model (:model @(:state runtime))
+        prepared (timeline/playback (timeline/prepare (:timeline options timeline) model) player-id)
+        origin (double (:origin options (origin-for (get-in model [:transport :beat]))))
+        created (atom {:prepared prepared :loop? (boolean loop?) :state (timeline/start origin 0)
+                       :previous-beat nil :posted-pass nil :receipts [] :accepted 0 :rejected []
+                       :outcomes #{}})]
+    (:player (show/attach-observer!
+              runtime ::timeline
+              (fn []
+                ;; Post the first pass while registration still holds the owner lock.
+                (post-pass! runtime created origin 0)
+                {:player created
+                 :events! (fn [& _])
+                 :tracing? (constantly false)
+                 :frame! (fn [committed]
+                           (settle-receipts created)
+                           (on-frame! runtime created committed))
+                 :close! (fn [])})))))
+
 (defn play!
   "Play the timeline on a running or manually ticked show. Its scheduler events
   are posted at once and its direct commands follow frame by frame. It starts
@@ -376,24 +397,7 @@
   beat for timeline beat 0 that must not be behind the transport when the
   owner next runs. Returns the player. Starting twice returns the first player."
   ([runtime] (play! runtime {}))
-  ([runtime {:keys [loop?] :as options}]
-   (let [model (:model @(:state runtime))
-         prepared (timeline/prepare (:timeline options timeline) model)
-         origin (double (:origin options (origin-for (get-in model [:transport :beat]))))
-         created (atom {:prepared prepared :loop? (boolean loop?) :state (timeline/start origin 0)
-                        :previous-beat nil :posted-pass nil :receipts [] :accepted 0 :rejected []
-                        :outcomes #{}})
-         player (:player (show/attach-observer!
-                          runtime ::timeline
-                          (fn [] {:player created
-                                  :events! (fn [& _])
-                                  :tracing? (constantly false)
-                                  :frame! (fn [committed]
-                                            (settle-receipts created)
-                                            (on-frame! runtime created committed))
-                                  :close! (fn [])})))]
-     (when (identical? player created) (post-pass! runtime player origin 0))
-     player)))
+  ([runtime options] (start-player! runtime options (str (random-uuid)))))
 
 (defn status
   "Where the player is: timeline beat and bar, pass, the operations it has had
@@ -408,19 +412,17 @@
      :missed (:missed state []) :outcomes outcomes}))
 
 (defn stop!
-  "Detach the player, withdraw what it still has scheduled and release every
-  instance the timeline launched. Returns the final status."
+  "Detach this player and enqueue cleanup of its own schedule, ramps,
+  subscriber and cue launches. A stale player cannot stop its replacement.
+  Returns the player's status."
   [runtime player]
-  (show/detach-observer! runtime ::timeline)
-  (let [model (:model @(:state runtime))
-        source (timeline/source (get-in @player [:prepared :id]))]
-    (when (seq (filter :scheduled (get-in model [:event-subscribers :runs])))
-      (show/cancel-events! runtime {:posted-by source}))
-    (doseq [id (keys (:composition-runs model))]
-      (show/submit! runtime :composition-stop {:id id}))
-    (doseq [{:keys [id source]} (vals (:instances model))
-            :when (#{:timeline :composition} (:adapter source))]
-      (show/submit! runtime {:op :instance/end :instance-id id})))
+  (show/detach-observer! runtime ::timeline
+                         (fn [observer]
+                           (when (identical? player (:player observer))
+                             (let [reply (show/submit! runtime :showcase-stop
+                                                       (select-keys (:prepared @player) [:source :subscriber-ids]))]
+                               (swap! player update :receipts conj reply)
+                               (not (and (realized? reply) (= :rejected (:status @reply))))))))
   (status player))
 
 ;; --------------------------------------------------------------------- replay
@@ -455,7 +457,7 @@
          runtime (show/create-runtime {:model (model {:seed seed}) :workspace-options nil
                                        :worker-timeout-ms 60000 :sink (capture-sink frames)})]
      (try
-       (let [player (play! runtime {:timeline source :origin 0.0})
+       (let [player (start-player! runtime {:timeline source :origin 0.0} nil)
              kept (loop [t 0 kept []]
                     (if (> t (+ (* last-bar bar-ms) frame-ms))
                       kept
@@ -483,7 +485,7 @@
                    (throw (ex-info "Unknown showcase timeline" {:timeline timeline :known (set (keys timelines))})))
         player (when autoplay (play! runtime {:timeline source :loop? loop}))]
     {:value {:player player}
-     :stop! (fn [] (show/detach-observer! runtime ::timeline))}))
+     :stop! (fn [] (when player (stop! runtime player)))}))
 
 (def config
   "Application config for `lein run --config tolglow.showcase/config`. The
@@ -495,3 +497,7 @@
              :showcase-timeline {:enabled true :autoplay true :loop true})
       (assoc-in [:init :search-in-namespaces] ['tolglow.showcase])
       (update-in [:init :post] conj :showcase-timeline)))
+
+(def after-hours-config
+  "Application config for the showcase with the After hours timeline."
+  (assoc-in config [:showcase-timeline :timeline] :after-hours))

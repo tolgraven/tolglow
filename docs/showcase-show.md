@@ -20,11 +20,11 @@ time from a seed. It was built for
 ## Run it
 
 ```
-lein run --config tolglow.showcase/config
-lein run --config tolglow.showcase/config --port 4201
+lein run --config tolglow.showcase/config              # First light
+lein run --config tolglow.showcase/after-hours-config  # After hours
 ```
 
-The config is the shipped `resources/tolglow.edn` with the showcase model and a
+Both configs use the shipped `resources/tolglow.edn` with the showcase model and a
 `:showcase-timeline` post module. It starts a 40 Hz preview show and serves
 Studio on 127.0.0.1 (port 8500 unless `--port` is given). No physical output is
 selected. The timeline starts on the next bar line and loops. Open Studio, choose
@@ -33,8 +33,7 @@ the timeline's upcoming events and running ramps.
 
 Start options are the ordinary ones in [Starting a show](application-startup.md).
 To load the show without autoplay, set `[:showcase-timeline :autoplay]` to
-`false` in a copy of the config. To autoplay the second timeline, set
-`[:showcase-timeline :timeline]` to `:after-hours`.
+`false` in a copy of either config.
 
 ## Play it from the REPL
 
@@ -56,8 +55,12 @@ observer for the rest. It starts on the next bar line at least two beats ahead.
 `:origin` sets an explicit transport beat for bar 0. `status` reports rejected
 operations, binds that never found their cue in `:missed`, and in `:outcomes`
 any scheduled event that was rejected, missed or cancelled. `stop!` withdraws
-what the timeline still has scheduled, stops its macros and ends the instances
-it launched.
+that player's upcoming events and active ramps, stops its macros, removes its
+event subscribers and ends its cue instances. A ramp holds the value reached
+at cancellation. Other operator work stays active. Use the returned player
+when stopping a timeline. An earlier player cannot stop a replacement. If the
+owner refuses any of the cleanup, `showcase/status` lists those operations
+under `:rejected`.
 
 With the application running, the runtime is the `:show` module and the
 player is under `:player` in the `:showcase-timeline` module value.
@@ -257,8 +260,9 @@ Each event is `{:at {:bar n :beat b} :op …}` in the scheduler's vocabulary:
 `timeline/prepare` routes the events:
 
 - **Scheduler.** 67 events become `:schedule/post` batches at absolute beats
-  with event IDs `first-light/<pass>/<index>`. The show owner fires them and
-  plays the ramps.
+  with event IDs `first-light/<player>/<pass>/<index>` for a live player.
+  A private replay uses `first-light/<pass>/<index>`. The show owner fires
+  the events and plays the ramps.
 - **Direct.** 21 events are submitted from the frame observer one frame
   before their beat: waveform binds, subscriber save and remove, and the launch
   and end of `:rolling-volume`. The scheduler has no action for the first two.
@@ -289,6 +293,21 @@ cues running at given bars, and `tolglow.showcase-cues-test` pins the
 after-hours timeline. Update them with intentional changes.
 
 ## Capture the Room
+
+Both timelines have Room stills, clips and render metadata on their evidence
+branches. The archived clips replay capture-only output from seed 656, rendered
+at 1920 × 1080 and 40 fps in headless Chrome using ANGLE Metal on the M4 Pro.
+
+| First light | After hours |
+| --- | --- |
+| ![First light drop at bar 21.5 with saturated tubes and ribbon](https://github.com/tolgraven/tolglow/blob/1b02fdcb9be17dca559620be92ffd1a12fa1741a/showcase-show-656/review/after-bar-21_5.jpg?raw=true) | ![After hours searchlights, floor cones and tube chase at bar 2.6](https://github.com/tolgraven/tolglow/blob/28c98855ab81bc01c6aa4d729b6e3f60680f75a3/showcase-656-after-hours/after-hours-still-bar-2_6.png?raw=true) |
+| [18.8 s Room clip](https://github.com/tolgraven/tolglow/blob/aed79f0df6f5eca80a7ca20767474fc9e454e4bf/showcase-show-656/room-bars-16-26.mp4?raw=true) · [Stills and render metadata](https://github.com/tolgraven/tolglow/tree/media/showcase-show-656/showcase-show-656) | [19.7 s Room clip](https://github.com/tolgraven/tolglow/blob/28c98855ab81bc01c6aa4d729b6e3f60680f75a3/showcase-656-after-hours/after-hours-room.mp4?raw=true) · [Stills and render metadata](https://github.com/tolgraven/tolglow/tree/media/showcase-656/showcase-656-after-hours) |
+
+The First light clip was rendered at `2c6f9172`. The still above shows the
+drop after the pixel-colour update at `67e03148`.
+[Before and after renders](https://github.com/tolgraven/tolglow/tree/media/showcase-show-656-review/showcase-show-656/review)
+are available on the review branch. The After hours clip and still were rendered
+at `4ed925ab`, before the transport-phase adjustments in [#787](https://github.com/tolgraven/tolglow/pull/787).
 
 ```
 lein run -m tolglow.qa.showcase-capture target/showcase-clip 16 26

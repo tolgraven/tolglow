@@ -19,7 +19,8 @@
     (:cue-variation-pads?), the pads it shows are lit (knob looks by slot
     state, the other layouts by their colours) and turned off when it closes.
   - :capture-button id (#671): a captured, unbound User Mode button that runs
-    the host's :capture! once per press, outside the session lock.
+    the host's :capture! once per press, outside the session lock. In MPE
+    User Mode the button must be on a fixed channel outside the member channels.
   - :vector-encoders {:encoders [id ...] :buttons [id ...] :linger-ms n
     :leds {...}} (#813): touching an encoder bound ({:param k} in
     :encoder-bindings) to a ring, XY or XY+Z vector spreads its components
@@ -37,13 +38,15 @@
   channel picks the animation, note-off is black, button CC value is the
   brightness). That is unverified on Push 3 (#545 hardware checklist);
   :cue-grid {:leds {...}} and :pad-leds replace any part of default-leds."
-  (:require [afterglow.control.devices.push-3 :as push-3]
+  (:require [afterglow.control.codecs.push-3 :as codec]
+            [afterglow.control.devices.push-3 :as push-3]
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
+            [tolglow.surface.push-history :as history]
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.vector-encoders :as vectors]))
 
@@ -122,6 +125,44 @@
          (not (contains? #{:accent :shift temporary-encoder-modifier} id))
          (not (contains? factory-buttons (get captured id))))))
 
+(defn history-button!
+  "Use a free captured Undo by default. An explicit button may remap it, and false disables it."
+  [{:keys [history-button staged-cue-launch expression-mode capture-button cue-grid vector-encoders] :as options}]
+  (when-not (false? history-button)
+    (let [button (or history-button (:undo-button staged-cue-launch) :undo)
+          free? (and (keyword? button) (not= :mpe expression-mode) (free-button? options button)
+                     (not (or (= button capture-button) (= button (:cancel-button staged-cue-launch))
+                              (contains? (:buttons cue-grid) button) (some #{button} (:buttons vector-encoders)))))]
+      (when (and (some? history-button) (not free?))
+        (throw (ex-info "Push 3 history needs a free captured User Mode button in an aftertouch layout"
+                        {:push-3/error :invalid-history-button :history-button history-button})))
+      (when free? button))))
+
+(defn timeline-encoder!
+  "Use an unbound captured :tempo encoder, or a captured logical override."
+  [{:keys [layout encoder-bindings vector-encoders timeline-zoom-encoder expression-mode zone]}]
+  (when-not (false? timeline-zoom-encoder)
+    (let [id (or timeline-zoom-encoder :tempo)
+          address (get-in layout [:encoders id])
+          member? (and (= :mpe expression-mode) (some #{(:channel address)} (:member-channels zone)))
+          free? (and address (not member?)
+                     (not (contains? encoder-bindings id))
+                     (not (some #{id} (:encoders vector-encoders))))]
+      (when (and (some? timeline-zoom-encoder) (not free?))
+        (throw (ex-info "Push 3 timeline zoom needs a free captured User Mode encoder outside MPE member channels"
+                        {:push-3/error :invalid-timeline-encoder :timeline-zoom-encoder timeline-zoom-encoder})))
+      (when free? id))))
+
+(defn- bind-timeline-encoder [{:keys [encoder-bindings host-encoder] :as options} id]
+  (when (and (not (ifn? host-encoder)) (some #(= :host (:target %)) (vals encoder-bindings)))
+    (throw (ex-info "Existing Push 3 host bindings need a host encoder handler" {})))
+  (-> options
+      (assoc-in [:encoder-bindings id] {:target :host :control {:target ::timeline-zoom}})
+      (assoc :host-encoder (fn [control steps fine? model]
+                             (if (= ::timeline-zoom (:target control))
+                               (push/timeline-zoom-commands steps)
+                               (host-encoder control steps fine? model))))))
+
 (defn validate-options!
   "Check :cue-grid before any port opens: buttons are captured, unbound
   User Mode buttons mapped to cue-grid/actions, including a mode; the
@@ -147,12 +188,16 @@
 
 (defn validate-capture!
   "Check :capture-button before any port opens: a captured, unbound User
-  Mode button that no cue grid action uses."
-  [{:keys [capture-button cue-grid] :as options}]
+  Mode button that no cue grid action uses, on a fixed channel in MPE."
+  [{:keys [capture-button cue-grid expression-mode layout zone] :as options}]
   (when-not (and (free-button? options capture-button)
                  (not (contains? (:buttons cue-grid) capture-button)))
     (throw (ex-info "The Push 3 Capture button must be a captured, unbound User Mode button"
                     {:push-3/error :invalid-capture-button :capture-button capture-button})))
+  (let [channel (get-in layout [:buttons capture-button :channel])]
+    (when (and (= :mpe expression-mode) (some #{channel} (:member-channels zone)))
+      (throw (ex-info "The Push 3 Capture button must be on a fixed channel outside MPE member channels"
+                      {:push-3/error :invalid-capture-button :capture-button capture-button :channel channel}))))
   capture-button)
 
 (defn validate-vector-encoders!
@@ -367,13 +412,23 @@
 (defn with-capture-button
   "Claim one captured button: a press queues a host capture."
   [profile button]
-  (let [{:keys [input]} profile]
-    (assoc profile
-           :unique-command-prefix? true
-           :input (fn [state {:keys [type control-id pressed?] :as event} model envelope]
-                    (if (and (= :button type) (= button control-id))
-                      {:state (cond-> state pressed? (push/capture-press envelope))}
-                      (input state event model envelope))))))
+  (push/with-capture-button
+   profile
+   (fn [_ {:keys [type control-id pressed?]}]
+     (when (and (= :button type) (= button control-id))
+       pressed?))))
+
+(defn- with-mpe-capture-button [profile button layout]
+  (let [{:keys [channel controller] :as address} (get-in layout [:buttons button])
+        compiled (codec/compile-layout {:buttons {button address}})
+        status (bit-or 0xb0 channel)]
+    ;; The MPE profile receives raw bytes. Decode only the configured fixed
+    ;; button here and leave all other MIDI on the profile's normal path.
+    (push/with-capture-button
+     profile
+     (fn [_ bytes]
+       (when (and (= status (first bytes)) (= controller (second bytes)))
+         (:pressed? (codec/decode compiled bytes)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Vector takeover (#813)
@@ -539,6 +594,10 @@
       (some (:buttons state) explicit)
       (and (not (contains? button-bindings id)) (contains? (:buttons state) id)))))
 
+(defn- history-event [options button state {:keys [type control-id pressed?]}]
+  (when (and (= :button type) (= button control-id))
+    {:down? pressed? :redo? (staging-shift? options state)}))
+
 (defn- staging-event [{:keys [encoder-bindings layout staged-cue-launch vector-encoders] :as options}
                       state {:keys [type control-id gesture-key pressed? delta] :as event} _model]
   (let [shift? (boolean (staging-shift? options state))
@@ -578,10 +637,19 @@
   [options]
   (let [{:keys [buttons leds]} (when (:cue-grid options) (validate-options! options))
         capture (when (some? (:capture-button options)) (validate-capture! options))
+        mpe? (= :mpe (:expression-mode options))
         _ (validate-pad-leds! options)
         staging-config (staging-options! options)
-        vector-encoders (when (some? (:vector-encoders options)) (validate-vector-encoders! options))]
-    (cond-> (push/isolate own-keys (push-3/profile (dissoc options :vector-encoders :staged-cue-launch)))
+        vector-encoders (when (some? (:vector-encoders options)) (validate-vector-encoders! options))
+        history-button (history-button! options)
+        timeline-encoder (timeline-encoder! options)
+        reserved (into (hash-set (:capture-button options) history-button
+                                 (:cancel-button staging-config) (:undo-button staging-config))
+                       (concat (keys buttons) (:buttons vector-encoders)))
+        afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder)
+                                      (assoc :effect-selection-reserved-buttons reserved))
+                            timeline-encoder (bind-timeline-encoder timeline-encoder))]
+    (cond-> (push/isolate own-keys (push-3/profile afterglow-options))
       vector-encoders
       (with-vector-encoders (assoc (merge (select-keys options [:layout :encoder-bindings :button-bindings]) vector-encoders)
                                    :palette (:palette (merge default-leds (:pad-leds options)))))
@@ -590,12 +658,18 @@
                       :layout (:layout options) :buttons buttons :leds (merge default-leds leds)})
       (:pad-overlay options)
       (with-overlay-leds {:layout (:layout options) :leds (merge default-leds (:pad-leds options))})
-      capture
+      (and capture mpe?)
+      (with-mpe-capture-button capture (:layout options))
+      (and capture (not mpe?))
       (with-capture-button capture)
       staging-config
       (staging/with-staging (partial staging-event options)
                             {:grid (launch/grid options) :parameter-ids (staged-parameter-ids options)
-                             :requires-held-launch? (:requires-held-launch? options)}))))
+                             :requires-held-launch? (:requires-held-launch? options)})
+      history-button
+      (history/with-navigation (partial history-event options history-button)
+                               (partial button-message default-leds (get-in options [:layout :buttons history-button]))
+                               (= history-button (:undo-button staging-config))))))
 
 (def grid-state
   "This session's cue grid state: :mode, :source, :shown and held pads."

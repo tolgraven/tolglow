@@ -193,11 +193,12 @@ running. `(show/capture-action! rt :status {})` reports the running numbers.
 (show/capture-action! rt :smf {})    ; {:filename "tolglow-capture-1.mid" :bytes ..}
 ```
 
-Studio's **Connections → Capture** panel runs the same operation
-(`POST /api/capture/capture`), shows the summary and offers the last capture as
-a MIDI clip (`GET /api/capture/last.mid`). The MIDI layout is kept for the
-runtime's lifetime so later captures address the same pitches and controllers;
-it is not yet saved with the show.
+Studio's **Connections → Capture** panel runs the same operation and shows the
+summary. Its `POST /api/capture/capture` carries the tab's `runtime-id` and
+`expected-epoch`. If the show has changed, the request returns HTTP 409.
+The panel offers the last capture as a MIDI clip (`GET /api/capture/last.mid`).
+The MIDI layout stays with the runtime so later captures address the same
+pitches and controllers.
 
 **Clip encoding.** `tolglow.integrations.phrase-clip` allocates a layout once
 and keeps earlier allocations, so clips recorded earlier still address the
@@ -441,11 +442,12 @@ track once. One companion hosts either the launcher or Capture's cue track
   with `RackDevice.insert_chain` and `DrumChain.in_note` (both since Live
   12.3); on an older Live it is reported as `chain-creation-unavailable`.
   `DrumPad` has no colour setter and its name is read-only, so nothing is
-  written to the pad itself. Live keeps the nearest palette colour, so a chain
-  whose colour is already close to the cue's (within 96 in RGB distance) is
-  not rewritten: a rerun leaves the Set alone, while a changed cue colour is
-  written. The read-back reports the colour and setup does not count a
-  palette difference as a problem.
+  written to the pad itself. Live chooses the nearest palette colour. The
+  companion remembers that choice for the chain and the exact cue colour, so
+  rerunning setup in the same session skips an unchanged choice. A changed cue
+  colour or an external change to the chain colour is applied on the next
+  setup. After reloading the companion, it may apply the cue colour once to
+  read Live's palette choice again. The readback reports the actual colour.
 - `:inspect-launcher` reads the track, its input routing, the Drum Rack, the
   scroll row and every filled pad back, and `live-launcher/setup!` verifies
   them. Problems: a wrong track name, a missing Drum Rack, a wrong scroll
@@ -603,7 +605,14 @@ inspects again.
 - `:arrangement-offset-beats` adds a separate `place-clip` step per take
   (`Track.duplicate_clip_to_arrangement`), keyed by take ID:
   - a take already in the Arrangement is not placed again;
-  - a failed placement is placed on the next sync;
+  - a placement refused before the write can be attempted again on the next sync;
+  - before acknowledging placement, the companion confirms a single new MIDI
+    clip at the requested song beat using LiveAPI's float precision, with the
+    source clip's name, MIDI notes and full duration. Adjacent clips can share
+    a boundary at Live's timing precision. If the separately rounded source length
+    leaves uncertain clearance before an existing clip, the companion refuses
+    the write with `placement-range`. An unconfirmed copy stops the sync with
+    an indeterminate receipt. Inspect the track before placing the clip again;
   - a range another clip holds, for example after a loop, is reported as
     `placement-overlap` for that take only. Its Session clip is still written
     and the sync still completes.
@@ -732,8 +741,8 @@ of a cue channel a stable slot:
 Slots follow Studio's parameter order. A parameter added by a later revision
 takes the next free slot, a removed one keeps its slot (shown as unused) and a
 re-added one gets its old slot back, so automation recorded in Live stays on
-its parameter. Layouts live in memory. On a channel's first sync after a
-start, the layout is rebuilt from the slot names its devices show in the Set
+its parameter. For a channel without an established layout, the first sync
+recovers assignments from the slot names its devices show in the Set
 (`seed-from-set`). Names are merged across every lane track's devices: a
 configured name wins over an unconfigured `slot n` whichever device is read
 first, and two devices naming one slot differently are reported as
@@ -741,9 +750,8 @@ first, and two devices naming one slot differently are reported as
 still produces keeps its slot, any other configured name (an Unused slot, a
 removed parameter) stays reserved, and only new parameters get new slots.
 Labels two parameters share get the parameter ID appended (`Level [gain]`),
-so their names do not depend on order. So a restart with a revision
-that dropped a parameter does not move automation onto another one. A device
-removed from the Set, or a Set opened without its devices, loses that memory.
+so their names do not depend on order. A restart with a revision that dropped
+a parameter keeps its old slot reserved.
 The spec follows the revision a cue launches (an `:effect-version` pin), and
 values decode through the running instance's own definition. A device holds 32 slots; a channel can use up to eight devices
 (`Tolglow parameters`, `Tolglow parameters 2`, ...). Banks of eight follow
@@ -778,6 +786,14 @@ A clip with envelopes (`Clip.has_envelopes` in the read-back) replays only
 its launch and release from Tolglow: its moves come from Live automation, so
 an envelope edited in Live is what plays.
 
+**Show backups.** A full show backup keeps the assigned and retired slots for
+each run channel. After opening it, the Live runs panel and
+`show/live-parameter-devices` can read those slots before connecting to Live.
+Sync uses the restored assignments for channels that have already synced.
+Loading an older backup clears the previous show's reservations and lets the
+first sync recover slot names from its Set. After a restore, use **Sync to
+Live** to bind the tracks and watch their slots again.
+
 **Values from Live.** Each slot change reaches the show as a
 `parameter-device` callback through the bridge, then
 `show/live-parameter-device-value!`, which only queues it (at most 1024). The
@@ -806,7 +822,14 @@ first callback is not taken for a performer's move.
 the REPL or an agent on an instance shown on a run track is sent to its slot
 (`set-parameter-values`) by the runtime's one writer thread: sends leave in
 the order the owner accepted them, coalesced per track, and a slow Live never
-adds threads. Only tracks whose device the last sync found are written. Each
+adds threads. Sync binds the read-back layout before writes resume. The
+companion rejects delayed writes and configurations from an earlier layout.
+The host reads the current layout again on the next sync after an uncertain
+configuration. Configuring devices and mirroring values require a companion
+that supports layout IDs. A previous companion can still inspect and watch
+the Set. A partial sync can watch clip playback. Parameter input is applied
+only for a verified device under the layout reported by its watch. A delayed
+watch request cannot replace a newer subscription. Each
 write joins its slot's outstanding writes (up to 16, forgotten after 3 s); a
 value Live reports that matches any of them (within 1e-5 of a continuous
 range, half a step otherwise) is that write's echo and retires it and every

@@ -550,6 +550,7 @@
       {:status :rejected :code :stale-revision :revision @revision}
       (= "inspect_show" tool) {:revision @revision :cues []}
       (= "inspect_schedule" tool) {:upcoming []}
+      (= "preview_look" tool) {"schema" "tolglow-look-preview/1" "id" {"rev" @revision} "changes" []}
       (= "missing" (:instance-id arguments)) {:status :rejected :code :unknown-instance :revision @revision}
       (= "pending" (:instance-id arguments)) {:status :pending :message "Command remains queued"}
       :else {:status :accepted :revision (swap! revision inc)})))
@@ -573,10 +574,11 @@
 
 (deftest the-revision-guard-survives-read-only-tools-and-refusals
   (testing "a commit during a read-only tool stops the replay instead of resetting the guard"
-    (let [{:keys [result sent]} (replay-sequence [(set-param "a" "i" 1) {:id "b" :name "inspect_show" :arguments {}} (set-param "c" "i" 2)]
-                                                 (fn [tool revision] (when (= "inspect_show" tool) (swap! revision inc))))]
-      (is (= :stale-revision (:code result)))
-      (is (= [["set_parameter" 10] ["inspect_show" nil]] sent) "the second set_parameter was never sent")))
+    (doseq [[read-tool arguments] [["inspect_show" {}] ["preview_look" {:cue-id "ember"}]]]
+      (let [{:keys [result sent]} (replay-sequence [(set-param "a" "i" 1) {:id "b" :name read-tool :arguments arguments} (set-param "c" "i" 2)]
+                                                   (fn [tool revision] (when (= read-tool tool) (swap! revision inc))))]
+        (is (= :stale-revision (:code result)))
+        (is (= [["set_parameter" 10] [read-tool nil]] sent) "the second set_parameter was never sent"))))
   (testing "a read-only tool without a revision carries the guard, so the owner refuses the moved revision"
     (let [{:keys [result sent]} (replay-sequence [(set-param "a" "i" 1) {:id "b" :name "inspect_schedule" :arguments {}} (set-param "c" "i" 2)]
                                                  (fn [tool revision] (when (= "inspect_schedule" tool) (swap! revision inc))))]

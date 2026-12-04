@@ -16,8 +16,9 @@
 // matched-budget-profile.json in the control directory and appends JSON lines
 // to TIMELINE_QA_MATCHED_DISPLAY_RECEIPT while the browser is running.
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
+// TIMELINE_QA_ONLY=zoom-accessibility checks keyboard focus and the zoom status on a live show.
 // TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
-// section geometry and raw display-frame motion without changing stock gates.
+// section geometry and raw display-frame motion without running stock scenarios.
 // For TIMELINE_QA_ONLY=waveform,recording, create the waveform-study file in
 // the control directory before starting the fixture host.
 // Headless desktop Chrome is not evidence for a foreground display or iPad Safari.
@@ -29,6 +30,8 @@ import {chromium} from 'playwright-core';
 import {measureRoom} from '../preview/room-cadence.mjs';
 import {compareTimelineBudget, frameCostSummary, installCallbackMeter,
   installTimelineBudgetControls, timelineBudgetOrder} from './timeline-frame-cost.mjs';
+import {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion,
+  checkInitialDesktopMotion, recordDesktopMotion} from './timeline-desktop-diagnostics.mjs';
 
 const [origin = 'http://127.0.0.1:4191', output = 'target/timeline-qa/out', control = 'target/timeline-qa/control'] = process.argv.slice(2);
 const only = process.env.TIMELINE_QA_ONLY;
@@ -130,27 +133,13 @@ const snapshot = page => page.evaluate(() => {
 const scroll = (page, ms) => page.evaluate(ms => new Promise(done => {
   const layer = document.querySelector('#timeline-panel .timeline-grid .timeline-layer');
   const frames = [];
-  const read = time => {
-    frames.push([time, new DOMMatrixReadOnly(getComputedStyle(layer).transform).m41]);
-    if (time - frames[0][0] < ms) requestAnimationFrame(read); else done(frames);
+  const read = rafAt => {
+    const x = new DOMMatrixReadOnly(getComputedStyle(layer).transform).m41;
+    frames.push({rafAt, x, at: performance.now()});
+    if (rafAt - frames[0].rafAt < ms) requestAnimationFrame(read); else done(frames);
   };
   requestAnimationFrame(read);
 }), ms);
-
-function motion(frames) {
-  const steps = frames.slice(1).map(([time, x], index) => ({dt: time - frames[index][0], dx: x - frames[index][1]}));
-  const moved = steps.filter(step => step.dx !== 0);
-  const sorted = moved.map(step => -step.dx).sort((a, b) => a - b);
-  // Speed per step, so a late display frame is not mistaken for a jump.
-  const speeds = steps.filter(step => step.dt > 0).map(step => -step.dx / step.dt * 1000).sort((a, b) => a - b);
-  const seconds = (frames.at(-1)[0] - frames[0][0]) / 1000;
-  const intervals = steps.map(step => step.dt).sort((a, b) => a - b);
-  return {frames: frames.length, seconds, movedFraction: moved.length / steps.length,
-    forward: steps.every(step => step.dx <= 0.01), pixelsPerSecond: -(frames.at(-1)[1] - frames[0][1]) / seconds,
-    medianStep: sorted[Math.floor(sorted.length / 2)], maxStep: sorted.at(-1),
-    speed: {median: speeds[Math.floor(speeds.length / 2)], p95: speeds[Math.floor(speeds.length * 0.95)], max: speeds.at(-1)},
-    frameMs: {median: intervals[Math.floor(intervals.length / 2)], p95: intervals[Math.floor(intervals.length * 0.95)]}};
-}
 
 // Timeline items move every frame, so Playwright never sees them as "stable".
 // Send a real pointer press at the item's current position instead, after
@@ -288,9 +277,26 @@ function layoutChecks(name, shot) {
     shot.targets.reduce((least, t) => Math.min(least, t.w, t.h), Infinity)};
 }
 
+async function checkSectionPositions(page, observer, bpm) {
+  report.measurements.sectionPositions ??= {};
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    const probe = await captureGeometry(page);
+    await sleep(75);
+    const {samples, faults} = await observer.evidence();
+    const bracket = samples.filter(sample => sample.at >= probe.at - 120 && sample.at <= probe.at + 35);
+    const geometry = compareGeometry(probe, bracket);
+    report.measurements.sectionPositions[bpm] = {attempt, probe, bracket, geometry, faults};
+    assert.deepEqual(faults, [], 'the observer reconstructed the acknowledged Timeline projections');
+    assert.notEqual(geometry.status, 'mismatch', `section or ruler position disagrees with the owner at ${bpm} BPM: ${geometry.mismatches}`);
+    if (geometry.visible?.length && geometry.predictedVisible.length) return geometry;
+  }
+  assert.fail(`no stable owner view with a visible confirmed and predicted section start at ${bpm} BPM`);
+}
+
 async function desktop() {
   const {context, page, problems} = await launch('desktop', {width: 1440, height: 900, scale: 2});
   try {
+    const observer = await observeState(page, context);
     await ready(page);
     await setTempo(page, 120);
     report.measurements.gpu = await page.evaluate(() => {
@@ -330,38 +336,24 @@ async function desktop() {
     const phraseTicks = shot.ticks.filter(t => t.kind === 'phrase').map(t => t.x);
     assert.ok(causal.length >= 1 && causal.every(s => s.x <= shot.now.x), 'confirmed sections are in the past');
     assert.ok(predicted.length >= 1 && predicted.every(s => s.x + s.w >= shot.now.x), 'predicted sections are ahead');
-    // The synthetic music changes its bass pattern every 16 beats, which is one
-    // phrase. A section that began left of the lane has no visible boundary.
-    const boundaries = (sections, lane) => sections.filter(s => s.x >= lane.x + 1).map(s => s.x);
-    const visible = boundaries(causal, shot.viewport);
-    assert.ok(visible.length >= 1, 'a confirmed boundary is on screen');
-    const sectionError = Math.max(...visible.map(x => Math.abs(nearest(phraseTicks, x) - x)));
-    assert.ok(sectionError <= 2, 'confirmed section boundaries sit on phrase lines, error ' + sectionError);
-    const predictedError = Math.max(...boundaries(predicted, shot.viewport).filter(x => x > shot.now.x)
-      .map(x => Math.abs(nearest(phraseTicks, x) - x)));
-    assert.ok(predictedError <= 2, 'predicted boundaries sit on phrase lines, error ' + predictedError);
-    pass('sections: confirmed in the past, predicted ahead, boundaries on the grid',
-      {causal: causal.map(s => s.text), predicted: predicted.map(s => s.text), match: shot.match,
-       confirmedBoundaryErrorPx: sectionError, predictedBoundaryErrorPx: predictedError});
+    const sectionsBefore = await checkSectionPositions(page, observer, 120);
+    pass('confirmed and predicted sections are positioned at their acknowledged owner beats',
+      {confirmed: sectionsBefore.visible, predicted: sectionsBefore.predictedVisible, match: shot.match});
 
     const bars = shot.ticks.filter(t => t.kind !== 'beat');
     assert.ok(shot.ticks.some(t => t.kind === 'beat') && bars.length >= 16 && phraseTicks.length >= 3, 'beats, bars and phrases are ruled');
     assert.ok(shot.meters.length === 5 && shot.meters.slice(0, 3).every(m => !m.unavailable && m.now > 0), 'audio meters read a level');
-    await page.screenshot({path: join(output, 'desktop-1440.png')});
 
     // Display-rate motion between committed samples.
-    const before = motion(await scroll(page, 3000));
-    assert.ok(before.forward, 'the timeline only moves forward while playing');
-    assert.ok(before.movedFraction > 0.9, 'the playhead moves on display frames, not only on committed samples: ' + before.movedFraction);
-    assert.ok(before.speed.p95 < before.speed.median * 2.5 && before.speed.max < before.speed.median * 6,
-      'no jumps: speed in px/s ' + JSON.stringify(before.speed));
     const pixelsPerBeat = shot.viewport.w / 64;
-    const tempoBefore = (await state()).transport.bpm;
-    assert.equal(tempoBefore, 120, 'the run starts at 120 BPM');
-    const measuredTempo = before.pixelsPerSecond / pixelsPerBeat * 60;
-    assert.ok(Math.abs(measuredTempo - tempoBefore) < tempoBefore * 0.03,
-      `scroll speed is the transport tempo: measured ${measuredTempo} BPM at ${pixelsPerBeat} px a beat, transport ${tempoBefore}`);
+    const {before, tempoBefore, measuredTempo} =
+      await checkInitialDesktopMotion(report.measurements, await scroll(page, 3000), pixelsPerBeat,
+        async () => (await state()).transport.bpm);
     pass('the playhead is interpolated at display rate', {...before, measuredTempo, transportTempo: tempoBefore, pixelsPerBeat});
+
+    // Screen capture can delay presentation. Measure motion before taking the still.
+    await snapshotWithRunningRamp(page);
+    await page.screenshot({path: join(output, 'desktop-1440.png')});
 
     const cancelled = await cancelFromTimeline(page, false);
     pass('cancel from the timeline sends schedule/cancel and the projection updates', cancelled);
@@ -373,27 +365,25 @@ async function desktop() {
     const spacing = shot => { const xs = shot.ticks.filter(t => t.kind !== 'beat').map(t => t.x); return xs[1] - xs[0]; };
     await setTempo(page, 96);
     await sleep(1200);
-    const after = motion(await scroll(page, 3000));
+    const {motion: after, endpointBpm: {raf: measuredAfter}} =
+      recordDesktopMotion(report.measurements, 96, await scroll(page, 3000), pixelsPerBeat);
     const gridAfter = await snapshot(page);
     // Positions are written to a hundredth of a pixel.
     assert.ok(Math.abs(spacing(gridAfter) - spacing(gridBefore)) < 0.05,
       `bars keep their width, the axis is beats: ${spacing(gridBefore)} then ${spacing(gridAfter)}`);
     assert.ok(Math.abs(after.pixelsPerSecond / before.pixelsPerSecond - 96 / tempoBefore) < 0.03, 'the scroll slows with the tempo');
     assert.ok(after.movedFraction > 0.9 && after.forward);
-    const causalAfter = gridAfter.sections.filter(s => s.source === 'causal');
-    const phraseAfter = gridAfter.ticks.filter(t => t.kind === 'phrase').map(t => t.x);
-    const errorAfter = Math.max(...boundaries(causalAfter, gridAfter.viewport).map(x => Math.abs(nearest(phraseAfter, x) - x)));
-    assert.ok(errorAfter <= 2, 'sections still sit on phrase lines after the tempo change: ' + errorAfter);
+    const sectionsAfter = await checkSectionPositions(page, observer, 96);
     const pendingAfter = gridAfter.events.filter(e => e.state === 'pending' && /-(wash|period|spot|slow)$/.test(e.id));
     const barXs = gridAfter.ticks.filter(t => t.kind !== 'beat').map(t => t.x);
     const eventError = Math.max(...pendingAfter.map(e => Math.abs(nearest(barXs, e.chip.cx) - e.chip.cx)));
     assert.ok(pendingAfter.length && eventError <= 1.5, 'events posted at bars sit on bar lines: ' + eventError);
     layoutChecks('desktop after tempo change', gridAfter);
-    const measuredAfter = after.pixelsPerSecond / pixelsPerBeat * 60;
     assert.ok(Math.abs(measuredAfter - 96) < 96 * 0.03, 'scroll speed follows the new tempo: ' + measuredAfter);
     pass('grid, sections and events stay aligned to the transport across a tempo change',
       {bpm: [tempoBefore, (await state()).transport.bpm], measuredTempo: [measuredTempo, measuredAfter], barSpacingPx: [spacing(gridBefore), spacing(gridAfter)],
-       pixelsPerSecond: [before.pixelsPerSecond, after.pixelsPerSecond], sectionErrorPx: errorAfter, eventErrorPx: eventError});
+       pixelsPerSecond: [before.pixelsPerSecond, after.pixelsPerSecond], confirmed: sectionsAfter.visible,
+       predicted: sectionsAfter.predictedVisible, eventErrorPx: eventError});
     await sleep(2500);
     await page.screenshot({path: join(output, 'desktop-after-tempo-change.png')});
 
@@ -676,6 +666,143 @@ async function zoom() {
   }
 }
 
+async function zoomAccessibility() {
+  const {context, page, problems, profile} = await launch('zoom-accessibility', {width: 1200, height: 900});
+  const commands = [];
+  const focusChecks = [];
+  let connection;
+  let offline = false;
+  try {
+    await page.routeWebSocket(/\/api\/state\/stream(?:\?|$)/, socket => {
+      if (offline) {
+        socket.close({code: 1001, reason: 'timeline offline check'});
+        return;
+      }
+      connection = {socket, server: socket.connectToServer()};
+    });
+    page.on('request', request => {
+      if (request.url().endsWith('/api/command') && request.method() === 'POST') {
+        const command = plain(JSON.parse(request.postData()));
+        if (command.op === 'timeline/zoom') commands.push(command.steps);
+      }
+    });
+    await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
+    const panel = page.getByRole('region', {name: 'Musical timeline'});
+    await panel.scrollIntoViewIfNeeded();
+    const closer = panel.getByRole('button', {name: 'Zoom in: show fewer bars'});
+    const wider = panel.getByRole('button', {name: 'Zoom out: show more bars'});
+    const windowStatus = panel.getByRole('status', {name: 'Visible window'});
+    const committed = async (label, beats) => {
+      await page.waitForFunction(({label, beats}) => {
+        const panel = document.querySelector('#timeline-panel');
+        const viewport = panel.querySelector('.timeline-viewport');
+        const ppb = Number(panel.querySelector('.timeline-grid .timeline-layer')?.dataset.ppb);
+        return panel.querySelector('.timeline-zoom').textContent === '±' + label &&
+          Math.abs(ppb * 2 * beats - viewport.clientWidth) <= 1;
+      }, {label, beats}, {timeout: 10000});
+      assert.equal(await windowStatus.textContent(), `${label} on each side of the playhead`);
+    };
+    const focused = async (button, description) => {
+      const focus = await button.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        const header = el.closest('.timeline-top').getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const width = parseFloat(style.outlineWidth);
+        const offset = parseFloat(style.outlineOffset);
+        const outset = Math.max(0, width + offset);
+        return {focused: el === document.activeElement, width: bounds.width, height: bounds.height,
+          outlineWidth: width, outlineOffset: offset, outlineStyle: style.outlineStyle,
+          outlineWithinHeader: bounds.top - outset >= header.top && bounds.bottom + outset <= header.bottom &&
+            bounds.left - outset >= header.left && bounds.right + outset <= header.right};
+      });
+      assert.ok(focus.focused, description);
+      assert.ok(focus.width >= 44 && focus.height >= 44, 'zoom keeps its 44 px target');
+      assert.ok(focus.outlineWidth > 0 && focus.outlineStyle !== 'none' && focus.outlineWithinHeader,
+        'the visible keyboard outline fits within the timeline header');
+      focusChecks.push({description, ...focus});
+    };
+    const capture = name => panel.screenshot({path: join(output, `zoom-a11y-${name}.png`)});
+    const levels = [['1 bar', 4], ['2 bars', 8], ['4 bars', 16], ['8 bars', 32],
+      ['16 bars', 64], ['32 bars', 128], ['16 phrases', 256], ['32 phrases', 512],
+      ['64 phrases', 1024], ['128 phrases', 2048], ['256 phrases', 4096]];
+    const initial = 3;
+    await committed(...levels[initial]);
+    await closer.focus();
+    await page.keyboard.press('Tab');
+    await focused(wider, 'Tab reaches the next zoom control');
+    for (const step of levels.slice(initial + 1)) {
+      await page.keyboard.press('Enter');
+      await committed(...step);
+    }
+    assert.ok(await wider.isDisabled(), 'the widest level exposes zoom out as unavailable');
+    await focused(wider, 'zoom out keeps focus at the widest level');
+    await page.keyboard.press('Space');
+    await wider.evaluate(button => button.click());
+    await capture('widest-focused');
+
+    await page.keyboard.press('Shift+Tab');
+    await focused(closer, 'Shift+Tab returns to zoom in at the widest level');
+    for (const step of levels.slice(0, -1).reverse()) {
+      await page.keyboard.press('Space');
+      await committed(...step);
+    }
+    assert.ok(await closer.isDisabled(), 'the closest level exposes zoom in as unavailable');
+    await focused(closer, 'zoom in keeps focus at the closest level');
+    await page.keyboard.press('Enter');
+    await closer.evaluate(button => button.click());
+    await capture('closest-focused');
+
+    await page.keyboard.press('Tab');
+    await focused(wider, 'Tab reaches zoom out at the closest level');
+    for (const step of levels.slice(1, initial + 1)) {
+      await page.keyboard.press('Enter');
+      await committed(...step);
+    }
+    const clock = panel.locator('.timeline-readout');
+    const beat = await clock.textContent();
+    await page.waitForFunction(beat => document.querySelector('.timeline-readout').textContent !== beat, beat, {timeout: 6000});
+    assert.equal(await clock.evaluate(el => el.closest('[role="status"], [aria-live]:not([aria-live="off"])')), null);
+    const cdp = await context.newCDPSession(page);
+    const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+    const zoomAX = nodes.find(node => node.role?.value === 'status' && node.name?.value === 'Visible window');
+    assert.equal(zoomAX?.properties.find(property => property.name === 'live')?.value.value, 'polite');
+    const spoken = nodes.find(node => zoomAX.childIds.includes(node.nodeId) && node.role?.value === 'StaticText');
+    assert.equal(spoken?.name.value, '8 bars on each side of the playhead');
+
+    offline = true;
+    connection.socket.close({code: 1001, reason: 'timeline offline check'});
+    connection.server.close({code: 1001, reason: 'timeline offline check'});
+    await panel.getByRole('status').filter({hasText: 'Showing the previous sample'}).waitFor({timeout: 10000});
+    assert.ok(await closer.isDisabled() && await wider.isDisabled(), 'both zoom directions expose unavailability offline');
+    await focused(wider, 'the focused control stays focused when the stream disconnects');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Tab');
+    await focused(closer, 'both zoom controls remain keyboard discoverable offline');
+    await page.keyboard.press('Space');
+    await capture('offline-focused');
+    await committed(...levels[initial]);
+
+    offline = false;
+    await page.waitForFunction(() => document.querySelector('[aria-label="Zoom in: show fewer bars"]')
+      .getAttribute('aria-disabled') === 'false', null, {timeout: 15000});
+    await focused(closer, 'the focused control stays focused on reconnect');
+    await page.keyboard.press('Enter');
+    await committed(...levels[initial - 1]);
+    await capture('reconnected-keyboard');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Space');
+    await committed(...levels[initial]);
+
+    assert.deepEqual(commands, [...Array(7).fill(-1), ...Array(10).fill(1), -1, -1, -1, 1, -1],
+      'only enabled keyboard activations submit zoom commands');
+    assert.deepEqual(problems, [], 'no page errors during keyboard zoom and reconnect');
+    pass('keyboard zoom preserves focus at both ends and offline', {commands, focusChecks, liveStatus: spoken.name.value});
+  } finally {
+    await context.close();
+    rmSync(profile, {recursive: true, force: true});
+  }
+}
+
 async function measureTimelineRoom(page, ms) {
   const {passDiagnostic, ...room} = await page.evaluate(measureRoom, ms);
   const rows = passDiagnostic?.rows ?? [];
@@ -933,8 +1060,6 @@ async function recording() {
 }
 
 async function desktopDiagnostics() {
-  const {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion} =
-    await import('./timeline-desktop-diagnostics.mjs');
   const {context, page, problems} = await launch('desktop-diagnostics', {width: 1440, height: 900, scale: 2});
   try {
     const observer = await observeState(page, context);
@@ -971,7 +1096,7 @@ async function desktopDiagnostics() {
       JSON.stringify({probes, frames, sources, faults}, null, 2));
     await page.screenshot({path: join(output, 'desktop-diagnostics.png')});
     assert.deepEqual(faults, [], 'the observer reconstructed the acknowledged projections');
-    assert.ok(geometry.every(row => row.status !== 'mismatch'), 'causal sections and ruler match the owner beat coordinates');
+    assert.ok(geometry.every(row => row.status !== 'mismatch'), 'sections and ruler match the owner beat coordinates');
     assert.ok(geometry.some(row => row.status.startsWith('aligned-with-owner')), 'a stable owner view qualified the section comparison');
     assert.equal(movement.invalidFrames, 0, 'display frames have finite positions and increasing timestamps');
     assert.equal(movement.unpaired, 0, 'display intervals have comparable playing owner samples');
@@ -984,7 +1109,7 @@ async function desktopDiagnostics() {
 }
 
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, budget: frameBudget, 'matched-budget': matchedFrameBudget, waveform, 'waveform-legacy': waveformLegacy,
+  phone, zoom, 'zoom-accessibility': zoomAccessibility, budget: frameBudget, 'matched-budget': matchedFrameBudget, waveform, 'waveform-legacy': waveformLegacy,
   recording, 'desktop-diagnostics': desktopDiagnostics};
 try {
   for (const [name, step] of Object.entries(steps)) {

@@ -637,6 +637,26 @@ its sculpt tool does not offer the personality input on a volume cue. Use the
 from the REPL. Close them when an operator can do each from Studio and read
 the same committed library and cue definition in the REPL.
 
+## Select a saved track profile
+
+In **Connections → Track reference**, choose a show-host registered version
+under **Saved track profile** and press **Apply profile**. The app shows the
+selection from the same status read by the REPL. A changed selection waits for
+fresh trusted observations before using the profile for forecasts.
+
+```clojure
+(require '[tolglow.show :as show])
+
+(show/section-reference-status runtime)
+(let [{:keys [runtime-id epoch]} (show/section-reference-status runtime)]
+  (show/select-section-profile! runtime {:runtime-id runtime-id :expected-epoch epoch
+                                         :profile-id "known-track-v2"}))
+```
+
+Pass `:profile-id nil` to clear the reference. Call `show/section-reference-callbacks`
+to obtain the new observer callbacks after selecting a profile.
+[Register saved profiles](audio-analysis.md#align-the-profile-with-a-running-show)
+
 ## Reconnect a local track reference
 
 Supply the local mpv socket and track catalog in the host's `:section-reference`
@@ -1000,8 +1020,8 @@ the timeline's upcoming events, labelled **Launch …**, **End …** or with the
 ramp's parameter, and shows each running ramp with **Stop**. Cancelling one
 there records `:operator-cancel` in `(:outcomes (showcase/status player))`.
 The second timeline, `showcase/after-hours`, plays the same way with
-`(showcase/play! runtime {:timeline showcase/after-hours})`, or from the config
-with `[:showcase-timeline :timeline]` set to `:after-hours`.
+`(showcase/play! runtime {:timeline showcase/after-hours})`, or with
+`lein run --config tolglow.showcase/after-hours-config`.
 
 **Tracked gap.** Studio cannot start, stop or loop the timeline, and its
 waveform binds and spatial-volume launches are direct commands that never
@@ -1291,6 +1311,14 @@ session box all commit `:control-surface/layout`:
 The session box's menu shows the mode that a button press on the unit
 selected, and its tooltip names the page, the selected strip and flip.
 
+An X-Touch group or master fader move while touched updates the committed
+level. Release creates one edit in `(show/operator-history runtime)` and
+Studio's **Operator history** panel. Undo and Redo use that same edit tree.
+The REPL and Studio can set the same levels through
+`:effect-groups/level-set` and `:master/set`. A later write to a level
+blocks history from overwriting it. The physical motor check remains on
+[#310](https://github.com/tolgraven/tolglow/issues/310).
+
 **Tracked gaps.** Studio has no form for up/down links, follow offsets other
 than one page, or a member's non-default viewport; the REPL accepts all three.
 Studio shows the selected strip only in the menu's tooltip and cannot select a
@@ -1320,9 +1348,36 @@ LFO** send the commands above; an invalid setting from either side is refused
 with the reason and the previous configuration stays. A REPL configure
 appears in the open panel on the next snapshot.
 
-**Tracked gaps.** Linked knobs reach a bound LFO's period and endpoints, not
-the audio LFO's band or morph time. Physical input and recorded material are
-open on [issue #676](https://github.com/tolgraven/tolglow/issues/676).
+A linked knob drives an LFO's band and morph time through an `:audio-lfo`
+destination ([Linked knobs](audio-shaped-lfo.md#linked-knobs)). The REPL sends
+`:knob/create`, `:knob/link` and `:knob/set`; the Studio card's **Link knob**
+sends the same `:knob/link` or `:knob/create`, and its sliders send `:knob/set`
+as the Knobs panel does. Both read the knob in `[:knobs :knobs]` and the LFO's
+`:knobs` list, so a REPL turn moves the card's slider and band, and a Studio
+link appears in `(audio-lfo/lfo-view model :bass)`.
+
+```clojure
+@(show/submit! runtime :command {:op :knob/link :knob-id :sweep
+                                 :link {:id "band" :destination {:kind :audio-lfo :lfo-id :bass :field :band}
+                                        :range [:sub :full]}})
+@(show/submit! runtime :command {:op :knob/set :knob-id :sweep :value 0.5})
+```
+
+In **Connections → Audio input**, **Clock drift** reads the live capture
+metrics at `[:metrics :clock-drift]`, the same values the REPL sees through
+`tolglow.audio.capture/status`. Device-clock tracking shows the estimated ppm
+and applied timestamp correction. It marks timing invalid when the tracker
+falls behind or exceeds its bound. A capture overflow or discontinuity can also
+invalidate timestamps even while the clock estimate stays locked. Host-clock
+sources report **host clock**.
+When a capture ends, **Last clock drift** labels its retained reading. An
+unavailable reading displays a dash unless capture has flagged its timing
+invalid. A disconnected Studio session displays a dash.
+Physical driver cadence and timestamp accuracy remain open on [#912](https://github.com/tolgraven/tolglow/issues/912).
+
+**Tracked gaps.** Window, mode, smoothing and silence policy are not knob
+destinations. Physical input and recorded material are open on
+[issue #676](https://github.com/tolgraven/tolglow/issues/676).
 
 ## Route instrument stems to cues
 
@@ -1336,21 +1391,22 @@ reads both for the REPL and Studio. [Instrument stems](stems.md)
 (require '[tolglow.stems :as stems])
 @(:receipt (stems/route-onset! runtime :kick :flash))
 @(:enabled (stems/route-level! runtime :guitar :breathe :level))
+@(:enabled (stems/route-knob! runtime :guitar :sweep)) ; a linked knob as the destination
 (stems/view runtime)
 ```
 
 In Studio, **Connections → Audio input → Instrument stems** shows a card per
 stem with its level, onset lamp, onset and bleed counts, gate and routes.
-**Launch on onset** and **Drive with level** save the same subscriber and
-patch route; a route added from the REPL appears on the card, and a route
+**Launch on onset**, **Drive with level** and **Turn knob with level** save the
+same subscriber and patch routes; the patch bay offers the same linked knobs
+under **Lighting cue** and keeps a knob route when it saves; a route added from the REPL appears on the card, and a route
 added on the card appears in `(stems/view runtime)` and in the patch bay. An
 unknown cue or a parameter outside its bounds is refused by the subscriber or
 patch save with its reason, and the previous routing stays.
 
 **Tracked gaps.** Studio cannot choose a recording for the `:file` input or
-edit a stem's detector settings beyond its preset (it keeps any set from the REPL); the REPL can. Linked knobs
-are not yet a patch destination, so a stem level reaches a knob's targets only
-by routing each target. Physical interfaces and latency stay open on
+edit a stem's detector settings beyond its preset (it keeps any set from the REPL); the REPL can.
+Physical interfaces and latency stay open on
 [issue #675](https://github.com/tolgraven/tolglow/issues/675).
 
 ## Generate a knob and keep it
@@ -1688,6 +1744,20 @@ has no projection. Close these when Studio reads `tracks/recordings` and
 `tracks/summary` through the same operations
 ([issue #885](https://github.com/tolgraven/tolglow/issues/885)).
 
+## Zoom the timeline from Push
+
+Turn the assigned encoder clockwise to zoom closer or counterclockwise to see a wider window. Each detent sends `:timeline/zoom` to the show that owns the Studio timeline. The owner applies the same bounded steps as Studio's zoom controls. The view preference sits outside operator history.
+
+On Push 2 the default is the otherwise free top-left encoder, CC 14, labelled **Tempo Encoder** in Ableton's MIDI map. Tolglow's existing BPM and master bindings still use CC 15 and CC 79. Set `:timeline-zoom-encoder` on `show/connect-device!` to another free relative encoder CC to move the binding. An existing mapping at CC 14 keeps priority. [Ableton Push 2 MIDI map](https://github.com/Ableton/push-interface/blob/main/doc/Push2-map.json)
+
+Push 3 uses its captured User Mode layout. When you capture the top-left encoder, name its turn `:tempo` in `:layout :encoders` to select it by default. An existing binding stays in use. For a differently named free encoder, pass its captured ID, for example `:timeline-zoom-encoder :left-aux`. With MPE enabled, the encoder turn must use a fixed channel outside the zone's rotating member channels. Set `:timeline-zoom-encoder false` on either device to disable the mapping. [Push 3 capture and connection](push-display-packaging.md)
+
+## Navigate operator history from Push
+
+Press **Undo** to move back one committed edit in the same show history Studio displays. **Shift + Undo** moves forward when the current step has one redo branch. At a fork, the Undo button lights briefly. A connected display says **Choose a redo branch in Studio**. Open **Operator history** in Studio, preview a step, then choose **Apply to show** to switch branches.
+
+Push 2 uses the native Undo CC 119 when the connection leaves it free. Push 3 uses a free `:undo` button in its captured User Mode aftertouch layout, or the configured staged Undo button. Set `:history-button` on `show/connect-device!` to a free Push 2 button CC or a captured Push 3 button ID to move this binding. Set it to `false` to disable general Show history navigation on that connection. A shared staged Undo button keeps its staged behavior while the cue is staged, through the button lift. [Operator history](https://github.com/tolgraven/tolglow/issues/510)
+
 ## Stage a cue before launching it
 
 A staged cue waits with its own parameter values and renders nothing until it launches. In Studio, open a cue's actions (long press, or Shift + F10 on a focused cell) and choose **Stage and adjust**. The staged card appears under the cue grid in **Perform → Cues**. Each slider release records one edit. Colour, choice and unbounded parameters use the shared parameter controls and are set without a history step, as on a running cue. **Undo** and **Redo** on the card move only through that cue's own steps in the shared operator history, the same tree that **Operator history** shows. **Launch now** launches immediately. When the launch grid is set, **Launch on bar** (or the chosen grid) launches at the boundary. **Cancel** discards the stage without launching. [Issue #477](https://github.com/tolgraven/tolglow/issues/477) · [Operator history](https://github.com/tolgraven/tolglow/issues/510)
@@ -1757,6 +1827,33 @@ can confirm a proposal and see each fixture's role in the rig editor
 ([issue #858](https://github.com/tolgraven/tolglow/issues/858); review in
 #889 for translation).
 
+## Inspect a saved cue on another rig
+
+In **Rig & space → Fixture translation preview**, choose the source show's export,
+select a cue and assign each source head to an installed pixel layout. **Inspect
+assignments** shows the destination universes and occupied DMX addresses. The
+inspector follows the effect version pinned by the source cue. If a target head
+is repatched, inspect again for its new addresses.
+
+The REPL reads the same installed patch. With the Wash steps export and the
+Showcase rig, ask where Washes 5–7 would land on Tubes 5–7.
+
+```clojure
+(require '[tolglow.show :as show])
+
+(let [request {:source (slurp "2023-gig-wash-steps.transit")
+               :cue-id :wash-steps
+               :target-layouts {:wash-5 :tube-5, :wash-6 :tube-6, :wash-7 :tube-7}}
+      result (show/block-assignment-query runtime request)]
+  (-> result :result :candidates first :report first :dmx-spans))
+;; => [{:universe 2 :start 161 :end 200}]
+```
+
+The start and end addresses are both included. To browse cues, supply only
+`:source`. When paging through assignments, pass the previous result's
+`[:target :patch-basis]` as `:expected-patch-basis`. The REPL reports a changed patch in
+exception data with `:code :stale-patch`. Inspection leaves running fixtures under their current cues.
+
 ## Audition a zoom substitution
 
 From the trusted REPL, take a committed target model and supply the source head and
@@ -1790,12 +1887,97 @@ saturates at `35°`. For a fixture without zoom, such as a showcase wash par,
 pass that fixture's ID to see the fixed-angle report with the other writes
 retained. A predicted look comes from a hypothetical standalone cue launch
 and includes the target's lighting budget where enabled. If the cue aims at
-an unreachable point, the look includes the authored `:aim` and the renderer's
-`:aim-reachable?` result.
+an unreachable point, the last zoom report row identifies the matched fixture
+and its requested point at the sampled instant. Read it with
+`(-> candidate :report peek :aim-report)`. The predicted look also retains
+the authored `:aim`. The physical pan and tilt channels stop at the fixture’s
+calibrated limits.
 
-Studio can use the ordinary publish and launch operations on the candidate
-definitions. Its candidate controls and the remaining substitution rules are
-tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
+### Prefer a fixture fallback order
+
+Pass `:normalized-throws [source target]` to `zoom-candidates` when both aim
+points are known. Supply the distances from the respective heads to their aim
+points in the same normalization convention for the two rooms. For a cue with
+a constant, reachable target aim, `:preserve-footprint` tries to keep the cone
+width across a plane perpendicular to the beam at those distances. This uses a
+point-emitter model. The report shows the source angle, the requested target
+angle and any saturation at the fixture's limits.
+
+With throws `[0.6 0.8]` and a source angle of `40°`, the footprint candidate
+requests `30.54°`. The default still requests `40°`. Use the type IDs on the
+source and target heads (`:fixture-type-id`) to select a preferred order.
+
+```clojure
+@(show/submit! runtime :settings
+   {:scope :capability-substitution
+    :values {:fixture-pair [:source-profile :target-profile]
+             :attribute :zoom
+             :order [:preserve-footprint :preserve-degrees :fixed-beam]}})
+```
+
+The next `zoom-candidates` call on the committed model puts the first admitted
+candidate in `:default` and keeps the other admitted candidates available.
+Each edit supplies all three candidate IDs once. Use `:order nil` to clear the
+preference for that pair. The show saves up to 128 fixture-type pairs under
+`[:settings :capability-substitution]` in the `xrig-rules/1` format. Untyped
+fixtures and shows without a preference use the built-in order. An absent throw,
+unreachable aim, or native layer that rewrites the aim point falls through
+to the next valid candidate.
+
+In **Rig & space → Fixture fallback order**, choose **Zoom** or **Aim**, then
+select the source and target fixture types. The selectors list published types,
+patched types and types in saved preferences. Use **Up** and **Down** to
+reorder the candidates and **Save order**
+to apply the edit. **Restore default** clears the saved row. The open panel shows
+committed changes from the REPL after the show projection updates. Both paths use
+the same settings owner through `:settings` and Transit `POST /api/settings`.
+Studio includes the prior saved order with the edit. The owner rejects an edit
+if that pair’s order changed before the write, and the panel shows the current
+order. In the REPL, use `:attribute :aim` and an order containing
+`:travel-to-level`, `:travel-to-colour`, `:static` and `:drop` once each.
+Inspect a particular cue with `zoom-candidates` for zoom or with the
+[aim sweep recipe](effect-recipes.md#carry-an-aim-sweep-across-static-washes)
+for aim.
+The remaining rules are tracked in [issue #884](https://github.com/tolgraven/tolglow/issues/884).
+
+## Audition a strobe substitution
+
+For an authored cue with a static `:replace` strobe write, pass its patched
+source head and the destination RGB heads to the capability table.
+
+```clojure
+(let [result (substitute/candidates target-model
+               {:attribute :strobe :source-head source-head
+                :target-frame-rate (:frame-rate runtime)
+                :target-ids [:target-wash-1 :target-wash-2]
+                :effect authored-effect :cue authored-cue})]
+  (select-keys (first (:candidates result)) [:id :report :predicted-look]))
+```
+
+`:dimmer-pulse` uses the documented endpoint as the nominal oscillator rate
+and gates the authored dimmer at 50% duty. Packet timing quantizes the pulse.
+The report names the source DMX byte, requested rate, nominal pulse and
+publication-rate status. The candidate is refused when the nominal rate
+requires more than the configured publication cadence can represent with
+separate bright and dark frames. An omitted cadence reports
+`:unknown-frame-rate`. This slice accepts an ordinary periodic band endpoint
+on one source and matched RGB heads of one type without shutter channels.
+Other shutter functions, interior bytes without an established rate, and
+explicit flash-duration writes are refused. An envelope that targets the
+shutter write makes its DMX byte time-varying, so that cue is also refused.
+Authored dimmer and color envelopes still apply to their original outputs.
+Audition uses the target's standalone HDR settings and represents one frame.
+The show owner's optional guard applies at output when the translated cue is
+launched.
+
+## Forecast a registered cue on an explicit clock
+
+`(show/hypothetical-frame runtime [{:id :ember}] {:offsets [{:bars 1}]})`
+launches on a copy at the committed clock and returns its raw packet one bar
+later. Add intermediate ticks to match the cadence of a stateful effect.
+Studio reads the delivered packet from the same owner. For the measured
+candidate readout, use [Preview a candidate look](#preview-a-candidate-look).
+[Forecast inputs and full-bar example](headless-modules.md)
 
 ## Tell the agent what the night should feel like
 
@@ -1955,11 +2137,12 @@ same stale-page refusal after a newer frame for dynamic tables. HTTP uses
 409 for a stale page and 400 for an invalid profile, session or path. The
 REPL raises an exception in both cases.
 
-**Tracked gap.** Studio has no view of the observation yet; the endpoint
-serves it as JSON only. Close it when an operator can open a debug view in
-Studio, pick a profile and see the snapshot, the latest delta and its wake
-reasons for the same token the REPL reads
-([issue #849](https://github.com/tolgraven/tolglow/issues/849)).
+In Studio, open **Debug → Agent observation**, choose a profile, and select
+**Read snapshot**. **Read delta** cites the last received token and displays
+the new token, its base, and the server's wake reasons and change operations.
+The browser shows its session ID. Use it with the displayed profile and token
+in the REPL calls above to continue from the same observation. See the
+[Studio Debug guide](studio-debug.md#agent-observation).
 
 Observed IDs act through one step (#923). An agent's tool call goes through
 `show/dispatch-tool!` whether it came from Studio's chat, the wire proposer
@@ -1974,11 +2157,46 @@ checks the same mapping without dispatching:
 (show/resolve-observed-ids runtime "launch_cue" {:cue-id "~5e7cb0d6de07"} {:session "planner" :basis (get snap "token")})
 ```
 
+An observation-backed host passes the same `{:session … :basis …}` as
+`:observation` in the tool's host metadata. Both calls refuse an expired
+basis before resolving references and report a removed observed ID at the
+argument path.
+
 Feedback goes both ways: Studio's chat shows the refused tool result with its
 errors, and the REPL gets the same map. **Tracked gap.** Studio has no form
 of its own that takes observation IDs (operators pick real cues), so only
 agent paths exercise it. `resolve-decision` is waiting for #853's
 `show/agent-decide!` ([issue #923](https://github.com/tolgraven/tolglow/issues/923)).
+
+## Read the measured look
+
+```clojure
+(show/look runtime)
+(get-in (show/look runtime) ["groups" "rows"])
+```
+
+In Studio, open **Debug → Agent observation**, select **Read snapshot** and
+choose **look** from **Snapshot section**. The frame number identifies the
+committed packet. Compare it with the REPL result for the same frame. Studio
+pages large group tables using the observation budget. The REPL returns all
+groups. On a rig without patch groups, both readers show the same spatial
+rows such as `spatial-left-1` and `spatial-right-1`. Their memberships come
+from the fixture locations in the patch. See [measured look fields](agent-observation.md#look).
+
+## Preview a candidate look
+
+```clojure
+(def preview (show/hypothetical-look runtime [{:id :ember}] {:offsets [{:bars 1}]}))
+(get preview "changes")
+```
+
+In **Debug → Agent observation → Candidate look**, enter **Cue ID** and
+**Bars ahead**, then choose **Preview cue**. Compare the baseline frame and
+the changed paths with the REPL result. Open **Measured looks** for the two
+packet measurements. A paused show can sample at zero bars ahead. For a
+future tick, both surfaces report that the transport is stopped. Use the
+REPL, HTTP or agent tool to supply launch parameter overrides or intermediate
+ticks. [Preview contract and API example](agent-observation.md#candidate-look)
 
 ## Reviewing a show feature
 
@@ -1991,6 +2209,8 @@ agent paths exercise it. `resolve-decision` is waiting for #853's
 ## A tracked gap
 
 The running REPL can discover and restore the current show's working, named, and prior-session checkpoints through `show/recovery-status` and `show/load-latest-show!`. `show/discard-prior-recovery!` dismisses the prior-session checkpoint. Studio's checkpoint controls show the source and modification time and report the owner's restore or discard result. [Operator examples](show-files.md#working-recovery-and-manual-checkpoints) · [Studio checkpoint controls](https://github.com/tolgraven/tolglow/pull/563)
+
+Studio’s **Restore show** also lists the opt-in **Checkpoint timeline** from `(:timeline (show/recovery-status runtime))`. Studio’s confirmed restore and `show/load-timeline-checkpoint!` apply the same snapshot ID to the current show through the show owner. [Configuration and REPL example](show-files.md#checkpoint-timeline) · [Issue #510](https://github.com/tolgraven/tolglow/issues/510)
 
 The tethered Push saved-show browser previews the latest named and working recovery checkpoints. With explicit checkpoint and Confirm buttons, the device confirms the file shown on the display through the shared import owner, shows progress or refusal, and reopens in a fresh session after a committed restore. Verification uses virtual MIDI and captured Push 2 and Push 3 displays. Browsing registered effects, cues, and waveforms and applying their actions remain tracked in the catalog issue. [Push controls](push-display-packaging.md#browse-saved-shows) · [Saved-show browser](https://github.com/tolgraven/tolglow/pull/581) · [Issue #552](https://github.com/tolgraven/tolglow/issues/552)
 
@@ -2126,6 +2346,13 @@ control without making a take. The automated checks drive one runtime from
 Push, Studio and simulated Live values and compare the Ring projection with
 the REPL's ([test](../test/tolglow/integrations/live_devices_test.clj),
 [browser check](../dev/studio/live-parameter-devices-browser-qa.mjs)).
+
+Studio's full show export and `show/save-show!` save the same per-channel slot
+assignments. Studio's show import and `show/load-show!` restore them through the
+show owner. Open **Show parameter devices** or call
+`(show/live-parameter-devices runtime)` to inspect restored slots before syncing
+to Live. The same test covers two channels and the slots kept for removed
+parameters.
 
 The same panel mounts a shared parameter frame of the first running channel
 (`show/parameter-frames-action!`, `/api/parameter-frames`). A Live device or

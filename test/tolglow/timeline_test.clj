@@ -10,6 +10,7 @@
             [tolglow.audio.capture-test :as pcm-test]
             [tolglow.connections :as connections]
             [tolglow.integrations.reference-position :as position]
+            [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.timeline :as timeline]
@@ -73,6 +74,76 @@
         (is (thrown? clojure.lang.ExceptionInfo (timeline/options bad)) (pr-str bad)))))
   (doseq [bad [{:bars 4 :phrases 1} {:beats 4} {:bars 8 :extra true} [:bars 8]]]
     (is (thrown? clojure.lang.ExceptionInfo (timeline/options bad)) (pr-str bad))))
+
+(deftest a-runtime-owns-its-timeline-zoom-across-show-restores
+  (let [rt (show/create-runtime {:model (live-model) :timeline-window {:bars 4} :workspace-options nil})
+        zoom (fn [steps] {:op :timeline/zoom :source studio-source :steps steps})]
+    (try
+      (let [backup (show/export-show-source rt)]
+        (is (= {:bars 4} (:request (show/timeline rt))))
+        (is (= 8 (get-in (show/timeline rt {}) [:window :bars])))
+        (is (= 400 (get-in (show/timeline rt {:bars 400}) [:window :bars])))
+        (is (nil? (get-in (show/export-show rt) (into [:model] timeline/window-path))))
+        (doseq [steps [nil 0 0.5 "1"]]
+          (is (= :invalid-steps (:code (at! rt 0 (zoom steps)))))
+          (is (= {:bars 4} (:request (show/timeline rt)))))
+        (let [command (assoc (zoom -3) :command-id "three-stops")
+              receipt (at! rt 0 command)]
+          (is (= :accepted (:status receipt)))
+          (is (= {:bars 32} (:request receipt)))
+          (is (= receipt (at! rt 0 command)))
+          (is (= {:bars 32} (:request (show/timeline rt)))))
+        (let [restore (show/submit! rt :import {:source backup})]
+          (show/tick! rt 0)
+          (is (= :accepted (:status (deref restore 5000 nil))))
+          (is (= {:bars 32} (:request (show/timeline rt)))))
+        (is (= :accepted (:status (at! rt 0 {:op :show/restart :source studio-source}))))
+        (is (= {:bars 32} (:request (show/timeline rt))))
+        (is (= :stale-epoch (:code (at! rt 0 (assoc (zoom 1) :epoch 0)))))
+        (is (= {:bars 32} (:request (show/timeline rt))))
+        (is (= :accepted (:status (at! rt 0 {:op :transport/set
+                                            :transport {:meter {:beats-per-bar 7/2 :bars-per-phrase 8}}
+                                            :source studio-source})))))
+      (is (= {:phrases 8} (:request (at! rt 0 (zoom -1)))))
+      (is (= 64 (get-in (show/timeline rt) [:window :bars])))
+      (is (= {:phrases 256} (:request (at! rt 0 (zoom Long/MIN_VALUE)))))
+      (is (= {:bars 1} (:request (at! rt 0 (zoom Long/MAX_VALUE)))))
+      (is (= {:bars 1} (:request (at! rt 0 (zoom 1)))))
+      (finally (show/stop! rt)))))
+
+(deftest portable-show-exports-omit-zoom-receipts-without-changing-live-history
+  (let [sender (runtime)
+        receiver (show/create-runtime {:model (live-model) :timeline-window {:bars 2} :workspace-options nil})
+        apply! (fn [id payload] (at! sender 0 (assoc payload :command-id id :source studio-source)))
+        closer {:op :timeline/zoom :steps 1}
+        wider {:op :timeline/zoom :steps -2}]
+    (try
+      (is (= :accepted (:status (apply! "master" {:op :master/set :value 0.8}))))
+      (let [edit-history (control/edit-history-snapshot (:model @(:state sender)))
+            closer-receipt (apply! "zoom-closer" closer)]
+        (is (= {:bars 4} (:request closer-receipt)))
+        (is (= :accepted (:status (apply! "variable" {:op :variable/set :variable :timeline-test :value 0.25}))))
+        (is (= {:bars 16} (:request (apply! "zoom-wider" wider))))
+        (is (= :accepted (:status (apply! "blackout" {:op :blackout/set :value false}))))
+        (let [source (show/export-show-source sender)
+              saved (:model (persistence/read-string source))
+              live (:model @(:state sender))
+              other-ids ["master" "variable" "blackout"]]
+          (is (nil? (get-in saved timeline/window-path)))
+          (is (= other-ids (get-in saved [:control :history-order])))
+          (is (= (select-keys (get-in live [:control :history]) other-ids)
+                 (get-in saved [:control :history])))
+          (is (= ["master" "zoom-closer" "variable" "zoom-wider" "blackout"]
+                 (get-in live [:control :history-order])))
+          (is (= edit-history (control/edit-history-snapshot live)))
+          (is (= closer-receipt (apply! "zoom-closer" closer)))
+          (is (= {:bars 16} (:request (show/timeline sender))))
+          (let [restore (show/submit! receiver :import {:source source})]
+            (show/tick! receiver 0)
+            (is (= :accepted (:status (deref restore 5000 nil))))
+            (is (= {:bars 2} (:request (show/timeline receiver))))
+            (is (= 0.8 (:master (show/snapshot receiver)))))))
+      (finally (show/stop! receiver) (show/stop! sender)))))
 
 (deftest phrase-windows-follow-the-committed-meter
   (let [rt (runtime)
@@ -390,19 +461,21 @@
               {:id 2 :family-id 1 :start-position-ms 24000.0 :end-position-ms 44000.0 :start-beat 48.0 :boundary-confidence 0.6}
               {:id 3 :family-id 0 :start-position-ms 44000.0 :end-position-ms 90000.0 :start-beat 88.0 :boundary-confidence 0.9}]})
 
-(defn- lock [rate observations]
+(defn- lock [rate observations & [until-position-ms]]
   (let [provenance {:source-id :deck :session-id "s1" :clock-id :host}
         match (fn [state observed position]
                 (position/advance state observed
                                   {:type :match :provenance provenance :occurrence 0 :observed-at-ms observed
-                                   :match {:reference (:reference profile) :position-ms position :rate rate :score 0.95}}))]
+                                   :match (cond-> {:reference (:reference profile) :position-ms position :rate rate :score 0.95}
+                                            until-position-ms (assoc :until-position-ms until-position-ms))}))]
     (reduce (fn [state [observed position]] (match state observed position))
             (position/new-state provenance) observations)))
 
 (deftest reference-sections-are-predicted-through-the-lock-and-vanish-when-it-breaks
   (let [model (at-beat (live-model) 40.0)
         ;; The recording is 20 s in when the show is at beat 40 (120 BPM: 2 beats a second).
-        locked (lock 1.0 [[19800.0 19800.0] [19900.0 19900.0] [20000.0 20000.0]])
+        observations [[19800.0 19800.0] [19900.0 19900.0] [20000.0 20000.0]]
+        locked (lock 1.0 observations)
         view (fn [state now] (timeline/view {:model model :reference {:profile profile :lock (position/snapshot state now)}}
                                             {:bars 8}))
         {:keys [items match]} (:sections (view locked 20000.0))]
@@ -417,6 +490,15 @@
             items (get-in (view slow 20000.0) [:sections :items])]
         (is (= 0.5 (:rate (position/snapshot slow 20000.0))))
         (is (= [56.0 :predicted] ((juxt :start-beat :state) (second items))))))
+    (testing "a known loop end clips the current section and hides later ones"
+      (doseq [[end-ms end-beat] [[22000.0 44.0] [24000.0 48.0]]]
+        (let [sections (:sections (view (lock 1.0 observations end-ms) 20000.0))]
+          (is (= :locked (get-in sections [:match :status])))
+          (is (= [["reference/1" :matched 16.0 end-beat]]
+                 (mapv (juxt :key :state :start-beat :end-beat) (:items sections))))))
+      (let [slow (lock 0.5 [[19800.0 19900.0] [19900.0 19950.0] [20000.0 20000.0]] 22000.0)
+            items (get-in (view slow 20000.0) [:sections :items])]
+        (is (= [["reference/1" 48.0]] (mapv (juxt :key :end-beat) items)))))
     (testing "an expired lock removes every reference section and says why"
       (let [{:keys [items match]} (:sections (view locked 21000.0))]
         (is (empty? items))
@@ -786,4 +868,31 @@
                       (is (= (show/timeline rt {:phrases 256}) (:value (result view phrases))))
                       (is (= {:error :unavailable} (result view invalid)))))))))
           (finally (.abort ^WebSocket (:socket client)))))
+      (finally (show/stop! rt) (.stop server)))))
+
+(deftest a-single-follow-lease-pushes-each-source-zoom-to-two-clients
+  (let [rt (runtime)
+        server (jetty/run-jetty (studio/handler rt) {:host "127.0.0.1" :port 0 :join? false})
+        follow [timeline/query-id timeline/follow-options]
+        explicit [timeline/query-id {:bars 4}]
+        read-window (fn [view] (get-in view [:subscriptions follow :value :request]))]
+    (try
+      (let [clients [(connect server "follow-a&view=queries") (connect server "follow-b&view=queries")]]
+        (try
+          (let [initial (mapv (fn [client]
+                                (let [base (await-view client nil :baseline (constantly true))]
+                                  (send-control client {:op :queries :queries [follow explicit]})
+                                  (await-view client base :initial #(= {:bars 8} (read-window %)))))
+                              clients)
+                final (reduce (fn [views [steps expected adapter]]
+                                (is (= expected (:request (at! rt 0 {:op :timeline/zoom :steps steps
+                                                                      :source {:adapter adapter :session-id "zoom"}}))))
+                                (mapv (fn [client before]
+                                        (await-view client before :zoom #(= expected (read-window %))))
+                                      clients views))
+                              initial [[1 {:bars 4} :web] [-2 {:bars 16} :push] [1 {:bars 8} :repl]])]
+            (doseq [view final]
+              (is (= (show/timeline rt) (get-in view [:subscriptions follow :value])))
+              (is (= (show/timeline rt {:bars 4}) (get-in view [:subscriptions explicit :value])))))
+          (finally (doseq [client clients] (.abort ^WebSocket (:socket client))))))
       (finally (show/stop! rt) (.stop server)))))

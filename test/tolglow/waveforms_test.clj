@@ -442,7 +442,13 @@
     (is (= 2 (:generation gap)))
     (is (= 200.0 (:start-time-ms (waveforms/capture-view gap))))
     (is (= 10.0 (:duration-ms (waveforms/capture-view gap))))
-    (is (= 480 (:sample-end gap)))))
+    (is (= 480 (:sample-end gap)))
+    (testing "a timestamp step under half a sample is drift correction, not a gap (#912)"
+      (let [nudged (waveforms/capture-block b (block (sine 50 480 960) (+ 20.0 (/ 250.0 48000.0))))
+            skipped (waveforms/capture-block b (block (sine 50 480 960) (+ 20.0 (/ 1000.0 48000.0))))]
+        (is (= 1 (:generation nudged)))
+        (is (= 1440 (:sample-end nudged)))
+        (is (= 2 (:generation skipped)) "a whole sample is a gap")))))
 
 (deftest beat-markers-follow-authoritative-clock-and-fractional-bars
   (let [clock {:time-ms 0 :beat 0 :bpm 120 :source :link :source-epoch 7 :epoch 2
@@ -527,6 +533,26 @@
         (is (every? #(not (contains? % :value)) (:parameters stale)))
         (is (= :stale (:preview-status (first (filter #(= :waveform (:param %)) (:parameters stale)))))))
       (finally ((:close! transport) handle)))))
+
+(deftest sparse-push-rows-keep-their-slots-through-parameter-and-room-projection
+  (let [snapshot (fixture)
+        cache (waveforms/create-cache)
+        instance-view (push/display-view {:selected-instance "0:1" :selected-cue :shape :page-id :main :origin [0 0]}
+                                         (:model snapshot))
+        width (some #(when (= :width (:param %)) %) (:parameters instance-view))
+        touch {:instance-id "0:1" :param :width :component 0 :encoder 6}
+        view (assoc instance-view :parameters [nil width nil nil nil nil width nil]
+                                  :touched-parameter touch :touched-parameters [touch])]
+    (doseq [projected [(waveforms/project-display cache snapshot view nil)
+                       (waveforms/project-room-display snapshot view)]]
+      (is (= [nil :width nil nil nil nil :width nil] (mapv :param (:parameters projected))))
+      (is (= [true false true true true true false true] (mapv nil? (:parameters projected))))
+      (is (= [touch] (:touched-parameters projected)))
+      (is (= (get-in projected [:parameters 1 :effective-value])
+             (get-in projected [:parameters 6 :effective-value])
+             (get-in snapshot [:model :instances "0:1" :params :width]))))
+    (is (= [true false true true true true false true]
+           (mapv nil? (:parameters (waveforms/project-display cache (assoc-in snapshot [:model :epoch] 1) view nil)))))))
 
 (deftest native-push-displays-the-same-live-parameter-projection
   ;; The first draw initializes AWT fonts. Do that before the bounded wait for a worker frame.

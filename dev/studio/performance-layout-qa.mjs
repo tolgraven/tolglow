@@ -14,6 +14,7 @@ const browser = webkitRun
   : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || '/usr/bin/chromium',
       args:['--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const profiles = [
+  ['narrow-phone', 320, 720, true, 'iPhone SE'],
   ['phone', 390, 844, true, 'iPhone 15'],
   ['ipad', 1024, 768, true, 'iPad Pro 11 landscape'],
   ['desktop', 1440, 900, false, 'Desktop Safari'],
@@ -346,8 +347,8 @@ try {
     await checkStripContainment(page, name);
     await checkCardGrid(page, name, directory, measurements[name]);
     await positionBoard(page);
-    // The wide run checks layout only; the source and shell flows ran at desktop.
-    if(process.env.STUDIO_CARD_LAYOUT_ONLY==='1' || name==='wide') {
+    // The extra-small phone and wide runs exercise the card layout only.
+    if(process.env.STUDIO_CARD_LAYOUT_ONLY==='1' || name==='wide' || name==='narrow-phone') {
       if(name==='desktop') {
         await checkOutsideUnbind(page);
         measurements[name].detached=await checkDetachedRepack(page,directory);

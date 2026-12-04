@@ -624,7 +624,8 @@
                                     :mpe-note-cells {13 [5 3] 14 [1 3] 15 [1 0]}
                                     :cue-gestures? cue-gestures?
                                     :layout {:encoder-touches {:gradient {:channel 8 :note 9}}
-                                             :encoders {:gradient {:channel 8 :controller 19}}
+                                             :encoders {:gradient {:channel 8 :controller 19}
+                                                        :tempo {:channel 8 :controller 74}}
                                              :buttons {:cycle {:channel 4 :controller 28}}}
                                     :encoder-bindings {:gradient {:param :gradient}}})
                 value #(get-in (model runtime) [:instances id :params :gradient])
@@ -643,6 +644,12 @@
             (packet! [0x92 14 96])
             (let [[first-pick second-pick] (stop-colors)]
               (is (= [0.0 1.0] (mapv :position (preview))))
+              (testing "the free fixed-channel knob zooms while both stops stay held"
+                (is (= {:bars 8} (:request (show/timeline runtime))))
+                (packet! [0xb8 74 1])
+                (is (= {:bars 4} (:request (show/timeline runtime))))
+                (is (= [first-pick second-pick] (stop-colors)))
+                (is (= initial-gradient (value))))
               (packet! [0xe1 127 127])
               (is (colors-close? (first (stop-colors)) (colors/hsl->rgb [11/16 1 0.5])))
               (is (= second-pick (second (stop-colors))))

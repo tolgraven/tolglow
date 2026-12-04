@@ -3,6 +3,7 @@
   only while the corresponding re-frame query has consumers."
   (:require [cljs.spec.alpha :as s]
             [tolglow.studio.frame-stream :as frame-stream]
+            [tolglow.transit :as transit]
             [re-frame.core :as rf]
             [reagent.core :as r]
             [reagent.ratom :as ratom]))
@@ -61,9 +62,9 @@
   (let [view (get-in db [:server-projection :view])
         clock (:value lane-frame)
         meter (get-in view [:transport :meter])
-        beats (:beats-per-bar meter 4)
+        beats (transit/fraction-value (:beats-per-bar meter 4))
         [unit span] (first period)
-        beat (:beat clock)
+        beat (transit/fraction-value (:beat clock))
         position (case unit
                    :frames (:frame-number clock)
                    :beats beat

@@ -8,7 +8,8 @@
             [afterglow.time :as time]
             [tolglow.composition.handover :as handover]
             [tolglow.event-subscribers :as subscribers]
-            [tolglow.timeline.reference-waveform :as reference-waveform]))
+            [tolglow.timeline.reference-waveform :as reference-waveform]
+            [tolglow.timeline.zoom :as zoom]))
 
 (def version 1)
 
@@ -16,7 +17,11 @@
   "Studio state-stream query with a window in bars or phrases."
   :timeline/view)
 
-(def default-bars 8)
+(def default-bars zoom/default-bars)
+
+(def follow-options {:follow? true})
+
+(def window-path [:extensions ::window])
 
 (def ^:private grid-intervals 96)
 
@@ -48,6 +53,18 @@
       (throw (ex-info "A timeline window needs one positive 32-bit count in :bars or :phrases"
                       {:options request})))
     request))
+
+(defn selected-window [model]
+  (get-in model window-path {:bars default-bars}))
+
+(defn apply-zoom [model {:keys [steps]}]
+  (when-not (and (integer? steps) (not (zero? steps)))
+    (throw (ex-info "Timeline zoom needs a nonzero integer step count" {:control/error :invalid-steps})))
+  (let [current (selected-window model)
+        meter (time/normalize-meter (get-in model [:transport :meter]))
+        request (zoom/step current meter steps)]
+    {:model (if (= current request) model (assoc-in model window-path request))
+     :result {:request request}}))
 
 ;; Window and grid -------------------------------------------------------------
 
@@ -329,15 +346,18 @@
 (defn- reference-sections
   "Sections of the matched recording placed on the transport through the
   reference lock: position and rate say how far away each boundary is, and the
-  transport tempo turns that into beats. They are a forecast only while the
-  lock holds; the DJ can always play something else."
+  transport tempo turns that into beats. Forecasts stop at a known playback
+  boundary and are available only while the lock holds."
   [model beat window {:keys [profile lock]}]
   (when (and (= :locked (:status lock)) (finite? (:position-ms lock)) (finite? (:rate lock)) (pos? (:rate lock))
              (= (select-keys (:reference lock) [:id :version]) (select-keys (:reference profile) [:id :version])))
     (let [rate (beats-per-ms (:transport model))
+          limit (:until-position-ms lock)
           at (fn [position-ms] (+ beat (* rate (/ (- position-ms (:position-ms lock)) (:rate lock)))))]
       (for [{:keys [id start-position-ms end-position-ms boundary-confidence] :as section} (:sections profile)
-            :let [start (at start-position-ms) end (at end-position-ms)]
+            :when (or (nil? limit) (< start-position-ms limit))
+            :let [start (at start-position-ms)
+                  end (at (if limit (min end-position-ms limit) end-position-ms))]
             :when (overlaps? window {:start-beat start :end-beat end})]
         {:key (str "reference/" id) :source :reference
          :state (if (> start beat) :predicted :matched)

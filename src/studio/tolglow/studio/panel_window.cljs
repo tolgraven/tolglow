@@ -54,13 +54,16 @@
 
 (defn- current? [id generation] (= generation (get-in @owners [id :generation])))
 
+(defn- query-surface [id]
+  (keyword "panel-window" (window-key id)))
+
 (defn- release! [id]
   (when-let [{:keys [^js abort timer frame ^js window engine?]} (get @owners id)]
     (swap! owners dissoc id)
     (.abort abort)
     (js/clearInterval timer)
     (when frame (try (.cancelAnimationFrame window frame) (catch :default _ nil)))
-    (when engine? (socket/present-preview! (keyword "panel-window" (window-key id)) false))))
+    (when engine? (socket/present-queries! (query-surface id) nil))))
 
 (defn open-ids
   "IDs whose window this page owns now: a test reads it to prove teardown."
@@ -105,6 +108,18 @@
               (swap! owners assoc-in [id :frame] (.requestAnimationFrame popup tick))))]
     (swap! owners assoc-in [id :frame] (.requestAnimationFrame popup tick))))
 
+(defn- present-window-queries! [id generation ^js popup options]
+  (let [surface (query-surface id)]
+    (if (= id :view/perform)
+      (let [^js doc (.-document popup)
+            update! (fn [_]
+                      (when (current? id generation)
+                        (socket/present-queries! surface (when-not (.-hidden doc)
+                                                           #{[:spatial/scene] [:run-signals/status]}))))]
+        (.addEventListener doc "visibilitychange" update! options)
+        (update! nil))
+      (socket/present-preview! surface true))))
+
 (defn report-size!
   "Tell the layout how large panel `id`'s window is, so its content follows the
   window (:panel-layout/window-size)."
@@ -148,9 +163,9 @@
                 (rf/dispatch [:panel-window/opened id generation]))
             ;; The window's own module realm, as the Room window has: a preview
             ;; in this view loads its engine there (interop/preview), and the
-            ;; socket keeps the scene query while only this window is visible.
+            ;; socket keeps the queries this window needs when Studio is hidden.
             (let [loader (.createElement (.-document popup) "script")]
-              (socket/present-preview! (keyword "panel-window" (window-key id)) true)
+              (present-window-queries! id generation popup options)
               (set! (.-onload loader)
                     #(when (current? id generation)
                        (keep-rendering! id generation popup)

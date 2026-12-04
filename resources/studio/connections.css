@@ -46,3 +46,15 @@
 .device-retirement[data-skin=ember] .retirement-state { background:radial-gradient(circle at 35% 30%,rgb(120 60 44/.55),rgb(60 32 26/.5)); box-shadow:0 0 6px rgb(150 70 60/.4); }
 .device-retirement[data-skin=ember] .retirement-refusal { background:linear-gradient(180deg,rgb(80 40 32/.28),rgb(50 26 22/.2)); }
 @media(max-width:600px){ .device-retirement .retirement-counts { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+.connection-metrics > .connection-clock-drift {
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+}
+
+.connection-metrics > .connection-clock-drift strong {
+  font-size: 13px;
+}
+
+.track-reference-panel select,.track-reference-panel .button{min-height:44px}
