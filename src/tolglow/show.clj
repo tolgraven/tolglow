@@ -446,8 +446,7 @@
 
 (defn- hypothetical-look-from [runtime state cues options]
   (let [result (try
-                 {:forecast (prediction/committed-frame state cues @(:patch runtime)
-                                                        (merge {:offsets []} options))}
+                 {:forecast (prediction/committed-look-frame state cues @(:patch runtime) options)}
                  (catch clojure.lang.ExceptionInfo error
                    (let [{:keys [code reason ack]} (ex-data error)]
                      (cond
