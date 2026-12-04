@@ -1,0 +1,283 @@
+{
+  "tolglow" : "f400a4d4ad1095a0c5e1d78f22a012bc405417d0",
+  "afterglow" : "1ef2523c53ed5f4541c67f525feafb5bd2e25455",
+  "meter" : "5/7 beat per bar",
+  "bpm" : "500/7",
+  "grid" : "1 bar",
+  "cases" : [ {
+    "id" : "previous",
+    "sample-ms" : 599.9999999999999,
+    "sample-beat" : 0.7142857142857142,
+    "receipt" : {
+      "status" : "accepted",
+      "event-ids" : [ "fractional-bar-cue" ],
+      "due-beats" : [ 0.7142857142857143 ]
+    },
+    "frames" : [ {
+      "ms" : 599,
+      "phase" : "tick",
+      "beat" : 0.7130952380952381,
+      "dimmer" : 0,
+      "upcoming" : { },
+      "outcome" : { }
+    }, {
+      "ms" : 599.9999999999999,
+      "phase" : "before post",
+      "beat" : 0.7142857142857142,
+      "dimmer" : 0,
+      "upcoming" : { },
+      "outcome" : { }
+    }, {
+      "ms" : 599.9999999999999,
+      "phase" : "after post",
+      "beat" : 0.7142857142857142,
+      "dimmer" : 0,
+      "upcoming" : {
+        "event-id" : "fractional-bar-cue",
+        "due-beat" : 0.7142857142857143
+      },
+      "outcome" : { }
+    }, {
+      "ms" : 600,
+      "phase" : "tick",
+      "beat" : 0.7142857142857143,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    }, {
+      "ms" : 601,
+      "phase" : "tick",
+      "beat" : 0.7154761904761905,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    }, {
+      "ms" : 1199,
+      "phase" : "tick",
+      "beat" : 1.4273809523809524,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    }, {
+      "ms" : 1200,
+      "phase" : "tick",
+      "beat" : 1.4285714285714286,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    }, {
+      "ms" : 1201,
+      "phase" : "tick",
+      "beat" : 1.4297619047619048,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    } ]
+  }, {
+    "id" : "current",
+    "sample-ms" : 600,
+    "sample-beat" : 0.7142857142857143,
+    "receipt" : {
+      "status" : "accepted",
+      "event-ids" : [ "fractional-bar-cue" ],
+      "due-beats" : [ 0.7142857142857143 ]
+    },
+    "frames" : [ {
+      "ms" : 599,
+      "phase" : "tick",
+      "beat" : 0.7130952380952381,
+      "dimmer" : 0,
+      "upcoming" : { },
+      "outcome" : { }
+    }, {
+      "ms" : 600,
+      "phase" : "before post",
+      "beat" : 0.7142857142857143,
+      "dimmer" : 0,
+      "upcoming" : { },
+      "outcome" : { }
+    }, {
+      "ms" : 600,
+      "phase" : "after post",
+      "beat" : 0.7142857142857143,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    }, {
+      "ms" : 601,
+      "phase" : "tick",
+      "beat" : 0.7154761904761905,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    }, {
+      "ms" : 1199,
+      "phase" : "tick",
+      "beat" : 1.4273809523809524,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    }, {
+      "ms" : 1200,
+      "phase" : "tick",
+      "beat" : 1.4285714285714286,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    }, {
+      "ms" : 1201,
+      "phase" : "tick",
+      "beat" : 1.4297619047619048,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 0.7142857142857143,
+        "at-beat" : 0.7142857142857143,
+        "time-ms" : 600
+      }
+    } ]
+  }, {
+    "id" : "next",
+    "sample-ms" : 600.0000000000001,
+    "sample-beat" : 0.7142857142857144,
+    "receipt" : {
+      "status" : "accepted",
+      "event-ids" : [ "fractional-bar-cue" ],
+      "due-beats" : [ 1.4285714285714286 ]
+    },
+    "frames" : [ {
+      "ms" : 599,
+      "phase" : "tick",
+      "beat" : 0.7130952380952381,
+      "dimmer" : 0,
+      "upcoming" : { },
+      "outcome" : { }
+    }, {
+      "ms" : 600,
+      "phase" : "tick",
+      "beat" : 0.7142857142857143,
+      "dimmer" : 0,
+      "upcoming" : { },
+      "outcome" : { }
+    }, {
+      "ms" : 600.0000000000001,
+      "phase" : "before post",
+      "beat" : 0.7142857142857144,
+      "dimmer" : 0,
+      "upcoming" : { },
+      "outcome" : { }
+    }, {
+      "ms" : 600.0000000000001,
+      "phase" : "after post",
+      "beat" : 0.7142857142857144,
+      "dimmer" : 0,
+      "upcoming" : {
+        "event-id" : "fractional-bar-cue",
+        "due-beat" : 1.4285714285714286
+      },
+      "outcome" : { }
+    }, {
+      "ms" : 601,
+      "phase" : "tick",
+      "beat" : 0.7154761904761905,
+      "dimmer" : 0,
+      "upcoming" : {
+        "event-id" : "fractional-bar-cue",
+        "due-beat" : 1.4285714285714286
+      },
+      "outcome" : { }
+    }, {
+      "ms" : 1199,
+      "phase" : "tick",
+      "beat" : 1.4273809523809524,
+      "dimmer" : 0,
+      "upcoming" : {
+        "event-id" : "fractional-bar-cue",
+        "due-beat" : 1.4285714285714286
+      },
+      "outcome" : { }
+    }, {
+      "ms" : 1200,
+      "phase" : "tick",
+      "beat" : 1.4285714285714286,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 1.4285714285714286,
+        "at-beat" : 1.4285714285714286,
+        "time-ms" : 1200
+      }
+    }, {
+      "ms" : 1201,
+      "phase" : "tick",
+      "beat" : 1.4297619047619048,
+      "dimmer" : 255,
+      "upcoming" : { },
+      "outcome" : {
+        "event-id" : "fractional-bar-cue",
+        "status" : "fired",
+        "due-beat" : 1.4285714285714286,
+        "at-beat" : 1.4285714285714286,
+        "time-ms" : 1200
+      }
+    } ]
+  } ]
+}
