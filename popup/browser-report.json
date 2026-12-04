@@ -1,0 +1,38 @@
+{
+  "visibility": "Chromium drove the real popup, socket and show. Document hidden inputs were simulated because headless Chromium keeps both windows visible.",
+  "Hiding the opener keeps status and suspends unrelated query demand": {
+    "before": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2],[\"~:room/pixels\"],[\"~:studio/observation-demand\",\"~:perform\"]]]",
+    "after": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:room/pixels\"],[\"~:run-signals/status\"]]]",
+    "popup": {
+      "hidden": false,
+      "top": 486,
+      "bottom": 523.5,
+      "height": 860
+    }
+  },
+  "The ordinary popup pad picks up the replacement JVM arm": {
+    "receivedReplacement": true,
+    "launchCarriedReplacement": true
+  },
+  "The visible popup receives save status and refreshes once with the opener hidden": {
+    "httpStatus": 200,
+    "savedRecordings": 1,
+    "popupStatus": "Saved to studio-signal-proof.1",
+    "listReadsOnSave": 1
+  },
+  "The visible Room in detached Perform retains its pixel stream": {
+    "showing": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:room/pixels\"],[\"~:run-signals/status\"]]]",
+    "hidden": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[]]",
+    "resumed": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:room/pixels\"]]]"
+  },
+  "Hiding or closing the detached view withdraws its demand": {
+    "bothHidden": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[]]",
+    "popupVisibleAgain": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:room/pixels\"]]]",
+    "popupClosed": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[]]",
+    "openerVisible": "[\"^ \",\"~:op\",\"~:queries\",\"^1\",[[\"~:run-signals/status\"],[\"~:room/pixels\"],[\"~:timeline/view\",[\"^ \",\"~:follow?\",true]],[\"~:visualization/cue-pads\",\"~:main\",[0,0],2],[\"~:studio/observation-demand\",\"~:perform\"]]]"
+  },
+  "Status uses the shared socket without HTTP polling": {
+    "statusGets": 0
+  },
+  "result": "pass"
+}
