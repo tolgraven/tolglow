@@ -1,0 +1,1478 @@
+[{:changed-frames
+  [{:frame 200,
+    :worker-runqueue-us 5531,
+    :worker-cpu-us 927,
+    :off-owner-cpu-us 6298,
+    :owner-cpu-us 4758,
+    :wall-us 11055,
+    :cgroup-throttle-events 0,
+    :owner-runqueue-us 10047,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}],
+     :events [{:status :fired} {:status :fired} {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5000}
+   {:frame 226,
+    :worker-runqueue-us 0,
+    :worker-cpu-us 3230,
+    :off-owner-cpu-us 91623,
+    :owner-cpu-us 50805,
+    :wall-us 142428,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 90888,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5650}
+   {:frame 375,
+    :worker-runqueue-us 13060,
+    :worker-cpu-us 4889,
+    :off-owner-cpu-us 152803,
+    :owner-cpu-us 34630,
+    :wall-us 187433,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 62610,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 9375}
+   {:frame 525,
+    :worker-runqueue-us 2943,
+    :worker-cpu-us 1938,
+    :off-owner-cpu-us 31954,
+    :owner-cpu-us 12931,
+    :wall-us 44884,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 24433,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 13125}],
+  :slowest
+  [{:frame 375,
+    :worker-runqueue-us 13060,
+    :worker-cpu-us 4889,
+    :off-owner-cpu-us 152803,
+    :owner-cpu-us 34630,
+    :wall-us 187433,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 62610,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 9375}
+   {:frame 226,
+    :worker-runqueue-us 0,
+    :worker-cpu-us 3230,
+    :off-owner-cpu-us 91623,
+    :owner-cpu-us 50805,
+    :wall-us 142428,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 90888,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5650}
+   {:frame 525,
+    :worker-runqueue-us 2943,
+    :worker-cpu-us 1938,
+    :off-owner-cpu-us 31954,
+    :owner-cpu-us 12931,
+    :wall-us 44884,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 24433,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 13125}
+   {:frame 280,
+    :worker-runqueue-us 32101,
+    :worker-cpu-us 1540,
+    :off-owner-cpu-us 38867,
+    :owner-cpu-us 3864,
+    :wall-us 42732,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 5328,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 7000}
+   {:frame 511,
+    :worker-runqueue-us 11,
+    :worker-cpu-us 1160,
+    :off-owner-cpu-us 28307,
+    :owner-cpu-us 8139,
+    :wall-us 36446,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 28198,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 12775}
+   {:frame 232,
+    :worker-runqueue-us 690,
+    :worker-cpu-us 1864,
+    :off-owner-cpu-us 31443,
+    :owner-cpu-us 3997,
+    :wall-us 35440,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 30270,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 5800}
+   {:frame 340,
+    :worker-runqueue-us 27332,
+    :worker-cpu-us 4029,
+    :off-owner-cpu-us 31306,
+    :owner-cpu-us 2921,
+    :wall-us 34226,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 24215,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 8500}
+   {:frame 471,
+    :worker-runqueue-us 3852,
+    :worker-cpu-us 1563,
+    :off-owner-cpu-us 29927,
+    :owner-cpu-us 3180,
+    :wall-us 33107,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 21201,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 11775}],
+  :parity
+  {:model-projection-sha256
+   "c5bbcf4973f38a608cdc4f452e8ef5b7007ef58e0657b78e8ebd52172defb12d",
+   :ordered-artdmx-sha256
+   "41670237a5198ae87f0dfb094b2688c5a3125f27a7f2f215234f84f2b1b01e92",
+   :packet-count 1200,
+   :packet-bytes 636000},
+  :frames-with-owner-park 0,
+  :worker-runqueue-us
+  {:max 32101, :mean 2175, :p50 1161, :p95 5531, :p99 23254},
+  :worker-cpu-us
+  {:max 5298, :mean 1636, :p50 1551, :p95 2545, :p99 3817},
+  :ticks-with-cgroup-throttle 49,
+  :frames-covered-by-jfr 0,
+  :off-owner-cpu-us
+  {:max 152803, :mean 6345, :p50 4022, :p95 24800, :p99 31443},
+  :frames-with-gc-pause 0,
+  :owner-cpu-us
+  {:max 50805, :mean 3824, :p50 3408, :p95 5265, :p99 8139},
+  :mode :control,
+  :stages-exclusive nil,
+  :off-tick-compile-tasks nil,
+  :recorded-at "2026-12-04T04:38:51.893743517Z",
+  :wall-us
+  {:max 187433, :mean 10169, :p50 7453, :p95 28436, :p99 36446},
+  :owner-runqueue-us
+  {:max 90888, :mean 6177, :p50 3748, :p95 25880, :p99 32724},
+  :gc-pause-receipts {},
+  :cgroup-throttle-delta
+  {:nr_periods 52, :nr_throttled 52, :throttled_usec 4989459},
+  :owner-plus-worker-cpu-us
+  {:max 54035, :mean 5460, :p50 4981, :p95 7459, :p99 11579},
+  :gc-start
+  {"G1 Young Generation" {:collections 24, :ms 1805},
+   "G1 Concurrent GC" {:collections 8, :ms 128},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :timeline
+  {:timeline :first-light,
+   :beat 27.94666666666697,
+   :bar 6.986666666666743,
+   :accepted 8,
+   :pending 0},
+  :ticks-over-25ms 27,
+  :gc-end
+  {"G1 Young Generation" {:collections 25, :ms 1879},
+   "G1 Concurrent GC" {:collections 8, :ms 128},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :owner-allocation-bytes-p50 521544}
+ {:changed-frames
+  [{:render-frame-wall-us 9723,
+    :frame 200,
+    :worker-runqueue-us 73,
+    :worker-cpu-us 1591,
+    :largest-exclusive-owner-spans
+    [{:stage :render-frame, :wall-us 6194, :cpu-us 1831, :gap-us 4363}
+     {:stage :worker-map, :wall-us 1747, :cpu-us 152, :gap-us 1594}
+     {:stage :showcase-player,
+      :wall-us 1380,
+      :cpu-us 101,
+      :gap-us 1279}
+     {:stage :owner, :wall-us 1168, :cpu-us 1175, :gap-us -7}],
+    :off-owner-cpu-us 7172,
+    :owner-cpu-us 5677,
+    :owner-worker-map-wall-us 1747,
+    :wall-us 12849,
+    :cgroup-throttle-events 0,
+    :owner-runqueue-us 9660,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}],
+     :events [{:status :fired} {:status :fired} {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5000,
+    :owner-worker-map-cpu-us 152,
+    :batch-eval-cpu-us 528,
+    :engine-wall-us 2669}
+   {:render-frame-wall-us 64650,
+    :frame 226,
+    :worker-runqueue-us 2480,
+    :worker-cpu-us 6184,
+    :largest-exclusive-owner-spans
+    [{:stage :engine, :wall-us 52787, :cpu-us 39731, :gap-us 13057}
+     {:stage :worker-map, :wall-us 9411, :cpu-us 237, :gap-us 9174}
+     {:stage :owner, :wall-us 4008, :cpu-us 3542, :gap-us 465}
+     {:stage :scheduled-events,
+      :wall-us 3160,
+      :cpu-us 3100,
+      :gap-us 60}],
+    :off-owner-cpu-us 22793,
+    :owner-cpu-us 49571,
+    :owner-worker-map-wall-us 9411,
+    :wall-us 72364,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 15237,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 237,
+    :batch-eval-cpu-us 3606,
+    :engine-wall-us 62199}
+   {:render-frame-wall-us 141745,
+    :frame 375,
+    :worker-runqueue-us 10449,
+    :worker-cpu-us 5831,
+    :largest-exclusive-owner-spans
+    [{:stage :engine, :wall-us 95453, :cpu-us 34605, :gap-us 60848}
+     {:stage :scheduled-events,
+      :wall-us 26816,
+      :cpu-us 4659,
+      :gap-us 22157}
+     {:stage :worker-map, :wall-us 16388, :cpu-us 262, :gap-us 16126}
+     {:stage :resolve-frame,
+      :wall-us 9783,
+      :cpu-us 6703,
+      :gap-us 3080}],
+    :off-owner-cpu-us 114079,
+    :owner-cpu-us 64343,
+    :owner-worker-map-wall-us 16388,
+    :wall-us 178422,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 99489,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 262,
+    :batch-eval-cpu-us 1174,
+    :engine-wall-us 111842}
+   {:render-frame-wall-us 44577,
+    :frame 525,
+    :worker-runqueue-us 4901,
+    :worker-cpu-us 3036,
+    :largest-exclusive-owner-spans
+    [{:stage :render-frame,
+      :wall-us 28818,
+      :cpu-us 4394,
+      :gap-us 24424}
+     {:stage :scheduled-events,
+      :wall-us 18101,
+      :cpu-us 7857,
+      :gap-us 10245}
+     {:stage :worker-map, :wall-us 7982, :cpu-us 70, :gap-us 7912}
+     {:stage :ramps, :wall-us 7316, :cpu-us 2111, :gap-us 5205}],
+    :off-owner-cpu-us 51849,
+    :owner-cpu-us 19255,
+    :owner-worker-map-wall-us 7982,
+    :wall-us 71104,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 41957,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 13125,
+    :owner-worker-map-cpu-us 70,
+    :batch-eval-cpu-us 802,
+    :engine-wall-us 14520}],
+  :slowest
+  [{:render-frame-wall-us 194313,
+    :frame 208,
+    :worker-runqueue-us 74358,
+    :worker-cpu-us 56211,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 131026, :cpu-us 510, :gap-us 130516}
+     {:stage :render-frame,
+      :wall-us 34928,
+      :cpu-us 8728,
+      :gap-us 26200}
+     {:stage :ramps, :wall-us 24038, :cpu-us 2011, :gap-us 22027}
+     {:stage :engine, :wall-us 14520, :cpu-us 7377, :gap-us 7143}],
+    :off-owner-cpu-us 203929,
+    :owner-cpu-us 34544,
+    :owner-worker-map-wall-us 131026,
+    :wall-us 238473,
+    :cgroup-throttle-events 3,
+    :owner-runqueue-us 76141,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 5200,
+    :owner-worker-map-cpu-us 510,
+    :batch-eval-cpu-us 15672,
+    :engine-wall-us 145546}
+   {:render-frame-wall-us 126302,
+    :frame 299,
+    :worker-runqueue-us 2556,
+    :worker-cpu-us 4542,
+    :largest-exclusive-owner-spans
+    [{:stage :engine, :wall-us 59101, :cpu-us 16776, :gap-us 42325}
+     {:stage :render-frame,
+      :wall-us 44418,
+      :cpu-us 18621,
+      :gap-us 25796}
+     {:stage :owner, :wall-us 32625, :cpu-us 19509, :gap-us 13117}
+     {:stage :ramps, :wall-us 32568, :cpu-us 5939, :gap-us 26628}],
+    :off-owner-cpu-us 127079,
+    :owner-cpu-us 77114,
+    :owner-worker-map-wall-us 7381,
+    :wall-us 204193,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 133641,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 7475,
+    :owner-worker-map-cpu-us 433,
+    :batch-eval-cpu-us 947,
+    :engine-wall-us 66482}
+   {:render-frame-wall-us 141745,
+    :frame 375,
+    :worker-runqueue-us 10449,
+    :worker-cpu-us 5831,
+    :largest-exclusive-owner-spans
+    [{:stage :engine, :wall-us 95453, :cpu-us 34605, :gap-us 60848}
+     {:stage :scheduled-events,
+      :wall-us 26816,
+      :cpu-us 4659,
+      :gap-us 22157}
+     {:stage :worker-map, :wall-us 16388, :cpu-us 262, :gap-us 16126}
+     {:stage :resolve-frame,
+      :wall-us 9783,
+      :cpu-us 6703,
+      :gap-us 3080}],
+    :off-owner-cpu-us 114079,
+    :owner-cpu-us 64343,
+    :owner-worker-map-wall-us 16388,
+    :wall-us 178422,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 99489,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 262,
+    :batch-eval-cpu-us 1174,
+    :engine-wall-us 111842}
+   {:render-frame-wall-us 91793,
+    :frame 529,
+    :worker-runqueue-us 54206,
+    :worker-cpu-us 23062,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 68095, :cpu-us 228, :gap-us 67867}
+     {:stage :showcase-player,
+      :wall-us 25408,
+      :cpu-us 359,
+      :gap-us 25050}
+     {:stage :owner, :wall-us 9820, :cpu-us 5863, :gap-us 3957}
+     {:stage :resolve-frame,
+      :wall-us 7733,
+      :cpu-us 2545,
+      :gap-us 5188}],
+    :off-owner-cpu-us 108472,
+    :owner-cpu-us 20981,
+    :owner-worker-map-wall-us 68095,
+    :wall-us 129453,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 40611,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 13225,
+    :owner-worker-map-cpu-us 228,
+    :batch-eval-cpu-us 1207,
+    :engine-wall-us 70003}
+   {:render-frame-wall-us 116246,
+    :frame 477,
+    :worker-runqueue-us 39409,
+    :worker-cpu-us 16588,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 83353, :cpu-us 10597, :gap-us 72757}
+     {:stage :engine, :wall-us 15195, :cpu-us 4441, :gap-us 10754}
+     {:stage :pack-dense, :wall-us 7546, :cpu-us 1708, :gap-us 5838}
+     {:stage :owner, :wall-us 7396, :cpu-us 5030, :gap-us 2365}],
+    :off-owner-cpu-us 95876,
+    :owner-cpu-us 31376,
+    :owner-worker-map-wall-us 83353,
+    :wall-us 127252,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 38646,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 11925,
+    :owner-worker-map-cpu-us 10597,
+    :batch-eval-cpu-us 1869,
+    :engine-wall-us 98548}
+   {:render-frame-wall-us 108442,
+    :frame 440,
+    :worker-runqueue-us 22893,
+    :worker-cpu-us 24688,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 54083, :cpu-us 616, :gap-us 53468}
+     {:stage :merge-packed, :wall-us 23498, :cpu-us 445, :gap-us 23053}
+     {:stage :pack-dense, :wall-us 14967, :cpu-us 4790, :gap-us 10177}
+     {:stage :owner, :wall-us 11881, :cpu-us 6294, :gap-us 5587}],
+    :off-owner-cpu-us 97362,
+    :owner-cpu-us 24242,
+    :owner-worker-map-wall-us 54083,
+    :wall-us 121604,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 53478,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 11000,
+    :owner-worker-map-cpu-us 616,
+    :batch-eval-cpu-us 19562,
+    :engine-wall-us 57741}
+   {:render-frame-wall-us 98361,
+    :frame 260,
+    :worker-runqueue-us 46791,
+    :worker-cpu-us 29522,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 76434, :cpu-us 810, :gap-us 75624}
+     {:stage :owner, :wall-us 13041, :cpu-us 5429, :gap-us 7611}
+     {:stage :validate-batches,
+      :wall-us 10846,
+      :cpu-us 1089,
+      :gap-us 9756}
+     {:stage :render-frame,
+      :wall-us 5636,
+      :cpu-us 3417,
+      :gap-us 2219}],
+    :off-owner-cpu-us 97369,
+    :owner-cpu-us 16230,
+    :owner-worker-map-wall-us 76434,
+    :wall-us 113599,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 26942,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 6500,
+    :owner-worker-map-cpu-us 810,
+    :batch-eval-cpu-us 2683,
+    :engine-wall-us 79092}
+   {:render-frame-wall-us 88671,
+    :frame 210,
+    :worker-runqueue-us 36412,
+    :worker-cpu-us 18213,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 54882, :cpu-us 371, :gap-us 54511}
+     {:stage :resolve-frame,
+      :wall-us 17694,
+      :cpu-us 7534,
+      :gap-us 10160}
+     {:stage :owner, :wall-us 10394, :cpu-us 6387, :gap-us 4008}
+     {:stage :pack-dense, :wall-us 6893, :cpu-us 1185, :gap-us 5708}],
+    :off-owner-cpu-us 84116,
+    :owner-cpu-us 26104,
+    :owner-worker-map-wall-us 54882,
+    :wall-us 110220,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 29851,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 5250,
+    :owner-worker-map-cpu-us 371,
+    :batch-eval-cpu-us 14407,
+    :engine-wall-us 57289}],
+  :parity
+  {:model-projection-sha256
+   "c5bbcf4973f38a608cdc4f452e8ef5b7007ef58e0657b78e8ebd52172defb12d",
+   :ordered-artdmx-sha256
+   "41670237a5198ae87f0dfb094b2688c5a3125f27a7f2f215234f84f2b1b01e92",
+   :packet-count 1200,
+   :packet-bytes 636000},
+  :frames-with-owner-park 0,
+  :worker-runqueue-us
+  {:max 74358, :mean 4391, :p50 2296, :p95 22436, :p99 39406},
+  :worker-cpu-us
+  {:max 56211, :mean 2873, :p50 2156, :p95 4651, :p99 23062},
+  :ticks-with-cgroup-throttle 75,
+  :frames-covered-by-jfr 0,
+  :off-owner-cpu-us
+  {:max 203929, :mean 14481, :p50 8763, :p95 40536, :p99 97369},
+  :frames-with-gc-pause 0,
+  :owner-cpu-us
+  {:max 77114, :mean 5757, :p50 4434, :p95 10249, :p99 33326},
+  :mode :stages,
+  :stages-exclusive
+  {:commit-events
+   {:wall-us {:max 20907, :mean 201, :p50 47, :p95 279, :p99 4161},
+    :cpu-us {:max 714, :mean 68, :p50 46, :p95 183, :p99 415},
+    :gap-us {:max 20792, :mean 133, :p50 1, :p95 3, :p99 3998}},
+   :compose-fields
+   {:wall-us {:max 18871, :mean 72, :p50 4, :p95 7, :p99 81},
+    :cpu-us {:max 136, :mean 6, :p50 3, :p95 6, :p99 80},
+    :gap-us {:max 18791, :mean 66, :p50 1, :p95 1, :p99 2}},
+   :engine
+   {:wall-us {:max 95453, :mean 1840, :p50 662, :p95 4810, :p99 22215},
+    :cpu-us {:max 39731, :mean 1038, :p50 659, :p95 1700, :p99 4839},
+    :gap-us {:max 60848, :mean 802, :p50 -1, :p95 3987, :p99 20010}},
+   :merge-general
+   {:wall-us {:max 14665, :mean 164, :p50 55, :p95 251, :p99 2866},
+    :cpu-us {:max 2762, :mean 79, :p50 53, :p95 219, :p99 1248},
+    :gap-us {:max 14491, :mean 85, :p50 2, :p95 4, :p99 2473}},
+   :merge-packed
+   {:wall-us {:max 23498, :mean 370, :p50 94, :p95 667, :p99 7325},
+    :cpu-us {:max 4331, :mean 148, :p50 92, :p95 541, :p99 1010},
+    :gap-us {:max 23053, :mean 223, :p50 3, :p95 8, :p99 4890}},
+   :owner
+   {:wall-us {:max 32625, :mean 2065, :p50 951, :p95 6205, :p99 25467},
+    :cpu-us {:max 19509, :mean 1210, :p50 925, :p95 2409, :p99 6307},
+    :gap-us {:max 26788, :mean 855, :p50 -6, :p95 4313, :p99 13117}},
+   :pack-dense
+   {:wall-us {:max 27354, :mean 1056, :p50 296, :p95 4941, :p99 14967},
+    :cpu-us {:max 7469, :mean 445, :p50 290, :p95 1189, :p99 2080},
+    :gap-us {:max 27061, :mean 611, :p50 2, :p95 3834, :p99 10177}},
+   :packet-encode
+   {:wall-us {:max 5736, :mean 125, :p50 32, :p95 149, :p99 3515},
+    :cpu-us {:max 284, :mean 42, :p50 31, :p95 92, :p99 216},
+    :gap-us {:max 5680, :mean 83, :p50 1, :p95 3, :p99 3340}},
+   :prepare-compiler
+   {:wall-us {:max 28585, :mean 484, :p50 11, :p95 2273, :p99 6838},
+    :cpu-us {:max 997, :mean 15, :p50 9, :p95 29, :p99 156},
+    :gap-us {:max 28561, :mean 469, :p50 2, :p95 2254, :p99 6818}},
+   :ramps
+   {:wall-us {:max 32568, :mean 278, :p50 8, :p95 149, :p99 4902},
+    :cpu-us {:max 5939, :mean 52, :p50 6, :p95 108, :p99 478},
+    :gap-us {:max 26628, :mean 226, :p50 1, :p95 4, :p99 4884}},
+   :render-frame
+   {:wall-us
+    {:max 44418, :mean 2054, :p50 1029, :p95 6176, :p99 26442},
+    :cpu-us {:max 18621, :mean 1329, :p50 1016, :p95 2892, :p99 5926},
+    :gap-us {:max 26200, :mean 725, :p50 -7, :p95 3917, :p99 23959}},
+   :resolve-frame
+   {:wall-us {:max 17694, :mean 495, :p50 247, :p95 1489, :p99 5997},
+    :cpu-us {:max 7534, :mean 389, :p50 253, :p95 787, :p99 2254},
+    :gap-us {:max 10160, :mean 106, :p50 -8, :p95 28, :p99 3080}},
+   :scheduled-events
+   {:wall-us {:max 26816, :mean 352, :p50 79, :p95 369, :p99 5864},
+    :cpu-us {:max 7857, :mean 153, :p50 79, :p95 248, :p99 1853},
+    :gap-us {:max 22157, :mean 198, :p50 0, :p95 34, :p99 4524}},
+   :send-output
+   {:wall-us {:max 21839, :mean 381, :p50 89, :p95 413, :p99 6059},
+    :cpu-us {:max 983, :mean 114, :p50 88, :p95 249, :p99 425},
+    :gap-us {:max 21623, :mean 267, :p50 1, :p95 31, :p99 5711}},
+   :showcase-player
+   {:wall-us {:max 25408, :mean 855, :p50 59, :p95 4761, :p99 9485},
+    :cpu-us {:max 2944, :mean 93, :p50 54, :p95 207, :p99 580},
+    :gap-us {:max 25274, :mean 762, :p50 3, :p95 4531, :p99 8410}},
+   :spatial
+   {:wall-us {:max 26407, :mean 599, :p50 121, :p95 4285, :p99 5981},
+    :cpu-us {:max 1981, :mean 173, :p50 117, :p95 328, :p99 1177},
+    :gap-us {:max 26139, :mean 426, :p50 3, :p95 4000, :p99 5791}},
+   :tick-shell
+   {:wall-us {:max 3050, :mean 27, :p50 12, :p95 52, :p99 100},
+    :cpu-us {:max 4147, :mean 39, :p50 17, :p95 69, :p99 135},
+    :gap-us {:max 1, :mean -12, :p50 -5, :p95 -3, :p99 -2}},
+   :transport
+   {:wall-us {:max 6353, :mean 131, :p50 12, :p95 66, :p99 3452},
+    :cpu-us {:max 799, :mean 18, :p50 11, :p95 43, :p99 116},
+    :gap-us {:max 6278, :mean 113, :p50 1, :p95 3, :p99 3416}},
+   :validate-batches
+   {:wall-us {:max 10846, :mean 211, :p50 79, :p95 481, :p99 3396},
+    :cpu-us {:max 1644, :mean 128, :p50 76, :p95 337, :p99 1066},
+    :gap-us {:max 9756, :mean 83, :p50 3, :p95 7, :p99 3272}},
+   :worker-map
+   {:wall-us
+    {:max 131026, :mean 8478, :p50 4871, :p95 30549, :p99 68095},
+    :cpu-us {:max 10597, :mean 219, :p50 167, :p95 373, :p99 782},
+    :gap-us
+    {:max 130516, :mean 8260, :p50 4696, :p95 30299, :p99 67867}}},
+  :off-tick-compile-tasks nil,
+  :recorded-at "2026-12-04T04:40:07.043673430Z",
+  :wall-us
+  {:max 238473, :mean 20238, :p50 13727, :p95 49799, :p99 127252},
+  :owner-runqueue-us
+  {:max 133641, :mean 9205, :p50 5531, :p95 31127, :p99 53255},
+  :gc-pause-receipts
+  {:status :unavailable, :reason :unverified-monotonic-clock},
+  :cgroup-throttle-delta
+  {:nr_periods 89, :nr_throttled 84, :throttled_usec 7486604},
+  :owner-plus-worker-cpu-us
+  {:max 90755, :mean 8630, :p50 6628, :p95 13453, :p99 49410},
+  :gc-start
+  {"G1 Young Generation" {:collections 24, :ms 1999},
+   "G1 Concurrent GC" {:collections 8, :ms 156},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :timeline
+  {:timeline :first-light,
+   :beat 27.94666666666697,
+   :bar 6.986666666666743,
+   :accepted 8,
+   :pending 0},
+  :ticks-over-25ms 79,
+  :gc-end
+  {"G1 Young Generation" {:collections 25, :ms 2066},
+   "G1 Concurrent GC" {:collections 8, :ms 156},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :owner-allocation-bytes-p50 536712}
+ {:changed-frames
+  [{:render-frame-wall-us 17797,
+    :frame 200,
+    :worker-runqueue-us 621,
+    :worker-cpu-us 3445,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 9749, :cpu-us 354, :gap-us 9395}
+     {:stage :showcase-player,
+      :wall-us 4255,
+      :cpu-us 161,
+      :gap-us 4094}
+     {:stage :spatial, :wall-us 2791, :cpu-us 371, :gap-us 2419}
+     {:stage :render-frame, :wall-us 2534, :cpu-us 2545, :gap-us -11}],
+    :off-owner-cpu-us 15819,
+    :owner-cpu-us 9362,
+    :owner-worker-map-wall-us 9749,
+    :wall-us 25181,
+    :cgroup-throttle-events 0,
+    :owner-runqueue-us 12144,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}],
+     :events [{:status :fired} {:status :fired} {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5000,
+    :owner-worker-map-cpu-us 354,
+    :batch-eval-cpu-us 905,
+    :engine-wall-us 11142}
+   {:render-frame-wall-us 189849,
+    :frame 226,
+    :worker-runqueue-us 5124,
+    :worker-cpu-us 2993,
+    :largest-exclusive-owner-spans
+    [{:stage :engine, :wall-us 174073, :cpu-us 58922, :gap-us 115151}
+     {:stage :scheduled-events,
+      :wall-us 13090,
+      :cpu-us 5475,
+      :gap-us 7615}
+     {:stage :owner, :wall-us 9327, :cpu-us 5028, :gap-us 4300}
+     {:stage :worker-map, :wall-us 9106, :cpu-us 567, :gap-us 8539}],
+    :off-owner-cpu-us 142616,
+    :owner-cpu-us 77392,
+    :owner-worker-map-wall-us 9106,
+    :wall-us 220008,
+    :cgroup-throttle-events 3,
+    :owner-runqueue-us 170203,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 567,
+    :batch-eval-cpu-us 1147,
+    :engine-wall-us 183179}
+   {:render-frame-wall-us 173526,
+    :frame 375,
+    :worker-runqueue-us 7896,
+    :worker-cpu-us 2846,
+    :largest-exclusive-owner-spans
+    [{:stage :engine, :wall-us 96099, :cpu-us 37857, :gap-us 58242}
+     {:stage :merge-general,
+      :wall-us 28527,
+      :cpu-us 2087,
+      :gap-us 26441}
+     {:stage :pack-dense, :wall-us 18304, :cpu-us 7120, :gap-us 11184}
+     {:stage :owner, :wall-us 11642, :cpu-us 3657, :gap-us 7985}],
+    :off-owner-cpu-us 134082,
+    :owner-cpu-us 65296,
+    :owner-worker-map-wall-us 10844,
+    :wall-us 199378,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 121462,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 177,
+    :batch-eval-cpu-us 826,
+    :engine-wall-us 106943}
+   {:render-frame-wall-us 20069,
+    :frame 525,
+    :worker-runqueue-us 5472,
+    :worker-cpu-us 2630,
+    :largest-exclusive-owner-spans
+    [{:stage :send-output, :wall-us 31966, :cpu-us 206, :gap-us 31760}
+     {:stage :scheduled-events,
+      :wall-us 13749,
+      :cpu-us 6827,
+      :gap-us 6922}
+     {:stage :engine, :wall-us 7320, :cpu-us 1413, :gap-us 5908}
+     {:stage :ramps, :wall-us 7233, :cpu-us 2376, :gap-us 4858}],
+    :off-owner-cpu-us 53068,
+    :owner-cpu-us 21716,
+    :owner-worker-map-wall-us 2707,
+    :wall-us 74783,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 52468,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 13125,
+    :owner-worker-map-cpu-us 90,
+    :batch-eval-cpu-us 650,
+    :engine-wall-us 10028}],
+  :slowest
+  [{:render-frame-wall-us 189849,
+    :frame 226,
+    :worker-runqueue-us 5124,
+    :worker-cpu-us 2993,
+    :largest-exclusive-owner-spans
+    [{:stage :engine, :wall-us 174073, :cpu-us 58922, :gap-us 115151}
+     {:stage :scheduled-events,
+      :wall-us 13090,
+      :cpu-us 5475,
+      :gap-us 7615}
+     {:stage :owner, :wall-us 9327, :cpu-us 5028, :gap-us 4300}
+     {:stage :worker-map, :wall-us 9106, :cpu-us 567, :gap-us 8539}],
+    :off-owner-cpu-us 142616,
+    :owner-cpu-us 77392,
+    :owner-worker-map-wall-us 9106,
+    :wall-us 220008,
+    :cgroup-throttle-events 3,
+    :owner-runqueue-us 170203,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5650,
+    :owner-worker-map-cpu-us 567,
+    :batch-eval-cpu-us 1147,
+    :engine-wall-us 183179}
+   {:render-frame-wall-us 173526,
+    :frame 375,
+    :worker-runqueue-us 7896,
+    :worker-cpu-us 2846,
+    :largest-exclusive-owner-spans
+    [{:stage :engine, :wall-us 96099, :cpu-us 37857, :gap-us 58242}
+     {:stage :merge-general,
+      :wall-us 28527,
+      :cpu-us 2087,
+      :gap-us 26441}
+     {:stage :pack-dense, :wall-us 18304, :cpu-us 7120, :gap-us 11184}
+     {:stage :owner, :wall-us 11642, :cpu-us 3657, :gap-us 7985}],
+    :off-owner-cpu-us 134082,
+    :owner-cpu-us 65296,
+    :owner-worker-map-wall-us 10844,
+    :wall-us 199378,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 121462,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 9375,
+    :owner-worker-map-cpu-us 177,
+    :batch-eval-cpu-us 826,
+    :engine-wall-us 106943}
+   {:render-frame-wall-us 107995,
+    :frame 450,
+    :worker-runqueue-us 63674,
+    :worker-cpu-us 14369,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 75360, :cpu-us 326, :gap-us 75034}
+     {:stage :showcase-player,
+      :wall-us 25294,
+      :cpu-us 202,
+      :gap-us 25093}
+     {:stage :pack-dense, :wall-us 11844, :cpu-us 1263, :gap-us 10581}
+     {:stage :engine, :wall-us 8213, :cpu-us 3133, :gap-us 5080}],
+    :off-owner-cpu-us 122845,
+    :owner-cpu-us 14258,
+    :owner-worker-map-wall-us 75360,
+    :wall-us 137103,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 55667,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 11250,
+    :owner-worker-map-cpu-us 326,
+    :batch-eval-cpu-us 10918,
+    :engine-wall-us 83573}
+   {:render-frame-wall-us 98742,
+    :frame 340,
+    :worker-runqueue-us 67139,
+    :worker-cpu-us 17504,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 88530, :cpu-us 371, :gap-us 88159}
+     {:stage :showcase-player,
+      :wall-us 6051,
+      :cpu-us 216,
+      :gap-us 5835}
+     {:stage :send-output, :wall-us 5723, :cpu-us 291, :gap-us 5431}
+     {:stage :pack-dense, :wall-us 4501, :cpu-us 998, :gap-us 3503}],
+    :off-owner-cpu-us 102901,
+    :owner-cpu-us 11219,
+    :owner-worker-map-wall-us 88530,
+    :wall-us 114120,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 23027,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 8500,
+    :owner-worker-map-cpu-us 371,
+    :batch-eval-cpu-us 10375,
+    :engine-wall-us 90076}
+   {:render-frame-wall-us 101405,
+    :frame 379,
+    :worker-runqueue-us 58445,
+    :worker-cpu-us 15827,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 74411, :cpu-us 272, :gap-us 74139}
+     {:stage :pack-dense, :wall-us 10423, :cpu-us 1673, :gap-us 8750}
+     {:stage :render-frame, :wall-us 7341, :cpu-us 2435, :gap-us 4906}
+     {:stage :showcase-player,
+      :wall-us 6110,
+      :cpu-us 163,
+      :gap-us 5947}],
+    :off-owner-cpu-us 97906,
+    :owner-cpu-us 12879,
+    :owner-worker-map-wall-us 74411,
+    :wall-us 110785,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 28769,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 9475,
+    :owner-worker-map-cpu-us 272,
+    :batch-eval-cpu-us 3816,
+    :engine-wall-us 76122}
+   {:render-frame-wall-us 20914,
+    :frame 544,
+    :worker-runqueue-us 3666,
+    :worker-cpu-us 3728,
+    :largest-exclusive-owner-spans
+    [{:stage :owner, :wall-us 70498, :cpu-us 27599, :gap-us 42899}
+     {:stage :worker-map, :wall-us 7605, :cpu-us 272, :gap-us 7333}
+     {:stage :showcase-player,
+      :wall-us 6526,
+      :cpu-us 625,
+      :gap-us 5901}
+     {:stage :pack-dense, :wall-us 4989, :cpu-us 586, :gap-us 4403}],
+    :off-owner-cpu-us 63551,
+    :owner-cpu-us 35463,
+    :owner-worker-map-wall-us 7605,
+    :wall-us 99014,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 58526,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 13600,
+    :owner-worker-map-cpu-us 272,
+    :batch-eval-cpu-us 891,
+    :engine-wall-us 8915}
+   {:render-frame-wall-us 69823,
+    :frame 494,
+    :worker-runqueue-us 34800,
+    :worker-cpu-us 25895,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 58228, :cpu-us 5126, :gap-us 53102}
+     {:stage :showcase-player,
+      :wall-us 20642,
+      :cpu-us 152,
+      :gap-us 20490}
+     {:stage :resolve-frame, :wall-us 5725, :cpu-us 1325, :gap-us 4401}
+     {:stage :owner, :wall-us 3259, :cpu-us 3271, :gap-us -12}],
+    :off-owner-cpu-us 79822,
+    :owner-cpu-us 16344,
+    :owner-worker-map-wall-us 58228,
+    :wall-us 96166,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 42131,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 12350,
+    :owner-worker-map-cpu-us 5126,
+    :batch-eval-cpu-us 5167,
+    :engine-wall-us 59939}
+   {:render-frame-wall-us 84959,
+    :frame 286,
+    :worker-runqueue-us 45489,
+    :worker-cpu-us 21560,
+    :largest-exclusive-owner-spans
+    [{:stage :worker-map, :wall-us 67352, :cpu-us 564, :gap-us 66787}
+     {:stage :render-frame, :wall-us 6449, :cpu-us 2427, :gap-us 4022}
+     {:stage :merge-packed, :wall-us 5259, :cpu-us 309, :gap-us 4950}
+     {:stage :owner, :wall-us 3806, :cpu-us 3821, :gap-us -15}],
+    :off-owner-cpu-us 77953,
+    :owner-cpu-us 14096,
+    :owner-worker-map-wall-us 67352,
+    :wall-us 92050,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 17750,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 7150,
+    :owner-worker-map-cpu-us 564,
+    :batch-eval-cpu-us 2220,
+    :engine-wall-us 69167}],
+  :parity
+  {:model-projection-sha256
+   "c5bbcf4973f38a608cdc4f452e8ef5b7007ef58e0657b78e8ebd52172defb12d",
+   :ordered-artdmx-sha256
+   "41670237a5198ae87f0dfb094b2688c5a3125f27a7f2f215234f84f2b1b01e92",
+   :packet-count 1200,
+   :packet-bytes 636000},
+  :frames-with-owner-park 0,
+  :worker-runqueue-us
+  {:max 67139, :mean 4878, :p50 2788, :p95 24016, :p99 34800},
+  :worker-cpu-us
+  {:max 25895, :mean 2402, :p50 2123, :p95 3685, :p99 14369},
+  :ticks-with-cgroup-throttle 97,
+  :frames-covered-by-jfr 0,
+  :off-owner-cpu-us
+  {:max 142616, :mean 17556, :p50 11547, :p95 43718, :p99 97906},
+  :frames-with-gc-pause 0,
+  :owner-cpu-us
+  {:max 77392, :mean 5813, :p50 4699, :p95 10292, :p99 21716},
+  :mode :stages,
+  :stages-exclusive
+  {:commit-events
+   {:wall-us {:max 23343, :mean 211, :p50 41, :p95 176, :p99 4058},
+    :cpu-us {:max 578, :mean 60, :p50 41, :p95 155, :p99 253},
+    :gap-us {:max 22942, :mean 151, :p50 1, :p95 5, :p99 3807}},
+   :compose-fields
+   {:wall-us {:max 5344, :mean 28, :p50 4, :p95 10, :p99 139},
+    :cpu-us {:max 139, :mean 5, :p50 3, :p95 7, :p99 44},
+    :gap-us {:max 5324, :mean 23, :p50 1, :p95 1, :p99 19}},
+   :engine
+   {:wall-us
+    {:max 174073, :mean 2075, :p50 782, :p95 5716, :p99 20653},
+    :cpu-us {:max 58922, :mean 1134, :p50 760, :p95 1817, :p99 3626},
+    :gap-us {:max 115151, :mean 941, :p50 -1, :p95 4098, :p99 19974}},
+   :merge-general
+   {:wall-us {:max 28527, :mean 154, :p50 48, :p95 197, :p99 935},
+    :cpu-us {:max 2087, :mean 70, :p50 45, :p95 194, :p99 900},
+    :gap-us {:max 26441, :mean 85, :p50 2, :p95 4, :p99 76}},
+   :merge-packed
+   {:wall-us {:max 19954, :mean 265, :p50 57, :p95 565, :p99 5259},
+    :cpu-us {:max 884, :mean 103, :p50 55, :p95 309, :p99 788},
+    :gap-us {:max 19726, :mean 162, :p50 3, :p95 32, :p99 4423}},
+   :owner
+   {:wall-us {:max 70498, :mean 2179, :p50 997, :p95 5640, :p99 24793},
+    :cpu-us {:max 27599, :mean 1235, :p50 982, :p95 2359, :p99 4400},
+    :gap-us {:max 42899, :mean 944, :p50 -7, :p95 4390, :p99 23968}},
+   :pack-dense
+   {:wall-us {:max 31094, :mean 1739, :p50 312, :p95 8987, :p99 24538},
+    :cpu-us {:max 7120, :mean 459, :p50 297, :p95 1263, :p99 2006},
+    :gap-us {:max 29574, :mean 1281, :p50 2, :p95 7509, :p99 24138}},
+   :packet-encode
+   {:wall-us {:max 5499, :mean 84, :p50 36, :p95 118, :p99 871},
+    :cpu-us {:max 234, :mean 47, :p50 35, :p95 103, :p99 179},
+    :gap-us {:max 5440, :mean 37, :p50 1, :p95 3, :p99 801}},
+   :prepare-compiler
+   {:wall-us {:max 29860, :mean 579, :p50 10, :p95 3436, :p99 9596},
+    :cpu-us {:max 213, :mean 14, :p50 8, :p95 36, :p99 123},
+    :gap-us {:max 29837, :mean 565, :p50 2, :p95 3411, :p99 9575}},
+   :ramps
+   {:wall-us {:max 20534, :mean 303, :p50 6, :p95 681, :p99 5906},
+    :cpu-us {:max 2376, :mean 38, :p50 4, :p95 114, :p99 341},
+    :gap-us {:max 20522, :mean 266, :p50 1, :p95 423, :p99 5805}},
+   :render-frame
+   {:wall-us
+    {:max 27137, :mean 1944, :p50 1165, :p95 5812, :p99 11672},
+    :cpu-us {:max 6526, :mean 1345, :p50 1134, :p95 2474, :p99 4800},
+    :gap-us {:max 22337, :mean 599, :p50 -8, :p95 4022, :p99 8866}},
+   :resolve-frame
+   {:wall-us {:max 25828, :mean 517, :p50 284, :p95 1077, :p99 2737},
+    :cpu-us {:max 6613, :mean 390, :p50 294, :p95 970, :p99 1463},
+    :gap-us {:max 24746, :mean 127, :p50 -9, :p95 1, :p99 1427}},
+   :scheduled-events
+   {:wall-us {:max 29929, :mean 510, :p50 78, :p95 2742, :p99 8246},
+    :cpu-us {:max 6827, :mean 149, :p50 78, :p95 258, :p99 547},
+    :gap-us {:max 29811, :mean 362, :p50 0, :p95 2599, :p99 6922}},
+   :send-output
+   {:wall-us {:max 31966, :mean 702, :p50 86, :p95 2621, :p99 20074},
+    :cpu-us {:max 1485, :mean 120, :p50 84, :p95 278, :p99 439},
+    :gap-us {:max 31760, :mean 581, :p50 1, :p95 2326, :p99 19903}},
+   :showcase-player
+   {:wall-us {:max 30618, :mean 1572, :p50 60, :p95 6854, :p99 26155},
+    :cpu-us {:max 625, :mean 83, :p50 55, :p95 191, :p99 302},
+    :gap-us {:max 30509, :mean 1488, :p50 3, :p95 6636, :p99 26048}},
+   :spatial
+   {:wall-us {:max 32516, :mean 953, :p50 143, :p95 4279, :p99 9971},
+    :cpu-us {:max 1288, :mean 181, :p50 133, :p95 363, :p99 909},
+    :gap-us {:max 32324, :mean 771, :p50 4, :p95 4116, :p99 9773}},
+   :tick-shell
+   {:wall-us {:max 7545, :mean 36, :p50 10, :p95 39, :p99 179},
+    :cpu-us {:max 6524, :mean 43, :p50 16, :p95 68, :p99 250},
+    :gap-us {:max 1021, :mean -8, :p50 -5, :p95 -3, :p99 -2}},
+   :transport
+   {:wall-us {:max 20721, :mean 129, :p50 13, :p95 54, :p99 3013},
+    :cpu-us {:max 479, :mean 17, :p50 12, :p95 38, :p99 122},
+    :gap-us {:max 20678, :mean 112, :p50 1, :p95 3, :p99 2972}},
+   :validate-batches
+   {:wall-us {:max 27944, :mean 267, :p50 85, :p95 360, :p99 3921},
+    :cpu-us {:max 1640, :mean 122, :p50 82, :p95 274, :p99 609},
+    :gap-us {:max 27800, :mean 145, :p50 3, :p95 12, :p99 3530}},
+   :worker-map
+   {:wall-us
+    {:max 88530, :mean 9123, :p50 6323, :p95 29696, :p99 58228},
+    :cpu-us {:max 5126, :mean 198, :p50 156, :p95 379, :p99 619},
+    :gap-us
+    {:max 88159, :mean 8925, :p50 6117, :p95 29513, :p99 53102}}},
+  :off-tick-compile-tasks nil,
+  :recorded-at "2026-12-04T04:41:36.631770872Z",
+  :wall-us
+  {:max 220008, :mean 23369, :p50 16979, :p95 50575, :p99 110785},
+  :owner-runqueue-us
+  {:max 170203, :mean 14157, :p50 9531, :p95 36873, :p99 58151},
+  :gc-pause-receipts
+  {:status :unavailable, :reason :unverified-monotonic-clock},
+  :cgroup-throttle-delta
+  {:nr_periods 106, :nr_throttled 106, :throttled_usec 10182781},
+  :owner-plus-worker-cpu-us
+  {:max 80385, :mean 8216, :p50 7026, :p95 12851, :p99 35656},
+  :gc-start
+  {"G1 Young Generation" {:collections 24, :ms 2678},
+   "G1 Concurrent GC" {:collections 8, :ms 140},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :timeline
+  {:timeline :first-light,
+   :beat 27.94666666666697,
+   :bar 6.986666666666743,
+   :accepted 8,
+   :pending 0},
+  :ticks-over-25ms 126,
+  :gc-end
+  {"G1 Young Generation" {:collections 25, :ms 2765},
+   "G1 Concurrent GC" {:collections 8, :ms 140},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :owner-allocation-bytes-p50 537560}
+ {:changed-frames
+  [{:frame 200,
+    :worker-runqueue-us 0,
+    :worker-cpu-us 3427,
+    :off-owner-cpu-us 41277,
+    :owner-cpu-us 12203,
+    :wall-us 53480,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 49975,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}],
+     :events [{:status :fired} {:status :fired} {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5000}
+   {:frame 226,
+    :worker-runqueue-us 16476,
+    :worker-cpu-us 8417,
+    :off-owner-cpu-us 201219,
+    :owner-cpu-us 57506,
+    :wall-us 258725,
+    :cgroup-throttle-events 3,
+    :owner-runqueue-us 183556,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5650}
+   {:frame 375,
+    :worker-runqueue-us 8034,
+    :worker-cpu-us 8188,
+    :off-owner-cpu-us 127620,
+    :owner-cpu-us 65606,
+    :wall-us 193226,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 115169,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 9375}
+   {:frame 525,
+    :worker-runqueue-us 2358,
+    :worker-cpu-us 2212,
+    :off-owner-cpu-us 20778,
+    :owner-cpu-us 18755,
+    :wall-us 39533,
+    :cgroup-throttle-events 0,
+    :owner-runqueue-us 18171,
+    :changes
+    {:events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 13125}],
+  :slowest
+  [{:frame 226,
+    :worker-runqueue-us 16476,
+    :worker-cpu-us 8417,
+    :off-owner-cpu-us 201219,
+    :owner-cpu-us 57506,
+    :wall-us 258725,
+    :cgroup-throttle-events 3,
+    :owner-runqueue-us 183556,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 5650}
+   {:frame 275,
+    :worker-runqueue-us 80183,
+    :worker-cpu-us 39501,
+    :off-owner-cpu-us 171514,
+    :owner-cpu-us 24442,
+    :wall-us 195956,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 58246,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 6875}
+   {:frame 375,
+    :worker-runqueue-us 8034,
+    :worker-cpu-us 8188,
+    :off-owner-cpu-us 127620,
+    :owner-cpu-us 65606,
+    :wall-us 193226,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 115169,
+    :changes
+    {:instances
+     [{:order 1, :cue-id :haze, :phase :running}
+      {:order 2, :cue-id :aurora, :phase :running}
+      {:order 3, :cue-id :wash-tide, :phase :running}
+      {:order 4, :cue-id :tube-sparkle, :phase :running}
+      {:order 5, :cue-id :beam-shafts, :phase :running}
+      {:order 6, :cue-id :aim-lfo, :phase :running}
+      {:order 7, :cue-id :bloom-halo, :phase :running}],
+     :events
+     [{:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}
+      {:status :fired}]},
+    :jfr nil,
+    :logical-ms 9375}
+   {:frame 230,
+    :worker-runqueue-us 67,
+    :worker-cpu-us 3206,
+    :off-owner-cpu-us 108405,
+    :owner-cpu-us 59445,
+    :wall-us 167850,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 165206,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 5750}
+   {:frame 548,
+    :worker-runqueue-us 68352,
+    :worker-cpu-us 22976,
+    :off-owner-cpu-us 131759,
+    :owner-cpu-us 13527,
+    :wall-us 145286,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 46230,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 13700}
+   {:frame 503,
+    :worker-runqueue-us 10260,
+    :worker-cpu-us 6694,
+    :off-owner-cpu-us 97399,
+    :owner-cpu-us 31500,
+    :wall-us 128899,
+    :cgroup-throttle-events 2,
+    :owner-runqueue-us 80751,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 12575}
+   {:frame 512,
+    :worker-runqueue-us 66271,
+    :worker-cpu-us 20726,
+    :off-owner-cpu-us 102791,
+    :owner-cpu-us 16141,
+    :wall-us 118932,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 20218,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 12800}
+   {:frame 450,
+    :worker-runqueue-us 56167,
+    :worker-cpu-us 31755,
+    :off-owner-cpu-us 98158,
+    :owner-cpu-us 17829,
+    :wall-us 115987,
+    :cgroup-throttle-events 1,
+    :owner-runqueue-us 23196,
+    :changes nil,
+    :jfr nil,
+    :logical-ms 11250}],
+  :parity
+  {:model-projection-sha256
+   "c5bbcf4973f38a608cdc4f452e8ef5b7007ef58e0657b78e8ebd52172defb12d",
+   :ordered-artdmx-sha256
+   "41670237a5198ae87f0dfb094b2688c5a3125f27a7f2f215234f84f2b1b01e92",
+   :packet-count 1200,
+   :packet-bytes 636000},
+  :frames-with-owner-park 0,
+  :worker-runqueue-us
+  {:max 80183, :mean 5460, :p50 2593, :p95 24540, :p99 50335},
+  :worker-cpu-us
+  {:max 39501, :mean 3235, :p50 2570, :p95 5709, :p99 13065},
+  :ticks-with-cgroup-throttle 90,
+  :frames-covered-by-jfr 0,
+  :off-owner-cpu-us
+  {:max 201219, :mean 13881, :p50 7284, :p95 40865, :p99 108405},
+  :frames-with-gc-pause 0,
+  :owner-cpu-us
+  {:max 65606, :mean 6624, :p50 5184, :p95 14596, :p99 24924},
+  :mode :control,
+  :stages-exclusive nil,
+  :off-tick-compile-tasks nil,
+  :recorded-at "2026-12-04T04:43:51.279176148Z",
+  :wall-us
+  {:max 258725, :mean 20505, :p50 12498, :p95 48103, :p99 145286},
+  :owner-runqueue-us
+  {:max 183556, :mean 11193, :p50 5676, :p95 34247, :p99 80363},
+  :gc-pause-receipts {},
+  :cgroup-throttle-delta
+  {:nr_periods 101, :nr_throttled 101, :throttled_usec 9313357},
+  :owner-plus-worker-cpu-us
+  {:max 73794, :mean 9859, :p50 7815, :p95 20967, :p99 49583},
+  :gc-start
+  {"G1 Young Generation" {:collections 24, :ms 2964},
+   "G1 Concurrent GC" {:collections 8, :ms 289},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :timeline
+  {:timeline :first-light,
+   :beat 27.94666666666697,
+   :bar 6.986666666666743,
+   :accepted 8,
+   :pending 0},
+  :ticks-over-25ms 97,
+  :gc-end
+  {"G1 Young Generation" {:collections 25, :ms 3059},
+   "G1 Concurrent GC" {:collections 8, :ms 289},
+   "G1 Old Generation" {:collections 0, :ms 0}},
+  :owner-allocation-bytes-p50 521304}]
