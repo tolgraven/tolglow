@@ -1,0 +1,52 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Xmx900m -Duser.home=/dev/shm/pr1165-review-fixes.lpAj83/home -Djava.io.tmpdir=/dev/shm/pr1165-review-fixes.lpAj83/tmp
+
+FAIL in (a-knob-commits-beats-even-when-the-current-bar-duration-matches) (audio_lfo_knobs_test.clj:85)
+{}
+expected: (= {:beats 4} (get-in (state settled) [:config :morph]))
+  actual: (not (= {:beats 4} {:bars 1}))
+
+FAIL in (a-knob-commits-beats-even-when-the-current-bar-duration-matches) (audio_lfo_knobs_test.clj:86)
+{}
+expected: (= 4 (lfo/knob-value new-meter destination))
+  actual: (not (= 4 3))
+
+FAIL in (a-knob-commits-beats-even-when-the-current-bar-duration-matches) (audio_lfo_knobs_test.clj:85)
+{:attack {:beats 2}}
+expected: (= {:beats 4} (get-in (state settled) [:config :morph]))
+  actual: (not (= {:beats 4} {:bars 1}))
+
+FAIL in (a-knob-commits-beats-even-when-the-current-bar-duration-matches) (audio_lfo_knobs_test.clj:86)
+{:attack {:beats 2}}
+expected: (= 4 (lfo/knob-value new-meter destination))
+  actual: (not (= 4 3))
+a-knob-commits-beats-even-when-the-current-bar-duration-matches {:test 1, :pass 0, :fail 4, :error 0}
+
+FAIL in (saving-a-patch-never-retargets-a-missing-knob-to-its-typed-namesake) (stem_routing_host_test.clj:272)
+expected: (= :rejected (:status (apply-at! runtime :patch-save {:source (pr-str edited)} 30.0)))
+  actual: (not (= :rejected :accepted))
+
+FAIL in (saving-a-patch-never-retargets-a-missing-knob-to-its-typed-namesake) (stem_routing_host_test.clj:273)
+expected: (= saved (get-in (show/snapshot runtime) [:patch :spec]))
+  actual: (not (= {:version 1, :id :stems, :revision 1, :sources {"stem/guitar/level" {:timeout {:beats 16}, :min-confidence 0.0, :kind :audio, :range [0.0 1.0]}}, :destinations #:stem-knob{:swell {:base 0.0, :knob-id "swell", :range [0.0 1.0], :combine :max}}, :routes [{:source-range [0.0 1.0], :range [0.0 1.0], :curve :linear, :invert? false, :priority 0, :id :stem-knob-route/guitar-level-swell, :source "stem/guitar/level", :destination :stem-knob/swell}]} {:version 1, :id :stems, :revision 2, :sources {"stem/guitar/level" {:timeout {:beats 8}, :min-confidence 0.0, :kind :audio, :range [0.0 1.0]}}, :destinations #:stem-knob{:swell {:base 0.0, :knob-id :swell, :range [0.0 1.0], :combine :max}}, :routes [{:source-range [0.0 1.0], :range [0.0 1.0], :curve :linear, :invert? false, :priority 0, :id :stem-knob-route/guitar-level-swell, :source "stem/guitar/level", :destination :stem-knob/swell}]}))
+
+FAIL in (saving-a-patch-never-retargets-a-missing-knob-to-its-typed-namesake) (stem_routing_host_test.clj:275)
+expected: (zero? (get-in (clojure.core/deref (:state runtime)) [:model :knobs :knobs :swell :value]))
+  actual: (not (zero? 0.75))
+saving-a-patch-never-retargets-a-missing-knob-to-its-typed-namesake {:test 1, :pass 6, :fail 3, :error 0}
+
+FAIL in (a-refused-repl-stem-save-leaves-the-previous-patch-disabled) (stem_routing_host_test.clj:294)
+expected: (= receipt (deref enabled 1000 :tolglow.studio.stem-routing-host-test/missing))
+  actual: (not (= {:status :rejected, :message "Patch knob destination must name an existing knob and stay within 0–1", :details {:destination-id :stem-knob/missing, :knob-id :missing, :routing/error :invalid-routing}} {:status :accepted}))
+
+FAIL in (a-refused-repl-stem-save-leaves-the-previous-patch-disabled) (stem_routing_host_test.clj:294)
+expected: (= receipt (deref enabled 1000 :tolglow.studio.stem-routing-host-test/missing))
+  actual: (not (= {:status :rejected, :message "Patch destination must name a numeric cue parameter and fit its bounds", :details {:destination-id :wash-missing, :cue-id :wash, :param :missing, :routing/error :invalid-routing}} {:status :accepted}))
+
+FAIL in (a-refused-repl-stem-save-leaves-the-previous-patch-disabled) (stem_routing_host_test.clj:296)
+expected: (false? (get-in (clojure.core/deref (:state runtime)) [:model :routing :enabled?]))
+  actual: (not (false? true))
+
+FAIL in (a-refused-repl-stem-save-leaves-the-previous-patch-disabled) (stem_routing_host_test.clj:301)
+expected: (zero? (get-in (clojure.core/deref (:state runtime)) [:model :knobs :knobs :swell :value]))
+  actual: (not (zero? 0.75))
+a-refused-repl-stem-save-leaves-the-previous-patch-disabled {:test 1, :pass 6, :fail 4, :error 0}
