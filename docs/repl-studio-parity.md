@@ -1388,10 +1388,14 @@ parameter LFO bound to it is the ordinary `:modulation-bind`.
 
 In Studio, **Connections → Audio LFOs** shows the same LFO: status, level,
 confidence, pitch and lateness, the source band's last window and the morph
-from the previous shape to the target. **Apply**, **Remove** and **Add audio
+from the previous shape to the target. **Analysed to** shows the extraction's
+last analysed beat and optional cycle guard from `(:last (lfo-view …))`.
+**Apply**, **Remove** and **Add audio
 LFO** send the commands above; an invalid setting from either side is refused
 with the reason and the previous configuration stays. A REPL configure
-appears in the open panel on the next snapshot.
+appears in the open panel on the next snapshot. Set the guard using
+`:tail-guard {:beats x}` in the REPL. Studio can read the applied guard and
+preserves the setting when it applies other configuration changes.
 
 A linked knob drives an LFO's band and morph time through an `:audio-lfo`
 destination ([Linked knobs](audio-shaped-lfo.md#linked-knobs)). The REPL sends
