@@ -1,0 +1,17 @@
+{
+  "baseline": "b1aee1a1228efe7ef2c2c29b5d2e739155c7a65e",
+  "tolglow": "5b8e8e77b357b8fcef9dcfe0f600292ed6247e78",
+  "afterglow": "36bc3acb5bd0ef9dcd9fc0b81e04e13639f98924",
+  "source": "Observed assertions in tolglow.surface.push-capture-test. The virtual fixture repeats the scenario with cue gestures both enabled and disabled.",
+  "studioBaselineOnFirstPress": 0,
+  "memberSlides": [1.0, 0.0],
+  "steps": [
+    {"label": "Other fixed input and release", "midi": "B5 4A 7F, B4 42 …", "baseline": 0, "repl": 0, "studio": null},
+    {"label": "Two member notes and Slide", "midi": "B1 4A 7F, B2 4A 00", "baseline": 0, "repl": 0, "studio": null},
+    {"label": "Capture pressed", "midi": "B4 4A 7F", "baseline": 0, "repl": 1, "studio": 1},
+    {"label": "Repeated down values", "midi": "B4 4A 01, B4 4A 7F", "baseline": 0, "repl": 1, "studio": null},
+    {"label": "Capture released", "midi": "B4 4A 00", "baseline": 0, "repl": 1, "studio": null},
+    {"label": "Capture pressed again", "midi": "B4 4A 7F", "baseline": 0, "repl": 2, "studio": null},
+    {"label": "Press after reconnect", "midi": "B4 4A 7F", "baseline": 0, "repl": 3, "studio": null}
+  ]
+}
