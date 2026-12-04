@@ -1,0 +1,13 @@
+report matched workload {:heap-bytes 805306368, :processors 4, :architecture "amd64", :cpu-model "AMD EPYC 7763 64-Core Processor", :java "21.0.13.1", :os "Linux"}
+report matched arguments {:heads [100 1000 10000], :movers [0 8], :workers [1 2], :warmup 40, :samples 120, :scope :all, :layout :grid}
+candidate	6.3479	6.9386	7.2759	1
+baseline	4.5528	8.7904	21.2902	0
+candidate-repeat	6.9332	20.4157	23.7539	1
+subscribers matched workload {:heap-bytes 805306368, :processors 4, :architecture "amd64", :cpu-model "AMD EPYC 7763 64-Core Processor", :java "21.0.13.1", :os "Linux"}
+subscribers matched arguments {:heads [1000 10000], :clients [0 1 4], :movers 8, :workers 2, :warmup 40, :samples 120, :period-ms 25}
+movers matched workload {:heap-bytes 805306368, :processors 4, :architecture "amd64", :cpu-model "AMD EPYC 7763 64-Core Processor", :java "21.0.13.1", :os "Linux"}
+movers matched arguments {:heads [64 128], :workers [1 2], :warmup 40, :samples 120}
+multirate-quality matched workload {:bpm 120, :frame-period-ms 25.0, :frames 160, :movers 64, :pixels 1024, :warmup 80}
+transient-scheduling matched workload [320 320 320]
+compound-layers matched workload {:samples 200, :java "21.0.13.1", :max-heap 805306368, :effects 24, :warmup 80, :heads 64, :workers 2, :cpu "AMD EPYC 7763 64-Core Processor"}
+pixel-modifiers matched workload {:samples 120, :processors 4, :java "21.0.13.1", :max-heap 805306368, :capture {:universes #{7 1 4 13 6 3 12 2 11 9 5 14 10 8}, :white-universe 14, :white-dmx 102, :verified-ticks-per-lane 160}, :warmup 40, :pixels 2048, :workers 2, :cpu "AMD EPYC 7763 64-Core Processor"}

@@ -1,0 +1,51 @@
+workload	event	utc	elapsed_seconds	exit_code
+dependencies/candidate/default	started	2026-12-04T02:26:07Z		
+dependencies/candidate/default	completed	2026-12-04T02:26:12Z	5.140	0
+dependencies/candidate/benchmark	started	2026-12-04T02:26:12Z		
+dependencies/candidate/benchmark	completed	2026-12-04T02:26:15Z	2.925	0
+dependencies/baseline/default	started	2026-12-04T02:26:15Z		
+dependencies/baseline/default	completed	2026-12-04T02:26:17Z	2.659	0
+dependencies/baseline/benchmark	started	2026-12-04T02:26:17Z		
+dependencies/baseline/benchmark	completed	2026-12-04T02:26:20Z	2.582	0
+candidate/report	started	2026-12-04T02:26:20Z		
+candidate/report	completed	2026-12-04T02:28:18Z	117.806	0
+candidate/subscribers	started	2026-12-04T02:28:18Z		
+candidate/subscribers	completed	2026-12-04T02:29:47Z	89.269	0
+candidate/multirate-quality	started	2026-12-04T02:29:47Z		
+candidate/multirate-quality	completed	2026-12-04T02:30:27Z	40.129	0
+candidate/transient-scheduling	started	2026-12-04T02:30:27Z		
+candidate/transient-scheduling	completed	2026-12-04T02:30:54Z	26.896	0
+candidate/compound-layers	started	2026-12-04T02:30:54Z		
+candidate/compound-layers	completed	2026-12-04T02:31:24Z	29.991	0
+candidate/pixel-modifiers	started	2026-12-04T02:31:24Z		
+candidate/pixel-modifiers	completed	2026-12-04T02:33:39Z	134.656	0
+candidate/movers	started	2026-12-04T02:33:39Z		
+candidate/movers	completed	2026-12-04T02:34:46Z	66.867	0
+baseline/report	started	2026-12-04T02:34:46Z		
+baseline/report	completed	2026-12-04T02:36:38Z	111.898	0
+baseline/subscribers	started	2026-12-04T02:36:38Z		
+baseline/subscribers	completed	2026-12-04T02:38:06Z	87.686	0
+baseline/multirate-quality	started	2026-12-04T02:38:06Z		
+baseline/multirate-quality	completed	2026-12-04T02:38:48Z	42.114	0
+baseline/transient-scheduling	started	2026-12-04T02:38:48Z		
+baseline/transient-scheduling	completed	2026-12-04T02:39:16Z	28.115	0
+baseline/compound-layers	started	2026-12-04T02:39:16Z		
+baseline/compound-layers	completed	2026-12-04T02:39:46Z	30.466	0
+baseline/pixel-modifiers	started	2026-12-04T02:39:46Z		
+baseline/pixel-modifiers	completed	2026-12-04T02:42:09Z	142.462	0
+baseline/movers	started	2026-12-04T02:42:09Z		
+baseline/movers	completed	2026-12-04T02:43:15Z	66.314	0
+candidate-repeat/report	started	2026-12-04T02:43:15Z		
+candidate-repeat/report	completed	2026-12-04T02:45:13Z	117.835	0
+candidate-repeat/subscribers	started	2026-12-04T02:45:13Z		
+candidate-repeat/subscribers	completed	2026-12-04T02:46:42Z	88.850	0
+candidate-repeat/multirate-quality	started	2026-12-04T02:46:42Z		
+candidate-repeat/multirate-quality	completed	2026-12-04T02:47:23Z	41.193	0
+candidate-repeat/transient-scheduling	started	2026-12-04T02:47:23Z		
+candidate-repeat/transient-scheduling	completed	2026-12-04T02:47:50Z	27.112	0
+candidate-repeat/compound-layers	started	2026-12-04T02:47:50Z		
+candidate-repeat/compound-layers	completed	2026-12-04T02:48:21Z	30.952	0
+candidate-repeat/pixel-modifiers	started	2026-12-04T02:48:21Z		
+candidate-repeat/pixel-modifiers	completed	2026-12-04T02:50:45Z	143.711	0
+candidate-repeat/movers	started	2026-12-04T02:50:45Z		
+candidate-repeat/movers	completed	2026-12-04T02:51:48Z	63.494	0

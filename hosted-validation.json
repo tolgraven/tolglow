@@ -1,0 +1,65 @@
+{
+  "run": 47251183987,
+  "artifact": 15803706934,
+  "digest": "sha256:e03415e04b14a2b9f0eb9c02fec8c8c4c578a18b3cca1f7e124452c6ff95c437",
+  "runner": {
+    "runner": "github-hosted",
+    "os": "Linux",
+    "arch": "X64",
+    "image": "ubuntu26",
+    "image_version": "20261129.15.1"
+  },
+  "report_count": 21,
+  "total_job_seconds": 1576.0,
+  "provisioning_seconds": 28.0,
+  "dependency_resolution_wall_seconds": 13.306,
+  "comparison_seconds": 1528.0,
+  "first_arm_start": "2026-12-04T02:26:20+00:00",
+  "last_arm_finish": "2026-12-04T02:51:48+00:00",
+  "deadline": "2026-12-04T03:02:39+00:00",
+  "seconds_left_at_last_arm": 651.0,
+  "dependencies": {
+    "dependencies/candidate/default": 5.14,
+    "dependencies/candidate/benchmark": 2.925,
+    "dependencies/baseline/default": 2.659,
+    "dependencies/baseline/benchmark": 2.582
+  },
+  "arms": {
+    "candidate": {
+      "seconds": 505.61400000000003,
+      "workloads": {
+        "report": 117.806,
+        "subscribers": 89.269,
+        "multirate-quality": 40.129,
+        "transient-scheduling": 26.896,
+        "compound-layers": 29.991,
+        "pixel-modifiers": 134.656,
+        "movers": 66.867
+      }
+    },
+    "baseline": {
+      "seconds": 509.055,
+      "workloads": {
+        "report": 111.898,
+        "subscribers": 87.686,
+        "multirate-quality": 42.114,
+        "transient-scheduling": 28.115,
+        "compound-layers": 30.466,
+        "pixel-modifiers": 142.462,
+        "movers": 66.314
+      }
+    },
+    "candidate-repeat": {
+      "seconds": 513.147,
+      "workloads": {
+        "report": 117.835,
+        "subscribers": 88.85,
+        "multirate-quality": 41.193,
+        "transient-scheduling": 27.112,
+        "compound-layers": 30.952,
+        "pixel-modifiers": 143.711,
+        "movers": 63.494
+      }
+    }
+  }
+}
