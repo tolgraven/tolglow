@@ -2,7 +2,8 @@
   (:require [cljs.test :refer-macros [deftest is testing]]
             [tolglow.studio.parameter-source :as source]
             [tolglow.studio.events]
-            [tolglow.studio.performance :as performance]))
+            [tolglow.studio.performance :as performance]
+            [tolglow.transit :as transit]))
 
 (deftest monitors-follow-active-drivers-and-editors-retain-held-or-faulted-bindings
   (let [manual {:parameter :level :schema {:type :number}}
@@ -38,7 +39,9 @@
     (let [binding {:type :lfo :waveform id :period {:phrases 0.5} :phase 0.25 :inputs {:slope 0.8}
                    :phase-reference phase-reference :from :lamp/red :to "lamp/red"}
           form (source/draft {:type :enum :values [:lamp/red "lamp/red"]} :lamp/red binding)]
-      (is (= binding (source/binding-config (assoc form :period "1/2"))))))
+      (is (= binding (source/binding-config form)))
+      (is (= (assoc binding :period {:phrases (transit/->BeatFraction "1" "2")})
+             (source/binding-config (assoc form :period "1/2"))))))
   (doseq [[schema base endpoints] [[{:type :boolean} true [false true]]
                                   [{:type :integer :bounds [0 255]} 64 [0 255]]
                                   [{:type :integer :bounds [1.2 4.8]} 2 [2 4]]
@@ -53,6 +56,42 @@
                                   [{:type :vector :size 3 :bounds [-1 1]} [0 0 0] [[-1 -1 -1] [1 1 1]]]]]
     (is (= endpoints ((juxt :from :to) (source/draft schema base nil)))))
   (is (thrown? js/Error (source/binding-config (assoc (source/draft {} 0 nil) :period "0")))))
+
+(deftest period-picker-puts-beats-per-cycle-in-the-draft
+  (let [form (assoc (source/draft {} 0 nil) :period "2" :unit :bars)
+        chosen (source/choose-period form [2 4])
+        duplicate (source/choose-period form [3 6])]
+    (is (= {:period "4/3" :unit :beats :period-choice [2 4]}
+           (select-keys chosen [:period :unit :period-choice])))
+    (is (= "4/3" (:period duplicate)))
+    (is (= [3 6] (:period-choice duplicate)))
+    (is (= "1/8" (:period (source/choose-period form [0 7]))))
+    (is (= "512" (:period (source/choose-period form [7 0]))))
+    (is (= {:period "2" :unit :bars} (select-keys form [:period :unit])))
+    (is (= [2 4] (source/period-picker-position [1 4] "ArrowRight")))
+    (is (= [1 3] (source/period-picker-position [1 4] "ArrowUp")))
+    (is (= [0 4] (source/period-picker-position [2 4] "Home")))
+    (is (= [7 4] (source/period-picker-position [2 4] "End")))
+    (is (= [7 4] (source/period-picker-position [7 4] "ArrowRight")))
+    (is (= [0 7] (source/period-picker-position [0 7] "ArrowDown")))
+    (is (nil? (source/period-picker-position [1 4] "Enter")))))
+
+(deftest selected-and-typed-periods-use-exact-transit-and-reopen-as-fractions
+  (let [form (source/draft {} 0 nil)
+        db {:show {:runtime-id "studio" :epoch 2}}
+        check (fn [draft displayed expected]
+                (let [binding (source/binding-config draft)
+                      {:keys [path typed? body]} (:studio/http (source/request db "bind" "2:1" :level binding "exact"))
+                      decoded (:binding (transit/decode (transit/encode body)))]
+                  (is (= "/api/modulation/bind" path))
+                  (is typed?)
+                  (is (= expected (:period decoded)))
+                  (is (= displayed (:period (source/draft {} 0 decoded))))))]
+    (check (source/choose-period form [2 4]) "4/3" {:beats (transit/->BeatFraction "4" "3")})
+    (check (assoc form :period " 5 / 7 " :unit :phrases) "5/7" {:phrases (transit/->BeatFraction "5" "7")})
+    (check (assoc form :period "0.75" :unit :bars) "0.75" {:bars 0.75})
+    (doseq [invalid ["0/3" "1/0" "1/-3" "1/"]]
+      (is (thrown? js/Error (source/binding-config (assoc form :period invalid)))))))
 
 (deftest a-binding-request-retains-its-show-and-locks-only-its-own-control
   (let [db {:show {:runtime-id "studio" :epoch 2}}

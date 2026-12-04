@@ -7,7 +7,8 @@
             [tolglow.studio.events :as events]
             [tolglow.studio.fixture-picker :as fixtures]
             [tolglow.studio.modulation :as motion]
-            [tolglow.studio.parameter-widgets :as widgets]))
+            [tolglow.studio.parameter-widgets :as widgets]
+            [tolglow.transit :as transit]))
 
 (defn reading [instance param]
   (get (:parameter-sources instance) (keyword (events/wire-id param))))
@@ -369,16 +370,30 @@
 (defn draft [schema base binding]
   (let [[lo hi] (bounds schema base)
         [unit count] (or (first (:period binding)) [:beats 1])]
-    {:waveform (get binding :waveform :sine) :unit (keyword unit) :period (str count)
+    {:waveform (get binding :waveform :sine) :unit (keyword unit)
+     :period (if (transit/fraction? count) (pr-str count) (str count))
      :phase-reference (:phase-reference binding :launch) :phase (str (:phase binding 0))
      :from (get binding :from lo) :to (get binding :to hi)
      :inputs (or (:inputs binding) {})}))
 
 (defn- priority-schema? [schema] (= :priority (keyword (:category schema))))
 
+(defn- period-value [value]
+  (if-let [[_ numerator denominator]
+           (re-matches #"([+-]?[0-9]+)\s*/\s*([+-]?[0-9]+)" (str/trim (str value)))]
+    (let [n (str/replace numerator #"^[+-]?0*" "")
+          d (str/replace denominator #"^[+-]?0*" "")]
+      (when (or (empty? n) (empty? d) (not= (str/starts-with? numerator "-") (str/starts-with? denominator "-")))
+        (throw (js/Error. "Period must be positive.")))
+      (when-not (and (<= (count n) 128) (<= (count d) 128))
+        (throw (js/Error. "Period fractions can have at most 128 digits per component.")))
+      (transit/->BeatFraction n d))
+    (let [period (motion/number-value value "Period")]
+      (when-not (pos? period) (throw (js/Error. "Period must be positive.")))
+      period)))
+
 (defn binding-config [form]
-  (let [period (motion/number-value (:period form) "Period")]
-    (when-not (pos? period) (throw (js/Error. "Period must be positive.")))
+  (let [period (period-value (:period form))]
     (cond-> {:type :lfo :waveform (:waveform form) :period {(:unit form) period}
              :phase-reference (:phase-reference form) :phase (motion/number-value (:phase form) "Phase")
              :from (:from form) :to (:to form)
@@ -390,6 +405,88 @@
                (when (neg? band) (throw (js/Error. "Hysteresis band cannot be negative.")))
                (when (neg? dwell) (throw (js/Error. "Minimum dwell cannot be negative.")))
                (cond-> {:band band} (pos? dwell) (assoc :dwell {(keyword (:dwell-unit form :beats)) dwell})))))))
+
+(def ^:private beat-columns [1 2 4 8 16 32 64 128])
+
+(def ^:private cycle-rows [[1 4] [1 2] [1 1] [2 1] [3 1] [4 1] [6 1] [8 1]])
+
+(defn- fraction-text [numerator denominator]
+  (let [divisor (loop [a numerator b denominator]
+                  (if (zero? b) a (recur b (mod a b))))
+        n (quot numerator divisor)
+        d (quot denominator divisor)]
+    (if (= 1 d) (str n) (str n "/" d))))
+
+(defn- cell-period [[column row]]
+  (let [[cycles divisor] (cycle-rows row)]
+    (fraction-text (* (beat-columns column) divisor) cycles)))
+
+(defn- quantity-label [amount unit]
+  (str amount " " unit (when-not (= "1" (str amount)) "s")))
+
+(defn choose-period
+  "Put the grid cell's beats per cycle in the draft. The LFO submit applies it."
+  [form position]
+  (assoc form :period (cell-period position) :unit :beats :period-choice position))
+
+(defn period-picker-position
+  "Move keyboard focus within the picker without changing its draft selection."
+  [[column row] key]
+  (case key
+    "ArrowLeft" [(max 0 (dec column)) row]
+    "ArrowRight" [(min (dec (count beat-columns)) (inc column)) row]
+    "ArrowUp" [column (max 0 (dec row))]
+    "ArrowDown" [column (min (dec (count cycle-rows)) (inc row))]
+    "Home" [0 row]
+    "End" [(dec (count beat-columns)) row]
+    nil))
+
+(defn- period-grid [form disabled?]
+  (r/with-let [focus (r/atom (:period-choice @form [0 2]))]
+    (let [{:keys [period period-choice]} @form
+          focused @focus
+          move-focus! (fn [position event]
+                        (when-let [[column row] (period-picker-position position (.-key event))]
+                          (.preventDefault event)
+                          (some-> (.-currentTarget event)
+                                  (.closest "table")
+                                  (.querySelector (str "[data-period-cell='" column "-" row "']"))
+                                  .focus)))]
+      [:<>
+       [:div.source-period-scroll
+        [:table {:role "grid" :aria-label "Beats × Cycles" :aria-disabled (boolean disabled?)}
+         [:caption "Period in beats per cycle"]
+         [:thead
+          [:tr [:th {:scope "col"} "Cycles"] [:th {:scope "colgroup" :col-span (count beat-columns)} "Beats"]]
+          [:tr [:td]
+           (for [beats beat-columns]
+             ^{:key beats} [:th {:scope "col"} beats])]]
+         [:tbody
+          (for [[row [n d]] (map-indexed vector cycle-rows)
+                :let [cycles (fraction-text n d)]]
+            ^{:key row}
+            [:tr
+             [:th {:scope "row"} cycles]
+             (for [[column beats] (map-indexed vector beat-columns)
+                   :let [position [column row] result (cell-period position)]]
+               ^{:key column}
+               [:td {:role "gridcell" :aria-selected (= period-choice position)}
+                [:button {:type "button" :data-period-cell (str column "-" row)
+                          :aria-label (str (quantity-label beats "beat") " ÷ " (quantity-label cycles "cycle")
+                                           " = " (quantity-label result "beat") " per cycle")
+                          :tab-index (if (= focused position) 0 -1) :disabled disabled?
+                          :on-focus #(reset! focus position)
+                          :on-key-down #(move-focus! position %)
+                          :on-click #(do (reset! focus position) (swap! form choose-period position))}
+                 result]])])]]]
+       [:p.source-period-result {:role "status"}
+        (when period-choice (str (quantity-label period "beat") " per cycle"))]])))
+
+(defn- period-picker [form disabled?]
+  (r/with-let [expanded? (r/atom false)]
+    [:details.source-period-picker {:on-toggle #(reset! expanded? (.. % -currentTarget -open))}
+     [:summary "Beats × Cycles"]
+     (when @expanded? [period-grid form disabled?])]))
 
 (defn- number-field [label value change! schema]
   (let [[low high] (numeric-bounds schema (:bounds schema))]
@@ -475,7 +572,7 @@
 
 (rf/reg-sub ::activations (fn [db _] (get-in db [:server-projection :view :instances])))
 
-(defn- lfo-editor [id param schema base source catalog instance & [{:keys [shown forget!] :as panel}]]
+(defn- lfo-editor [id param schema base source catalog instance & [{:keys [shown forget! cancel!] :as panel}]]
   ;; From lfo-panel: `shown` is the LFO to edit, the one last seen bound here,
   ;; so the actions stay mounted (disabled) while the projection briefly
   ;; lacks it (#795); `current` is what the projection shows now.
@@ -509,6 +606,7 @@
                    (some #(when (= waveform (:id %)) %) catalog)
                    (first catalog))
             update! (fn [key value] (swap! form assoc key value))
+            update-period! (fn [key value] (swap! form #(-> % (assoc key value) (dissoc :period-choice))))
             update-endpoint! (fn [key value] (swap! (if destination move form) assoc key value))
             choose! (fn [value]
                       (let [[activation target spec]
@@ -550,9 +648,9 @@
                (for [{:keys [id name]} catalog] ^{:key (pr-str id)} [:option {:value (pr-str id)} (or name (widgets/label id))])]]
              [:label.source-field [:span "Period"]
               [:input {:type "text" :aria-label "Source period" :value period :required true
-                       :on-change #(update! :period (.. % -target -value))}]]
+                       :on-change #(update-period! :period (.. % -target -value))}]]
              [:label.source-field [:span "Unit"]
-              [:select {:aria-label "Source period unit" :value (name unit) :on-change #(update! :unit (keyword (.. % -target -value)))}
+              [:select {:aria-label "Source period unit" :value (name unit) :on-change #(update-period! :unit (keyword (.. % -target -value)))}
                (for [u [:beats :bars :phrases]] ^{:key u} [:option {:value (name u)} (widgets/label u)])]]
              [:label.source-field [:span "Phase reference"]
               [:select {:value (name phase-reference)
@@ -587,6 +685,8 @@
                      [:option {:value (destination-value (:id activation) key)} (or (:name spec) (widgets/label key))])])]]))
           [endpoint "From" (or target-schema schema) from #(update-endpoint! :from %)]
           [endpoint "To" (or target-schema schema) to #(update-endpoint! :to %)]]
+         (when-not destination
+           [period-picker form (:pending? in-flight)])
          (when (and (not destination) (seq (:params wave)))
            [:div.source-fields
             (for [[key input] (:params wave)] ^{:key key}
@@ -601,6 +701,8 @@
          [:div.source-actions
           [:button.button.primary {:type "submit" :disabled (or (:pending? in-flight) (not wave))}
            (cond destination "Move LFO" lfo "Update LFO" :else "Attach LFO")]
+          (when (and cancel! (not destination))
+            [:button.button {:type "button" :disabled (:pending? in-flight) :on-click cancel!} "Cancel"])
           ;; Kept mounted (disabled) while a change is pending, so a projection
           ;; that briefly lacks the LFO during the round trip does not remove
           ;; the buttons under a press.
@@ -648,7 +750,7 @@
   A projection that briefly lacks the LFO during a round trip neither resets
   the draft nor unmounts the actions under a press; a confirmed absence, or
   this panel's own Detach, forgets it."
-  [id param schema base source catalog instance]
+  [id param schema base source catalog instance cancel!]
   (r/with-let [memory (atom {})]
     (let [current (source-of source :lfo)
           revision @(rf/subscribe [::view-revision])
@@ -657,7 +759,7 @@
           live (when (not= (lfo-identity current) detaching) current)
           lfo (or live known)]
       (with-meta [lfo-editor id param schema base source catalog instance
-                  {:shown lfo :current live
+                  {:shown lfo :current live :cancel! cancel!
                    :forget! #(swap! memory (fn [m] (assoc m :detaching (lfo-identity (:known m)) :known nil :seen nil)))}]
         {:key (pr-str (lfo-identity lfo))}))))
 
@@ -702,7 +804,7 @@
         (for [[i input] (map-indexed vector (:sources source))]
           ^{:key i} [:span (source-label input)
                      (cond (:held? input) " · using base" (:pending? input) " · awaiting sample") (when-let [error (:error input)] [:span.performance-error {:role "alert"} error])])])
-     ^{:key [id param]} [lfo-panel id param typed base source catalog raw]
+     ^{:key [id param]} [lfo-panel id param typed base source catalog raw #(close! scoped params %)]
      (when-not priority? [motion/parameter-widget id param schema base])]))
 
 (defn mounted-editor
