@@ -105,6 +105,7 @@ jobs:
           from contextlib import suppress
           from datetime import datetime, timezone
           from pathlib import Path
+          from select import select
 
           workload, *command = sys.argv[1:]
           deadline = int(os.environ["PROFILE_DEADLINE"])
@@ -132,17 +133,22 @@ jobs:
                   status, code = "failed", 127 if isinstance(error, FileNotFoundError) else 126
               else:
                   try:
-                      code = process.wait(timeout=max(0, deadline - time.time()))
+                      # Observe exit on Linux without releasing the process group ID.
+                      leader_fd = os.pidfd_open(process.pid)
+                      try:
+                          exited = bool(select([leader_fd], [], [], max(0, deadline - time.time()))[0])
+                      finally:
+                          os.close(leader_fd)
+                  finally:
+                      # A child can keep a log pipe open after the leader exits.
+                      with suppress(ProcessLookupError):
+                          os.killpg(process.pid, signal.SIGKILL)
+                      code = process.wait()
+                  if exited:
                       code = code if code >= 0 else 128 - code
                       status = "completed" if code == 0 else "failed"
-                  except subprocess.TimeoutExpired:
+                  else:
                       status, code = "timed_out", 124
-                  finally:
-                      if process.returncode is None:
-                          # A child can keep a log pipe open after the leader exits.
-                          with suppress(ProcessLookupError):
-                              os.killpg(process.pid, signal.SIGKILL)
-                          process.wait()
               elapsed = f"{time.monotonic() - started:.3f}"
           record(status, elapsed, code)
           if status in ("timed_out", "budget_exhausted"):
