@@ -1,0 +1,14 @@
+✔ context-local IDs, field ordering and uniform values leave the source identity unchanged (1.990327ms)
+✔ compiled shader and effective target inputs change identity (0.887533ms)
+✔ valid current-build plan round-trips and editing either source stage misses (3.933075ms)
+✔ missing and incompatible plans miss without throwing (0.215731ms)
+✔ invalid, ambiguous or oversized entries miss without throwing (0.546607ms)
+✔ only the separately trusted payload digest admits validated source (196.854119ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 591.325002

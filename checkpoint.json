@@ -1,0 +1,27 @@
+{
+  "first": {
+    "runtime-id": "c1142e2f-a5d3-4246-b529-3fbac8c160bf",
+    "show-id": "main",
+    "epoch": 0
+  },
+  "reloaded": {
+    "runtime-id": "c1142e2f-a5d3-4246-b529-3fbac8c160bf",
+    "show-id": "main",
+    "epoch": 1
+  },
+  "checkpoint-bytes": 16577,
+  "checkpoint-sha256": "3d03a45ed3426fafcb3148158b0a4fcbd08405e4784a995ca09faf6bccf716ec",
+  "fixtures": 8,
+  "checkpoint-keys": [
+    "frame-output",
+    "model",
+    "schema-version"
+  ],
+  "reply": {
+    "status": "accepted",
+    "epoch": 1
+  },
+  "sink": "capture, no device opener",
+  "tolglow": "2801f5e5e4d02c0792959f1ecf0ae061ea03120d",
+  "afterglow": "6545eb4569af7c72910a4476627d8614b8c4ba4b"
+}

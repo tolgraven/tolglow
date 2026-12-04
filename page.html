@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Room same-show reload capture</title>
+<body style="margin:0;background:black">
+<canvas id="room" style="display:block;width:480px;height:270px"></canvas>
+<div id="status" style="color:white"></div>
+<script type="module">
+const query = new URLSearchParams(location.search);
+const diagnostic = new Map();
+const diagnostics = new Map();
+const presented = new Map();
+const canvas = document.querySelector('#room');
+const status = document.querySelector('#status');
+let engine;
+const wait = (fn, what) => new Promise((resolve, reject) => {
+  const timeout = setTimeout(() => reject(new Error(what + ': ' + status.textContent)), 40_000);
+  function poll() {
+    const value = fn();
+    if (value) {clearTimeout(timeout); resolve(value);}
+    else if (engine?.error || engine?.fallback) {clearTimeout(timeout); reject(new Error(status.textContent));}
+    else setTimeout(poll, 10);
+  }
+  poll();
+});
+const started = performance.now();
+const {RoomPreview} = await import('/studio/preview.js');
+const importMs = performance.now() - started;
+const readProjection = async (epoch, cue) => {
+  const response = await fetch('/show.json', {cache: 'no-store'});
+  if (!response.ok) throw new Error('Saved show projection unavailable');
+  const body = await response.arrayBuffer();
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', body)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  const show = JSON.parse(new TextDecoder().decode(body));
+  if (query.get('shape') === 'changed') {
+    show.rig.fixtures = show.rig.fixtures.slice(0, 3);
+    show.rig.fixtures.forEach(fixture => fixture['fixture-type'] = 'par');
+  }
+  if (cue) {
+    for (const value of Object.values(show.output.values)) value['emitted-color'] = [.04, .23, .95];
+  }
+  return {digest, projection: {...show,
+    'runtime-id': 'capture-550', epoch, revision: epoch, 'frame-number': cue ? 3 : epoch}};
+};
+function createEngine() {
+  const useRelease = query.get('mode') === 'release';
+  engine = new RoomPreview(canvas, status, {workerFactory() {
+    const worker = new Worker('/studio/' + (useRelease ? 'release-worker' : 'preview-worker') +
+      '.js?' + query, {type:'module'});
+    worker.addEventListener('message', ({data}) => {
+      if (data.type === 'frame') diagnostics.set(data.showFrame, data);
+      if (data.type === 'room-startup-probe') diagnostic.set(data.frameId, data);
+    });
+    return worker;
+  }});
+  engine.batch(() => {
+    engine.pause();
+    engine.setFog(.35);
+    engine.setQuality(query.get('quality') || 'auto');
+  });
+  engine.observedFrame = (_, show, epoch, frame) => {
+    const ms = performance.now();
+    if (!presented.has(frame)) presented.set(frame, {show, epoch, frame, ms, png: canvas.toDataURL('image/png')});
+  };
+}
+async function getResult(projection, digest, start, readMs, expectsDiagnostics) {
+  const frame = projection['frame-number'];
+  const message = await wait(() => diagnostics.get(frame), 'Missing worker frame');
+  const observed = presented.get(frame);
+  if (!observed || !engine.ready || observed.epoch !== projection.epoch ||
+      observed.show !== projection['show-id'] || message.runtimeId !== projection['runtime-id'])
+    throw new Error('The expected current-epoch frame was not presented');
+  const probe = expectsDiagnostics ? await wait(() => diagnostic.get(message.frameId), 'Missing worker diagnostics') : null;
+  const {thread, failed, fixtureCount, activeLights, quality, shadowCount, deviceRenderer,
+    softwareRenderer, programCount, pixels, displayPixels} = engine.getTelemetry();
+  if (thread !== 'worker' || failed || !softwareRenderer || !deviceRenderer?.includes('SwiftShader') || !activeLights)
+    throw new Error('Unexpected renderer telemetry: ' + JSON.stringify({thread, failed, deviceRenderer, activeLights}));
+  return {observed: {...observed, ms: observed.ms - start}, digest, readMs, importMs,
+    telemetry: {thread, fixtureCount, activeLights, quality, shadowCount, deviceRenderer, programCount,
+      pixels, displayPixels, discardedFrames: engine.getTelemetry().discardedFrames},
+    probe};
+}
+async function show(epoch, {cold = false, cue = false} = {}) {
+  const start = cold ? started : performance.now();
+  const readStarted = performance.now();
+  const {digest, projection} = await readProjection(epoch, cue);
+  const readMs = performance.now() - readStarted;
+  engine.update(projection);
+  await wait(() => engine.visible, 'Room is not active');
+  if (!(await engine.draw())) throw new Error('Room draw was not accepted');
+  return getResult(projection, digest, start, readMs, query.get('mode') !== 'release');
+}
+createEngine();
+window.roomStartup = {show,
+  // Let normal dependent shadow-depth variants settle in the already-open Room.
+  async settle() {
+    for (let i = 0; i < 2; i++) {
+      if (!(await engine.draw())) throw new Error('Warm-up draw was not accepted');
+    }
+    const frameId = diagnostics.get(1)?.frameId;
+    const last = await wait(() => diagnostic.get(frameId), 'Missing settled diagnostics');
+    return {programCount: engine.getTelemetry().programCount, stageCount: last.report.stages.length};
+  },
+  close: () => engine.dispose()
+};
+</script>

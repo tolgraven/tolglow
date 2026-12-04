@@ -1,0 +1,10 @@
+✔ slow renderer receives one state at a time and the newest pending projection (23.888483ms)
+✔ presentation rejects previous shows, epochs and frames and closes every bitmap (5.025622ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 510.900506
