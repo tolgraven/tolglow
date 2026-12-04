@@ -1,5 +1,6 @@
 (ns tolglow.waveforms-test
   (:require [clojure.test :refer [deftest is testing]]
+            [afterglow.render.ir :as ir]
             [afterglow.runtime :as runtime]
             [afterglow.time :as time]
             [clojure.data.json :as json]
@@ -15,6 +16,7 @@
             [tolglow.studio.display :as display]
             [tolglow.signals :as signals]
             [tolglow.effects :as fx]
+            [tolglow.personalities.forms :as forms]
             [tolglow.compiler :as compiler]
             [tolglow.effects-test :as recipes]
             [afterglow.control.devices.push-2 :as push]
@@ -25,6 +27,42 @@
            [java.util.concurrent CountDownLatch TimeUnit]))
 
 (defn near? [a b] (< (Math/abs (double (- a b))) 1.0e-8))
+
+(defn- marked-pulse []
+  (-> (get-in (signals/new-registry) [:versions [:pulse 1]])
+      (assoc :id :marked-pulse
+             :discontinuities [{:channel :value :phase 0.0}
+                               {:channel :value :phase-param :duty :when {:slope 0.0}}])
+      (assoc-in [:params :duty :default] 0.3)
+      (assoc-in [:params :slope] (fx/parameter 0.0 {:bounds [0.0 1.0]}))))
+
+(deftest conditional-timeline-markers-read-static-and-dynamic-inputs
+  (let [registered (signals/publish (signals/new-registry) (marked-pulse))
+        jumps (fn [params values]
+                (vec (#'waveforms/jump-phases registered
+                                            {:selector 0 :choices [{:id :marked-pulse :version 1 :params params}]}
+                                            {:params values})))
+        dynamic {:slope (fx/param :edge) :duty (fx/param :width)}]
+    (is (= [0.0 0.3] (jumps {} {})))
+    (is (= [0.0 0.3] (jumps {:slope 0} {})))
+    (is (= [0.0] (jumps {:slope 0.5} {})))
+    (is (= [0.0 0.45] (jumps dynamic {:edge 0 :width 0.45})))
+    (is (= [0.0] (jumps dynamic {:edge 0.5 :width 0.45})))))
+
+(deftest conditional-figure-markers-control-the-points-traced-at-edges
+  (let [waveform (marked-pulse)
+        registered (delay {:marked-pulse (assoc waveform :sample (ir/compile-expression (:expression waveform)))})
+        trace (fn [params] (forms/waveform-figure :marked-pulse params 1 1.0))
+        has-point-before? (fn [points x]
+                            (some (fn [[point]] (and (< point x) (near? point x))) points))]
+    (with-redefs-fn {#'forms/waveforms registered}
+      (fn []
+        (let [default (trace {}) shaped (trace {:slope 0.5})]
+          (is (has-point-before? default -0.4))
+          (is (= default (trace {:slope 0})))
+          (is (not (has-point-before? shaped -0.4)))
+          (is (has-point-before? default 1.0))
+          (is (has-point-before? shaped 1.0)))))))
 
 (defn fixture
   ([] (fixture 1))
