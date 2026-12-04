@@ -1,0 +1,10 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Xmx1800m -Djava.io.tmpdir=/workspace/artifacts/tolglow-1072-forward-1169/tmp
+Picked up JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Xmx1800m -Djava.io.tmpdir=/workspace/artifacts/tolglow-1072-forward-1169/tmp
+2026-12-04T03:39:32.581Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-04T03:39:32.682Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@5b011e63{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@3c3c9f96{STARTED}}
+2026-12-04T03:39:32.695Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@399dd2f0{HTTP/1.1, (http/1.1)}{127.0.0.1:33565}
+2026-12-04T03:39:32.696Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@7b00a5c1{STARTING}[12.1.14,sto=0] @119ms
+2026-12-04T03:39:33.582Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@7b00a5c1{STOPPING}[12.1.14,sto=0]
+2026-12-04T03:39:33.590Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@399dd2f0{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+:jetty-lease-and-slot-tests {:test 2, :pass 14, :fail 0, :error 0}
+{:targets 173, :layouts {:linear 93, :folded 80}, :frames [{:rich 128, :compact 128, :packed 173, :emitted 173} {:rich 128, :compact 128, :packed 173, :emitted 173} {:rich 128, :compact 128, :packed 173, :emitted 173}]}

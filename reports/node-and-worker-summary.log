@@ -1,0 +1,13 @@
+✔ packed sleeve colours follow physical indices within first-appearance layout order (6.698089ms)
+✔ a same-count live repatch lights an unsaved diffuser draft by fixture ID (12.322625ms)
+✔ the same ordered diffuser IDs reuse the committed frame across geometry edits (0.346991ms)
+✔ pixel sampling compares both shutter fields exactly and uses the ordinary cut rules (0.663215ms)
+✔ intersection, document visibility, window focus and page lifecycle all gate the preview (2.889061ms)
+✔ a detached Room needs a visible intersection but can render without focus (0.756897ms)
+✔ a replacement activity preserves owners and waits for page restoration (0.503667ms)
+✔ a terminal worker failure releases active Studio queries before unmount (0.902946ms)
+✔ a terminal direct failure releases active Studio queries before unmount (0.55041ms)
+✔ actual worker renders while input runs, fences epochs, resizes and safely falls back (27034.133249ms)
+ℹ tests 10
+ℹ pass 10
+ℹ fail 0

@@ -1,0 +1,72 @@
+{
+  "before": {
+    "revision": 2,
+    "frameNumber": 292,
+    "aIds": [
+      "A-head-1",
+      "A-head-2",
+      "A-head-3"
+    ],
+    "count": 142,
+    "a2": [
+      1,
+      0,
+      0,
+      0
+    ],
+    "b0": [
+      0,
+      0,
+      1,
+      0
+    ],
+    "unkeyed": {
+      "id": "C-head-8",
+      "color": [
+        0,
+        0,
+        1
+      ]
+    },
+    "keyedCount": 128,
+    "endpoint": [
+      1,
+      0
+    ]
+  },
+  "after": {
+    "revision": 3,
+    "frameNumber": 658,
+    "aIds": [
+      "A-head-1",
+      "A-head-2",
+      "A-head-3"
+    ],
+    "count": 142,
+    "a2": [
+      0,
+      0,
+      0,
+      4
+    ],
+    "b0": [
+      0,
+      0,
+      1,
+      0
+    ],
+    "unkeyed": {
+      "id": "C-head-8",
+      "color": [
+        0,
+        0,
+        1
+      ]
+    },
+    "keyedCount": 128,
+    "endpoint": [
+      0.1599999964237213,
+      0
+    ]
+  }
+}

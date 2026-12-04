@@ -1,0 +1,4 @@
+ordinary {'changed_pixels': 302046, 'maximum_channel_difference': 121}
+direct {'changed_pixels': 0, 'maximum_channel_difference': 0}
+worker {'changed_pixels': 0, 'maximum_channel_difference': 0}
+worker hard cut {'changed_pixels': 302400, 'maximum_channel_difference': 133}
