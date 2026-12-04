@@ -1,0 +1,75 @@
+{
+  "browser": "156.0.8078.79",
+  "bundle": "cda094eabadbfab02904c9fccfb41fa67f1d5310d4970b77c490914da1a8c347",
+  "output": "preview",
+  "captures": [
+    {
+      "image": "01-connection-loss.png",
+      "band": "low-mid",
+      "ownerBand": "bass 60 Hz–250 Hz",
+      "morph": "4/3 beats",
+      "applyDisabled": false,
+      "pending": false,
+      "alert": "The show has not confirmed Apply. Review the current setting before retrying.",
+      "simulation": "intercepted Apply request was aborted before delivery"
+    },
+    {
+      "image": "02-projection-first.png",
+      "band": "full",
+      "ownerBand": "low-mid 250 Hz–800 Hz",
+      "morph": "4/3 beats",
+      "applyDisabled": true,
+      "pending": true,
+      "alert": null,
+      "simulation": "the real owner HTTP response is held while the new projection has arrived"
+    },
+    {
+      "image": "03-newer-edit-retained.png",
+      "band": "full",
+      "ownerBand": "low-mid 250 Hz–800 Hz",
+      "morph": "4/3 beats",
+      "applyDisabled": false,
+      "pending": false,
+      "alert": null,
+      "simulation": "the held HTTP response was released"
+    },
+    {
+      "image": "04-owner-refusal.png",
+      "band": "full",
+      "ownerBand": "low-mid 250 Hz–800 Hz",
+      "morph": "4/3 beats",
+      "applyDisabled": false,
+      "pending": false,
+      "alert": "Invalid audio LFO: Band must be a named band or [low high] Hz",
+      "simulation": "the test changes the submitted band to an invalid value before owner validation"
+    },
+    {
+      "image": "05-acknowledgement-first.png",
+      "band": "sub",
+      "ownerBand": "sub 20 Hz–60 Hz",
+      "morph": "2 bars",
+      "applyDisabled": true,
+      "pending": true,
+      "alert": null,
+      "simulation": "the real owner WebSocket projection is held",
+      "projectedMorph": "4/3 beats"
+    },
+    {
+      "image": "06-projection-confirmed.png",
+      "band": "sub",
+      "ownerBand": "sub 20 Hz–60 Hz",
+      "morph": "2 bars",
+      "applyDisabled": false,
+      "pending": false,
+      "alert": null,
+      "simulation": "the held WebSocket message was released",
+      "releasedProjections": 1
+    }
+  ],
+  "acknowledgementOrders": [
+    "projection first",
+    "HTTP first"
+  ],
+  "deduplicated": true,
+  "pageErrors": []
+}

@@ -1,0 +1,6 @@
+resources/studio/js/main.js: OK
+resources/studio/preview.js: OK
+resources/studio/preview-worker.js: OK
+resources/studio/airplay.js: OK
+resources/studio/compute/dispatcher.js: OK
+resources/studio/compute/runtime/transport.js: OK
