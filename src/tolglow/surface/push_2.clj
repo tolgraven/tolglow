@@ -206,7 +206,8 @@
   and Capture buttons are free and distinct from the grid's, and so are
   the vector takeover's LED buttons. Returns {:grid :capture :knob-button
   :vectors :history-button :timeline-encoder :selection-ccs}."
-  [{:keys [knob-page capture-button cue-variations? timeline-zoom-encoder encoder-overlay effect-selection?] :as options}]
+  [{:keys [knob-page capture-button cue-variations? timeline-zoom-encoder encoder-overlay
+           effect-selection? effect-selection-buttons] :as options}]
   (let [grid (grid-options options)
         {:keys [buttons columns]} grid
         knob-button (:button knob-page)
@@ -253,7 +254,9 @@
                                                     (concat (:buttons vectors) [history-button (:button encoder-overlay)])))
           occupied (into reserved (concat (:buttons vectors) [history-button timeline-encoder (:button encoder-overlay)]))
           selection-ccs (when-not (false? effect-selection?)
-                          (into #{} (remove occupied) (keys push-2/effect-selection-controls)))]
+                          (let [controls push-2/effect-selection-controls
+                                requested (or effect-selection-buttons (keys controls))]
+                            (into #{} (remove occupied) (keys (select-keys controls requested)))))]
       {:grid grid :capture capture-button :knob-button knob-button
        :vectors vectors :history-button history-button :timeline-encoder timeline-encoder
        :selection-ccs selection-ccs})))
