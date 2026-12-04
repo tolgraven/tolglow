@@ -10,7 +10,8 @@
             [tolglow.studio.connections :as connections]
             [tolglow.studio.patchbay :as patchbay]
             [tolglow.studio.projection :as projection]
-            [tolglow.studio.stems :as stems]))
+            [tolglow.studio.stems :as stems]
+            [tolglow.transit :as wire]))
 
 (deftest stem-rows-round-trip-through-the-capture-configuration
   (let [config {:stems [{:id "kick" :channel 1 :preset "kick"} {:id "bass-di" :channel 3}]}]
@@ -87,6 +88,70 @@
   (let [handlers (registrar/get-handler :event (first event))]
     (:effects (interceptor/execute event (remove #(= :do-fx (:id %)) handlers)))))
 
+(defn- with-projection [db view]
+  (-> db (assoc :show (projection/presentation view)) (assoc-in [:server-projection :view] view)))
+
+(defn- onset-row [cue]
+  (stem-routes/onset-subscriber :guitar cue {:id :performer/guitar-onset
+                                           :grid {:beats (wire/->BeatFraction "1" "4")}}))
+
+(defn- onset-view [row]
+  {:runtime-id "runtime" :show-id :concert :epoch 1
+   :cues [{:id :ember :name "Ember"} {:id :ice :name "Ice"}]
+   :event-subscribers {:subscribers [row]}})
+
+(deftest onset-removal-keeps-the-complete-displayed-definition
+  (let [shown (onset-row :ember)
+        current (onset-row :ice)
+        view (onset-view shown)
+        owner (projection/identity-of view)
+        db (with-projection {:connection {:connected? true} :stream-id "socket"} view)
+        remove-event [:stems/unroute-onset owner shown]
+        {pending :db request :subscribers/http} (run-event db remove-event)
+        accept (conj (:ok request) {:status :accepted})
+        refuse (conj (:fail request) "The subscriber changed since editing began")
+        updated (with-projection pending (onset-view current))]
+    (is (= {:op :remove :id :performer/guitar-onset :expected-subscriber shown
+            :runtime-id "runtime" :expected-epoch 1}
+           (:body request)))
+    (is (nil? (:subscribers/http (run-event pending remove-event))))
+    (is (nil? (:subscribers/http (run-event (assoc db :awaiting-full? true) remove-event))))
+    (testing "the owner can refuse an in-place edit and the current row can be removed afterward"
+      (let [{refused :db :as result} (run-event updated refuse)]
+        (is (= ["socket" {:op :resync}] (:studio/stream-reply result)))
+        (is (= "The subscriber changed since editing began" (get-in refused [:stems :onset-route :error])))
+        (is (nil? (get-in refused [:stems :onset-route :request-id])))
+        (let [{fresh :db next-request :subscribers/http} (run-event refused [:stems/unroute-onset owner current])
+              next-accept (conj (:ok next-request) {:status :accepted})
+              accepted (run-event fresh next-accept)]
+          (is (= current (get-in next-request [:body :expected-subscriber])))
+          (is (nil? (:db (run-event fresh accept))) "the old receipt cannot settle another request")
+          (is (= "Removed performer/guitar-onset." (get-in accepted [:db :stems :onset-route :notice])))
+          (is (nil? (:studio/stream-reply accepted)))
+          (is (nil? (:subscribers/http accepted))))))
+    (testing "a stale click or reply cannot cross any part of the show owner"
+      (doseq [[field replacement] [[:runtime-id "replacement"] [:show-id "concert"] [:epoch 2]]]
+        (let [fresh (with-projection pending (assoc (onset-view current) field replacement))]
+          (is (nil? (:subscribers/http (run-event fresh remove-event))))
+          (doseq [callback [accept refuse]]
+            (is (empty? (run-event fresh callback)))))))
+    (testing "the panel shows the current typed projection even if a cached catalog was present"
+      (reset! rf-db/app-db (assoc-in updated [:stems :subscribers] [shown]))
+      (let [audio {:state "running" :config {:stems [{:id "guitar" :channel 1 :preset "guitar"}]}}
+            html (renderToStaticMarkup (reagent/as-element [stems/panel {:audio audio}]))]
+        (is (.includes html "Onset → launch Ice"))
+        (is (not (.includes html "Onset → launch Ember")))))
+    (testing "a new onset still registers through the subscriber owner"
+      (let [empty-catalog (with-projection db (assoc view :event-subscribers {}))
+            incomplete (with-projection db (dissoc view :event-subscribers))
+            event [:stems/route-onset owner "guitar" "ice"]
+            {pending :db request :subscribers/http} (run-event empty-catalog event)
+            accepted (run-event pending (conj (:ok request) {:status :accepted}))]
+        (is (nil? (:subscribers/http (run-event incomplete event))))
+        (is (= :save (get-in request [:body :op])))
+        (is (= [:ice] (get-in request [:body :subscriber :actions 0 :select :ids])))
+        (is (= "Every guitar onset now launches ice." (get-in accepted [:db :stems :onset-route :notice])))))))
+
 (deftest same-name-knobs-stay-distinct-in-the-stem-form-after-reopening
   (let [knobs [{:id :swell :name "Swell"} {:id "swell" :name "Swell"}]
         view {:runtime-id "runtime" :show-id :lighting :epoch 1 :knobs {:knobs knobs}}
@@ -134,13 +199,14 @@
           (testing "a repeat receipt leaves a later request alone"
             (let [later (:db (run-event (:db reply) event))]
               (is (= later (:db (run-event later accept))))))
-          (testing "subscriber catalog and onset receipts have their own feedback"
+          (testing "onset receipts have their own feedback"
             (doseq [patch-state [pending (:db reply) (:db (run-event pending refuse))]]
-              (let [interleaved (reduce (fn [db callback] (:db (run-event db callback)))
-                                        patch-state
-                                        [[:stems/failed "Could not load the subscriber catalog"]
-                                         [:stems/routed "Removed an onset route."]
-                                         [:stems/subscribers []]])]
+              (let [row (onset-row :ember)
+                    view (assoc view :event-subscribers {:subscribers [row]})
+                    owner (projection/identity-of view)
+                    connected (with-projection (assoc patch-state :connection {:connected? true}) view)
+                    {awaiting-onset :db removal :subscribers/http} (run-event connected [:stems/unroute-onset owner row])
+                    interleaved (:db (run-event awaiting-onset (conj (:ok removal) {:status :accepted})))]
                 (is (= (get-in patch-state [:stems :patch-route])
                        (get-in interleaved [:stems :patch-route])))
                 (when (get-in patch-state [:stems :patch-route :request-id])
