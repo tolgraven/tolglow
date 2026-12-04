@@ -1,0 +1,3 @@
+{:flow :knob, :after-first [1 false :a], :replacement-disabled [2 false :b], :after-first-receipt [2 true :b], :replacement-knob-after-input 0.75}
+{:flow :cue, :after-first [1 false nil], :replacement-disabled [2 false :b], :after-first-receipt [2 true :b], :replacement-knob-after-input 0.75}
+{:flow :atomic-control, :after-first [1 true :a], :replacement-disabled [2 false :b], :after-first-receipt [2 false :b], :replacement-knob-after-input 0.0}
