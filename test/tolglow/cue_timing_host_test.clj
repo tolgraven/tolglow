@@ -1,5 +1,6 @@
 (ns tolglow.cue-timing-host-test
-  (:require [afterglow.sync :as sync]
+  (:require [afterglow.control.quantization :as quantization]
+            [afterglow.sync :as sync]
             [afterglow.sync.session :as session]
             [clojure.data.json :as json]
             [clojure.test :refer [deftest is]]
@@ -164,6 +165,30 @@
              (select-keys (show/quantized-cue-status runtime "gone") [:status :reason])))
       (show/tick! runtime 33000)
       (is (empty? (:instances (model runtime))))
+      (finally (show/stop! runtime)))))
+
+(deftest owner-tick-skips-the-lease-projection-for-non-held-grid-launches
+  (let [runtime (show/create-runtime {:workspace-options nil})
+        projections (volatile! 0)
+        project-pending quantization/pending
+        ids ["persistent" "timed" "one-shot"]]
+    (try
+      (let [requests [(launch "persistent" :ember {:bars 1})
+                      (assoc-in (launch "timed" :ember {:bars 1}) [:command :launch]
+                                {:mode :timed :duration {:beats 1}})
+                      (assoc-in (launch "one-shot" :ember {:bars 1}) [:command :launch]
+                                {:mode :one-shot :duration {:beats 1}})]
+            replies (mapv #(show/submit! runtime :cue-schedule %) requests)]
+        (show/tick! runtime 100)
+        (is (= [:pending :pending :pending] (mapv #(:status (deref % 1000 {})) replies)))
+        (with-redefs [quantization/pending (fn [state]
+                                            (vswap! projections inc)
+                                            (project-pending state))]
+          (show/tick! runtime 200))
+        (is (zero? @projections))
+        (is (= ids (mapv :command-id (:pending-cue-launches (show/snapshot runtime)))))
+        (show/tick! runtime 2000)
+        (is (= [:fired :fired :fired] (mapv #(:status (show/quantized-cue-status runtime %)) ids))))
       (finally (show/stop! runtime)))))
 
 (deftest mixed-grid-launches-expire-web-holds-in-order
