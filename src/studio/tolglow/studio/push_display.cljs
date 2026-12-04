@@ -64,6 +64,12 @@
                                 (assoc (select-keys overlay [:layout :ratio-mode :param :title :current-ratio])
                                        :cells (mapv #(select-keys % [:position :label :selected?])
                                                     (take 16 (:cells overlay))))
+                                (#{:waveform-period "waveform-period"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title :current-period :pending-period])
+                                       :beats (vec (take 8 (:beats overlay)))
+                                       :cycles (vec (take 8 (:cycles overlay)))
+                                       :cells (mapv #(select-keys % [:position :label :selected?])
+                                                    (take 64 (:cells overlay))))
                                 (#{:xyz-pads "xyz-pads"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
                                        :coordinates (vec (take 3 (:coordinates overlay)))
@@ -457,6 +463,32 @@
                :aria-label (when selected? (str label ", current"))}
          (or label "—")])]]))
 
+(defn- waveform-period-overlay [{:keys [title beats cycles current-period pending-period cells]}]
+  (let [by-position (into {} (map (juxt :position identity)) cells)]
+    [:section.push-waveform-period {:aria-label "LFO period pad picker"}
+     [:div.push-period-state
+      [:h2 "LFO period"]
+      [:span.push-period-target {:title title} title]
+      [:dl
+       [:dt "Current"] [:dd current-period]
+       [:dt "Staged"] [:dd.push-period-staged (or pending-period "Choose a pad")]]
+      [:small "Period · Apply   /   Lift encoder · Cancel"]]
+     [:table.push-period-matrix {:aria-label "Beats per cycle"}
+      [:caption "Beats"]
+      [:thead [:tr [:th {:scope "col"} "Cycles"]
+               (for [[column beat] (map-indexed vector beats)]
+                 ^{:key column} [:th {:scope "col"} beat])]]
+      [:tbody
+       (for [[row cycle] (map-indexed vector cycles)]
+         ^{:key row} [:tr [:th {:scope "row"} cycle]
+                      (for [column (range (count beats))
+                            :let [{:keys [label selected?]} (get by-position [column (- 7 row)])]]
+                        ^{:key column}
+                        [:td {:class (cond selected? "selected" (nil? label) "unavailable")
+                              :aria-label (cond selected? (str label " beats per cycle, staged")
+                                                (nil? label) "Unavailable pad")}
+                         (or label "—")])])]]]))
+
 (defn- xyz-overlay [{:keys [title coordinates cells]}]
   (let [by-position (into {} (map (juxt :position identity)) cells)]
     [:section.push-targets.push-xyz {:aria-label "XYZ pad chooser"}
@@ -547,6 +579,8 @@
       [:span.push-status {:class (cond (:blackout? view) "blackout" (:releasing? cue) "releasing" active? "active")}
        (cond (:blackout? view) "BLACKOUT" (:releasing? cue) "RELEASE" active? "PLAYING" :else (widgets/label (:status view)))]]
      (cond
+       (#{:waveform-period "waveform-period"} (get-in view [:pad-overlay :layout]))
+       [waveform-period-overlay (:pad-overlay view)]
        (#{:beat-ratios "beat-ratios"} (get-in view [:pad-overlay :layout])) [ratio-overlay (:pad-overlay view)]
        (#{:xyz-pads "xyz-pads"} (get-in view [:pad-overlay :layout])) [xyz-overlay (:pad-overlay view)]
        (#{:color-pads "color-pads"} (get-in view [:pad-overlay :layout])) [color-pad-overlay (:pad-overlay view)]
