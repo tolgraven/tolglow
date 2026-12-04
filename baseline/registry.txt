@@ -1,0 +1,5 @@
+{:case :restored-frame-before-owner-registration, :opened 2, :closed 1, :status :restored, :registered? false}
+FAIL in (captured-devices-restore-through-the-owner-and-open-a-fresh-session) (content_browser_display_test.clj:400)
+expected: (some? new-device)
+  actual: (not (some? nil))
+{:test 1, :pass 37, :fail 1, :error 0}

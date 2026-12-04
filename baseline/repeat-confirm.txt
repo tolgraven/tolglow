@@ -1,0 +1,4 @@
+{:case :restored-frame-before-owner-registration, :opened 2, :closed 1, :status :restored, :registered? false}
+{:case :early-fresh-second-restore, :receipt {:status :rejected, :message "Checkpoint restore belongs to a retired device session", :details {:code :stale-device-session}}, :opened 2, :registered? false, :epoch 1}
+{:case :same-restore-after-registration, :status :accepted, :epoch 2}
+{:test 1, :pass 46, :fail 0, :error 0}
