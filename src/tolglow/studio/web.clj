@@ -602,8 +602,13 @@
                                       "learn-parameter" :learn-parameter "forget-parameter" :forget-parameter})
    (post-actions "/api/section-reference/" section-reference! acknowledgement {"reconnect" :reconnect})
    ;; The browser receives the capture summary; the phrase itself stays on the host.
-   (post-actions "/api/capture/" (when capture! (fn [op payload] (dissoc (capture! op payload) :phrase))) ok
-                 {"capture" :capture} "Phrase capture unavailable")
+   {"/api/capture/capture"
+    (available capture! "Phrase capture unavailable"
+               (fn [{:keys [json-params]}]
+                 (let [{:keys [runtime-id expected-epoch]} json-params]
+                   (when-not (and (string? runtime-id) (not (str/blank? runtime-id)) (nat-int? expected-epoch))
+                     (throw (ex-info "Capture requires a runtime ID and expected show epoch" {:code :invalid-capture-session})))
+                   (ok (dissoc (capture! :capture json-params) :phrase)))))}
    (post-actions "/api/" sync! ok {"live" :live})
    ;; The cue launcher's Live setup and pad-clip write go through the running
    ;; Live bridge, as show/setup-live-launcher! does at the REPL (#228).

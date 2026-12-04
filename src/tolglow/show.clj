@@ -6602,6 +6602,49 @@
      :lane-points (reduce + 0 (map (comp count :points) (:lanes phrase)))
      :unassigned (:unassigned layout)}))
 
+(defn- require-capture-session! [runtime {:keys [runtime-id expected-epoch]}]
+  (let [{:keys [epoch] :as model} (:model @(:state runtime))]
+    (when-not (and @(:running runtime)
+                   (or (nil? runtime-id) (= runtime-id (:id runtime)))
+                   (or (nil? expected-epoch) (= expected-epoch epoch)))
+      (throw (ex-info "Capture belongs to a previous show session"
+                      {:code :stale-show-session :http/status 409})))
+    model))
+
+(defn- save-capture! [runtime state epoch registry phrase]
+  (let [targets (phrase-clip/phrase-targets phrase)]
+    (loop []
+      (let [previous-layout (:layout @state)
+            layout (phrase-clip/allocate-layout previous-layout registry targets)
+            entry (locking (:lock runtime)
+                    (require-capture-session! runtime {:expected-epoch epoch})
+                    (let [{:keys [captures] current-layout :layout} @state]
+                      (when (identical? previous-layout current-layout)
+                        (let [id (inc captures)
+                              entry {:id id :epoch epoch :phrase phrase :layout layout}]
+                          (swap! state assoc :layout layout :captures id :last entry)
+                          entry))))]
+        ;; Another capture can add addresses while this one allocates its own.
+        (if entry entry (recur))))))
+
+(defn- capture-last-bars! [runtime state payload]
+  (let [[{:keys [epoch registry]} buffer]
+        (locking (:lock runtime)
+          [(require-capture-session! runtime payload) (:buffer @state)])
+        {:keys [bars end-beat] :as options} (select-keys payload [:bars :end-beat])
+        _ (when-not (and (or (nil? bars) (and (pos-int? bars) (<= bars (:bars buffer))))
+                         (or (nil? end-beat) (and (number? end-beat) (Double/isFinite (double end-beat))
+                                                  (not (neg? end-beat)))))
+            (throw (ex-info (str "Capture takes 1-" (:bars buffer) " bars and a non-negative end beat")
+                            {:bars bars :end-beat end-beat})))
+        ;; A restore can commit before the first observer fold of the new epoch.
+        phrase (when (= epoch (:epoch buffer)) (phrase-capture/capture buffer options))]
+    (if (seq (:notes phrase))
+      (assoc (capture-summary (save-capture! runtime state epoch registry phrase)) :status :captured :phrase phrase)
+      (locking (:lock runtime)
+        (require-capture-session! runtime {:expected-epoch epoch})
+        {:status :empty :message "Nothing ran in the captured bars"}))))
+
 (defn capture-action!
   "Retrospective Capture (#671) for the REPL and Studio. The runtime folds
   every committed owner cycle into a bounded buffer (create-runtime option
@@ -6627,21 +6670,7 @@
                  :cost {:cycles (:samples cost) :mean-us (/ (:total-ns cost) n 1000.0)
                         :max-us (/ (:max-ns cost) 1000.0) :last-us (/ (:last-ns cost) 1000.0)}
                  :captures captures :last (some-> last capture-summary)})
-      :capture (let [{:keys [buffer layout captures]} @state
-                     {:keys [bars end-beat] :as options} (select-keys payload [:bars :end-beat])
-                     _ (when-not (and (or (nil? bars) (and (pos-int? bars) (<= bars (:bars buffer))))
-                                      (or (nil? end-beat) (and (number? end-beat) (Double/isFinite (double end-beat))
-                                                               (not (neg? end-beat)))))
-                         (throw (ex-info (str "Capture takes 1-" (:bars buffer) " bars and a non-negative end beat")
-                                         {:bars bars :end-beat end-beat})))
-                     phrase (phrase-capture/capture buffer options)
-                     registry (:registry (:model @(:state runtime)))
-                     layout (phrase-clip/allocate-layout layout registry (phrase-clip/phrase-targets phrase))
-                     entry {:id (inc captures) :phrase phrase :layout layout}]
-                 (if (empty? (:notes phrase))
-                   {:status :empty :message "Nothing ran in the captured bars"}
-                   (do (swap! state assoc :layout layout :captures (inc captures) :last entry)
-                       (assoc (capture-summary entry) :status :captured :phrase phrase))))
+      :capture (capture-last-bars! runtime state payload)
       :smf (let [{:keys [last]} @state]
              (when-not last (throw (ex-info "Capture a phrase first" {})))
              (let [{:keys [id phrase layout]} last
