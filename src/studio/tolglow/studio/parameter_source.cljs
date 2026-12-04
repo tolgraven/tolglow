@@ -4,6 +4,7 @@
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
             [reagent.core :as r]
+            [tolglow.modulation.period-grid :as grid]
             [tolglow.studio.events :as events]
             [tolglow.studio.fixture-picker :as fixtures]
             [tolglow.studio.modulation :as motion]
@@ -437,39 +438,24 @@
     {:period {(:unit form) (period-value (:period form))}}
     (binding-config form)))
 
-(def ^:private beat-columns [1 2 4 8 16 32 64 128])
-
-(def ^:private cycle-rows [[1 4] [1 2] [1 1] [2 1] [3 1] [4 1] [6 1] [8 1]])
-
-(defn- fraction-text [numerator denominator]
-  (let [divisor (loop [a numerator b denominator]
-                  (if (zero? b) a (recur b (mod a b))))
-        n (quot numerator divisor)
-        d (quot denominator divisor)]
-    (if (= 1 d) (str n) (str n "/" d))))
-
-(defn- cell-period [[column row]]
-  (let [[cycles divisor] (cycle-rows row)]
-    (fraction-text (* (beat-columns column) divisor) cycles)))
-
 (defn- quantity-label [amount unit]
   (str amount " " unit (when-not (= "1" (str amount)) "s")))
 
 (defn choose-period
   "Put the grid cell's beats per cycle in the draft. The LFO submit applies it."
   [form position]
-  (assoc form :period (cell-period position) :unit :beats :period-choice position))
+  (assoc form :period (grid/period-text position) :unit :beats :period-choice position))
 
 (defn period-picker-position
   "Move keyboard focus within the picker without changing its draft selection."
   [[column row] key]
   (case key
     "ArrowLeft" [(max 0 (dec column)) row]
-    "ArrowRight" [(min (dec (count beat-columns)) (inc column)) row]
+    "ArrowRight" [(min (dec (count grid/beat-columns)) (inc column)) row]
     "ArrowUp" [column (max 0 (dec row))]
-    "ArrowDown" [column (min (dec (count cycle-rows)) (inc row))]
+    "ArrowDown" [column (min (dec (count grid/cycle-rows)) (inc row))]
     "Home" [0 row]
-    "End" [(dec (count beat-columns)) row]
+    "End" [(dec (count grid/beat-columns)) row]
     nil))
 
 (defn- period-grid [form disabled?]
@@ -488,18 +474,18 @@
         [:table {:role "grid" :aria-label "Beats × Cycles" :aria-disabled (boolean disabled?)}
          [:caption "Period in beats per cycle"]
          [:thead
-          [:tr [:th {:scope "col"} "Cycles"] [:th {:scope "colgroup" :col-span (count beat-columns)} "Beats"]]
+          [:tr [:th {:scope "col"} "Cycles"] [:th {:scope "colgroup" :col-span (count grid/beat-columns)} "Beats"]]
           [:tr [:td]
-           (for [beats beat-columns]
+           (for [beats grid/beat-columns]
              ^{:key beats} [:th {:scope "col"} beats])]]
          [:tbody
-          (for [[row [n d]] (map-indexed vector cycle-rows)
-                :let [cycles (fraction-text n d)]]
+          (for [[row [n d]] (map-indexed vector grid/cycle-rows)
+                :let [cycles (grid/fraction-text n d)]]
             ^{:key row}
             [:tr
              [:th {:scope "row"} cycles]
-             (for [[column beats] (map-indexed vector beat-columns)
-                   :let [position [column row] result (cell-period position)]]
+             (for [[column beats] (map-indexed vector grid/beat-columns)
+                   :let [position [column row] result (grid/period-text position)]]
                ^{:key column}
                [:td {:role "gridcell" :aria-selected (= period-choice position)}
                 [:button {:type "button" :data-period-cell (str column "-" row)

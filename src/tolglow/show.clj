@@ -40,6 +40,7 @@
             [tolglow.controllers.push-variations :as push-variations]
             [tolglow.controllers.push-xyz :as push-xyz]
             [tolglow.surface.link :as surface]
+            [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
             [tolglow.surface.push-staging :as push-staging]
@@ -6016,11 +6017,12 @@
             ;; Push 2 surface parts (#706): cue grid, knob page LED, Capture button.
             push-2-surface? (and (= :push-2 kind) (push-2-surface/surface? options))
             push-2-grid? (and push-2-surface? (some? (push-2-surface/grid-options options)))
+            push-period? (and (#{:push-2 :push-3} kind) (some? (:period-button options)))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
             push-3-surface? (and (= :push-3 kind)
-                                 (or push-3-grid? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
+                                 (or push-3-grid? push-period? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
@@ -6080,14 +6082,15 @@
                       (assoc :display (push-native-display runtime))
                       (and (= kind :push-2) (not (contains? options :feedback-source)))
                       (assoc :feedback-source (cue-pads/push-feedback (:cue-pad-previews runtime) #(deref (:state runtime)))))
-            device (open! (merge options {:model! #(let [model (:model @(:state runtime))]
+            device (open! (merge options {:model! #(let [{:keys [model parameter-samples]} @(:state runtime)]
                                                       (when-not (= epoch (:epoch model))
                                                         (throw (ex-info "Device belongs to a previous show epoch" {})))
-                                                      model)
+                                                      (cond-> model push-period? (period-picker/with-samples (:sources parameter-samples))))
                                           :now-ms! #(now-ms runtime)
                                           :dispatch! (fn [command]
                                                        (heartbeat! runtime id)
                                                        (let [payload (assoc command :expected-epoch epoch)
+                                                             period-edit? (and push-period? (= :modulation-bind (:op command)))
                                                              gesture? (and gesture-source (= gesture-source (:source command))
                                                                            (or (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel}
                                                                                 (:op command))
@@ -6095,7 +6098,7 @@
                                                              quantized? (or (= :cue/cancel-launch (:op command))
                                                                             (and (= :cue/launch (:op command))
                                                                                  (contains? command :grid)))
-                                                             deferred? (or quantized?
+                                                             deferred? (or period-edit? quantized?
                                                                            (and x-touch? gesture?
                                                                                 (or (= :gesture/sample (:op command))
                                                                                     (::x-touch/retried-begin? command))))
@@ -6104,6 +6107,12 @@
                                                              staged-action? (and push-source (= push-source (:source command))
                                                                                  (push-staging/stage-operations (:op command)))
                                                              reply (cond
+                                                                     period-edit?
+                                                                     ;; Surface picks can patch just the displayed LFO's period.
+                                                                     (submit! runtime :modulation-bind
+                                                                              (assoc (select-keys payload [:instance-id :param :expected-source :expected-epoch])
+                                                                                     :binding {:period (get-in payload [:binding :period])}))
+
                                                                      (or gesture? history?)
                                                                      (submit! runtime :command
                                                                               (update payload :command-id #(str operator-id "/" %))
@@ -6116,7 +6125,7 @@
                                                                      :else (submit! runtime payload))
                                                              receipt (deref reply (if deferred? 0 device-command-wait-ms)
                                                                             (cond-> {:status :pending :command-id (:command-id command)}
-                                                                              gesture? (assoc :completion reply)))
+                                                                              (or gesture? period-edit?) (assoc :completion reply)))
                                                              group-address (when (and x-touch? gesture?)
                                                                              (group-channels/level-edit-address (:edit-target command)))
                                                              receipt (cond-> receipt
