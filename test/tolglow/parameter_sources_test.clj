@@ -59,7 +59,7 @@
         seek (assoc frame :beat 3/4)
         changed (bind-to model :level (assoc pulse :inputs {:duty 0.1} :phase 1/8))
         builtin (some #(when (= :pulse (:id %)) %) (signals/builtin-waveforms))
-        altered-template (assoc builtin :version 2 :expression {:op :const :value 0.37})
+        altered-template (assoc builtin :version (inc (:version builtin)) :expression {:op :const :value 0.37})
         replaced (assoc model :waveforms (signals/publish (signals/new-registry) altered-template))]
     (is (= 1.0 (value first-sample)))
     (is (= 0.0 (value (sample model seek))))

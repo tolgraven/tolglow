@@ -10,7 +10,8 @@
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.modulation :as modulation]
             [tolglow.oscillator :as oscillator]
-            [tolglow.signals :as signals]))
+            [tolglow.signals :as signals]
+            [tolglow.signals.pulse :as pulse]))
 
 (def ^:private builtins (delay (signals/new-registry)))
 
@@ -305,18 +306,9 @@
                         message-receipts)]
     (if (seq completed) (vec (take-last 256 (into previous completed))) previous)))
 
-(def ^:private pulse-expression
-  (let [phase {:op :param :key signals/phase-input}
-        duty {:op :param :key :duty}
-        zero {:op :const :value 0.0}
-        one {:op :const :value 1.0}
-        fraction {:op :fract :args [phase]}
-        margin {:op :subtract :args [one {:op :clamp :args [duty zero one]}]}]
-    {:op :subtract :args [one {:op :floor :args [{:op :add :args [fraction margin]}]}]}))
-
 (defn- pulse-cycle [waveform schema binding interpolate evaluate]
   (when (and (= :pulse (:id waveform))
-             (.equals ^Object pulse-expression (:expression waveform))
+             (pulse/hard-at? waveform (get (:inputs binding) :slope (get-in waveform [:params :slope :default])))
              (.equals ^Object [0.0 1.0] (:range waveform))
              ;; A published vector schema can be arbitrarily wide.
              (not-any? #(and (vector? %) (> (count %) 64)) [(:from binding) (:to binding)]))

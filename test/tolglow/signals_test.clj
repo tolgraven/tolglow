@@ -1,6 +1,7 @@
 (ns tolglow.signals-test
   (:require [clojure.test :refer [deftest is]]
             [clojure.edn :as edn]
+            [afterglow.render.ir :as ir]
             [tolglow.signals :as signals]
             [tolglow.effects :as fx]
             [tolglow.effects-test :as recipes]
@@ -53,6 +54,40 @@
            (mapv :value (:samples (signals/preview state :pulse {:samples 3 :params {:duty 0.0}})))))
     (is (= [1.0 1.0 1.0]
            (mapv :value (:samples (signals/preview state :pulse {:samples 3 :params {:duty 1.0}})))))))
+
+(deftest pulse-edge-time-preserves-width-and-pinned-history
+  (let [state (signals/new-registry)
+        values (fn [opts]
+                 (mapv :value (:samples (signals/preview state :pulse (assoc opts :samples 17)))))
+        soft {:params {:duty 1/4 :slope 1/2}}
+        ;; Edge length is 1/8 cycle. Sample every 1/16 cycle.
+        cycle (values soft)]
+    (is (= 2 (get-in state [:waveforms :pulse :version])))
+    (is (= #{:duty} (set (keys (get-in state [:versions [:pulse 1] :params])))))
+    (is (= [0.0 0.5 1.0 1.0 1.0 0.5 0.0] (subvec cycle 0 7)))
+    (is (every? zero? (subvec cycle 7)))
+    (is (= cycle (values (assoc soft :start-phase -3))))
+    (is (== 1/4 (/ (reduce + (pop cycle)) 16)))
+    (doseq [duty [0 1/4 1/2 1]]
+      (is (= (values {:version 1 :params {:duty duty}})
+             (values {:params {:duty duty :slope 0}}))))
+    (doseq [duty [0 1]]
+      (is (every? #(== duty %) (values {:params {:duty duty :slope 1}}))))
+    (is (thrown? clojure.lang.ExceptionInfo (values {:params {:slope 2}})))))
+
+(deftest dynamically-driven-pulse-inputs-match-fixed-controls
+  (let [registry (signals/new-registry)
+        phase (fx/param :phase)
+        evaluator (fn [inputs]
+                    (ir/compile-expression
+                     (signals/sample registry :pulse {:phase phase :params inputs})))
+        dynamic (evaluator {:duty (fx/param :d) :slope (fx/param :s)})]
+    (doseq [width [0.0 1/8 1/2 7/8 1.0]
+            slope [0.0 Double/MIN_VALUE 1/3 1.0]
+            :let [fixed (evaluator {:duty width :slope slope})]
+            p [(- Double/MIN_VALUE) -0.5 0.0 0.125 0.5 (Math/nextDown 1.0) 2.0]
+            :let [inputs {:params {:phase p :d width :s slope}}]]
+      (is (== (fixed inputs) (dynamic inputs)) (str [width slope p])))))
 
 (deftest custom-waveforms-compose-by-lowering-existing-templates
   (let [initial (signals/new-registry)
