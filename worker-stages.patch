@@ -1,0 +1,90 @@
+diff --git a/qa/tolglow/qa/audio_lfo.clj b/qa/tolglow/qa/audio_lfo.clj
+index 86ee6ed..3322943 100644
+--- a/qa/tolglow/qa/audio_lfo.clj
++++ b/qa/tolglow/qa/audio_lfo.clj
+@@ -306,6 +306,8 @@
+    :bass-fine {:band :bass :extract :cycle :points 63} :low-mid {:band :low-mid :extract :cycle}
+    :mid {:band :mid :extract :cycle} :full {:band :full :extract :cycle}})
+ 
++(def ^:dynamic *observe-shape-ready!* nil)
++
+ (defn capture-budget
+   "Play a passage in real time, 480-frame blocks at 48 kHz, through the bank
+   for six LFOs as the capture thread does, with the real shape worker
+@@ -320,12 +322,16 @@
+         submitted (atom {})
+         delays (atom [])
+         results (atom {})
++        observe-ready! *observe-shape-ready!*
+         worker (shape-worker/start!
+                 (fn [result]
+                   (doseq [[id extraction] result]
+                     (swap! results update id (fnil conj []) (:status extraction))
+                     (when-let [at (get @submitted [id (:seq extraction)])]
+-                      (swap! delays conj (/ (- (:finished-ns extraction) at) 1.0e6))))))
++                      (swap! delays conj (/ (- (:finished-ns extraction) at) 1.0e6))
++                      (when observe-ready!
++                        (observe-ready! (-> result meta ::shape-worker/timing)
++                                        id extraction at))))))
+         origin (System/nanoTime)]
+     (try
+       (loop [start 0 bank (shape/new-bank sample-rate) costs [] edges []]
+diff --git a/src/tolglow/audio/shape_worker.clj b/src/tolglow/audio/shape_worker.clj
+index dde80f0..4215423 100644
+--- a/src/tolglow/audio/shape_worker.clj
++++ b/src/tolglow/audio/shape_worker.clj
+@@ -6,7 +6,10 @@
+   wins, so a slow analysis can delay a shape but never queue without bound.
+   Nothing here opens a device or touches show state."
+   (:require [tolglow.audio.shape :as shape])
+-  (:import [java.util.concurrent Semaphore TimeUnit]))
++  (:import [java.lang.management ManagementFactory ThreadMXBean]
++           [java.util.concurrent Semaphore TimeUnit]))
++
++(def ^ThreadMXBean threads (ManagementFactory/getThreadMXBean))
+ 
+ (defn start!
+   "Start a worker. publish! receives {lfo-id extraction} for each finished job,
+@@ -18,24 +21,37 @@
+    (let [pending (atom {})
+          signal (Semaphore. 0)
+          state (atom :running)
+-         work (fn []
++         work (fn [trigger acquired-ns acquired-cpu-ns]
+                 (let [[jobs] (reset-vals! pending {})]
+                   (doseq [[id job] (sort-by key (fn [a b] (compare (str a) (str b))) jobs)]
+                     (when (not= :cancelled @state)
+                       (try
+-                        (publish! (with-meta {id (assoc (shape/finish-job job) :finished-ns (System/nanoTime))}
+-                                             (meta job)))
++                        (let [entered-ns (System/nanoTime)
++                              entered-cpu-ns (.getCurrentThreadCpuTime threads)
++                              extraction (shape/finish-job job)
++                              finished-ns (System/nanoTime)
++                              finished-cpu-ns (.getCurrentThreadCpuTime threads)]
++                          (publish! (with-meta {id (assoc extraction :finished-ns finished-ns)}
++                                               (assoc (meta job) ::timing
++                                                      [trigger acquired-ns acquired-cpu-ns
++                                                       entered-ns entered-cpu-ns finished-cpu-ns]))))
+                         (catch Throwable error (when on-error! (on-error! error))))))))
+          thread (doto (Thread. ^Runnable
+                                (fn []
+                                  (loop []
+                                    (let [woken? (try (.tryAcquire signal 100 TimeUnit/MILLISECONDS)
+                                                      (catch InterruptedException _ false))]
+-                                     (when woken? (.drainPermits signal) (work))
++                                     (when woken?
++                                       (let [acquired-ns (System/nanoTime)
++                                             acquired-cpu-ns (.getCurrentThreadCpuTime threads)]
++                                         (.drainPermits signal)
++                                         (work :signal acquired-ns acquired-cpu-ns)))
+                                      (case @state
+                                        :running (recur)
+                                        ;; Drain: finish what was handed over, then stop.
+-                                       :draining (when (seq @pending) (work))
++                                       :draining (when (seq @pending)
++                                                   (work :shutdown-drain (System/nanoTime)
++                                                         (.getCurrentThreadCpuTime threads)))
+                                        nil))))
+                                "tolglow-audio-shapes")
+                   (.setDaemon true) (.start))]
