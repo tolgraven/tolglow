@@ -1997,8 +1997,13 @@
     (knobs/set-value model payload time-ms nil command)
     (command model payload time-ms)))
 
-(defn- require-import-device! [runtime {:keys [session-id lease]}]
-  (when-not (and lease (identical? lease (get-in @(:devices runtime) [session-id ::restore-lease])))
+(defn device-restore-registered?
+  "Read whether the owner has registered this exact in-process checkpoint lease."
+  [runtime {:keys [session-id lease]}]
+  (and lease (identical? lease (get-in @(:devices runtime) [session-id ::restore-lease]))))
+
+(defn- require-import-device! [runtime device]
+  (when-not (device-restore-registered? runtime device)
     (throw (ex-info "Checkpoint restore belongs to a retired device session" {:code :stale-device-session}))))
 
 (def ^:private publication-types
