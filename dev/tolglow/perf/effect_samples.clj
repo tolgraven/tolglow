@@ -1,12 +1,17 @@
 (ns tolglow.perf.effect-samples
   "Read completed governor and keyframe observations for a physical replay.")
 
+(defn- retained-constant? [{:keys [mode options origin target result]}]
+  (and (nil? mode) (nil? options) (some? origin)
+       (identical? origin target) (identical? origin result)))
+
 (defn- effect-row [generation windows id entry]
   (let [sampled? (= generation (:sampled-at entry))
         window (get windows id)
         outcome (cond
                   (:forecast-failed? window) :forecast-fallback
                   (and window sampled?) :endpoint
+                  (retained-constant? window) :constant-reused
                   window :interpolated
                   sampled? :direct
                   :else :no-evaluation)]

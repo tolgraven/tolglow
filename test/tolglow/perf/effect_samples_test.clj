@@ -25,6 +25,28 @@
     (is (= {:wash {:direct 1 :interpolated 1}}
            (samples/summarize [(samples/capture row state) {:slot 143} (samples/capture row tween)])))))
 
+(deftest retained-literal-output-is-distinct-from-interpolation
+  (let [output [{:kind :assignments :assignments [{:target-id "left" :attribute :color :value [0.2 0.5 0.8]}]}]
+        window {:unit :ms :span 50 :origin output :target output :result output}
+        state {:model {:epoch 1 :frame-number 8}
+               :cadence {:state {:epoch 1 :frame 8 :effects {"i" {:version [:wash 1 1]
+                                                                 :evaluations 4 :stride 2 :sampled-at 7}}}
+                         :observed-samples {:frame-number 8 :samples {}}}
+               :keyframes {"i" window}}
+        render {:slot 42 :ready-at-ms 1050}
+        observe (fn [s] (get-in (samples/capture render s) [:effect-sampling "i"]))
+        retained (observe state)
+        sampled (-> state
+                    (assoc-in [:cadence :state :effects "i" :sampled-at] 8)
+                    (assoc-in [:cadence :observed-samples :samples "i" :calls] 1))
+        same-value (mapv identity output)]
+    (is (not (identical? output same-value)))
+    (is (= [:constant-reused 0] ((juxt :outcome :calls-this-render) retained)))
+    (is (= [:endpoint 1] ((juxt :outcome :calls-this-render) (observe sampled))))
+    (is (= :interpolated (:outcome (observe (assoc-in state [:keyframes "i" :result] same-value)))))
+    (is (= {:wash {:constant-reused 1}}
+           (samples/summarize [(samples/capture render state)])))))
+
 (deftest real-output-changes-between-observed-endpoints
   (let [effect {:id :ramp :version 1 :keyframes {:interval {:beats 1}}
                 :outputs {:color [1 1 1] :dimmer {:op :beat}}}

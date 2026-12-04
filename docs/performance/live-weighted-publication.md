@@ -61,8 +61,10 @@ cues.
   bytes to address each patched RGBW pixel and moving head. Missing, unexpected
   or short universes are recorded. Each receipt also retains the first head’s
   four actual pan/tilt bytes.
-- `:effect-sampling` counts actual direct, future endpoint and interpolated
-  instance frames. Each render carries its per-instance call count, and
+- `:effect-sampling` counts actual direct, future endpoint, interpolated and
+  constant-reuse instance frames. A certified literal with no sampler call
+  reports `:constant-reused` when the origin, target and result are the same
+  retained native output. Each render carries its per-instance call count, and
   `:worker-calls` totals those observations by registered effect. The four
   committed pose counts, rejected controls and faulted instances reveal an
   inactive workload. `:show-output-exercised?` requires delivered pixel light,
