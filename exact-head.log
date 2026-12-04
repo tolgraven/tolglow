@@ -1,0 +1,72 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx768m
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx768m
+Checked definition spacing in 941 Clojure files.
+Picked up JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 -Xmx768m
+
+lein test tolglow.timeline-test
+Dec 04, 2026 4:31:02 AM tolglow.effects.faults$create$fn__67909 invoke
+WARNING: {:epoch 0, :event-id "nothing", :run 4, :stage :handler, :subscriber-id nil, :type :event/handler-failed, :id "nothing", :time-ms 1125, :step 0, :message "No current target matches this scheduled action"}
+2026-12-04T04:31:05.068Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-04T04:31:05.577Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@78a2ff4c{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@351b914e{STARTED}}
+2026-12-04T04:31:05.632Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@103afc30{HTTP/1.1, (http/1.1)}{127.0.0.1:41247}
+2026-12-04T04:31:05.634Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@42778c25{STARTING}[12.1.14,sto=0] @570ms
+2026-12-04T04:31:07.542Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@42778c25{STOPPING}[12.1.14,sto=0]
+2026-12-04T04:31:07.686Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@103afc30{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+2026-12-04T04:31:08.746Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:601] - jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-1-deb13u2-Debian
+2026-12-04T04:31:08.788Z 919b4af0a527 INFO [org.eclipse.jetty.server.handler.ContextHandler:939] - Started oeje9n.ContextHandler$CoreContextHandler@35be4e57{ROOT,/,b=null,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@192d773e{STARTED}}
+2026-12-04T04:31:08.805Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:332] - Started oejs.ServerConnector@21cd9537{HTTP/1.1, (http/1.1)}{127.0.0.1:32957}
+2026-12-04T04:31:08.806Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:658] - Started oejs.Server@2e14a983{STARTING}[12.1.14,sto=0] @59ms
+Dec 04, 2026 4:31:09 AM tolglow.studio.query_stream$open_lease invokeStatic
+WARNING: Could not open Studio query :timeline/view
+clojure.lang.ExceptionInfo: A timeline window needs one positive 32-bit count in :bars or :phrases {:options {:bars 0}}
+	at tolglow.timeline$options.invokeStatic(timeline.clj:53)
+	at tolglow.timeline$options.invoke(timeline.clj:46)
+	at tolglow.studio$bind_BANG_$fn__83829$fn__83859.invoke(studio.clj:78)
+	at tolglow.studio.query_stream$open_lease.invokeStatic(query_stream.clj:557)
+	at tolglow.studio.query_stream$open_lease.invoke(query_stream.clj:554)
+	at tolglow.studio.query_stream$acquire_current_BANG_.invokeStatic(query_stream.clj:611)
+	at tolglow.studio.query_stream$acquire_current_BANG_.invoke(query_stream.clj:606)
+	at tolglow.studio.query_stream$reconcile_current_BANG_.invokeStatic(query_stream.clj:643)
+	at tolglow.studio.query_stream$reconcile_current_BANG_.invoke(query_stream.clj:624)
+	at tolglow.studio.state_stream$deliver_latest_BANG_.invokeStatic(state_stream.clj:213)
+	at tolglow.studio.state_stream$deliver_latest_BANG_.invoke(state_stream.clj:208)
+	at tolglow.studio.state_stream$run_worker.invokeStatic(state_stream.clj:246)
+	at tolglow.studio.state_stream$run_worker.invoke(state_stream.clj:241)
+	at tolglow.studio.state_stream$create$fn__82857$fn__82859.invoke(state_stream.clj:266)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
+
+2026-12-04T04:31:09.103Z 919b4af0a527 INFO [org.eclipse.jetty.server.Server:698] - Stopped oejs.Server@2e14a983{STOPPING}[12.1.14,sto=0]
+2026-12-04T04:31:09.109Z 919b4af0a527 INFO [org.eclipse.jetty.server.AbstractConnector:390] - Stopped oejs.ServerConnector@21cd9537{HTTP/1.1, (http/1.1)}{127.0.0.1:0}
+
+lein test tolglow.integrations.track-profile-test
+
+lein test tolglow.integrations.reference-position-test
+
+lein test tolglow.integrations.section-patterns-test
+
+lein test tolglow.event-subscribers-test
+Dec 04, 2026 4:31:25 AM tolglow.effects.faults$create$fn__67909 invoke
+WARNING: {:epoch 1, :run 1, :stage :handler, :subscriber-id :kicks, :type :event/handler-failed, :id :kicks, :class "clojure.lang.ExceptionInfo", :stacktrace ["tolglow.events.callbacks$resolve_handler.invokeStatic(callbacks.clj:61)" "tolglow.events.callbacks$resolve_handler.invoke(callbacks.clj:46)" "tolglow.events.callbacks$invoke.invokeStatic(callbacks.clj:80)" "tolglow.events.callbacks$invoke.invoke(callbacks.clj:74)" "tolglow.events.callbacks$start_BANG_$reify__55516.call(callbacks.clj:107)" "java.base/java.util.concurrent.FutureTask.run(FutureTask.java:317)" "java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)" "java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)" "java.base/java.lang.Thread.run(Thread.java:1583)"], :time-ms 3, :step 0, :message "Trusted callback source or Var execution is disabled on this host"}
+Dec 04, 2026 4:31:30 AM tolglow.effects.faults$create$fn__67909 invoke
+WARNING: {:epoch 1, :run 2, :stage :handler, :subscriber-id :copy, :type :event/handler-failed, :id :copy, :class "clojure.lang.ExceptionInfo", :stacktrace ["tolglow.events.callbacks$resolve_handler.invokeStatic(callbacks.clj:54)" "tolglow.events.callbacks$resolve_handler.invoke(callbacks.clj:46)" "tolglow.events.callbacks$invoke.invokeStatic(callbacks.clj:80)" "tolglow.events.callbacks$invoke.invoke(callbacks.clj:74)" "tolglow.events.callbacks$start_BANG_$reify__55516.call(callbacks.clj:107)" "java.base/java.util.concurrent.FutureTask.run(FutureTask.java:317)" "java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)" "java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)" "java.base/java.lang.Thread.run(Thread.java:1583)"], :time-ms 24, :step 0, :message "Process-local callback unavailable. Re-register the middleware in this runtime."}
+Dec 04, 2026 4:31:30 AM tolglow.effects.faults$create$fn__67909 invoke
+WARNING: {:epoch 2, :run 1, :stage :handler, :subscriber-id :kicks, :type :event/handler-failed, :id :kicks, :class "clojure.lang.ExceptionInfo", :stacktrace ["tolglow.events.callbacks$resolve_handler.invokeStatic(callbacks.clj:54)" "tolglow.events.callbacks$resolve_handler.invoke(callbacks.clj:46)" "tolglow.events.callbacks$invoke.invokeStatic(callbacks.clj:80)" "tolglow.events.callbacks$invoke.invoke(callbacks.clj:74)" "tolglow.events.callbacks$start_BANG_$reify__55516.call(callbacks.clj:107)" "java.base/java.util.concurrent.FutureTask.run(FutureTask.java:317)" "java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)" "java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)" "java.base/java.lang.Thread.run(Thread.java:1583)"], :time-ms 2, :step 0, :message "Process-local callback unavailable. Re-register the middleware in this runtime."}
+Dec 04, 2026 4:31:32 AM tolglow.effects.faults$create$fn__67909 invoke
+WARNING: {:epoch 0, :run 2, :stage :handler, :subscriber-id :kicks, :type :event/handler-failed, :id :kicks, :class "clojure.lang.ExceptionInfo", :stacktrace ["tolglow.events.callbacks$resolve_handler.invokeStatic(callbacks.clj:54)" "tolglow.events.callbacks$resolve_handler.invoke(callbacks.clj:46)" "tolglow.events.callbacks$invoke.invokeStatic(callbacks.clj:80)" "tolglow.events.callbacks$invoke.invoke(callbacks.clj:74)" "tolglow.events.callbacks$start_BANG_$reify__55516.call(callbacks.clj:107)" "java.base/java.util.concurrent.FutureTask.run(FutureTask.java:317)" "java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)" "java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)" "java.base/java.lang.Thread.run(Thread.java:1583)"], :time-ms 12, :step 0, :message "Process-local callback unavailable. Re-register the middleware in this runtime."}
+Exception in thread "tolglow-event-callback" java.lang.InterruptedException
+	at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquireSharedInterruptibly(AbstractQueuedSynchronizer.java:1134)
+	at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:230)
+	at clojure.core$promise$reify__8621.deref(core.clj:7261)
+	at clojure.core$deref.invokeStatic(core.clj:2341)
+	at clojure.core$deref.invoke(core.clj:2327)
+	at tolglow.event_subscribers_test$fn__88638$fn__88647.invoke(event_subscribers_test.clj:722)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
+
+lein test tolglow.studio.section-reference-host-test
+
+Ran 70 tests containing 1022 assertions.
+0 failures, 0 errors.

@@ -8,6 +8,8 @@ The normal REPL function, `tolglow.integrations.track-profile/analyze-file`, rea
 
 The source WAV was moved away from its original path before a second JVM loaded the EDN. The real Studio WebSocket and `show/timeline` both read the resulting forecast. The synthetic manual position source ran at 1.25×, with its clock 27 seconds ahead of the show clock. Studio shows the sections with eligible confirmed changes. The saved profile also records the opening A.
 
+Two fresh preview shows replayed the same cached profile and emitted the same ordered decisions for section IDs 1 and 2. The decisions chose `:sweep` with seeds `956954577` and `-727981795`, and the matching subscriber launched Ember twice in each show. The manual clock committed the decisions at show beat 8 (4,000 ms) and on the first sampled tick after beat 16 (8,001 ms). The loop cases withdrew the forecast before the next bar and emitted zero patterns and zero launches. The full WebSocket view equalled the REPL projection on all four runs. See `replay-receipt.edn`.
+
 ## Known playback boundaries
 
 The regression failed twice on `b043f787972`. A cut inside the current section left its span unshortened. A cut on the next section's first sample left that section visible. The fix passes both cases, the unbounded case and a half-speed position test.
@@ -17,3 +19,23 @@ Chromium 156.0.8078.79 used the previously built optimized Studio assets from `6
 [Full forecast, then the reported cut](timeline-loop-comparison.png)
 
 The fixture covers a known local file and controlled trusted observations. Automatic library lookup, Studio file selection, persisted app-managed caching, variable-tempo recording grids, authorized mixed music, automatic recognition, measured DJ clock latency and physical outputs are additional acceptance cases.
+
+## Reproduce the JVM checks
+
+Run from the Tolglow checkout with the paired Afterglow source tree available and the Leiningen dependencies installed. Set `receipt` to the directory with `probe.clj`.
+
+```bash
+export AFTERGLOW_ROOT=/path/to/afterglow
+receipt=/path/to/receipts
+qa_dir=$(mktemp -d)
+qa_classpath=$(lein -o classpath)
+strace -f -qq -e trace=execve,execveat,openat,connect -o "$qa_dir/syscalls.log" \
+  java -Djava.awt.headless=true -cp "$PWD/test:$qa_classpath" clojure.main \
+  "$receipt/probe.clj" scan "$qa_dir/operator.wav" "$qa_dir/profile.edn"
+mv "$qa_dir/operator.wav" "$qa_dir/fixture.saved.wav"
+java -Djava.awt.headless=true -cp "$PWD/test:$qa_classpath" clojure.main \
+  "$receipt/probe.clj" replay "$qa_dir/operator.wav" "$qa_dir/profile.edn"
+lein -o test tolglow.timeline-test tolglow.integrations.track-profile-test \
+  tolglow.integrations.reference-position-test tolglow.integrations.section-patterns-test \
+  tolglow.event-subscribers-test tolglow.studio.section-reference-host-test
+```
