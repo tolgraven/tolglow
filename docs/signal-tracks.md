@@ -186,6 +186,36 @@ chorus wash in a normal runtime, records bass pitch and its gate closure,
 then replays those inputs in a rehearsal after restoring the full show backup.
 Live clip playback continues to use the run record's existing parameter moves.
 
+## Replay a rhythmic recording on the beat grid
+
+A capture-only rehearsal can read one recorded normalized audio feature or
+stem level at the target tempo. Select the track and its beat window in
+`:signal-grid` while supplying the existing recorded bundle with
+`:signal-tracks`.
+
+```clojure
+(rehearsal/run-take target-passage
+  {:signal-tracks bundle
+   :signal-grid {:track-id "audio/kick-rms" :from 0 :to 4
+                 :interpolation :hold :loop? true}})
+```
+
+The grid chooses the coarsest supported note division from 1/8, 1/12, 1/16,
+1/24 and 1/32. A candidate keeps at most one attack in each cell and must fit
+the onset quantisation bound (default `:max-error-beats 1/16`). The lane
+keeps one peak per cell and holds across empty cells. Each detected attack
+keeps its signed offset from the grid, so playback retains the recorded
+groove. `:groove? false` places those attacks on the grid lines.
+
+A lane can hold each value or interpolate linearly between ordinary cells.
+In either mode, a marked attack starts at its offset. The loop repeats
+`[from,to)`, so a pickup can land just before its wrapped downbeat. Without
+a loop, playback holds the last recorded level after
+that window. A transport stop holds the current beat, and playback resumes
+from that beat. Inspect `[:signal-replay :grid]` for the chosen division,
+measured pre-offset error, cells and offsets. The source bundle keeps its
+recorded rows and hashes.
+
 ## Replay a bounded gesture curve
 
 Pass `:record-gestures? true` to `tracks/attach!` or `tracks/attach-run!` to

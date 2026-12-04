@@ -19,7 +19,8 @@
     (:cue-variation-pads?), the pads it shows are lit (knob looks by slot
     state, the other layouts by their colours) and turned off when it closes.
   - :capture-button id (#671): a captured, unbound User Mode button that runs
-    the host's :capture! once per press, outside the session lock.
+    the host's :capture! once per press, outside the session lock. In MPE
+    User Mode the button must be on a fixed channel outside the member channels.
   - :vector-encoders {:encoders [id ...] :buttons [id ...] :linger-ms n
     :leds {...}} (#813): touching an encoder bound ({:param k} in
     :encoder-bindings) to a ring, XY or XY+Z vector spreads its components
@@ -37,7 +38,8 @@
   channel picks the animation, note-off is black, button CC value is the
   brightness). That is unverified on Push 3 (#545 hardware checklist);
   :cue-grid {:leds {...}} and :pad-leds replace any part of default-leds."
-  (:require [afterglow.control.devices.push-3 :as push-3]
+  (:require [afterglow.control.codecs.push-3 :as codec]
+            [afterglow.control.devices.push-3 :as push-3]
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
@@ -186,12 +188,16 @@
 
 (defn validate-capture!
   "Check :capture-button before any port opens: a captured, unbound User
-  Mode button that no cue grid action uses."
-  [{:keys [capture-button cue-grid] :as options}]
+  Mode button that no cue grid action uses, on a fixed channel in MPE."
+  [{:keys [capture-button cue-grid expression-mode layout zone] :as options}]
   (when-not (and (free-button? options capture-button)
                  (not (contains? (:buttons cue-grid) capture-button)))
     (throw (ex-info "The Push 3 Capture button must be a captured, unbound User Mode button"
                     {:push-3/error :invalid-capture-button :capture-button capture-button})))
+  (let [channel (get-in layout [:buttons capture-button :channel])]
+    (when (and (= :mpe expression-mode) (some #{channel} (:member-channels zone)))
+      (throw (ex-info "The Push 3 Capture button must be on a fixed channel outside MPE member channels"
+                      {:push-3/error :invalid-capture-button :capture-button capture-button :channel channel}))))
   capture-button)
 
 (defn validate-vector-encoders!
@@ -411,6 +417,18 @@
      (when (and (= :button type) (= button control-id))
        pressed?))))
 
+(defn- with-mpe-capture-button [profile button layout]
+  (let [{:keys [channel controller] :as address} (get-in layout [:buttons button])
+        compiled (codec/compile-layout {:buttons {button address}})
+        status (bit-or 0xb0 channel)]
+    ;; The MPE profile receives raw bytes. Decode only the configured fixed
+    ;; button here and leave all other MIDI on the profile's normal path.
+    (push/with-capture-button
+     profile
+     (fn [_ bytes]
+       (when (and (= status (first bytes)) (= controller (second bytes)))
+         (:pressed? (codec/decode compiled bytes)))))))
+
 ;; ---------------------------------------------------------------------------
 ;; Vector takeover (#813)
 
@@ -618,6 +636,7 @@
   [options]
   (let [{:keys [buttons leds]} (when (:cue-grid options) (validate-options! options))
         capture (when (some? (:capture-button options)) (validate-capture! options))
+        mpe? (= :mpe (:expression-mode options))
         _ (validate-pad-leds! options)
         staging-config (staging-options! options)
         vector-encoders (when (some? (:vector-encoders options)) (validate-vector-encoders! options))
@@ -634,7 +653,9 @@
                       :layout (:layout options) :buttons buttons :leds (merge default-leds leds)})
       (:pad-overlay options)
       (with-overlay-leds {:layout (:layout options) :leds (merge default-leds (:pad-leds options))})
-      capture
+      (and capture mpe?)
+      (with-mpe-capture-button capture (:layout options))
+      (and capture (not mpe?))
       (with-capture-button capture)
       staging-config
       (staging/with-staging (partial staging-event options)

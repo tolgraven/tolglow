@@ -3,6 +3,8 @@
             [tolglow.compiler :as compiler]
             [tolglow.compiler.batch :as batch]
             [tolglow.composition.response :as response]
+            [tolglow.effects.reactive :as reactive]
+            [tolglow.lighting-match :as matching]
             [tolglow.modulation :as modulation]
             [afterglow.control.model :as control]
             [afterglow.runtime :as runtime]
@@ -35,6 +37,114 @@
 (defn compiled-frame [definition input compile]
   (render/resolve-contributions fixtures (blocks ((compile definition) input))
                                 {:include-values? false :compact-values? true}))
+
+(defn- look-input [definition patch]
+  (-> (context definition)
+      (update :frame assoc :fixtures (:fixtures patch) :beat 1.0 :bpm 120.0 :playing? true)
+      (assoc-in [:frame ::reactive/values] {[:source :signal] 0.25})))
+
+(defn- evaluate-look [compile definition patch]
+  (let [result ((compile definition) (look-input definition patch))]
+    (render/resolve-contributions patch (blocks result) {:include-values? true})))
+
+(defn- evaluation-failure [step input]
+  (try
+    (keyframes/evaluate step input)
+    (catch clojure.lang.ExceptionInfo error
+      [(.getMessage error) (ex-data error)])))
+
+(deftest measured-look-uses-the-original-scalar-compiler-for-special-programs
+  (doseq [[origin aim] [[9007199254740993 9007199254740992]
+                        [9007199254740993/9007199254740992 1]]
+          :let [patch (render/compile-patch [{:id :mover :position [origin 0 0]
+                                             :universe 1 :address 1 :channels {:pan 1 :tilt 2}}])
+                program {:id :geometry :version 1 :outputs {:aim [aim 0 0]}}
+                actual (evaluate-look (batch/look-compiler (:fixtures patch) [program]) program patch)]]
+    (is (= [64 -128] (subvec (get (frame-bytes actual) 1) 0 2)))
+    (is (= (:values (evaluate-look compiler/compile-effect program patch)) (:values actual))))
+  (let [lamp {:id :lamp :position [0.0 0.0 0.0] :universe 1 :address 1 :channels {:dimmer 1}}
+        patch (render/compile-patch [lamp (assoc lamp :id :shadow :address 2 :emission-share 0.0)])
+        matched {:id :matched :version 1 :scene-owner :scenes :brightness-reference :global
+                 :params {matching/target-param {:type :number :default 0.4 :bounds [0.0 1.0]}}
+                 :outputs {:dimmer 0.5}}
+        duplicate {:id :duplicate :version 1 :targets [:lamp :lamp]
+                   :reactive {:inputs {:level [:source :signal]}}
+                   :outputs [{:attribute :dimmer :blend :add :value {:op :reactive :key :level}}]}
+        divide {:id :divide :version 1
+                :params {:divisor {:type :number :default 0.0 :bounds [0.0 1.0]}}
+                :outputs {:dimmer {:op :divide :args [0.5 {:op :param :key :divisor}]}}}
+        keyframed (assoc divide :id :keyframed :keyframes {:interval {:ms 200}})
+        compile-look (batch/look-compiler (:fixtures patch) [matched duplicate divide keyframed])]
+    (doseq [[program expected] [[matched [51 -128]] [duplicate [-128 0]]]
+            :let [actual (frame-bytes (evaluate-look compile-look program patch))]]
+      (is (= expected (subvec (get actual 1) 0 2)))
+      (is (= (frame-bytes (evaluate-look compiler/compile-effect program patch)) actual)))
+    (is (= :batch (:backend (meta (compile-look divide)))))
+    (is (nil? (:backend (meta (compile-look keyframed)))))
+    (doseq [[divisor kind] [[1.0 :batch] [3/4 :assignments]]
+            :let [input (assoc-in (look-input divide patch) [:instance :params] {:divisor divisor})
+                  render-result (fn [compile]
+                                  (render/resolve-contributions patch (blocks ((compile divide) input))
+                                                                {:include-values? true}))]]
+      (is (= [kind] (mapv :kind (blocks ((compile-look divide) input)))))
+      (is (= (frame-bytes (render-result compiler/compile-effect))
+             (frame-bytes (render-result compile-look)))))
+    (doseq [program [divide keyframed]
+            :let [input (look-input program patch)
+                  [message data :as failure] (evaluation-failure (compile-look program) input)]]
+      (is (= "Effect evaluation failed" message))
+      (is (= :lamp (:fixture-id data)))
+      (is (= [:outputs 0 :value] (get-in data [:errors 0 :path])))
+      (is (= (evaluation-failure (compiler/compile-effect program) input) failure)))))
+
+(deftest measured-look-preserves-exact-output-in-a-partial-opacity-blend
+  (let [patch (render/compile-patch [{:id :lamp :position [1 0 0] :universe 1 :address 1
+                                     :channels {:dimmer 1}}])
+        backdrop {:kind :assignments :assignments [{:target-id :lamp :attribute :dimmer :value 2/3}]}
+        opacity 0.2999999999999998
+        position {:id :position :version 1 :outputs {:dimmer {:op :position :axis :x}}}
+        parameter {:id :parameter :version 1 :outputs {:dimmer {:op :param :key :level}}
+                   :params {:level {:type :number :default 1 :bounds [0 1]}}}
+        compile-look (batch/look-compiler (:fixtures patch) [position parameter])
+        weighted (fn [block]
+                   (case (:kind block)
+                     :batch (assoc-in block [:batch :opacity] opacity)
+                     :assignments (update block :assignments
+                                          (fn [rows] (mapv #(assoc % :opacity opacity) rows)))))
+        pack (fn [step input]
+               (-> (render/resolve-contributions patch
+                                                 (into [backdrop] (map weighted) (blocks (step input)))
+                                                 {:include-values? true})
+                   (frame-bytes)
+                   (get 1)
+                   (first)
+                   (bit-and 255)))]
+    (doseq [program [position parameter]
+            :let [input (look-input program patch)]]
+      (is (= 196 (pack (compiler/compile-effect program) input)))
+      (is (= 196 (pack (compile-look program) input))))))
+
+(deftest measured-look-plan-reuse-preserves-literal-type-and-sign
+  (let [patch (render/compile-patch [{:id :lamp :position [0.0 0.0 0.0] :universe 1 :address 1
+                                     :channels {:dimmer 1}}])
+        program (fn [value] {:id :literal :version 1 :outputs {:dimmer value}})
+        float-program (program (float 1.0))
+        double-program (program 1.0)
+        negative-zero (program -0.0)
+        positive-zero (program 0.0)
+        compile-level (batch/look-compiler (:fixtures patch) [double-program float-program])
+        compile-zero (batch/look-compiler (:fixtures patch) [negative-zero positive-zero])]
+    (is (= double-program float-program))
+    (is (identical? (compile-level double-program) (compile-level (program 1.0))))
+    (let [step (compile-level float-program)
+          writes (blocks (step (look-input float-program patch)))]
+      (is (= [:assignments] (mapv :kind writes)))
+      (is (instance? Float (get-in writes [0 :assignments 0 :value]))))
+    (is (= negative-zero positive-zero))
+    (let [step (compile-zero negative-zero)
+          writes (blocks (step (look-input negative-zero patch)))]
+      (is (= Long/MIN_VALUE
+             (Double/doubleToRawLongBits (double (get-in writes [0 :assignments 0 :value]))))))))
 
 (deftest selectors-duplicate-attributes-and-blends-match-the-scalar-compiler
   (let [definition {:id :layers :version 1 :targets [:a :b]

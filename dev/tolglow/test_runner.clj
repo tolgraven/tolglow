@@ -29,6 +29,7 @@
     tolglow.automation.prediction-test
     tolglow.automation.sections-test tolglow.automation.r1o-scenario-test tolglow.automation.configure-at-test
     tolglow.rehearsal.review-test tolglow.rehearsal-test tolglow.signal-tracks-test
+    tolglow.recorded-signal-grid-test
     tolglow.signal-run-session-lifecycle-test
     tolglow.rig.roles-test tolglow.rig.reference-test tolglow.rig.retarget-test tolglow.rig.cue-intent-test
     tolglow.rig.capability-substitution-test tolglow.rig.block-assignment-test
@@ -50,7 +51,7 @@
     tolglow.calibration-test tolglow.studio-test tolglow.effects.faults-test tolglow.effects.state-migration-test tolglow.effects.modulation-reload-test tolglow.effects.reload-compile-test tolglow.show.publication-test tolglow.show.rig-edit-test tolglow.launch-burst-test tolglow.launch-admission-test tolglow.studio.web-test tolglow.studio.pretty-test tolglow.guest-admission-test tolglow.composition-test tolglow.agents-test tolglow.agents.forms-test
     tolglow.agent-observation-test
     tolglow.studio.observation-stream-test
-    tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
+    tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.audio-lfo-knobs-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
     tolglow.fixtures.definitions-test tolglow.fixtures.library-test
     tolglow.connections-test tolglow.studio.connections-host-test
     tolglow.studio.output-options-test

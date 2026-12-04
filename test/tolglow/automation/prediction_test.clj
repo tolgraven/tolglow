@@ -554,6 +554,10 @@
           (is (= expected (show/dispatch-tool! runtime "preview_look" controls {}))))
         (is (= 200 (:status response)))
         (is (= expected (json/read-str (:body response))))
+        (with-redefs [prediction/committed-look-frame
+                      (fn [snapshot cues patch options]
+                        (prediction/committed-frame snapshot cues patch (merge {:offsets []} options)))]
+          (is (= expected (inspect))))
         (let [invalid (assoc controls :cue-id "~0123456789ab")
               refused (show/dispatch-tool! runtime "preview_look" invalid {})]
           (is (= :unresolved-id (:code refused)))
@@ -572,8 +576,8 @@
         (doseq [offset [{:beats 0} {:bars 1.0e308} {:bars Long/MAX_VALUE}]]
           (is (= "invalid-forecast-offsets"
                  (get (show/dispatch-tool! runtime "preview_look" (assoc controls :offsets [offset]) {}) "reason"))))
-        (let [forecast prediction/committed-frame]
-          (with-redefs [prediction/committed-frame
+        (let [forecast prediction/committed-look-frame]
+          (with-redefs [prediction/committed-look-frame
                         (fn [snapshot cues patch options]
                           (submit-at! runtime 250 :command {:op :master/set :value 0.1})
                           (forecast snapshot cues patch options))]

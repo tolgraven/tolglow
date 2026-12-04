@@ -35,8 +35,8 @@
 
 (defn isolate
   "Wrap an Afterglow profile so that its :input, :feedback, :stop, :ack,
-  :stale-input and :reset-model run on the state without the surface's own
-  keys, which are put back on their results. (:advance, :reconcile,
+  :reconcile, :stale-input and :reset-model run on the state without the
+  surface's own keys, which are put back on their results. (:advance,
   :display-presented and :start still see them; they only assoc onto the
   state.) It separates the profile from the add-ons, not the add-ons from
   each other: each add-on keeps its own state key."
@@ -50,7 +50,7 @@
     (reduce (fn [p [k wrap]] (if-let [f (get p k)] (assoc p k (wrap f)) p))
             profile
             [[:input result] [:feedback result] [:stop result] [:ack result]
-             [:stale-input local] [:reset-model local]])))
+             [:reconcile result] [:stale-input local] [:reset-model local]])))
 
 (defn guarded-stop
   "A surface add-on's :stop. The underlying stop (the Afterglow profile and

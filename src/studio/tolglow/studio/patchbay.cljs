@@ -1,13 +1,16 @@
 (ns tolglow.studio.patchbay
   "Code-free editing of the server's pure signal routes. Loading settings never
   starts capture or enables routing; those remain explicit user actions."
-  (:require [clojure.string :as str]
+  (:require [cljs.reader :as reader]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
+            [tolglow.audio.stem-routes :as stem-routes]
             [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.clock]
             [tolglow.studio.events :as events]
             [tolglow.studio.audio-returns :as audio-returns]
+            [tolglow.studio.knobs :as knobs]
             [tolglow.studio.modulation :as modulation]))
 
 (def defaults {:id "performance" :revision 0 :routes [] :dirty? false :edit-revision 0
@@ -30,6 +33,19 @@
 (defn- wire [id] (events/wire-id id))
 
 (defn- lookup [data id] (get data id (get data (keyword (wire id)) (get data (wire id)))))
+
+(defn knob-options
+  "Choices on the two routing editors, derived from the typed knob IDs."
+  [db]
+  (knobs/options (or (get-in db [:server-projection :view :knobs :knobs])
+                     (get-in db [:show :knobs :knobs]))))
+
+(defn selected-knob-id [db choice]
+  (let [options (knob-options db)]
+    (or (some #(when (= choice (:value %)) (:id %)) options)
+        (some #(when (= choice (:id %)) (:id %)) options)
+        (some #(when (= choice (wire (:id %))) (:id %)) options)
+        choice)))
 
 (defn source-ports [remote]
   (mapv #(assoc % :source-id (or (:source-id %) (:id %))) (or (:ports remote) (:sources remote) [])))
@@ -55,7 +71,7 @@
 
 (defn form-from-spec [spec]
   (if-not spec (select-keys defaults [:id :revision :routes])
-    {:id (wire (:id spec)) :revision (:revision spec)
+    {:id (wire (:id spec)) :saved-id (:id spec) :revision (:revision spec)
      :routes
      (mapv (fn [route]
              (let [source (lookup (:sources spec) (:source route)) destination (lookup (:destinations spec) (:destination route))
@@ -68,8 +84,12 @@
                    [smoothing smoothing-unit] (duration-parts (:smoothing route) ["" "beats"])
                    [timeout timeout-unit] (duration-parts (:timeout source) ["4" "beats"])]
                (merge route-defaults
-                      {:id (wire (:id route)) :source-id (wire (:source route)) :source-kind (wire (:kind source))
-                       :cue-id (wire (:cue-id destination)) :param (wire (:param destination))
+                      {:id (wire (:id route)) :saved-route-id (:id route)
+                       :source-id (wire (:source route)) :saved-source-id (:source route) :source-kind (wire (:kind source))
+                       :destination-id (:destination route) :saved-knob-id (:knob-id destination)
+                       :cue-id (if (:knob-id destination) "" (wire (:cue-id destination)))
+                       :param (if (:knob-id destination) "" (wire (:param destination)))
+                       :knob-id (some-> (:knob-id destination) wire)
                        :input-low (str (first (or (:source-range route) (:range source))))
                        :input-high (str (second (or (:source-range route) (:range source))))
                        :source-low (first (:range source)) :source-high (second (:range source))
@@ -95,22 +115,40 @@
                           (every? number? bounds) (< (first bounds) (second bounds)))]
            {:id (wire id) :label (or (:name schema) (wire id)) :range bounds}))))
 
+(defn- assign-destinations [items explicit]
+  (:items
+   (reduce (fn [{:keys [ids by-target] :as assigned} {:keys [destination-id destination preferred-id] :as item}]
+             (let [target (stem-routes/destination-key destination)
+                   id (or destination-id
+                          (get by-target target)
+                          (some (fn [[id value]] (when (= destination value) id)) explicit)
+                          (stem-routes/available-id ids preferred-id))]
+               (cond-> (-> assigned
+                           (update :ids conj id)
+                           (update :items conj (-> item (assoc :destination-id id)
+                                                  (assoc-in [:route :destination] id))))
+                 (nil? destination-id) (assoc-in [:by-target target] id))))
+           {:ids (set (map key explicit)) :by-target {} :items []} items)))
+
 (defn build-spec [form]
   (when (or (str/blank? (:id form)) (empty? (:routes form))) (throw (js/Error. "Add a route and name the patch before saving.")))
   (let [built
         (mapv (fn [route]
-                (when (some str/blank? ((juxt :id :source-id :cue-id :param) route))
-                  (throw (js/Error. "Every route needs a source, cue and numeric parameter.")))
+                (when (or (some str/blank? ((juxt :id :source-id) route))
+                          (and (str/blank? (:knob-id route)) (some str/blank? ((juxt :cue-id :param) route))))
+                  (throw (js/Error. "Every route needs a source and a cue parameter or linked knob.")))
                 (let [input (range! (:input-low route) (:input-high route) "Source")
                       output (range! (:low route) (:high route) "Output")
                       destination-range (if (and (number? (:destination-low route)) (number? (:destination-high route)))
                                           [(:destination-low route) (:destination-high route)] output)
                       base (number! (:base route) "Idle value") confidence (number! (:min-confidence route) "Confidence")
                       priority (number! (:priority route) "Priority")
-                      destination-id (str (:cue-id route) "/" (:param route))
+                      knob (or (:saved-knob-id route) (not-empty (:knob-id route)))
+                      preferred-id (if knob (str "linked-knob/" (wire knob)) (str (:cue-id route) "/" (:param route)))
+                      source-id (or (:saved-source-id route) (:source-id route))
                       curve (if (= "power" (:curve route)) {:type :power :exponent (number! (:exponent route "2") "Curve exponent")}
                                 (keyword (:curve route)))
-                      mapping (cond-> {:id (:id route) :source (:source-id route) :destination destination-id
+                      mapping (cond-> {:id (or (:saved-route-id route) (:id route)) :source source-id
                                        :source-range input :range output :curve curve :invert? (:invert? route) :priority priority}
                                 (seq (:steps route)) (assoc :steps (number! (:steps route) "Quantization steps"))
                                 (seq (:smoothing route)) (assoc :smoothing (duration! (:smoothing route) (:smoothing-unit route) "Smoothing" false))
@@ -130,23 +168,30 @@
                                  (or (nil? (:steps mapping)) (and (js/Number.isInteger (:steps mapping)) (<= 2 (:steps mapping) 128)))
                                  (or (nil? (:envelope mapping)) (<= 0 (get-in mapping [:envelope :sustain]) 1)))
                     (throw (js/Error. "Check curve, priority, steps, confidence, sustain and destination bounds.")))
-                  {:source-id (:source-id route)
+                  {:source-id source-id
                    :source {:kind (keyword (:source-kind route))
                             :range (range! (or (:source-low route) (:input-low route)) (or (:source-high route) (:input-high route)) "Source calibration")
                             :timeout (duration! (:timeout route) (:timeout-unit route) "Source timeout" true) :min-confidence confidence}
-                   :destination-id destination-id
-                   :destination {:cue-id (keyword (:cue-id route)) :param (keyword (:param route))
-                                 :range destination-range :base base :combine (keyword (:combine route))}
+                   :destination-id (:destination-id route) :preferred-id preferred-id
+                   ;; A linked knob (#675) takes 0–1 and fans out to its links; the owner resolves its ID.
+                   :destination (merge (if knob {:knob-id knob} {:cue-id (keyword (:cue-id route)) :param (keyword (:param route))})
+                                       {:range destination-range :base base :combine (keyword (:combine route))})
                    :route mapping})) (:routes form))
         _ (when-not (= (count built) (count (distinct (map (comp :id :route) built)))) (throw (js/Error. "Route IDs must be unique.")))
-        shared (fn [id-key value-key]
+        shared (fn [id-key value-key items]
                  (reduce (fn [out item]
                            (let [id (id-key item) value (value-key item)]
                              (when (and (contains? out id) (not= (get out id) value))
                                (throw (js/Error. "Routes sharing a source or destination need matching calibration, timeout and combine settings.")))
-                             (assoc out id value))) {} built))]
-    {:version 1 :id (:id form) :revision (inc (:revision form 0))
-     :sources (shared :source-id :source) :destinations (shared :destination-id :destination) :routes (mapv :route built)}))
+                             (assoc out id value))) {} items))
+        explicit (->> (filter :destination-id built)
+                      (shared :destination-id :destination)
+                      (sort-by (comp pr-str key)))
+        built (assign-destinations built explicit)]
+    {:version 1 :id (if (= (:id form) (wire (:saved-id form))) (:saved-id form) (:id form))
+     :revision (inc (:revision form 0))
+     :sources (shared :source-id :source built) :destinations (shared :destination-id :destination built)
+     :routes (mapv :route built)}))
 
 (defn- request [db operation path body]
   (let [db (update db :patchbay #(-> (merge defaults %) (update :generation inc) (assoc :pending operation :error nil :notice nil)))
@@ -168,13 +213,13 @@
   [db signals]
   (with-sources (get-in db [:show :patch]) (:server (state db)) signals))
 
-(rf/reg-sub ::app-view (fn [db _] {:form (state db) :show (:show db) :patch (get-in db [:show :patch])}))
+(rf/reg-sub ::app-view (fn [db _] {:form (state db) :show (:show db) :knobs (knob-options db) :patch (get-in db [:show :patch])}))
 
 (rf/reg-sub :patchbay/view
   :<- [::app-view]
   :<- [:studio/signals]
-  (fn [[{:keys [form show patch]} signals] _]
-    {:form form :show show :remote (with-sources patch (:server form) signals)}))
+  (fn [[{:keys [form show patch knobs]} signals] _]
+    {:form form :show show :knobs knobs :remote (with-sources patch (:server form) signals)}))
 (rf/reg-event-fx :patchbay/open
   (fn [{:keys [db]} _] {:db (assoc-in db [:patchbay :visible?] true) :dispatch [:patchbay/load]}))
 (rf/reg-event-fx :patchbay/load
@@ -202,27 +247,46 @@
     (let [source (some #(when (= id (wire (:source-id %))) %) (source-ports (remote db signals)))
           [low high] (or (:range source) (if (= "midi" (wire (:kind source))) [0 127] [0 1]))]
       {:db (assoc db :patchbay (changed (update-in (state db) [:routes index] merge
-                                                 {:source-id id :source-kind (wire (:kind source)) :input-low (str low) :input-high (str high)
+                                                 {:source-id id :saved-source-id (:source-id source) :source-kind (wire (:kind source)) :input-low (str low) :input-high (str high)
                                                   :source-low low :source-high high})))})))
 (rf/reg-event-db :patchbay/parameter
   (fn [db [_ index parameter]]
     (let [route (get-in (state db) [:routes index]) option (some #(when (= parameter (:id %)) %) (parameter-options (:show db) (:cue-id route)))
           [low high] (:range option)]
-      (assoc db :patchbay (changed (update-in (state db) [:routes index] merge {:param parameter :low (str low) :high (str high)
+      (assoc db :patchbay (changed (update-in (state db) [:routes index] merge {:param parameter :destination-id nil :low (str low) :high (str high)
                                                                             :base (str low) :destination-low low :destination-high high}))))))
+(defn target-fields
+  "Route fields for a destination choice: a cue (then a parameter), or
+  \"knob:<id>\" for a linked knob, which takes its whole 0–1 travel."
+  [choice]
+  (if-let [[_ knob] (re-matches #"knob:(.+)" (str choice))]
+    {:knob-id knob :cue-id "" :param "" :low "0" :high "1" :base "0" :destination-low 0 :destination-high 1}
+    {:knob-id nil :cue-id (if (str/starts-with? choice "cue:") (subs choice 4) choice) :param ""}))
+(rf/reg-event-db :patchbay/target
+  (fn [db [_ index choice]]
+    (let [fields (target-fields choice)
+          knob-id (some->> (:knob-id fields) (selected-knob-id db))]
+      (assoc db :patchbay (changed (update-in (state db) [:routes index] merge fields
+                                             {:destination-id nil :saved-knob-id knob-id :knob-id (some-> knob-id wire)}))))))
 (rf/reg-event-fx :patchbay/save
   (fn [{:keys [db]} _]
     (try (request db :save "/api/patch/save" {:source (pr-str (build-spec (state db)))})
          (catch :default error {:db (assoc-in db [:patchbay :error] (events/error-message error))}))))
 (rf/reg-event-fx :patchbay/enabled
   (fn [{:keys [db]} [_ enabled?]] (request db :enabled "/api/patch/enabled" {:enabled? (boolean enabled?)})))
+(defn- saved-spec [{:keys [source spec]}]
+  (or (when (string? source)
+        (try (reader/read-string source)
+             (catch :default _ nil)))
+      spec))
+
 (rf/reg-event-fx :patchbay/received
   (fn [{:keys [db]} [_ request-token operation edit-revision data]]
     (if-not (current? db request-token) {}
       (let [s (state db) unchanged? (= edit-revision (:edit-revision s))
             s (cond-> (assoc s :pending nil :error nil)
                 (= operation :load) (assoc :server data)
-                (and (= operation :load) (not (:dirty? s)) unchanged?) (merge (form-from-spec (:spec data)))
+                (and (= operation :load) (not (:dirty? s)) unchanged?) (merge (form-from-spec (saved-spec data)))
                 (= operation :save) (assoc :revision (inc (:revision s)))
                 (and (= operation :save) unchanged?) (assoc :dirty? false)
                 (= operation :save) (assoc :notice (if unchanged? "Routes saved. Enable routing when ready." "Saved the submitted version; your newer edits are still local.")))]
@@ -245,7 +309,7 @@
 
 (def curves [["linear" "Linear"] ["smoothstep" "Smooth"] ["sine" "Sine"] ["ease-in" "Ease in"] ["ease-out" "Ease out"] ["step" "Step"] ["power" "Power"]])
 
-(defn- route-card [show sources index route]
+(defn- route-card [show knobs sources index route]
   (let [source (some #(when (= (:source-id route) (wire (:source-id %))) %) sources)
         options (parameter-options show (:cue-id route))]
     [:article.patch-route {:aria-label (str "Signal route " (inc index))}
@@ -258,12 +322,20 @@
                                 (when (and (seq (:source-id route)) (nil? source)) [:option {:value (:source-id route)} (str (:source-id route) " · unavailable")])
                                 (for [source sources] ^{:key (:source-id source)} [:option {:value (wire (:source-id source))} (or (:label source) (wire (:source-id source)))])]]
       [:span.patch-wire {:aria-hidden true} "→"]
-      [:label [:span "Lighting cue"] [:select {:aria-label "Lighting cue" :value (:cue-id route) :on-change #(do (edit! index :cue-id (value-of %)) (edit! index :param ""))}
+      [:label [:span "Lighting cue"] [:select {:aria-label "Lighting cue" :value (cond
+                                                                          (seq (:knob-id route)) (str "knob:" (knobs/choice-token (or (:saved-knob-id route) (:knob-id route))))
+                                                                          (seq (:cue-id route)) (str "cue:" (:cue-id route))
+                                                                          :else "")
+                                               :on-change #(rf/dispatch-sync [:patchbay/target index (value-of %)])}
                                        [:option {:value ""} "Choose a cue"]
-                                       (for [cue (:cues show)] ^{:key (:id cue)} [:option {:value (wire (:id cue))} (or (:name cue) (wire (:id cue)))])]]
-      [:label [:span "Parameter"] [:select {:aria-label "Parameter" :value (:param route) :on-change #(rf/dispatch-sync [:patchbay/parameter index (value-of %)])}
-                                   [:option {:value ""} "Choose a numeric parameter"]
-                                   (for [option options] ^{:key (:id option)} [:option {:value (:id option)} (:label option)])]]]
+                                       (for [cue (:cues show)] ^{:key (:id cue)} [:option {:value (str "cue:" (wire (:id cue)))} (or (:name cue) (wire (:id cue)))])
+                                       [:optgroup {:label "Linked knobs"}
+                                        (for [{:keys [value label]} knobs]
+                                          ^{:key value} [:option {:value (str "knob:" value)} (str "Knob · " label)])]]]
+      (when-not (seq (:knob-id route))
+        [:label [:span "Parameter"] [:select {:aria-label "Parameter" :value (:param route) :on-change #(rf/dispatch-sync [:patchbay/parameter index (value-of %)])}
+                                     [:option {:value ""} "Choose a numeric parameter"]
+                                     (for [option options] ^{:key (:id option)} [:option {:value (:id option)} (:label option)])]])]
      [:div.patch-controls
       [input-field index route :input-low "Source min"] [input-field index route :input-high "Source max"]
       [input-field index route :low "Output min"] [input-field index route :high "Output max"]
@@ -293,7 +365,7 @@
     :component-will-unmount (fn [_] (rf/dispatch [:patchbay/invalidate]))
     :reagent-render
     (fn [_db]
-      (let [{:keys [form show remote]} @(rf/subscribe [:patchbay/view])
+      (let [{:keys [form show remote knobs]} @(rf/subscribe [:patchbay/view])
             sources (source-ports remote) busy? (some? (:pending form))]
         [:section.panel.patchbay-panel {:aria-labelledby "patchbay-title"}
          [:div.panel-top [:div [:span.section-label "MUSIC INTO LIGHT"] [:h2#patchbay-title "Signal patchbay"]]
@@ -309,7 +381,7 @@
             (if (:enabled? remote) "Disable routing" "Enable routing")]]
           (when (empty? sources) [:p.patch-empty "No input activity yet. Connect MIDI, the Live bridge or audio capture, then play a note or signal."])
           [:div.patch-routes (for [[index route] (map-indexed vector (:routes form))]
-                              ^{:key (:id route)} [route-card show sources index route])]
+                              ^{:key (pr-str (or (:saved-route-id route) (:id route)))} [route-card show knobs sources index route])]
           [:div.patch-actions [:button.text-button {:disabled (or busy? (>= (count (:routes form)) 512)) :on-click #(rf/dispatch [:patchbay/add])} "+ Add connection"]
            [:button.button.primary {:disabled (or busy? (empty? (:routes form))) :on-click #(rf/dispatch [:patchbay/save])} (if (= :save (:pending form)) "Saving…" "Save routing")]
            (when (:dirty? form) [:span.small.muted "Unsaved changes"])]

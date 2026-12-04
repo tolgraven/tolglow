@@ -8,7 +8,10 @@ export class PreviewActivity {
     const signal = this.abort.signal;
     this.publish = active => canvas.dispatchEvent?.(new CustomEvent('tolglow-preview-activity', {detail: active}));
     const refresh = () => {
-      const active = this.pageActive && (this.externalOwners.size > 0 || (this.inViewport && this.visibleDocument && this.focused));
+      const roomWindow = this.externalOwners.has('room-window');
+      const visibleCanvas = this.inViewport && this.visibleDocument && (this.focused || roomWindow);
+      const externalOutput = this.externalOwners.size > (roomWindow ? 1 : 0);
+      const active = this.pageActive && (visibleCanvas || externalOutput);
       if (active === this.active) return;
       this.active = active;
       // The Studio leases server-side fields on exactly the same gates as the GPU.

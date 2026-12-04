@@ -14,6 +14,7 @@
             [afterglow.render.easing :as easing]
             [afterglow.time :as time]
             [clojure.string :as str]
+            [tolglow.audio-lfo :as audio-lfo]
             [tolglow.authoring.cue-variations :as ratios]
             [tolglow.composition.follower :as follower]
             [tolglow.composition.step-schedule :as step-schedule]
@@ -92,7 +93,9 @@
 (def ^:private destination-keys
   {:param #{:kind :cue-id :instance-id :param}
    :lfo #{:kind :cue-id :instance-id :param :field :input}
-   :variable #{:kind :variable}})
+   :variable #{:kind :variable}
+   ;; An audio-shaped LFO's own configuration (#676).
+   :audio-lfo #{:kind :lfo-id :field}})
 
 (defn- target-selector? [{:keys [cue-id instance-id] :as destination}]
   (and (= 1 (count (filter #(contains? destination %) [:cue-id :instance-id])))
@@ -104,10 +107,11 @@
   [{:keys [kind param field input variable] :as destination}]
   (cond
     (not (map? destination)) ["A destination must be a map"]
-    (not (destination-keys kind)) ["Destination kind must be :param, :lfo or :variable"]
+    (not (destination-keys kind)) ["Destination kind must be :param, :lfo, :variable or :audio-lfo"]
     (not (every? (destination-keys kind) (keys destination))) ["Unknown destination field"]
     (= :variable kind) (when-not (and (keyword? variable) (not (subscribers/reserved-variable? variable)))
                          ["Choose your own show variable; runtime variables are reserved"])
+    (= :audio-lfo kind) (audio-lfo/knob-destination-errors destination)
     (not (target-selector? destination)) ["Name exactly one :cue-id or :instance-id"]
     (not (keyword? param)) ["Name the destination parameter"]
     (and (= :lfo kind) (not= 1 (count (filter #(contains? destination %) [:field :input]))))
@@ -187,7 +191,7 @@
            (when-not (or (nil? dangling) (and (map? dangling) (keyword? (:reason dangling))))
              ["A dangling marker needs a keyword :reason"]))))))
 
-(def ^:private source-keys #{:adapter :session-id :device-id :scheduled-event-id})
+(def ^:private source-keys #{:adapter :session-id :device-id :scheduled-event-id :type :origin :patch-id})
 
 (defn- motion-entry?
   "A well-formed in-flight move: a 0–1 :from level, finite :start beat and
@@ -459,6 +463,10 @@
       (= :variable kind) (if-let [error (compatibility-error link variable-schema)]
                            (dangle :incompatible error)
                            {:status :ok :schema variable-schema :targets []})
+      (= :audio-lfo kind) (let [schema (audio-lfo/knob-schema model destination)]
+                            (cond (:reason schema) (dangle (:reason schema) (:message schema))
+                                  (compatibility-error link schema) (dangle :incompatible (compatibility-error link schema))
+                                  :else {:status :ok :schema schema :targets []}))
       :else
       (let [targets (running-targets model destination)
             cue-level (when cue-id (cue-schema model destination))]
@@ -726,9 +734,10 @@
 ;; ---------------------------------------------------------------------------
 ;; Reading and writing destinations
 
-(defn- current-value [model {:keys [kind param field input variable]} instance-id]
+(defn- current-value [model {:keys [kind param field input variable] :as destination} instance-id]
   (case kind
     :variable (get-in model [:variables variable])
+    :audio-lfo (audio-lfo/knob-value model destination)
     :param (get-in model [:instances instance-id :params param])
     :lfo (let [binding (get-in model [:instances instance-id :parameter-bindings param :binding])]
            (case field
@@ -767,7 +776,12 @@
 (defn destination-key
   "Comparable identity of a destination, used to find links that share it."
   [{:keys [destination]}]
-  (select-keys destination [:kind :cue-id :instance-id :param :field :input :variable]))
+  (select-keys destination [:kind :cue-id :instance-id :param :field :input :variable :lfo-id]))
+
+(defn- targetless?
+  "Destinations held in show state rather than on running launches."
+  [link]
+  (#{:variable :audio-lfo} (get-in link [:destination :kind])))
 
 ;; ---------------------------------------------------------------------------
 ;; Owner operations
@@ -789,14 +803,15 @@
     (nil? (:unit link)) (dissoc :unit)))
 
 (defn- declared-schema
-  "The schema a parameter or waveform destination declares, before any
-  compatibility check, or nil."
+  "The schema a destination declares before compatibility checks, or nil."
   [model {:keys [destination]}]
-  (when (#{:param :lfo} (:kind destination))
-    (let [schema (if-let [instance (first (running-targets model destination))]
-                   (target-schema model destination instance)
-                   (when (:cue-id destination) (cue-schema model destination)))]
-      (when (and (map? schema) (not (:reason schema))) schema))))
+  (let [schema (case (:kind destination)
+                 :audio-lfo (audio-lfo/knob-schema model destination)
+                 (:param :lfo) (if-let [instance (first (running-targets model destination))]
+                                 (target-schema model destination instance)
+                                 (when (:cue-id destination) (cue-schema model destination)))
+                 nil)]
+    (when (and (map? schema) (not (:reason schema))) schema)))
 
 (defn- declared-endpoints
   "A JSON or form surface names enum values as text. Each text endpoint that
@@ -888,7 +903,7 @@
     0.0))
 
 (defn- move-source [source]
-  (when (map? source) (not-empty (select-keys source [:adapter :session-id :device-id :scheduled-event-id]))))
+  (when (map? source) (not-empty (select-keys source source-keys))))
 
 (defn- outgoing-brake
   "Keep the inherited brake until its planned braking segment has finished,
@@ -981,6 +996,14 @@
               {:id id :revision (:revision ack)})))
         (take 64 (rseq (vec (get-in model [:control :history-order] []))))))
 
+(defn- destination-values
+  "The committed values of a link's destination, one per target. Show-level
+  destinations have one value even though they have no launch targets."
+  [model {:keys [destination] :as link} view]
+  (if (targetless? link)
+    [(current-value model destination nil)]
+    (mapv #(current-value model destination %) (:targets view))))
+
 (defn- overridden?
   "Whether another writer committed to the link's destination since the move
   last did: a parameter or variable by the receipt history, so an equal-value
@@ -993,16 +1016,7 @@
                          (when-let [{:keys [id revision]} (last-writer model destination target)]
                            (and (not (own id)) (integer? revision) (> revision mark))))
                        (if (= :variable kind) [nil] (:targets view)))))
-      (boolean (some #(not (same-value? written %))
-                     (if (= :variable kind) [(current-value model destination nil)]
-                         (mapv #(current-value model destination %) (:targets view))))))))
-
-(defn- destination-values
-  "The committed values of a link's destination, one per target."
-  [model {:keys [destination]} view]
-  (if (= :variable (:kind destination))
-    [(current-value model destination nil)]
-    (mapv #(current-value model destination %) (:targets view))))
+      (boolean (some #(not (same-value? written %)) (destination-values model link view))))))
 
 (defn- retarget
   "The knob's moves after its value changes to value. Each enveloped link
@@ -1020,6 +1034,13 @@
                 (assoc motion id (start-move model link level value source (get motion id) (:value knob) turn velocity)))))
           (or (:motion knob) {}) (:links knob)))
 
+(defn- write-waveform-link [model {:keys [kind] :as destination} view value]
+  (case kind
+    :lfo (reduce #(write-lfo %1 destination %2 value) model (:targets view))
+    :audio-lfo (if (audio-lfo/knob-setting? model destination value)
+                 model
+                 (audio-lfo/knob-write model destination value))))
+
 (defn- link-writes
   "[model outcome writes] for writing value to one link now."
   [model link view value base]
@@ -1034,11 +1055,11 @@
                   (seq open) (assoc :held-by-gesture (vec open))
                   (empty? free) (assoc :reason :gesture-open))
                 (mapv (fn [id] {:link-id (:id link) :op :param/set :instance-id id :param param :value value}) free)])
-      :lfo (try
-             [(reduce #(write-lfo %1 (:destination link) %2 value) model (:targets view))
-              (assoc base :status :applied :value value) []]
-             (catch clojure.lang.ExceptionInfo error
-               [model (assoc base :status :rejected :message (.getMessage error)) []])))))
+      (:lfo :audio-lfo) (try
+                         [(write-waveform-link model (:destination link) view value)
+                          (assoc base :status :applied :value value) []]
+                         (catch clojure.lang.ExceptionInfo error
+                           [model (assoc base :status :rejected :message (.getMessage error)) []])))))
 
 (defn- pending-steps
   "Values of the crossings an earlier move of the same link reached by now
@@ -1301,8 +1322,8 @@
                        (if (open-gesture? model id param) model
                            (submit model n {:op :param/set :instance-id id :param param :value value})))
                      model (map-indexed vector (:targets view)))
-      :lfo (try (reduce #(write-lfo %1 (:destination link) %2 value) model (:targets view))
-                (catch clojure.lang.ExceptionInfo _ model)))))
+      (:lfo :audio-lfo) (try (write-waveform-link model (:destination link) view value)
+                            (catch clojure.lang.ExceptionInfo _ model)))))
 
 (defn- own-ids
   "Receipt IDs `commit-link` gives a commit with id-base, one per target."
@@ -1317,6 +1338,9 @@
   destination keeps that write, as a committed write cancels a ramp."
   [model knob-id link-id]
   (dissoc-motion model knob-id link-id))
+
+(defn- audio-lfo-needs-write? [model {:keys [destination]} value]
+  (and (= :audio-lfo (:kind destination)) (not (audio-lfo/knob-setting? model destination value))))
 
 (defn- advance-link
   [model command time-ms knob-id {:keys [id] :as link} entry]
@@ -1355,7 +1379,8 @@
                                                          v (own-ids link view (id-base k))])))
                                                 [model written (:own entry)] (range (inc (:segment entry 0)) (inc reached)))
                     final (when settled? (resolve-value link schema target))
-                    model (if (and final (not (same-value? final written)))
+                    model (if (and final (or (not (same-value? final written))
+                                             (audio-lfo-needs-write? model link final)))
                             (commit-link model command time-ms knob link view final (id-base "end") (:source entry))
                             model)]
                 (if settled?
@@ -1374,9 +1399,10 @@
                     n (long (:commits entry 0))
                     ;; A follower approaches its value within rounding, so the settling frame
                     ;; writes the exact plain value (#914).
-                    changed? (if (and settled? (:accel entry))
-                               (not (every? #(exactly-same? value %) current))
-                               (not (same-value? value written)))
+                    changed? (or (and settled? (audio-lfo-needs-write? model link value))
+                                 (if (and settled? (:accel entry))
+                                   (not (every? #(exactly-same? value %) current))
+                                   (not (same-value? value written))))
                     model (if changed? (commit-link model command time-ms knob link view value (id-base n) (:source entry)) model)]
                 (if settled?
                   (dissoc-motion model knob-id id)
@@ -1430,11 +1456,12 @@
 ;; ---------------------------------------------------------------------------
 ;; Projection shared by every surface
 
-(defn- target-label [model {:keys [kind cue-id instance-id param field input variable]}]
+(defn- target-label [model {:keys [kind cue-id instance-id param field input variable lfo-id]}]
   (let [cue (or cue-id (get-in model [:instances instance-id :cue-id]))
         owner (str (if cue (name cue) instance-id))]
     (case kind
       :variable (str "variable " (name variable))
+      :audio-lfo (str "audio LFO " (name lfo-id) " · " (name field))
       :param (str owner " · " (name param))
       :lfo (str owner " · " (name param) " LFO " (name (or field input))))))
 
@@ -1451,13 +1478,10 @@
         level (if entry (output-level model knob link) (:value knob))
         resolved (when schema (try (resolve-value link schema level) (catch Exception _ nil)))
         targets (:targets view)
-        current (cond
-                  (= :variable (get-in link [:destination :kind])) (current-value model (:destination link) nil)
-                  (seq targets) (current-value model (:destination link) (first targets)))
+        values (destination-values model link view)
+        current (first values)
         diverged? (boolean (and (= :ok (:status view)) (some? resolved)
-                                (if (= :variable (get-in link [:destination :kind]))
-                                  (not (same-value? current resolved))
-                                  (some #(not (same-value? (current-value model (:destination link) %) resolved)) targets))))
+                                (some #(not (same-value? % resolved)) values)))
         steps (when schema (discrete-steps link schema))]
     (cond-> (merge (select-keys link [:id :destination :range :direction :curve :input :quantize :envelope])
                    {:label (target-label model (:destination link)) :status (:status view)
