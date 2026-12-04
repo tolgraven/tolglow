@@ -16,6 +16,12 @@
 
 (defn- writes [conn] (remove #{:inspect-set} (live/operations-sent conn)))
 
+(deftest companion-session-is-independent-of-layout-revisions
+  (is (= "present" (live/companion-session-id {:companion-session-id "present" :parameter-layout-id "old:1"})))
+  (is (= "older" (live/companion-session-id {:parameter-layout-id "older:1"})
+         (live/companion-session-id {:parameter-layout-id "older:12"})))
+  (is (nil? (live/companion-session-id {:parameter-layout-id "unrecognized"}))))
+
 (deftest an-empty-set-is-prepared-and-a-rerun-changes-nothing
   (let [set (fake/create)
         conn (connect set)

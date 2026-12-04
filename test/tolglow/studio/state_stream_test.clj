@@ -560,7 +560,7 @@
       (acknowledge client (receive client))
       (send-control client {:op :connections :enabled? true})
       (let [base (receive client)]
-        (is (nil? (get-in base [:view :connection-status :last-capture])))
+        (is (nil? (get-in base [:view :connection-status :capture :last])))
         (acknowledge client base))
       (show/tick! runtime 0)
       (let [launched (submit! {:op :cue/launch :cue-id :wash :launch {:mode :persistent}} 500)]
@@ -578,13 +578,13 @@
               change (do (acknowledge client base) (receive client))
               captured (if (= :patch (:kind change)) (apply-patch (:view base) change) (:view change))]
           (is (= :captured (:status take)))
-          (is (= (get-in captured [:connection-status :last-capture])
+          (is (= (get-in captured [:connection-status :capture :last])
                  (:last (show/capture-action! runtime :status {}))))
-          (is (= 1 (get-in captured [:connection-status :last-capture :capture-id])))
+          (is (= 1 (get-in captured [:connection-status :capture :last :capture-id])))
           (acknowledge client change)
           (is (= :accepted (:status (submit! {:op :show/restart} 4000))))
           (let [fresh (receive-until #(= 1 (get-in % [:identity :epoch])))]
-            (is (nil? (get-in fresh [:view :connection-status :last-capture])))
+            (is (nil? (get-in fresh [:view :connection-status :capture :last])))
             (is (nil? (:last (show/capture-action! runtime :status {})))))))
       (finally
         (.abort ^WebSocket (:socket client))

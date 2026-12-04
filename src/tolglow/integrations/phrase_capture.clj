@@ -104,7 +104,9 @@
         (assoc buffer :seen (apply disj seen (subvec order 0 evict)) :seen-order (into [] (subvec order evict))))
       (assoc buffer :seen seen :seen-order order))))
 
-(defn- reset-for-epoch [buffer epoch]
+(defn reset-for-epoch
+  "Start an empty observation history for a new show epoch, keeping the capture settings."
+  [buffer epoch]
   (assoc buffer :epoch epoch :last-beat nil :events no-events :baseline {} :open {} :suppressed #{}
                 :seen #{} :seen-order []))
 
