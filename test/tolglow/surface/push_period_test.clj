@@ -10,7 +10,9 @@
             [tolglow.surface.push-vector-encoders-test :as capture]))
 
 (def ^:private fractional-pad [0 3])
+
 (def ^:private whole-pad [3 6])
+
 (def ^:private layout
   (-> @#'capture/push-3-layout
       (assoc :pads {fractional-pad {:channel 3 :note 12}
