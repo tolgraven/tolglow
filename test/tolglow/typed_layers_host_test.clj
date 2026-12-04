@@ -1,6 +1,7 @@
 (ns tolglow.typed-layers-host-test
   "Colour modifiers through `show/tick!` on Afterglow's typed colour layer path
-  send the same DMX as its general path on every frame (#908)."
+  send the same DMX as its general path on every frame and preserve the rich
+  fixture values and target order (#908)."
   (:require [afterglow.control.model :as control]
             ;; Fails to load against an Afterglow pin without the typed path.
             [afterglow.render.typed-layers :as typed-layers]
@@ -57,6 +58,8 @@
    :keyhole (modifier :keyhole {:op :multiply :args [previous-color incoming]}
                       (let [m (fx/clamp (fx/add 0.15 (wave (fx/add (fx/multiply x 1.7) beat))))] (fx/rgb m m m)))
    :hue (modifier :hue {:op :rotate-hue :args [previous-color 1/6]} nil)
+   :hue-with-white (assoc (modifier :hue-with-white {:op :rotate-hue :args [previous-color 1/6]} nil)
+                         :outputs {:white 0.8})
    :shade (modifier :shade {:op :color-grade :args [previous-color incoming]}
                     (fx/rgb (fx/multiply 0.7 (wave (fx/add x beat))) 0.4 (op :fract (fx/multiply 0.3 y))))
    :guard (modifier :guard {:op :color-guard :args [previous-color incoming]} (fx/rgb 0.55 0.6 0.08))
@@ -95,20 +98,22 @@
                       cues)]
     (show/create-runtime {:model model :workers 2 :batch? batch? :typed-layers? typed? :sink (pixels/capture-sink)})))
 
-(defn- tick-capture [rt i cues]
-  (let [sink (:sink rt)
-        frame-number (inc i)]
-    (vreset! (:latest sink) nil)
-    (show/tick! rt (* 25.0 frame-number))
-    (let [{:keys [status model]} @(:state rt)]
-      (is (nil? (:error status)))
-      (is (nil? (:output-error status)))
-      (is (= frame-number (:frame-number model)))
-      (is (= (frequencies cues) (frequencies (map :cue-id (vals (:instances model))))))
-      (is (not-any? :fault (vals (:instances model)))))
-    (let [packets (pixels/captured-packets! sink frame-number expected-universes)]
-      (is (= 102 (pixels/dmx-byte packets white-universe 1)) "The selected white-only head sends the wash's white")
-      packets)))
+(defn- tick-capture
+  ([rt i cues] (tick-capture rt i cues 102))
+  ([rt i cues white-byte]
+   (let [sink (:sink rt)
+         frame-number (inc i)]
+     (vreset! (:latest sink) nil)
+     (show/tick! rt (* 25.0 frame-number))
+     (let [{:keys [status model]} @(:state rt)]
+       (is (nil? (:error status)))
+       (is (nil? (:output-error status)))
+       (is (= frame-number (:frame-number model)))
+       (is (= (frequencies cues) (frequencies (map :cue-id (vals (:instances model))))))
+       (is (not-any? :fault (vals (:instances model)))))
+     (let [packets (pixels/captured-packets! sink frame-number expected-universes)]
+       (is (= white-byte (pixels/dmx-byte packets white-universe 1)) "The selected white-only head sends the expected level")
+       packets))))
 
 (defn- composition [rt] (select-keys (meta (get-in @(:state rt) [:output])) [::typed-layers/typed ::typed-layers/fallback]))
 
@@ -127,16 +132,33 @@
                     general-packets (tick-capture general i (:cues spec))
                     wash-packets (tick-capture wash i [:wash])]
                 (is (pixels/packets-equal? general-packets typed-packets))
-                ;; A typed batch takes the typed path; a rich runtime emits
-                ;; assignment rows, which only a transform-only modifier avoids.
-                (is (= (if (or batch? (= :hue case-id)) {::typed-layers/typed true} {::typed-layers/fallback :member-writes})
-                       (composition typed)))
+                (is (= {::typed-layers/typed true} (composition typed)))
                 (is (= {} (composition general)))
+                (when-not batch?
+                  (let [general-output (:output @(:state general))
+                        typed-output (:output @(:state typed))]
+                    (is (= (count fixtures) (count (:values typed-output))))
+                    (is (= (:values general-output) (:values typed-output)))
+                    (is (= fixture-ids (:target-order general-output) (:target-order typed-output)))))
                 (is (pixels/rgb-changed? rgb-slots wash-packets typed-packets) "The modifier changes the wash's RGB")
                 (when guard
                   (is (pixels/rgb-changed? rgb-slots (tick-capture guard i [:wash :guard]) general-packets)
                       "The sparkle changes the guard's RGB")))))
           (finally (run! show/stop! (cond-> [typed general wash] guard (conj guard)))))))))
+
+(deftest a-member-with-white-output-falls-back-to-general-composition
+  (let [cues [:wash :hue-with-white]
+        spec {:cues cues}]
+    (doseq [batch? [true false]]
+      (testing (if batch? "compact" "rich")
+        (let [typed (runtime spec batch? true)
+              general (runtime spec batch? false)]
+          (try
+            (is (pixels/packets-equal? (tick-capture general 0 cues 204)
+                                       (tick-capture typed 0 cues 204)))
+            (is (= {::typed-layers/fallback :member-writes} (composition typed)))
+            (is (= {} (composition general)))
+            (finally (run! show/stop! [typed general]))))))))
 
 (deftest artdmx-capture-rejects-stale-missing-short-and-repeated-sends
   (let [{:keys [latest send!] :as sink} (pixels/capture-sink)
