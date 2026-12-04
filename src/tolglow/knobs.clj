@@ -1025,6 +1025,23 @@
                        (if (= :variable kind) [nil] (:targets view)))))
       (boolean (some #(not (same-value? written %)) (destination-values model link view))))))
 
+(defn parameter-motion-override?
+  "Whether a committed parameter receipt interrupts a live linked move."
+  [before after {:keys [instance-id param]}]
+  (when (not (identical? (get-in before [:control :history-order])
+                        (get-in after [:control :history-order])))
+    (some (fn [{:keys [links motion]}]
+            (when (seq motion)
+              (some (fn [{:keys [id destination] :as link}]
+                      (when (and (= :param (:kind destination)) (= param (:param destination)))
+                        (when-let [entry (get motion id)]
+                          (let [view (destination-view before link (:admitted-targets entry))]
+                            (and (some #{instance-id} (:targets view))
+                                 (not (overridden? before link view entry))
+                                 (overridden? after link view entry))))))
+                    links)))
+          (vals (get-in before [:knobs :knobs])))))
+
 (defn- retarget
   "The knob's moves after its value changes to value. Each enveloped link
   takes over from the level it outputs now and heads for the new value at its
@@ -1335,7 +1352,8 @@
                 (reduced {:refusal ack})
                 (cond-> (-> result (assoc :model (:model sub))
                             (update :acks conj [link-id ack]) (update :events into (:events sub)))
-                  (and atomic? (= :param/set op) (subscribers/parameter-retarget? model (:model sub) destination))
+                  (and atomic? (= :param/set op)
+                       (subscribers/parameter-retarget? model (:model sub) destination parameter-motion-override?))
                   (update :destinations conj destination)))))
           {:model (:model admitted) :acks [] :events (vec (:events admitted)) :destinations []}
           (map-indexed vector (get-in admitted [:ack :writes]))))

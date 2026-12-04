@@ -1115,12 +1115,14 @@
     :else (= a b)))
 
 (defn parameter-retarget?
-  "A parameter set changes the committed value or interrupts its running ramp."
-  [before after destination]
-  (let [ramps (get-in before [:event-subscribers :ramps])]
-    (or (not (same-value? (current-value before destination) (current-value after destination)))
-        (and (not (identical? ramps (get-in after [:event-subscribers :ramps])))
-             (some (same-destination destination) ramps)))))
+  "A parameter set changes its committed value or interrupts a running move."
+  ([before after destination] (parameter-retarget? before after destination nil))
+  ([before after destination motion-override?]
+   (let [ramps (get-in before [:event-subscribers :ramps])]
+     (or (not (same-value? (current-value before destination) (current-value after destination)))
+         (and (not (identical? ramps (get-in after [:event-subscribers :ramps])))
+              (some (same-destination destination) ramps))
+         (and motion-override? (motion-override? before after destination))))))
 
 (defn- hold-ramp
   "Commit the ramp's current frame value and return it if the hold succeeded."
@@ -1370,9 +1372,9 @@
           (not (identical? (get-in model [::yields :entries]) (get-in performed [::yields :entries]))) performed
           :else (-> performed (note-writer run destination) (hold-human-write run destination)))))))
 
-(defn- charge-retarget [before after run destination op]
+(defn- charge-retarget [before after run destination op host]
   (if (and (= :param (:target destination)) (:scheduled run) (agent-source? (run-source run))
-           (or (= :param/ramp op) (parameter-retarget? before after destination)))
+           (or (= :param/ramp op) (parameter-retarget? before after destination (:parameter-motion-override? host))))
     (let [{:keys [model refusal]} (retargets/admit before after destination)]
       (if refusal
         (-> (retargets/record-refusal before (run-source run))
@@ -1406,23 +1408,23 @@
          ;; nor cut short an operator's ramp of one above its target (#901).
          result (budget-policy/guard-result model cmd result)]
      (if (= :accepted (get-in result [:ack :status]))
-       (charge-retarget model (:model result) run destination (:op cmd))
+       (charge-retarget model (:model result) run destination (:op cmd) host)
        (report model run (get-in result [:ack :message] "Action rejected")
                (select-keys (:ack result) [:code]))))))
 
-(defn- perform-target [model run action id base cmd-id now]
+(defn- perform-target [model run action id base cmd-id now host]
   (let [destination (when (#{:param :opacity} (destination-target action))
                       (cond-> {:target (destination-target action) :instance-id id}
                         (= :param (destination-target action)) (assoc :param (:param action))))]
     (guarded model run (hold-destination action id)
              (fn [model]
                (if (= :param/ramp (:op action))
-                 (try (charge-retarget model (start-ramp model run action destination now) run destination (:op action))
+                 (try (charge-retarget model (start-ramp model run action destination now) run destination (:op action) host)
                       (catch clojure.lang.ExceptionInfo error
                         (report model run (.getMessage error) (select-keys (ex-data error) [:code]))))
-                 (apply-step model run base cmd-id (command action id) destination))))))
+                 (apply-step model run base cmd-id (command action id) destination host))))))
 
-(defn- select-and-perform [model run action now budget]
+(defn- select-and-perform [model run action now budget host]
   (let [seed (get-in model [:event-subscribers :seed])
         human? (human-source? (run-source run))
         [seed targets] (if (:targets run) [seed (:targets run)]
@@ -1434,7 +1436,7 @@
                           ;; Checked again when due: a non-human poster never acts on a protected instance.
                           (if (and (not human?) (instance-target? action) (protected-instance? model id))
                             (report model run "Scene and show-control instances stay with the operator")
-                            (perform-target model run action id base (command-id model run n) now))))
+                            (perform-target model run action id base (command-id model run n) now host))))
                       (assoc-in model [:event-subscribers :seed] seed) (range offset stop))
         model (if (and (:scheduled run) (empty? targets))
                 (report model run (if (and (not human?) (some #(protected-instance? model %) (get-in action [:select :ids])))
@@ -1498,7 +1500,7 @@
      nil (dec budget)]
 
     (or (contains? action :select) (#{:cue/launch :effect/launch} (:op action)) (instance-ops (:op action)))
-    (select-and-perform model run action now budget)
+    (select-and-perform model run action now budget host)
 
     :else [(perform-global model run action now host) nil (dec budget)]))
 

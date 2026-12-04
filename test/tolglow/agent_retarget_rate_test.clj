@@ -544,6 +544,46 @@
           (is (= [255 0] @frame))))
       (finally (show/stop! runtime)))))
 
+(deftest an-equal-value-write-that-interrupts-a-knob-move-spends-an-agent-allowance
+  (doseq [mode [:direct :scheduled :available :performer]]
+    (testing (name mode)
+      (let [{:keys [runtime frame]} (harness 4)
+            knob-id "moving-level"]
+        (try
+          (let [left (launch! runtime :left)
+                write! (fn [now id value] (set-at! runtime now "agent" id left :level value))]
+            (is (= :accepted (:status (command-at! runtime 50 {:op :knob/create :knob-id knob-id
+                                                               :name "Moving level" :source repl :value 0.0
+                                                               :links [(level-envelope-link 1)]}))))
+            (is (= :accepted (:status (knob-at! runtime 125 "agent" "first" knob-id {:op "set" :value 1.0}))))
+            (when (not= :available mode)
+              (is (= :accepted (:status (knob-at! runtime 325 "agent" "second" knob-id {:op "set" :value 0.8})))))
+            (show/tick! runtime 375)
+            (let [value (get-in @(:state runtime) [:model :instances left :params :level])
+                  captured @frame]
+              (is (< 0.0 value 0.8))
+              (case mode
+                :direct
+                (is (= [:rejected :rate-limited {:bar 0 :limit 2}]
+                       (rate-receipt (write! 375 "same-value" value))))
+                :scheduled
+                (do (is (= :accepted
+                           (:status (tool-at! runtime 375 "agent" "equal-value-plan" "schedule_events"
+                                              {:events [{:id "equal-value" :op :param/set :instance-id left
+                                                         :param :level :value value :at {:beat 0.75}}]}))))
+                    (is (= {:status :cancelled :reason :rate-limited :bar 0 :limit 2}
+                           (select-keys (outcome runtime "equal-value") [:status :reason :bar :limit]))))
+                :available
+                (do (is (= :accepted (:status (write! 375 "same-value" value))))
+                    (is (= [:rejected :rate-limited {:bar 0 :limit 2}]
+                           (rate-receipt (write! 400 "extra" 0.7)))))
+                :performer
+                (is (= :accepted (:status (command-at! runtime 375 {:op :param/set :instance-id left
+                                                                    :param :level :value value :source repl})))))
+              (show/tick! runtime 1000)
+              (is (= (if (#{:direct :scheduled} mode) [204 0] captured) @frame))))
+          (finally (show/stop! runtime)))))))
+
 (deftest a-move-with-an-exhausted-target-does-not-write-sibling-links-or-spend-their-allowance
   (let [{:keys [runtime frame]} (harness 4)
         knob-id "two-links"]

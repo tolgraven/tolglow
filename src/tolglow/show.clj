@@ -1249,7 +1249,7 @@
                                 (human-holds/agent-source? (:source payload))
                                 (not (human-write? payload authority)))
                        (first (written-destinations result payload)))]
-     (if (and destination (subscribers/parameter-retarget? model (:model result) destination))
+     (if (and destination (subscribers/parameter-retarget? model (:model result) destination knobs/parameter-motion-override?))
        (let [{updated :model :keys [refusal]} (retargets/admit model (:model result) destination)]
          (if refusal
            {:model (retargets/record-refusal model (:source payload) command-id) :events []
@@ -1873,6 +1873,7 @@
   "Host operations the beat scheduler applies through the show owner."
   [runtime]
   {:auto/configure #(scheduled-auto-configure runtime %1 %2)
+   :parameter-motion-override? knobs/parameter-motion-override?
    :capture-auto-turns? (:capture-auto-turns? runtime)})
 
 (def ^:private edit-history-ops
