@@ -6,12 +6,13 @@ export class PreviewActivity {
     this.externalOwners = new Set(); this.inViewport = false; this.pageActive = true; this.active = false;
     this.abort = new AbortController();
     const signal = this.abort.signal;
+    this.publish = active => canvas.dispatchEvent?.(new CustomEvent('tolglow-preview-activity', {detail: active}));
     const refresh = () => {
       const active = this.pageActive && (this.externalOwners.size > 0 || (this.inViewport && this.visibleDocument && this.focused));
       if (active === this.active) return;
       this.active = active;
       // The Studio leases server-side fields on exactly the same gates as the GPU.
-      canvas.dispatchEvent?.(new CustomEvent('tolglow-preview-activity', {detail: active}));
+      this.publish(active);
       changed(active);
     };
     this.inheritLeases = ({externalOwners, pageActive}) => {
@@ -44,5 +45,13 @@ export class PreviewActivity {
     }, {threshold: [0, Number.EPSILON]});
     this.observer.observe(canvas);
   }
-  dispose() {this.abort.abort(); this.observer.disconnect(); this.active = false;}
+  dispose() {
+    if (this.abort.signal.aborted) return;
+    this.abort.abort();
+    this.observer.disconnect();
+    if (this.active) {
+      this.active = false;
+      this.publish(false);
+    }
+  }
 }

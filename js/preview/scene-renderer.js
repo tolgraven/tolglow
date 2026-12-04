@@ -773,7 +773,7 @@ export class SceneRenderer {
   }
   fail(error) {
     this.error = String(error?.message || error); this.ready = false; this.setStatus(`Preview unavailable: ${this.error}`);
-    this.pause(); this.resolveReady?.(false);
+    this.pause(); this.visible = false; this.activity?.dispose(); this.resolveReady?.(false);
     console.error('Tolglow preview', error);
   }
   dispose() {
