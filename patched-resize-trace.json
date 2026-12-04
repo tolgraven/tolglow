@@ -1,0 +1,419 @@
+[
+  {
+    "t": 1117.9249999821186,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 320,
+      "railWidth": 312
+    }
+  },
+  {
+    "t": 1780.2999999821186,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 320,
+      "offset": 81,
+      "link": [
+        272.34375,
+        316.34375
+      ],
+      "rail": [
+        4,
+        316
+      ]
+    }
+  },
+  {
+    "t": 1827.1299999952316,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 1024
+    }
+  },
+  {
+    "t": 1843.2450000047684,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 1024,
+      "railWidth": 123
+    }
+  },
+  {
+    "t": 1876.3100000023842,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 1024,
+      "offset": 0,
+      "link": [
+        12,
+        135
+      ],
+      "rail": [
+        12,
+        135
+      ]
+    }
+  },
+  {
+    "t": 1945.5850000083447,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 320
+    }
+  },
+  {
+    "t": 1954.5550000071526,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 320,
+      "railWidth": 312
+    }
+  },
+  {
+    "t": 1962.4449999928474,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 320,
+      "offset": 81,
+      "link": [
+        272.34375,
+        316.34375
+      ],
+      "rail": [
+        4,
+        316
+      ]
+    }
+  },
+  {
+    "t": 1997.5900000035763,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 1024
+    }
+  },
+  {
+    "t": 2006.1850000023842,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 1024,
+      "railWidth": 123
+    }
+  },
+  {
+    "t": 2036.699999988079,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 1024,
+      "offset": 0,
+      "link": [
+        12,
+        135
+      ],
+      "rail": [
+        12,
+        135
+      ]
+    }
+  },
+  {
+    "t": 2083.6800000071526,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": false,
+      "viewport": 320,
+      "offset": 0,
+      "link": [
+        353.34375,
+        397.34375
+      ],
+      "rail": [
+        4,
+        316
+      ]
+    }
+  },
+  {
+    "t": 2169.479999989271,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 320
+    }
+  },
+  {
+    "t": 2181.8299999833107,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 320,
+      "offset": 81,
+      "link": [
+        272.34375,
+        316.34375
+      ],
+      "rail": [
+        4,
+        316
+      ]
+    }
+  },
+  {
+    "t": 2182.1599999964237,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 320,
+      "railWidth": 312
+    }
+  },
+  {
+    "t": 2232.859999984503,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 1024,
+      "offset": 0,
+      "link": [
+        12,
+        135
+      ],
+      "rail": [
+        12,
+        135
+      ]
+    }
+  },
+  {
+    "t": 2257.639999985695,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 320
+    }
+  },
+  {
+    "t": 2326.530000001192,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 320,
+      "offset": 81,
+      "link": [
+        272.34375,
+        316.34375
+      ],
+      "rail": [
+        4,
+        316
+      ]
+    }
+  },
+  {
+    "t": 2348.2599999904633,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 1024
+    }
+  },
+  {
+    "t": 2357.5250000059605,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 1024,
+      "railWidth": 123
+    }
+  },
+  {
+    "t": 2393.4099999964237,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 1024,
+      "offset": 0,
+      "link": [
+        12,
+        135
+      ],
+      "rail": [
+        12,
+        135
+      ]
+    }
+  },
+  {
+    "t": 2425.4549999833107,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 320
+    }
+  },
+  {
+    "t": 2440.1299999952316,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 320,
+      "railWidth": 312
+    }
+  },
+  {
+    "t": 2482.5900000035763,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 320,
+      "offset": 81,
+      "link": [
+        272.34375,
+        316.34375
+      ],
+      "rail": [
+        4,
+        316
+      ]
+    }
+  },
+  {
+    "t": 2510.324999988079,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 1024
+    }
+  },
+  {
+    "t": 2524.8849999904633,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 1024,
+      "railWidth": 123
+    }
+  },
+  {
+    "t": 2585.935000002384,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 1024,
+      "offset": 0,
+      "link": [
+        12,
+        135
+      ],
+      "rail": [
+        12,
+        135
+      ]
+    }
+  },
+  {
+    "t": 2617.699999988079,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 320
+    }
+  },
+  {
+    "t": 2624.4549999833107,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 320,
+      "railWidth": 312
+    }
+  },
+  {
+    "t": 2654.7049999833107,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 320,
+      "offset": 81,
+      "link": [
+        272.34375,
+        316.34375
+      ],
+      "rail": [
+        4,
+        316
+      ]
+    }
+  },
+  {
+    "t": 2680.2999999821186,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 1024
+    }
+  },
+  {
+    "t": 2688.0049999952316,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 1024,
+      "railWidth": 123
+    }
+  },
+  {
+    "t": 2708.935000002384,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 1024,
+      "offset": 0,
+      "link": [
+        12,
+        135
+      ],
+      "rail": [
+        12,
+        135
+      ]
+    }
+  },
+  {
+    "t": 2739.2849999964237,
+    "result": {
+      "kind": "window-resize",
+      "viewport": 320
+    }
+  },
+  {
+    "t": 2747.689999997616,
+    "result": {
+      "kind": "rail-observer",
+      "viewport": 320,
+      "railWidth": 312
+    }
+  },
+  {
+    "t": 2793.530000001192,
+    "result": {
+      "kind": "hit-test",
+      "name": "Debug",
+      "visible": true,
+      "viewport": 320,
+      "offset": 81,
+      "link": [
+        272.34375,
+        316.34375
+      ],
+      "rail": [
+        4,
+        316
+      ]
+    }
+  }
+]
