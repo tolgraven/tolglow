@@ -106,10 +106,12 @@ jobs:
           if (( remaining > 0 )); then
             printf '%s\tstarted\t%s\t\t\n' "$workload" "$(date -u +%FT%TZ)" >> "$timings"
             SECONDS=0
-            timeout --verbose --kill-after=5s "${remaining}s" "$@" || rc=$?
+            # Kill the group at the deadline, including children holding a log pipe.
+            timeout --verbose --signal=KILL "${remaining}s" "$@" || rc=$?
             if (( rc == 0 )); then
               status=completed
-            elif (( rc == 124 || (rc == 137 && SECONDS >= remaining) )); then
+            elif (( rc == 137 && SECONDS >= remaining )); then
+              rc=124
               status=timed_out
             else
               status=failed
