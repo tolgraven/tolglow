@@ -1,0 +1,1599 @@
+{
+  "tolglow": "3cac2abef51b18dde1643a6b4105e9ff2c755b15",
+  "browser": "156.0.8078.79",
+  "postprocessing": "6.39.6",
+  "pin": "sha512-HIVhnU8R9tF2YBMXOF2x+TKt3ia+caSHGsycSqrfkd426vH/jwm7w19YQCWsA8jMQJXvAsniLYMiJaNugxUFtA==",
+  "bundleSha256": "70a038e2bd71bb21e048e6fcc0d46e5439bbd81692a24c7331e456a11f730b9f",
+  "backend": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "revision": "187",
+  "impulse": {
+    "stock": {
+      "profile": {
+        "means": [
+          0.27858166816907054,
+          0.06179824728049979,
+          0.019214506970336106,
+          0.006299771509923183,
+          0.0033750117219836506
+        ],
+        "energy": 227.44217252731323,
+        "haloPixels": 38658
+      },
+      "ops": {
+        "draws": [
+          {
+            "target": "UnrealBloomPass.bright",
+            "size": [
+              144,
+              84
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h0",
+            "size": [
+              144,
+              84
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v0",
+            "size": [
+              144,
+              84
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h1",
+            "size": [
+              72,
+              42
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v1",
+            "size": [
+              72,
+              42
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h2",
+            "size": [
+              36,
+              21
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v2",
+            "size": [
+              36,
+              21
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h3",
+            "size": [
+              18,
+              11
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v3",
+            "size": [
+              18,
+              11
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h4",
+            "size": [
+              9,
+              6
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v4",
+            "size": [
+              9,
+              6
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h0",
+            "size": [
+              144,
+              84
+            ]
+          },
+          {
+            "target": "composer",
+            "size": [
+              288,
+              168
+            ]
+          }
+        ],
+        "clears": [
+          {
+            "target": "UnrealBloomPass.bright",
+            "size": [
+              144,
+              84
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h0",
+            "size": [
+              144,
+              84
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v0",
+            "size": [
+              144,
+              84
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h1",
+            "size": [
+              72,
+              42
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v1",
+            "size": [
+              72,
+              42
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h2",
+            "size": [
+              36,
+              21
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v2",
+            "size": [
+              36,
+              21
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h3",
+            "size": [
+              18,
+              11
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v3",
+            "size": [
+              18,
+              11
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h4",
+            "size": [
+              9,
+              6
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.v4",
+            "size": [
+              9,
+              6
+            ]
+          },
+          {
+            "target": "UnrealBloomPass.h0",
+            "size": [
+              144,
+              84
+            ]
+          }
+        ],
+        "coveredPixels": 104832
+      },
+      "range": {
+        "aboveWhite": 48,
+        "atCeiling": 0,
+        "maxRGB": 8.703125,
+        "minAlpha": 0.310791015625,
+        "maxAlpha": 1.0146484375
+      }
+    },
+    "candidate": {
+      "profile": {
+        "means": [
+          0.27855662810496795,
+          0.05843216851847061,
+          0.011752254915553213,
+          0.0038946020257818355,
+          0.0015187950850059392
+        ],
+        "energy": 143.86422193050385,
+        "haloPixels": 14888
+      },
+      "ops": {
+        "draws": [
+          {
+            "target": "LuminancePass.Target",
+            "size": [
+              288,
+              168
+            ]
+          },
+          {
+            "target": "Downsampling.Mipmap0",
+            "size": [
+              144,
+              84
+            ]
+          },
+          {
+            "target": "Downsampling.Mipmap1",
+            "size": [
+              72,
+              42
+            ]
+          },
+          {
+            "target": "Downsampling.Mipmap2",
+            "size": [
+              36,
+              21
+            ]
+          },
+          {
+            "target": "Downsampling.Mipmap3",
+            "size": [
+              18,
+              11
+            ]
+          },
+          {
+            "target": "Downsampling.Mipmap4",
+            "size": [
+              9,
+              6
+            ]
+          },
+          {
+            "target": "Upsampling.Mipmap3",
+            "size": [
+              18,
+              11
+            ]
+          },
+          {
+            "target": "Upsampling.Mipmap2",
+            "size": [
+              36,
+              21
+            ]
+          },
+          {
+            "target": "Upsampling.Mipmap1",
+            "size": [
+              72,
+              42
+            ]
+          },
+          {
+            "target": "Upsampling.Mipmap0",
+            "size": [
+              144,
+              84
+            ]
+          },
+          {
+            "target": "composer",
+            "size": [
+              288,
+              168
+            ]
+          }
+        ],
+        "clears": [],
+        "coveredPixels": 128970
+      },
+      "range": {
+        "aboveWhite": 132,
+        "atCeiling": 0,
+        "maxRGB": 10.953125,
+        "minAlpha": 0.31005859375,
+        "maxAlpha": 0.31005859375
+      }
+    },
+    "eightLevelsDrawCount": 17,
+    "negative": [
+      {
+        "input": {
+          "signal": 1.095
+        },
+        "stock": {
+          "profile": {
+            "means": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "energy": 0,
+            "haloPixels": 0
+          },
+          "ops": {
+            "draws": [
+              {
+                "target": "UnrealBloomPass.bright",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "composer",
+                "size": [
+                  288,
+                  168
+                ]
+              }
+            ],
+            "clears": [
+              {
+                "target": "UnrealBloomPass.bright",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              }
+            ],
+            "coveredPixels": 104832
+          },
+          "range": {
+            "aboveWhite": 48,
+            "atCeiling": 0,
+            "maxRGB": 1.0947265625,
+            "minAlpha": 0.31005859375,
+            "maxAlpha": 0.31005859375
+          }
+        },
+        "candidate": {
+          "profile": {
+            "means": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "energy": 0,
+            "haloPixels": 0
+          },
+          "ops": {
+            "draws": [
+              {
+                "target": "LuminancePass.Target",
+                "size": [
+                  288,
+                  168
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "composer",
+                "size": [
+                  288,
+                  168
+                ]
+              }
+            ],
+            "clears": [],
+            "coveredPixels": 128970
+          },
+          "range": {
+            "aboveWhite": 48,
+            "atCeiling": 0,
+            "maxRGB": 1.0947265625,
+            "minAlpha": 0.31005859375,
+            "maxAlpha": 0.31005859375
+          }
+        }
+      },
+      {
+        "input": {
+          "signal": 1.13
+        },
+        "stock": {
+          "profile": {
+            "means": [
+              0.039339701334635414,
+              0.00872783155630756,
+              0.0027136490834469827,
+              0.0008897662281870961,
+              0.00047669076498507403
+            ],
+            "energy": 32.12206554412842,
+            "haloPixels": 4304
+          },
+          "ops": {
+            "draws": [
+              {
+                "target": "UnrealBloomPass.bright",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "composer",
+                "size": [
+                  288,
+                  168
+                ]
+              }
+            ],
+            "clears": [
+              {
+                "target": "UnrealBloomPass.bright",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              }
+            ],
+            "coveredPixels": 104832
+          },
+          "range": {
+            "aboveWhite": 48,
+            "atCeiling": 0,
+            "maxRGB": 1.2294921875,
+            "minAlpha": 0.31005859375,
+            "maxAlpha": 0.40966796875
+          }
+        },
+        "candidate": {
+          "profile": {
+            "means": [
+              0.03935046073717949,
+              0.008252244911446476,
+              0.0016598630425156346,
+              0.0005500492873368087,
+              0.00021451243238470148
+            ],
+            "energy": 20.319921851158142,
+            "haloPixels": 2648
+          },
+          "ops": {
+            "draws": [
+              {
+                "target": "LuminancePass.Target",
+                "size": [
+                  288,
+                  168
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "composer",
+                "size": [
+                  288,
+                  168
+                ]
+              }
+            ],
+            "clears": [],
+            "coveredPixels": 128970
+          },
+          "range": {
+            "aboveWhite": 48,
+            "atCeiling": 0,
+            "maxRGB": 1.546875,
+            "minAlpha": 0.31005859375,
+            "maxAlpha": 0.31005859375
+          }
+        }
+      },
+      {
+        "input": {
+          "signal": 1.8,
+          "side": 1.1,
+          "shift": 1
+        },
+        "stock": {
+          "profile": {
+            "means": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "energy": 0,
+            "haloPixels": 0
+          },
+          "ops": {
+            "draws": [
+              {
+                "target": "UnrealBloomPass.bright",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "composer",
+                "size": [
+                  288,
+                  168
+                ]
+              }
+            ],
+            "clears": [
+              {
+                "target": "UnrealBloomPass.bright",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              }
+            ],
+            "coveredPixels": 104832
+          },
+          "range": {
+            "aboveWhite": 3,
+            "atCeiling": 0,
+            "maxRGB": 1.7998046875,
+            "minAlpha": 0.31005859375,
+            "maxAlpha": 0.31005859375
+          }
+        },
+        "candidate": {
+          "profile": {
+            "means": [
+              0.003415511204646184,
+              0.0008041132364841486,
+              0.00016462230524479947,
+              0.000054678865722366625,
+              0.000021331706320739475
+            ],
+            "energy": 1.9319732189178467,
+            "haloPixels": 319
+          },
+          "ops": {
+            "draws": [
+              {
+                "target": "LuminancePass.Target",
+                "size": [
+                  288,
+                  168
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "composer",
+                "size": [
+                  288,
+                  168
+                ]
+              }
+            ],
+            "clears": [],
+            "coveredPixels": 128970
+          },
+          "range": {
+            "aboveWhite": 3,
+            "atCeiling": 0,
+            "maxRGB": 1.857421875,
+            "minAlpha": 0.31005859375,
+            "maxAlpha": 0.31005859375
+          }
+        }
+      },
+      {
+        "input": {
+          "signal": 8,
+          "shift": 1
+        },
+        "stock": {
+          "profile": {
+            "means": [
+              0.2784431653145032,
+              0.06269750531935533,
+              0.01922029848919799,
+              0.006305649802163169,
+              0.0033746576203942035
+            ],
+            "energy": 228.00376415252686,
+            "haloPixels": 38664
+          },
+          "ops": {
+            "draws": [
+              {
+                "target": "UnrealBloomPass.bright",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "composer",
+                "size": [
+                  288,
+                  168
+                ]
+              }
+            ],
+            "clears": [
+              {
+                "target": "UnrealBloomPass.bright",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.v4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "UnrealBloomPass.h0",
+                "size": [
+                  144,
+                  84
+                ]
+              }
+            ],
+            "coveredPixels": 104832
+          },
+          "range": {
+            "aboveWhite": 48,
+            "atCeiling": 0,
+            "maxRGB": 8.6875,
+            "minAlpha": 0.310791015625,
+            "maxAlpha": 0.998046875
+          }
+        },
+        "candidate": {
+          "profile": {
+            "means": [
+              0.2790034367487981,
+              0.05835039252476976,
+              0.011752905435120033,
+              0.0038937531508408583,
+              0.001518120092008814
+            ],
+            "energy": 143.8730794787407,
+            "haloPixels": 14888
+          },
+          "ops": {
+            "draws": [
+              {
+                "target": "LuminancePass.Target",
+                "size": [
+                  288,
+                  168
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "Downsampling.Mipmap4",
+                "size": [
+                  9,
+                  6
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap3",
+                "size": [
+                  18,
+                  11
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap2",
+                "size": [
+                  36,
+                  21
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap1",
+                "size": [
+                  72,
+                  42
+                ]
+              },
+              {
+                "target": "Upsampling.Mipmap0",
+                "size": [
+                  144,
+                  84
+                ]
+              },
+              {
+                "target": "composer",
+                "size": [
+                  288,
+                  168
+                ]
+              }
+            ],
+            "clears": [],
+            "coveredPixels": 128970
+          },
+          "range": {
+            "aboveWhite": 120,
+            "atCeiling": 0,
+            "maxRGB": 11.1171875,
+            "minAlpha": 0.31005859375,
+            "maxAlpha": 0.31005859375
+          }
+        }
+      }
+    ],
+    "config": {
+      "levels": 5,
+      "radius": 0.65,
+      "intensity": 1.813548097886994
+    },
+    "sweep": [
+      {
+        "levels": 5,
+        "radius": 0.65,
+        "intensity": 1.813548097886994,
+        "score": 1.112986347218833
+      },
+      {
+        "levels": 5,
+        "radius": 0.85,
+        "intensity": 3.010262816894859,
+        "score": 1.4678327051492341
+      },
+      {
+        "levels": 5,
+        "radius": 0.4,
+        "intensity": 1.6240625513201834,
+        "score": 14.013653552426497
+      },
+      {
+        "levels": 5,
+        "radius": 1,
+        "intensity": 21.65584677266057,
+        "score": 30.35735169829512
+      },
+      {
+        "levels": 5,
+        "radius": 0.2,
+        "intensity": 1.8576694991533849,
+        "score": 49.63517742815179
+      }
+    ]
+  }
+}
