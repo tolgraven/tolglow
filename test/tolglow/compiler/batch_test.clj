@@ -97,6 +97,33 @@
       (is (= [:outputs 0 :value] (get-in data [:errors 0 :path])))
       (is (= (evaluation-failure (compiler/compile-effect program) input) failure)))))
 
+(deftest measured-look-preserves-exact-output-in-a-partial-opacity-blend
+  (let [patch (render/compile-patch [{:id :lamp :position [1 0 0] :universe 1 :address 1
+                                     :channels {:dimmer 1}}])
+        backdrop {:kind :assignments :assignments [{:target-id :lamp :attribute :dimmer :value 2/3}]}
+        opacity 0.2999999999999998
+        position {:id :position :version 1 :outputs {:dimmer {:op :position :axis :x}}}
+        parameter {:id :parameter :version 1 :outputs {:dimmer {:op :param :key :level}}
+                   :params {:level {:type :number :default 1 :bounds [0 1]}}}
+        compile-look (batch/look-compiler (:fixtures patch) [position parameter])
+        weighted (fn [block]
+                   (case (:kind block)
+                     :batch (assoc-in block [:batch :opacity] opacity)
+                     :assignments (update block :assignments
+                                          (fn [rows] (mapv #(assoc % :opacity opacity) rows)))))
+        pack (fn [step input]
+               (-> (render/resolve-contributions patch
+                                                 (into [backdrop] (map weighted) (blocks (step input)))
+                                                 {:include-values? true})
+                   (frame-bytes)
+                   (get 1)
+                   (first)
+                   (bit-and 255)))]
+    (doseq [program [position parameter]
+            :let [input (look-input program patch)]]
+      (is (= 196 (pack (compiler/compile-effect program) input)))
+      (is (= 196 (pack (compile-look program) input))))))
+
 (deftest selectors-duplicate-attributes-and-blends-match-the-scalar-compiler
   (let [definition {:id :layers :version 1 :targets [:a :b]
                     :params {:level {:type :number :default 0.7 :bounds [0 1]}}

@@ -215,13 +215,21 @@
   (if (vector? value) (every? floating-value? value)
       (or (instance? Double value) (instance? Float value))))
 
+(defn- double-value? [value]
+  (if (vector? value) (every? double-value? value)
+      (instance? Double value)))
+
 (defn- exact-value? [value]
   (if (vector? value) (some exact-value? value)
       (or (ratio? value) (instance? java.math.BigDecimal value)
           (and (integer? value) (not (<= (- 9007199254740992) value 9007199254740992))))))
 
-(defn- needs-scalar? [value arithmetic?]
-  (or (exact-value? value) (and arithmetic? (not (floating-value? value)))))
+(defn- needs-scalar? [value arithmetic? look?]
+  (if look?
+    ;; Even a bare exact 0 or 1 can change a later opacity blend with an exact
+    ;; scalar backdrop when represented as a double before rendering.
+    (not (double-value? value))
+    (or (exact-value? value) (and arithmetic? (not (floating-value? value))))))
 
 (defn- coerces-position? [{:keys [op args]}]
   ;; The scalar IR passes these unary functions through double. For binary
@@ -231,21 +239,21 @@
       (and (#{:add :subtract :multiply :divide} op) (= 2 (count args))
            (some #(and (= :const (:op %)) (number? (:value %)) (floating-value? (:value %))) args))))
 
-(defn- exact-coordinates? [op nodes arithmetic? points]
+(defn- exact-coordinates? [op nodes arithmetic? points look?]
   (let [axis-index {:x 0 :y 1 :z 2 :u 0 :v 1}
         axis #(when (= op (:op %)) (axis-index (:axis %)))
         axes (into #{} (keep axis) nodes)
         exact-axes (when arithmetic?
                      (into #{} (comp (remove coerces-position?) (mapcat :args) (keep axis)) nodes))]
     (and (seq axes)
-         (some (fn [p] (some #(needs-scalar? (nth p %) (contains? exact-axes %)) axes)) points))))
+         (some (fn [p] (some #(needs-scalar? (nth p %) (contains? exact-axes %) look?) axes)) points))))
 
-(defn- exact-position? [{:keys [nodes arithmetic? positions surface-uvs]}]
-  (or (exact-coordinates? :position nodes arithmetic? positions)
+(defn- exact-position? [{:keys [nodes arithmetic? positions surface-uvs]} look?]
+  (or (exact-coordinates? :position nodes arithmetic? positions look?)
       (exact-coordinates? :surface-uv nodes arithmetic?
-                          (if surface-uvs (map #(or %1 %2) surface-uvs positions) positions))))
+                          (if surface-uvs (map #(or %1 %2) surface-uvs positions) positions) look?)))
 
-(defn- numeric-contract [outputs]
+(defn- numeric-contract [outputs look?]
   (let [expressions (mapv (fn [output]
                             (let [nodes (tree-seq #(and (map? %) (vector? (:args %))) :args (:expression output))]
                               {:nodes nodes :positions (:positions output) :surface-uvs (:surface-uvs output)
@@ -261,17 +269,17 @@
                              nil) nodes))
      :reasons (cond-> []
                 (some (fn [{:keys [nodes arithmetic?]}]
-                        (some #(needs-scalar? % arithmetic?)
+                        (some #(needs-scalar? % arithmetic? look?)
                               (map :value (filter #(= :const (:op %)) nodes)))) expressions)
                 (conj :exact-literal)
-                (some exact-position? expressions)
+                (some #(exact-position? % look?) expressions)
                 (conj :exact-position))}))
 
-(defn- exact-environment? [{:keys [arithmetic-parameter-keys parameter-keys clock-keys]} env]
+(defn- exact-environment? [{:keys [arithmetic-parameter-keys parameter-keys clock-keys]} env look?]
   (or (some (fn [key]
               (let [value (get-in env [:params key])]
-                (needs-scalar? value (contains? arithmetic-parameter-keys key)))) parameter-keys)
-      (some #(not (floating-value? (get env %))) clock-keys)))
+                (needs-scalar? value (contains? arithmetic-parameter-keys key) look?))) parameter-keys)
+      (some #(needs-scalar? (get env %) true look?) clock-keys)))
 
 (defn- build-effect
   "Compile definition against a captured rig to the ordinary pure step contract.
@@ -307,7 +315,7 @@
                         definition)
          {:keys [schemas defaults gradients outputs selected block-plan envelope-fn envelope-attributes] :as plan} (compiler/compile-plan definition)
          selected-outputs (into [] (keep (partial select-targets fixtures selected)) outputs)
-         numeric (numeric-contract selected-outputs)
+         numeric (numeric-contract selected-outputs look?)
          reasons (cond-> (:reasons numeric)
                    (matching/active? definition) (conj :matched-chroma)
                    (not enabled?) (conj :disabled)
@@ -353,7 +361,7 @@
                         :meter (time/normalize-meter (:timing-meter instance))}
                    env (if (and block-plan (not done?))
                          (blocks/sample-inputs block-plan env (or (:transport-clock frame) clock)) env)
-                   exact? (exact-environment? numeric env)
+                   exact? (exact-environment? numeric env look?)
                    blocks (if (or done? exact?) []
                               (mapv #(contribution % env envelope-result envelope-attributes (:hdr? frame)) groups))]
                (if exact? (if look? ::scalar-required (scalar-step context))
@@ -473,12 +481,10 @@
 
 (defn- plain-look-expression? [expression]
   (cond
-    (float? expression) true
-    (vector? expression) (every? float? expression)
+    (or (number? expression) (vector? expression)) (double-value? expression)
     (map? expression)
     (case (:op expression)
-      :const (let [value (:value expression)]
-               (or (float? value) (and (vector? value) (every? float? value))))
+      :const (double-value? (:value expression))
       (:param :position :bar) true
       (:add :multiply :divide :sin :vec3)
       (and (vector? (:args expression)) (every? plain-look-expression? (:args expression)))
