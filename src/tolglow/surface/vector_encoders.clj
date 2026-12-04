@@ -22,10 +22,13 @@
   bytes. The state map lives under one add-on key of the device: :open, the
   running takeover, and :held, slots whose physical touch the takeover took
   (their lifts and turns stay its own until they lift, even after it closes)."
-  (:require [tolglow.authoring.parameter-controls :as controls]
+  (:require [clojure.string :as str]
+            [tolglow.authoring.parameter-controls :as controls]
             [tolglow.param-nudge :as param-nudge]
             [tolglow.visualization.control-geometry :as geometry]
-            [tolglow.visualization.parameter-views :as views]))
+            [tolglow.visualization.parameter-views :as views])
+  (:import [java.math BigDecimal]
+           [java.util Locale]))
 
 (def initial-state {:open nil :held #{}})
 
@@ -187,12 +190,38 @@
   (when-let [[low high] (controls/bounds schema)]
     (when (number? v) (/ (- (double (max low (min high v))) low) (- high low)))))
 
+(defn- format-number [pattern value]
+  (String/format Locale/ROOT pattern (object-array [value])))
+
+(defn- compact-decimal [label]
+  (if (str/includes? label ".")
+    (-> label (str/replace #"0+$" "") (str/replace #"\.$" ""))
+    label))
+
+(defn- scientific-text [digits value]
+  (let [number (if (integer? value) (bigdec value) (BigDecimal. (double value)))
+        [mantissa exponent] (str/split (format-number (str "%." (dec digits) "e") number) #"e" 2)]
+    (str (compact-decimal mantissa) "e" (Long/parseLong exponent))))
+
+(def ^:private readout-width 12) ; The native Push 2 value column's character limit.
+
+(defn- fit-text [label value]
+  (if (<= (count label) readout-width)
+    label
+    (let [compact (compact-decimal label)]
+      (if (<= (count compact) readout-width) compact (scientific-text 6 value)))))
+
 (defn- text [schema v]
-  (if (number? v)
-    (if (= :integer (:type schema))
-      (str (long v))
-      (format (str "%." (controls/decimal-places schema) "f") (double v)))
-    "—"))
+  (cond
+    (not (controls/finite? v)) "—"
+    (= :integer (:type schema)) (let [value (long v)] (fit-text (str value) value))
+    :else
+    (let [value (double v)
+          fixed (format-number (str "%." (controls/decimal-places schema) "f") value)
+          rounded-zero? (re-matches #"-?0(?:\.0+)?" fixed)]
+      (if (and rounded-zero? (nil? (:dmx-bits schema)) (not (zero? value)))
+        (scientific-text 3 value)
+        (fit-text (if rounded-zero? (str/replace-first fixed #"^-" "") fixed) value)))))
 
 (defn cache-readout
   "Resolve the component schemas and destination width once for this open
