@@ -112,6 +112,14 @@ apply. Lift the encoder before Apply to discard the draft. For example,
 the 1 beat column and 3 cycles row give an exact 1/3 beat. The effect keeps the
 waveform and its other settings.
 
+On both profiles, a pulse with editable shape offers **Width** or **Slope**
+alongside **Cycles**. The display names the next axis. With no staged pad,
+press **Period** to switch to that axis. In **Width** or **Slope**, a pad
+pairs the column’s period in beats with the row’s percentage. Tap another
+lit pad after the staged value appears to replace the draft. Press
+**Period** to apply the pair together, or lift the encoder to cancel. The
+**Cycles** axis continues to change just the period.
+
 Push 2 uses **Fixed Length** (CC 90) when free, with `:native-display? true`
 or an explicit display transport. Push 3 uses a free captured `:right`
 button in a Poly or Mono Aftertouch layout with a display that reports
