@@ -2366,8 +2366,14 @@
         (throw (ex-info "Settings require a named scope and portable values" {})))
       (when (and (= scope capability-rules/settings-scope) (human-holds/agent-source? (:source payload)))
         (throw (ex-info "Capability substitutions are operator settings" {:code :operator-required})))
-      (when (and (= scope retargets/settings-scope) (human-holds/agent-source? (:source payload)))
-        (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
+      (when (= scope retargets/settings-scope)
+        (when (human-holds/agent-source? (:source payload))
+          (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
+        (when (contains? payload :expected-retargets-per-bar)
+          (let [current (retargets/configured-limit model)]
+            (when (not= current (:expected-retargets-per-bar payload))
+              (throw (ex-info "Another operator changed the retarget limit. Review the current value before applying."
+                              {:code :stale-retarget-limit :current current}))))))
       (when (and (= scope :output) (contains? values :presentation))
         (output-scheduler/validate-options (:presentation values)))
       ;; Video settings are validated and recorded for undo only through :video-mapping.
