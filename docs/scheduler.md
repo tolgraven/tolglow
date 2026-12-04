@@ -416,7 +416,7 @@ or send this payload to the show owner’s `:settings` operation from the REPL.
 {:scope :agent-rate-limits :values {:retargets-per-bar 4}}
 ```
 
-Edits take effect on the next bar line. Zero blocks new agent retargets on
+New bars use the edited allowance. Zero blocks new agent retargets on
 these paths. The show saves the setting and starts with fresh counts on restore.
 A linked-knob move needs an allowance at every running parameter it would
 retarget. If any destination refuses, the whole move is declined and its
