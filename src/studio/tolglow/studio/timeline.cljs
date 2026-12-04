@@ -7,7 +7,9 @@
   centre line between committed transport samples."
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
+            [re-frame.db :as rf-db]
             [reagent.core :as r]
+            [reagent.ratom :as ratom]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.state-socket :as socket]
             [tolglow.studio.timeline-model :as model]
@@ -27,8 +29,10 @@
 
 (rf/reg-sub ::settings (fn [db _] (settings db)))
 
-(rf/reg-sub ::stream-ready?
-  (fn [db _] (and (true? (get-in db [:connection :connected?])) (not (:awaiting-full? db)))))
+(defn- stream-ready? [db]
+  (and (true? (get-in db [:connection :connected?])) (not (:awaiting-full? db))))
+
+(rf/reg-sub ::stream-ready? (fn [db _] (stream-ready? db)))
 
 ;; On the main page's Perform view or in a detached Perform window (#669).
 (rf/reg-sub ::visible? (fn [db _] (view-tabs/shown? db :perform)))
@@ -501,6 +505,17 @@
 (defn- zoom-ready? [store]
   (and (= :ready @(:status store)) @(rf/subscribe [::stream-ready?])))
 
+(defn zoom-availability
+  "Keep the native gesture owner informed even when resync completes before React renders."
+  [store]
+  ;; Read both atoms directly. A subscription may batch the lost and restored
+  ;; stream states into one update and keep an old gesture alive.
+  (let [available? (ratom/make-reaction
+                     #(and (= :ready @(:status store)) (stream-ready? @rf-db/app-db))
+                     :auto-run true)]
+    @available?
+    available?))
+
 (defn- zoom! [store steps]
   (when (zoom-ready? store)
     (rf/dispatch [:studio/command "timeline/zoom" {:steps steps}])))
@@ -576,7 +591,7 @@
 
 (defn- body [store in-view?]
   (r/with-let [viewport (observe-width store)
-               zoom-available? (r/track! #(zoom-ready? store))
+               zoom-available? (zoom-availability store)
                zoom-ref (pinch/listener-ref zoom-available? #(zoom! store %))
                select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))]
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]

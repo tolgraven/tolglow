@@ -9,7 +9,8 @@
             [tolglow.studio.frame-stream :as frame-stream]
             [tolglow.studio.projection :as projection]
             [tolglow.studio.timeline :as timeline]
-            [tolglow.studio.timeline-model :as model]))
+            [tolglow.studio.timeline-model :as model]
+            [tolglow.studio.timeline-pinch :as pinch]))
 
 (def view
   "A projection as (show/timeline runtime {:bars 2}) returns it."
@@ -106,7 +107,34 @@
           (is (true? (get-in waiting [:connection :connected?])))
           (is (true? (:awaiting-full? waiting)))
           (is (= :loading (status waiting))))
-        (is (= :ready (status fresh))))
+        (is (= :ready (status fresh)))
+        (testing "Resync and recovery in one batch still release the current gesture"
+          (reset! rf-db/app-db active)
+          (let [store (store-with view)
+                _ (reset! (:status store) :ready)
+                available? (timeline/zoom-availability store)
+                node (js/EventTarget.)
+                steps (atom [])
+                ref! (pinch/listener-ref available? #(swap! steps conj %))
+                gesture! (fn [event-name scale]
+                           (let [event (js/Event. event-name #js {:cancelable true})]
+                             (js/Object.defineProperty event "scale" #js {:value scale})
+                             (.dispatchEvent node event)
+                             (.-defaultPrevented event)))]
+            (try
+              (ref! node)
+              (is (true? (gesture! "gesturestart" 1)))
+              (reset! rf-db/app-db desynced)
+              (reset! rf-db/app-db fresh)
+              (is (false? (gesture! "gesturechange" 2)))
+              (is (empty? @steps))
+              (is (false? (gesture! "gestureend" 2)))
+              (is (true? (gesture! "gesturestart" 1)))
+              (is (true? (gesture! "gesturechange" 2)))
+              (is (= [1] @steps))
+              (finally
+                (ref! nil)
+                (r/dispose! available?))))))
       (finally
         (frame-stream/reset-all!)
         (reset! rf-db/app-db original)))))
