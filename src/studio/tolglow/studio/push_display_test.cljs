@@ -391,6 +391,22 @@
       (is (str/includes? long-preview "Gradient with 65 stops"))
       (is (str/includes? long-preview "rgb(255,255,255) 100%)")))))
 
+(deftest only-a-room-palette-with-an-owner-can-park-the-scene
+  (let [palette {:display-mode :parameters
+                 :pad-overlay {:layout :color-pads :kind :color :draft [1 0 0]}}
+        room-palette (assoc palette :room-palette? true :scene-owner ["runtime" "show" 1])
+        html (fn [view] (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)])))
+        parked (html room-palette)]
+    (is (str/includes? parked "hidden=\"\""))
+    (is (str/includes? parked "Color preview"))
+    (is (str/includes? parked "push-heading"))
+    (is (str/includes? parked "push-scene-canvas"))
+    (is (not (str/includes? parked "class=\"push-scene\"")))
+    (is (not (str/includes? parked "Cue parameter overlay")))
+    (doseq [view [palette (dissoc room-palette :scene-owner)
+                  (assoc-in room-palette [:pad-overlay :layout] :beat-ratios)]]
+      (is (not (str/includes? (html view) "push-scene-canvas"))))))
+
 (deftest a-touched-knob-shows-its-links-in-the-encoder-area
   ;; Transit/JSON delivery turns keywords into strings; both spellings render.
   (let [view {:touched-control {:target "knob" :knob-id "look" :editable? true}

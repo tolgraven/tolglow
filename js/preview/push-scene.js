@@ -6,6 +6,7 @@ import {cameraPreset} from './camera.js';
 const width = 960, height = 160, aspect = width / height;
 const bend = 68 * Math.PI / 180;
 const rectilinearWidth = 100 * Math.PI / 180;
+const paletteRetentionMs = 30_000;
 
 // Equidistant horizontally, perspective vertically. Source coverage includes
 // all four corners. Pixels at the centre have identical horizontal/vertical scale.
@@ -99,8 +100,33 @@ export class PushScene {
     // older value when a second show frame arrives before the next device draw.
   }
 
+  suspend(expire) {
+    if (!this.engine || this.engine.lost) return false;
+    if (this.parking) return true;
+    this.engine.changeActivity(false);
+    this.engine.snapshot = null;
+    this.lastFrame = undefined;
+    const parking = {deadline: performance.now() + paletteRetentionMs};
+    this.parking = parking;
+    parking.timer = setTimeout(() => {
+      if (this.parking === parking) expire();
+    }, paletteRetentionMs);
+    return true;
+  }
+
+  clearParking() {
+    if (this.parking) clearTimeout(this.parking.timer);
+    this.parking = null;
+  }
+
+  resume() {
+    const parking = this.parking;
+    this.clearParking();
+    return Boolean(parking && this.engine && !this.engine.lost && performance.now() < parking.deadline);
+  }
+
   update(frame) {
-    if (!this.engine || document.hidden || !this.canvas.isConnected) return;
+    if (!this.engine || this.engine.lost || this.parking || document.hidden || !this.canvas.isConnected) return false;
     const engine = this.engine, now = performance.now();
     // Every worker capture crosses JSON. Preserve structural identity for
     // unchanged rigs so fixture geometry and editor overlays keep their caches.
@@ -108,7 +134,8 @@ export class PushScene {
     if (this.rigKey !== key) {this.rigKey = key; this.rig = frame.rig;}
     frame.rig = this.rig;
     const lens = frame.camera || 'fit';
-    if (engine.lost) return;
+    // Wake only for the fresh capture, without replaying the previous snapshot.
+    engine.visible = true;
     engine.update(frame, false, now);
     if (lens !== this.camera || this.framedRig !== this.rig) {
       const camera = engine.camera;
@@ -123,14 +150,18 @@ export class PushScene {
     engine.setWorkLight(frame.editor ? .42 : .12);
     const dt = this.lastFrame === undefined ? 0 : Math.min(.1,(now-this.lastFrame)/1000);
     this.lastFrame = now; engine.clock += dt;
+    const draws = engine.draws;
     engine.draw(dt);
+    if (engine.draws === draws) return false;
     if (lens === 'panorama') {
       this.lens ||= new CylindricalLens(engine.renderer);
       this.lens.render(engine.renderer);
     }
+    return true;
   }
 
   dispose() {
+    this.clearParking();
     this.lens?.dispose();
     if (this.engine) {
       const renderer = this.engine.renderer;
