@@ -608,7 +608,12 @@ and effect launches. A first or random selection takes one slot. An explicit
 An `all` selection without explicit IDs cannot be admitted while the limit is
 enabled. The count is independent of fixture count and launch time estimates.
 
-Use the local REPL to change and read the limit on the running show.
+In Studio, open **Perform → Live → Goals**. Enter **Launches per beat** or
+select **Unlimited**, then choose **Save limit**. The form shows the committed
+value. If another operator changed it during your edit, review the new value
+and edit again or choose **Use configured limit**.
+
+Use the REPL to change and read the same limit on the running show.
 
 ```clojure
 @(show/configure-agent-launch-budget! runtime 12)

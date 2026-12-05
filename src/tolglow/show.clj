@@ -359,6 +359,7 @@
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
             :agent-rate-limits (retargets/projection model)
+            :agent-launches-per-beat (launch-budget/setting-value model)
             :operator-history (operator-history/project (:id runtime) model)
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
             :history-command-outcomes (:history-command-outcomes snapshot [])
@@ -2388,10 +2389,16 @@
         (throw (ex-info "Settings require a named scope and portable values" {})))
       (when (and (= scope capability-rules/settings-scope) (human-holds/agent-source? (:source payload)))
         (throw (ex-info "Capability substitutions are operator settings" {:code :operator-required})))
-      ;; The Studio listener assigns :web independently of the request body.
-      (when (and (= scope launch-budget/settings-scope)
-                 (some? source) (not= :repl (:adapter source)))
-        (throw (ex-info "The agent launch budget requires local operator configuration" {:code :operator-required})))
+      (when (= scope launch-budget/settings-scope)
+        (let [adapter (:adapter source)]
+          (when-not (or (nil? source) (= :repl adapter)
+                        (and (= :web adapter) (string? (:operator-id authority))))
+            (throw (ex-info "The agent launch budget requires a trusted operator" {:code :operator-required}))))
+        (when (contains? payload :expected-launches-per-beat)
+          (let [current (launch-budget/setting-value model)]
+            (when (not= current (:expected-launches-per-beat payload))
+              (throw (ex-info "The configured limit changed. Edit your value again or use the configured limit."
+                              {:code :stale-agent-launch-budget :current current}))))))
       (when (= scope retargets/settings-scope)
         (when (human-holds/agent-source? (:source payload))
           (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
@@ -5312,7 +5319,16 @@
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
+             launch-budget? (and (= :settings type) (= launch-budget/settings-scope (:scope payload)))
+             web-launch-budget? (and launch-budget? (= :web (get-in payload [:source :adapter]))
+                                     (string? (:operator-id authority)))
              epoch (get payload :expected-epoch (:epoch before))]
+         (when web-launch-budget?
+           (when-not (launch-budget/valid-limit? (:expected-launches-per-beat payload))
+             (throw (ex-info "Agent launch budget edits need the previously configured limit"
+                             {:code :invalid-agent-launch-budget})))
+           (when-not (and (= epoch (:expected-epoch payload) (:epoch before)) (= (:id runtime) (:runtime-id payload)))
+             (throw (ex-info "The show changed. Reload its launch limit and try again." {:code :stale-epoch}))))
          (when-not (and @(:running runtime) (= epoch (:epoch before))
                         (or (not (#{:photometry :fog-calibration :venue-surface} type)) (and (= epoch (:expected-epoch payload)) (= (:id runtime) (:runtime-id payload))))
                         (or (nil? (:runtime-id payload)) (= (:id runtime) (:runtime-id payload))))
@@ -5371,7 +5387,7 @@
                              :stale-epoch
                              (let [message (cond-> {:type type :payload payload :reply reply :expected-epoch epoch
                                                     :ingress-order (vswap! (:ingress-order runtime) inc)}
-                                             (and (#{:command :import} type) authority) (assoc :authority authority)
+                                             (and authority (or (#{:command :import} type) web-launch-budget?)) (assoc :authority authority)
                                              checkpoint-request (assoc ::checkpoint-request checkpoint-request)
                                              staged-outcome? (assoc ::cue-staging/stream-outcome? true)
                                              (string? receipt-id)
