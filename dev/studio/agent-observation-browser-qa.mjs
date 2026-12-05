@@ -71,6 +71,19 @@ async function verifySize(name, width, height, profile, cue) {
     assert.deepEqual(JSON.parse(await snapshotText.innerText()), snapshot.document);
     await section.selectOption('clock');
     await snapshotText.filter({hasNotText: '"schema"'}).waitFor();
+    if (profile === 'tick') {
+      assert.equal(snapshot.document.budgets?.forecast, undefined);
+    } else {
+      await section.selectOption('budgets');
+      await snapshotText.filter({hasText: '"forecast"'}).waitFor();
+      const budgets = JSON.parse(await snapshotText.innerText());
+      assert.deepEqual(budgets, snapshot.document.budgets);
+      assert.deepEqual(budgets.forecast.beats, [[200.5, 1, 1, null]]);
+      assert.equal(budgets.forecast.calibration, null);
+      await writeFile(join(output, `forecast-${name}.json`), JSON.stringify(budgets.forecast, null, 2) + '\n');
+      if (name === 'desktop') await snapshotRegion.screenshot({path: join(output, 'forecast-desktop.png')});
+      await section.selectOption('clock');
+    }
     for (const reason of snapshot.document.wake) assert.ok(await snapshotRegion.getByText(reason, {exact: true}).isVisible());
     assert.ok(await page.getByText(snapshot.params.get('session'), {exact: true}).isVisible());
     assert.equal(snapshot.params.get('base'), null);

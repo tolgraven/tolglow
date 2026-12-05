@@ -163,7 +163,7 @@ prefix. Tables are `{legend, rows}` with rows keyed by the show's own IDs.
 | `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner, end_ms]`, the last eight outcomes `[id, status, reason]` with a fourth `code` when both a reason and a code are available |
 | `audio` | `ok: false` without fresh analysis (older than two seconds); otherwise energy, RMS, relative energy, bands, breakdown and class with their age in beats |
 | `look` | L0 meters and L1 group rows, below |
-| `budgets` | Frame deadline, instance count, schedule capacity, and the lighting budget when one is set |
+| `budgets` | Frame deadline, instance count, schedule capacity, lighting budget when set, and the scheduled launch forecast in `compact` and `full` |
 | `humans` | Master (0…1), blackout and [active performer holds](#performer-holds) |
 | `signals`, `agents`, `feedback` | Present and empty |
 
@@ -421,10 +421,10 @@ lowering belong to #853.
 | `compact` | Everything, sections paged to their budgets | 4,000, every envelope |
 | `full` | Budgets tripled, L5 fixture rows | 12,000, every envelope |
 
-Section budgets (compact tokens, 3,440 in all, leaving room for the envelope):
+Section budgets (compact tokens, 3,490 in all, leaving room for the envelope):
 rig 800, catalog 1,000, goals 200, clock 90, run 300, sched 250, audio 120,
-look 400, budgets 100, humans 60, signals, agents and feedback 40 each.
-`clock`, `audio` and `budgets` are fixed sets of fields. A section
+look 400, budgets 150, humans 60, signals, agents and feedback 40 each.
+`clock` and `audio` are fixed sets of fields. A section
 over budget pages its largest table in ID order (the schedule's arrays in due
 order) and marks it: `more: true` and `total` on a table, `more: true` and
 `upcoming_total`/`ramps_total` on the schedule. `humans.holds` has at most 64
@@ -599,10 +599,33 @@ Excluded: wire transfer, the consumer, and any tokenizer. Timings come from a
 loaded machine and are not a frame-deadline measurement: the projection never
 runs on the owner.
 
+## Scheduled launch forecast
+
+In `compact` and `full`, `budgets.forecast` reads committed pending agent
+actions from the same show state as the rest of the observation. Its
+`beats` rows follow the forecast's `legend`. Each due beat has a count of
+supported launches, a count of unestimated events, and an estimated cost for
+the supported launches. A `null` estimate means no applicable cost is
+available. An empty `beats` array without `more` means there are no rows.
+Due beats outside the canonical JSON number range are sent as decimal text.
+
+When the runtime has an explicit `:launch-unit-cost`, `calibration` reports
+its value and unit per supported launch. The runtime configuration and REPL
+retain the measurement provenance. Without a configured cost, `calibration`
+is `null` and counts still appear. The HTTP read takes its calibration from
+the runtime. The forecast estimates supported single-fixture launches using
+the configured measurement. It leaves GPU and other owner costs unestimated
+and has no effect on command admission.
+
+If `more` is true, the view includes the earliest rows that fit and
+`beats_total` counts all due lines. `beats_source` is the digest of the
+complete row list when nonempty, including rows outside this view. Use
+`(show/launch-forecast runtime)` for the full read. [Issue #830](https://github.com/tolgraven/tolglow/issues/830)
+
 ## Not implemented
 
-Projected audio sections and feel, recent human commands,
-`budgets.forecast` ([#830](https://github.com/tolgraven/tolglow/issues/830)),
-L2–L4 look layers, the reserved budget and inspect-reply wake reasons, the
+Projected audio sections and feel, recent human commands, the full owner-tick
+forecast and admission enforcement, L2–L4 look layers, the reserved budget and
+inspect-reply wake reasons, the
 `translation` kind ([#888](https://github.com/tolgraven/tolglow/issues/888)),
 and a catalogue limited per session to the cues that session may use.

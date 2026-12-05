@@ -66,10 +66,10 @@
   {:tick 800 :compact 4000 :full 12000})
 
 (def ^:private compact-budgets
-  "Per-section token budgets of the compact profile: 3,440 in all, leaving
+  "Per-section token budgets of the compact profile: 3,490 in all, leaving
   room for the envelope under the 4,000 cap. `full` triples them."
   {"rig" 800 "catalog" 1000 "goals" 200 "clock" 90 "run" 300 "sched" 250 "audio" 120
-   "signals" 40 "look" 400 "budgets" 100 "humans" 60 "agents" 40 "feedback" 40})
+   "signals" 40 "look" 400 "budgets" 150 "humans" 60 "agents" 40 "feedback" 40})
 
 (defn section-budget
   ([profile section] (section-budget profile section 1.0))
@@ -768,7 +768,7 @@
 ;; Budgets and humans -------------------------------------------------------------------------
 
 (defn budgets-section
-  "A fixed set of fields: never paged."
+  "The frame, schedule and lighting budget summary."
   [model output frame-rate]
   (let [schedule (get model :event-subscribers)
         budget (get-in output [:lighting-budget :global])]
@@ -964,6 +964,29 @@
         (swap! cache assoc slot {:inputs inputs :value value})
         value))))
 
+(defn- wire-forecast-cost [value]
+  ;; The canonical number format has six decimal places and a magnitude cap.
+  ;; A positive value outside that range has no numeric wire estimate.
+  (when (and (finite? value) (< value 1e21) (or (zero? value) (<= 0.0000005 value)))
+    value))
+
+(defn- launch-forecast-section [cache model unit-cost]
+  (let [runs (get-in model [:event-subscribers :runs])
+        empty-forecast {"legend" ["due_beat" "launch_count" "unestimated_event_count" "estimated_cost"]
+                        "scope" "scheduled_agent_launches" "calibration" nil "beats" []}]
+    (if (or (seq runs) unit-cost)
+      (memo cache :launch-forecast [runs (:registry model) (:pages model) (get-in model [:rig :fixtures]) unit-cost]
+            #(let [{:keys [beats unit-cost]} (subscribers/launch-forecast model unit-cost)
+                   cost (wire-forecast-cost (:value unit-cost))
+                   beats (mapv (fn [{:keys [due-beat launch-count unestimated-event-count estimated-cost]}]
+                                 [(if (< (abs due-beat) 1e21) due-beat (str due-beat))
+                                  launch-count unestimated-event-count (when cost (wire-forecast-cost estimated-cost))])
+                               beats)]
+               (cond-> (assoc empty-forecast "beats" beats)
+                 cost (assoc "calibration" {"value" cost "unit" (wire-name (:unit unit-cost))})
+                 (seq beats) (assoc "beats_source" (digest beats)))))
+      empty-forecast)))
+
 (defn- unpaged-slow
   "A slow section before paging, computed once per input identity for every
   profile and for `inspect`."
@@ -1016,12 +1039,13 @@
 
 (defn- document-source
   "Scale-independent projections for one read of one committed state."
-  [cache {:keys [state frame-rate] :as input} profile {:keys [session salt]}]
+  [cache {:keys [state frame-rate launch-unit-cost] :as input} profile {:keys [session salt]}]
   (when-not (profiles profile) (throw (ex-info "Unknown observation profile" {:profile profile})))
   (let [model (:model state)
         ;; Without the store's salt, aliases are salted once per cache.
         salt (or salt (::salt (swap! cache update ::salt #(or % (str (UUID/randomUUID))))))
-        reader {:session session :salt salt}]
+        reader {:session session :salt salt}
+        budgets (budgets-section model (:output state) frame-rate)]
     {:id (identity-of input)
      :model model
      :holds (prepare-humans (humans-section model))
@@ -1031,7 +1055,8 @@
                 "audio" (audio-section model)
                 "signals" {}
                 "look" (state-look cache state profile)
-                "budgets" (budgets-section model (:output state) frame-rate)
+                "budgets" (cond-> budgets
+                            (not= :tick profile) (assoc "forecast" (launch-forecast-section cache model launch-unit-cost)))
                 "agents" {}
                 "feedback" []}}))
 
@@ -1042,6 +1067,8 @@
                     (update "run" fit "run")
                     (update "sched" fit "sched")
                     (update "look" fit "look")
+                    (update "budgets" fit-tables [["forecast" "beats"]]
+                            (* 3 (section-budget profile "budgets" scale)))
                     (assoc "humans" (fit-humans profile scale holds)))
         blocks (into (sorted-map) (map (fn [[s b]] [s (:digest b)])) slow)
         content (digest {"blocks" blocks "sections" dynamic})]

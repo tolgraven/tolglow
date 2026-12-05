@@ -13,6 +13,7 @@
             [tolglow.agents :as agents]
             [tolglow.agents.venue :as venue]
             [tolglow.automation.red-show :as red-show]
+            [tolglow.demo :as demo]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.human-holds :as holds]
             [tolglow.json-schema :as schema]
@@ -577,8 +578,16 @@
           (testing (str profile " snapshot")
             (is (<= (tokens snap) (ao/caps profile)) (str (tokens snap)))
             (is (empty? (schema-errors snap)))
-            (when-not (= :tick profile)
-              (is (true? (get-in snap ["rig" "fixtures" "more"]))))
+            (if (= :tick profile)
+              (is (nil? (get-in snap ["budgets" "forecast"])))
+              (let [forecast (get-in snap ["budgets" "forecast"])
+                    beats (get forecast "beats")]
+                (is (true? (get-in snap ["rig" "fixtures" "more"])))
+                (is (true? (get forecast "more")))
+                (is (= 240 (get forecast "beats_total")))
+                (is (seq beats))
+                (is (= (map #(* 4.0 (+ 200 %)) (range (count beats))) (map first beats)))
+                (is (every? #(nil? (peek %)) beats))))
             (is (true? (get-in snap ["sched" "more"])))
             (is (= 240 (get-in snap ["sched" "upcoming_total"]))))
           (loop [i 20 base (get snap "token")]
@@ -593,6 +602,18 @@
           (is (= 10 (count (get page "rows"))))
           (is (= "event-239" (get-in page ["rows" 9 1])))
           (is (= (get (show/agent-observation rt {:profile :compact :session "page-check"}) "blocks") (get page "blocks")))))
+      (testing "a move beyond the inline rows changes the forecast source digest"
+        (let [opts {:profile :compact :session "forecast-tail"}
+              path ["budgets" "forecast"]
+              before (show/agent-observation rt opts)]
+          (is (= :accepted (:status (submit! rt 700.0 :command {:op :schedule/move :event-id "event-239"
+                                                                 :source {:adapter :agent :session-id "planner"}
+                                                                 :at {:bar 450}}))))
+          (let [after (show/agent-observation rt (assoc opts :base (get before "token")))
+                forecast (get-in (ao/apply-delta (ao/sections-of before) after) path)]
+            (is (= "delta" (get after "kind")))
+            (is (= (get-in before (conj path "beats")) (get forecast "beats")))
+            (is (not= (get-in before (conj path "beats_source")) (get forecast "beats_source"))))))
       (finally (show/stop! rt)))))
 
 (deftest observation-uses-the-canonical-descriptor-and-role-groups
@@ -1084,6 +1105,52 @@
                                   :headers {"host" "localhost" "origin" "http://localhost"}})))
             "read-only"))
       (finally (show/stop! rt)))))
+
+(deftest scheduled-launch-forecast-continues-across-repl-and-studio
+  (let [model (-> (demo/model)
+                  (assoc-in [:registry :effects :forecast-dimmer]
+                            {:id :forecast-dimmer :version 1 :targets [:head-1]
+                             :outputs {:dimmer {:op :const :value 0.5}}})
+                  (assoc-in [:registry :cues :forecast-preview]
+                            {:id :forecast-preview :version 1 :effect-id :forecast-dimmer}))
+        new-runtime #(runtime {:model model :launch-unit-cost %})
+        agent {:adapter :agent :session-id "forecast-planner"}
+        post {:op :schedule/post :source agent
+              :events [{:id "wash-a" :op :cue/launch :cue-id :forecast-preview :at {:beat 40.5}}
+                       {:id "wash-b" :op :cue/launch :cue-id :forecast-preview :at {:beat 40.5}}
+                       {:id "sweep" :op :cue/launch :cue-id :sweep :at {:beat 40.5}}]}
+        opts {:profile :compact :session "forecast"}
+        path ["budgets" "forecast"]]
+    (doseq [[calibration wire-value] [[nil nil]
+                                      [{:value 0.2 :unit :milliseconds :provenance {:fixture "synthetic-test-coefficient"}} 0.2]
+                                      [{:value 1e22 :unit :milliseconds} nil]]]
+      (let [rt (new-runtime calibration)]
+        (try
+          (show/tick! rt 0.0)
+          (is (= :accepted (:status (submit! rt 25.0 :command post))))
+          (let [app (studio/handler rt)
+                get! (fn [query] (app {:request-method :get :uri "/api/agent/observation" :query-string query
+                                       :headers {"host" "localhost" "accept" "application/json"}}))
+                reply (get! "profile=compact&session=forecast&launch-unit-cost=0&unit=milliseconds")
+                body (json/read-str (:body reply))
+                forecast (get-in body path)
+                repl (show/launch-forecast rt)]
+            (is (= 200 (:status reply)))
+            (is (empty? (schema-errors body)))
+            (is (= forecast (get-in (wire (show/agent-observation rt opts)) path)))
+            (is (= [[40.5 2 1 (when wire-value (* 2 wire-value))]] (get forecast "beats")))
+            (is (= (when wire-value {"value" wire-value "unit" "milliseconds"}) (get forecast "calibration")))
+            (is (= calibration (:unit-cost repl)))
+            (is (not (str/includes? (:body reply) "synthetic-test-coefficient")))
+            (is (= :accepted (:status (submit! rt 50.0 :command
+                                                {:op :schedule/move :source agent :event-id "wash-b" :at {:beat 44}}))))
+            (let [delta (json/read-str (:body (get! (str "profile=compact&session=forecast&base=" (get body "token")))))
+                  after (get-in (ao/apply-delta (ao/sections-of body) delta) path)]
+              (is (= "delta" (get delta "kind")))
+              (is (= [[40.5 1 1 wire-value] [44 1 0 wire-value]] (get after "beats")))
+              (is (not= (get forecast "beats_source") (get after "beats_source")))
+              (is (= after (get-in (wire (show/agent-observation rt opts)) path)))))
+          (finally (show/stop! rt)))))))
 
 ;; Observed IDs at the action boundary (#923) -----------------------------------------------------
 
