@@ -10,6 +10,8 @@ The capped arm admits the first eight agent events and returns 56 individual `:o
 
 Across two posts, the first five and then the first three of the next 59 are admitted. The second post returns the other 56 refusals. An operator's attempt to move a separate agent event from beat 6.0 into the full line receives `:over-budget`. It stays pending at beat 6.0 and fires there. The disallowed events from the beat-4 posts do not remain queued. The post receipts retain all 56 decisions even when the shared recent list rolls over.
 
+The final product commit `3a31bffa0e8c7ff93fbcb716c115a8b5a387adba` repeated the capture after the Studio operator control and dense-clock correction landed on the branch. All 16 sampled frames across the five arms matched the earlier `504f987c` run. The paced distributions below were measured on `504f987c`. [Final capture](budget-functional-final.edn) · [Comparison script](verify-final-functional.clj)
+
 ## Paced owner ticks
 
 **The capped arm reached 34.73 ms at p99, so the 25 ms wall-time acceptance remains open.** It exceeded 25 ms on two of 120 due ticks. The arm with the cap disabled exceeded 25 ms on 14 of 120. Both arms compiled zero programs on the due tick. [Tolglow revision used for both arms](https://github.com/tolgraven/tolglow/commit/504f987c299422b8c818c5fee5d71efa1bbd5d1b)
