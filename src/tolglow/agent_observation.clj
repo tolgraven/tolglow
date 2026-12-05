@@ -1521,13 +1521,9 @@
                     (map (fn [i] [(get-in i [:definition :params]) (:params i)]) (vals (:instances model)))))))
 
 (defn- wire-forms
-  "[real wire] for every ID of `kind` in `model`. A :selector (an event's
-  `select.ids`) may name a running instance, a cue or an effect, in that
-  order of preference."
+  "[real wire] for every ID of `kind` in `model`."
   [model kind context]
-  (case kind
-    :selector (mapcat #(wire-forms model % context) [:instance :cue :effect])
-    :param
+  (if (= :param kind)
     (distinct (mapcat (fn [[schemas params]]
                         (let [names {:param (param-names schemas params)}]
                           (map (fn [k] [k (wid names :param k)]) (distinct (concat (keys schemas) (keys params))))))
@@ -1555,6 +1551,26 @@
 
 (defn- op-name [op] (when (or (string? op) (keyword? op)) (str/lower-case (wire-name op))))
 
+(defn- resolve-id-from [forms-for kind value context]
+  (let [text (when (nameable? value) (wire-name value))
+        forms (when text
+                (if (= :selector kind)
+                  (mapcat #(forms-for % context) [:instance :cue :effect])
+                  (forms-for kind context)))
+        by-wire (distinct (keep (fn [[real wire]] (when (or (= wire text) (and (observed-id? text) (= text (tagged-id real)))) real))
+                                forms))
+        by-name (distinct (keep (fn [[real]] (when (= text (sort-name real)) real)) forms))]
+    (cond
+      (nil? text) {:id value}
+      (= 1 (count by-wire)) {:id (first by-wire)}
+      (seq by-wire) {:reason :ambiguous-id}
+      ;; The show's own name for an ID (also a real ID that looks like a digest).
+      (= 1 (count by-name)) {:id (first by-name)}
+      (seq by-name) {:reason :ambiguous-id}
+      (observed-id? value) {:reason :unknown-id}
+      (and (= :selector kind) (instance-ops (op-name (:op context)))) {:reason :unknown-id}
+      :else {:id value})))
+
 (defn resolve-id
   "The real ID that the wire ID `value` names among the IDs of `kind` (:cue,
   :effect, :instance, :selector, :fixture, :group, :event or :param) in the
@@ -1575,21 +1591,21 @@
   the command's own validation."
   ([model kind value] (resolve-id model kind value {}))
   ([model kind value context]
-   (let [text (when (or (string? value) (keyword? value) (integer? value)) (wire-name value))
-         forms (when text (wire-forms model kind context))
-         by-wire (distinct (keep (fn [[real wire]] (when (or (= wire text) (and (observed-id? text) (= text (tagged-id real)))) real))
-                                 forms))
-         by-name (distinct (keep (fn [[real]] (when (= text (sort-name real)) real)) forms))]
-     (cond
-       (nil? text) {:id value}
-       (= 1 (count by-wire)) {:id (first by-wire)}
-       (seq by-wire) {:reason :ambiguous-id}
-       ;; The show's own name for an ID (also a real ID that looks like a digest).
-       (= 1 (count by-name)) {:id (first by-name)}
-       (seq by-name) {:reason :ambiguous-id}
-       (observed-id? value) {:reason :unknown-id}
-       (and (= :selector kind) (instance-ops (op-name (:op context)))) {:reason :unknown-id}
-       :else {:id value}))))
+   (resolve-id-from (partial wire-forms model) kind value context)))
+
+(defn- reference-resolver
+  "Reuse each kind's candidate pairs in one reference walk over `model`.
+  Parameter candidates still come from the context of the current item."
+  [model]
+  (let [by-kind (volatile! {})]
+    (partial resolve-id-from
+             (fn [kind context]
+               (if (= :param kind)
+                 (wire-forms model kind context)
+                 (or (get @by-kind kind)
+                     (let [forms (vec (wire-forms model kind context))]
+                       (vswap! by-kind assoc kind forms)
+                       forms)))))))
 
 ;; Declared reference paths ---------------------------------------------------------------------------
 ;;
@@ -1695,22 +1711,22 @@
 
 (defn- resolve-dest
   "An `<instance>/<param>` destination string with each part resolved."
-  [model text]
+  [resolve-reference text]
   (if-let [[_ inst param] (and (string? text) (re-matches #"(.+)/([^/]+)" text))]
     (if (= "var" inst) {:id text}
-      (let [i (resolve-id model :instance inst)]
+      (let [i (resolve-reference :instance inst {})]
         (if (:reason i) i
-          (let [p (if (= "opacity" param) {:id param} (resolve-id model :param param {:instance-id (:id i)}))]
+          (let [p (if (= "opacity" param) {:id param} (resolve-reference :param param {:instance-id (:id i)}))]
             (if (:reason p) p {:id (str (:id i) "/" (sort-name (:id p)))})))))
     {:id text}))
 
 (defn- resolve-field
   "Resolve `field` [path kind] inside `item`. Returns [item errors]."
-  [model basis item item-path [path kind]]
+  [model resolve-reference basis item item-path [path kind]]
   (let [kind (if (fn? kind) (kind item) kind)
         one (fn [x p context]
               (let [text (when (or (string? x) (keyword? x) (integer? x)) (wire-name x))
-                    result (if (= :dest kind) (resolve-dest model x) (resolve-id model kind x context))
+                    result (if (= :dest kind) (resolve-dest resolve-reference x) (resolve-reference kind x context))
                     result (if (and basis text) (check-basis basis text result) result)]
                 (if (:reason result) [x [(id-error p kind text (:reason result))]] [(:id result) []])))
         walk (fn walk [node [step & more] p]
@@ -1732,11 +1748,12 @@
 
 (defn- resolve-items
   "Resolve `fields` in every item `item-path` leads to from `data`."
-  [model basis data item-path fields]
+  [model resolve-reference basis data item-path fields]
   (letfn [(walk [node [step & more] p]
             (cond
               (nil? step) (reduce (fn [[item errors] field]
-                                    (let [[item' errs] (resolve-field model basis item p field)] [item' (into errors errs)]))
+                                    (let [[item' errs] (resolve-field model resolve-reference basis item p field)]
+                                      [item' (into errors errs)]))
                                   [node []] fields)
               (= :* step) (if (vector? node)
                             (let [rs (map-indexed (fn [i x] (walk x more (conj p i))) node)]
@@ -1765,9 +1782,10 @@
     (if stale
       {:value data :errors [{:path basis-path :kind :observation :reason :stale-basis :id basis
                              :message (str "The observation basis " basis " " stale)}]}
-      (let [basis (when (and doc (seq spec)) {:seen (observed-digests doc)})]
+      (let [basis (when (and doc (seq spec)) {:seen (observed-digests doc)})
+            resolve-reference (reference-resolver model)]
         (reduce (fn [{:keys [value errors]} [item-path fields]]
-                  (let [[v errs] (resolve-items model basis value item-path fields)]
+                  (let [[v errs] (resolve-items model resolve-reference basis value item-path fields)]
                     {:value v :errors (into errors errs)}))
                 {:value data :errors []} spec)))))
 
