@@ -1123,6 +1123,7 @@
         path ["budgets" "forecast"]]
     (doseq [[calibration wire-value] [[nil nil]
                                       [{:value 0.2 :unit :milliseconds :provenance {:fixture "synthetic-test-coefficient"}} 0.2]
+                                      [{:value 0.0000005 :unit :milliseconds} nil]
                                       [{:value 1e22 :unit :milliseconds} nil]]]
       (let [rt (new-runtime calibration)]
         (try

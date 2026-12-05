@@ -967,8 +967,10 @@
 (defn- wire-forecast-cost [value]
   ;; The canonical number format has six decimal places and a magnitude cap.
   ;; A positive value outside that range has no numeric wire estimate.
-  (when (and (finite? value) (< value 1e21) (or (zero? value) (<= 0.0000005 value)))
-    value))
+  (when (finite? value)
+    (let [encoded (format-number value)]
+      (when-not (or (= "null" encoded) (and (= "0" encoded) (pos? value)))
+        value))))
 
 (defn- launch-forecast-section [cache model unit-cost]
   (let [runs (get-in model [:event-subscribers :runs])
