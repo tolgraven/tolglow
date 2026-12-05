@@ -449,17 +449,26 @@ Reordering preserves byte size, and every NFC-stable scalar in the pinned
 normalizer uses at most the bytes in its canonical decomposition. These bounds
 can page rows that would fit if counted with the tokenizer directly.
 
-The cap is then checked on the encoded envelope. A delta over its cap is sent
-as a snapshot (`wake: ["overflow"]`); a snapshot over its cap is paged again
-with budgets scaled by 0.7, and below a fifth of the budgets with every
-pageable table cut to nothing. Fixed paging metadata can exceed a scaled
-section budget. A snapshot whose slow blocks still exceed the profile cap
-sends those blocks by digest, as for `have`, with wake `overflow`. The reader
-can recover the tables with `inspect`. If that envelope exceeds the cap, the
-observation is refused.
+The encoded envelope uses the research estimate of UTF-8 bytes divided by
+three. For `tick` snapshots, paging also targets 800 estimated tokens when
+each ASCII digit counts as a whole token. This adds two bytes of weight per
+digit before dividing by three. The runtime ID and token reserve the same
+weight for each hexadecimal character so regenerated identifiers cannot
+change the page for the same show state. The sizing pass reserves the
+longest snapshot wake and selects the same `tick` sections for a snapshot
+or delta. Applying a delta to its base reconstructs those sections. Both
+calculations are estimates. Section budgets and the cap check on emitted
+deltas continue to use the byte estimate.
 
-The profile caps and remaining section budgets still use the research
-estimate of UTF-8 bytes divided by three.
+If a delta exceeds the byte cap, the reader can receive a snapshot with
+wake `overflow`. A snapshot over its sizing target retries with budgets
+scaled by 0.7, and below a fifth of the budgets with every pageable table
+cut to nothing. Fixed paging metadata can exceed a scaled section budget.
+At that floor, `tick` returns a snapshot with its slow blocks by digest if it
+meets the byte cap, even if the digit-weighted estimate still exceeds its
+target. Compact and full can send their slow blocks by digest, as for `have`,
+with wake `overflow`. The reader can recover the tables with `inspect`.
+A snapshot is refused if even its smallest envelope exceeds the byte cap.
 
 A ramp has either an `end_beat` on the musical clock or an `end_ms` on the
 show's millisecond clock. The other value is null.

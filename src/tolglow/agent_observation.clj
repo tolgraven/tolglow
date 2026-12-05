@@ -62,7 +62,7 @@
 (def caps
   "Token caps per profile, enforced on every envelope: a `tick` observation,
   a `compact` or `full` snapshot, and any delta. Tokens are estimated as UTF-8
-  bytes / 3 (number-heavy JSON)."
+  bytes / 3 (number-heavy JSON). Tick snapshot paging also weights digits."
   {:tick 800 :compact 4000 :full 12000})
 
 (def ^:private compact-budgets
@@ -259,11 +259,14 @@
     (.append sb \})
     (.toString sb)))
 
+(defn- text-digest [^String text]
+  (str "sha256:" (subs (sha256-hex text) 0 16)))
+
 (defn digest
   "Content digest of a JSON value: `sha256:` and the first 16 hex digits of
   the SHA-256 of its canonical JSON."
   [value]
-  (str "sha256:" (subs (sha256-hex (canonical-json value)) 0 16)))
+  (text-digest (canonical-json value)))
 
 (defn utf8-size [^String text] (alength (.getBytes text StandardCharsets/UTF_8)))
 
@@ -272,6 +275,22 @@
   number-heavy JSON. Not a tokenizer measurement."
   [text]
   (long (Math/ceil (/ (utf8-size (if (string? text) text (canonical-json text))) 3.0))))
+
+(defn- tick-snapshot-size
+  "UTF-8 bytes with each ASCII digit charged three bytes (one estimated
+  token). In the runtime ID and observation token, reserve a digit for
+  each hexadecimal character so random IDs cannot change the page sizes."
+  [envelope]
+  (let [reserve-digits #(str/replace % #"[0-9A-Fa-f]" "0")
+        ^String text (encode (-> envelope
+                                 (update-in ["id" "runtime"] reserve-digits)
+                                 (update "token" reserve-digits)))]
+    (loop [i 0 size (utf8-size text)]
+      (if (= i (.length text))
+        size
+        (let [character (int (.charAt text i))]
+          (recur (inc i)
+                 (if (and (<= (int \0) character) (<= character (int \9))) (+ size 2) size)))))))
 
 (defn- normalized-byte-bound
   "Upper bound on the byte symbols available to the pinned Qwen tokenizers.
@@ -857,15 +876,16 @@
   pass. A table of k rows encodes to its value without rows (marked `more`
   when paged) plus the first k rows' bytes and k-1 commas, exactly, because
   canonical JSON is context free and a page keeps its rows' order."
-  [value path limit text-size]
-  (let [items (item-sizes (raw-rows (get-in value path) path) text-size)
-        commas (max 0 (dec (count items)))
-        whole (+ (text-size (canonical-json (page-at value path 0 false))) (reduce + 0 items) commas)
-        empty-bytes (text-size (canonical-json (page-at value path 0)))]
-    (when (> whole limit)
-      (loop [k 0 bytes empty-bytes [b & more] items]
-        (let [next-bytes (when b (+ bytes (long b) (if (pos? k) 1 0)))]
-          (if (and next-bytes (<= next-bytes limit)) (recur (inc k) next-bytes more) k))))))
+  ([value path limit text-size]
+   (largest-page value path limit text-size (item-sizes (raw-rows (get-in value path) path) text-size)))
+  ([value path limit text-size items]
+   (let [commas (max 0 (dec (count items)))
+         whole (+ (text-size (canonical-json (page-at value path 0 false))) (reduce + 0 items) commas)
+         empty-bytes (text-size (canonical-json (page-at value path 0)))]
+     (when (> whole limit)
+       (loop [k 0 bytes empty-bytes [b & more] items]
+         (let [next-bytes (when b (+ bytes (long b) (if (pos? k) 1 0)))]
+           (if (and next-bytes (<= next-bytes limit)) (recur (inc k) next-bytes more) k)))))))
 
 (defn- fit-tables [value paths limit]
   (reduce (fn [v path]
@@ -885,16 +905,24 @@
   [profile section scale value]
   (fit-tables value (table-paths section) (* 3 (section-budget profile section scale))))
 
-(defn- fit-humans [profile scale value]
+(defn- prepare-humans [value]
+  (let [rows (get value "holds")]
+    {:value value
+     :size (delay (utf8-size (canonical-json value)))
+     :paged (delay (let [items (mapv canonical-json rows)
+                         source (text-digest (str "[" (str/join "," items) "]"))]
+                     [(assoc value "holds_source" source) (mapv utf8-size items)]))}))
+
+(defn- fit-humans [profile scale {:keys [value size paged]}]
   (let [rows (get value "holds")
         limit (* 3 (section-budget profile "humans" scale))
         max-inline 64]
     (if (or (empty? rows)
-            (and (<= (count rows) max-inline) (<= (utf8-size (canonical-json value)) limit)))
+            (and (<= (count rows) max-inline) (<= @size limit)))
       value
-      (let [value (assoc value "holds_source" (digest rows))
+      (let [[value sizes] @paged
             path ["holds"]
-            n (or (largest-page value path limit utf8-size) (count rows))]
+            n (or (largest-page value path limit utf8-size sizes) (count rows))]
         (page-at value path (min max-inline n))))))
 
 (defn- fit-slow-section [profile section scale unpaged source-digest]
@@ -986,6 +1014,44 @@
   [store state]
   (state-look (:cache store) state :compact))
 
+(defn- document-source
+  "Scale-independent projections for one read of one committed state."
+  [cache {:keys [state frame-rate] :as input} profile {:keys [session salt]}]
+  (when-not (profiles profile) (throw (ex-info "Unknown observation profile" {:profile profile})))
+  (let [model (:model state)
+        ;; Without the store's salt, aliases are salted once per cache.
+        salt (or salt (::salt (swap! cache update ::salt #(or % (str (UUID/randomUUID))))))
+        reader {:session session :salt salt}]
+    {:id (identity-of input)
+     :model model
+     :holds (prepare-humans (humans-section model))
+     :sections {"clock" (clock-section model)
+                "run" (run-section model reader)
+                "sched" (sched-section model reader)
+                "audio" (audio-section model)
+                "signals" {}
+                "look" (state-look cache state profile)
+                "budgets" (budgets-section model (:output state) frame-rate)
+                "agents" {}
+                "feedback" []}}))
+
+(defn- fit-document [cache {:keys [id model sections holds]} profile scale]
+  (let [slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
+        fit (fn [value section] (fit-section profile section scale value))
+        dynamic (-> sections
+                    (update "run" fit "run")
+                    (update "sched" fit "sched")
+                    (update "look" fit "look")
+                    (assoc "humans" (fit-humans profile scale holds)))
+        blocks (into (sorted-map) (map (fn [[s b]] [s (:digest b)])) slow)
+        content (digest {"blocks" blocks "sections" dynamic})]
+    {:profile profile :id id :blocks blocks
+     :slow (into {} (map (fn [[s b]] [s (:value b)])) slow)
+     :page-sources (into {} (map (fn [[s b]] [s (:source-digest b)])) slow)
+     :sections dynamic
+     :digest content
+     :token (str "o-" (subs (digest {"id" id "content" content "profile" (name profile)}) 7))}))
+
 (defn document
   "Project one committed state into the logical observation: identity, block
   digests and every section for `profile`. `input` is {:runtime-id
@@ -996,34 +1062,8 @@
   absent) and :scale (section budgets are
   multiplied by it; default 1)."
   ([cache input profile] (document cache input profile {}))
-  ([cache input profile {:keys [session salt scale] :or {scale 1.0}}]
-   (when-not (profiles profile) (throw (ex-info "Unknown observation profile" {:profile profile})))
-   (let [{:keys [state frame-rate]} input
-         ;; Without the store's salt, aliases are salted once per cache.
-         salt (or salt (::salt (swap! cache update ::salt #(or % (str (UUID/randomUUID))))))
-         model (:model state)
-         output (:output state)
-         slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
-         fit (fn [section value] (fit-section profile section scale value))
-         dynamic {"clock" (clock-section model)
-                  "run" (fit "run" (run-section model {:session session :salt salt}))
-                  "sched" (fit "sched" (sched-section model {:session session :salt salt}))
-                  "audio" (audio-section model)
-                  "signals" {}
-                  "look" (fit "look" (state-look cache state profile))
-                  "budgets" (budgets-section model output frame-rate)
-                  "humans" (fit-humans profile scale (humans-section model))
-                  "agents" {}
-                  "feedback" []}
-         blocks (into (sorted-map) (map (fn [[s b]] [s (:digest b)])) slow)
-         id (identity-of input)
-         content (digest {"blocks" blocks "sections" dynamic})]
-     {:profile profile :id id :blocks blocks
-      :slow (into {} (map (fn [[s b]] [s (:value b)])) slow)
-      :page-sources (into {} (map (fn [[s b]] [s (:source-digest b)])) slow)
-      :sections dynamic
-      :digest content
-      :token (str "o-" (subs (digest {"id" id "content" content "profile" (name profile)}) 7))})))
+  ([cache input profile {:keys [scale] :or {scale 1.0} :as options}]
+   (fit-document cache (document-source cache input profile options) profile scale)))
 
 (defn- bar-of [doc] (get-in doc [:sections "clock" "pos" "bar"]))
 
@@ -1272,45 +1312,67 @@
     (remember state session profile doc token per-session max-sessions)
     state))
 
-(defn- fit-observation [store input {:keys [profile session base prior have wake]}]
-  (let [cap (caps profile)
-        fits? #(<= (estimate-tokens (encode %)) cap)]
-    (loop [scale 1.0]
-      (let [doc (document (:cache store) input profile {:session session :salt (:salt store) :scale scale})
-            operations (when (and prior (same-show? prior doc)) (changes prior doc))
-            delta (when operations
-                    (cond-> (delta-envelope prior doc operations)
-                      (seq wake) (update "wake" #(vec (distinct (concat % wake))))))
-            envelope (if (and delta (fits? delta)) delta
-                       (snapshot-envelope doc [(cond (nil? base) "start"
-                                                     (nil? prior) "resync"
-                                                     (not (same-show? prior doc)) "epoch"
-                                                     :else "overflow")]
-                                          have))]
+(defn- smaller-observation-scale [scale]
+  ;; Below a fifth of the budgets, every pageable table is cut to nothing.
+  (if (< scale 0.2) 0.0 (* scale 0.7)))
+
+(defn- delivery-envelope
+  "Choose a byte-bounded delta or snapshot for one layout. Return nil to
+  retry with smaller section budgets if the layout is above the floor."
+  [doc tick-snapshot {:keys [base prior have wake]} cap floor?]
+  (let [same-basis? (and prior (same-show? prior doc))
+        operations (when same-basis? (changes prior doc))
+        delta (when operations
+                (cond-> (delta-envelope prior doc operations)
+                  (seq wake) (update "wake" #(vec (distinct (concat % wake))))))]
+    (if (and delta (<= (estimate-tokens (encode delta)) cap))
+      delta
+      (let [reason (cond (nil? base) "start"
+                         (nil? prior) "resync"
+                         (not same-basis?) "epoch"
+                         :else "overflow")
+            envelope (if tick-snapshot (assoc tick-snapshot "wake" [reason]) (snapshot-envelope doc [reason] have))
+            tokens (estimate-tokens (encode envelope))]
         (cond
-          (or (identical? envelope delta) (fits? envelope)) [doc envelope]
-          ;; Below a fifth of the budgets, every pageable table is cut to nothing.
-          (pos? scale) (recur (if (< scale 0.2) 0.0 (* scale 0.7)))
-          :else
-          ;; Unpageable parts of the slow blocks (rig types, catalogue
-          ;; parameter maps) can still exceed the cap on a large show.
-          (let [lean (snapshot-envelope doc (vec (distinct (conj (get envelope "wake" []) "overflow"))) (vals (:blocks doc)))]
-            (when-not (fits? lean)
+          (<= tokens cap) envelope
+          floor?
+          ;; At the floor, send slow blocks by digest. The tick snapshot
+          ;; already carries only the digests of slow blocks.
+          (let [lean (if tick-snapshot envelope
+                       (snapshot-envelope doc (vec (distinct [reason "overflow"])) (vals (:blocks doc))))
+                tokens (if tick-snapshot tokens (estimate-tokens (encode lean)))]
+            (when (> tokens cap)
               (throw (ex-info "Observation exceeds its profile cap with every table paged and every block by digest"
-                              {:profile profile :cap cap :tokens (estimate-tokens (encode lean))})))
-            [doc lean]))))))
+                              {:profile (:profile doc) :cap cap :tokens tokens})))
+            lean))))))
+
+(defn- fit-observation [{:keys [cache salt]} input {:keys [profile session] :as options}]
+  (let [cap (caps profile)
+        tick? (= :tick profile)
+        source (document-source cache input profile {:session session :salt salt})]
+    (loop [scale 1.0]
+      (let [doc (fit-document cache source profile scale)
+            ;; Reserve the longest snapshot wake for a shared page layout,
+            ;; independent of the basis or why this observation was requested.
+            tick-snapshot (when tick? (snapshot-envelope doc ["overflow"] nil))
+            floor? (zero? scale)
+            layout-fits? (or floor? (not tick?) (<= (tick-snapshot-size tick-snapshot) (* 3 cap)))]
+        (if-let [envelope (when layout-fits? (delivery-envelope doc tick-snapshot options cap floor?))]
+          [doc envelope]
+          (recur (smaller-observation-scale scale)))))))
 
 (defn observe
   "Project `input` (see `document`) and return the envelope for a consumer
   session whose acknowledged base is `base`: a delta when that session still
   holds the base for the same profile, show and epoch, otherwise a snapshot.
-  Every envelope is held under its profile's token cap: a delta over the cap
-  is replaced by a snapshot (wake `overflow`), and a snapshot over the cap is
-  paged harder, down to every pageable table cut to nothing. A snapshot still
-  over its cap then sends the slow blocks by digest alone, as for `have`
-  (wake gains `overflow`), so a fresh consumer can always observe and reads
-  their tables with `inspect`; only if even that is over the cap is the
-  observation refused. Options: :session
+  Every snapshot and delta is held under its profile's byte estimate cap.
+  An oversized delta can yield a snapshot (wake `overflow`). Snapshots over
+  their sizing target page harder, down to every pageable table cut to
+  nothing. Tick uses a digit-weighted snapshot estimate to select a common
+  layout for snapshots and deltas, and the regular byte cap at the floor.
+  Compact and full snapshots can also
+  send their slow blocks by digest, as for `have` (wake gains `overflow`).
+  Consumers read paged tables with `inspect`. Options: :session
   (a short identifier; without one the reader gets snapshots, nothing is
   kept for it and a :base is refused), :profile (:tick, :compact or :full;
   default :compact), :base (token), :have (block digests the consumer

@@ -4,7 +4,8 @@
   a capture sink. Observations are read with `show/agent-observation` on the
   test thread from committed state, encoded to wire JSON and parsed back
   before they are checked."
-  (:require [clojure.data.json :as json]
+  (:require [afterglow.control.model :as control]
+            [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -1618,6 +1619,84 @@
         (with-redefs [ao/caps (assoc ao/caps :compact 40)]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exceeds its profile cap"
                                 (ao/observe (ao/create-store) input {:session "s"})))))
+      (finally (show/stop! rt)))))
+
+(deftest tick-snapshots-page-digit-heavy-washes-and-keep-a-readable-floor
+  (let [effect {:id :wash :version 1 :category :light
+                :params (zipmap [:level :accent :opacity]
+                                (repeat {:type :number :default 0.1 :bounds [0.0 1.0]}))
+                :outputs {:dimmer {:op :param :key :level}}}
+        model (control/new-show {:show-id :hold-evidence
+                                 :transport {:playing? true :beat 0.0 :bpm 120.0}
+                                 :registry {:effects {:wash effect}
+                                            :cues {:wash {:id :wash :effect-id :wash :version 1}}}
+                                 :rig {:fixtures [{:id :front-wash :universe 1 :address 1 :channels {:dimmer 1}}]}})
+        rt (runtime {:model model :workers 1})
+        opts {:profile :tick :session "five-washes"}
+        cap (ao/caps :tick)
+        weighted-bytes (fn [envelope]
+                         (let [wire (ao/encode envelope)]
+                           (+ (ao/utf8-size wire) (* 2 (count (re-seq #"[0-9]" wire))))))
+        identity-fields ["id" "token" "digest" "blocks"]]
+    (try
+      (show/tick! rt 0.0)
+      (let [ids (mapv (fn [n]
+                        (let [time (+ 800 (* 5 n))
+                              launch (submit! rt time :command {:op :cue/launch :cue-id :wash :source {:adapter :repl}})
+                              id (:instance-id launch)
+                              hold (submit! rt (+ time 2) :command {:op :param/set :instance-id id :param :level
+                                                                    :value 0.35 :source {:adapter :push-3}})]
+                          (is (= [:accepted :accepted] (mapv :status [launch hold])))
+                          id))
+                      (range 1 6))
+            input {:runtime-id (:id rt) :frame-rate (:frame-rate rt) :state @(:state rt)}
+            snapshot-at (fn [scale] (ao/snapshot-envelope (ao/document (atom {}) input :tick {:scale scale}) ["start"] nil))
+            unscaled (snapshot-at 1.0)
+            snap (show/agent-observation rt opts)
+            inline (get-in snap ["run" "rows"])
+            page (show/agent-observation-page rt ["run"] (assoc opts :base (get snap "token") :offset (count inline)))]
+        (is (= 5 (count (:holds (show/schedule rt)))))
+        (is (= 5 (count (get-in unscaled ["run" "rows"]))))
+        (is (<= (tokens unscaled) cap))
+        (is (> (weighted-bytes unscaled) (* 3 cap)))
+        (is (<= (weighted-bytes snap) (* 3 cap)))
+        (is (true? (get-in snap ["run" "more"])))
+        (is (= (select-keys snap identity-fields) (select-keys page identity-fields)))
+        (is (= ids (vec (sort (concat (keys inline) (keys (get page "rows")))))))
+        (is (every? #(empty? (schema-errors %)) [snap page]))
+        (testing "UUID and token digits cannot change the page of an equivalent show"
+          (let [[letters digits] (mapv #(ao/observe (ao/create-store) (assoc input :runtime-id %) opts)
+                                       ["ffffffff-ffff-ffff-ffff-ffffffffffff" "11111111-1111-1111-1111-111111111111"])]
+            (is (not= (get letters "token") (get digits "token")))
+            (is (= (get letters "digest") (get digits "digest") (get snap "digest")))
+            (is (= (get-in letters ["run" "rows"]) (get-in digits ["run" "rows"]) inline))))
+        (testing "the digest-only floor stays readable under the byte cap"
+          (let [floor (snapshot-at 0.0)
+                floor-cap (tokens floor)
+                floor-opts (assoc opts :session "lean-floor")]
+            (is (> (weighted-bytes floor) (* 3 floor-cap)))
+            (with-redefs [ao/caps (assoc ao/caps :tick floor-cap)]
+              (let [lean (show/agent-observation rt floor-opts)
+                    page (show/agent-observation-page rt ["humans" "holds"] (assoc floor-opts :base (get lean "token")))]
+                (is (= floor lean))
+                (is (empty? (get-in lean ["run" "rows"])))
+                (is (empty? (get-in lean ["humans" "holds"])))
+                (is (= (select-keys lean identity-fields) (select-keys page identity-fields)))
+                (is (= 5 (get page "total")))
+                (is (= 5 (count (get page "rows"))))))
+            (with-redefs [ao/caps (assoc ao/caps :tick (dec floor-cap))]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exceeds its profile cap"
+                                    (show/agent-observation rt floor-opts))))))
+        (testing "a small delta reconstructs the same page as a fresh snapshot"
+          (show/tick! rt 830.0)
+          (let [delta (wire (show/agent-observation rt (assoc opts :base (get snap "token"))))
+                fresh (wire (show/agent-observation rt (assoc opts :session "fresh-five-washes")))
+                rebuilt (ao/apply-delta (ao/sections-of (wire snap)) delta)]
+            (is (= "delta" (get delta "kind")))
+            (is (<= (tokens delta) cap))
+            (is (= (ao/sections-of fresh) rebuilt))
+            (is (= (get fresh "digest") (get delta "digest")))
+            (is (= (get delta "digest") (ao/digest {"blocks" (get delta "blocks") "sections" rebuilt}))))))
       (finally (show/stop! rt)))))
 
 (deftest a-ramp-selecting-a-cue-by-its-text-fires-through-the-owner
