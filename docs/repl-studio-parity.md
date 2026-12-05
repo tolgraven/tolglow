@@ -2196,6 +2196,13 @@ The browser shows its session ID. Use it with the displayed profile and token
 in the REPL calls above to continue from the same observation. See the
 [Studio Debug guide](studio-debug.md#agent-observation).
 
+Set the scheduled agent launch limit in **Perform → Live → Goals** under
+**Launches per beat** and choose **Save limit**. The new value appears in
+`(show/agent-launch-limit runtime)`. Change it back with
+`@(show/configure-agent-launch-budget! runtime 8)` and compare the form's
+committed value. **Read delta** in Debug includes the same setting at
+`budgets.sched.agent_launches_per_beat`. [Launch limit](agent-observation.md#scheduled-agent-launch-limit)
+
 To inspect scheduled agent launch costs, choose `compact` or `full`, select
 **Read snapshot**, and choose `budgets` from **Snapshot section**. Match `forecast`
 against the same committed observation in the REPL:

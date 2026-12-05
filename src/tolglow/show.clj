@@ -75,6 +75,7 @@
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.knob-presets :as knob-presets]
             [tolglow.agent-goals :as agent-goals]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.agent-retargets :as retargets]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-scenes :as lighting-scenes]
@@ -358,6 +359,7 @@
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
             :agent-rate-limits (retargets/projection model)
+            :agent-launches-per-beat (launch-budget/setting-value model)
             :operator-history (operator-history/project (:id runtime) model)
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
             :history-command-outcomes (:history-command-outcomes snapshot [])
@@ -802,6 +804,10 @@
                    prefabs/startup
                    (update :rig pixel-layout/prepare-startup)
                    calibration/disarm-restored photometry/disarm fog-scan/disarm)
+         model (cond-> model
+                 (contains? options launch-budget/settings-scope)
+                 (assoc-in [:settings launch-budget/settings-scope] (get options launch-budget/settings-scope)))
+         _ (launch-budget/validate-settings! (get-in model [:settings launch-budget/settings-scope] {}))
          _ (when-not (or (nil? (:effect-log! options)) (ifn? (:effect-log! options)))
              (throw (ex-info "Effect log sink must be callable" {})))
          _ (when-not (boolean? (get options :typed-layers? true))
@@ -1012,6 +1018,8 @@
   :timeline-window sets this runtime's initial timeline zoom in bars or phrases.
   :launch-unit-cost supplies measured time per supported agent launch to the
   REPL and Studio forecast. See launch-forecast for its measurement scope.
+  :agent-launch-budget {:launches-per-beat n} sets the initial model's
+  scheduled agent launch limit. The default is 8. Use :unlimited to disable it.
   :serial-effects? true evaluates effects synchronously on logical ticks.
   :background-compile true compiles the programs of published revisions and
   first launches on an owned worker, off the frame: a revision is adopted,
@@ -2376,11 +2384,21 @@
     :audio-return-configure
     (apply-message model {:type :settings :payload {:scope :audio-returns :values (:config payload)}} time-ms runtime)
     :settings
-    (let [{:keys [scope values]} payload]
+    (let [{:keys [scope source values]} payload]
       (when-not (and (keyword? scope) (map? values) (registry/data? values))
         (throw (ex-info "Settings require a named scope and portable values" {})))
       (when (and (= scope capability-rules/settings-scope) (human-holds/agent-source? (:source payload)))
         (throw (ex-info "Capability substitutions are operator settings" {:code :operator-required})))
+      (when (= scope launch-budget/settings-scope)
+        (let [adapter (:adapter source)]
+          (when-not (or (nil? source) (= :repl adapter)
+                        (and (= :web adapter) (string? (:operator-id authority))))
+            (throw (ex-info "The agent launch budget requires a trusted operator" {:code :operator-required}))))
+        (when (contains? payload :expected-launches-per-beat)
+          (let [current (launch-budget/setting-value model)]
+            (when (not= current (:expected-launches-per-beat payload))
+              (throw (ex-info "The configured limit changed. Edit your value again or use the configured limit."
+                              {:code :stale-agent-launch-budget :current current}))))))
       (when (= scope retargets/settings-scope)
         (when (human-holds/agent-source? (:source payload))
           (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
@@ -2419,6 +2437,7 @@
                     (throw (ex-info "Agents cannot change how long a performer's hold keeps them off a control" {})))
                   (human-holds/validate-settings! settings))
               _ (when (= scope retargets/settings-scope) (retargets/validate-settings! settings))
+              _ (when (= scope launch-budget/settings-scope) (launch-budget/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
               model (cond-> model
@@ -5300,7 +5319,16 @@
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
+             launch-budget? (and (= :settings type) (= launch-budget/settings-scope (:scope payload)))
+             web-launch-budget? (and launch-budget? (= :web (get-in payload [:source :adapter]))
+                                     (string? (:operator-id authority)))
              epoch (get payload :expected-epoch (:epoch before))]
+         (when web-launch-budget?
+           (when-not (launch-budget/valid-limit? (:expected-launches-per-beat payload))
+             (throw (ex-info "Agent launch budget edits need the previously configured limit"
+                             {:code :invalid-agent-launch-budget})))
+           (when-not (and (= epoch (:expected-epoch payload) (:epoch before)) (= (:id runtime) (:runtime-id payload)))
+             (throw (ex-info "The show changed. Reload its launch limit and try again." {:code :stale-epoch}))))
          (when-not (and @(:running runtime) (= epoch (:epoch before))
                         (or (not (#{:photometry :fog-calibration :venue-surface} type)) (and (= epoch (:expected-epoch payload)) (= (:id runtime) (:runtime-id payload))))
                         (or (nil? (:runtime-id payload)) (= (:id runtime) (:runtime-id payload))))
@@ -5359,7 +5387,7 @@
                              :stale-epoch
                              (let [message (cond-> {:type type :payload payload :reply reply :expected-epoch epoch
                                                     :ingress-order (vswap! (:ingress-order runtime) inc)}
-                                             (and (#{:command :import} type) authority) (assoc :authority authority)
+                                             (and authority (or (#{:command :import} type) web-launch-budget?)) (assoc :authority authority)
                                              checkpoint-request (assoc ::checkpoint-request checkpoint-request)
                                              staged-outcome? (assoc ::cue-staging/stream-outcome? true)
                                              (string? receipt-id)
@@ -5434,6 +5462,21 @@
    (case form
      :compact (subscribers/compact-view (:model @(:state runtime)))
      :full (schedule runtime))))
+
+(defn agent-launch-limit
+  "Read the committed limit for scheduled agent launches per beat.
+  A nil result means unlimited. Studio Debug shows the same limit."
+  [runtime]
+  (launch-budget/configured-limit (:model @(:state runtime))))
+
+(defn configure-agent-launch-budget!
+  "Queue a local operator's limit change and return an acknowledgement promise.
+
+    @(configure-agent-launch-budget! runtime 12)
+    @(configure-agent-launch-budget! runtime :unlimited)"
+  [runtime limit]
+  (submit! runtime :settings {:scope launch-budget/settings-scope :values {:launches-per-beat limit}
+                             :source {:adapter :repl}}))
 
 (defn launch-forecast
   "Read committed agent cue launch demand per due beat. This uses the same

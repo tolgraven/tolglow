@@ -135,6 +135,15 @@
     "budgets": {
       "type": "object",
       "properties": {
+        "sched": {
+          "type": "object",
+          "properties": {
+            "agent_launches_per_beat": {
+              "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991,
+              "description": "Configured show-wide limit for scheduled agent launches per due beat. Null means unlimited."
+            }
+          }
+        },
         "forecast": {
           "type": "object",
           "required": ["scope", "calibration", "legend", "beats"],

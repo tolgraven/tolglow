@@ -9,6 +9,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.agent-observation :as ao]
             [tolglow.agents :as agents]
             [tolglow.agents.venue :as venue]
@@ -18,6 +19,7 @@
             [tolglow.human-holds :as holds]
             [tolglow.json-schema :as schema]
             [tolglow.perf.mixed-rig :as mixed]
+            [tolglow.persistence :as persistence]
             [tolglow.rig.geometry :as geometry]
             [tolglow.rig.reference :as reference]
             [tolglow.rig.roles :as roles]
@@ -25,8 +27,9 @@
             [tolglow.signal-tracks :as tracks]
             [tolglow.spatial.targets :as targets]
             [tolglow.studio :as studio]
+            [tolglow.studio.access :as access]
             [tolglow.transit :as transit])
-  (:import [java.io ByteArrayInputStream]
+  (:import [java.io ByteArrayInputStream StringReader]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent CountDownLatch TimeUnit]))
@@ -1104,6 +1107,122 @@
         (is (= 405 (:status (app {:request-method :post :uri "/api/agent/observation"
                                   :headers {"host" "localhost" "origin" "http://localhost"}})))
             "read-only"))
+      (finally (show/stop! rt)))))
+
+(deftest launch-budget-settings-survive-a-show-file-and-default-for-older-files
+  (let [older-model (demo/model)
+        restored (fn [model] (persistence/thaw older-model (persistence/freeze model)))
+        path [:settings :agent-launch-budget :launches-per-beat]]
+    (is (= 8 (launch-budget/configured-limit (restored older-model))))
+    (doseq [[limit effective] [[12 12] [0 0] [:unlimited nil]]]
+      (let [model (restored (assoc-in older-model path limit))]
+        (is (= limit (get-in model path)))
+        (is (= effective (launch-budget/configured-limit model)))))
+    (doseq [invalid [-1 2.5 "unlimited" nil 9007199254740992]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Agent launch budget requires"
+                            (persistence/freeze (assoc-in older-model path invalid)))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Agent launch budget requires"
+                          (runtime {:agent-launch-budget {:typo 12}})))))
+
+(deftest launch-budget-edits-are-local-and-visible-in-the-shared-observation
+  (let [rt (runtime {:model (demo/model) :agent-launch-budget {:launches-per-beat 12}})
+        path ["budgets" "sched" "agent_launches_per_beat"]
+        committed-model #(:model @(:state rt))
+        opts {:profile :compact :session "launch-limit"}]
+    (try
+      (show/tick! rt 0.0)
+      (is (= 12 (show/agent-launch-limit rt)))
+      (doseq [profile [:tick :compact :full]]
+        (let [snapshot (show/agent-observation rt {:profile profile})]
+          (is (= 12 (get-in (wire snapshot) path)))
+          (is (empty? (schema-errors snapshot)))
+          (is (<= (tokens snapshot) (ao/caps profile)))))
+      (doseq [[adapter tick] [[:agent 25.0] [:web 50.0]]]
+        (let [ack (submit! rt tick :settings {:scope :agent-launch-budget
+                                             :source {:adapter adapter :session-id "remote"}
+                                             :values {:launches-per-beat :unlimited}})]
+          (is (= :rejected (:status ack)))
+          (is (= :operator-required (get-in ack [:details :code])))))
+      (is (= 12 (show/agent-launch-limit rt)))
+      (let [reply (show/configure-agent-launch-budget! rt -1)]
+        (show/tick! rt 75.0)
+        (is (= :invalid-agent-launch-budget (get-in @reply [:details :code])))
+        (is (= 12 (show/agent-launch-limit rt))))
+      (let [snapshot (wire (show/agent-observation rt opts))
+            before (ao/stream-marker {:model (committed-model)})
+            reply (show/configure-agent-launch-budget! rt :unlimited)]
+        (show/tick! rt 100.0)
+        (is (= :accepted (:status @reply)))
+        (is (nil? (show/agent-launch-limit rt)))
+        (is (contains? (ao/stream-wakes before (ao/stream-marker {:model (committed-model)}) {}) "sched"))
+        (let [delta (wire (show/agent-observation rt (assoc opts :base (get snapshot "token"))))
+              reconstructed (ao/apply-delta (ao/sections-of snapshot) delta)
+              response ((studio/handler rt) {:request-method :get :uri "/api/agent/observation"
+                                             :query-string "profile=compact&session=studio-debug"
+                                             :headers {"host" "localhost" "accept" "application/json"}})
+              studio-view (json/read-str (:body response))]
+          (is (some #{"sched"} (get delta "wake")))
+          (is (= 200 (:status response)))
+          (is (contains? (get-in studio-view (pop path)) (peek path)))
+          (is (nil? (get-in studio-view path)))
+          (is (= (get-in studio-view (pop path)) (get-in reconstructed (pop path))))))
+      (finally (show/stop! rt)))))
+
+(deftest studio-launch-budget-edits-require-listener-authority-and-the-current-show
+  (let [rt (runtime {:model (demo/model)})
+        app (studio/handler rt)
+        token "test-only-launch-budget-operator-token"
+        signed (access/authenticated app token)
+        login {"authorization" (str "Bearer " token)}
+        media "application/transit+json"
+        path "/api/agent/launch-budget"
+        edit {:runtime-id (:id rt) :expected-epoch 0 :launches-per-beat 3 :expected-launches-per-beat 8}
+        forged (assoc edit ::access/operator-authority {:operator-id "forged"}
+                      :authority {:operator-id "forged"} :source {:adapter :repl :session-id "forged"})
+        request! (fn [handler path payload headers]
+                   (let [response (handler {:request-method :post :uri path
+                                            :headers (merge {"host" "localhost" "content-type" media "accept" media} headers)
+                                            :body (StringReader. (transit/encode payload))})]
+                     (cond-> response
+                       (str/starts-with? (get-in response [:headers "Content-Type"] "") media)
+                       (update :body transit/decode))))
+        apply! (fn [path payload time]
+                 (let [reply (future (request! signed path payload login))
+                       deadline (+ (System/nanoTime) 3000000000)]
+                   (try
+                     (loop []
+                       (cond (realized? reply) @reply
+                             (< (System/nanoTime) deadline) (do (show/tick! rt time) (Thread/sleep 5) (recur))
+                             :else (throw (ex-info "Studio launch-budget request timed out" {}))))
+                     (finally (future-cancel reply)))))]
+    (try
+      (testing "request payloads cannot claim listener authority"
+        (is (= 401 (:status (request! signed path forged {}))))
+        (is (= :operator-required (get-in (request! app path forged {}) [:body :code])))
+        (is (= :operator-required
+               (get-in (apply! "/api/settings" (assoc forged :scope :agent-launch-budget :values {:launches-per-beat 3}) 0)
+                       [:body :details :code])))
+        (is (= 8 (show/agent-launch-limit rt))))
+      (testing "only an authenticated current operator can submit a valid update"
+        (doseq [invalid [(dissoc edit :expected-launches-per-beat) (assoc edit :launches-per-beat 2.5)
+                         (dissoc edit :runtime-id) (dissoc edit :expected-epoch)]]
+          (is (= :invalid-agent-launch-budget (get-in (request! signed path invalid login) [:body :code]))))
+        (doseq [stale [(assoc edit :runtime-id "other-show") (assoc edit :expected-epoch 1)]]
+          (is (= :stale-epoch (get-in (request! signed path stale login) [:body :code]))))
+        (is (= :accepted (get-in (apply! path edit 25) [:body :status])))
+        (is (= 3 (show/agent-launch-limit rt) (:agent-launches-per-beat (show/snapshot rt)))))
+      (testing "the owner refuses a stale browser edit after a local operator's update"
+        (let [reply (show/configure-agent-launch-budget! rt 5)]
+          (show/tick! rt 50)
+          (is (= :accepted (:status @reply))))
+        (is (= {:code :stale-agent-launch-budget :current 5}
+               (get-in (apply! path (assoc edit :expected-launches-per-beat 3 :launches-per-beat :unlimited) 75)
+                       [:body :details])))
+        (is (= 5 (show/agent-launch-limit rt)))
+        (is (= :accepted (get-in (apply! path (assoc edit :expected-launches-per-beat 5 :launches-per-beat :unlimited) 100)
+                                 [:body :status])))
+        (is (nil? (show/agent-launch-limit rt)))
+        (is (= :unlimited (:agent-launches-per-beat (show/snapshot rt)))))
       (finally (show/stop! rt)))))
 
 (deftest scheduled-launch-forecast-continues-across-repl-and-studio

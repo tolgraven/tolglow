@@ -30,6 +30,7 @@
   (:require [clojure.string :as str]
             [tolglow.show.look :as look]
             [tolglow.agent-goals :as goals]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.human-holds :as holds]
             [tolglow.registry :as registry]
@@ -774,7 +775,8 @@
         budget (get-in output [:lighting-budget :global])]
     (cond-> {"frame" {"deadline_ms" (qm (/ 1000.0 (double (or frame-rate 40))))
                       "instances" (count (:instances model))}
-             "sched" {"events" [(count (:runs schedule)) 256] "ramps" [(count (:ramps schedule)) 256] "batch" 64}}
+             "sched" {"events" [(count (:runs schedule)) 256] "ramps" [(count (:ramps schedule)) 256] "batch" 64
+                      "agent_launches_per_beat" (launch-budget/configured-limit model)}}
       (map? budget)
       (assoc "light" (cond-> {}
                        (finite? (:limit-watts budget)) (assoc "limit_w" (qm (:limit-watts budget)))
@@ -1123,7 +1125,8 @@
               "block:catalog" (:registry model)
               "block:goals" (goals/stored model)
               "run" (count (:instances model))
-              "sched" (select-keys (:event-subscribers model) [:runs :ramps :recent])
+              "sched" (assoc (select-keys (:event-subscribers model) [:runs :ramps :recent])
+                             :agent-launches-per-beat (launch-budget/configured-limit model))
               "human" [(human-levels model) held (when held [(holds/grace-bars model) (:meter transport)])]
               "event:transport/set" [transport-generation (select-keys transport [:playing? :source :meter])]}}))
 
@@ -1147,7 +1150,9 @@
     (not= (get-in base [:blocks "catalog"]) (get-in doc [:blocks "catalog"])) (conj "block:catalog")
     (not= (get-in base [:blocks "goals"]) (get-in doc [:blocks "goals"])) (conj "block:goals")
     (not= (set (keys (get-in base [:sections "run" "rows"]))) (set (keys (get-in doc [:sections "run" "rows"])))) (conj "run")
-    (not= (get-in base [:sections "sched"]) (get-in doc [:sections "sched"])) (conj "sched")
+    (or (not= (get-in base [:sections "sched"]) (get-in doc [:sections "sched"]))
+        (not= (get-in base [:sections "budgets" "sched" "agent_launches_per_beat"])
+              (get-in doc [:sections "budgets" "sched" "agent_launches_per_beat"]))) (conj "sched")
     (not= (get-in base [:sections "humans"]) (get-in doc [:sections "humans"])) (conj "human")))
 
 (defn- same-show? [a b]
