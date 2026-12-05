@@ -1,0 +1,10 @@
+{:command-id "730fedfd-57dc-44b8-a797-47cb3483406c",
+ :show-id :main,
+ :epoch 0,
+ :revision 3,
+ :status :accepted,
+ :event-ids ["north-wash" "back-light" "beam-sweep"],
+ :due-beats [240.5 240.5 240.5],
+ :refusals
+ [{:event-id "low-fill", :due-beat 240.5, :reason :over-budget}
+  {:event-id "edge-light", :due-beat 240.5, :reason :over-budget}]}

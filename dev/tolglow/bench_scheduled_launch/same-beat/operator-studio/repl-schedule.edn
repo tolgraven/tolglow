@@ -1,0 +1,34 @@
+{:agent-launches-per-beat 3,
+ :upcoming
+ [{:event-id "north-wash",
+   :label "North wash",
+   :op :cue/launch,
+   :due-beat 240.5}
+  {:event-id "back-light",
+   :label "Back light",
+   :op :cue/launch,
+   :due-beat 240.5}
+  {:event-id "beam-sweep",
+   :label "Beam sweep",
+   :op :cue/launch,
+   :due-beat 240.5}],
+ :recent
+ [{:event-id "low-fill",
+   :status :rejected,
+   :reason :over-budget,
+   :stage :admission,
+   :due-beat 240.5}
+  {:event-id "edge-light",
+   :status :rejected,
+   :reason :over-budget,
+   :stage :admission,
+   :due-beat 240.5}],
+ :forecast
+ {:revision 3,
+  :epoch 0,
+  :unit-cost nil,
+  :beats
+  [{:due-beat 240.5,
+    :launch-count 3,
+    :unestimated-event-count 0,
+    :estimated-cost nil}]}}

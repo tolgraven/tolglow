@@ -1,0 +1,153 @@
+{
+  "schema": "tolglow-agent-obs/1",
+  "kind": "delta",
+  "profile": "compact",
+  "token": "o-b6f9348a2dc785fc",
+  "base": "o-ed1e0704f9e032e6",
+  "digest": "sha256:6368112127c24a19",
+  "id": {
+    "epoch": 0,
+    "frame": 430,
+    "gen": 0,
+    "rev": 3,
+    "runtime": "df928499-596e-49c6-96ef-6aa0b8d8b92e",
+    "show": "main"
+  },
+  "blocks": {
+    "catalog": "sha256:842e253453c03488",
+    "goals": "sha256:4f53cda18c2baa0c",
+    "rig": "sha256:2af75c2ac92e8724"
+  },
+  "wake": [
+    "grid:bar",
+    "sched"
+  ],
+  "changes": [
+    [
+      "set",
+      [
+        "budgets",
+        "forecast",
+        "beats"
+      ],
+      [
+        [
+          240.5,
+          3,
+          0,
+          null
+        ]
+      ]
+    ],
+    [
+      "set",
+      [
+        "budgets",
+        "forecast",
+        "beats_source"
+      ],
+      "sha256:acbaa98e0062e9a1"
+    ],
+    [
+      "set",
+      [
+        "budgets",
+        "sched",
+        "events"
+      ],
+      [
+        3,
+        256
+      ]
+    ],
+    [
+      "set",
+      [
+        "clock",
+        "beat"
+      ],
+      29.681
+    ],
+    [
+      "set",
+      [
+        "clock",
+        "next",
+        "bar"
+      ],
+      32
+    ],
+    [
+      "set",
+      [
+        "clock",
+        "pos",
+        "bar"
+      ],
+      7
+    ],
+    [
+      "set",
+      [
+        "clock",
+        "pos",
+        "beat"
+      ],
+      1.681
+    ],
+    [
+      "set",
+      [
+        "look",
+        "frame"
+      ],
+      430
+    ],
+    [
+      "set",
+      [
+        "sched",
+        "recent"
+      ],
+      [
+        [
+          "low-fill",
+          "rejected",
+          "over-budget"
+        ],
+        [
+          "edge-light",
+          "rejected",
+          "over-budget"
+        ]
+      ]
+    ],
+    [
+      "set",
+      [
+        "sched",
+        "upcoming"
+      ],
+      [
+        [
+          240.5,
+          "north-wash",
+          "cue/launch",
+          "agent:ad6a392"
+        ],
+        [
+          240.5,
+          "back-light",
+          "cue/launch",
+          "agent:ad6a392"
+        ],
+        [
+          240.5,
+          "beam-sweep",
+          "cue/launch",
+          "agent:ad6a392"
+        ]
+      ]
+    ]
+  ]
+}

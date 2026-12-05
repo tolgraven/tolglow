@@ -1,0 +1,134 @@
+{
+  "beat": 32.780862108,
+  "bpm": 120,
+  "playing?": true,
+  "meter": {
+    "beats-per-bar": 4,
+    "bars-per-phrase": 4
+  },
+  "upcoming": [
+    {
+      "origin": "scheduled",
+      "steps": 1,
+      "label": "North wash",
+      "anchor": "absolute",
+      "event-id": "north-wash",
+      "select": {
+        "ids": [
+          "north-wash"
+        ],
+        "pick": "first"
+      },
+      "posted-beat": 28.830860884,
+      "posting-id": 1,
+      "due-beat": 240.5,
+      "source": {
+        "adapter": "agent",
+        "session-id": "capture-agent",
+        "run-id": "capture-run"
+      },
+      "category": "cue",
+      "op": "cue/launch",
+      "at": {
+        "beat": 240.5
+      },
+      "step": 0
+    },
+    {
+      "origin": "scheduled",
+      "steps": 1,
+      "label": "Back light",
+      "anchor": "absolute",
+      "event-id": "back-light",
+      "select": {
+        "ids": [
+          "back-light"
+        ],
+        "pick": "first"
+      },
+      "posted-beat": 28.830860884,
+      "posting-id": 2,
+      "due-beat": 240.5,
+      "source": {
+        "adapter": "agent",
+        "session-id": "capture-agent",
+        "run-id": "capture-run"
+      },
+      "category": "cue",
+      "op": "cue/launch",
+      "at": {
+        "beat": 240.5
+      },
+      "step": 0
+    },
+    {
+      "origin": "scheduled",
+      "steps": 1,
+      "label": "Beam sweep",
+      "anchor": "absolute",
+      "event-id": "beam-sweep",
+      "select": {
+        "ids": [
+          "beam-sweep"
+        ],
+        "pick": "first"
+      },
+      "posted-beat": 28.830860884,
+      "posting-id": 3,
+      "due-beat": 240.5,
+      "source": {
+        "adapter": "agent",
+        "session-id": "capture-agent",
+        "run-id": "capture-run"
+      },
+      "category": "cue",
+      "op": "cue/launch",
+      "at": {
+        "beat": 240.5
+      },
+      "step": 0
+    }
+  ],
+  "ramps": [],
+  "recent": [
+    {
+      "label": "Low fill",
+      "at-beat": 28.830860884,
+      "time-ms": 14415.430442,
+      "event-id": "low-fill",
+      "status": "rejected",
+      "scheduled-due-beat": 240.5,
+      "posting-id": 4,
+      "due-beat": 240.5,
+      "source": {
+        "adapter": "agent",
+        "session-id": "capture-agent",
+        "run-id": "capture-run"
+      },
+      "reason": "over-budget",
+      "category": "cue",
+      "op": "cue/launch",
+      "stage": "admission"
+    },
+    {
+      "label": "Edge light",
+      "at-beat": 28.830860884,
+      "time-ms": 14415.430442,
+      "event-id": "edge-light",
+      "status": "rejected",
+      "scheduled-due-beat": 240.5,
+      "posting-id": 5,
+      "due-beat": 240.5,
+      "source": {
+        "adapter": "agent",
+        "session-id": "capture-agent",
+        "run-id": "capture-run"
+      },
+      "reason": "over-budget",
+      "category": "cue",
+      "op": "cue/launch",
+      "stage": "admission"
+    }
+  ],
+  "holds": []
+}

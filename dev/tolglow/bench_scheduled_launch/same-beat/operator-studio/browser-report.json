@@ -1,0 +1,13 @@
+{
+  "chromium": "156.0.8078.79",
+  "view": "1200 × 820",
+  "output": "preview",
+  "assetHashes": {
+    "/studio/js/main.js": "60b931b77ba40bed3e1995655aed1a2c56e885690c38871bfa0f4fa8e6753b97",
+    "/studio/compute/runtime/transport.js": "ec53ac7cba3d73c3d0410720eabde676df7da0203b5ef1921f424ee22706ed69",
+    "/studio/agent-goals.css": "db1db7e08d25f6300232a9767e7842e290929339a337e44cada185bc75ac1f3e"
+  },
+  "beforeToken": "o-ed1e0704f9e032e6",
+  "deltaToken": "o-b6f9348a2dc785fc",
+  "afterToken": "o-c756c77a7758dae7"
+}

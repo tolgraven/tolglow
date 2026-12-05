@@ -1,0 +1,98 @@
+{
+  "budgets": {
+    "forecast": {
+      "beats": [
+        [
+          240.5,
+          3,
+          0,
+          null
+        ]
+      ],
+      "beats_source": "sha256:acbaa98e0062e9a1",
+      "calibration": null,
+      "legend": [
+        "due_beat",
+        "launch_count",
+        "unestimated_event_count",
+        "estimated_cost"
+      ],
+      "scope": "scheduled_agent_launches"
+    },
+    "frame": {
+      "deadline_ms": 25,
+      "instances": 0
+    },
+    "sched": {
+      "agent_launches_per_beat": 3,
+      "batch": 64,
+      "events": [
+        3,
+        256
+      ],
+      "ramps": [
+        0,
+        256
+      ]
+    }
+  },
+  "sched": {
+    "legend": {
+      "ramps": [
+        "id",
+        "dest",
+        "progress",
+        "value",
+        "to",
+        "end_beat",
+        "owner",
+        "end_ms"
+      ],
+      "recent": [
+        "id",
+        "status",
+        "reason",
+        "code"
+      ],
+      "upcoming": [
+        "due_beat",
+        "id",
+        "op",
+        "owner"
+      ]
+    },
+    "ramps": [],
+    "recent": [
+      [
+        "low-fill",
+        "rejected",
+        "over-budget"
+      ],
+      [
+        "edge-light",
+        "rejected",
+        "over-budget"
+      ]
+    ],
+    "upcoming": [
+      [
+        240.5,
+        "north-wash",
+        "cue/launch",
+        "agent:ad6a392"
+      ],
+      [
+        240.5,
+        "back-light",
+        "cue/launch",
+        "agent:ad6a392"
+      ],
+      [
+        240.5,
+        "beam-sweep",
+        "cue/launch",
+        "agent:ad6a392"
+      ]
+    ]
+  }
+}
