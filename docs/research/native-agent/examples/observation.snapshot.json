@@ -161,8 +161,8 @@
       "scope": "scheduled_agent_launches",
       "calibration": null,
       "legend": ["due_beat", "launch_count", "unestimated_event_count", "estimated_cost"],
-      "beats": [[144.0, 2, 1, null]],
-      "beats_source": "sha256:e3eff34012adbde1"
+      "beats": [[144.0, 0, 1, null]],
+      "beats_source": "sha256:b47ba5f9a5f98bed"
     }
   },
   "humans": {
