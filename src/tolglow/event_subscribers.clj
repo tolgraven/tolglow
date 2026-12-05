@@ -1688,7 +1688,7 @@
                               (take-while #(<= (:due-beat %) beat) runs))]
       (if (seq refused)
         [(reduce #(record-budget-refusal %1 %2 :playback now) model refused)
-         (remove (into #{} (map :id) refused) runs)]
+         (remove (comp (into #{} (map :id) refused) :id) runs)]
         [model runs]))
     [model runs]))
 
