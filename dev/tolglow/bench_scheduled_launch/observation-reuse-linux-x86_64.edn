@@ -1,0 +1,537 @@
+{:recorded-at "2026-12-05T01:25:33.127714282Z",
+ :product-revision "4f19a912c0651ba64723439237a155370f19607a",
+ :machine
+ {:jvm-max-heap-bytes 805306368,
+  :arch "amd64",
+  :jvm-processors 4,
+  :os-version "6.18.64",
+  :java "21.0.13+9-1-deb13u2-Debian",
+  :jvm "OpenJDK 64-Bit Server VM",
+  :cgroup-cpu-max "400000 100000",
+  :jvm-args
+  ["-Djava.awt.headless=true"
+   "-Djava.io.tmpdir=/tmp/tolglow-830-perf/tmp"
+   "-XX:ActiveProcessorCount=4"
+   "-XX:+UseG1GC"
+   "-Xms768m"
+   "-Xmx768m"],
+  :os "Linux",
+  :cpu-model "INTEL(R) XEON(R) PLATINUM 8573C"},
+ :scheduled-total 18,
+ :warmup-pairs 35,
+ :fixture {:pixels 2048, :moving-heads 64, :sink nil},
+ :samples
+ [{:wall-and-caller-cpu-unit :microseconds,
+   :calls-after-commit {:forecast 24, :explicit-fixture-lookup 24},
+   :singleton-selectors 1,
+   :forecast
+   {"legend"
+    ["due_beat"
+     "launch_count"
+     "unestimated_event_count"
+     "estimated_cost"],
+    "scope" "scheduled_agent_launches",
+    "calibration" {"value" 675.615375, "unit" "microseconds"},
+    "beats" [[200.0 5 0 3378.0768749999997] [201.0 13 0 8782.999875]],
+    "beats_source" "sha256:4bbb923513d76c46"},
+   :timed-paired-wall-delta
+   {:p50 952.176,
+    :p95 16852.84,
+    :p99 43898.994,
+    :min -57652.028,
+    :max 102658.869,
+    :mean 1948.3641600000014},
+   :timed-after-commit
+   {:wall
+    {:p50 13918.6,
+     :p95 45722.953,
+     :p99 64290.013,
+     :min 7612.832,
+     :max 111007.686,
+     :mean 18844.378790000002},
+    :caller-cpu
+    {:p50 13855.372,
+     :p95 39390.697,
+     :p99 45613.961,
+     :min 7620.456,
+     :max 55770.616,
+     :mean 16706.271519999995}},
+   :calls-on-same-state {:forecast 0, :explicit-fixture-lookup 0},
+   :timed-same-state
+   {:wall
+    {:p50 12217.819,
+     :p95 40397.239,
+     :p99 89489.81,
+     :min 6428.393,
+     :max 108719.138,
+     :mean 16896.014629999998},
+    :caller-cpu
+    {:p50 12228.237,
+     :p95 40405.266,
+     :p99 89486.681,
+     :min 6434.594,
+     :max 102834.618,
+     :mean 16506.219560000005}},
+   :pairs-for-count 24,
+   :timed-pairs 100,
+   :raw-timing-ns
+   [{:same-state {:wall-ns 89489810, :cpu-ns 89486681},
+     :after-commit {:wall-ns 55758610, :cpu-ns 55770616}}
+    {:same-state {:wall-ns 11823527, :cpu-ns 11832203},
+     :after-commit {:wall-ns 14924974, :cpu-ns 14933372}}
+    {:same-state {:wall-ns 50461938, :cpu-ns 50470351},
+     :after-commit {:wall-ns 39381274, :cpu-ns 39390697}}
+    {:same-state {:wall-ns 36971682, :cpu-ns 36979789},
+     :after-commit {:wall-ns 23257572, :cpu-ns 23265448}}
+    {:same-state {:wall-ns 14533543, :cpu-ns 14540997},
+     :after-commit {:wall-ns 18383677, :cpu-ns 18258471}}
+    {:same-state {:wall-ns 40397239, :cpu-ns 40405266},
+     :after-commit {:wall-ns 41015396, :cpu-ns 41024643}}
+    {:same-state {:wall-ns 55723560, :cpu-ns 55407538},
+     :after-commit {:wall-ns 45722953, :cpu-ns 45613961}}
+    {:same-state {:wall-ns 32053366, :cpu-ns 32061321},
+     :after-commit {:wall-ns 35529134, :cpu-ns 35182005}}
+    {:same-state {:wall-ns 108719138, :cpu-ns 102834618},
+     :after-commit {:wall-ns 51067110, :cpu-ns 42885536}}
+    {:same-state {:wall-ns 20530872, :cpu-ns 20540054},
+     :after-commit {:wall-ns 35853061, :cpu-ns 22950986}}
+    {:same-state {:wall-ns 20573416, :cpu-ns 20524685},
+     :after-commit {:wall-ns 64290013, :cpu-ns 42948756}}
+    {:same-state {:wall-ns 8560462, :cpu-ns 8568496},
+     :after-commit {:wall-ns 14623953, :cpu-ns 14636830}}
+    {:same-state {:wall-ns 13210668, :cpu-ns 13219848},
+     :after-commit {:wall-ns 9403474, :cpu-ns 9413209}}
+    {:same-state {:wall-ns 14902645, :cpu-ns 14229757},
+     :after-commit {:wall-ns 14643113, :cpu-ns 14329070}}
+    {:same-state {:wall-ns 23382491, :cpu-ns 23023968},
+     :after-commit {:wall-ns 40235331, :cpu-ns 31318690}}
+    {:same-state {:wall-ns 31905319, :cpu-ns 31827441},
+     :after-commit {:wall-ns 27011459, :cpu-ns 27020859}}
+    {:same-state {:wall-ns 42833398, :cpu-ns 41496632},
+     :after-commit {:wall-ns 15374889, :cpu-ns 15355615}}
+    {:same-state {:wall-ns 8348817, :cpu-ns 8357139},
+     :after-commit {:wall-ns 111007686, :cpu-ns 25088009}}
+    {:same-state {:wall-ns 10606100, :cpu-ns 10615191},
+     :after-commit {:wall-ns 8070423, :cpu-ns 8077370}}
+    {:same-state {:wall-ns 31391751, :cpu-ns 31399578},
+     :after-commit {:wall-ns 27700597, :cpu-ns 27634113}}
+    {:same-state {:wall-ns 8297819, :cpu-ns 8305257},
+     :after-commit {:wall-ns 31886866, :cpu-ns 31888153}}
+    {:same-state {:wall-ns 21973030, :cpu-ns 21980523},
+     :after-commit {:wall-ns 8945507, :cpu-ns 8954152}}
+    {:same-state {:wall-ns 18388132, :cpu-ns 18395564},
+     :after-commit {:wall-ns 22350588, :cpu-ns 22360961}}
+    {:same-state {:wall-ns 28828866, :cpu-ns 28000794},
+     :after-commit {:wall-ns 16197810, :cpu-ns 16207427}}
+    {:same-state {:wall-ns 16517039, :cpu-ns 16523559},
+     :after-commit {:wall-ns 32957119, :cpu-ns 32558269}}
+    {:same-state {:wall-ns 11942832, :cpu-ns 11949589},
+     :after-commit {:wall-ns 13705417, :cpu-ns 13713714}}
+    {:same-state {:wall-ns 11013456, :cpu-ns 10915977},
+     :after-commit {:wall-ns 14496971, :cpu-ns 14475663}}
+    {:same-state {:wall-ns 11739235, :cpu-ns 11747729},
+     :after-commit {:wall-ns 23807216, :cpu-ns 20741377}}
+    {:same-state {:wall-ns 30288460, :cpu-ns 16730662},
+     :after-commit {:wall-ns 13611779, :cpu-ns 13651969}}
+    {:same-state {:wall-ns 12081677, :cpu-ns 12228237},
+     :after-commit {:wall-ns 21070604, :cpu-ns 20916727}}
+    {:same-state {:wall-ns 11400810, :cpu-ns 11406894},
+     :after-commit {:wall-ns 12967661, :cpu-ns 12974760}}
+    {:same-state {:wall-ns 12589431, :cpu-ns 12563343},
+     :after-commit {:wall-ns 16806954, :cpu-ns 16815656}}
+    {:same-state {:wall-ns 22411985, :cpu-ns 13569326},
+     :after-commit {:wall-ns 14124923, :cpu-ns 14133169}}
+    {:same-state {:wall-ns 18051225, :cpu-ns 18057496},
+     :after-commit {:wall-ns 13918600, :cpu-ns 13916850}}
+    {:same-state {:wall-ns 8865631, :cpu-ns 8871884},
+     :after-commit {:wall-ns 18062627, :cpu-ns 18020015}}
+    {:same-state {:wall-ns 8293098, :cpu-ns 8298863},
+     :after-commit {:wall-ns 14886118, :cpu-ns 14892172}}
+    {:same-state {:wall-ns 8392647, :cpu-ns 8308695},
+     :after-commit {:wall-ns 18233442, :cpu-ns 18240943}}
+    {:same-state {:wall-ns 15330581, :cpu-ns 15336479},
+     :after-commit {:wall-ns 9623063, :cpu-ns 9630749}}
+    {:same-state {:wall-ns 7032347, :cpu-ns 7036812},
+     :after-commit {:wall-ns 9696376, :cpu-ns 9704163}}
+    {:same-state {:wall-ns 18147590, :cpu-ns 18153292},
+     :after-commit {:wall-ns 17994174, :cpu-ns 17344972}}
+    {:same-state {:wall-ns 17279421, :cpu-ns 15331704},
+     :after-commit {:wall-ns 13044816, :cpu-ns 13051393}}
+    {:same-state {:wall-ns 12217819, :cpu-ns 12223309},
+     :after-commit {:wall-ns 23633992, :cpu-ns 23529844}}
+    {:same-state {:wall-ns 12527251, :cpu-ns 12532219},
+     :after-commit {:wall-ns 56426245, :cpu-ns 20273148}}
+    {:same-state {:wall-ns 18986426, :cpu-ns 18993372},
+     :after-commit {:wall-ns 13537956, :cpu-ns 13544980}}
+    {:same-state {:wall-ns 31117929, :cpu-ns 31123882},
+     :after-commit {:wall-ns 17373522, :cpu-ns 17269110}}
+    {:same-state {:wall-ns 19088347, :cpu-ns 19081128},
+     :after-commit {:wall-ns 13706135, :cpu-ns 13713515}}
+    {:same-state {:wall-ns 11755082, :cpu-ns 11761029},
+     :after-commit {:wall-ns 13575381, :cpu-ns 13582950}}
+    {:same-state {:wall-ns 12085711, :cpu-ns 12091763},
+     :after-commit {:wall-ns 24937531, :cpu-ns 24945899}}
+    {:same-state {:wall-ns 13450531, :cpu-ns 13423914},
+     :after-commit {:wall-ns 15853420, :cpu-ns 15861532}}
+    {:same-state {:wall-ns 14282120, :cpu-ns 14288298},
+     :after-commit {:wall-ns 12098980, :cpu-ns 12105156}}
+    {:same-state {:wall-ns 16928494, :cpu-ns 16934677},
+     :after-commit {:wall-ns 13281005, :cpu-ns 13292240}}
+    {:same-state {:wall-ns 16084190, :cpu-ns 16090395},
+     :after-commit {:wall-ns 13848401, :cpu-ns 13855372}}
+    {:same-state {:wall-ns 13074041, :cpu-ns 12661117},
+     :after-commit {:wall-ns 20663462, :cpu-ns 20502504}}
+    {:same-state {:wall-ns 13849511, :cpu-ns 13855807},
+     :after-commit {:wall-ns 13600929, :cpu-ns 13634219}}
+    {:same-state {:wall-ns 18702936, :cpu-ns 18708067},
+     :after-commit {:wall-ns 10700500, :cpu-ns 10706253}}
+    {:same-state {:wall-ns 9246781, :cpu-ns 9252527},
+     :after-commit {:wall-ns 8043051, :cpu-ns 8048007}}
+    {:same-state {:wall-ns 6907933, :cpu-ns 6877498},
+     :after-commit {:wall-ns 7975883, :cpu-ns 7981022}}
+    {:same-state {:wall-ns 6837022, :cpu-ns 6842433},
+     :after-commit {:wall-ns 8192454, :cpu-ns 8199871}}
+    {:same-state {:wall-ns 11323834, :cpu-ns 11329371},
+     :after-commit {:wall-ns 9266100, :cpu-ns 9274667}}
+    {:same-state {:wall-ns 7921837, :cpu-ns 7927207},
+     :after-commit {:wall-ns 7773750, :cpu-ns 7780572}}
+    {:same-state {:wall-ns 6943458, :cpu-ns 6948879},
+     :after-commit {:wall-ns 8919201, :cpu-ns 8887172}}
+    {:same-state {:wall-ns 7175018, :cpu-ns 7180608},
+     :after-commit {:wall-ns 7942622, :cpu-ns 7950013}}
+    {:same-state {:wall-ns 6765128, :cpu-ns 6770540},
+     :after-commit {:wall-ns 7691584, :cpu-ns 7697506}}
+    {:same-state {:wall-ns 6911890, :cpu-ns 6905944},
+     :after-commit {:wall-ns 13166184, :cpu-ns 13173970}}
+    {:same-state {:wall-ns 9224814, :cpu-ns 9189627},
+     :after-commit {:wall-ns 9670431, :cpu-ns 9706461}}
+    {:same-state {:wall-ns 7724841, :cpu-ns 7729495},
+     :after-commit {:wall-ns 8633286, :cpu-ns 8639923}}
+    {:same-state {:wall-ns 7965713, :cpu-ns 7971813},
+     :after-commit {:wall-ns 7716186, :cpu-ns 7722148}}
+    {:same-state {:wall-ns 6829586, :cpu-ns 6835793},
+     :after-commit {:wall-ns 45128021, :cpu-ns 10769802}}
+    {:same-state {:wall-ns 12898088, :cpu-ns 12902866},
+     :after-commit {:wall-ns 11137613, :cpu-ns 10531844}}
+    {:same-state {:wall-ns 7517073, :cpu-ns 7522859},
+     :after-commit {:wall-ns 8636876, :cpu-ns 8644021}}
+    {:same-state {:wall-ns 7229189, :cpu-ns 7199026},
+     :after-commit {:wall-ns 13685559, :cpu-ns 13629576}}
+    {:same-state {:wall-ns 11858678, :cpu-ns 11865065},
+     :after-commit {:wall-ns 7612832, :cpu-ns 7620456}}
+    {:same-state {:wall-ns 6428393, :cpu-ns 6434594},
+     :after-commit {:wall-ns 9579529, :cpu-ns 9587646}}
+    {:same-state {:wall-ns 7989409, :cpu-ns 7995293},
+     :after-commit {:wall-ns 12878159, :cpu-ns 12887341}}
+    {:same-state {:wall-ns 13820380, :cpu-ns 13818697},
+     :after-commit {:wall-ns 14310246, :cpu-ns 14319198}}
+    {:same-state {:wall-ns 17002040, :cpu-ns 13290182},
+     :after-commit {:wall-ns 20171976, :cpu-ns 20151885}}
+    {:same-state {:wall-ns 12030687, :cpu-ns 11858726},
+     :after-commit {:wall-ns 12912559, :cpu-ns 12919671}}
+    {:same-state {:wall-ns 13957425, :cpu-ns 13964425},
+     :after-commit {:wall-ns 12671551, :cpu-ns 12601515}}
+    {:same-state {:wall-ns 9569788, :cpu-ns 9549893},
+     :after-commit {:wall-ns 15638004, :cpu-ns 15713695}}
+    {:same-state {:wall-ns 13617636, :cpu-ns 13624339},
+     :after-commit {:wall-ns 14686946, :cpu-ns 14696107}}
+    {:same-state {:wall-ns 13335822, :cpu-ns 13343009},
+     :after-commit {:wall-ns 12516292, :cpu-ns 12473978}}
+    {:same-state {:wall-ns 11527716, :cpu-ns 11534653},
+     :after-commit {:wall-ns 14740535, :cpu-ns 14655029}}
+    {:same-state {:wall-ns 10400406, :cpu-ns 10407256},
+     :after-commit {:wall-ns 13014492, :cpu-ns 13021739}}
+    {:same-state {:wall-ns 13637485, :cpu-ns 13643953},
+     :after-commit {:wall-ns 12352478, :cpu-ns 12359731}}
+    {:same-state {:wall-ns 9934436, :cpu-ns 9940580},
+     :after-commit {:wall-ns 14717764, :cpu-ns 14724514}}
+    {:same-state {:wall-ns 11860826, :cpu-ns 11867845},
+     :after-commit {:wall-ns 12813002, :cpu-ns 12707804}}
+    {:same-state {:wall-ns 11654455, :cpu-ns 11659596},
+     :after-commit {:wall-ns 14872700, :cpu-ns 14880681}}
+    {:same-state {:wall-ns 11622760, :cpu-ns 11629565},
+     :after-commit {:wall-ns 12629516, :cpu-ns 12579332}}
+    {:same-state {:wall-ns 12896331, :cpu-ns 12902430},
+     :after-commit {:wall-ns 12375959, :cpu-ns 12383862}}
+    {:same-state {:wall-ns 11333821, :cpu-ns 11340435},
+     :after-commit {:wall-ns 15439358, :cpu-ns 15488725}}
+    {:same-state {:wall-ns 12104935, :cpu-ns 12112353},
+     :after-commit {:wall-ns 12646321, :cpu-ns 12654591}}
+    {:same-state {:wall-ns 14439307, :cpu-ns 14341824},
+     :after-commit {:wall-ns 11578224, :cpu-ns 11584986}}
+    {:same-state {:wall-ns 11708374, :cpu-ns 11713817},
+     :after-commit {:wall-ns 13815177, :cpu-ns 13822947}}
+    {:same-state {:wall-ns 12132990, :cpu-ns 12170087},
+     :after-commit {:wall-ns 15512236, :cpu-ns 15518748}}
+    {:same-state {:wall-ns 12059654, :cpu-ns 11795488},
+     :after-commit {:wall-ns 14520218, :cpu-ns 14526124}}
+    {:same-state {:wall-ns 13765331, :cpu-ns 13106276},
+     :after-commit {:wall-ns 12242876, :cpu-ns 12248961}}
+    {:same-state {:wall-ns 11673487, :cpu-ns 11626296},
+     :after-commit {:wall-ns 14723369, :cpu-ns 14729148}}
+    {:same-state {:wall-ns 13004019, :cpu-ns 13008960},
+     :after-commit {:wall-ns 15558803, :cpu-ns 15564085}}
+    {:same-state {:wall-ns 13359064, :cpu-ns 13363845},
+     :after-commit {:wall-ns 11706476, :cpu-ns 11714415}}
+    {:same-state {:wall-ns 12018161, :cpu-ns 12022779},
+     :after-commit {:wall-ns 7740691, :cpu-ns 7745431}}],
+   :input-identities-after-tick
+   {{:schedule false, :registry true, :pages true, :fixtures true} 24},
+   :system-load-average [2.29345703125 2.35009765625]}
+  {:wall-and-caller-cpu-unit :microseconds,
+   :calls-after-commit {:forecast 24, :explicit-fixture-lookup 432},
+   :singleton-selectors 18,
+   :forecast
+   {"legend"
+    ["due_beat"
+     "launch_count"
+     "unestimated_event_count"
+     "estimated_cost"],
+    "scope" "scheduled_agent_launches",
+    "calibration" {"value" 675.615375, "unit" "microseconds"},
+    "beats" [[200.0 5 0 3378.0768749999997] [201.0 13 0 8782.999875]],
+    "beats_source" "sha256:4bbb923513d76c46"},
+   :timed-paired-wall-delta
+   {:p50 4155.717,
+    :p95 13757.795,
+    :p99 37547.291,
+    :min -48995.282,
+    :max 38859.567,
+    :mean 4561.3279},
+   :timed-after-commit
+   {:wall
+    {:p50 11391.338,
+     :p95 21960.611,
+     :p99 45096.704,
+     :min 9177.003,
+     :max 47559.551,
+     :mean 13235.945109999999},
+    :caller-cpu
+    {:p50 11366.529,
+     :p95 19322.274,
+     :p99 21942.397,
+     :min 9182.203,
+     :max 23012.009,
+     :mean 12175.841179999998}},
+   :calls-on-same-state {:forecast 0, :explicit-fixture-lookup 0},
+   :timed-same-state
+   {:wall
+    {:p50 7366.153,
+     :p95 11518.122,
+     :p99 39525.631,
+     :min 5597.213,
+     :max 60630.4,
+     :mean 8674.617210000002},
+    :caller-cpu
+    {:p50 7317.848,
+     :p95 10580.624,
+     :p99 16247.765,
+     :min 5600.759,
+     :max 60628.766,
+     :mean 8166.1309399999955}},
+   :pairs-for-count 24,
+   :timed-pairs 100,
+   :raw-timing-ns
+   [{:same-state {:wall-ns 39525631, :cpu-ns 6560494},
+     :after-commit {:wall-ns 10645002, :cpu-ns 10651039}}
+    {:same-state {:wall-ns 8314577, :cpu-ns 8318889},
+     :after-commit {:wall-ns 17787368, :cpu-ns 17792498}}
+    {:same-state {:wall-ns 11518122, :cpu-ns 11522165},
+     :after-commit {:wall-ns 13418643, :cpu-ns 13423759}}
+    {:same-state {:wall-ns 8028009, :cpu-ns 8031219},
+     :after-commit {:wall-ns 19695501, :cpu-ns 19701564}}
+    {:same-state {:wall-ns 10575812, :cpu-ns 10580624},
+     :after-commit {:wall-ns 10910064, :cpu-ns 10916475}}
+    {:same-state {:wall-ns 8164343, :cpu-ns 8168698},
+     :after-commit {:wall-ns 17869945, :cpu-ns 17875959}}
+    {:same-state {:wall-ns 60630400, :cpu-ns 60628766},
+     :after-commit {:wall-ns 11635118, :cpu-ns 11639172}}
+    {:same-state {:wall-ns 8094678, :cpu-ns 8098107},
+     :after-commit {:wall-ns 13242475, :cpu-ns 13248480}}
+    {:same-state {:wall-ns 6713908, :cpu-ns 6718018},
+     :after-commit {:wall-ns 23599270, :cpu-ns 18959254}}
+    {:same-state {:wall-ns 9512033, :cpu-ns 9516547},
+     :after-commit {:wall-ns 10706446, :cpu-ns 10712323}}
+    {:same-state {:wall-ns 6538371, :cpu-ns 6542793},
+     :after-commit {:wall-ns 11267113, :cpu-ns 11272391}}
+    {:same-state {:wall-ns 7783676, :cpu-ns 7788107},
+     :after-commit {:wall-ns 11480917, :cpu-ns 11464558}}
+    {:same-state {:wall-ns 6930327, :cpu-ns 6934772},
+     :after-commit {:wall-ns 9947571, :cpu-ns 9955539}}
+    {:same-state {:wall-ns 5870449, :cpu-ns 5874786},
+     :after-commit {:wall-ns 10974191, :cpu-ns 10979936}}
+    {:same-state {:wall-ns 9081090, :cpu-ns 9085487},
+     :after-commit {:wall-ns 23006548, :cpu-ns 23012009}}
+    {:same-state {:wall-ns 7996018, :cpu-ns 8000677},
+     :after-commit {:wall-ns 10775054, :cpu-ns 10647975}}
+    {:same-state {:wall-ns 7244757, :cpu-ns 7249170},
+     :after-commit {:wall-ns 11967674, :cpu-ns 11973679}}
+    {:same-state {:wall-ns 7366153, :cpu-ns 7370392},
+     :after-commit {:wall-ns 11183045, :cpu-ns 11189199}}
+    {:same-state {:wall-ns 6825936, :cpu-ns 6830159},
+     :after-commit {:wall-ns 14574684, :cpu-ns 14580411}}
+    {:same-state {:wall-ns 7226663, :cpu-ns 7231254},
+     :after-commit {:wall-ns 12523929, :cpu-ns 12530129}}
+    {:same-state {:wall-ns 7438467, :cpu-ns 7442975},
+     :after-commit {:wall-ns 12785485, :cpu-ns 12792047}}
+    {:same-state {:wall-ns 8194799, :cpu-ns 8176752},
+     :after-commit {:wall-ns 10412299, :cpu-ns 10417591}}
+    {:same-state {:wall-ns 8699984, :cpu-ns 8704093},
+     :after-commit {:wall-ns 47559551, :cpu-ns 10977451}}
+    {:same-state {:wall-ns 6999367, :cpu-ns 7003764},
+     :after-commit {:wall-ns 12562429, :cpu-ns 12567178}}
+    {:same-state {:wall-ns 6587014, :cpu-ns 6591075},
+     :after-commit {:wall-ns 10182472, :cpu-ns 10187705}}
+    {:same-state {:wall-ns 6108492, :cpu-ns 6112650},
+     :after-commit {:wall-ns 9717924, :cpu-ns 9722883}}
+    {:same-state {:wall-ns 6400413, :cpu-ns 6404613},
+     :after-commit {:wall-ns 10698599, :cpu-ns 10703913}}
+    {:same-state {:wall-ns 8472216, :cpu-ns 8477001},
+     :after-commit {:wall-ns 10112550, :cpu-ns 10118155}}
+    {:same-state {:wall-ns 6936152, :cpu-ns 6940190},
+     :after-commit {:wall-ns 12862921, :cpu-ns 12869113}}
+    {:same-state {:wall-ns 6968678, :cpu-ns 6972918},
+     :after-commit {:wall-ns 10095083, :cpu-ns 10077535}}
+    {:same-state {:wall-ns 7622389, :cpu-ns 7626461},
+     :after-commit {:wall-ns 10912140, :cpu-ns 10917898}}
+    {:same-state {:wall-ns 6694427, :cpu-ns 6698544},
+     :after-commit {:wall-ns 12372186, :cpu-ns 12378047}}
+    {:same-state {:wall-ns 6512529, :cpu-ns 6516377},
+     :after-commit {:wall-ns 12021226, :cpu-ns 12027215}}
+    {:same-state {:wall-ns 6288602, :cpu-ns 6292984},
+     :after-commit {:wall-ns 11360972, :cpu-ns 11366529}}
+    {:same-state {:wall-ns 6349811, :cpu-ns 6354251},
+     :after-commit {:wall-ns 11252933, :cpu-ns 11259001}}
+    {:same-state {:wall-ns 5758964, :cpu-ns 5763181},
+     :after-commit {:wall-ns 19516759, :cpu-ns 19522342}}
+    {:same-state {:wall-ns 16243186, :cpu-ns 16247765},
+     :after-commit {:wall-ns 21960611, :cpu-ns 21942397}}
+    {:same-state {:wall-ns 14128080, :cpu-ns 14129539},
+     :after-commit {:wall-ns 12116903, :cpu-ns 12101248}}
+    {:same-state {:wall-ns 7936561, :cpu-ns 7940650},
+     :after-commit {:wall-ns 10879940, :cpu-ns 10884413}}
+    {:same-state {:wall-ns 6596448, :cpu-ns 6600964},
+     :after-commit {:wall-ns 10571065, :cpu-ns 10577028}}
+    {:same-state {:wall-ns 6275021, :cpu-ns 6279333},
+     :after-commit {:wall-ns 10157064, :cpu-ns 10163504}}
+    {:same-state {:wall-ns 7367665, :cpu-ns 7371553},
+     :after-commit {:wall-ns 12709959, :cpu-ns 12715663}}
+    {:same-state {:wall-ns 7024169, :cpu-ns 7028126},
+     :after-commit {:wall-ns 11093742, :cpu-ns 11099410}}
+    {:same-state {:wall-ns 7268438, :cpu-ns 7264233},
+     :after-commit {:wall-ns 11439930, :cpu-ns 11446014}}
+    {:same-state {:wall-ns 8269129, :cpu-ns 8273156},
+     :after-commit {:wall-ns 14777092, :cpu-ns 13993798}}
+    {:same-state {:wall-ns 6517725, :cpu-ns 6521768},
+     :after-commit {:wall-ns 44065016, :cpu-ns 12534054}}
+    {:same-state {:wall-ns 8580297, :cpu-ns 8585031},
+     :after-commit {:wall-ns 14821837, :cpu-ns 14827335}}
+    {:same-state {:wall-ns 6928423, :cpu-ns 6932713},
+     :after-commit {:wall-ns 13489153, :cpu-ns 13565673}}
+    {:same-state {:wall-ns 7913799, :cpu-ns 7917457},
+     :after-commit {:wall-ns 12238619, :cpu-ns 12243655}}
+    {:same-state {:wall-ns 6126510, :cpu-ns 6129766},
+     :after-commit {:wall-ns 11604753, :cpu-ns 11334912}}
+    {:same-state {:wall-ns 6863918, :cpu-ns 6868207},
+     :after-commit {:wall-ns 9558279, :cpu-ns 9563577}}
+    {:same-state {:wall-ns 7107716, :cpu-ns 7111792},
+     :after-commit {:wall-ns 11955602, :cpu-ns 11960882}}
+    {:same-state {:wall-ns 7134393, :cpu-ns 7138282},
+     :after-commit {:wall-ns 11578061, :cpu-ns 11583514}}
+    {:same-state {:wall-ns 9255950, :cpu-ns 9260169},
+     :after-commit {:wall-ns 15030434, :cpu-ns 15037040}}
+    {:same-state {:wall-ns 7676950, :cpu-ns 7681368},
+     :after-commit {:wall-ns 9216179, :cpu-ns 9222192}}
+    {:same-state {:wall-ns 5867417, :cpu-ns 5871768},
+     :after-commit {:wall-ns 11293925, :cpu-ns 11261001}}
+    {:same-state {:wall-ns 7076886, :cpu-ns 7081008},
+     :after-commit {:wall-ns 11942469, :cpu-ns 11948519}}
+    {:same-state {:wall-ns 6875135, :cpu-ns 6879144},
+     :after-commit {:wall-ns 9692649, :cpu-ns 9698291}}
+    {:same-state {:wall-ns 7716325, :cpu-ns 7720762},
+     :after-commit {:wall-ns 11328359, :cpu-ns 11334386}}
+    {:same-state {:wall-ns 7577820, :cpu-ns 7581916},
+     :after-commit {:wall-ns 10409314, :cpu-ns 10414855}}
+    {:same-state {:wall-ns 7459816, :cpu-ns 7464057},
+     :after-commit {:wall-ns 11615533, :cpu-ns 11620531}}
+    {:same-state {:wall-ns 6601867, :cpu-ns 6606473},
+     :after-commit {:wall-ns 13089693, :cpu-ns 13095262}}
+    {:same-state {:wall-ns 7318471, :cpu-ns 7321875},
+     :after-commit {:wall-ns 10423146, :cpu-ns 10428406}}
+    {:same-state {:wall-ns 5597213, :cpu-ns 5600759},
+     :after-commit {:wall-ns 13395961, :cpu-ns 13400934}}
+    {:same-state {:wall-ns 7252955, :cpu-ns 7257307},
+     :after-commit {:wall-ns 10689383, :cpu-ns 10694363}}
+    {:same-state {:wall-ns 7505404, :cpu-ns 7510196},
+     :after-commit {:wall-ns 11576980, :cpu-ns 11584280}}
+    {:same-state {:wall-ns 8097428, :cpu-ns 8101901},
+     :after-commit {:wall-ns 13172643, :cpu-ns 13177163}}
+    {:same-state {:wall-ns 7384766, :cpu-ns 7388935},
+     :after-commit {:wall-ns 19994831, :cpu-ns 20001365}}
+    {:same-state {:wall-ns 11511757, :cpu-ns 11516005},
+     :after-commit {:wall-ns 45096704, :cpu-ns 12449878}}
+    {:same-state {:wall-ns 7263080, :cpu-ns 7266560},
+     :after-commit {:wall-ns 9461636, :cpu-ns 9468335}}
+    {:same-state {:wall-ns 6709605, :cpu-ns 6713667},
+     :after-commit {:wall-ns 10426423, :cpu-ns 10430678}}
+    {:same-state {:wall-ns 7410001, :cpu-ns 7414274},
+     :after-commit {:wall-ns 12188016, :cpu-ns 12192928}}
+    {:same-state {:wall-ns 10004841, :cpu-ns 10009253},
+     :after-commit {:wall-ns 9177003, :cpu-ns 9182203}}
+    {:same-state {:wall-ns 7403161, :cpu-ns 7407288},
+     :after-commit {:wall-ns 10884712, :cpu-ns 10890451}}
+    {:same-state {:wall-ns 8233126, :cpu-ns 8236906},
+     :after-commit {:wall-ns 9863327, :cpu-ns 9982421}}
+    {:same-state {:wall-ns 6686921, :cpu-ns 6691306},
+     :after-commit {:wall-ns 12978855, :cpu-ns 12984320}}
+    {:same-state {:wall-ns 7213882, :cpu-ns 7218276},
+     :after-commit {:wall-ns 12412567, :cpu-ns 12417799}}
+    {:same-state {:wall-ns 6487575, :cpu-ns 6491478},
+     :after-commit {:wall-ns 10349937, :cpu-ns 10355766}}
+    {:same-state {:wall-ns 6055084, :cpu-ns 6059417},
+     :after-commit {:wall-ns 10322688, :cpu-ns 10349006}}
+    {:same-state {:wall-ns 6655131, :cpu-ns 6659272},
+     :after-commit {:wall-ns 11368808, :cpu-ns 11374981}}
+    {:same-state {:wall-ns 8253453, :cpu-ns 8250678},
+     :after-commit {:wall-ns 11439192, :cpu-ns 11445257}}
+    {:same-state {:wall-ns 8247637, :cpu-ns 8252223},
+     :after-commit {:wall-ns 11491190, :cpu-ns 11496838}}
+    {:same-state {:wall-ns 9622456, :cpu-ns 9505374},
+     :after-commit {:wall-ns 11538977, :cpu-ns 11542993}}
+    {:same-state {:wall-ns 9640929, :cpu-ns 9645169},
+     :after-commit {:wall-ns 9718549, :cpu-ns 9724843}}
+    {:same-state {:wall-ns 6386407, :cpu-ns 6390911},
+     :after-commit {:wall-ns 10737212, :cpu-ns 10742624}}
+    {:same-state {:wall-ns 8433075, :cpu-ns 8437486},
+     :after-commit {:wall-ns 11099537, :cpu-ns 11105615}}
+    {:same-state {:wall-ns 7034589, :cpu-ns 7039052},
+     :after-commit {:wall-ns 10979011, :cpu-ns 10984273}}
+    {:same-state {:wall-ns 8242698, :cpu-ns 8246923},
+     :after-commit {:wall-ns 10784761, :cpu-ns 10790281}}
+    {:same-state {:wall-ns 6450670, :cpu-ns 6455170},
+     :after-commit {:wall-ns 12061147, :cpu-ns 12066550}}
+    {:same-state {:wall-ns 7761271, :cpu-ns 7765740},
+     :after-commit {:wall-ns 10057403, :cpu-ns 10155839}}
+    {:same-state {:wall-ns 8253779, :cpu-ns 8159995},
+     :after-commit {:wall-ns 12082291, :cpu-ns 12087839}}
+    {:same-state {:wall-ns 6034181, :cpu-ns 6038619},
+     :after-commit {:wall-ns 10490144, :cpu-ns 10497150}}
+    {:same-state {:wall-ns 25042756, :cpu-ns 7011280},
+     :after-commit {:wall-ns 13045808, :cpu-ns 13051372}}
+    {:same-state {:wall-ns 9048140, :cpu-ns 9051565},
+     :after-commit {:wall-ns 10495878, :cpu-ns 10500997}}
+    {:same-state {:wall-ns 6460372, :cpu-ns 6464442},
+     :after-commit {:wall-ns 10652953, :cpu-ns 10658899}}
+    {:same-state {:wall-ns 6265836, :cpu-ns 6270130},
+     :after-commit {:wall-ns 9663361, :cpu-ns 9669603}}
+    {:same-state {:wall-ns 7313715, :cpu-ns 7317848},
+     :after-commit {:wall-ns 11176984, :cpu-ns 11183351}}
+    {:same-state {:wall-ns 7486874, :cpu-ns 7491303},
+     :after-commit {:wall-ns 11391338, :cpu-ns 11398121}}
+    {:same-state {:wall-ns 8194779, :cpu-ns 8199328},
+     :after-commit {:wall-ns 11188041, :cpu-ns 11194016}}
+    {:same-state {:wall-ns 8134802, :cpu-ns 8139230},
+     :after-commit {:wall-ns 19444846, :cpu-ns 19322274}}],
+   :input-identities-after-tick
+   {{:schedule false, :registry true, :pages true, :fixtures true} 24},
+   :system-load-average [2.32177734375 2.32177734375]}]}
