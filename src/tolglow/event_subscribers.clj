@@ -573,17 +573,16 @@
       (= :variable target) {:target :variable :variable (:variable action)})))
 
 (defn- check-held
-  "Refuse an agent's post when a performer's hold covers its due beat on an
-  exact instance or variable (#854). A cue or category selector resolves when
-  due and is checked then; so is a due beat past the earliest end of a hold on
-  a control that is still touched."
+  "Refuse an agent's post or move when a performer's hold cannot end by its
+  due beat on an exact instance or variable (#854). Check cue and category
+  selectors and holds that might end in time when the event falls due."
   [model source action due]
   (when (agent-source? source)
     (doseq [d (if (= :variable (destination-target action))
                 [(hold-destination action nil)]
                 (keep #(hold-destination action %) (get-in action [:select :ids])))
-            :let [hold (holds/holding model d due)]
-            :when (and hold (< due (holds/known-end model hold)))]
+            :let [hold (holds/admission-hold model d due)]
+            :when hold]
       (throw (ex-info (str "A performer holds " (pr-str (:destination hold)) " until "
                            (if-let [until (holds/until-beat model hold)] (str "beat " until) "the control is released")
                            "; agents stay off it until then")
