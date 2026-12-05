@@ -13,6 +13,7 @@
             [tolglow.agents.venue :as venue]
             [tolglow.automation.red-show :as red-show]
             [tolglow.event-subscribers :as subscribers]
+            [tolglow.human-holds :as holds]
             [tolglow.json-schema :as schema]
             [tolglow.perf.mixed-rig :as mixed]
             [tolglow.rig.geometry :as geometry]
@@ -51,10 +52,12 @@
                                 :sink {:send! (fn [_ _])}}
                                options))))
 
-(defn- submit! [rt t type payload]
-  (let [reply (show/submit! rt type payload)]
-    (show/tick! rt t)
-    (deref reply 2000 ::missing)))
+(defn- submit!
+  ([rt t type payload] (submit! rt t type payload nil))
+  ([rt t type payload authority]
+   (let [reply (show/submit! rt type payload authority)]
+     (show/tick! rt t)
+     (deref reply 2000 ::missing))))
 
 (defn- start-auto! [rt]
   (show/tick! rt 0.0)
@@ -272,6 +275,126 @@
         (testing "the human surface is named without its session, and the cue is not operator-held"
           (is (= "push" (get-in before ["run" "rows" id 8])))
           (is (false? (get-in before ["run" "rows" id 10])))))
+      (finally (show/stop! rt)))))
+
+(deftest performer-holds-follow-touch-release-and-expiry-in-agent-observations
+  (let [rt (runtime)
+        opts {:profile :full :session "hold-observer"}
+        source {:adapter :push-3 :session-id "private-session" :device-id "private-device"
+                :operator-id "private-operator"}
+        authority {:operator-id :operator}]
+    (try
+      (let [launched (submit! rt 0.0 :command {:op :cue/launch :cue-id :wash-color :source push})
+            id (:instance-id launched)
+            gesture {:instance-id id :param :level :control-id :encoder :gesture-id :held :source source}
+            row {"dest" (str id "/level") "target" "param" "by" "push-3" "since_beat" 1}
+            initial (wire (show/agent-observation rt opts))
+            read-next #(wire (show/agent-observation rt (assoc opts :base (get % "token"))))
+            touch (submit! rt 500.0 :command (assoc gesture :op :gesture/begin) authority)
+            active (read-next initial)
+            active-state (ao/apply-delta (ao/sections-of initial) active)
+            release (submit! rt 1500.0 :command (assoc gesture :op :gesture/end :last-sequence 0) authority)
+            grace (read-next active)
+            grace-state (ao/apply-delta active-state grace)
+            grace-snapshot (show/agent-observation rt opts)
+            end-beat (:until-beat (first (:holds (show/schedule rt))))]
+        (is (= [:accepted :accepted :accepted] (mapv :status [launched touch release])))
+        (is (= [] (get-in initial ["humans" "holds"])))
+        (is (= [row] (get-in active-state ["humans" "holds"])))
+        (is (= 8.0 end-beat))
+        (is (= [(assoc row "released_beat" 3 "until_beat" 8)] (get-in grace-state ["humans" "holds"])))
+        (is (= (ao/sections-of (wire grace-snapshot)) grace-state))
+        (is (every? #(empty? (schema-errors %)) [active grace grace-snapshot]))
+        (is (not (str/includes? (ao/encode grace-snapshot) "private-")))
+        (show/tick! rt 4000.0)
+        (let [expired (read-next grace)
+              expired-state (ao/apply-delta grace-state expired)]
+          (is (every? #(= "delta" (get % "kind")) [active grace expired]))
+          (is (every? #(some #{"human"} (get % "wake")) [active grace expired]))
+          (is (= [] (get-in expired-state ["humans" "holds"])))
+          (is (empty? (:holds (show/schedule rt))))
+          (is (= (get expired "digest") (ao/content-digest expired-state)))))
+      (finally (show/stop! rt)))))
+
+(deftest holds-preserve-destination-identity-and-signed-clock-anchors
+  (let [private-parameter (keyword "private parameter with spaces")
+        model (-> (red-show/model)
+                  (assoc-in [:transport :beat] 2.2501234)
+                  (holds/touch [{:target :param :instance-id "0:1" :param :opacity}
+                                {:target :opacity :instance-id "0:1"}
+                                {:target :param :instance-id "custom/right" :param :level}
+                                {:target :param :instance-id "custom" :param :right/level}
+                                {:target :param :instance-id "0:1" :param private-parameter}
+                                {:target :variable :variable :wash/level}]
+                               push nil)
+                  (assoc-in [:transport :beat] 0.0)
+                  (update :event-subscribers holds/rebase -3.0))
+        input {:runtime-id "rebased-holds" :frame-rate 40 :state {:model model :output {}}}
+        page (ao/inspect (ao/create-store) input ["humans" "holds"] {})
+        rows (get (wire page) "rows")]
+    (is (= [["0:1/opacity" "opacity" nil]
+            ["0:1/opacity" "param" nil]
+            [(str "0:1/" (ao/wire-id private-parameter)) "param" nil]
+            ["custom/right/level" "param" nil]
+            ["custom/right/level" "param" "custom/right"]
+            ["var/wash/level" "variable" nil]]
+           (mapv (juxt #(get % "dest") #(get % "target") #(get % "instance")) rows)))
+    (is (every? #(= [-0.749877 -0.749877 4] (mapv % ["since_beat" "released_beat" "until_beat"])) rows))
+    (is (empty? (schema-errors page)))
+    (is (not (str/includes? (ao/encode page) "private parameter")))))
+
+(deftest off-page-hold-changes-update-the-basis-and-repl-and-http-read-the-same-page
+  (let [variables (mapv #(keyword (format "fader-%03d" %)) (range 90))
+        last-variable (peek variables)
+        model (-> (red-show/model)
+                  (assoc-in [:transport :playing?] false)
+                  (holds/touch (map #(hash-map :target :variable :variable %) variables) {:adapter :studio} nil))
+        rt (runtime {:model model})
+        opts {:profile :compact :session "paged-holds"}
+        path ["humans" "holds"]
+        request {:uri "/api/agent/observation/page" :request-method :get
+                 :headers {"host" "localhost" "accept" "application/json"}}
+        page-opts #(assoc opts :base (get % "token") :offset 89 :limit 2)]
+    (try
+      (show/tick! rt 0.0)
+      (doseq [profile [:tick :compact :full]]
+        (let [envelope (show/agent-observation rt {:profile profile})
+              humans (get envelope "humans")]
+          (is (true? (get humans "more")))
+          (is (= 90 (get humans "holds_total")))
+          (is (re-matches #"sha256:[0-9a-f]{16}" (get humans "holds_source")))
+          (is (< (count (get humans "holds")) 64))
+          (is (<= (tokens envelope) (ao/caps profile)))
+          (is (empty? (schema-errors envelope)))))
+      (let [original (wire (show/agent-observation rt opts))
+            original-humans (get original "humans")
+            app (studio/handler rt)
+            http-page #(app (assoc request :query-string
+                                  (str "path=humans.holds&profile=compact&session=paged-holds&offset=89&limit=2&base="
+                                       (get % "token"))))
+            first-page (show/agent-observation-page rt path (page-opts original))]
+        (is (= [] (get first-page "legend")))
+        (is (= 90 (get first-page "total")))
+        (is (= ["var/fader-089" "studio"] ((juxt #(get % "dest") #(get % "by")) (first (get first-page "rows")))))
+        (is (empty? (schema-errors first-page)))
+        (show/tick! rt 125.0)
+        (is (= first-page (show/agent-observation-page rt path (page-opts original))) "unchanged rows keep the page basis")
+        (is (= :accepted (:status (submit! rt 250.0 :command {:op :variable/set :source {:adapter :push-3}
+                                                             :variable last-variable :value 0.5}))))
+        (let [delta (wire (show/agent-observation rt (assoc opts :base (get original "token"))))
+              updated (get (ao/apply-delta (ao/sections-of original) delta) "humans")
+              response (http-page delta)
+              page (wire (show/agent-observation-page rt path (page-opts delta)))]
+          (is (= "delta" (get delta "kind")))
+          (is (some #{"human"} (get delta "wake")))
+          (is (not= (get original "digest") (get delta "digest")))
+          (is (not= (get original-humans "holds_source") (get updated "holds_source")))
+          (is (= (dissoc original-humans "holds_source") (dissoc updated "holds_source")))
+          (is (= 409 (:status (http-page original))))
+          (is (= 200 (:status response)))
+          (is (= (get delta "token") (get page "token")))
+          (is (= page (json/read-str (:body response))))
+          (is (= "push-3" (get-in page ["rows" 0 "by"])))))
       (finally (show/stop! rt)))))
 
 (deftest a-slow-block-change-mid-stream-replaces-the-block

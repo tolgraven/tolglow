@@ -132,6 +132,34 @@
           (is (await! #(empty? @(:clients hub))))
           (finally (abort! slow) (abort! fast)))))))
 
+(deftest performer-hold-wakes-the-stream-on-a-stopped-transport
+  (runtime! {}
+    (fn [runtime _ port _]
+      (change! runtime 100 {:op :transport/set :transport {:playing? false}})
+      (let [client (connect port "session=performer-holds&profile=full")]
+        (try
+          (let [start (receive client)
+                initial (observation/sections-of start)
+                push {:adapter :push-3 :session-id "surface-for-test"}]
+            (acknowledge! client start)
+            (change! runtime 200 {:op :variable/set :variable :section :value 2 :source push})
+            (let [touch (receive client)
+                  held (observation/apply-delta initial touch)
+                  row (first (get-in held ["humans" "holds"]))
+                  scheduled (first (:holds (show/schedule runtime)))]
+              (is (some #{"human"} (get touch "wake")))
+              (is (= ["var/section" "push-3"] (mapv #(get row %) ["dest" "by"])))
+              (is (and (number? (get row "until_beat"))
+                       (== (:until-beat scheduled) (get row "until_beat"))))
+              (is (= (get-in initial ["clock" "beat"]) (get-in held ["clock" "beat"])))
+              (acknowledge! client touch)
+              (change! runtime 500 {:op :holds/clear :source push})
+              (let [cleared (receive client)]
+                (is (= ["human"] (get cleared "wake")))
+                (is (= (get touch "token") (get cleared "base")))
+                (is (= [] (get-in (observation/apply-delta held cleared) ["humans" "holds"]))))))
+          (finally (abort! client)))))))
+
 (deftest an-audio-section-wakes-a-late-ack-within-the-bar
   (runtime! {}
     (fn [runtime _ port _]

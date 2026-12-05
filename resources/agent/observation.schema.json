@@ -141,15 +141,16 @@
         "blackout": {"type": "boolean"},
         "holds": {
           "type": "array", "maxItems": 64,
-          "description": "Destinations a human holds. until_beat is absent while the control is still held.",
-          "items": {"type": "object", "additionalProperties": false, "required": ["dest", "by", "since_beat"],
-                    "properties": {"dest": {"type": "string"}, "by": {"type": "string"},
-                                   "since_beat": {"type": "number", "minimum": 0},
-                                   "released_beat": {"type": "number", "minimum": 0},
-                                   "until_beat": {"type": "number", "minimum": 0}}}
+          "description": "Active performer holds in destination order. When paged, this is the leading slice of the ordered array.",
+          "items": {"$ref": "#/$defs/hold"}
         },
+        "more": {"const": true, "description": "Read the remaining holds at page path [humans, holds]."},
+        "holds_total": {"type": "integer", "minimum": 1, "description": "Total active holds when the ordered array is paged."},
+        "holds_source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the complete ordered hold array, including rows outside the inline page."},
         "recent": {"type": "array"}
-      }
+      },
+      "if": {"required": ["more"]},
+      "then": {"required": ["holds", "holds_total", "holds_source"]}
     },
     "agents": {"type": "object", "description": "Other agent sessions: their pending intents and groups, as the orchestrator shares them. Ranks are not shared; they never compare across sources."},
     "feedback": {"type": "array", "maxItems": 32},
@@ -188,11 +189,26 @@
               "properties": {"id": {"required": ["frame"]}},
               "if": {"properties": {"path": {"const": ["goals"]}}},
               "then": {"properties": {"rows": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/goal"}}}},
-              "else": {"properties": {"rows": {"items": {"type": "array"}, "additionalProperties": {"type": "array"}}}}}},
+              "else": {"if": {"properties": {"path": {"const": ["humans", "holds"]}}},
+                       "then": {"properties": {"legend": {"maxItems": 0},
+                                               "rows": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/hold"}}}},
+                       "else": {"properties": {"rows": {"items": {"type": "array"}, "additionalProperties": {"type": "array"}}}}}}},
     {"if": {"properties": {"kind": {"const": "translation"}}},
      "then": {"required": ["decision", "blocks"]}}
   ],
   "$defs": {
+    "hold": {
+      "type": "object", "additionalProperties": false, "required": ["dest", "by", "since_beat"],
+      "properties": {
+        "dest": {"type": "string", "description": "Destination as <instance>/<parameter>, <instance>/opacity, or var/<variable>."},
+        "target": {"enum": ["param", "opacity", "variable"], "description": "Distinguishes a parameter named opacity from instance opacity, and an instance named var from a show variable."},
+        "instance": {"type": "string", "description": "The instance ID of a parameter destination whose instance ID contains a slash."},
+        "by": {"type": "string", "description": "Source adapter only, or unknown."},
+        "since_beat": {"type": "number", "description": "Touch beat, which can be negative after a clock rebase."},
+        "released_beat": {"type": "number", "description": "Release beat, absent until a release is known. Can be negative after a clock rebase."},
+        "until_beat": {"type": "number", "description": "Ending beat of the grace, absent while a gesture is open."}
+      }
+    },
     "goal": {
       "type": "object", "additionalProperties": false, "required": ["id", "scope", "text"],
       "properties": {
