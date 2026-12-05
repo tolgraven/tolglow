@@ -1,0 +1,40 @@
+{
+  "desktop": {
+    "width": 1440,
+    "height": 960,
+    "profile": "compact",
+    "requests": 4,
+    "snapshot": "o-a8740d885829d7ae",
+    "delta": "o-21cf497199073486",
+    "wake": [
+      "grid:bar",
+      "run"
+    ],
+    "changes": 7
+  },
+  "tablet": {
+    "width": 820,
+    "height": 1180,
+    "profile": "full",
+    "requests": 4,
+    "snapshot": "o-1ca5d588016c10d2",
+    "delta": "o-61d148aa73b44579",
+    "wake": [
+      "run"
+    ],
+    "changes": 5
+  },
+  "phone": {
+    "width": 390,
+    "height": 844,
+    "profile": "tick",
+    "requests": 4,
+    "snapshot": "o-127dd0ea8ce49a8c",
+    "delta": "o-2550117184da080b",
+    "wake": [
+      "block:catalog",
+      "run"
+    ],
+    "changes": 15
+  }
+}

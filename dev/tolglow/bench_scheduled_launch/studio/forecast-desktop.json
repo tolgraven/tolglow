@@ -1,0 +1,19 @@
+{
+  "beats": [
+    [
+      200.5,
+      1,
+      1,
+      null
+    ]
+  ],
+  "beats_source": "sha256:08a08efdc7a77f0a",
+  "calibration": null,
+  "legend": [
+    "due_beat",
+    "launch_count",
+    "unestimated_event_count",
+    "estimated_cost"
+  ],
+  "scope": "scheduled_agent_launches"
+}
