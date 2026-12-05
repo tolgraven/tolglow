@@ -1,0 +1,18 @@
+{
+  "afterglow_commit": "66dde0b4e195f4138329d03d5c455d1dffe2c59f",
+  "baseline_commit": "a58c224638d5457fa17b20cfdb0179bdc9d5de98",
+  "baseline_observation_blob": "b76a8a9c169e7ace52c0a1c4ce11b331825f480d",
+  "candidate_commit": "98f13bd13325d82053468baaadd9cc98ee0221ac",
+  "candidate_observation_blob": "d01992ad22d341800e85356f0006fae30de5bb3e",
+  "matched_candidate_wires": 36,
+  "paired_baseline_wires": 25,
+  "reference_trace_sha256": "7f9b0c93945417420718697c70d87ed93a25540781ee3f318ed3a3239dd372a7",
+  "schema_sha256": "98f71eaeb6941ca8bb0fb2f08200a01db773b1d4d2b0beb7ea8d0fc7cea4c25a",
+  "tokenizer_manifest_sha256": "f15a783040d1a6819673ec8b3b7a57203127a800949bbb1f0d3d1a2f321a85fe",
+  "trace_sha256": "b6a9f1377e9c041998b67596d4b696643ab200fa5ae5e30fb2dd59e8e31b7115",
+  "wire_kinds": {
+    "delta": 2,
+    "page": 5,
+    "snapshot": 54
+  }
+}
