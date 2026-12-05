@@ -52,6 +52,49 @@
   (let [events (#'fixture/events-for targets beat)]
     (#'fixture/tool-at! runtime ms events (str tag "-" beat))))
 
+(def ^:dynamic *post-stages* nil)
+
+(defn split-post! [runtime ms beat tag targets]
+  ;; Preserve the fixture's synchronous owner drive. Only this benchmark caller
+  ;; installs the temporary submit hook. No transport or hardware sink is active.
+  (let [marks (long-array 6)
+        submit! show/submit!
+        mark! (fn [i] (aset-long marks i (System/nanoTime)))
+        enqueue-and-tick! (fn [rt type payload & [authority]]
+                            (mark! 2)
+                            (let [receipt (submit! rt type payload authority)]
+                              (mark! 3)
+                              (show/tick! rt ms)
+                              (mark! 4)
+                              receipt))]
+    (mark! 0)
+    (let [events (#'fixture/events-for targets beat)
+          _ (mark! 1)
+          receipt (with-redefs [show/submit! enqueue-and-tick!]
+                    (show/dispatch-tool! runtime "schedule_events" {:events events}
+                                         (assoc @#'fixture/owner-source :command-id (str tag "-" beat))))]
+      (mark! 5)
+      (vreset! *post-stages* marks)
+      receipt)))
+
+(defn committed-sample! [{:keys [runtime capture]} prior-frame]
+  (let [{:keys [model status]} @(:state runtime)
+        frame (:frame-number model)
+        frame-ms (:frame-ms status)]
+    (check! (and (= (inc prior-frame) frame (:frame-number @capture))
+                 (= 18 (count (:universes @capture)))
+                 (not-any? status [:error :output-error :restored?])
+                 (number? frame-ms))
+            "Expected this owner cycle to commit and send one fresh frame"
+            {:previous prior-frame :committed frame :sink (:frame-number @capture)})
+    {:frame frame :frame-ms frame-ms}))
+
+(defn stage-sample! [marks]
+  (check! (and marks (every? pos? marks) (apply <= (seq marks)))
+          "Missing or unordered agent-post boundary" {})
+  (zipmap [:events :before-submit :enqueue :owner-tick :after-tick]
+          (mapv - (next marks) marks)))
+
 (defn operator! [runtime ms beat]
   (let [event {:id (str "operator-pixel-" beat) :op :cue/launch :cue-id operator-cue
                :at {:beat beat} :launch {:mode :one-shot :duration {:beats 0.5}}}
@@ -152,12 +195,17 @@
                         _ (wait-until! deadline)
                         lag (- (System/nanoTime) deadline)
                         prior @compiles
+                        split? (and *post-stages* (#{:agent-post :due} phase))
+                        prior-frame (when split? (get-in @(:state runtime) [:model :frame-number]))
                         result (measured #(case phase
                                             :agent-post (post! runtime ms beat "paced" targets)
                                             :operator-post (operator! runtime ms beat)
                                             (show/tick! runtime ms)))
-                        row (-> result (dissoc :value)
-                                (assoc :phase phase :beat beat :wake-ns lag :compiles (- @compiles prior)))]
+                        row (cond-> (-> result (dissoc :value)
+                                        (assoc :phase phase :beat beat :wake-ns lag :compiles (- @compiles prior)))
+                              split? (assoc :committed (committed-sample! host prior-frame))
+                              (and split? (= :agent-post phase))
+                              (assoc :stages-ns (stage-sample! @*post-stages*)))]
                     (when (= :agent-post phase)
                       (expected-receipt! (:value result) beat expected (subvec targets (count expected))))
                     (when (and (zero? round) (= :operator-post phase))
@@ -398,6 +446,11 @@
 
 (let [[mode arg rounds-or-output output] *command-line-args*]
   (case mode
+    "split" (binding [*post-stages* (volatile! nil)]
+              (with-redefs [post! split-post!]
+                (write-receipt! (assoc (paced! (corpus) (edn/read-string arg) (parse-long rounds-or-output))
+                                       :mode :split-post)
+                                output)))
     "functional" (write-receipt! (functional! (corpus) arg) rounds-or-output)
     "paced" (write-receipt! (paced! (corpus) (edn/read-string arg) (parse-long rounds-or-output)) output)
     "suite" (let [show-corpus (corpus)
