@@ -100,7 +100,9 @@
 
 (def ^:private empty-state {:subscribers [] :runs [] :next-run 0 :seed 1 :dropped 0})
 
-(def ^:private state-keys #{:subscribers :runs :next-run :seed :dropped :last-error :ramps :recent :holds :line :launch-lines})
+(def ^:private state-keys
+  #{:subscribers :runs :next-run :seed :dropped :last-error :ramps :recent :holds :line
+    :launch-lines :launch-lines-evicted-through})
 
 (defn- state [model] (:event-subscribers model empty-state))
 
@@ -315,9 +317,11 @@
               (vector? (:recent s [])) (<= (count (:recent s [])) recent-limit)
               (holds/valid-state? (:holds s {}))
               (map? (:launch-lines s {}))
-              (<= (count (:launch-lines s)) (+ run-limit scheduled-limit scheduled-limit))
+              (<= (count (:launch-lines s)) (inc (+ run-limit scheduled-limit scheduled-limit)))
               (every? registry/finite-number? (keys (:launch-lines s)))
               (every? nonnegative-int? (vals (:launch-lines s)))
+              (or (not (contains? s :launch-lines-evicted-through))
+                  (registry/finite-number? (:launch-lines-evicted-through s)))
               (or (nil? (:line s))
                   (and (map? (:line s)) (registry/finite-number? (get-in s [:line :beat])) (map? (get-in s [:line :writers])))))
          "Invalid event subscriber state" {})
@@ -1659,13 +1663,17 @@
         (:ids select) (max 1 (count (distinct (:ids select))))
         :else :unbounded))))
 
-(defn- reserve-launch [counts limit run]
+(defn- unknown-launch-line? [counts evicted-through beat]
+  (and (some? evicted-through) (<= beat evicted-through) (not (contains? counts beat))))
+
+(defn- reserve-launch [counts evicted-through limit run]
   (let [slots (launch-slots run)]
     (cond
       (nil? slots) counts
       (= :unbounded slots) nil
       :else (let [beat (double (:due-beat run)) used (+' (get counts beat 0) slots)]
-              (when (<= used limit) (assoc counts beat used))))))
+              (when (and (<= used limit) (not (unknown-launch-line? counts evicted-through beat)))
+                (assoc counts beat used))))))
 
 (defn- budget-refusal [run]
   {:event-id (run-event-id run) :due-beat (double (:due-beat run)) :reason :over-budget})
@@ -1678,8 +1686,9 @@
   already exceeds the limit. Drop excess before the shared action allowance."
   [model runs beat now limit]
   (if limit
-    (let [[_ refused] (reduce (fn [[counts refused :as agenda] run]
-                                (let [reserved (reserve-launch counts limit run)]
+    (let [evicted-through (get-in model [:event-subscribers :launch-lines-evicted-through])
+          [_ refused] (reduce (fn [[counts refused :as agenda] run]
+                                (let [reserved (reserve-launch counts evicted-through limit run)]
                                   (cond
                                     (nil? reserved) [counts (conj refused run)]
                                     (identical? counts reserved) agenda
@@ -1696,13 +1705,20 @@
   (let [model (assoc-in model [:event-subscribers :runs] runs)]
     (if (identical? counts (get-in model [:event-subscribers :launch-lines]))
       model
-      (let [pending-lines (into #{} (comp (filter launch-slots) (map (comp double :due-beat))) runs)
-            ;; Preserve spent capacity for an unfinished line, including an
-            ;; overdue selection split by the shared action allowance.
+      (let [protected-lines (into #{(double beat)} (comp (filter launch-slots) (map (comp double :due-beat))) runs)
+            ;; Keep exact counts on the current line and on unfinished lines,
+            ;; including an overdue selection split by the action allowance.
             recent (filter (fn [[due _]] (and (>= due (- beat phase-tolerance 1.0e-9))
-                                             (not (pending-lines due)))) counts)]
-        (assoc-in model [:event-subscribers :launch-lines]
-                  (into (select-keys counts pending-lines) (take-last scheduled-limit (sort-by key recent))))))))
+                                             (not (protected-lines due)))) counts)
+            kept (into (select-keys counts protected-lines) (take-last scheduled-limit (sort-by key recent)))
+            evicted (when (< (count kept) (count counts)) (remove #(contains? kept %) (keys counts)))]
+        (update model :event-subscribers
+                (fn [s]
+                  (cond-> (assoc s :launch-lines kept)
+                    ;; A continuous correction can revisit a discarded beat.
+                    ;; A missing exact count there cannot grant fresh capacity.
+                    (seq evicted) (update :launch-lines-evicted-through
+                                          #(reduce max (or % (first evicted)) evicted)))))))))
 
 (defn- advance-runs [model now results host]
   (if-not (seq (get-in model [:event-subscribers :runs])) model
@@ -1854,11 +1870,13 @@
                       (cond-> {:index index :errors [{:path [:events index] :message (.getMessage error)}]}
                         (= :human-held (:reason (ex-data error))) (merge (ex-data error))))))))
 
-(defn- pending-launch-counts [model runs beats]
+(defn- pending-launch-counts [model runs beats evicted-through]
   (reduce (fn [counts run]
             (let [beat (double (:due-beat run))
                   slots (when (beats beat) (launch-slots run))]
-              (if (number? slots) (update counts beat (fnil +' 0) slots) counts)))
+              (if (and (number? slots) (not (unknown-launch-line? counts evicted-through beat)))
+                (update counts beat (fnil +' 0) slots)
+                counts)))
           (select-keys (get-in model [:event-subscribers :launch-lines]) beats) runs))
 
 (defn- posted-run [serial source command-id beat {:keys [id label action due anchor late]}]
@@ -1888,12 +1906,13 @@
                   (launch-budget/configured-limit model))
           source (portable-source source)
           now (:time-ms command (:time-ms model 0))
-          counts (when limit (pending-launch-counts model (:runs s) (into #{} (map (comp double :due)) prepared)))
+          evicted-through (:launch-lines-evicted-through s)
+          counts (when limit (pending-launch-counts model (:runs s) (into #{} (map (comp double :due)) prepared) evicted-through))
           posted (reduce (fn [{:keys [model counts] :as posted} event]
                            (let [serial (inc (get-in model [:event-subscribers :next-run]))
                                  run (posted-run serial source command-id beat event)
                                  model (assoc-in model [:event-subscribers :next-run] serial)
-                                 reserved (if limit (reserve-launch counts limit run) counts)]
+                                 reserved (if limit (reserve-launch counts evicted-through limit run) counts)]
                              (if (and limit (nil? reserved))
                                (-> posted
                                    (assoc :model (record-budget-refusal model run :admission now))
@@ -2023,8 +2042,9 @@
       (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)]
         (when-let [limit (when (and (launch-slots moved) (not (== due (:due-beat run))))
                            (launch-budget/configured-limit model))]
-          (let [counts (pending-launch-counts model (remove #(= (:id run) (:id %)) runs) #{(double due)})]
-            (check (reserve-launch counts limit moved)
+          (let [evicted-through (get-in model [:event-subscribers :launch-lines-evicted-through])
+                counts (pending-launch-counts model (remove #(= (:id run) (:id %)) runs) #{(double due)} evicted-through)]
+            (check (reserve-launch counts evicted-through limit moved)
                    "The new beat is over the scheduled agent launch limit"
                    {:control/error :over-budget :details (budget-refusal moved)})))
         [(assoc-in model [:event-subscribers :runs index]
@@ -2170,6 +2190,7 @@
         (assoc-in [:event-subscribers :runs] rebased-runs)
         (update :event-subscribers
                 (fn [s] (cond-> (-> s (dissoc :line) (holds/rebase offset))
+                          (not nudge?) (dissoc :launch-lines-evicted-through)
                           (and (not nudge?) (seq (:launch-lines s)))
                           (update :launch-lines select-keys (into #{} (comp (filter launch-slots) (map (comp double :due-beat))) rebased-runs))
                           (seq (:ramps s))
@@ -2194,7 +2215,8 @@
   "Drop pending work, ramps, outcomes and performer holds for a new epoch."
   [model]
   (cond-> model (:event-subscribers model) (update :event-subscribers #(-> (assoc % :runs [] :ramps [] :recent [])
-                                                                         (dissoc :holds :line :launch-lines)))))
+                                                                         (dissoc :holds :line :launch-lines
+                                                                                 :launch-lines-evicted-through)))))
 
 (defn restore [s instance-ids]
   (letfn [(rekey-ids [ids] (mapv #(get instance-ids % %) ids))

@@ -864,6 +864,35 @@
     (is (= ["both" :rejected :over-budget 2.0]
            ((juxt :event-id :status :reason :due-beat) (last (:recent (subscribers/schedule-view tightened))))))))
 
+(deftest a-phase-nudge-cannot-reopen-evicted-launch-lines
+  (let [model (assoc-in (live-model) [:settings :agent-launch-budget :launches-per-beat] 1)
+        event (fn [id beat] {:id (str id) :op :cue/launch :cue-id :wash :at {:beat beat}})
+        post (fn [model events] (subscribers/post model {:source agent :command-id "dense-lines" :events (vec events)}))
+        post-batches (fn [model events] (reduce #(:model (post %1 %2)) model (partition-all 64 events)))
+        advance (fn [model beat] (subscribers/advance (assoc-in model [:transport :beat] beat) 1500 {}))
+        dense-lines (map #(event % (/ % 1040.0)) (range 1 261))
+        original (-> model (post [(event "original" 0)]) :model (advance 0.0))
+        churned (-> original
+                    (post-batches (take 128 dense-lines))
+                    (advance (/ 128 1040.0))
+                    (post-batches (drop 128 dense-lines))
+                    (advance 0.25)
+                    (advance 0.25))
+        restored (update churned :event-subscribers #(subscribers/restore (subscribers/validate-state %) {}))
+        rewound (-> restored (assoc-in [:transport :beat] 0.0) (subscribers/rebase-clock -0.25 0.0))
+        replay (fn [model id] (post model [(event id 0)]))
+        first-try (replay rewound "retry-1")
+        second-try (replay (:model first-try) "retry-2")
+        sought (subscribers/rebase-clock (:model second-try) 0.0 0.0 :discontinuity? true)]
+    (is (= 261 (count (:instances churned))))
+    (is (<= (count (get-in churned [:event-subscribers :launch-lines])) 257))
+    (is (not (contains? (get-in rewound [:event-subscribers :launch-lines]) 0.0)))
+    (is (= [[{:event-id "retry-1" :due-beat 0.0 :reason :over-budget}]
+            [{:event-id "retry-2" :due-beat 0.0 :reason :over-budget}]]
+           (mapv :refusals [first-try second-try])))
+    (is (= ["new-a" "new-b"] (:event-ids (post (:model second-try) [(event "new-a" 0.251) (event "new-b" 0.252)]))))
+    (is (= ["after-seek"] (:event-ids (replay sought "after-seek"))))))
+
 (deftest scheduled-events-and-ramps-survive-a-full-backup
   (let [{:keys [rt]} (harness)]
     (try
