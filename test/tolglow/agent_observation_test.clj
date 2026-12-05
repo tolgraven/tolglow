@@ -1153,6 +1153,57 @@
               (is (= after (get-in (wire (show/agent-observation rt opts)) path)))))
           (finally (show/stop! rt)))))))
 
+(deftest forecast-reader-reuses-unchanged-pending-work-across-owner-commits
+  (let [model (assoc-in (demo/model) [:registry :cues :spot :selector] {:fixture-ids [:head-4]})
+        captured (atom [])
+        rt (runtime {:model model :sink {:send! (fn [universes _] (swap! captured conj (vec (get universes 1))))}})
+        pending #(get-in @(:state rt) [:model :event-subscribers :runs])
+        agent {:adapter :agent :session-id "forecast-cache"}
+        calls (atom 0)
+        project subscribers/launch-forecast
+        read-beats! (fn []
+                      (let [before @(:state rt)
+                            packets @captured
+                            snapshot (wire (show/agent-observation rt {:profile :compact}))]
+                        (is (identical? before @(:state rt)))
+                        (is (= packets @captured))
+                        (get-in snapshot ["budgets" "forecast" "beats"])))]
+    (try
+      (with-redefs [subscribers/launch-forecast (fn [model unit-cost]
+                                                (swap! calls inc)
+                                                (project model unit-cost))]
+        (show/tick! rt 0.0)
+        (is (= :accepted (:status (submit! rt 25.0 :command {:op :cue/launch :cue-id :spot}))))
+        (is (= :accepted (:status (submit! rt 50.0 :command
+                                            {:op :schedule/post :source agent
+                                             :events (mapv (fn [id] {:id id :op :cue/launch :cue-id :spot :at {:beat 40.5}})
+                                                           ["spot-a" "spot-b"])}))))
+        (is (seq @captured))
+        (let [previous-runs (pending)]
+          (is (= [[40.5 2 0 nil]] (read-beats!)))
+          (show/tick! rt 75.0)
+          (is (= previous-runs (pending)))
+          (is (not (identical? previous-runs (pending))))
+          (is (= [[40.5 2 0 nil]] (read-beats!)))
+          (is (= 1 @calls)))
+        (is (= :accepted (:status (submit! rt 100.0 :command
+                                            {:op :schedule/move :source agent :event-id "spot-b" :at {:beat 44}}))))
+        (is (= [[40.5 1 0 nil] [44 1 0 nil]] (read-beats!)))
+        (is (= 2 @calls))
+        (is (= :accepted (:status (submit! rt 125.0 :command
+                                            {:op :schedule/cancel :source agent :event-ids ["spot-b"]}))))
+        (is (= [[40.5 1 0 nil]] (read-beats!)))
+        (is (= 3 @calls))
+        (let [previous-runs (pending)
+              revised (-> (get-in model [:registry :cues :spot])
+                          (update :version inc)
+                          (assoc :selector {:fixture-ids [:head-4 :head-5]}))]
+          (is (= :accepted (:status (submit! rt 150.0 :definition {:kind :cues :definition revised}))))
+          (is (= previous-runs (pending)))
+          (is (= [[40.5 0 1 nil]] (read-beats!)))
+          (is (= 4 @calls))))
+      (finally (show/stop! rt)))))
+
 ;; Observed IDs at the action boundary (#923) -----------------------------------------------------
 
 (def ^:private red-cue (keyword "Röd tvätt"))

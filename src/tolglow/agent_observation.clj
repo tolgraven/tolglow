@@ -977,16 +977,19 @@
         empty-forecast {"legend" ["due_beat" "launch_count" "unestimated_event_count" "estimated_cost"]
                         "scope" "scheduled_agent_launches" "calibration" nil "beats" []}]
     (if (or (seq runs) unit-cost)
-      (memo cache :launch-forecast [runs (:registry model) (:pages model) (get-in model [:rig :fixtures]) unit-cost]
-            #(let [{:keys [beats unit-cost]} (subscribers/launch-forecast model unit-cost)
-                   cost (wire-forecast-cost (:value unit-cost))
-                   beats (mapv (fn [{:keys [due-beat launch-count unestimated-event-count estimated-cost]}]
-                                 [(if (< (abs due-beat) 1e21) due-beat (str due-beat))
-                                  launch-count unestimated-event-count (when cost (wire-forecast-cost estimated-cost))])
-                               beats)]
-               (cond-> (assoc empty-forecast "beats" beats)
-                 cost (assoc "calibration" {"value" cost "unit" (wire-name (:unit unit-cost))})
-                 (seq beats) (assoc "beats_source" (digest beats)))))
+      ;; The scheduler can commit a new vector with the same pending runs.
+      (let [cached-runs (get-in @cache [:launch-forecast :inputs 0])
+            runs-key (if (= runs cached-runs) cached-runs runs)]
+        (memo cache :launch-forecast [runs-key (:registry model) (:pages model) (get-in model [:rig :fixtures]) unit-cost]
+              #(let [{:keys [beats unit-cost]} (subscribers/launch-forecast model unit-cost)
+                     cost (wire-forecast-cost (:value unit-cost))
+                     beats (mapv (fn [{:keys [due-beat launch-count unestimated-event-count estimated-cost]}]
+                                   [(if (< (abs due-beat) 1e21) due-beat (str due-beat))
+                                    launch-count unestimated-event-count (when cost (wire-forecast-cost estimated-cost))])
+                                 beats)]
+                 (cond-> (assoc empty-forecast "beats" beats)
+                   cost (assoc "calibration" {"value" cost "unit" (wire-name (:unit unit-cost))})
+                   (seq beats) (assoc "beats_source" (digest beats))))))
       empty-forecast)))
 
 (defn- unpaged-slow
