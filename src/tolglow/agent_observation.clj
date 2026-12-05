@@ -62,7 +62,7 @@
 (def caps
   "Token caps per profile, enforced on every envelope: a `tick` observation,
   a `compact` or `full` snapshot, and any delta. Tokens are estimated as UTF-8
-  bytes / 3 (number-heavy JSON)."
+  bytes / 3 (number-heavy JSON). Tick snapshot paging also weights digits."
   {:tick 800 :compact 4000 :full 12000})
 
 (def ^:private compact-budgets
@@ -272,6 +272,20 @@
   number-heavy JSON. Not a tokenizer measurement."
   [text]
   (long (Math/ceil (/ (utf8-size (if (string? text) text (canonical-json text))) 3.0))))
+
+(defn- tick-snapshot-size
+  "UTF-8 bytes with each ASCII digit charged three bytes (one estimated
+  token). In the runtime ID and observation token, reserve a digit for
+  each hexadecimal character so random IDs cannot change the page sizes."
+  [envelope]
+  (let [reserve-digits #(str/replace % #"[0-9A-Fa-f]" "0")
+        ^String text (encode (-> envelope
+                                 (update-in ["id" "runtime"] reserve-digits)
+                                 (update "token" reserve-digits)))]
+    (loop [i 0 size (utf8-size text)]
+      (if (= i (.length text))
+        size
+        (recur (inc i) (if (<= (int \0) (int (.charAt text i)) (int \9)) (+ size 2) size))))))
 
 (defn- normalized-byte-bound
   "Upper bound on the byte symbols available to the pinned Qwen tokenizers.
@@ -1272,45 +1286,59 @@
     (remember state session profile doc token per-session max-sessions)
     state))
 
+(defn- smaller-observation-scale [scale]
+  ;; Below a fifth of the budgets, every pageable table is cut to nothing.
+  (if (< scale 0.2) 0.0 (* scale 0.7)))
+
 (defn- fit-observation [store input {:keys [profile session base prior have wake]}]
   (let [cap (caps profile)
-        fits? #(<= (estimate-tokens (encode %)) cap)]
+        tick? (= :tick profile)]
     (loop [scale 1.0]
       (let [doc (document (:cache store) input profile {:session session :salt (:salt store) :scale scale})
-            operations (when (and prior (same-show? prior doc)) (changes prior doc))
-            delta (when operations
-                    (cond-> (delta-envelope prior doc operations)
-                      (seq wake) (update "wake" #(vec (distinct (concat % wake))))))
-            envelope (if (and delta (fits? delta)) delta
-                       (snapshot-envelope doc [(cond (nil? base) "start"
-                                                     (nil? prior) "resync"
-                                                     (not (same-show? prior doc)) "epoch"
-                                                     :else "overflow")]
-                                          have))]
-        (cond
-          (or (identical? envelope delta) (fits? envelope)) [doc envelope]
-          ;; Below a fifth of the budgets, every pageable table is cut to nothing.
-          (pos? scale) (recur (if (< scale 0.2) 0.0 (* scale 0.7)))
-          :else
-          ;; Unpageable parts of the slow blocks (rig types, catalogue
-          ;; parameter maps) can still exceed the cap on a large show.
-          (let [lean (snapshot-envelope doc (vec (distinct (conj (get envelope "wake" []) "overflow"))) (vals (:blocks doc)))]
-            (when-not (fits? lean)
-              (throw (ex-info "Observation exceeds its profile cap with every table paged and every block by digest"
-                              {:profile profile :cap cap :tokens (estimate-tokens (encode lean))})))
-            [doc lean]))))))
+            ;; Reserve the longest snapshot wake for a shared page layout,
+            ;; independent of the basis or why this observation was requested.
+            tick-snapshot (when tick? (snapshot-envelope doc ["overflow"] nil))]
+        (if (and tick? (pos? scale) (> (tick-snapshot-size tick-snapshot) (* 3 cap)))
+          (recur (smaller-observation-scale scale))
+          (let [same-basis? (and prior (same-show? prior doc))
+                operations (when same-basis? (changes prior doc))
+                delta (when operations
+                        (cond-> (delta-envelope prior doc operations)
+                          (seq wake) (update "wake" #(vec (distinct (concat % wake))))))]
+            (if (and delta (<= (estimate-tokens (encode delta)) cap))
+              [doc delta]
+              (let [reason (cond (nil? base) "start"
+                                 (nil? prior) "resync"
+                                 (not same-basis?) "epoch"
+                                 :else "overflow")
+                    envelope (if tick? (assoc tick-snapshot "wake" [reason]) (snapshot-envelope doc [reason] have))
+                    tokens (estimate-tokens (encode envelope))]
+                (cond
+                  (<= tokens cap) [doc envelope]
+                  (and (not tick?) (pos? scale)) (recur (smaller-observation-scale scale))
+                  :else
+                  ;; At the floor, send slow blocks by digest. The tick
+                  ;; snapshot already carries only the digests of slow blocks.
+                  (let [lean (if tick? envelope
+                               (snapshot-envelope doc (vec (distinct [reason "overflow"])) (vals (:blocks doc))))
+                        tokens (if tick? tokens (estimate-tokens (encode lean)))]
+                    (when (> tokens cap)
+                      (throw (ex-info "Observation exceeds its profile cap with every table paged and every block by digest"
+                                      {:profile profile :cap cap :tokens tokens})))
+                    [doc lean]))))))))))
 
 (defn observe
   "Project `input` (see `document`) and return the envelope for a consumer
   session whose acknowledged base is `base`: a delta when that session still
   holds the base for the same profile, show and epoch, otherwise a snapshot.
-  Every envelope is held under its profile's token cap: a delta over the cap
-  is replaced by a snapshot (wake `overflow`), and a snapshot over the cap is
-  paged harder, down to every pageable table cut to nothing. A snapshot still
-  over its cap then sends the slow blocks by digest alone, as for `have`
-  (wake gains `overflow`), so a fresh consumer can always observe and reads
-  their tables with `inspect`; only if even that is over the cap is the
-  observation refused. Options: :session
+  Every snapshot and delta is held under its profile's byte estimate cap.
+  An oversized delta can yield a snapshot (wake `overflow`). Snapshots over
+  their sizing target page harder, down to every pageable table cut to
+  nothing. Tick uses a digit-weighted snapshot estimate to select a common
+  layout for snapshots and deltas, and the regular byte cap at the floor.
+  Compact and full snapshots can also
+  send their slow blocks by digest, as for `have` (wake gains `overflow`).
+  Consumers read paged tables with `inspect`. Options: :session
   (a short identifier; without one the reader gets snapshots, nothing is
   kept for it and a :base is refused), :profile (:tick, :compact or :full;
   default :compact), :base (token), :have (block digests the consumer
