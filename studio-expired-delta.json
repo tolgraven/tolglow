@@ -1,0 +1,140 @@
+{
+  "schema": "tolglow-agent-obs/1",
+  "kind": "delta",
+  "profile": "full",
+  "token": "o-332f4367c7745aa6",
+  "base": "o-c78d0f553a8fd724",
+  "digest": "sha256:95bc50eff487078e",
+  "id": {
+    "epoch": 0,
+    "frame": 8,
+    "gen": 0,
+    "rev": 6,
+    "runtime": "3f12df0d-8434-4b4f-9935-f1e77a9f6657",
+    "show": "hold-observation"
+  },
+  "blocks": {
+    "catalog": "sha256:a9de26025ddf5dfc",
+    "goals": "sha256:4f53cda18c2baa0c",
+    "rig": "sha256:abdfbc7494195d10"
+  },
+  "wake": [
+    "grid:bar",
+    "human"
+  ],
+  "changes": [
+    [
+      "set",
+      [
+        "clock",
+        "beat"
+      ],
+      8
+    ],
+    [
+      "set",
+      [
+        "clock",
+        "next",
+        "bar"
+      ],
+      12
+    ],
+    [
+      "set",
+      [
+        "clock",
+        "pos",
+        "bar"
+      ],
+      2
+    ],
+    [
+      "set",
+      [
+        "humans",
+        "holds"
+      ],
+      []
+    ],
+    [
+      "set",
+      [
+        "look",
+        "fixtures",
+        "rows",
+        "wash",
+        0
+      ],
+      0.8
+    ],
+    [
+      "set",
+      [
+        "look",
+        "frame"
+      ],
+      8
+    ],
+    [
+      "set",
+      [
+        "look",
+        "groups",
+        "rows",
+        "spatial-unpositioned",
+        2
+      ],
+      0.8
+    ],
+    [
+      "set",
+      [
+        "look",
+        "groups",
+        "rows",
+        "spatial-unpositioned",
+        9
+      ],
+      0.8
+    ],
+    [
+      "set",
+      [
+        "look",
+        "meters",
+        "brightness"
+      ],
+      0.8
+    ],
+    [
+      "set",
+      [
+        "look",
+        "meters",
+        "global_level"
+      ],
+      0.8
+    ],
+    [
+      "set",
+      [
+        "look",
+        "meters",
+        "level"
+      ],
+      0.8
+    ],
+    [
+      "set",
+      [
+        "run",
+        "rows",
+        "0:1",
+        9,
+        "level"
+      ],
+      0.8
+    ]
+  ]
+}

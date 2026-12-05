@@ -1,0 +1,364 @@
+{
+  "schema": "tolglow-agent-obs/1",
+  "kind": "snapshot",
+  "profile": "full",
+  "token": "o-332f4367c7745aa6",
+  "base": null,
+  "digest": "sha256:95bc50eff487078e",
+  "id": {
+    "epoch": 0,
+    "frame": 8,
+    "gen": 0,
+    "rev": 6,
+    "runtime": "3f12df0d-8434-4b4f-9935-f1e77a9f6657",
+    "show": "hold-observation"
+  },
+  "blocks": {
+    "catalog": "sha256:a9de26025ddf5dfc",
+    "goals": "sha256:4f53cda18c2baa0c",
+    "rig": "sha256:abdfbc7494195d10"
+  },
+  "wake": [
+    "start"
+  ],
+  "rig": {
+    "bounds": {
+      "max": [
+        0,
+        0,
+        0
+      ],
+      "min": [
+        0,
+        0,
+        0
+      ]
+    },
+    "counts": {
+      "dimmer": 1,
+      "fixtures": 1,
+      "universes": 1
+    },
+    "density": {
+      "height_layers": 0,
+      "per_m2": 1
+    },
+    "fixtures": {
+      "legend": [
+        "type",
+        "groups",
+        "pos",
+        "npos"
+      ],
+      "rows": {
+        "wash": [
+          "dimmer",
+          [],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "groups": {
+      "legend": [
+        "n",
+        "ncentroid",
+        "nextent"
+      ],
+      "rows": {
+        "dimmer": [
+          1,
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "sig": {
+      "class": "movers-pars",
+      "v": 2,
+      "x": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "types": {
+      "dimmer": {
+        "caps": [
+          "dim"
+        ],
+        "kind": "dimmer"
+      }
+    },
+    "units": {
+      "angle": "deg",
+      "axes": "x=width y=up z=depth",
+      "pos": "m"
+    }
+  },
+  "catalog": {
+    "cues": {
+      "legend": [
+        "effect",
+        "prio",
+        "params"
+      ],
+      "rows": {
+        "wash": [
+          "wash",
+          0,
+          {}
+        ]
+      }
+    },
+    "effects": {
+      "legend": [
+        "ver",
+        "cats",
+        "params"
+      ],
+      "rows": {
+        "wash": [
+          1,
+          [
+            "intensity"
+          ],
+          {
+            "accent": [
+              "num",
+              0,
+              [
+                0,
+                1
+              ],
+              null,
+              null
+            ],
+            "level": [
+              "num",
+              0,
+              [
+                0,
+                1
+              ],
+              "norm",
+              null
+            ]
+          }
+        ]
+      }
+    },
+    "param_legend": [
+      "type",
+      "default",
+      "bounds",
+      "unit",
+      "recommended"
+    ]
+  },
+  "goals": [],
+  "clock": {
+    "beat": 8,
+    "bpm": 120,
+    "meter": {
+      "bars_per_phrase": 4,
+      "beats_per_bar": 4
+    },
+    "next": {
+      "bar": 12,
+      "phrase": 16
+    },
+    "playing": true,
+    "pos": {
+      "bar": 2,
+      "beat": 0,
+      "phrase": 0
+    },
+    "source": "manual",
+    "tempo_map": [
+      {
+        "bpm": 120,
+        "from_beat": 0
+      }
+    ]
+  },
+  "run": {
+    "legend": [
+      "cue",
+      "effect",
+      "ver",
+      "phase",
+      "prio",
+      "opacity",
+      "start_beat",
+      "end_beat",
+      "owner",
+      "params",
+      "operator"
+    ],
+    "rows": {
+      "0:1": [
+        "wash",
+        "wash",
+        1,
+        "running",
+        0,
+        1,
+        0,
+        null,
+        "repl",
+        {
+          "accent": 0.5,
+          "level": 0.8
+        },
+        false
+      ]
+    }
+  },
+  "sched": {
+    "legend": {
+      "ramps": [
+        "id",
+        "dest",
+        "progress",
+        "value",
+        "to",
+        "end_beat",
+        "owner",
+        "end_ms"
+      ],
+      "recent": [
+        "id",
+        "status",
+        "reason",
+        "code"
+      ],
+      "upcoming": [
+        "due_beat",
+        "id",
+        "op",
+        "owner"
+      ]
+    },
+    "ramps": [],
+    "recent": [],
+    "upcoming": []
+  },
+  "audio": {
+    "ok": false
+  },
+  "signals": {},
+  "look": {
+    "fixtures": {
+      "legend": [
+        "level",
+        "rgb",
+        "strobe"
+      ],
+      "rows": {
+        "wash": [
+          0.8,
+          [
+            1,
+            1,
+            1
+          ],
+          null
+        ]
+      }
+    },
+    "frame": 8,
+    "groups": {
+      "legend": [
+        "n",
+        "lit",
+        "level",
+        "rgb",
+        "aim",
+        "spread",
+        "zoom",
+        "strobe",
+        "motion",
+        "global_level"
+      ],
+      "rows": {
+        "spatial-unpositioned": [
+          1,
+          1,
+          0.8,
+          [
+            1,
+            1,
+            1
+          ],
+          null,
+          null,
+          null,
+          0,
+          null,
+          0.8
+        ]
+      }
+    },
+    "meters": {
+      "brightness": 0.8,
+      "global_level": 0.8,
+      "level": 0.8,
+      "lit": 1
+    },
+    "v": 3
+  },
+  "budgets": {
+    "frame": {
+      "deadline_ms": 25,
+      "instances": 1
+    },
+    "sched": {
+      "batch": 64,
+      "events": [
+        0,
+        256
+      ],
+      "ramps": [
+        0,
+        256
+      ]
+    }
+  },
+  "humans": {
+    "blackout": false,
+    "holds": [],
+    "master": 1
+  },
+  "agents": {},
+  "feedback": []
+}

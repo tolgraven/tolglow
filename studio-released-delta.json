@@ -1,0 +1,90 @@
+{
+  "schema": "tolglow-agent-obs/1",
+  "kind": "delta",
+  "profile": "full",
+  "token": "o-c78d0f553a8fd724",
+  "base": "o-915600bc94b66d38",
+  "digest": "sha256:4b81770ec8f09b14",
+  "id": {
+    "epoch": 0,
+    "frame": 6,
+    "gen": 0,
+    "rev": 5,
+    "runtime": "3f12df0d-8434-4b4f-9935-f1e77a9f6657",
+    "show": "hold-observation"
+  },
+  "blocks": {
+    "catalog": "sha256:a9de26025ddf5dfc",
+    "goals": "sha256:4f53cda18c2baa0c",
+    "rig": "sha256:abdfbc7494195d10"
+  },
+  "wake": [
+    "grid:bar",
+    "human"
+  ],
+  "changes": [
+    [
+      "set",
+      [
+        "clock",
+        "beat"
+      ],
+      4
+    ],
+    [
+      "set",
+      [
+        "clock",
+        "next",
+        "bar"
+      ],
+      8
+    ],
+    [
+      "set",
+      [
+        "clock",
+        "pos",
+        "bar"
+      ],
+      1
+    ],
+    [
+      "set",
+      [
+        "clock",
+        "pos",
+        "beat"
+      ],
+      0
+    ],
+    [
+      "set",
+      [
+        "humans",
+        "holds",
+        0,
+        "released_beat"
+      ],
+      4
+    ],
+    [
+      "set",
+      [
+        "humans",
+        "holds",
+        0,
+        "until_beat"
+      ],
+      8
+    ],
+    [
+      "set",
+      [
+        "look",
+        "frame"
+      ],
+      6
+    ]
+  ]
+}
