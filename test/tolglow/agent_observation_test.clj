@@ -1714,6 +1714,63 @@
     (testing "an ID of another type is digested, not printed or refused"
       (is (re-matches #"~[0-9a-f]{12}" (ao/wire-id (java.util.UUID/fromString "00000000-0000-0000-0000-000000000001")))))))
 
+(deftest a-scheduled-batch-builds-cue-candidates-once-per-call
+  (let [ids (mapv #(keyword (str "head-" %)) (range 1 65))
+        model (reduce (fn [m id]
+                        (assoc-in m [:registry :cues id] {:id id :effect-id :wash-color :version 1}))
+                      (red-show/model) ids)
+        arguments {:events (mapv (fn [id] {:op "cue/launch" :cue-id (name id) :at {:beat 40}}) ids)}
+        resolved (update arguments :events #(mapv (fn [event id] (assoc event :cue-id id)) % ids))
+        cue-ids (set (keys (get-in model [:registry :cues])))
+        builds (atom [])
+        wire-names ao/wire-names]
+    (with-redefs [ao/wire-names (fn [ids]
+                                (swap! builds conj (set ids))
+                                (wire-names ids))]
+      (is (= {:value resolved :errors []} (ao/resolve-tool model "schedule_events" arguments)))
+      (is (= [cue-ids] @builds))
+      (testing "a later call builds from its own model and forwards a removed plain cue ID"
+        (let [removed (first ids)
+              changed (update-in model [:registry :cues] dissoc removed)]
+          (is (= {:value (assoc-in resolved [:events 0 :cue-id] (name removed)) :errors []}
+                 (ao/resolve-tool changed "schedule_events" arguments)))
+          (is (= [cue-ids (disj cue-ids removed)] @builds)))))))
+
+(deftest direct-and-selector-references-share-candidates
+  (let [warm (keyword "warm amount")
+        warm-wire (ao/wire-id warm)
+        tagged (ao/tagged-id "wash-color")
+        model (-> (red-show/model)
+                  (assoc-in [:registry :cues 7] {:id 7 :effect-id :wash-color :version 1})
+                  (assoc-in [:registry :cues "wash-color"] {:id "wash-color" :effect-id :wash-color :version 1})
+                  (assoc-in [:registry :effects :wash-color :params warm] {:type :number :default 0.5}))
+        events [{:op "cue/launch" :cue-id "7"}
+                {:op "cue/launch" :cue-id "wash-color"}
+                {:op "cue/launch" :cue-id tagged}
+                {:op "param/set" :select {:ids ["wash-color"]} :param warm-wire}
+                {:op "param/set" :select {:ids ["spot"]} :param warm-wire}
+                {:op "cue/launch" :select {:ids ["missing"]}}
+                {:op "param/set" :select {:ids ["missing"]}}]
+        expected (-> events
+                     (assoc-in [0 :cue-id] 7)
+                     (assoc-in [2 :cue-id] "wash-color")
+                     (assoc-in [3 :select :ids 0] :wash-color)
+                     (assoc-in [3 :param] warm)
+                     (assoc-in [4 :select :ids 0] :spot))
+        cue-ids (set (keys (get-in model [:registry :cues])))
+        builds (atom 0)
+        wire-names ao/wire-names]
+    (with-redefs [ao/wire-names (fn [ids]
+                                (when (= cue-ids (set ids)) (swap! builds inc))
+                                (wire-names ids))]
+      (let [{:keys [value errors]} (ao/resolve-tool model "schedule_events" {:events events})]
+        (is (= {:events expected} value))
+        (is (= [[[:events 1 :cue-id] :cue "wash-color" :ambiguous-id]
+                [[:events 4 :param] :param warm-wire :unknown-id]
+                [[:events 6 :select :ids 0] :selector "missing" :unknown-id]]
+               (mapv (juxt :path :kind :id :reason) errors)))
+        (is (= 1 @builds))))))
+
 (deftest parameters-resolve-among-their-own-instance-or-cue
   (let [warm (keyword "warm amount")
         model (-> (red-show/model)
