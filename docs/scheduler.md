@@ -295,6 +295,29 @@ These are operator defaults:
   cancel (`:reason :auto-stopped`), so a change waiting on its line cannot
   start auto again.
 
+### Scheduled agent launch limit
+
+Suppose two agents schedule five cue launches each for beat 16. With the
+default limit of eight, the owner admits the first five and the first three
+from the second batch. A performer's cue on beat 16 can still launch. The
+limit applies to each exact musical position, so beat 16½ has its own eight
+slots. Multiple positions may fall inside one render frame.
+
+Read `:event-ids` and the corresponding `:due-beats` in the post reply for
+accepted events. Each entry in `:refusals` gives the event ID, its original
+due beat and `:reason :over-budget`. A refused event never moves to a later
+beat. Moving an admitted launch onto a full beat fails and keeps its
+original position. Cancelling a pending launch frees its reservation.
+
+Both `:cue/launch` and `:effect/launch` take slots on the shared beat
+scheduler. One cue spanning many fixtures takes one slot. A `:pick :all`
+launch needs to fit all its candidate IDs. Give it explicit IDs when a
+finite limit is active. The separate direct cue-grid queue, macros and
+definition publication have their own execution paths.
+
+See [operator settings and Studio inspection](agent-observation.md#scheduled-agent-launch-limit)
+for changing the limit or opting out.
+
 ### Performer holds and the order of writes on one line
 
 A performer who touches a control keeps it from agents for a musical time
