@@ -42,3 +42,20 @@ java -Djava.awt.headless=true \
 ```
 
 The final arguments select warm-up rounds, rounds per measured phase and the output file. A round has two beats. The receipt records the machine, runtime arguments, system load and garbage collection counters, and provides the measured `:unit-cost` map usable by the launch forecast.
+
+## Production forecast check
+
+The [API receipt](forecast-query-linux-x86_64.edn) applies the measured calibration to `show/launch-forecast` at product revision `cf51d0e3c05e72141930c83c80c3e084eae20600`. The production function returned 3.378 ms for five launches due at beat 1125 and 8.783 ms for thirteen launches due at beat 1126. Moving a cue from beat 1125 to 1127 and cancelling a cue at beat 1126 yielded counts of four, twelve and one on beats 1125, 1126 and 1127. Repeated reads preserved the committed state, schedule and captured bytes.
+
+With 18 launches pending, 300 timed reads after 100 warm-up calls took 0.942 ms p50, 1.512 ms p95 and 2.587 ms p99 wall time. The caller used 0.948 ms p50, 1.506 ms p95 and 2.103 ms p99 CPU time. These calls ran between owner ticks and their timings are excluded from the per-launch calibration.
+
+From the evidence checkout, reuse the classpath above and set `product` to a checkout of that production revision. Add its sources first on the classpath.
+
+```bash
+java -Djava.awt.headless=true \
+  -XX:ActiveProcessorCount=4 -XX:+UseG1GC -Xms768m -Xmx768m \
+  -cp "$product/src:$product/src/shared:$classpath" clojure.main \
+  -m tolglow.bench-scheduled-launch.check-forecast \
+  dev/tolglow/bench_scheduled_launch/linux-x86_64.edn \
+  "$(git -C "$product" rev-parse HEAD)" /tmp/scheduled-launch-forecast-query.edn
+```
