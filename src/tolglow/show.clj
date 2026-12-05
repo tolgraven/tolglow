@@ -446,7 +446,8 @@
    (prediction/committed-frame @(:state runtime) cues @(:patch runtime) options)))
 
 (defn- agent-observation-input [runtime state]
-  {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})
+  {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state
+   :launch-unit-cost (:launch-unit-cost runtime)})
 
 (defn- hypothetical-look-from [runtime state cues options]
   (let [result (try
@@ -805,6 +806,7 @@
              (throw (ex-info "Effect log sink must be callable" {})))
          _ (when-not (boolean? (get options :typed-layers? true))
              (throw (ex-info "Typed layers must be true or false" {:typed-layers? (:typed-layers? options)})))
+         launch-unit-cost (subscribers/validate-launch-unit-cost (:launch-unit-cost options))
          compile-worker (compile-worker options)
          reference (:section-reference options)
          profiles (prepare-section-profiles reference (:section-patterns options))
@@ -939,6 +941,7 @@
       :variable-plan (volatile! nil) :scene-eligible (atom {}) :scene-plans (volatile! {})
       :personality-views (atom nil)
       :agent-observations (agent-observation/create-store)
+      :launch-unit-cost launch-unit-cost
       :scene-draft (atom nil) :audition-options (:audition options)
       :audition-worker (delay (java.util.concurrent.Executors/newSingleThreadExecutor
                                 (reify java.util.concurrent.ThreadFactory
@@ -1007,6 +1010,8 @@
   :compute-backend :native-gpu acquires one session owned by this show.
   :worker-timeout-ms sets the per-frame effect worker deadline (default 500).
   :timeline-window sets this runtime's initial timeline zoom in bars or phrases.
+  :launch-unit-cost supplies measured time per supported agent launch to the
+  REPL and Studio forecast. See launch-forecast for its measurement scope.
   :serial-effects? true evaluates effects synchronously on logical ticks.
   :background-compile true compiles the programs of published revisions and
   first launches on an owned worker, off the frame: a revision is adopted,
@@ -5429,6 +5434,20 @@
    (case form
      :compact (subscribers/compact-view (:model @(:state runtime)))
      :full (schedule runtime))))
+
+(defn launch-forecast
+  "Read committed agent cue launch demand per due beat. This uses the same
+  projection as Studio's agent observation. Pass a measured cost per supported
+  launch in nanoseconds, microseconds or milliseconds to override the runtime's
+  :launch-unit-cost calibration for this read.
+
+    (launch-forecast runtime)
+    (launch-forecast runtime {:value 0.12 :unit :milliseconds})
+
+  See tolglow.event-subscribers/launch-forecast for scope and provenance."
+  ([runtime] (launch-forecast runtime (:launch-unit-cost runtime)))
+  ([runtime unit-cost]
+   (subscribers/launch-forecast (:model @(:state runtime)) unit-cost)))
 
 (defn- timeline-lock
   "Place recording geometry at the physical instant of the committed beat.

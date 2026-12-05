@@ -5,6 +5,7 @@
   owner's frozen frame transport; no timers or callbacks run here."
   (:require [clojure.string :as str]
             [tolglow.spatial :as spatial]
+            [tolglow.spatial.targets :as targets]
             [afterglow.reactive.registry :as reactive]
             [afterglow.time :as time]
             [afterglow.control.model :as control]
@@ -20,13 +21,16 @@
             [tolglow.composition.step-schedule :as step-schedule]
             [tolglow.composition.time :as beat-time]
             [tolglow.composition.tween :as tween]
+            [tolglow.compiler.capability :as capability]
+            [tolglow.compiler.video :as video]
             [tolglow.human-holds :as holds]
             [tolglow.modulation :as modulation]
             [tolglow.operator-owned :as operator-owned]
             [tolglow.registry :as registry]
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.lighting-budget.agent-policy :as budget-policy]
-            [tolglow.lighting-levels :as lighting-levels]))
+            [tolglow.lighting-levels :as lighting-levels]
+            [tolglow.video.shader :as shader]))
 
 (def actions [:lighting/scene :cue/launch :effect/launch :instance/end :instance/kill :instance/opacity
               :param/set :param/ramp :master/set :blackout/set :variable/set :macro/run :macro/stop :callback
@@ -467,7 +471,8 @@
         rows (cond
                instances? (for [[id i] (:instances model)]
                             [id (get cues (:cue-id i)) (:definition i) (:cue-id i)])
-               (= :cue/launch op) (for [[id c] cues] [id c (registry/cue-effect (:registry model) c) id])
+               (= :cue/launch op) (for [[id c] (if ids (select-keys cues ids) cues)]
+                                     [id c (registry/cue-effect (:registry model) c) id])
                :else (for [[id e] effects] [id nil e nil]))
         ids (when ids (set ids)) categories (when categories (set categories))]
     (->> rows
@@ -2136,6 +2141,82 @@
   [model op]
   (into [] (comp (filter #(and (:scheduled %) (= op (:op (get (:steps %) (:index %)))))) (map upcoming-entry))
         (sort-by (juxt :due-beat :id) (:runs (state model)))))
+
+(defn- exact-launch-cue [model {:keys [steps waiting? targets offset]} action]
+  (let [ids (get-in action [:select :ids])]
+    (when (and (= 1 (count steps)) (not waiting?) (= 1 (count ids))
+               (= ids (if targets (subvec targets offset) (candidates model action))))
+      (get-in model [:registry :cues (first ids)]))))
+
+(defn- explicit-launch-scope [model cue effect]
+  (if (contains? cue :selector)
+    (let [selector (:selector cue)]
+      (when (= 1 (count (:fixture-ids selector)))
+        (try
+          (capability/program {:definition effect :targets (targets/resolve-ids model selector)})
+          (catch clojure.lang.ExceptionInfo _ nil))))
+    effect))
+
+(defn- one-head-launch? [model by-id run action]
+  (when-let [cue (exact-launch-cue model run action)]
+    (let [effect (registry/cue-effect (:registry model) cue)
+          program (explicit-launch-scope model cue effect)
+          ids (:targets program)
+          outputs (registry/output-entries (:outputs effect))
+          head (when (= 1 (count ids)) (get @by-id (first ids)))
+          overrides (merge {} (:params cue) (:saved-params cue) (:params (launch-options action)))]
+      (and head
+           (musical-definition? cue) (musical-definition? effect)
+           (not (or (shader/shader? effect) (:layer effect)))
+           (not-any? (comp video/video-output? :value) outputs)
+           (some (fn [{:keys [targets]}] (or (nil? targets) (some #{(:id head)} targets))) outputs)
+           (empty? (capability/launch-conflicts {:definition program} true [head]))
+           (empty? (params/validate-values (:params effect {}) overrides))))))
+
+(defn validate-launch-unit-cost
+  "Validate optional trusted calibration for launch-forecast. Returns the input."
+  [{:keys [value unit provenance] :as unit-cost}]
+  (when (some? unit-cost)
+    (check (and (only-keys? unit-cost #{:value :unit :provenance})
+                (#{:nanoseconds :microseconds :milliseconds} unit)
+                (registry/finite-number? value) (not (neg? value))
+                (registry/finite-number? (* scheduled-limit (double value)))
+                (or (nil? provenance) (and (map? provenance) (registry/data? provenance))))
+           "Expected a finite nonnegative launch cost in nanoseconds, microseconds or milliseconds" {}))
+  unit-cost)
+
+(defn launch-forecast
+  "Read the pending agent cue launches in one committed model, grouped by
+  their recorded due beat. A supported launch selects a single explicit
+  registered cue with fixture outputs to a single patched head via a fixture
+  ID selector or authored effect target. Dynamic targeting, shader, video and
+  native-layer launches count as unestimated events.
+
+  Supply a measured :value per supported launch with :unit :nanoseconds,
+  :microseconds or :milliseconds and optional portable :provenance. Each beat's
+  :estimated-cost covers the counted launches using that measurement. It is
+  nil without a measurement or on beats with only unestimated events. The
+  estimate covers the costs captured in the caller's measurement. Selectors and
+  definitions can change before playback and one beat can span owner cycles.
+  Reading this projection leaves the queue and RNG intact."
+  ([model] (launch-forecast model nil))
+  ([model unit-cost]
+   (let [{:keys [value]} (validate-launch-unit-cost unit-cost)
+         by-id (delay (into {} (map (juxt :id identity)) (get-in model [:rig :fixtures])))
+         beats (reduce (fn [beats {:keys [scheduled due-beat steps index] :as run}]
+                         (let [action (get steps index)]
+                           (if (and scheduled (agent-source? (:source scheduled)) (= :cue/launch (:op action)))
+                             (let [count-key (if (one-head-launch? model by-id run action)
+                                               :launch-count :unestimated-event-count)]
+                               (update-in beats [(double due-beat) count-key] (fnil inc 0)))
+                             beats)))
+                       (sorted-map) (:runs (state model)))]
+     {:revision (:revision model) :epoch (:epoch model) :unit-cost unit-cost
+      :beats (mapv (fn [[beat {:keys [launch-count unestimated-event-count]
+                              :or {launch-count 0 unestimated-event-count 0}}]]
+                     {:due-beat beat :launch-count launch-count :unestimated-event-count unestimated-event-count
+                      :estimated-cost (when (and unit-cost (pos? launch-count)) (*' launch-count value))})
+                   beats)})))
 
 (defn- ramp-view [ramp]
   (-> (select-keys ramp [:event-id :posting-id :label :source :category :destination :from :to :curve :handover :handover-decay
