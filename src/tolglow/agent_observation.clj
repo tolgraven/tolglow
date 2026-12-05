@@ -259,11 +259,14 @@
     (.append sb \})
     (.toString sb)))
 
+(defn- text-digest [^String text]
+  (str "sha256:" (subs (sha256-hex text) 0 16)))
+
 (defn digest
   "Content digest of a JSON value: `sha256:` and the first 16 hex digits of
   the SHA-256 of its canonical JSON."
   [value]
-  (str "sha256:" (subs (sha256-hex (canonical-json value)) 0 16)))
+  (text-digest (canonical-json value)))
 
 (defn utf8-size [^String text] (alength (.getBytes text StandardCharsets/UTF_8)))
 
@@ -873,15 +876,16 @@
   pass. A table of k rows encodes to its value without rows (marked `more`
   when paged) plus the first k rows' bytes and k-1 commas, exactly, because
   canonical JSON is context free and a page keeps its rows' order."
-  [value path limit text-size]
-  (let [items (item-sizes (raw-rows (get-in value path) path) text-size)
-        commas (max 0 (dec (count items)))
-        whole (+ (text-size (canonical-json (page-at value path 0 false))) (reduce + 0 items) commas)
-        empty-bytes (text-size (canonical-json (page-at value path 0)))]
-    (when (> whole limit)
-      (loop [k 0 bytes empty-bytes [b & more] items]
-        (let [next-bytes (when b (+ bytes (long b) (if (pos? k) 1 0)))]
-          (if (and next-bytes (<= next-bytes limit)) (recur (inc k) next-bytes more) k))))))
+  ([value path limit text-size]
+   (largest-page value path limit text-size (item-sizes (raw-rows (get-in value path) path) text-size)))
+  ([value path limit text-size items]
+   (let [commas (max 0 (dec (count items)))
+         whole (+ (text-size (canonical-json (page-at value path 0 false))) (reduce + 0 items) commas)
+         empty-bytes (text-size (canonical-json (page-at value path 0)))]
+     (when (> whole limit)
+       (loop [k 0 bytes empty-bytes [b & more] items]
+         (let [next-bytes (when b (+ bytes (long b) (if (pos? k) 1 0)))]
+           (if (and next-bytes (<= next-bytes limit)) (recur (inc k) next-bytes more) k)))))))
 
 (defn- fit-tables [value paths limit]
   (reduce (fn [v path]
@@ -901,16 +905,24 @@
   [profile section scale value]
   (fit-tables value (table-paths section) (* 3 (section-budget profile section scale))))
 
-(defn- fit-humans [profile scale value]
+(defn- prepare-humans [value]
+  (let [rows (get value "holds")]
+    {:value value
+     :size (delay (utf8-size (canonical-json value)))
+     :paged (delay (let [items (mapv canonical-json rows)
+                         source (text-digest (str "[" (str/join "," items) "]"))]
+                     [(assoc value "holds_source" source) (mapv utf8-size items)]))}))
+
+(defn- fit-humans [profile scale {:keys [value size paged]}]
   (let [rows (get value "holds")
         limit (* 3 (section-budget profile "humans" scale))
         max-inline 64]
     (if (or (empty? rows)
-            (and (<= (count rows) max-inline) (<= (utf8-size (canonical-json value)) limit)))
+            (and (<= (count rows) max-inline) (<= @size limit)))
       value
-      (let [value (assoc value "holds_source" (digest rows))
+      (let [[value sizes] @paged
             path ["holds"]
-            n (or (largest-page value path limit utf8-size) (count rows))]
+            n (or (largest-page value path limit utf8-size sizes) (count rows))]
         (page-at value path (min max-inline n))))))
 
 (defn- fit-slow-section [profile section scale unpaged source-digest]
@@ -1002,6 +1014,44 @@
   [store state]
   (state-look (:cache store) state :compact))
 
+(defn- document-source
+  "Scale-independent projections for one read of one committed state."
+  [cache {:keys [state frame-rate] :as input} profile {:keys [session salt]}]
+  (when-not (profiles profile) (throw (ex-info "Unknown observation profile" {:profile profile})))
+  (let [model (:model state)
+        ;; Without the store's salt, aliases are salted once per cache.
+        salt (or salt (::salt (swap! cache update ::salt #(or % (str (UUID/randomUUID))))))
+        reader {:session session :salt salt}]
+    {:id (identity-of input)
+     :model model
+     :holds (prepare-humans (humans-section model))
+     :sections {"clock" (clock-section model)
+                "run" (run-section model reader)
+                "sched" (sched-section model reader)
+                "audio" (audio-section model)
+                "signals" {}
+                "look" (state-look cache state profile)
+                "budgets" (budgets-section model (:output state) frame-rate)
+                "agents" {}
+                "feedback" []}}))
+
+(defn- fit-document [cache {:keys [id model sections holds]} profile scale]
+  (let [slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
+        fit (fn [value section] (fit-section profile section scale value))
+        dynamic (-> sections
+                    (update "run" fit "run")
+                    (update "sched" fit "sched")
+                    (update "look" fit "look")
+                    (assoc "humans" (fit-humans profile scale holds)))
+        blocks (into (sorted-map) (map (fn [[s b]] [s (:digest b)])) slow)
+        content (digest {"blocks" blocks "sections" dynamic})]
+    {:profile profile :id id :blocks blocks
+     :slow (into {} (map (fn [[s b]] [s (:value b)])) slow)
+     :page-sources (into {} (map (fn [[s b]] [s (:source-digest b)])) slow)
+     :sections dynamic
+     :digest content
+     :token (str "o-" (subs (digest {"id" id "content" content "profile" (name profile)}) 7))}))
+
 (defn document
   "Project one committed state into the logical observation: identity, block
   digests and every section for `profile`. `input` is {:runtime-id
@@ -1012,34 +1062,8 @@
   absent) and :scale (section budgets are
   multiplied by it; default 1)."
   ([cache input profile] (document cache input profile {}))
-  ([cache input profile {:keys [session salt scale] :or {scale 1.0}}]
-   (when-not (profiles profile) (throw (ex-info "Unknown observation profile" {:profile profile})))
-   (let [{:keys [state frame-rate]} input
-         ;; Without the store's salt, aliases are salted once per cache.
-         salt (or salt (::salt (swap! cache update ::salt #(or % (str (UUID/randomUUID))))))
-         model (:model state)
-         output (:output state)
-         slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
-         fit (fn [section value] (fit-section profile section scale value))
-         dynamic {"clock" (clock-section model)
-                  "run" (fit "run" (run-section model {:session session :salt salt}))
-                  "sched" (fit "sched" (sched-section model {:session session :salt salt}))
-                  "audio" (audio-section model)
-                  "signals" {}
-                  "look" (fit "look" (state-look cache state profile))
-                  "budgets" (budgets-section model output frame-rate)
-                  "humans" (fit-humans profile scale (humans-section model))
-                  "agents" {}
-                  "feedback" []}
-         blocks (into (sorted-map) (map (fn [[s b]] [s (:digest b)])) slow)
-         id (identity-of input)
-         content (digest {"blocks" blocks "sections" dynamic})]
-     {:profile profile :id id :blocks blocks
-      :slow (into {} (map (fn [[s b]] [s (:value b)])) slow)
-      :page-sources (into {} (map (fn [[s b]] [s (:source-digest b)])) slow)
-      :sections dynamic
-      :digest content
-      :token (str "o-" (subs (digest {"id" id "content" content "profile" (name profile)}) 7))})))
+  ([cache input profile {:keys [scale] :or {scale 1.0} :as options}]
+   (fit-document cache (document-source cache input profile options) profile scale)))
 
 (defn- bar-of [doc] (get-in doc [:sections "clock" "pos" "bar"]))
 
@@ -1322,11 +1346,12 @@
                               {:profile (:profile doc) :cap cap :tokens tokens})))
             lean))))))
 
-(defn- fit-observation [store input {:keys [profile session] :as options}]
+(defn- fit-observation [{:keys [cache salt]} input {:keys [profile session] :as options}]
   (let [cap (caps profile)
-        tick? (= :tick profile)]
+        tick? (= :tick profile)
+        source (document-source cache input profile {:session session :salt salt})]
     (loop [scale 1.0]
-      (let [doc (document (:cache store) input profile {:session session :salt (:salt store) :scale scale})
+      (let [doc (fit-document cache source profile scale)
             ;; Reserve the longest snapshot wake for a shared page layout,
             ;; independent of the basis or why this observation was requested.
             tick-snapshot (when tick? (snapshot-envelope doc ["overflow"] nil))
