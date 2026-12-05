@@ -75,13 +75,13 @@
   (let [{saving :db request :studio/http} (save (edit (db) 8 "3" false))
         uncertain (apply-event saving (:on-uncertain request))
         committed (projection-view show-identity 11 3)
-        replacement (projection-view (assoc show-identity :epoch 4) 11 6)
-        replaced (install saving replacement)
         rejected (conj (:on-rejection request) {:status :rejected :message "The show changed."})]
     (is (nil? (:studio/http (save saving))))
     (is (str/includes? (html uncertain) "Save could not be confirmed."))
     (is (nil? (::budget/form (install uncertain committed))))
     (is (str/includes? (html (apply-event saving rejected)) "The show changed."))
-    (is (nil? (::budget/form replaced)))
-    (is (= replaced (apply-event replaced rejected)))
-    (is (nil? (:studio/http (save replaced))))))
+    (doseq [identity [(assoc show-identity :epoch 4) (assoc show-identity :runtime-id "replacement-runtime")]]
+      (let [replaced (install saving (projection-view identity 11 6))]
+        (is (nil? (::budget/form replaced)))
+        (is (= replaced (apply-event replaced rejected)))
+        (is (nil? (:studio/http (save replaced))))))))
