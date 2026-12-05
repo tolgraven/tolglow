@@ -285,7 +285,9 @@
     (loop [i 0 size (utf8-size text)]
       (if (= i (.length text))
         size
-        (recur (inc i) (if (<= (int \0) (int (.charAt text i)) (int \9)) (+ size 2) size))))))
+        (let [character (int (.charAt text i))]
+          (recur (inc i)
+                 (if (and (<= (int \0) character) (<= character (int \9))) (+ size 2) size)))))))
 
 (defn- normalized-byte-bound
   "Upper bound on the byte symbols available to the pinned Qwen tokenizers.
@@ -1290,42 +1292,49 @@
   ;; Below a fifth of the budgets, every pageable table is cut to nothing.
   (if (< scale 0.2) 0.0 (* scale 0.7)))
 
-(defn- fit-observation [store input {:keys [profile session base prior have wake]}]
+(defn- delivery-envelope
+  "Choose a byte-bounded delta or snapshot for one layout. Return nil to
+  retry with smaller section budgets if the layout is above the floor."
+  [doc tick-snapshot {:keys [base prior have wake]} cap floor?]
+  (let [same-basis? (and prior (same-show? prior doc))
+        operations (when same-basis? (changes prior doc))
+        delta (when operations
+                (cond-> (delta-envelope prior doc operations)
+                  (seq wake) (update "wake" #(vec (distinct (concat % wake))))))]
+    (if (and delta (<= (estimate-tokens (encode delta)) cap))
+      delta
+      (let [reason (cond (nil? base) "start"
+                         (nil? prior) "resync"
+                         (not same-basis?) "epoch"
+                         :else "overflow")
+            envelope (if tick-snapshot (assoc tick-snapshot "wake" [reason]) (snapshot-envelope doc [reason] have))
+            tokens (estimate-tokens (encode envelope))]
+        (cond
+          (<= tokens cap) envelope
+          floor?
+          ;; At the floor, send slow blocks by digest. The tick snapshot
+          ;; already carries only the digests of slow blocks.
+          (let [lean (if tick-snapshot envelope
+                       (snapshot-envelope doc (vec (distinct [reason "overflow"])) (vals (:blocks doc))))
+                tokens (if tick-snapshot tokens (estimate-tokens (encode lean)))]
+            (when (> tokens cap)
+              (throw (ex-info "Observation exceeds its profile cap with every table paged and every block by digest"
+                              {:profile (:profile doc) :cap cap :tokens tokens})))
+            lean))))))
+
+(defn- fit-observation [store input {:keys [profile session] :as options}]
   (let [cap (caps profile)
         tick? (= :tick profile)]
     (loop [scale 1.0]
       (let [doc (document (:cache store) input profile {:session session :salt (:salt store) :scale scale})
             ;; Reserve the longest snapshot wake for a shared page layout,
             ;; independent of the basis or why this observation was requested.
-            tick-snapshot (when tick? (snapshot-envelope doc ["overflow"] nil))]
-        (if (and tick? (pos? scale) (> (tick-snapshot-size tick-snapshot) (* 3 cap)))
-          (recur (smaller-observation-scale scale))
-          (let [same-basis? (and prior (same-show? prior doc))
-                operations (when same-basis? (changes prior doc))
-                delta (when operations
-                        (cond-> (delta-envelope prior doc operations)
-                          (seq wake) (update "wake" #(vec (distinct (concat % wake))))))]
-            (if (and delta (<= (estimate-tokens (encode delta)) cap))
-              [doc delta]
-              (let [reason (cond (nil? base) "start"
-                                 (nil? prior) "resync"
-                                 (not same-basis?) "epoch"
-                                 :else "overflow")
-                    envelope (if tick? (assoc tick-snapshot "wake" [reason]) (snapshot-envelope doc [reason] have))
-                    tokens (estimate-tokens (encode envelope))]
-                (cond
-                  (<= tokens cap) [doc envelope]
-                  (and (not tick?) (pos? scale)) (recur (smaller-observation-scale scale))
-                  :else
-                  ;; At the floor, send slow blocks by digest. The tick
-                  ;; snapshot already carries only the digests of slow blocks.
-                  (let [lean (if tick? envelope
-                               (snapshot-envelope doc (vec (distinct [reason "overflow"])) (vals (:blocks doc))))
-                        tokens (if tick? tokens (estimate-tokens (encode lean)))]
-                    (when (> tokens cap)
-                      (throw (ex-info "Observation exceeds its profile cap with every table paged and every block by digest"
-                                      {:profile profile :cap cap :tokens tokens})))
-                    [doc lean]))))))))))
+            tick-snapshot (when tick? (snapshot-envelope doc ["overflow"] nil))
+            floor? (zero? scale)
+            layout-fits? (or floor? (not tick?) (<= (tick-snapshot-size tick-snapshot) (* 3 cap)))]
+        (if-let [envelope (when layout-fits? (delivery-envelope doc tick-snapshot options cap floor?))]
+          [doc envelope]
+          (recur (smaller-observation-scale scale)))))))
 
 (defn observe
   "Project `input` (see `document`) and return the envelope for a consumer
