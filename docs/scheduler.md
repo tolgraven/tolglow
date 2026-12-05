@@ -309,6 +309,11 @@ due beat and `:reason :over-budget`. A refused event never moves to a later
 beat. Moving an admitted launch onto a full beat fails and keeps its
 original position. Cancelling a pending launch frees its reservation.
 
+Small clock corrections preserve what a beat has already spent. If a
+correction revisits a dense passage whose exact counts have expired, the
+owner conservatively refuses new agent launches at those old positions.
+A transport seek or loop starts a new pass. Human cues remain playable.
+
 Both `:cue/launch` and `:effect/launch` take slots on the shared beat
 scheduler. One cue spanning many fixtures takes one slot. A `:pick :all`
 launch needs to fit all its candidate IDs. Give it explicit IDs when a
