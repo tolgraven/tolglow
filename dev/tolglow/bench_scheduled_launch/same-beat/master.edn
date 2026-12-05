@@ -1,0 +1,1980 @@
+{:revisions
+ {:tolglow "7cb2abe023b617bea2d0c1824f5d72e562a2dfd4",
+  :afterglow "66dde0b4e195f4138329d03d5c455d1dffe2c59f",
+  :fixture "e567ca721c61d83f7e65ec3f26f7a68ea5d20443"},
+ :java "21.0.13+9-1-deb13u2-Debian",
+ :rig {:pixels 2048, :moving-heads 64, :base-effects 4, :bpm 120.0},
+ :method
+ {:clock :manual-owner-ticks,
+  :output :in-memory-artdmx,
+  :measured-time? false,
+  :capture-sha256 :concat-of-artdmx-packets-in-universe-order,
+  :capture-offsets-ms [-25 0 25]},
+ :summary
+ {:evicted-from-recent ["bench-launch-mover-0-beat-4"],
+  :remaining-upcoming 0,
+  :due-beat 4.0,
+  :operator-rgbw-matches-control true,
+  :accepted-agent-events 64,
+  :retained-recent-agent-fired 63,
+  :before-due-capture-matches-operator-only true,
+  :agent-instances-with-exact-target-and-output 64,
+  :operator-rgbw-due [87 10 39 58],
+  :agent-targets-brighter-than-operator-only 64,
+  :retained-recent-operator-fired 1,
+  :accepted-operator-events 1},
+ :agent-and-operator
+ {:agent-post
+  {:status :accepted,
+   :event-ids
+   ["bench-launch-mover-0-beat-4"
+    "bench-launch-mover-1-beat-4"
+    "bench-launch-mover-2-beat-4"
+    "bench-launch-mover-3-beat-4"
+    "bench-launch-mover-4-beat-4"
+    "bench-launch-mover-5-beat-4"
+    "bench-launch-mover-6-beat-4"
+    "bench-launch-mover-7-beat-4"
+    "bench-launch-mover-8-beat-4"
+    "bench-launch-mover-9-beat-4"
+    "bench-launch-mover-10-beat-4"
+    "bench-launch-mover-11-beat-4"
+    "bench-launch-mover-12-beat-4"
+    "bench-launch-mover-13-beat-4"
+    "bench-launch-mover-14-beat-4"
+    "bench-launch-mover-15-beat-4"
+    "bench-launch-mover-16-beat-4"
+    "bench-launch-mover-17-beat-4"
+    "bench-launch-mover-18-beat-4"
+    "bench-launch-mover-19-beat-4"
+    "bench-launch-mover-20-beat-4"
+    "bench-launch-mover-21-beat-4"
+    "bench-launch-mover-22-beat-4"
+    "bench-launch-mover-23-beat-4"
+    "bench-launch-mover-24-beat-4"
+    "bench-launch-mover-25-beat-4"
+    "bench-launch-mover-26-beat-4"
+    "bench-launch-mover-27-beat-4"
+    "bench-launch-mover-28-beat-4"
+    "bench-launch-mover-29-beat-4"
+    "bench-launch-mover-30-beat-4"
+    "bench-launch-mover-31-beat-4"
+    "bench-launch-mover-32-beat-4"
+    "bench-launch-mover-33-beat-4"
+    "bench-launch-mover-34-beat-4"
+    "bench-launch-mover-35-beat-4"
+    "bench-launch-mover-36-beat-4"
+    "bench-launch-mover-37-beat-4"
+    "bench-launch-mover-38-beat-4"
+    "bench-launch-mover-39-beat-4"
+    "bench-launch-mover-40-beat-4"
+    "bench-launch-mover-41-beat-4"
+    "bench-launch-mover-42-beat-4"
+    "bench-launch-mover-43-beat-4"
+    "bench-launch-mover-44-beat-4"
+    "bench-launch-mover-45-beat-4"
+    "bench-launch-mover-46-beat-4"
+    "bench-launch-mover-47-beat-4"
+    "bench-launch-mover-48-beat-4"
+    "bench-launch-mover-49-beat-4"
+    "bench-launch-mover-50-beat-4"
+    "bench-launch-mover-51-beat-4"
+    "bench-launch-mover-52-beat-4"
+    "bench-launch-mover-53-beat-4"
+    "bench-launch-mover-54-beat-4"
+    "bench-launch-mover-55-beat-4"
+    "bench-launch-mover-56-beat-4"
+    "bench-launch-mover-57-beat-4"
+    "bench-launch-mover-58-beat-4"
+    "bench-launch-mover-59-beat-4"
+    "bench-launch-mover-60-beat-4"
+    "bench-launch-mover-61-beat-4"
+    "bench-launch-mover-62-beat-4"
+    "bench-launch-mover-63-beat-4"],
+   :due-beats
+   [4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0
+    4.0]},
+  :operator-post
+  {:status :accepted, :event-ids ["operator-pixel"], :due-beats [4.0]},
+  :oversize-post
+  {:status :rejected,
+   :code :invalid-schedule,
+   :message "Post between 1 and 64 events"},
+  :forecast-before-due nil,
+  :samples
+  [{:pixel-0-rgbw [89 48 24 10],
+    :operator-instance [],
+    :agent-instances {},
+    :dimmer-bytes
+    [204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204],
+    :upcoming
+    [{:event-id "bench-launch-mover-0-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-1-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-2-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-3-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-4-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-5-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-6-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-7-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-8-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-9-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-10-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-11-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-12-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-13-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-14-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-15-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-16-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-17-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-18-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-19-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-20-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-21-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-22-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-23-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-24-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-25-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-26-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-27-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-28-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-29-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-30-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-31-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-32-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-33-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-34-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-35-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-36-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-37-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-38-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-39-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-40-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-41-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-42-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-43-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-44-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-45-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-46-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-47-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-48-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-49-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-50-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-51-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-52-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-53-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-54-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-55-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-56-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-57-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-58-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-59-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-60-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-61-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-62-beat-4", :due-beat 4.0}
+     {:event-id "bench-launch-mover-63-beat-4", :due-beat 4.0}
+     {:event-id "operator-pixel", :due-beat 4.0}],
+    :frame-number 4,
+    :recent [],
+    :logical-beat 3.95,
+    :logical-ms 1975.0,
+    :artdmx-sha256
+    "1f838219457c222985ffc2c299df580395eddee6c92ff2247ae1183f5cce75b0",
+    :artdmx-packet-count 18}
+   {:pixel-0-rgbw [87 10 39 58],
+    :operator-instance [{:targets ["pixel-0"], :rendered? true}],
+    :agent-instances
+    {"bench-launch-mover-40" {:targets ["mover-40"], :rendered? true},
+     "bench-launch-mover-15" {:targets ["mover-15"], :rendered? true},
+     "bench-launch-mover-34" {:targets ["mover-34"], :rendered? true},
+     "bench-launch-mover-30" {:targets ["mover-30"], :rendered? true},
+     "bench-launch-mover-63" {:targets ["mover-63"], :rendered? true},
+     "bench-launch-mover-9" {:targets ["mover-9"], :rendered? true},
+     "bench-launch-mover-13" {:targets ["mover-13"], :rendered? true},
+     "bench-launch-mover-1" {:targets ["mover-1"], :rendered? true},
+     "bench-launch-mover-45" {:targets ["mover-45"], :rendered? true},
+     "bench-launch-mover-7" {:targets ["mover-7"], :rendered? true},
+     "bench-launch-mover-44" {:targets ["mover-44"], :rendered? true},
+     "bench-launch-mover-33" {:targets ["mover-33"], :rendered? true},
+     "bench-launch-mover-14" {:targets ["mover-14"], :rendered? true},
+     "bench-launch-mover-28" {:targets ["mover-28"], :rendered? true},
+     "bench-launch-mover-38" {:targets ["mover-38"], :rendered? true},
+     "bench-launch-mover-39" {:targets ["mover-39"], :rendered? true},
+     "bench-launch-mover-16" {:targets ["mover-16"], :rendered? true},
+     "bench-launch-mover-57" {:targets ["mover-57"], :rendered? true},
+     "bench-launch-mover-17" {:targets ["mover-17"], :rendered? true},
+     "bench-launch-mover-22" {:targets ["mover-22"], :rendered? true},
+     "bench-launch-mover-11" {:targets ["mover-11"], :rendered? true},
+     "bench-launch-mover-53" {:targets ["mover-53"], :rendered? true},
+     "bench-launch-mover-19" {:targets ["mover-19"], :rendered? true},
+     "bench-launch-mover-18" {:targets ["mover-18"], :rendered? true},
+     "bench-launch-mover-46" {:targets ["mover-46"], :rendered? true},
+     "bench-launch-mover-37" {:targets ["mover-37"], :rendered? true},
+     "bench-launch-mover-41" {:targets ["mover-41"], :rendered? true},
+     "bench-launch-mover-31" {:targets ["mover-31"], :rendered? true},
+     "bench-launch-mover-48" {:targets ["mover-48"], :rendered? true},
+     "bench-launch-mover-52" {:targets ["mover-52"], :rendered? true},
+     "bench-launch-mover-24" {:targets ["mover-24"], :rendered? true},
+     "bench-launch-mover-5" {:targets ["mover-5"], :rendered? true},
+     "bench-launch-mover-32" {:targets ["mover-32"], :rendered? true},
+     "bench-launch-mover-59" {:targets ["mover-59"], :rendered? true},
+     "bench-launch-mover-27" {:targets ["mover-27"], :rendered? true},
+     "bench-launch-mover-23" {:targets ["mover-23"], :rendered? true},
+     "bench-launch-mover-29" {:targets ["mover-29"], :rendered? true},
+     "bench-launch-mover-49" {:targets ["mover-49"], :rendered? true},
+     "bench-launch-mover-26" {:targets ["mover-26"], :rendered? true},
+     "bench-launch-mover-35" {:targets ["mover-35"], :rendered? true},
+     "bench-launch-mover-51" {:targets ["mover-51"], :rendered? true},
+     "bench-launch-mover-2" {:targets ["mover-2"], :rendered? true},
+     "bench-launch-mover-3" {:targets ["mover-3"], :rendered? true},
+     "bench-launch-mover-55" {:targets ["mover-55"], :rendered? true},
+     "bench-launch-mover-4" {:targets ["mover-4"], :rendered? true},
+     "bench-launch-mover-47" {:targets ["mover-47"], :rendered? true},
+     "bench-launch-mover-42" {:targets ["mover-42"], :rendered? true},
+     "bench-launch-mover-50" {:targets ["mover-50"], :rendered? true},
+     "bench-launch-mover-62" {:targets ["mover-62"], :rendered? true},
+     "bench-launch-mover-8" {:targets ["mover-8"], :rendered? true},
+     "bench-launch-mover-56" {:targets ["mover-56"], :rendered? true},
+     "bench-launch-mover-60" {:targets ["mover-60"], :rendered? true},
+     "bench-launch-mover-21" {:targets ["mover-21"], :rendered? true},
+     "bench-launch-mover-20" {:targets ["mover-20"], :rendered? true},
+     "bench-launch-mover-58" {:targets ["mover-58"], :rendered? true},
+     "bench-launch-mover-61" {:targets ["mover-61"], :rendered? true},
+     "bench-launch-mover-0" {:targets ["mover-0"], :rendered? true},
+     "bench-launch-mover-43" {:targets ["mover-43"], :rendered? true},
+     "bench-launch-mover-36" {:targets ["mover-36"], :rendered? true},
+     "bench-launch-mover-10" {:targets ["mover-10"], :rendered? true},
+     "bench-launch-mover-6" {:targets ["mover-6"], :rendered? true},
+     "bench-launch-mover-25" {:targets ["mover-25"], :rendered? true},
+     "bench-launch-mover-12" {:targets ["mover-12"], :rendered? true},
+     "bench-launch-mover-54" {:targets ["mover-54"], :rendered? true}},
+    :dimmer-bytes
+    [242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242],
+    :upcoming [],
+    :frame-number 5,
+    :recent
+    [{:event-id "bench-launch-mover-1-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-2-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-3-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-4-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-5-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-6-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-7-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-8-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-9-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-10-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-11-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-12-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-13-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-14-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-15-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-16-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-17-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-18-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-19-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-20-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-21-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-22-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-23-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-24-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-25-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-26-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-27-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-28-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-29-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-30-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-31-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-32-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-33-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-34-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-35-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-36-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-37-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-38-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-39-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-40-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-41-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-42-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-43-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-44-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-45-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-46-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-47-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-48-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-49-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-50-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-51-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-52-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-53-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-54-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-55-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-56-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-57-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-58-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-59-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-60-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-61-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-62-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-63-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "operator-pixel",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source {:adapter :repl, :session-id "operator"}}],
+    :logical-beat 4.0,
+    :logical-ms 2000.0,
+    :artdmx-sha256
+    "8d9feb2eb9dfafc25b38bbc32c79dd8c9356288c5b4278f07c5c89f333d4276e",
+    :artdmx-packet-count 18}
+   {:pixel-0-rgbw [87 10 39 58],
+    :operator-instance [{:targets ["pixel-0"], :rendered? true}],
+    :agent-instances
+    {"bench-launch-mover-40" {:targets ["mover-40"], :rendered? true},
+     "bench-launch-mover-15" {:targets ["mover-15"], :rendered? true},
+     "bench-launch-mover-34" {:targets ["mover-34"], :rendered? true},
+     "bench-launch-mover-30" {:targets ["mover-30"], :rendered? true},
+     "bench-launch-mover-63" {:targets ["mover-63"], :rendered? true},
+     "bench-launch-mover-9" {:targets ["mover-9"], :rendered? true},
+     "bench-launch-mover-13" {:targets ["mover-13"], :rendered? true},
+     "bench-launch-mover-1" {:targets ["mover-1"], :rendered? true},
+     "bench-launch-mover-45" {:targets ["mover-45"], :rendered? true},
+     "bench-launch-mover-7" {:targets ["mover-7"], :rendered? true},
+     "bench-launch-mover-44" {:targets ["mover-44"], :rendered? true},
+     "bench-launch-mover-33" {:targets ["mover-33"], :rendered? true},
+     "bench-launch-mover-14" {:targets ["mover-14"], :rendered? true},
+     "bench-launch-mover-28" {:targets ["mover-28"], :rendered? true},
+     "bench-launch-mover-38" {:targets ["mover-38"], :rendered? true},
+     "bench-launch-mover-39" {:targets ["mover-39"], :rendered? true},
+     "bench-launch-mover-16" {:targets ["mover-16"], :rendered? true},
+     "bench-launch-mover-57" {:targets ["mover-57"], :rendered? true},
+     "bench-launch-mover-17" {:targets ["mover-17"], :rendered? true},
+     "bench-launch-mover-22" {:targets ["mover-22"], :rendered? true},
+     "bench-launch-mover-11" {:targets ["mover-11"], :rendered? true},
+     "bench-launch-mover-53" {:targets ["mover-53"], :rendered? true},
+     "bench-launch-mover-19" {:targets ["mover-19"], :rendered? true},
+     "bench-launch-mover-18" {:targets ["mover-18"], :rendered? true},
+     "bench-launch-mover-46" {:targets ["mover-46"], :rendered? true},
+     "bench-launch-mover-37" {:targets ["mover-37"], :rendered? true},
+     "bench-launch-mover-41" {:targets ["mover-41"], :rendered? true},
+     "bench-launch-mover-31" {:targets ["mover-31"], :rendered? true},
+     "bench-launch-mover-48" {:targets ["mover-48"], :rendered? true},
+     "bench-launch-mover-52" {:targets ["mover-52"], :rendered? true},
+     "bench-launch-mover-24" {:targets ["mover-24"], :rendered? true},
+     "bench-launch-mover-5" {:targets ["mover-5"], :rendered? true},
+     "bench-launch-mover-32" {:targets ["mover-32"], :rendered? true},
+     "bench-launch-mover-59" {:targets ["mover-59"], :rendered? true},
+     "bench-launch-mover-27" {:targets ["mover-27"], :rendered? true},
+     "bench-launch-mover-23" {:targets ["mover-23"], :rendered? true},
+     "bench-launch-mover-29" {:targets ["mover-29"], :rendered? true},
+     "bench-launch-mover-49" {:targets ["mover-49"], :rendered? true},
+     "bench-launch-mover-26" {:targets ["mover-26"], :rendered? true},
+     "bench-launch-mover-35" {:targets ["mover-35"], :rendered? true},
+     "bench-launch-mover-51" {:targets ["mover-51"], :rendered? true},
+     "bench-launch-mover-2" {:targets ["mover-2"], :rendered? true},
+     "bench-launch-mover-3" {:targets ["mover-3"], :rendered? true},
+     "bench-launch-mover-55" {:targets ["mover-55"], :rendered? true},
+     "bench-launch-mover-4" {:targets ["mover-4"], :rendered? true},
+     "bench-launch-mover-47" {:targets ["mover-47"], :rendered? true},
+     "bench-launch-mover-42" {:targets ["mover-42"], :rendered? true},
+     "bench-launch-mover-50" {:targets ["mover-50"], :rendered? true},
+     "bench-launch-mover-62" {:targets ["mover-62"], :rendered? true},
+     "bench-launch-mover-8" {:targets ["mover-8"], :rendered? true},
+     "bench-launch-mover-56" {:targets ["mover-56"], :rendered? true},
+     "bench-launch-mover-60" {:targets ["mover-60"], :rendered? true},
+     "bench-launch-mover-21" {:targets ["mover-21"], :rendered? true},
+     "bench-launch-mover-20" {:targets ["mover-20"], :rendered? true},
+     "bench-launch-mover-58" {:targets ["mover-58"], :rendered? true},
+     "bench-launch-mover-61" {:targets ["mover-61"], :rendered? true},
+     "bench-launch-mover-0" {:targets ["mover-0"], :rendered? true},
+     "bench-launch-mover-43" {:targets ["mover-43"], :rendered? true},
+     "bench-launch-mover-36" {:targets ["mover-36"], :rendered? true},
+     "bench-launch-mover-10" {:targets ["mover-10"], :rendered? true},
+     "bench-launch-mover-6" {:targets ["mover-6"], :rendered? true},
+     "bench-launch-mover-25" {:targets ["mover-25"], :rendered? true},
+     "bench-launch-mover-12" {:targets ["mover-12"], :rendered? true},
+     "bench-launch-mover-54" {:targets ["mover-54"], :rendered? true}},
+    :dimmer-bytes
+    [242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242
+     242],
+    :upcoming [],
+    :frame-number 6,
+    :recent
+    [{:event-id "bench-launch-mover-1-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-2-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-3-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-4-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-5-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-6-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-7-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-8-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-9-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-10-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-11-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-12-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-13-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-14-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-15-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-16-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-17-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-18-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-19-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-20-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-21-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-22-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-23-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-24-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-25-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-26-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-27-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-28-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-29-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-30-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-31-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-32-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-33-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-34-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-35-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-36-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-37-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-38-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-39-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-40-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-41-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-42-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-43-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-44-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-45-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-46-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-47-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-48-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-49-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-50-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-51-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-52-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-53-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-54-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-55-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-56-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-57-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-58-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-59-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-60-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-61-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-62-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "bench-launch-mover-63-beat-4",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source
+      {:adapter :agent,
+       :session-id "launch-cost-bench",
+       :run-id "capture-only"}}
+     {:event-id "operator-pixel",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source {:adapter :repl, :session-id "operator"}}],
+    :logical-beat 4.05,
+    :logical-ms 2025.0,
+    :artdmx-sha256
+    "be2b2cb77cc7a4dc7d44721551f24fe4d7bacb43984eb4617a9eb21fe84d69b9",
+    :artdmx-packet-count 18}]},
+ :operator-only
+ {:agent-post nil,
+  :operator-post
+  {:status :accepted, :event-ids ["operator-pixel"], :due-beats [4.0]},
+  :oversize-post {},
+  :forecast-before-due nil,
+  :samples
+  [{:pixel-0-rgbw [89 48 24 10],
+    :operator-instance [],
+    :agent-instances {},
+    :dimmer-bytes
+    [204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204],
+    :upcoming [{:event-id "operator-pixel", :due-beat 4.0}],
+    :frame-number 4,
+    :recent [],
+    :logical-beat 3.95,
+    :logical-ms 1975.0,
+    :artdmx-sha256
+    "1f838219457c222985ffc2c299df580395eddee6c92ff2247ae1183f5cce75b0",
+    :artdmx-packet-count 18}
+   {:pixel-0-rgbw [87 10 39 58],
+    :operator-instance [{:targets ["pixel-0"], :rendered? true}],
+    :agent-instances {},
+    :dimmer-bytes
+    [204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204],
+    :upcoming [],
+    :frame-number 5,
+    :recent
+    [{:event-id "operator-pixel",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source {:adapter :repl, :session-id "operator"}}],
+    :logical-beat 4.0,
+    :logical-ms 2000.0,
+    :artdmx-sha256
+    "b62e614cf223e03ee38e8592782af9b20069f6d0e96c98f51b448b05f6573d38",
+    :artdmx-packet-count 18}
+   {:pixel-0-rgbw [87 10 39 58],
+    :operator-instance [{:targets ["pixel-0"], :rendered? true}],
+    :agent-instances {},
+    :dimmer-bytes
+    [204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204
+     204],
+    :upcoming [],
+    :frame-number 6,
+    :recent
+    [{:event-id "operator-pixel",
+      :status :fired,
+      :due-beat 4.0,
+      :at-beat 4.0,
+      :time-ms 2000.0,
+      :source {:adapter :repl, :session-id "operator"}}],
+    :logical-beat 4.05,
+    :logical-ms 2025.0,
+    :artdmx-sha256
+    "2510f11a48805188e5dca60236cb74b4f96475c2713b0b123555c4c8af69f6c0",
+    :artdmx-packet-count 18}]}}
