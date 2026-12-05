@@ -21,7 +21,7 @@ Four independent JVMs each warmed 2,500 single-cue calls and measured another 1,
 
 ## Timed owner rehearsal
 
-Each arm made 120 public Clojure `dispatch-tool!` calls at different beats on a fresh, warmed show. Every call requested 64 agent launches and competed with the same independent operator cue. A single thread submitted the command, manually drove the owner tick, and read its receipt. The owner uses an in-memory DMX sink. This harness drives the logical timeline at 40 Hz and rebases its wall schedule after an overrun. Physical delivery and Studio drawing have separate benchmarks.
+Each arm made 120 public Clojure `dispatch-tool!` calls at different beats on a fresh, warmed show. Every call requested 64 agent launches and scheduled the same independent operator cue on its due beat. A single thread submitted the command, manually drove the owner tick, and read its receipt. The owner uses an in-memory DMX sink. This harness drives the logical timeline at 40 Hz and rebases its wall schedule after an overrun. Physical delivery and Studio drawing have separate benchmarks.
 
 | Milliseconds | Before p50 | With reuse p50 | Before p99 | With reuse p99 |
 |---|---:|---:|---:|---:|
@@ -49,7 +49,7 @@ Use a checkout of this evidence branch, separate product checkouts of the revisi
 evidence=$PWD
 art="$evidence/dev/tolglow/bench_scheduled_launch/same-beat"
 out=$(mktemp -d)
-deps=$(lein with-profile +benchmark classpath)
+deps=$(lein with-profile +benchmark classpath | tr ':' '\n' | sed -n '/\.jar$/p' | paste -sd:)
 run() {
   taskset -c 0-3 java -Djava.awt.headless=true -XX:ActiveProcessorCount=4 \
     -XX:+UseG1GC -Xms768m -Xmx768m \
@@ -58,10 +58,25 @@ run() {
     -cp "$product/src:$product/src/shared:$product/resources:$AFTERGLOW_ROOT/src:$AFTERGLOW_ROOT/resources:$evidence/dev:$deps" \
     clojure.main "$@"
 }
-# Repeat with product set to each version, using separate output files.
-run "$art/post-split/lookup.clj" "$out/lookup.edn"
-run "$art/post-split/lookup.clj" "$out/single.edn" single
-run "$art/qualify.clj" split 8 120 "$out/paced.edn"
-run "$art/qualify.clj" functional "$art/master.edn" "$out/functional.edn"
-run "$art/post-split/reference-oracle.clj" > "$out/reference.edn"
+# Set before and after to the two local product checkouts.
+for arm in before after; do
+  if [ "$arm" = before ]; then product=$before; else product=$after; fi
+  run "$art/post-split/lookup.clj" "$out/lookup-$arm.edn"
+  run "$art/qualify.clj" split 8 120 "$out/limit8-$arm.edn"
+  run "$art/qualify.clj" functional "$art/master.edn" "$out/functional-$arm.edn"
+  run "$art/post-split/reference-oracle.clj" > "$out/reference-$arm.edn"
+done
+cmp "$out/reference-before.edn" "$out/reference-after.edn"
+cmp "$art/post-split/reference-results.edn" "$out/reference-after.edn"
+run "$art/post-split/compare-frames.clj" "$(git -C "$after" rev-parse HEAD)" \
+  "$out/functional-before.edn" "$out/functional-after.edn"
+run "$art/post-split/report-data.clj" \
+  before "$out/lookup-before.edn" "$out/limit8-before.edn" \
+  after "$out/lookup-after.edn" "$out/limit8-after.edn" > "$out/comparison.tsv"
+
+n=0
+for product in "$after" "$before" "$before" "$after"; do
+  n=$((n + 1))
+  run "$art/post-split/lookup.clj" "$out/single-$n.edn" single
+done
 ```
