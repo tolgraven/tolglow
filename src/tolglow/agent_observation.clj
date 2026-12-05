@@ -31,6 +31,7 @@
             [tolglow.show.look :as look]
             [tolglow.agent-goals :as goals]
             [tolglow.event-subscribers :as subscribers]
+            [tolglow.human-holds :as holds]
             [tolglow.registry :as registry]
             [tolglow.rig.geometry :as geometry]
             [tolglow.rig.reference :as reference]
@@ -762,9 +763,32 @@
                        (integer? (:max-lit budget)) (assoc "max_lit" (:max-lit budget))
                        (integer? (:lit budget)) (assoc "lit" (:lit budget)))))))
 
-(defn humans-section [model]
+(defn- human-levels [model]
   {"master" (qn (clamp01 (or (:master model) 1.0)))
    "blackout" (boolean (:blackout? model))})
+
+(defn humans-section
+  "Master, blackout, and the unpaged current performer holds. `dest` shares
+  the schedule's wire spelling; `target` distinguishes system opacity from
+  a parameter named opacity. A slash in an instance ID needs the explicit
+  instance component to mark where its parameter ID starts."
+  [model]
+  (let [current (holds/projection model)
+        names (when (seq current) (instance-names model))]
+    (assoc (human-levels model) "holds"
+           (->> current
+                (map (fn [{:keys [source touched-beat released-beat until-beat] d :destination}]
+                       (let [target (:target d)
+                             instance (when (= :param target) (wid names :instance (:instance-id d)))]
+                         (cond-> {"dest" (destination model names d)
+                                  "target" (wire-name target)
+                                  "by" (owner (select-keys source [:adapter]) nil)
+                                  "since_beat" touched-beat}
+                           (and instance (str/includes? instance "/")) (assoc "instance" instance)
+                           (some? released-beat) (assoc "released_beat" released-beat)
+                           (some? until-beat) (assoc "until_beat" until-beat)))))
+                (sort-by (juxt #(get % "dest") #(get % "target") #(get % "instance")))
+                vec))))
 
 ;; Paging -----------------------------------------------------------------------------------------
 
@@ -779,6 +803,7 @@
     "run" [[]]
     "sched" [["upcoming"] ["ramps"]]
     "look" [["fixtures"] ["groups"]]
+    "humans" [["holds"]]
     []))
 
 (defn- raw-rows [target path]
@@ -859,6 +884,18 @@
   set of fields and is returned as it is."
   [profile section scale value]
   (fit-tables value (table-paths section) (* 3 (section-budget profile section scale))))
+
+(defn- fit-humans [profile scale value]
+  (let [rows (get value "holds")
+        limit (* 3 (section-budget profile "humans" scale))
+        max-inline 64]
+    (if (or (empty? rows)
+            (and (<= (count rows) max-inline) (<= (utf8-size (canonical-json value)) limit)))
+      value
+      (let [value (assoc value "holds_source" (digest rows))
+            path ["holds"]
+            n (or (largest-page value path limit utf8-size) (count rows))]
+        (page-at value path (min max-inline n))))))
 
 (defn- fit-slow-section [profile section scale unpaged source-digest]
   (let [limit (* 3 (section-budget profile section scale))]
@@ -975,7 +1012,7 @@
                   "signals" {}
                   "look" (fit "look" (state-look cache state profile))
                   "budgets" (budgets-section model output frame-rate)
-                  "humans" (humans-section model)
+                  "humans" (fit-humans profile scale (humans-section model))
                   "agents" {}
                   "feedback" []}
          blocks (into (sorted-map) (map (fn [[s b]] [s (:digest b)])) slow)
@@ -1001,10 +1038,12 @@
 
 (defn stream-marker
   "Cheap source values for musical cadence and structural wakes. Schedule
-  structure can wake immediately, while ramp progress rides the musical grid."
+  structure can wake immediately, while ramp progress rides the musical grid.
+  Retain the hold inputs by value without projecting the hold list."
   [{:keys [model transport-generation]}]
   (let [clock (clock-section model)
-        transport (:transport model)]
+        transport (:transport model)
+        held (not-empty (get-in model [:event-subscribers :holds]))]
     {:frame (:frame-number model 0)
      :values {"grid:bar" (get-in clock ["pos" "bar"])
               "grid:phrase" (get-in clock ["pos" "phrase"])
@@ -1013,7 +1052,7 @@
               "block:goals" (goals/stored model)
               "run" (count (:instances model))
               "sched" (select-keys (:event-subscribers model) [:runs :ramps :recent])
-              "human" (humans-section model)
+              "human" [(human-levels model) held (when held [(holds/grace-bars model) (:meter transport)])]
               "event:transport/set" [transport-generation (select-keys transport [:playing? :source :meter])]}}))
 
 (defn stream-wakes
@@ -1289,14 +1328,16 @@
              (:per-session store) (:max-sessions store)))
     envelope))
 
-(defn- page-basis-current? [cache input doc section]
-  (let [id (identity-of input)
-        expected (get-in doc [:page-sources section])]
+(defn- page-basis-current? [cache input doc section value]
+  (let [id (identity-of input)]
     (or (= (:id doc) id)
-        (and expected
-             (same-show? doc {:id id})
-             (let [unpaged (unpaged-slow cache section (get-in input [:state :model]))]
-               (= expected (page-source-digest cache section unpaged)))))))
+        (and (same-show? doc {:id id})
+             (if (= "humans" section)
+               (let [rows (get @value "holds")
+                     prior (get-in doc [:sections "humans"])]
+                 (= (or (get prior "holds_source") (digest (get prior "holds"))) (digest rows)))
+               (when-let [expected (get-in doc [:page-sources section])]
+                 (= expected (page-source-digest cache section @value))))))))
 
 (defn inspect
   "Rows `offset`..`offset+limit` of one table or ordered array, read from the
@@ -1304,8 +1345,8 @@
   `more`. `path` is a section name and table keys, e.g. [\"rig\" \"fixtures\"].
   The page identifies the fitted snapshot of that state. Pass its `:base`
   token with the same session and profile to continue a particular
-  observation. A slow block may be continued while its unpaged content is
-  unchanged. Other sections require the original committed frame."
+  observation. A slow block or the holds list may be continued while its
+  unpaged content is unchanged. Other sections require the original frame."
   [store input path {:keys [offset limit profile session base] :or {offset 0 limit 64}}]
   (let [path (when (sequential? path) (vec path))
         [section & table-path] path
@@ -1317,22 +1358,23 @@
         prior (find-basis store session profile base)
         model (get-in input [:state :model])
         cache (:cache store)
-        _ (when (and (some? base) (not (page-basis-current? cache input prior section)))
+        unpaged (delay (case section
+                         ("rig" "catalog" "goals") (unpaged-slow cache section model)
+                         "run" (run-section model {:session session :salt (:salt store)})
+                         "sched" (sched-section model {:session session :salt (:salt store)})
+                         "look" (state-look cache (:state input) :full)
+                         "humans" (humans-section model)))
+        _ (when (and (some? base) (not (page-basis-current? cache input prior section unpaged)))
             (throw (ex-info "Observation page base is no longer available"
                             {:code :observation-page-stale :http/status 409})))
-        value (case section
-                ("rig" "catalog" "goals") (unpaged-slow cache section model)
-                "run" (run-section model {:session session :salt (:salt store)})
-                "sched" (sched-section model {:session session :salt (:salt store)})
-                "look" (state-look cache (:state input) :full)
-                (throw (ex-info "Section has no pageable table" {:section section})))
+        value @unpaged
         values (case path
                  ["rig"] (into (sorted-map) (dissoc value "fixtures" "groups" "types"))
                  ["rig" "types"] (get value "types")
                  nil)
         table (get-in value table-path)
         rows (or values (if (vector? table) table (get table "rows")))]
-    (when-not (or (map? rows) (and (vector? table) (#{"sched" "goals"} section)))
+    (when-not (or (map? rows) (and (vector? table) (#{"sched" "goals" "humans"} section)))
       (throw (ex-info "No such table" {:path path})))
     (when-not (and (nat-int? offset) (pos-int? limit) (<= limit 256))
       (throw (ex-info "Inspect needs a nonnegative offset and a limit of 1 to 256" {:offset offset :limit limit})))
@@ -1341,7 +1383,7 @@
           page {"schema" schema "kind" "page" "path" path "id" (:id doc)
                 "token" (:token doc) "digest" (:digest doc) "blocks" (:blocks doc)
                 "legend" (cond values ["value"]
-                               (= "goals" section) []
+                               (#{"goals" "humans"} section) []
                                (vector? table) (get-in value ["legend" (last path)])
                                :else (get table "legend"))
                 "offset" offset "total" (count rows)
