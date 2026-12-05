@@ -163,7 +163,7 @@ prefix. Tables are `{legend, rows}` with rows keyed by the show's own IDs.
 | `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner, end_ms]`, the last eight outcomes `[id, status, reason]` with a fourth `code` when both a reason and a code are available |
 | `audio` | `ok: false` without fresh analysis (older than two seconds); otherwise energy, RMS, relative energy, bands, breakdown and class with their age in beats |
 | `look` | L0 meters and L1 group rows, below |
-| `budgets` | Frame deadline, instance count, schedule capacity, lighting budget when set, and the scheduled launch forecast in `compact` and `full` |
+| `budgets` | Frame deadline, instance count, schedule capacity, scheduled agent launch limit, lighting budget when set, and the scheduled launch forecast in `compact` and `full` |
 | `humans` | Master (0…1), blackout and [active performer holds](#performer-holds) |
 | `signals`, `agents`, `feedback` | Present and empty |
 
@@ -599,6 +599,28 @@ Excluded: wire transfer, the consumer, and any tokenizer. Timings come from a
 loaded machine and are not a frame-deadline measurement: the projection never
 runs on the owner.
 
+## Scheduled agent launch limit
+
+Every profile reports `budgets.sched.agent_launches_per_beat`. The default is
+8 across all agent sessions for each due beat. The limit covers scheduled cue
+and effect launches. A first or random selection takes one slot. An explicit
+`all` selection takes one slot per distinct ID and is admitted as a whole.
+An `all` selection without explicit IDs cannot be admitted while the limit is
+enabled. The count is independent of fixture count and launch time estimates.
+
+Use the local REPL to change and read the limit on the running show.
+
+```clojure
+@(show/configure-agent-launch-budget! runtime 12)
+(show/agent-launch-limit runtime)
+```
+
+Use `0` to refuse all scheduled agent launches or `:unlimited` to turn off the
+per-beat count limit. Studio reports `null` and the REPL reports `nil` for unlimited.
+In application EDN, configure the initial model with
+`:show {:agent-launch-budget {:launches-per-beat 12}}`. Show files save the
+setting. An older file without the setting uses the default when restored.
+
 ## Scheduled launch forecast
 
 In `compact` and `full`, `budgets.forecast` reads committed pending agent
@@ -624,8 +646,8 @@ complete row list when nonempty, including rows outside this view. Use
 
 ## Not implemented
 
-Projected audio sections and feel, recent human commands, the full owner-tick
-forecast and admission enforcement, L2–L4 look layers, the reserved budget and
+Projected audio sections and feel, recent human commands, a time-based owner-tick
+forecast and admission policy, L2–L4 look layers, the reserved budget and
 inspect-reply wake reasons, the
 `translation` kind ([#888](https://github.com/tolgraven/tolglow/issues/888)),
 and a catalogue limited per session to the cues that session may use.

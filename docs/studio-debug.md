@@ -32,10 +32,11 @@ read. The latest delta shows its base and new token, digest, wake reasons and
 JSON operations. If the server requires a new snapshot, its wake reason
 appears in the Snapshot panel. Each button makes one request.
 
-With `compact` or `full`, choose `budgets` from **Snapshot section** to see
-the scheduled agent launch forecast. The forecast lists the earliest due
-beats, supported launch counts and events without an estimate. `null` means
-the estimate is unavailable. [Forecast fields](agent-observation.md#scheduled-launch-forecast)
+Choose `budgets` from **Snapshot section** to see the scheduled agent limit
+under `sched.agent_launches_per_beat`. A `null` limit means unlimited.
+With `compact` or `full`, `forecast` lists the earliest due beats, supported
+launch counts and events without an estimate. A `null` cost means the
+estimate is unavailable. [Launch limit and forecast](agent-observation.md#scheduled-agent-launch-limit)
 
 **Follow live** opens an observation connection and updates the same panels as
 frames commit at the observation cadence. **Pause** releases the connection and

@@ -9,6 +9,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.agent-observation :as ao]
             [tolglow.agents :as agents]
             [tolglow.agents.venue :as venue]
@@ -18,6 +19,7 @@
             [tolglow.human-holds :as holds]
             [tolglow.json-schema :as schema]
             [tolglow.perf.mixed-rig :as mixed]
+            [tolglow.persistence :as persistence]
             [tolglow.rig.geometry :as geometry]
             [tolglow.rig.reference :as reference]
             [tolglow.rig.roles :as roles]
@@ -1104,6 +1106,65 @@
         (is (= 405 (:status (app {:request-method :post :uri "/api/agent/observation"
                                   :headers {"host" "localhost" "origin" "http://localhost"}})))
             "read-only"))
+      (finally (show/stop! rt)))))
+
+(deftest launch-budget-settings-survive-a-show-file-and-default-for-older-files
+  (let [older-model (demo/model)
+        restored (fn [model] (persistence/thaw older-model (persistence/freeze model)))
+        path [:settings :agent-launch-budget :launches-per-beat]]
+    (is (= 8 (launch-budget/configured-limit (restored older-model))))
+    (doseq [[limit effective] [[12 12] [0 0] [:unlimited nil]]]
+      (let [model (restored (assoc-in older-model path limit))]
+        (is (= limit (get-in model path)))
+        (is (= effective (launch-budget/configured-limit model)))))
+    (doseq [invalid [-1 2.5 "unlimited" nil 9007199254740992]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Agent launch budget requires"
+                            (persistence/freeze (assoc-in older-model path invalid)))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Agent launch budget requires"
+                          (runtime {:agent-launch-budget {:typo 12}})))))
+
+(deftest launch-budget-edits-are-local-and-visible-in-the-shared-observation
+  (let [rt (runtime {:model (demo/model) :agent-launch-budget {:launches-per-beat 12}})
+        path ["budgets" "sched" "agent_launches_per_beat"]
+        committed-model #(:model @(:state rt))
+        opts {:profile :compact :session "launch-limit"}]
+    (try
+      (show/tick! rt 0.0)
+      (is (= 12 (show/agent-launch-limit rt)))
+      (doseq [profile [:tick :compact :full]]
+        (let [snapshot (show/agent-observation rt {:profile profile})]
+          (is (= 12 (get-in (wire snapshot) path)))
+          (is (empty? (schema-errors snapshot)))
+          (is (<= (tokens snapshot) (ao/caps profile)))))
+      (doseq [[adapter tick] [[:agent 25.0] [:web 50.0]]]
+        (let [ack (submit! rt tick :settings {:scope :agent-launch-budget
+                                             :source {:adapter adapter :session-id "remote"}
+                                             :values {:launches-per-beat :unlimited}})]
+          (is (= :rejected (:status ack)))
+          (is (= :operator-required (get-in ack [:details :code])))))
+      (is (= 12 (show/agent-launch-limit rt)))
+      (let [reply (show/configure-agent-launch-budget! rt -1)]
+        (show/tick! rt 75.0)
+        (is (= :invalid-agent-launch-budget (get-in @reply [:details :code])))
+        (is (= 12 (show/agent-launch-limit rt))))
+      (let [snapshot (wire (show/agent-observation rt opts))
+            before (ao/stream-marker {:model (committed-model)})
+            reply (show/configure-agent-launch-budget! rt :unlimited)]
+        (show/tick! rt 100.0)
+        (is (= :accepted (:status @reply)))
+        (is (nil? (show/agent-launch-limit rt)))
+        (is (contains? (ao/stream-wakes before (ao/stream-marker {:model (committed-model)}) {}) "sched"))
+        (let [delta (wire (show/agent-observation rt (assoc opts :base (get snapshot "token"))))
+              reconstructed (ao/apply-delta (ao/sections-of snapshot) delta)
+              response ((studio/handler rt) {:request-method :get :uri "/api/agent/observation"
+                                             :query-string "profile=compact&session=studio-debug"
+                                             :headers {"host" "localhost" "accept" "application/json"}})
+              studio-view (json/read-str (:body response))]
+          (is (some #{"sched"} (get delta "wake")))
+          (is (= 200 (:status response)))
+          (is (contains? (get-in studio-view (pop path)) (peek path)))
+          (is (nil? (get-in studio-view path)))
+          (is (= (get-in studio-view (pop path)) (get-in reconstructed (pop path))))))
       (finally (show/stop! rt)))))
 
 (deftest scheduled-launch-forecast-continues-across-repl-and-studio

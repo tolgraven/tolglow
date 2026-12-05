@@ -4,6 +4,8 @@
         :modules [:push-3-display :fixtures :cue-pages :show-state :rdm :sensors :sensor-osc :osc :clock-sync :audio :waveforms :prefabs :variable-blocks :expressive
                   :hdr :autopilot :spatial :lighting-capacity :lighting-budget :output-response :lighting-activity :fog-control :lighting-scenes :agents :web-server]
         :post []}
+ ;; Optional show setting. The default is eight scheduled agent launches per beat.
+ ;; :show {:agent-launch-budget {:launches-per-beat 8}}
  :web-server {:enabled true :host "127.0.0.1" :port 8500}
  :push-3-display {:enabled false}
  :fixtures {:enabled false}

@@ -155,7 +155,7 @@
   "budgets": {
     "light": {"limit": 0.6, "use": 0.41, "unmet_w": 0, "max_lit": 8, "lit": 5},
     "frame": {"deadline_ms": 25.0, "compute_ms_p95": 6.1, "instances": 3},
-    "sched": {"events": [3, 256], "ramps": [1, 256], "batch": 64},
+    "sched": {"events": [3, 256], "ramps": [1, 256], "batch": 64, "agent_launches_per_beat": 8},
     "agent": {"actions_per_bar": [3, 16], "definitions": [2, 32]},
     "forecast": {
       "scope": "scheduled_agent_launches",
