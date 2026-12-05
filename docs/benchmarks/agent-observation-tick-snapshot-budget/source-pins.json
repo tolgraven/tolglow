@@ -1,0 +1,16 @@
+{
+  "after": {
+    "observation_source_blob": "b76a8a9c169e7ace52c0a1c4ce11b331825f480d",
+    "tolglow_commit": "a58c224638d5457fa17b20cfdb0179bdc9d5de98"
+  },
+  "afterglow_ci_source": "66dde0b4e195f4138329d03d5c455d1dffe2c59f",
+  "before": {
+    "observation_source_blob": "51cabfbe56a58746a60316d43307178ea85a7cd9",
+    "pull_request": 1224,
+    "tolglow_commit": "6fc2d04f9ce0deb5dabf006ed931a3f3c7abec77"
+  },
+  "observation_schema_blob": "63d6642e67d55fd986238a4b90348c9c31c528f8",
+  "schema_sha256": "98f71eaeb6941ca8bb0fb2f08200a01db773b1d4d2b0beb7ea8d0fc7cea4c25a",
+  "tokenizer_manifest_sha256": "f15a783040d1a6819673ec8b3b7a57203127a800949bbb1f0d3d1a2f321a85fe",
+  "trace_sha256": "7f9b0c93945417420718697c70d87ed93a25540781ee3f318ed3a3239dd372a7"
+}
