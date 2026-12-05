@@ -2196,6 +2196,22 @@ The browser shows its session ID. Use it with the displayed profile and token
 in the REPL calls above to continue from the same observation. See the
 [Studio Debug guide](studio-debug.md#agent-observation).
 
+To inspect scheduled agent launch costs, choose `compact` or `full`, select
+**Read snapshot**, and choose `budgets` from **Snapshot section**. Match `forecast`
+against the same committed observation in the REPL:
+
+```clojure
+(get-in (show/agent-observation runtime {:profile :compact :session "planner"})
+        ["budgets" "forecast"])
+(show/launch-forecast runtime)
+```
+
+The first call returns Studio's bounded display. The second includes all due
+beats and the configured calibration provenance. `null` in Studio and `nil`
+in the REPL indicate unavailable estimates. After a pending agent event is
+moved or cancelled through the scheduler, **Read delta** and a new REPL read
+show the revised forecast. [Scheduled launch forecast](agent-observation.md#scheduled-launch-forecast)
+
 To compare a performer hold, change a level in Studio. Then read a snapshot,
 choose `humans` from **Snapshot section**, and compare `humans.holds` with
 the REPL and **Perform → Scheduled → Held from agents**. Use the displayed

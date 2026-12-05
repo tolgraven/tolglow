@@ -132,7 +132,42 @@
     },
     "signals": {"type": "object", "description": "Other show variables the session subscribes to: stems, sensors, fog, audience."},
     "look": {"$ref": "#/$defs/look"},
-    "budgets": {"type": "object"},
+    "budgets": {
+      "type": "object",
+      "properties": {
+        "forecast": {
+          "type": "object",
+          "required": ["scope", "calibration", "legend", "beats"],
+          "properties": {
+            "scope": {"const": "scheduled_agent_launches"},
+            "calibration": {
+              "type": ["null", "object"],
+              "additionalProperties": false,
+              "required": ["value", "unit"],
+              "properties": {
+                "value": {"type": "number", "minimum": 0},
+                "unit": {"enum": ["nanoseconds", "microseconds", "milliseconds"]}
+              }
+            },
+            "legend": {"const": ["due_beat", "launch_count", "unestimated_event_count", "estimated_cost"]},
+            "beats": {
+              "type": "array", "maxItems": 256,
+              "description": "Earliest pending beat lines. The estimate covers supported launches only and is null when unknown.",
+              "items": {
+                "type": "array", "minItems": 4, "items": false,
+                "prefixItems": [{"type": ["number", "string"]}, {"type": "integer", "minimum": 0},
+                                {"type": "integer", "minimum": 0}, {"type": ["null", "number"], "minimum": 0}]
+              }
+            },
+            "more": {"const": true, "description": "Later beats are outside this section's wire budget."},
+            "beats_total": {"type": "integer", "minimum": 1, "maximum": 256},
+            "beats_source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the complete ordered beat rows."}
+          },
+          "if": {"required": ["more"]},
+          "then": {"required": ["beats_total", "beats_source"]}
+        }
+      }
+    },
     "humans": {
       "type": "object",
       "properties": {

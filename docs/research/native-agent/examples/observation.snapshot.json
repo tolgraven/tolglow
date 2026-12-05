@@ -157,7 +157,13 @@
     "frame": {"deadline_ms": 25.0, "compute_ms_p95": 6.1, "instances": 3},
     "sched": {"events": [3, 256], "ramps": [1, 256], "batch": 64},
     "agent": {"actions_per_bar": [3, 16], "definitions": [2, 32]},
-    "forecast": [{"at_beat": 144.0, "lit": 9, "max_lit": 8, "over": true}]
+    "forecast": {
+      "scope": "scheduled_agent_launches",
+      "calibration": null,
+      "legend": ["due_beat", "launch_count", "unestimated_event_count", "estimated_cost"],
+      "beats": [[144.0, 0, 1, null]],
+      "beats_source": "sha256:b47ba5f9a5f98bed"
+    }
   },
   "humans": {
     "present": ["push-3", "studio"],
