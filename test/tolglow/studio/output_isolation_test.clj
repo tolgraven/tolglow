@@ -30,7 +30,10 @@
            [java.nio.file.attribute FileAttribute]
            [java.net.http HttpClient WebSocket WebSocket$Listener]
            [java.util.concurrent CompletionStage LinkedBlockingQueue TimeUnit]
-           [java.util.function BiConsumer]))
+           [java.util.function BiConsumer]
+           [org.eclipse.jetty.ee9.nested ContextHandler$CoreContextHandler]
+           [org.eclipse.jetty.ee9.websocket.api Session WriteCallback]
+           [org.eclipse.jetty.ee9.websocket.server JettyWebSocketServerContainer]))
 
 (def ^:private bound-ms
   "Upper bound for any single wait. Never a correctness threshold."
@@ -62,13 +65,16 @@
       (throw (ex-info (str label " did not return within " bound-ms " ms") {:label label})))
     result))
 
-(defn- eventually [description predicate]
-  (let [deadline (+ (System/nanoTime) (* 1000000 bound-ms))]
-    (loop []
-      (or (predicate)
-          (if (< (System/nanoTime) deadline)
-            (do (Thread/sleep 5) (recur))
-            (throw (ex-info (str "Timed out waiting for " description) {})))))))
+(defn- eventually
+  ([description predicate] (eventually description predicate (constantly {})))
+  ([description predicate details]
+   (eventually description predicate details (+ (System/nanoTime) (* 1000000 bound-ms))))
+  ([description predicate details deadline]
+   (loop []
+     (or (predicate)
+         (if (< (System/nanoTime) deadline)
+           (do (Thread/sleep 5) (recur))
+           (throw (ex-info (str "Timed out waiting for " description) (details))))))))
 
 (defn- unsigned [universes]
   (into (sorted-map) (map (fn [[universe data]] [universe (mapv #(bit-and (int %) 255) data)])) universes))
@@ -477,25 +483,96 @@
   "A compute worker on the real Studio socket that prepares programs and then
   never answers a job, like a Room GPU tab that froze mid-frame."
   [port]
-  (let [received (atom []) welcomed (promise)
+  (let [trace (atom {:messages [] :ready-sent []})
+        buffer (StringBuilder.)
+        fragments (volatile! 0)
         listener (reify WebSocket$Listener
                    (onOpen [_ socket] (.request socket 1))
-                   (onText [_ socket text _]
-                     (let [{:keys [op] :as packet} (transit/decode (str text))]
-                       (swap! received conj op)
-                       (case op
-                         :welcome (deliver welcomed true)
-                         :prepare (.sendText socket (transit/encode {:op :ready :id (:id packet)}) true)
-                         nil))
+                   (onText [_ socket chunk last?]
+                     (.append buffer ^CharSequence chunk)
+                     (let [partial {:fragments (vswap! fragments inc) :chars (.length buffer)}]
+                       (swap! trace assoc :partial partial)
+                       (when last?
+                         (let [{:keys [op id] :as packet} (transit/decode (.toString buffer))]
+                           (.setLength buffer 0)
+                           (vreset! fragments 0)
+                           (swap! trace #(-> %
+                                             (dissoc :partial)
+                                             (update :messages conj (merge (select-keys packet [:op :id :job]) partial))))
+                           (when (= :prepare op)
+                             (swap! trace update :ready-sent conj id)
+                             (.whenComplete ^CompletionStage
+                               (.sendText socket (transit/encode {:op :ready :id id}) true)
+                               (reify BiConsumer
+                                 (accept [_ _ error]
+                                   (when error (swap! trace assoc :ready-send-error (.getSimpleName (class error)))))))))))
                      (.request socket 1)
-                     nil))
+                     nil)
+                   (onClose [_ _ code reason]
+                     (swap! trace assoc :closed {:code code :reason reason})
+                     nil)
+                   (onError [_ _ error]
+                     (swap! trace assoc :error (.getSimpleName (class error)))))
         socket (.get (.buildAsync (doto (.newWebSocketBuilder ^HttpClient @http)
                                     (.header "Origin" (str "http://127.0.0.1:" port)))
                                   (URI. (str "ws://127.0.0.1:" port "/api/compute/stream")) listener)
                      5 TimeUnit/SECONDS)]
-    (.get (.sendText socket (transit/encode {:op :hello :token compute-token :caps {:max-result-floats 8192}}) true)
-          bound-ms TimeUnit/MILLISECONDS)
-    {:socket socket :received received :welcomed welcomed}))
+    (try
+      (.get (.sendText socket (transit/encode {:op :hello :token compute-token :caps {:max-result-floats 8192}}) true)
+            bound-ms TimeUnit/MILLISECONDS)
+      {:socket socket :trace trace}
+      (catch Exception error
+        (.abort socket)
+        (throw error)))))
+
+(defn- write-callback [succeed fail]
+  (reify WriteCallback
+    (writeSuccess [_] (succeed))
+    (writeFailed [_ error] (fail error))))
+
+(defn- with-fragmented-prepare
+  "Use the normal compute endpoint and split its prepare at the Jetty write."
+  [hub f]
+  (let [server (jetty/run-jetty (partial workers/response hub) {:host "127.0.0.1" :port 0 :join? false})]
+    (try
+      (let [context (.getContextHandler ^ContextHandler$CoreContextHandler (.getHandler server))
+            container (JettyWebSocketServerContainer/getContainer (.getServletContext context))
+            last-fragment (promise)
+            write-error (atom nil)
+            send ws/send]
+        (with-redefs [ws/send (fn
+                               ([socket text] (send socket text))
+                               ([socket text succeed fail]
+                                (if (and (contains? @(:clients hub) socket) (= :prepare (:op (transit/decode text))))
+                                  (let [^Session session (first (.getOpenSessions container))
+                                        remote (.getRemote session)
+                                        failed (fn [error]
+                                                 (reset! write-error (.getSimpleName (class error)))
+                                                 (fail error))
+                                        finish #(.sendPartialString remote (subs text 1) true (write-callback succeed failed))]
+                                    (.sendPartialString remote (subs text 0 1) false
+                                      (write-callback #(deliver last-fragment finish) failed)))
+                                  (send socket text succeed fail))))]
+          (f (.getPort (.getURI server)) last-fragment write-error)))
+      (finally (.stop server)))))
+
+(defn- drive-expired-first-frame! [{:keys [runtime] :as fixture}]
+  (let [render compute/frame-renderer]
+    (with-redefs [compute/frame-renderer
+                  (fn [owner start-ns]
+                    (render owner (if (identical? owner (:compute runtime))
+                                    (- start-ns (:budget-ns owner))
+                                    start-ns)))]
+      (drive! fixture [0]))))
+
+(defn- finish-preparation! [program trace peer last-fragment details]
+  (let [deadline (+ (System/nanoTime) (* 1000000 bound-ms))
+        finish (eventually "the first prepare fragment"
+                           #(when (:partial @trace) (deref last-fragment 0 nil))
+                           details deadline)]
+    (is (empty? (:ready-sent @trace)) "No reply before the final fragment")
+    (finish)
+    (eventually "the pool to admit the ready reply" #(some #{program} (:ready (peer))) details deadline)))
 
 (deftest a-stalled-compute-peer-costs-one-deadline-and-leaves-output-untouched
   (let [frames (range 48)
@@ -505,25 +582,50 @@
         (let [coordinator (get-in runtime [:compute :pool])
               hub (workers/create coordinator compute-token)]
           (try
-            (serve (partial workers/response hub)
-             (fn [port]
-            (let [{:keys [socket received welcomed]} (stalled-peer port)]
-              (try
-                (is (true? (deref welcomed bound-ms nil)))
-                (let [first-frame (drive! fixture [0])]
-                  ;; Measure from the frame after the peer holds the program.
-                  (eventually "the peer to prepare the program"
-                              #(some (comp seq :ready) (vals @(:peers coordinator))))
-                  (let [observed (into first-frame (drive! fixture (rest frames)))
-                        {:keys [cpu-fallbacks] pool-status :pool} (compute/status (:compute runtime))]
-                    (check-packets expected observed)
-                    (eventually "the stalled peer to receive its job" #(seq (filter #{:run} @received)))
-                    (is (= 1 (count (filter #{:run} @received))) "The stalled peer was offered exactly one job")
-                    (is (= {:workers 1 :busy 1 :completed 0 :missed 1}
-                           (select-keys pool-status [:workers :busy :completed :missed]))
-                        "One frame waited for its deadline; later frames rendered locally without waiting")
-                    (is (= (count frames) cpu-fallbacks) "Every frame rendered its fields locally")))
-                (finally (.abort ^WebSocket socket))))))
+            (with-fragmented-prepare hub
+              (fn [port last-fragment write-error]
+                (let [{:keys [socket trace]} (stalled-peer port)
+                      owner (:compute runtime)
+                      peer #(first (vals @(:peers coordinator)))
+                      messages (fn [op] (filterv #(= op (:op %)) (:messages @trace)))
+                      details (fn []
+                                {:frame (frame-number runtime) :peer @trace
+                                 :first-fragment-written? (realized? last-fragment)
+                                 :write-error @write-error
+                                 :compute (compute/status owner)
+                                 :lease (select-keys (peer) [:preparing :ready :unavailable])})]
+                  (try
+                    (eventually "the compute welcome" #(seq (messages :welcome)) details)
+                    (let [first-frame (drive-expired-first-frame! fixture)
+                          _ (testing "The expired first frame falls back before offering a prepare"
+                              (is (= 1 (:deadline-fallbacks (compute/status owner))))
+                              (is (and (nil? (:preparing (peer))) (empty? (:ready (peer))))))
+                          ;; Keep driving if a frame falls back before offering preparation.
+                          ;; Once offered, wait for the corresponding reply before the next tick.
+                          observed (reduce (fn [records frame]
+                                             (let [records (into records (drive! fixture [frame]))]
+                                               (when-let [program (:preparing (peer))]
+                                                 (finish-preparation! program trace peer last-fragment details))
+                                               records))
+                                           first-frame (rest frames))
+                          {:keys [cpu-fallbacks] pool-status :pool} (compute/status owner)
+                          prepared (or (first (messages :prepare))
+                                       (throw (ex-info "No frame prepared the peer's program" (details))))]
+                      (check-packets expected observed)
+                      (is (= 1 (count (messages :prepare))) "The owner offered just one prepare")
+                      (is (< 1 (:fragments prepared)) "Jetty delivered a prepare in multiple JDK text callbacks")
+                      (is (= [(:id prepared)] (:ready-sent @trace)) "Exactly one reply acknowledged that program")
+                      (let [[run] (eventually "the stalled peer to receive its job" #(seq (messages :run)) details)]
+                        (is (= 1 (count (messages :run))) "The stalled peer was offered exactly one job")
+                        (is (= (:id prepared) (:id run)) "The run used the acknowledged program")
+                        (is (= {:id (:job run) :expired? true}
+                               (select-keys (:job (peer)) [:id :expired?]))
+                            "The received run remains outstanding after the deadline"))
+                      (is (= {:workers 1 :busy 1 :completed 0 :missed 1}
+                             (select-keys pool-status [:workers :busy :completed :missed]))
+                          "One frame waited for its deadline; later frames rendered locally without waiting")
+                      (is (= (count frames) cpu-fallbacks) "Every frame rendered its fields locally"))
+                    (finally (.abort ^WebSocket socket))))))
             (finally (workers/close! hub))))))))
 
 ;; 4. Push and browser display transports that block on write -----------------

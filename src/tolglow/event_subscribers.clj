@@ -5,26 +5,34 @@
   owner's frozen frame transport; no timers or callbacks run here."
   (:require [clojure.string :as str]
             [tolglow.spatial :as spatial]
+            [tolglow.spatial.targets :as targets]
             [afterglow.reactive.registry :as reactive]
             [afterglow.time :as time]
             [afterglow.control.model :as control]
             [afterglow.control.params :as params]
+            [afterglow.control.quantization :as quantization]
             [afterglow.render.easing :as easing]
             [afterglow.runtime.events :as staging]
             [afterglow.runtime.faults :as faults]
+            [tolglow.agent-launch-budget :as launch-budget]
+            [tolglow.agent-retargets :as retargets]
             [tolglow.automation.random :as random]
             [tolglow.automation.suggestion :as suggestion]
             [tolglow.composition :as composition]
             [tolglow.composition.handover :as handover]
             [tolglow.composition.step-schedule :as step-schedule]
+            [tolglow.composition.time :as beat-time]
             [tolglow.composition.tween :as tween]
+            [tolglow.compiler.capability :as capability]
+            [tolglow.compiler.video :as video]
             [tolglow.human-holds :as holds]
             [tolglow.modulation :as modulation]
             [tolglow.operator-owned :as operator-owned]
             [tolglow.registry :as registry]
             [tolglow.lighting-scenes :as lighting-scenes]
             [tolglow.lighting-budget.agent-policy :as budget-policy]
-            [tolglow.lighting-levels :as lighting-levels]))
+            [tolglow.lighting-levels :as lighting-levels]
+            [tolglow.video.shader :as shader]))
 
 (def actions [:lighting/scene :cue/launch :effect/launch :instance/end :instance/kill :instance/opacity
               :param/set :param/ramp :master/set :blackout/set :variable/set :macro/run :macro/stop :callback
@@ -65,6 +73,12 @@
   "How many outcomes the shared recent list keeps, across every source."
   64)
 
+(def phase-tolerance
+  "A same-source clock correction of at most this many beats in either direction
+  is continuous: absolute and grid events keep their musical targets, and those
+  a forward one crosses fire now instead of being missed."
+  1/4)
+
 (def event-types
   {:spatial [:spatial/enter :spatial/exit :spatial/bounce :spatial/invalid-volume]
    :reactive [:reactive/fault :event/handler-failed]
@@ -87,7 +101,9 @@
 
 (def ^:private empty-state {:subscribers [] :runs [] :next-run 0 :seed 1 :dropped 0})
 
-(def ^:private state-keys #{:subscribers :runs :next-run :seed :dropped :last-error :ramps :recent :holds :line})
+(def ^:private state-keys
+  #{:subscribers :runs :next-run :seed :dropped :last-error :ramps :recent :holds :line
+    :launch-lines :launch-lines-evicted-through})
 
 (defn- state [model] (:event-subscribers model empty-state))
 
@@ -301,6 +317,12 @@
               (vector? (:ramps s [])) (<= (count (:ramps s [])) ramp-limit)
               (vector? (:recent s [])) (<= (count (:recent s [])) recent-limit)
               (holds/valid-state? (:holds s {}))
+              (map? (:launch-lines s {}))
+              (<= (count (:launch-lines s)) (inc (+ run-limit scheduled-limit scheduled-limit)))
+              (every? registry/finite-number? (keys (:launch-lines s)))
+              (every? nonnegative-int? (vals (:launch-lines s)))
+              (or (not (contains? s :launch-lines-evicted-through))
+                  (registry/finite-number? (:launch-lines-evicted-through s)))
               (or (nil? (:line s))
                   (and (map? (:line s)) (registry/finite-number? (get-in s [:line :beat])) (map? (get-in s [:line :writers])))))
          "Invalid event subscriber state" {})
@@ -395,24 +417,19 @@
 (defn- delay-beats [action meter]
   (if-let [d (:delay action)] (time/duration->beats d meter) 0))
 
-(defn- ceil-exact [q]
-  (if (ratio? q)
-    (let [n (numerator q) d (denominator q) f (quot n d)]
-      (if (neg? n) f (inc f)))
-    q))
-
 (defn position-beat
-  "Beat of a zero-based {:beat :bar :phrase} position in meter."
+  "Published beat of a zero-based {:beat :bar :phrase} position in meter."
   [at meter]
-  (let [{:keys [beats-per-bar bars-per-phrase]} (time/normalize-meter meter)]
-    (+ (:beat at 0) (* (:bar at 0) beats-per-bar) (* (:phrase at 0) beats-per-bar bars-per-phrase))))
+  (let [{:keys [beats-per-bar bars-per-phrase]} (time/normalize-meter meter)
+        bars (+' (rationalize (:bar at 0)) (*' (rationalize (:phrase at 0)) bars-per-phrase))]
+    (beat-time/beat-double
+     (+' (rationalize (:beat at 0)) (beat-time/interval-position beats-per-bar bars)))))
 
 (defn grid-beat
-  "Next grid boundary at or after beat, counted from beat zero in the current
-  meter. An exact boundary is due now, matching cue_timing's quantized launches."
+  "Published beat of the first grid line at or after beat, counted from beat zero.
+  A post on the current line is due on the same tick as a quantized cue launch."
   [grid beat meter]
-  (let [interval (rationalize (time/duration->beats grid meter))]
-    (double (* interval (ceil-exact (/ (rationalize beat) interval))))))
+  (quantization/next-grid-beat grid {:beat beat :meter meter}))
 
 (defn step-due
   "Resolve one action's timing to [due-beat anchor]. :delay follows base (the
@@ -421,7 +438,7 @@
   after base. Absolute steps do not move with a clock rebase."
   [action base origin meter]
   (cond
-    (contains? action :at) [(double (position-beat (:at action) meter)) :absolute]
+    (contains? action :at) [(position-beat (:at action) meter) :absolute]
     (contains? action :grid) [(grid-beat (:grid action) base meter) :absolute]
     (contains? action :in) [(double (+ origin (time/duration->beats (:in action) meter))) :relative]
     :else [(+ base (delay-beats action meter)) :relative]))
@@ -470,7 +487,8 @@
         rows (cond
                instances? (for [[id i] (:instances model)]
                             [id (get cues (:cue-id i)) (:definition i) (:cue-id i)])
-               (= :cue/launch op) (for [[id c] cues] [id c (registry/cue-effect (:registry model) c) id])
+               (= :cue/launch op) (for [[id c] (if ids (select-keys cues ids) cues)]
+                                     [id c (registry/cue-effect (:registry model) c) id])
                :else (for [[id e] effects] [id nil e nil]))
         ids (when ids (set ids)) categories (when categories (set categories))]
     (->> rows
@@ -560,6 +578,8 @@
 
 (def ^:private agent-source? holds/agent-source?)
 
+(def ^:private launch-ops #{:cue/launch :effect/launch})
+
 (defn- destination-key [destination]
   (select-keys destination [:target :instance-id :param :variable]))
 
@@ -576,17 +596,16 @@
       (= :variable target) {:target :variable :variable (:variable action)})))
 
 (defn- check-held
-  "Refuse an agent's post when a performer's hold covers its due beat on an
-  exact instance or variable (#854). A cue or category selector resolves when
-  due and is checked then; so is a due beat past the earliest end of a hold on
-  a control that is still touched."
+  "Refuse an agent's post or move when a performer's hold cannot end by its
+  due beat on an exact instance or variable (#854). Check cue and category
+  selectors and holds that might end in time when the event falls due."
   [model source action due]
   (when (agent-source? source)
     (doseq [d (if (= :variable (destination-target action))
                 [(hold-destination action nil)]
                 (keep #(hold-destination action %) (get-in action [:select :ids])))
-            :let [hold (holds/holding model d due)]
-            :when (and hold (< due (holds/known-end model hold)))]
+            :let [hold (holds/admission-hold model d due)]
+            :when hold]
       (throw (ex-info (str "A performer holds " (pr-str (:destination hold)) " until "
                            (if-let [until (holds/until-beat model hold)] (str "beat " until) "the control is released")
                            "; agents stay off it until then")
@@ -1109,6 +1128,16 @@
     (and (map? a) (map? b)) (and (= (set (keys a)) (set (keys b))) (every? #(same-value? (get a %) (get b %)) (keys a)))
     :else (= a b)))
 
+(defn parameter-retarget?
+  "A parameter set changes its committed value or interrupts a running move."
+  ([before after destination] (parameter-retarget? before after destination nil))
+  ([before after destination motion-override?]
+   (let [ramps (get-in before [:event-subscribers :ramps])]
+     (or (not (same-value? (current-value before destination) (current-value after destination)))
+         (and (not (identical? ramps (get-in after [:event-subscribers :ramps])))
+              (some (same-destination destination) ramps))
+         (and motion-override? (motion-override? before after destination))))))
+
 (defn- hold-ramp
   "Commit the ramp's current frame value and return it if the hold succeeded."
   [model {:keys [destination] :as ramp} now]
@@ -1354,7 +1383,18 @@
                            (cond-> {:reason :human-held :destination (:destination ended)}
                              (:source ended) (assoc :held-by (:source ended))))
           (not (identical? before (get-in performed [:event-subscribers :last-error]))) performed
+          (not (identical? (get-in model [::yields :entries]) (get-in performed [::yields :entries]))) performed
           :else (-> performed (note-writer run destination) (hold-human-write run destination)))))))
+
+(defn- charge-retarget [before after run destination op host]
+  (if (and (= :param (:target destination)) (:scheduled run) (agent-source? (run-source run))
+           (or (= :param/ramp op) (parameter-retarget? before after destination (:parameter-motion-override? host))))
+    (let [{:keys [model refusal]} (retargets/admit before after destination)]
+      (if refusal
+        (-> (retargets/record-refusal before (run-source run))
+            (update-in [::yields :entries] (fnil conj []) (assoc refusal :reason :rate-limited)))
+        model))
+    after))
 
 (defn- command-base [model run now]
   {:show-id (:show-id model) :epoch (:epoch model) :time-ms now :source (run-source run)})
@@ -1382,23 +1422,23 @@
          ;; nor cut short an operator's ramp of one above its target (#901).
          result (budget-policy/guard-result model cmd result)]
      (if (= :accepted (get-in result [:ack :status]))
-       (:model result)
+       (charge-retarget model (:model result) run destination (:op cmd) host)
        (report model run (get-in result [:ack :message] "Action rejected")
                (select-keys (:ack result) [:code]))))))
 
-(defn- perform-target [model run action id base cmd-id now]
+(defn- perform-target [model run action id base cmd-id now host]
   (let [destination (when (#{:param :opacity} (destination-target action))
                       (cond-> {:target (destination-target action) :instance-id id}
                         (= :param (destination-target action)) (assoc :param (:param action))))]
     (guarded model run (hold-destination action id)
              (fn [model]
                (if (= :param/ramp (:op action))
-                 (try (start-ramp model run action destination now)
+                 (try (charge-retarget model (start-ramp model run action destination now) run destination (:op action) host)
                       (catch clojure.lang.ExceptionInfo error
                         (report model run (.getMessage error) (select-keys (ex-data error) [:code]))))
-                 (apply-step model run base cmd-id (command action id) destination))))))
+                 (apply-step model run base cmd-id (command action id) destination host))))))
 
-(defn- select-and-perform [model run action now budget]
+(defn- select-and-perform [model run action now budget host]
   (let [seed (get-in model [:event-subscribers :seed])
         human? (human-source? (run-source run))
         [seed targets] (if (:targets run) [seed (:targets run)]
@@ -1410,7 +1450,7 @@
                           ;; Checked again when due: a non-human poster never acts on a protected instance.
                           (if (and (not human?) (instance-target? action) (protected-instance? model id))
                             (report model run "Scene and show-control instances stay with the operator")
-                            (perform-target model run action id base (command-id model run n) now))))
+                            (perform-target model run action id base (command-id model run n) now host))))
                       (assoc-in model [:event-subscribers :seed] seed) (range offset stop))
         model (if (and (:scheduled run) (empty? targets))
                 (report model run (if (and (not human?) (some #(protected-instance? model %) (get-in action [:select :ids])))
@@ -1474,7 +1514,7 @@
      nil (dec budget)]
 
     (or (contains? action :select) (#{:cue/launch :effect/launch} (:op action)) (instance-ops (:op action)))
-    (select-and-perform model run action now budget)
+    (select-and-perform model run action now budget host)
 
     :else [(perform-global model run action now host) nil (dec budget)]))
 
@@ -1528,7 +1568,9 @@
       (remember model
                 (cond
                   (and (identical? error before) (seq entries) (= (count entries) (:targets yields)))
-                  (run-entry model run :cancelled (dissoc (first entries) :destination) now)
+                  (let [entry (first entries)]
+                    (run-entry model run :cancelled
+                               (cond-> entry (not= :rate-limited (:reason entry)) (dissoc :destination)) now))
 
                   :else
                   (run-entry model run (if (identical? error before) :fired :rejected)
@@ -1610,23 +1652,95 @@
              (sort-by first)
              (map second))))))
 
+(defn- launch-slots
+  "The maximum launches a scheduled agent action can issue. A selector's
+  fixture scope does not change the number of cue or effect launches."
+  [{:keys [scheduled steps index targets offset]}]
+  (let [{:keys [op select]} (get steps index)]
+    (when (and scheduled (launch-ops op) (agent-source? (:source scheduled)))
+      (cond
+        targets (- (count targets) offset)
+        (not= :all (:pick select)) 1
+        (:ids select) (max 1 (count (distinct (:ids select))))
+        :else :unbounded))))
+
+(defn- unknown-launch-line? [counts evicted-through beat]
+  (and (some? evicted-through) (<= beat evicted-through) (not (contains? counts beat))))
+
+(defn- reserve-launch [counts evicted-through limit run]
+  (let [slots (launch-slots run)]
+    (cond
+      (nil? slots) counts
+      (= :unbounded slots) nil
+      :else (let [beat (double (:due-beat run)) used (+' (get counts beat 0) slots)]
+              (when (and (<= used limit) (not (unknown-launch-line? counts evicted-through beat)))
+                (assoc counts beat used))))))
+
+(defn- budget-refusal [run]
+  {:event-id (run-event-id run) :due-beat (double (:due-beat run)) :reason :over-budget})
+
+(defn- record-budget-refusal [model run stage now]
+  (remember model (run-entry model run :rejected {:reason :over-budget :stage stage} now)))
+
+(defn- ready-launches
+  "Recheck due reservations after clock changes or when loading a queue that
+  already exceeds the limit. Drop excess before the shared action allowance."
+  [model runs beat now limit]
+  (if limit
+    (let [evicted-through (get-in model [:event-subscribers :launch-lines-evicted-through])
+          [_ refused] (reduce (fn [[counts refused :as agenda] run]
+                                (let [reserved (reserve-launch counts evicted-through limit run)]
+                                  (cond
+                                    (nil? reserved) [counts (conj refused run)]
+                                    (identical? counts reserved) agenda
+                                    :else [reserved refused])))
+                              [(get-in model [:event-subscribers :launch-lines] {}) []]
+                              (take-while #(<= (:due-beat %) beat) runs))]
+      (if (seq refused)
+        [(reduce #(record-budget-refusal %1 %2 :playback now) model refused)
+         (remove (comp (into #{} (map :id) refused) :id) runs)]
+        [model runs]))
+    [model runs]))
+
+(defn- finish-agenda [model runs counts beat]
+  (let [model (assoc-in model [:event-subscribers :runs] runs)]
+    (if (identical? counts (get-in model [:event-subscribers :launch-lines]))
+      model
+      (let [protected-lines (into #{(double beat)} (comp (filter launch-slots) (map (comp double :due-beat))) runs)
+            ;; Keep exact counts on the current line and on unfinished lines,
+            ;; including an overdue selection split by the action allowance.
+            recent (filter (fn [[due _]] (and (>= due (- beat phase-tolerance 1.0e-9))
+                                             (not (protected-lines due)))) counts)
+            kept (into (select-keys counts protected-lines) (take-last scheduled-limit (sort-by key recent)))
+            evicted (when (< (count kept) (count counts)) (remove #(contains? kept %) (keys counts)))]
+        (update model :event-subscribers
+                (fn [s]
+                  (cond-> (assoc s :launch-lines kept)
+                    ;; A continuous correction can revisit a discarded beat.
+                    ;; A missing exact count there cannot grant fresh capacity.
+                    (seq evicted) (update :launch-lines-evicted-through
+                                          #(reduce max (or % (first evicted)) evicted)))))))))
+
 (defn- advance-runs [model now results host]
   (if-not (seq (get-in model [:event-subscribers :runs])) model
     (let [meter (get-in model [:transport :meter]) beat (get-in model [:transport :beat])
-          runs (ordered-runs model beat)]
-      (loop [model model pending (seq runs) keep-runs [] budget 128]
+          runs (ordered-runs model beat)
+          limit (when (<= (:due-beat (first runs)) beat) (launch-budget/configured-limit model))
+          [model runs] (ready-launches model runs beat now limit)]
+      (loop [model model pending (seq runs) keep-runs [] budget 128
+             counts (get-in model [:event-subscribers :launch-lines])]
         (if-let [run (first pending)]
           (let [action (get (:steps run) (:index run))
                 callback? (= :callback (:op action))
                 result (when callback? (get results (callback-token model run)))]
             (cond
-              (zero? budget) (assoc-in model [:event-subscribers :runs] (into keep-runs pending))
-              (> (:due-beat run) beat) (recur model (next pending) (conj keep-runs run) budget)
+              (zero? budget) (finish-agenda model (into keep-runs pending) counts beat)
+              (> (:due-beat run) beat) (recur model (next pending) (conj keep-runs run) budget counts)
               (and callback? (nil? result))
-              (recur model (next pending) (conj keep-runs (assoc run :waiting? true)) budget)
+              (recur model (next pending) (conj keep-runs (assoc run :waiting? true)) budget counts)
               :else
               (let [before (get-in model [:event-subscribers :last-error])
-                    [model next-run budget remainder?]
+                    [model next-run remaining remainder?]
                     (try
                       ;; A suggestion whose session or window has passed since it was posted (#670).
                       (when-let [refused (some->> (get-in run [:scheduled :suggestion]) (suggestion/refusal model))]
@@ -1642,9 +1756,12 @@
                     yields (merge-yields (:yields run) (::yields model))
                     model (dissoc model ::yields)
                     next-run (if (and remainder? yields) (assoc next-run :yields yields) next-run)
-                    model (if remainder? model (record-fired model before run now yields))]
-                (recur model (if next-run (cons next-run (next pending)) (next pending)) keep-runs budget))))
-          (assoc-in model [:event-subscribers :runs] keep-runs))))))
+                    model (if remainder? model (record-fired model before run now yields))
+                    counts (if (and limit (launch-slots run))
+                             (update counts (double (:due-beat run)) (fnil +' 0) (- budget remaining))
+                             counts)]
+                (recur model (if next-run (cons next-run (next pending)) (next pending)) keep-runs remaining counts))))
+          (finish-agenda model keep-runs counts beat))))))
 
 (defn advance
   "Apply up to 128 commands per cycle, then settle ramp lifecycles. A large
@@ -1757,9 +1874,26 @@
                       (cond-> {:index index :errors [{:path [:events index] :message (.getMessage error)}]}
                         (= :human-held (:reason (ex-data error))) (merge (ex-data error))))))))
 
+(defn- pending-launch-counts [model runs beats evicted-through]
+  (reduce (fn [counts run]
+            (let [beat (double (:due-beat run))
+                  slots (when (beats beat) (launch-slots run))]
+              (if (and (number? slots) (not (unknown-launch-line? counts evicted-through beat)))
+                (update counts beat (fnil +' 0) slots)
+                counts)))
+          (select-keys (get-in model [:event-subscribers :launch-lines]) beats) runs))
+
+(defn- posted-run [serial source command-id beat {:keys [id label action due anchor late]}]
+  {:id serial :steps [action] :index 0 :due-beat due :anchor anchor
+   :event {:type :schedule/posted :category :control :data {:event-id id}}
+   :scheduled (cond-> {:event-id id :source source :category (get categories (:op action))
+                       :command-id command-id :posted-beat (double beat)}
+                label (assoc :label label)
+                late (assoc :late-beats (double late)))})
+
 (defn post
-  "Validate a batch atomically and append each event as a one-step run on the
-  shared action queue. One invalid event rejects the whole batch."
+  "Validate a batch atomically, then reserve its launch slots in request order.
+  Append the admitted events as one-step runs and return per-event refusals."
   [model {:keys [events source command-id] :as command}]
   (check (and (vector? events) (<= 1 (count events) batch-limit))
          (str "Post between 1 and " batch-limit " events") {})
@@ -1772,31 +1906,39 @@
     (check (apply distinct? ids) "Event IDs must be unique within a batch" {:event-ids ids})
     (check (not-any? taken ids) "That event ID is already scheduled or recently used; choose a new ID"
            {:event-ids (filterv taken ids)})
-    (check (<= (+ (count (filter :scheduled (:runs s))) (count prepared)) scheduled-limit)
-           "The schedule is full" {:limit scheduled-limit})
     ;; An agent's window bounds every event it posts (#670): one outside it refuses the batch.
     (when-let [given (:suggestion command)]
       (doseq [[index {:keys [due]}] (map-indexed vector prepared)]
         (when-let [refused (suggestion/refusal model given {:due-beat due})]
           (throw (ex-info (str "Event " index ": " (:message refused))
                           {:control/error suggestion/code :details (dissoc refused :message)})))))
-    {:event-ids ids
-     :due-beats (mapv (comp double :due) prepared)
-     :model (reduce (fn [m {:keys [id label action due anchor late]}]
-                      (let [serial (inc (get-in m [:event-subscribers :next-run]))]
-                        (-> m
-                            (assoc-in [:event-subscribers :next-run] serial)
-                            (update-in [:event-subscribers :runs] conj
-                                       {:id serial :steps [action] :index 0 :due-beat due :anchor anchor
-                                        :event {:type :schedule/posted :category :control :data {:event-id id}}
-                                        :scheduled (cond-> {:event-id id :source (portable-source source)
-                                                            :category (get categories (:op action))
-                                                            :command-id command-id :posted-beat (double beat)}
-                                                     label (assoc :label label)
-                                                     late (assoc :late-beats (double late))
-                                                     ;; Checked again against the session and window when it fires.
-                                                     (:suggestion command) (assoc :suggestion (:suggestion command)))}))))
-                    (assoc model :event-subscribers (merge empty-state s)) prepared)}))
+    (let [limit (when (and (agent-source? source) (some #(launch-ops (get-in % [:action :op])) prepared))
+                  (launch-budget/configured-limit model))
+          source (portable-source source)
+          now (:time-ms command (:time-ms model 0))
+          evicted-through (:launch-lines-evicted-through s)
+          counts (when limit (pending-launch-counts model (:runs s) (into #{} (map (comp double :due)) prepared) evicted-through))
+          posted (reduce (fn [{:keys [model counts] :as posted} event]
+                           (let [serial (inc (get-in model [:event-subscribers :next-run]))
+                                 run (cond-> (posted-run serial source command-id beat event)
+                                       ;; Checked again against the session and window when it fires.
+                                       (:suggestion command) (assoc-in [:scheduled :suggestion] (:suggestion command)))
+                                 model (assoc-in model [:event-subscribers :next-run] serial)
+                                 reserved (if limit (reserve-launch counts evicted-through limit run) counts)]
+                             (if (and limit (nil? reserved))
+                               (-> posted
+                                   (assoc :model (record-budget-refusal model run :admission now))
+                                   (update :refusals conj (budget-refusal run)))
+                               (-> posted
+                                   (assoc :counts reserved :model (update-in model [:event-subscribers :runs] conj run))
+                                   (update :event-ids conj (:id event))
+                                   (update :due-beats conj (double (:due event)))))))
+                         {:model (ensure-state model) :counts counts :event-ids [] :due-beats [] :refusals []}
+                         prepared)]
+      (check (<= (+ (count (filter :scheduled (:runs s))) (count (:event-ids posted))) scheduled-limit)
+             "The schedule is full" {:limit scheduled-limit})
+      (cond-> (dissoc posted :counts)
+        (empty? (:refusals posted)) (dissoc :refusals)))))
 
 (defn- action-destination [action]
   (let [target (destination-target action)]
@@ -1913,6 +2055,13 @@
              (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed") {})
       (check-held model (get-in run [:scheduled :source]) action due)
       (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)]
+        (when-let [limit (when (and (launch-slots moved) (not (== due (:due-beat run))))
+                           (launch-budget/configured-limit model))]
+          (let [evicted-through (get-in model [:event-subscribers :launch-lines-evicted-through])
+                counts (pending-launch-counts model (remove #(= (:id run) (:id %)) runs) #{(double due)} evicted-through)]
+            (check (reserve-launch counts evicted-through limit moved)
+                   "The new beat is over the scheduled agent launch limit"
+                   {:control/error :over-budget :details (budget-refusal moved)})))
         [(assoc-in model [:event-subscribers :runs index]
                    (cond-> moved
                      (not= run moved) (assoc-in [:scheduled :timing-revision] (inc (:revision model 0)))))
@@ -1925,8 +2074,9 @@
   (try
     (case op
       :schedule/post
-      (let [{updated :model ids :event-ids due :due-beats} (post model command)]
-        {:model updated :events [{:type :schedule/posted :event-ids ids}] :result {:event-ids ids :due-beats due}})
+      (let [{:keys [model event-ids] :as posted} (post model command)]
+        {:model model :events (cond-> [] (seq event-ids) (conj {:type :schedule/posted :event-ids event-ids}))
+         :result (dissoc posted :model)})
       :schedule/cancel
       (let [{:keys [model event-ids]} (cancel model command)]
         {:model model :events [{:type :schedule/cancelled :event-ids event-ids}] :result {:event-ids event-ids}})
@@ -1989,12 +2139,6 @@
 
 ;; Clock discontinuities, restart and restore -------------------------------
 
-(def phase-tolerance
-  "A same-source clock correction of at most this many beats in either direction
-  is continuous: absolute and grid events keep their musical targets, and those
-  a forward one crosses fire now instead of being missed."
-  1/4)
-
 (defn phase-nudge?
   "Whether a clock offset is within phase tolerance in either direction."
   [offset]
@@ -2043,23 +2187,27 @@
         step #(get (:steps %) (:index %))
         grid? #(and (= :absolute (:anchor %)) (contains? (step %) :grid))
         missed? #(and (= :absolute (:anchor %)) (not (grid? %)) (not nudge?) (< (:due-beat %) new-beat))
+        rebased-runs (into [] (comp (remove missed?)
+                                    (map #(cond
+                                            (and (grid? %) (not nudge?))
+                                            (assoc % :due-beat (grid-beat (:grid (step %)) new-beat meter))
+                                            (= :absolute (:anchor %)) %
+                                            :else (cond-> (update % :due-beat + offset)
+                                                    (get-in % [:event :time :beat])
+                                                    (update-in [:event :time :beat] + offset)))))
+                           runs)
         model (cond-> model
                 (and (seq (get-in model [:event-subscribers :recent])) (not (zero? offset)))
                 (update-in [:event-subscribers :recent] (partial mapv #(rebase-outcome % offset))))
         model (reduce #(remember %1 (run-entry %1 %2 :missed {:reason :clock-discontinuity} now))
                       model (filter missed? runs))]
     (-> model
-        (assoc-in [:event-subscribers :runs]
-                  (into [] (comp (remove missed?)
-                                 (map #(cond
-                                         (and (grid? %) (not nudge?))
-                                         (assoc % :due-beat (grid-beat (:grid (step %)) new-beat meter))
-                                         (= :absolute (:anchor %)) %
-                                         :else (cond-> (update % :due-beat + offset)
-                                                 (get-in % [:event :time :beat]) (update-in [:event :time :beat] + offset)))))
-                        runs))
+        (assoc-in [:event-subscribers :runs] rebased-runs)
         (update :event-subscribers
                 (fn [s] (cond-> (-> s (dissoc :line) (holds/rebase offset))
+                          (not nudge?) (dissoc :launch-lines-evicted-through)
+                          (and (not nudge?) (seq (:launch-lines s)))
+                          (update :launch-lines select-keys (into #{} (comp (filter launch-slots) (map (comp double :due-beat))) rebased-runs))
                           (seq (:ramps s))
                           (update :ramps (partial mapv #(if (= :beats (:unit %))
                                                           (cond-> (-> % (update :start + offset) (update :end + offset))
@@ -2082,7 +2230,8 @@
   "Drop pending work, ramps, outcomes and performer holds for a new epoch."
   [model]
   (cond-> model (:event-subscribers model) (update :event-subscribers #(-> (assoc % :runs [] :ramps [] :recent [])
-                                                                         (dissoc :holds :line)))))
+                                                                         (dissoc :holds :line :launch-lines
+                                                                                 :launch-lines-evicted-through)))))
 
 (defn restore [s instance-ids]
   (letfn [(rekey-ids [ids] (mapv #(get instance-ids % %) ids))
@@ -2131,6 +2280,82 @@
   [model op]
   (into [] (comp (filter #(and (:scheduled %) (= op (:op (get (:steps %) (:index %)))))) (map upcoming-entry))
         (sort-by (juxt :due-beat :id) (:runs (state model)))))
+
+(defn- exact-launch-cue [model {:keys [steps waiting? targets offset]} action]
+  (let [ids (get-in action [:select :ids])]
+    (when (and (= 1 (count steps)) (not waiting?) (= 1 (count ids))
+               (= ids (if targets (subvec targets offset) (candidates model action))))
+      (get-in model [:registry :cues (first ids)]))))
+
+(defn- explicit-launch-scope [model cue effect]
+  (if (contains? cue :selector)
+    (let [selector (:selector cue)]
+      (when (= 1 (count (:fixture-ids selector)))
+        (try
+          (capability/program {:definition effect :targets (targets/resolve-ids model selector)})
+          (catch clojure.lang.ExceptionInfo _ nil))))
+    effect))
+
+(defn- one-head-launch? [model by-id run action]
+  (when-let [cue (exact-launch-cue model run action)]
+    (let [effect (registry/cue-effect (:registry model) cue)
+          program (explicit-launch-scope model cue effect)
+          ids (:targets program)
+          outputs (registry/output-entries (:outputs effect))
+          head (when (= 1 (count ids)) (get @by-id (first ids)))
+          overrides (merge {} (:params cue) (:saved-params cue) (:params (launch-options action)))]
+      (and head
+           (musical-definition? cue) (musical-definition? effect)
+           (not (or (shader/shader? effect) (:layer effect)))
+           (not-any? (comp video/video-output? :value) outputs)
+           (some (fn [{:keys [targets]}] (or (nil? targets) (some #{(:id head)} targets))) outputs)
+           (empty? (capability/launch-conflicts {:definition program} true [head]))
+           (empty? (params/validate-values (:params effect {}) overrides))))))
+
+(defn validate-launch-unit-cost
+  "Validate optional trusted calibration for launch-forecast. Returns the input."
+  [{:keys [value unit provenance] :as unit-cost}]
+  (when (some? unit-cost)
+    (check (and (only-keys? unit-cost #{:value :unit :provenance})
+                (#{:nanoseconds :microseconds :milliseconds} unit)
+                (registry/finite-number? value) (not (neg? value))
+                (registry/finite-number? (* scheduled-limit (double value)))
+                (or (nil? provenance) (and (map? provenance) (registry/data? provenance))))
+           "Expected a finite nonnegative launch cost in nanoseconds, microseconds or milliseconds" {}))
+  unit-cost)
+
+(defn launch-forecast
+  "Read the pending agent cue launches in one committed model, grouped by
+  their recorded due beat. A supported launch selects a single explicit
+  registered cue with fixture outputs to a single patched head via a fixture
+  ID selector or authored effect target. Dynamic targeting, shader, video and
+  native-layer launches count as unestimated events.
+
+  Supply a measured :value per supported launch with :unit :nanoseconds,
+  :microseconds or :milliseconds and optional portable :provenance. Each beat's
+  :estimated-cost covers the counted launches using that measurement. It is
+  nil without a measurement or on beats with only unestimated events. The
+  estimate covers the costs captured in the caller's measurement. Selectors and
+  definitions can change before playback and one beat can span owner cycles.
+  Reading this projection leaves the queue and RNG intact."
+  ([model] (launch-forecast model nil))
+  ([model unit-cost]
+   (let [{:keys [value]} (validate-launch-unit-cost unit-cost)
+         by-id (delay (into {} (map (juxt :id identity)) (get-in model [:rig :fixtures])))
+         beats (reduce (fn [beats {:keys [scheduled due-beat steps index] :as run}]
+                         (let [action (get steps index)]
+                           (if (and scheduled (agent-source? (:source scheduled)) (= :cue/launch (:op action)))
+                             (let [count-key (if (one-head-launch? model by-id run action)
+                                               :launch-count :unestimated-event-count)]
+                               (update-in beats [(double due-beat) count-key] (fnil inc 0)))
+                             beats)))
+                       (sorted-map) (:runs (state model)))]
+     {:revision (:revision model) :epoch (:epoch model) :unit-cost unit-cost
+      :beats (mapv (fn [[beat {:keys [launch-count unestimated-event-count]
+                              :or {launch-count 0 unestimated-event-count 0}}]]
+                     {:due-beat beat :launch-count launch-count :unestimated-event-count unestimated-event-count
+                      :estimated-cost (when (and unit-cost (pos? launch-count)) (*' launch-count value))})
+                   beats)})))
 
 (defn- ramp-view [ramp]
   (-> (select-keys ramp [:event-id :posting-id :label :source :category :destination :from :to :curve :handover :handover-decay

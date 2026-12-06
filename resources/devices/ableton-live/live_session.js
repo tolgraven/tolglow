@@ -120,7 +120,10 @@
     this.slotWatches = {};
     this.relay = options.relay || null;
     this.watchSerial = 0;
+    this.runWatchRevision = 0;
     this.watchSession = options.watchSession || (String(new Date().getTime()) + "-" + Math.floor(Math.random() * 1e9));
+    this.parameterLayoutRevision = 0;
+    this.parameterLayoutBinding = null;
     // What the companion's own track is playing, for origin marking:
     // {host, slot, fired, changedAt, closers}. hostArrangement and hostRouted
     // are refreshed with the host track.
@@ -338,16 +341,26 @@
       ["float", "int", "enum"].indexOf(slot.type) >= 0 && finite(slot.min) && finite(slot.max) && slot.min < slot.max &&
       (slot.type !== "enum" || (Array.isArray(slot.choices) && slot.choices.length >= 2 && slot.choices.length <= 128));
   }
+  Session.prototype.parameterLayoutId = function () {
+    return this.watchSession + ":" + this.parameterLayoutRevision;
+  };
+  Session.prototype.requireParameterLayout = function (payload) {
+    if (payload["parameter-layout-id"] !== this.parameterLayoutId())
+      fault("stale-parameter-layout", "Read the current layout before changing parameter device slots");
+  };
   // Hand a slot layout to the device: names, ranges, units, choices and banks
   // are parameter attributes only the device's own patcher can change.
   Session.prototype.configureParameterDevice = function (payload, mark) {
+    this.requireParameterLayout(payload);
     var track = this.track(payload["track-id"], payload["expected-name"]);
     var device = this.parameterDevice(track, payload["device-id"], payload.ordinal), slots = payload.slots;
     if (!Array.isArray(slots) || slots.length > SLOTS || !slots.every(validSlot)) fault("slots", "Name up to " + SLOTS + " valid parameter slots");
     if (!this.relay) fault("relay-unavailable", "This companion cannot reach parameter devices");
+    // Drop the previous binding before Max can apply the new slot attributes.
+    this.parameterLayoutRevision++;
     mark();
     this.relay(Number(device.id), {slots: slots, banks: Array.isArray(payload.banks) ? payload.banks : []});
-    return {"device-id": "device:" + Number(device.id), relayed: slots.length};
+    return {"device-id": "device:" + Number(device.id), relayed: slots.length, "parameter-layout-id": this.parameterLayoutId()};
   };
   // Tolglow's values on the device's dials, clamped to each parameter's range.
   // Watched slots are written through the ids the watch already holds, and a
@@ -355,6 +368,7 @@
   // the companion's own, so the slot's observer does not report it back
   // (Tolglow also drops the echo; this saves the round trip).
   Session.prototype.setParameterValues = function (payload, mark) {
+    this.requireParameterLayout(payload);
     var track = this.track(payload["track-id"], payload["expected-name"]), self = this, values = payload.values;
     if (!Array.isArray(values) || values.length > SLOTS * 8) fault("values", "Name up to " + (SLOTS * 8) + " slot values");
     var trackId = Number(track.id), watched = {}, devices = null;
@@ -411,13 +425,22 @@
   };
   Session.prototype.slotPathByIndex = function (index, slot) { return "live_set tracks " + index + " clip_slots " + slot; };
 
-  Session.prototype.inspectSet = function () {
+  Session.prototype.inspectSet = function (payload) {
+    var binding = payload && payload["parameter-layout-binding"], bind = typeof binding === "string" && binding.length;
+    if (bind) this.requireParameterLayout(payload);
     var song = this.object("live_set"), self = this;
     this.hostTrackId(true);
     var numerator = Number(this.read(song, "signature_numerator")), denominator = Number(this.read(song, "signature_denominator"));
     var app = this.api("live_app"), version = null;
     if (app && Number(app.id)) version = [app.call("get_major_version"), app.call("get_minor_version"), app.call("get_bugfix_version")].map(scalar).join(".");
-    return {tracks: this.trackIds().map(function (id, index) { return self.describeTrack(id, index); }),
+    var tracks = this.trackIds().map(function (id, index) { return self.describeTrack(id, index); });
+    // A restore can move a logical parameter without changing its visible
+    // attributes. Final sync binds this read-back to the restored show session.
+    if (bind && binding !== this.parameterLayoutBinding) {
+      this.parameterLayoutBinding = binding;
+      this.parameterLayoutRevision++;
+    }
+    return {tracks: tracks, "parameter-layout-id": this.parameterLayoutId(), "run-watch-revision": this.runWatchRevision,
       tempo: Number(this.read(song, "tempo")),
       signature: {"beats-per-bar": numerator * 4 / denominator, "bars-per-phrase": 4},
       "can-capture-midi?": !!this.read(song, "can_capture_midi"), "live-version": version};
@@ -835,9 +858,13 @@
   // the previous set of watches; writes nothing to the Set.
   Session.prototype.watchRunTracks = function (payload) {
     var self = this, wanted = payload["track-ids"];
+    this.requireParameterLayout(payload);
+    if (payload["run-watch-revision"] !== this.runWatchRevision)
+      fault("stale-run-watch", "Inspect the current run watches before replacing them");
     if (!this.observe || !this.emit) fault("watch-unavailable", "This companion cannot observe track playback");
     if (!Array.isArray(wanted) || wanted.length > 512) fault("track-ids", "Name up to 512 run tracks");
     var tracks = wanted.map(function (id) { return self.track(id); });
+    this.runWatchRevision++;
     Object.keys(this.watches).forEach(function (id) { self.watches[id].close(); });
     this.watches = {};
     this.hostTrackId();
@@ -846,7 +873,8 @@
       entry.close = self.observe(id, "playing_slot_index", function (value) { self.playingChanged(id, value); }, null);
       self.watches[id] = entry;
     });
-    return {watching: tracks.length, "watching-slots": this.watchSlots(tracks)};
+    return {watching: tracks.length, "watching-slots": this.watchSlots(payload["parameter-devices?"] === false ? [] : tracks,
+      payload["parameter-layout-id"])};
   };
   Session.prototype.closeSlotWatches = function () {
     var self = this;
@@ -856,7 +884,7 @@
   // Observe value and automation_state of every slot of the parameter devices
   // on these tracks. Each change is read in the deferred callback and emitted
   // once, with automation_state: 1 is Live automation playing back.
-  Session.prototype.watchSlots = function (tracks) {
+  Session.prototype.watchSlots = function (tracks, layoutId) {
     var self = this, count = 0;
     this.closeSlotWatches();
     tracks.forEach(function (track) {
@@ -867,10 +895,10 @@
           // Seed the known value and state, as the track watch reads
           // playing_slot_index first: LiveAPI's first callback after
           // assigning `property` then reports nothing new.
-          var id = Number(parameter.id), entry = {track: trackId, slot: d.ordinal * SLOTS + index,
+          var id = Number(parameter.id), entry = {track: trackId, slot: d.ordinal * SLOTS + index, layoutId: layoutId,
             value: Number(self.read(parameter, "value")), state: Number(self.read(parameter, "automation_state")), own: [], closers: []};
           entry.reportedState = entry.state;
-          var changed = function () { self.slotChanged(id); };
+          var changed = function () { self.slotChanged(id, entry); };
           entry.closers.push(self.observe(id, "value", changed, null));
           entry.closers.push(self.observe(id, "automation_state", changed, null));
           self.slotWatches[id] = entry;
@@ -880,9 +908,9 @@
     });
     return count;
   };
-  Session.prototype.slotChanged = function (parameterId) {
+  Session.prototype.slotChanged = function (parameterId, watcher) {
     var entry = this.slotWatches[parameterId];
-    if (!entry) return;
+    if (!entry || entry !== watcher || entry.layoutId !== this.parameterLayoutId()) return;
     var parameter = this.api({id: parameterId});
     if (!parameter || !Number(parameter.id)) return;
     var value = Number(this.read(parameter, "value")), state = Number(this.read(parameter, "automation_state"));
@@ -899,7 +927,8 @@
       valueChanged = false;
     } else if (valueChanged) entry.own = [];
     entry.reportedState = state;
-    this.emit({type: "parameter-device-value", "track-id": "track:" + entry.track, slot: entry.slot, value: value,
+    this.emit({type: "parameter-device-value", "track-id": "track:" + entry.track, "parameter-layout-id": entry.layoutId,
+      slot: entry.slot, value: value,
       "automation-state": state, "value-changed?": valueChanged, "watch-session": this.watchSession, serial: ++this.watchSerial});
   };
   Session.prototype.playingChanged = function (trackId, value) {
@@ -1063,7 +1092,7 @@
 
   Session.prototype.run = function (op, payload, mark) {
     switch (op) {
-      case "inspect-set": return this.inspectSet();
+      case "inspect-set": return this.inspectSet(payload);
       case "ensure-launcher": return this.ensureLauncher(payload, mark);
       case "write-pads": return this.writePads(payload, mark);
       case "inspect-launcher": return this.inspectLauncher();

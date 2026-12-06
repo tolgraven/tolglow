@@ -8,15 +8,17 @@
   (tolglow.integrations.fake-live); no Live, Max or device is used."
   (:require [afterglow.control.model :as control]
             [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [tolglow.authoring.parameter-controls :as controls]
             [tolglow.integrations.fake-live :as fake]
             [tolglow.integrations.live-connection :as live]
             [tolglow.integrations.live-devices :as devices]
             [tolglow.integrations.live-runs :as runs]
+            [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio])
-  (:import [java.io ByteArrayInputStream]))
+  (:import [java.io ByteArrayInputStream File]))
 
 (def effect
   {:id :beam :version 1 :category :light
@@ -369,8 +371,10 @@
               (submit! 12.25 {:op :param/set :instance-id (:id instance) :param :level :value 0.2 :source {:adapter :studio :session-id "b"}})
               (tick! 12.5)
               (is (wait-for #(seq @sent)))
-              (is (= [{:track-id track-id :expected-name "Tolglow run a" :values [{:device 0 :index (:index level) :value 0.2}]}] @sent)
-                  "the payload names the device slot; sequence numbers stay on the host")
+              (is (= [{:track-id track-id :expected-name "Tolglow run a"
+                       :parameter-layout-id (get-in result [:set :parameter-layout-id])
+                       :values [{:device 0 :index (:index level) :value 0.2}]}] @sent)
+                  "the payload names the inspected slot; sequence numbers stay on the host")
               (show/live-parameter-device-value! rt {:type :parameter-device-value :track-id track-id :slot (:slot level)
                                                      :value 0.2 :automation-state 2 :watch-session "w" :serial 3})
               (tick! 12.6) (tick! 12.7)
@@ -416,20 +420,58 @@
         (is (empty? (filter #(= :watch-run-tracks (first %)) (:requests @ls))) "{:watch? false} skips the watch"))
       (finally (show/stop! rt)))))
 
+(deftest an-indeterminate-device-configuration-is-read-back-on-the-next-sync
+  (let [parameters (into {} (for [n (range 65)]
+                              [(keyword (str "extra-slot-" n)) {:type :number :default 0.0 :bounds [0.0 1.0]}]))
+        reg (update-in registry [:effects :beam :params] merge parameters)
+        rt (show/create-runtime {:model (model-with reg) :sink {:send! (fn [_ _])} :workspace-options nil
+                                 :phrase-capture false :live-runs {:record-id "configure-readback"}})
+        track (runs/lane-track-name :a 0)
+        remote (fake/create {:companion? false :tracks [{:name track}]})
+        conn (live/open (fake/transport remote) {})
+        configurations #(keep (fn [[op payload]] (when (= :configure-parameter-device op) payload)) (:requests @remote))]
+    (try
+      (doseq [ordinal (range 3)] (fake/add-parameter-device! remote track ordinal))
+      (show/tick! rt 0)
+      (let [launched (show/submit! rt :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})]
+        (show/tick! rt 500)
+        (let [instance-id (:instance-id (deref launched 5000 nil))
+              ended (show/submit! rt :command {:op :instance/end :instance-id instance-id :force? true})]
+          (show/tick! rt 1000)
+          (is (= :accepted (:status (deref ended 5000 nil))))))
+      (fake/inject-fault! remote :configure-parameter-device :lose-ack)
+      (let [uncertain (show/sync-live-runs! rt conn {:watch? false})
+            inspected-id (get-in uncertain [:set :parameter-layout-id])]
+        (is (not (:complete? uncertain)))
+        (is (nil? (:parameter-layout-id uncertain)) "no layout was bound after the uncertain write")
+        (is (= [0] (mapv :ordinal (configurations))))
+        (is (= [1 2] (get-in uncertain [:parameter-devices [:a 0] :stale])))
+        (let [resynced (show/sync-live-runs! rt conn {:watch? false})
+              [original pending-a pending-b] (configurations)]
+          (is (:complete? resynced))
+          (is (= [0 1 2] (mapv :ordinal (configurations))) "the device that already applied its layout is left alone")
+          (is (= inspected-id (:parameter-layout-id pending-a)))
+          (is (every? string? (map :parameter-layout-id [original pending-a pending-b resynced])))
+          (is (apply distinct? (map :parameter-layout-id [original pending-a pending-b resynced])))
+          (is (= [0 1 2] (get-in resynced [:parameter-devices [:a 0] :present])))))
+      (finally (show/stop! rt)))))
+
 (deftest slot-values-from-another-thread-never-hold-the-owner
-  (let [sent (atom 0)
-        levels (atom [])
-        writers (atom 0)
-        writer-count #(count (filter (fn [^Thread t] (= "tolglow-live-parameter-devices" (.getName t))) (keys (Thread/getAllStackTraces))))
-        rt (show/create-runtime {:model (model-with registry) :sink {:send! (fn [_ _])} :workspace-options nil :phrase-capture false
-                                 :live-runs {:record-id "c"
-                                             :device-send! (fn [payload]
-                                                             (swap! sent inc)
-                                                             (swap! writers max (writer-count))
-                                                             (swap! levels into (map :value (:values payload)))
-                                                             ;; A slow Live: sends take longer than owner cycles.
-                                                             (Thread/sleep (+ 20 (rand-int 60)))
-                                                             {:status :executed})}})
+  (let [writer-started (promise)
+        release-writer (promise)
+        sends (atom [])
+        rt (show/create-runtime
+            {:model (model-with registry) :sink {:send! (fn [_ _])}
+             :workspace-options nil :phrase-capture false
+             :live-runs {:record-id "c"
+                         :device-send! (fn [payload]
+                                         (let [thread (Thread/currentThread)]
+                                           (deliver writer-started thread)
+                                           (if (deref release-writer 30000 false)
+                                             (do
+                                               (swap! sends conj {:thread thread :values (mapv :value (:values payload))})
+                                               {:status :executed})
+                                             {:status :indeterminate :code :test-writer-timeout})))}})
         tick! (fn [beat] (show/tick! rt (long (* 500 beat))))]
     (try
       (tick! 0)
@@ -445,37 +487,61 @@
               _ (fake/add-parameter-device! ls "Tolglow run a · 2")
               result (show/sync-live-runs! rt (live/open (fake/transport ls) {}))
               track-id (get-in result [:tracks [:lane :a 0]])
-              running (atom true)
-              owner (future (loop [beat 4.0 i 0]
-                              (when @running
-                                (when (even? i)
-                                  (show/submit! rt :command {:op :param/set :instance-id a :param :level :value (min 1.0 (* i 0.001))}))
-                                (show/tick! rt (long (* 500 beat)))
-                                (recur (+ beat 0.05) (inc i)))))
-              callback (future (dotimes [i 500]
-                                 (show/live-parameter-device-value! rt {:type :parameter-device-value :track-id track-id :slot (rand-int 13)
-                                                                        :value (rand) :automation-state (rand-int 3)
-                                                                        :watch-session "t" :serial i})
-                                 (when (zero? (mod i 50)) (Thread/sleep 1))))]
+              callback-slots (->> (get-in (show/live-parameter-devices rt) [:channels 0 :slots])
+                                  (remove #(= :level (:param %)))
+                                  (mapv :slot))
+              set-level! (fn [beat level]
+                           (show/submit! rt :command {:op :param/set :instance-id a :param :level :value level})
+                           (tick! beat))
+              first-cycle (future (set-level! 3.5 0.1) :cycled)]
           (try
-            (is (not= ::timeout (deref callback 10000 ::timeout)) "the callback thread finished")
-            (is (wait-for #(zero? (get-in (show/live-parameter-devices rt) [:inbox :queued]))) "the owner drained the inbox")
-            (reset! running false)
-            (is (not= ::timeout (deref owner 10000 ::timeout)) "the owner kept cycling")
-            (is (nil? (.findDeadlockedThreads (java.lang.management.ManagementFactory/getThreadMXBean))))
-            (is (pos? @sent) "Tolglow writes left on their own thread")
-            (is (= 1 @writers) "one writer thread, however slow the sends")
-            (is (apply < @levels) "values reach Live in the order Tolglow accepted them (coalesced, never reordered)")
-            (let [{:keys [counts cost inbox]} (show/live-parameter-devices rt)]
-              (is (= 500 (:values cost)) "every value dequeued once")
-              (is (nil? (:repeat counts)) "no value was handed to the decoder twice")
-              (is (= 500 (reduce + (vals (dissoc counts :mirrored))))
-                  "every value has exactly one outcome (applied, held, echo, invalid ...)")
-              (is (<= (:max-values cost) (:values-per-cycle-cap cost) 256) "no cycle decodes more than the cap")
-              (println (format "live parameter devices under load: %d cycles, mean %.1f us, max %.1f us; %s; inbox %s"
-                               (:cycles cost) (:mean-us cost) (:max-us cost) (pr-str counts) (pr-str inbox))))
-            (finally (reset! running false)))))
-      (finally (show/stop! rt)))))
+            (let [writer (deref writer-started 10000 ::timeout)]
+              (when (is (instance? Thread writer) "the first send reached the capture transport")
+                (is (= "tolglow-live-parameter-devices" (.getName ^Thread writer)))
+                (is (= :cycled (deref first-cycle 10000 ::timeout)) "the first owner cycle returned with the send blocked")
+                (let [callbacks (future
+                                  (dotimes [i 500]
+                                    (show/live-parameter-device-value!
+                                     rt {:type :parameter-device-value :track-id track-id
+                                         :slot (nth callback-slots (mod i (count callback-slots)))
+                                         :value (/ (mod i 97) 96.0) :automation-state (mod i 3)
+                                         :watch-session "t" :serial i}))
+                                  :queued)
+                      owner (future
+                              (set-level! 4 0.2)
+                              (when (= :queued (deref callbacks 10000 ::timeout))
+                                (set-level! 4.05 0.3)
+                                (tick! 4.1)
+                                (tick! 4.15)
+                                :cycled))]
+                  (try
+                    (is (= :queued (deref callbacks 10000 ::timeout)) "the callback thread finished")
+                    (is (= :cycled (deref owner 10000 ::timeout)) "the owner drained callbacks with the send blocked")
+                    (is (empty? @sends) "the transport has yet to complete a send")
+                    (let [{:keys [counts cost inbox]} (show/live-parameter-devices rt)]
+                      (is (zero? (:queued inbox)))
+                      (is (= 500 (:values cost)) "every value dequeued once")
+                      (is (nil? (:repeat counts)) "no value was handed to the decoder twice")
+                      (is (= 500 (reduce + (vals (dissoc counts :mirrored))))
+                          "every value has exactly one outcome")
+                      (is (<= (:max-values cost) (:values-per-cycle-cap cost) 256) "no cycle exceeds the cap"))
+                    (deliver release-writer true)
+                    (is (wait-for #(= 2 (get-in (show/live-parameter-devices rt) [:sends :executed])))
+                        "the initial send and the coalesced send both completed")
+                    (let [completed @sends]
+                      (is (= [[0.1] [0.3]] (mapv :values completed)) "the latest queued value follows the initial send")
+                      (is (= #{writer} (set (map :thread completed))) "the same writer delivered both sends"))
+                    (finally
+                      (deliver release-writer true)
+                      (future-cancel owner)
+                      (future-cancel callbacks))))))
+            (finally
+              (deliver release-writer true)
+              (future-cancel first-cycle)))))
+      (finally (show/stop! rt)))
+    (when (realized? writer-started)
+      (let [^Thread writer @writer-started]
+        (is (wait-for #(not (.isAlive writer))) "runtime shutdown stopped the writer")))))
 
 (deftest a-restarted-show-keeps-automation-on-its-parameter
   ;; Session one syncs Beam with all its parameters. The show restarts with a
@@ -505,6 +571,347 @@
     (is (not-any? #(and (= (first (first-run [:band 0])) (first %)) (not (last %))) (vals second-run))
         "band's old slots stay unused, not given to another parameter")
     (is (= "Level" (:name (nth (:parameters (fake/parameter-device ls "Tolglow run a" 0)) (first (second-run [:level nil]))))))))
+
+(deftest show-backups-keep-each-run-channels-stable-slot-layout
+  (let [two-cues (assoc-in registry [:cues :b] {:id :b :effect-id :beam :version 1 :name "Beam B"})
+        revised (-> effect (assoc :version 2) (update :params dissoc :band))
+        legacy-model (model-with (assoc-in two-cues [:effects :beam] revised))
+        legacy-source (persistence/write-string legacy-model)
+        runtime (fn [model id] (show/create-runtime {:model model :sink {:send! (fn [_ _])} :workspace-options nil
+                                                    :phrase-capture false :live-runs {:record-id id}}))
+        source (runtime (model-with two-cues) "source")
+        target (runtime legacy-model "target")
+        backup (File/createTempFile "live-device-layouts-" ".transit")
+        fixture (fn []
+                  (let [names (mapv #(runs/lane-track-name % 0) [:a :b])
+                        set (fake/create {:companion? false :tracks (mapv #(hash-map :name %) names)})]
+                    (doseq [name names] (fake/add-parameter-device! set name))
+                    set))
+        sync! (fn [rt set] (show/sync-live-runs! rt (live/open (fake/transport set) {})))
+        submit! (fn [rt time type payload]
+                  (let [reply (show/submit! rt type payload)]
+                    (show/tick! rt time)
+                    (deref reply 1000 ::missing)))
+        record! (fn [rt cue-id time]
+                  (let [launch (submit! rt time :command {:op :cue/launch :cue-id cue-id :launch {:mode :persistent}})]
+                    (is (= :accepted (:status launch)))
+                    (is (= :accepted (:status (submit! rt (+ time 500) :command
+                                                      {:op :instance/end :instance-id (:instance-id launch) :force? true}))))))
+        projection (fn [rt] (into {} (map (juxt :cue-id identity)) (:channels (show/live-parameter-devices rt))))]
+    (try
+      (record! source :a 500)
+      (let [set (fixture)]
+        (is (:complete? (sync! source set)))
+        (is (= :accepted (:status (submit! source 1500 :definition {:kind :effects :definition revised}))))
+        (record! source :b 2000)
+        (is (:complete? (sync! source set))))
+      (show/save-show! source backup)
+      (let [expected (update-vals (projection source) :slots)
+            established-slot (:slot (slot-of {:slots (:a expected)} :level nil))
+            exported (:body (request (studio/handler source) "/api/export"))
+            file (persistence/read-string (slurp backup))
+            layouts (fn [document] (get-in (:model document) devices/saved-layouts-path))
+            target-set (fixture)]
+        (is (= #{:a :b} (set (keys (layouts file)))))
+        (is (= (layouts file) (layouts (persistence/read-string exported))))
+        (is (some :retired? (:a expected)))
+        (is (not-any? :retired? (:b expected)))
+        (record! target :a 500)
+        (record! target :b 1500)
+        (is (:complete? (sync! target target-set)))
+        (is (not= established-slot (:slot (slot-of (:a (projection target)) :level nil))))
+        (is (= :queued (:status (show/live-parameter-device-value! target {:type :parameter-device-value}))))
+        (testing "an accepted restore immediately replaces the layouts and drops prior Live ownership"
+          (let [reply (show/load-show! target backup)]
+            (show/tick! target 2500)
+            (is (= :accepted (:status (deref reply 1000 ::missing)))))
+          (is (= expected (update-vals (projection target) :slots)))
+          (is (every? empty? (map :tracks (vals (projection target)))))
+          (is (zero? (get-in (show/live-parameter-devices target) [:inbox :queued])))
+          (let [ring (json/read-str (:body (request (studio/handler target) "/api/live-parameter-devices")) :key-fn keyword)]
+            (is (= (into {} (map (fn [[cue slots]] [(name cue) (mapv (juxt :slot :name) slots)])) expected)
+                   (into {} (map (fn [{:keys [cue-id slots]}] [cue-id (mapv (juxt :slot :name) slots)])) (:channels ring))))))
+        (testing "restored slots take precedence over a Set configured under a different layout"
+          (is (:complete? (sync! target target-set)))
+          (doseq [[cue slots] expected]
+            (let [parameters (:parameters (fake/parameter-device target-set (runs/lane-track-name cue 0) 0))]
+              (is (= (mapv :name slots) (mapv #(get-in parameters [(:slot %) :name]) slots))))))
+        (testing "invalid layouts reject without changing the owner"
+          (let [model (:model file)
+                path (into devices/saved-layouts-path [:a :slots [:level nil]])
+                bad-model (assoc-in model path (get-in model (into devices/saved-layouts-path [:a :slots [:period nil]])))
+                result (submit! target 3000 :import {:source (pr-str {:schema-version 2 :model bad-model})})]
+            (is (= :rejected (:status result)))
+            (is (= expected (update-vals (projection target) :slots)))))
+        (testing "an older file clears the old reservations and allows a new layout"
+          (let [watching (promise)
+                resume (promise)
+                transport (fake/transport target-set)
+                paused (assoc transport :request! (fn [handle id op payload]
+                                                    (when (= :watch-run-tracks op)
+                                                      (deliver watching true)
+                                                      (deref resume 5000 nil))
+                                                    ((:request! transport) handle id op payload)))
+                pending (future (try (show/sync-live-runs! target (live/open paused {}))
+                                     (catch clojure.lang.ExceptionInfo error (ex-data error))))]
+            (try
+              (is (true? (deref watching 5000 false)))
+              (is (= :accepted (:status (submit! target 3500 :import {:source legacy-source}))))
+              (finally (deliver resume true)))
+            (is (= :stale-show (:code (deref pending 5000 ::missing)))))
+          (is (not= established-slot (:slot (slot-of (:a (projection target)) :level nil))))
+          (is (not-any? :retired? (:slots (:a (projection target)))))
+          (is (every? empty? (map :tracks (vals (projection target)))))))
+      (finally
+        (show/stop! source)
+        (show/stop! target)
+        (io/delete-file backup true)))))
+
+(deftest restored-layout-wins-over-a-sync-that-was-in-progress
+  (doseq [parked-operation [:inspect-set :configure-parameter-device]]
+    (testing (name parked-operation)
+      (let [model (model-with registry)
+            keys (:keys (devices/slot-keys effect {} nil))
+            initial-layout (assoc (devices/allocate nil keys) :seeded? true)
+            initial-slot (get-in initial-layout [:slots [:level nil]])
+            restored-slot (if (zero? initial-slot) 4 0)
+            restored-layout (assoc (devices/seed-layout {"Level" [:level nil]} {restored-slot "Level"} #{} keys) :seeded? true)
+            source (persistence/write-string (assoc-in model devices/saved-layouts-path {:a restored-layout}))
+            rt (show/create-runtime {:model (assoc-in model devices/saved-layouts-path {:a initial-layout})
+                                     :sink {:send! (fn [_ _])} :workspace-options nil
+                                     :phrase-capture false :live-runs {:record-id "restore-order"}})
+            track (runs/lane-track-name :a 0)
+            live-set (fake/create {:companion? false :tracks [{:name track}]})
+            _ (fake/add-parameter-device! live-set track)
+            base (fake/transport live-set)
+            parked (promise)
+            release (promise)
+            requests (atom [])
+            wait-for-release! (fn []
+                                (deliver parked true)
+                                (when-not (true? (deref release 10000 false))
+                                  (throw (ex-info "Companion request was never released" {}))))
+            connection (fn [id]
+                         (live/open (assoc base :request!
+                                           (fn [handle request-id op payload]
+                                             (swap! requests conj [id op])
+                                             (let [request! #((:request! base) handle request-id op payload)]
+                                               (if (and (= :old id) (= parked-operation op))
+                                                 (let [receipt (case op
+                                                                 :inspect-set (let [snapshot (request!)] (wait-for-release!) snapshot)
+                                                                 :configure-parameter-device (do (wait-for-release!) (request!)))]
+                                                   (swap! requests conj [:old :settled])
+                                                   receipt)
+                                                 (request!)))))
+                                    {:session-id (name id)}))
+            submit! (fn [time type payload]
+                      (let [receipt (show/submit! rt type payload)]
+                        (show/tick! rt time)
+                        (deref receipt 5000 ::missing)))
+            sync! (fn [id]
+                    (try (show/sync-live-runs! rt (connection id))
+                         (catch clojure.lang.ExceptionInfo error (ex-data error))))
+            remote-level-slot (fn []
+                                (some #(when (= "Level" (:name %)) (:index %))
+                                      (:parameters (fake/parameter-device live-set track 0))))]
+        (try
+          (show/tick! rt 0)
+          (let [launch (submit! 500 :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})]
+            (is (= :accepted (:status launch)))
+            (is (= :accepted (:status (submit! 1000 :command {:op :instance/end :instance-id (:instance-id launch)
+                                                            :force? true})))))
+          (let [old (future (sync! :old))
+                fresh-started (promise)]
+            (is (true? (deref parked 5000 false)))
+            (let [restore (future
+                            (let [receipt (submit! 1250 :import {:source source})]
+                              (show/tick! rt 1300)
+                              (:status receipt)))
+                  _ (is (= :accepted (deref restore 5000 ::missing)) "restore and the next tick proceed with Live parked")
+                  fresh (future (deliver fresh-started true) (sync! :fresh))]
+              (try
+                (is (true? (deref fresh-started 5000 false)))
+                (finally (deliver release true)))
+              (is (= :stale-show (:code (deref old 5000 ::missing))))
+              (is (:complete? (deref fresh 5000 ::missing)))
+              (is (= restored-slot (remote-level-slot)))
+              (is (= restored-slot (:slot (slot-of (first (:channels (show/live-parameter-devices rt))) :level nil))))
+              (is (= [:old :settled] (last (take-while #(not= :fresh (first %)) @requests)))
+                  "the fresh sync starts talking to Live after the old request settles")
+              (is (= (cond-> [:inspect-set]
+                       (= :configure-parameter-device parked-operation) (conj :configure-parameter-device))
+                     (vec (for [[owner op] @requests :when (and (= :old owner) (not= :settled op))] op)))
+                  "the old plan sends nothing after its parked request")))
+          (finally (deliver release true) (show/stop! rt)))))))
+
+(deftest a-restored-slot-refuses-delayed-values-and-callbacks
+  (let [model (model-with registry)
+        keys (:keys (devices/slot-keys effect {} nil))
+        layout (assoc (devices/allocate nil keys) :seeded? true)
+        level-key [:level nil]
+        aim-key [:aim 0]
+        old-slot (get-in layout [:slots level-key])
+        new-slot (get-in layout [:slots aim-key])
+        restored (-> layout (assoc-in [:slots level-key] new-slot) (assoc-in [:slots aim-key] old-slot))
+        source (persistence/write-string (assoc-in model devices/saved-layouts-path {:a restored}))
+        track (runs/lane-track-name :a 0)
+        remote (fake/create {:companion? false :tracks [{:name track}]})
+        _ (fake/add-parameter-device! remote track)
+        conn (live/open (fake/transport remote) {})
+        old-write (promise)
+        fresh-write (promise)
+        sent? (atom false)
+        release (promise)
+        rt (show/create-runtime {:model (assoc-in model devices/saved-layouts-path {:a layout})
+                                 :sink {:send! (fn [_ _])} :workspace-options nil :phrase-capture false
+                                 :live-runs {:record-id "callback-order"
+                                             :device-send! (fn [payload]
+                                                             (if (compare-and-set! sent? false true)
+                                                               (do (deliver old-write payload) {:status :indeterminate})
+                                                               (let [receipt (live/request! conn :set-parameter-values payload)]
+                                                                 (deliver fresh-write [payload receipt])
+                                                                 receipt)))}})
+        submit! (fn [time type payload]
+                  (let [receipt (show/submit! rt type payload)]
+                    (show/tick! rt time)
+                    (deref receipt 5000 ::missing)))
+        launch! (fn [time] (:instance-id (submit! time :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})))
+        level! (fn [time instance-id value]
+                 (submit! time :command {:op :param/set :instance-id instance-id :param :level :value value}))
+        slot (fn [index] (select-keys (get-in (fake/parameter-device remote track 0) [:parameters index]) [:name :value]))]
+    (try
+      (show/tick! rt 0)
+      (let [recorded (launch! 500)]
+        (is (= :accepted (:status (submit! 1000 :command {:op :instance/end :instance-id recorded :force? true})))))
+      (let [original-sync (show/sync-live-runs! rt conn)
+            track-id (get-in original-sync [:tracks [:lane :a 0]])
+            clip-id (get-in original-sync [:clips "callback-order.1" :clip-id])
+            original-instance (launch! 1500)
+            {:keys [parameter-device! run-clip!]} (show/sync-callbacks rt)
+            admitted-value (promise)
+            admitted-clip (promise)
+            old-event {:type :parameter-device-value :track-id track-id :slot old-slot :value 0.61
+                       :automation-state 0 :watch-session "old-watch" :serial 17}
+            clip-event {:type :clip-started :track-id track-id :clip-id clip-id :watch-session "old-watch" :serial 18}
+            real-parameter! show/live-parameter-device-value!
+            real-clip! show/live-run-clip!
+            pause (fn [admitted queue!]
+                    (fn [& args]
+                      (deliver admitted true)
+                      (when (true? (deref release 10000 false)) (apply queue! args))))]
+        (is (:complete? original-sync))
+        (is (= :accepted (:status (level! 2000 original-instance 0.83))))
+        (let [pending-write (deref old-write 5000 ::missing)]
+          (is (= (get-in original-sync [:set :parameter-layout-id]) (:parameter-layout-id pending-write)))
+          (let [fresh-sync (with-redefs [show/live-parameter-device-value! (pause admitted-value real-parameter!)
+                                         show/live-run-clip! (pause admitted-clip real-clip!)]
+                             (let [pending-value (future (parameter-device! old-event))
+                                   pending-clip (future (run-clip! clip-event))
+                                   sync (try
+                                          (is (true? (deref admitted-value 5000 false)))
+                                          (is (true? (deref admitted-clip 5000 false)))
+                                          (is (= :accepted (:status (submit! 2500 :import {:source source}))))
+                                          (show/sync-live-runs! rt conn)
+                                          (finally (deliver release true)))]
+                               (is (= {:status :ignored :reason :stale-show} (deref pending-value 5000 ::missing)))
+                               (is (= {:status :ignored :reason :stale-show} (deref pending-clip 5000 ::missing)))
+                               (is (empty? (:inbox @(:live-runs rt))))
+                               (is (empty? (:device-inbox @(:live-runs rt))))
+                               sync))
+                instance (launch! 3000)
+                before (slot old-slot)
+                late (live/request! conn :set-parameter-values pending-write)]
+            (is (:complete? fresh-sync))
+            (is (= "aim X" (:name before)))
+            (is (= [:rejected :stale-parameter-layout] [(:status late) (:code late)]))
+            (is (= before (slot old-slot)))
+            (is (= :accepted (:status (level! 3500 instance 0.62))))
+            (let [[payload receipt] (deref fresh-write 5000 [nil nil])]
+              (is (= (get-in fresh-sync [:set :parameter-layout-id]) (:parameter-layout-id payload)))
+              (is (= :executed (:status receipt)))
+              (is (= {:name "Level" :value 0.62} (slot new-slot)))
+              (is (= 0.0 (get-in @(:state rt) [:model :instances instance :params :aim 0])))))))
+      (finally (deliver release true) (show/stop! rt)))))
+
+(deftest restored-parameter-input-waits-for-the-device-layout
+  (doseq [outcome [:indeterminate :rejected]]
+    (testing (name outcome)
+      (let [model (model-with registry)
+            layout (assoc (devices/allocate nil (:keys (devices/slot-keys effect {} nil))) :seeded? true)
+            level-key [:level nil]
+            aim-key [:aim 0]
+            prior-slot (get-in layout [:slots level-key])
+            aim-slot (get-in layout [:slots aim-key])
+            restored (-> layout (assoc-in [:slots level-key] aim-slot) (assoc-in [:slots aim-key] prior-slot))
+            source (persistence/write-string (assoc-in model devices/saved-layouts-path {:a restored}))
+            track (runs/lane-track-name :a 0)
+            remote (fake/create {:companion? false :tracks [{:name track}]})
+            _ (fake/add-parameter-device! remote track)
+            unconfigured? (atom false)
+            transport (fake/transport remote)
+            conn (live/open (assoc transport :request! (fn [handle id op payload]
+                                                          (if (and (= :configure-parameter-device op)
+                                                                   (compare-and-set! unconfigured? true false))
+                                                            {:id id :status outcome :code :configure-unavailable}
+                                                            ((:request! transport) handle id op payload)))) {})
+            rt (show/create-runtime {:model (assoc-in model devices/saved-layouts-path {:a layout})
+                                     :sink {:send! (fn [_ _])} :workspace-options nil :phrase-capture false
+                                     :live-runs {:record-id "settled-layout"}})
+            submit! (fn [time type payload]
+                      (let [receipt (show/submit! rt type payload)]
+                        (show/tick! rt time)
+                        (deref receipt 5000 ::missing)))
+            instances #(vals (get-in @(:state rt) [:model :instances]))]
+        (try
+          (show/tick! rt 0)
+          (let [launched (submit! 500 :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})]
+            (is (= :accepted (:status (submit! 1000 :command {:op :instance/end :instance-id (:instance-id launched) :force? true})))))
+          (is (:complete? (show/sync-live-runs! rt conn)))
+          (is (= :accepted (:status (submit! 1500 :import {:source source}))))
+          (reset! unconfigured? true)
+          (let [partial (show/sync-live-runs! rt conn)
+                track-id (get-in partial [:tracks [:lane :a 0]])
+                clip-id (get-in partial [:clips "settled-layout.1" :clip-id])
+                raw-layout-id (get-in partial [:set :parameter-layout-id])
+                {:keys [parameter-device! run-clip!]} (show/sync-callbacks rt)
+                turn! (fn [id value serial]
+                        (parameter-device! {:type :parameter-device-value :track-id track-id :slot prior-slot :value value
+                                            :automation-state 0 :watch-session "fresh-http" :serial serial :parameter-layout-id id}))]
+            (is (not (:complete? partial)))
+            (is (= [0] (get-in partial [:parameter-devices [:a 0] :stale])))
+            (is (= "Level" (get-in (fake/parameter-device remote track 0) [:parameters prior-slot :name])))
+            (is (= :executed (get-in partial [:watch :status])))
+            (when (= :indeterminate outcome)
+              (is (nil? (:parameter-layout-id partial)))
+              (is (zero? (get-in partial [:watch :result :watching-slots]))))
+            (is (= {:status :queued} (run-clip! {:type :clip-started :track-id track-id :clip-id clip-id})))
+            (show/tick! rt 2000)
+            (show/tick! rt 2010)
+            (is (= 0.0 (get-in (first (instances)) [:params :aim 0]))
+                "clip playback remains available while the parameter layout is pending")
+            (run-clip! {:type :clip-stopped :track-id track-id})
+            (show/tick! rt 2020)
+            (show/tick! rt 2030)
+            (let [launched (submit! 2040 :command {:op :cue/launch :cue-id :a :launch {:mode :persistent}})
+                  aim-x #(get-in @(:state rt) [:model :instances (:instance-id launched) :params :aim 0])]
+              (is (= :accepted (:status launched)))
+              (is (= {:status :queued} (turn! raw-layout-id 0.61 1)))
+              (show/tick! rt 2050)
+              (show/tick! rt 2060)
+              (is (= 0.0 (aim-x)) "a turn on the physical Level slot cannot move restored Aim X")
+              (let [fresh (show/sync-live-runs! rt conn)]
+                (is (:complete? fresh))
+                (is (= "aim X" (get-in (fake/parameter-device remote track 0) [:parameters prior-slot :name])))
+                (is (= {:status :queued} (turn! raw-layout-id 0.72 2)))
+                (show/tick! rt 2070)
+                (show/tick! rt 2080)
+                (is (= 0.0 (aim-x)) "a delayed value stamped by the old watch stays stale after resync")
+                (is (= 2 (get-in (show/live-parameter-devices rt) [:counts :unverified-layout])))
+                (is (= {:status :queued} (turn! (:parameter-layout-id fresh) 0.8 3)))
+                (show/tick! rt 2090)
+                (show/tick! rt 2100)
+                (is (= 0.8 (aim-x)) "a turn under the confirmed layout reaches Aim X"))))
+          (finally (show/stop! rt)))))))
 
 (deftest a-performer-picking-an-earlier-value-is-a-move-not-an-echo
   ;; Delta review of #769, finding A: without the companion's receipt the

@@ -56,3 +56,5 @@
 .connection-metrics > .connection-clock-drift strong {
   font-size: 13px;
 }
+
+.track-reference-panel select,.track-reference-panel .button{min-height:44px}

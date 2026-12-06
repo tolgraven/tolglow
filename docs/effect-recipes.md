@@ -290,8 +290,123 @@ fully patched layout for each source head. In the REPL, pass the target’s
 exported show model to `fallback/candidates`. Studio’s **Rig & space → Fixture
 fallback order** edits the Aim and Zoom preferences. The Studio workflow for
 assigning target layouts belongs to [cross-rig translation #883](https://github.com/tolgraven/tolglow/issues/883).
-Reverse pixel sampling, spatial resampling and strip/matrix remapping are
-tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
+
+### Sample explicit pixel points onto single heads
+
+Use the reverse density candidate when each conventional head should carry
+the cue at one known pixel. Give each destination fixture a source layout and
+the zero-based index of the pixel in wire order. This example samples the fifth
+pixel of each showcase tube onto its matched 2023 gig wash. `pixel-chase` and
+`pixel-cue` are the authored effect and cue on those tubes.
+
+```clojure
+(fallback/candidates (gig/model)
+  {:attribute :density
+   :source-rig (:rig (showcase/model))
+   :source-samples {:wash-5 {:layout-id :tube-5 :pixel-index 4}
+                    :wash-6 {:layout-id :tube-6 :pixel-index 4}
+                    :wash-7 {:layout-id :tube-7 :pixel-index 4}}
+   :effect pixel-chase
+   :cue pixel-cue})
+```
+
+The `:sample-point` candidate reports each destination head, layout, pixel
+index and source pixel ID. It carries the selected pixels' explicitly targeted,
+fixture-independent color and dimmer expressions, including their beat timing.
+A write that only addresses another pixel in one of the matched layouts is
+omitted. A missing point, an unpatched destination or an output addressed
+outside the matched layouts causes a refusal. The REPL returns a portable cue
+and a predicted look for the destination heads. Block averaging and spatial
+resampling are tracked in [#884](https://github.com/tolgraven/tolglow/issues/884).
+
+### Exchange a chase between a strip and a matrix
+
+Pass the two layout IDs and the source rig to `fallback/candidates`. In this
+example an open `:path` strip has one pixel per column of the `:grid` matrix.
+`strip-model` and `matrix-model` are exported show models, and `strip-chase`
+and `strip-cue` are the authored effect and cue on the strip.
+
+```clojure
+(def matrix-fallbacks
+  (fallback/candidates matrix-model
+    {:attribute :density
+     :source-rig (:rig strip-model)
+     :source-layout :strip
+     :target-layout :matrix
+     :effect strip-chase
+     :cue strip-cue}))
+
+(def matrix-cue (first (filter #(= :extrude (:id %)) (:candidates matrix-fallbacks))))
+
+(fallback/candidates strip-model
+  (merge (select-keys matrix-cue [:effect :cue])
+         {:attribute :density
+          :source-rig (:rig matrix-model)
+          :source-layout :matrix
+          :target-layout :strip
+          :sample-row 1}))
+```
+
+`:extrude` repeats each strip pixel down its logical column. `:sample-row`
+carries one logical row back to strip wire order. Both follow the grid's
+`column-step` and honor reversed wire order on odd serpentine rows. Row
+indices start at zero. Omit `:sample-row` for the unique middle row of an
+odd-height matrix. An even-height matrix requires a row choice for this candidate.
+
+`:unroll` follows one path across the matrix. It starts at the grid origin,
+follows `column-step` on even rows, and reverses direction on odd rows. The
+logical path works with both straight and serpentine wiring. Equal pixel
+counts produce a one-for-one mapping. A larger matrix samples the nearest
+source center using `index / (pixel-count - 1)` on each path. A tie goes to
+the earlier strip pixel. The open strip needs at least two pixels and the grid needs
+at least two rows and columns. Strip-to-matrix unroll requires at least as
+many matrix pixels as strip pixels.
+
+`:project-dominant-axis` maps a matrix chase to the strip along its one varying
+logical axis. The first supported case uses distinct, one-beat dimmer pulses
+with the same whole-beat period and a constant nonblack colour at the lit
+positions. Use `fx/pulse` with its elapsed clock, a duty of one beat divided by
+the period, and phase offsets in whole beats. Each logical row or column
+being collapsed must repeat the same ordered writes at every pixel. The strip
+needs one pixel per retained row or column. The report names the axis and
+the corresponding source and destination pixels. The pulse still runs on the
+new cue's beat clock. A uniform or mixed-axis cue can use an eligible row
+sample. Row sampling stays first in the built-in matrix-to-strip order.
+
+Extrusion remains the default when the strip count equals the column count.
+To prefer a snake on ordinary generated layouts, save the density order on
+the target show. Use the actual source and target fixture-type IDs when every
+pixel in each layout has the same declared type. The tagged pair in this
+example addresses layouts independently of preferences for real fixture types.
+Generic layout pairs support density in either direction.
+
+```clojure
+(show/submit! matrix-runtime :settings
+  {:scope :capability-substitution
+   :values {:fixture-pair [[:pixel-layout :path] [:pixel-layout :grid]]
+            :attribute :density
+            :order [:unroll :extrude :blocks :sample-point :sample-row
+                    :project-dominant-axis]}})
+```
+
+Export the updated target model before deriving again. The first eligible
+candidate in the saved order becomes the default. Use `:order nil` on the same
+pair to restore the built-in order.
+
+Scope the cue to the full source layout using its fixture IDs or patch group.
+Individual color and dimmer outputs can address subsets of that layout.
+Position and surface-UV reads retain the source pixel's coordinates. The
+translated expressions still evaluate on the new cue's beat clock. The report
+lists source and destination pixels by logical column or snake path position.
+A missing pixel or an output addressed outside the layout causes a refusal.
+Extrusion and row sampling require equal strip and column counts.
+
+Use the REPL to derive the candidate. Its effect and cue publish and launch
+through ordinary REPL or Studio definition authoring. Version an existing
+entry before publishing revised content. Layout assignment in Studio is
+tracked in [#883](https://github.com/tolgraven/tolglow/issues/883). Unequal-count
+downsampling and projection for other patterns are tracked in
+[#884](https://github.com/tolgraven/tolglow/issues/884).
 
 ### Sample a gradient parameter
 

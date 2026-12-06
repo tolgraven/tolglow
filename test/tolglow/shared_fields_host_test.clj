@@ -4,11 +4,13 @@
   through the host tick on a stopped transport against the scalar runtime."
   (:require [afterglow.control.model :as control]
             [afterglow.render.ir :as ir]
+            [afterglow.runtime.executor :as executor]
             [afterglow.runtime.reuse :as reuse]
             [clojure.test :refer [deftest is testing]]
             [tolglow.bench-show :as bench]
             [tolglow.compiler.batch :as batch]
-            [tolglow.show :as show]))
+            [tolglow.show :as show])
+  (:import [java.util.concurrent CountDownLatch TimeUnit]))
 
 (def ^:private rig
   (vec (concat
@@ -168,6 +170,244 @@
 (defn- lit? [packets]
   ;; ArtDMX payload starts after the 18-byte header.
   (boolean (some (fn [packet] (some #(not (zero? %)) (drop 18 packet))) packets)))
+
+(def ^:private show-control-look
+  {:id :control-only :version 1 :targets [] :outputs {} :show-control? true})
+
+(def ^:private constant-look
+  {:id :constant-dimmer :version 1 :outputs {:dimmer 0.6}})
+
+(deftest eager-programs-without-evaluators-have-no-retirement-state
+  (let [options {:bind-pure reuse/evaluator}
+        scalar (assoc options :enabled? false)
+        video {:id :video-only :version 1 :outputs {:color {:op :video :mapping :wall}}}]
+    (is (nil? (batch/pure-bindings (batch/compile-effect show-control-look rig options))))
+    (is (nil? (batch/pure-bindings (batch/compile-effect show-control-look rig scalar))))
+    (is (nil? (batch/pure-bindings (batch/compile-effect video rig options))))
+    (is (some? (batch/pure-bindings (batch/compile-effect constant-look rig scalar)))
+        "ordinary constant output still binds an evaluator")))
+
+(deftest zero-binding-programs-do-not-enroll-in-frame-retirement
+  (let [ids (mapv #(keyword (str "control-only-" %)) (range 128))
+        definitions (conj (mapv #(assoc show-control-look :id %) ids) constant-look)
+        model (reduce (fn [model {:keys [id] :as definition}]
+                        (-> model
+                            (bench/command [id :publish] {:op :registry/publish :kind :effects :definition definition})
+                            (bench/command [id :cue] {:op :cue/put :cue {:id id :effect-id id}})))
+                      (control/new-show {:show-id "no-binding-programs" :rig {:fixtures rig}}) definitions)
+        retire! batch/retire-pure-bindings!
+        retirements (atom 0)
+        clock (volatile! 0.0)
+        sink (bench/capture-sink)
+        runtime (show/create-runtime {:model model :sink sink :workspace-options nil :batch? false
+                                      :worker-timeout-ms 2000 :physical-now-ms #(deref clock)})
+        frame! (fn [time-ms commands]
+                 (vreset! clock (double time-ms))
+                 (let [replies (mapv #(show/submit! runtime :command %) commands)]
+                   (show/tick! runtime (double time-ms))
+                   (let [acks (mapv #(deref % 5000 {:status :timeout}) replies)]
+                     (is (every? #(= :accepted (:status %)) acks))
+                     (is (nil? (get-in @(:state runtime) [:status :error])))
+                     acks)))
+        launch! (fn [time-ms ids]
+                  (frame! time-ms (mapv (fn [id] {:op :cue/launch :cue-id id}) ids)))
+        end! (fn [time-ms instances]
+               (frame! time-ms (mapv (fn [id] {:op :instance/end :instance-id id}) instances)))
+        instances #(keys (get-in @(:state runtime) [:model :instances]))]
+    (with-redefs [batch/retire-pure-bindings! (fn [program] (swap! retirements inc) (retire! program))]
+      (try
+        (doseq [[time-ms cue-ids] [[25 [(first ids)]] [75 ids]]]
+          (launch! time-ms cue-ids)
+          (is (= (count cue-ids) (count (instances))))
+          (is (= 0 (count @(:pure-bindings runtime))) "zero-binding programs never enter the frame's collection")
+          (end! (+ time-ms 25) (instances))
+          (is (empty? (instances))))
+        (is (zero? @retirements) "zero-binding programs never run retirement")
+        (launch! 125 [:constant-dimmer])
+        (is (= 1 (count (show/retained-pure-bindings runtime))))
+        (end! 150 (instances))
+        (is (empty? (show/retained-pure-bindings runtime)))
+        (finally (show/stop! runtime))))))
+
+(defn- predictive-wave-model []
+  (-> (control/new-show {:show-id "shared-fields-predictive" :rig {:fixtures rig}})
+      (bench/command :publish {:op :registry/publish :kind :effects
+                               :definition (assoc wave :keyframes {:interval {:ms 100}})})
+      (bench/command :cue-a {:op :cue/put :cue {:id :wave-a :effect-id :wave}})
+      (bench/command :cue-b {:op :cue/put :cue {:id :wave-b :effect-id :wave}})))
+
+(deftest deferred-predictive-fields-follow-their-program
+  (let [model (predictive-wave-model)
+        evaluator reuse/evaluator
+        owner (Thread/currentThread)]
+    (doseq [overlap? [false true]]
+      (testing (if overlap? "one instance ends while another shares the program"
+                            "the only instance ends immediately after its first predictive frame")
+        (let [created (atom [])
+              sink (bench/capture-sink)
+              clock (volatile! 0.0)]
+          (with-redefs [reuse/evaluator (fn [declaration calculate]
+                                         (let [bound (evaluator declaration calculate)]
+                                           (when (:shared-outputs? declaration)
+                                             (swap! created conj [bound (Thread/currentThread)]))
+                                           bound))]
+            (let [runtime (show/create-runtime {:model model :workspace-options nil :sink sink :workers 2
+                                                :worker-timeout-ms 2000
+                                                :compute-backend :distributed :physical-now-ms #(deref clock)})
+                  frame! (fn [time-ms command]
+                           (vreset! clock (double time-ms))
+                           (vreset! (:latest sink) [])
+                           (let [reply (show/submit! runtime :command command)]
+                             (show/tick! runtime (double time-ms))
+                             (let [ack (deref reply 5000 {:status :timeout})]
+                               (is (= :accepted (:status ack)) (pr-str command))
+                               ack)))]
+              (try
+                (is (empty? @created) "predictive sampling is lazy")
+                (let [first-id (:instance-id (frame! 25 {:op :cue/launch :cue-id :wave-a}))
+                      bindings (set (keep (fn [[bound _]] (when (reuse/retains? bound) bound)) @created))]
+                  (is (= 2 (count bindings)) "the real sampler retained both shared fields")
+                  (is (not-any? #(identical? owner (second %)) @created)
+                      "the sampler initialized on an effect worker")
+                  (is (= bindings (set (show/retained-pure-bindings runtime))))
+                  (is (lit? @(:latest sink)))
+                  (if overlap?
+                    (let [second-id (:instance-id (frame! 50 {:op :cue/launch :cue-id :wave-b}))]
+                      (is (= #{first-id second-id} (set (keys (get-in @(:state runtime) [:model :instances])))))
+                      (frame! 75 {:op :instance/end :instance-id first-id})
+                      (is (= #{second-id} (set (keys (get-in @(:state runtime) [:model :instances])))))
+                      (is (= bindings (set (show/retained-pure-bindings runtime))))
+                      (is (every? reuse/retains? bindings))
+                      (is (lit? @(:latest sink)))
+                      (frame! 100 {:op :instance/end :instance-id second-id}))
+                    (frame! 50 {:op :instance/end :instance-id first-id}))
+                  (is (empty? (get-in @(:state runtime) [:model :instances])))
+                  (is (not-any? reuse/retains? bindings))
+                  (is (empty? (show/retained-pure-bindings runtime))))
+                (finally (show/stop! runtime))))))))))
+
+(deftest stopping-the-show-retires-its-live-predictive-fields-once
+  (let [closed (atom 0)
+        sent (atom 0)
+        capture (bench/capture-sink)
+        sink (assoc capture :close! #(swap! closed inc)
+                     :send! (fn [universes frame]
+                              (swap! sent inc)
+                              ((:send! capture) universes frame)))
+        runtime (show/create-runtime {:model (predictive-wave-model) :sink sink :workspace-options nil
+                                      :workers 2 :worker-timeout-ms 2000 :compute-backend :distributed
+                                      :physical-now-ms (constantly 25.0)})]
+    (try
+      (let [reply (show/submit! runtime :command {:op :cue/launch :cue-id :wave-a})]
+        (show/tick! runtime 25.0)
+        (is (= :accepted (:status (deref reply 5000 {:status :timeout})))))
+      (is (lit? @(:latest sink)))
+      (let [bindings (show/retained-pure-bindings runtime)
+            expected-sends (inc @sent)]
+        (is (= 2 (count bindings)))
+        (vreset! (:latest sink) [])
+        (show/stop! runtime)
+        (is (empty? @(:pure-bindings runtime)))
+        (is (not-any? reuse/retains? bindings))
+        (let [idle (mapv vec @(:latest sink))]
+          (is (seq idle) "shutdown still sends idle DMX")
+          (is (not (lit? idle)))
+          (is (= expected-sends @sent))
+          (is (= 1 @closed))
+          (show/stop! runtime)
+          (is (= idle (mapv vec @(:latest sink))))
+          (is (= expected-sends @sent))
+          (is (= 1 @closed))))
+      (finally (show/stop! runtime)))))
+
+(defn- wait-through-cancellation! [^CountDownLatch resume ^CountDownLatch cancelled]
+  (loop []
+    (let [result (try (.await resume 12 TimeUnit/SECONDS)
+                      (catch InterruptedException _ (.countDown cancelled) ::retry))]
+      (if (= ::retry result)
+        (recur)
+        (assert result "the test did not resume the cache miss")))))
+
+(deftest cancelled-samples-retain-nothing-after-program-retirement
+  (let [evaluator reuse/evaluator
+        map-work executor/map-work]
+    (doseq [backend [:cpu :distributed]
+            termination (if (= :cpu backend) [:first-frame-release :stop] [:first-frame-release :resumed-release :stop])
+            :let [previous-frame? (and (= :distributed backend) (not= :first-frame-release termination))]]
+      (testing (case termination
+                 :first-frame-release "the launch's first frame misses its deadline"
+                 :resumed-release "a paused frame previously used the program"
+                 :stop "the show stops while the cancelled worker is still sampling")
+        (let [clock (volatile! 0.0)
+              started (CountDownLatch. 1)
+              cancelled (CountDownLatch. 1)
+              resume (CountDownLatch. 1)
+              completed (CountDownLatch. 1)
+              blocked-worker (atom nil)
+              created (atom [])]
+          (with-redefs [reuse/evaluator
+                        (fn [declaration calculate]
+                          (if (:shared-outputs? declaration)
+                            (let [bound (evaluator declaration
+                                                     (fn [inputs]
+                                                       (when (compare-and-set! blocked-worker nil (Thread/currentThread))
+                                                         (.countDown started)
+                                                         (wait-through-cancellation! resume cancelled))
+                                                       (calculate inputs)))]
+                              (swap! created conj bound)
+                              bound)
+                            (evaluator declaration calculate)))
+                        executor/map-work
+                        (fn [pool work jobs]
+                          (map-work pool (fn [job]
+                                          (try (work job)
+                                               (finally
+                                                 (when (identical? @blocked-worker (Thread/currentThread))
+                                                   (.countDown completed)))))
+                                    jobs))]
+            (let [runtime (show/create-runtime {:model (predictive-wave-model) :workspace-options nil
+                                                :sink (bench/capture-sink) :workers 2 :worker-timeout-ms 2000
+                                                :compute-backend backend :physical-now-ms #(deref clock)})
+                  frame! (fn [time-ms command]
+                           (vreset! clock (double time-ms))
+                           (let [reply (show/submit! runtime :command command)]
+                             (show/tick! runtime (double time-ms))
+                             (let [ack (deref reply 5000 {:status :timeout})]
+                               (is (= :accepted (:status ack)) (pr-str command))
+                               ack)))
+                  launch {:op :cue/launch :cue-id :wave-a}]
+              (try
+                (let [id (if previous-frame?
+                           (do
+                             (frame! 25 {:op :transport/set :transport {:playing? false}})
+                             (let [id (:instance-id (frame! 50 launch))]
+                               (is (empty? @created) "the paused program never sampled a keyframe")
+                               (frame! 75 {:op :transport/set :transport {:playing? true}})
+                               id))
+                           (:instance-id (frame! 75 launch)))]
+                  (is (.await started 2 TimeUnit/SECONDS))
+                  (is (.await cancelled 2 TimeUnit/SECONDS))
+                  (is (= ::executor/timeout (get-in @(:state runtime) [:status :error :details :type])))
+                  (if (= :stop termination)
+                    (show/stop! runtime)
+                    (do
+                      (frame! 100 {:op :instance/end :instance-id id})
+                      (is (nil? (get-in @(:state runtime) [:status :error])))
+                      (is (empty? (get-in @(:state runtime) [:model :instances])))))
+                  (is (empty? @(:pure-bindings runtime)))
+                  (is (= 1 (.getCount completed)) "the owner retired the program while the cancelled miss was blocked")
+                  (.countDown resume)
+                  (is (.await completed 5 TimeUnit/SECONDS))
+                  (is (= 2 (count @created)))
+                  (is (not-any? reuse/retains? @created) "the late worker retains neither field")
+                  (when (= :resumed-release termination)
+                    (let [id (:instance-id (frame! 125 launch))]
+                      (is (= (set @created) (set (show/retained-pure-bindings runtime))))
+                      (frame! 150 {:op :instance/end :instance-id id})
+                      (is (not-any? reuse/retains? @created)))))
+                (finally
+                  (.countDown resume)
+                  (show/stop! runtime))))))))))
 
 (deftest stopped-transport-retains-shared-fields-above-sixteen-thousand-pixels
   (let [{:keys [playing stopped held released instances retained-after-release]} (run-large-show)

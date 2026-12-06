@@ -255,6 +255,9 @@ or another take, is another performance: the take seed changes the drummer's
 fills, the bass rests and the auto choices, and each take has its own fixed
 table of Push gestures. A
 real-time `play!` is not frame-for-frame repeatable; use `run-take` for that.
+`run-take` evaluates effects synchronously on the logical clock. To exercise
+the timed worker path, pass `{:worker-timeout-ms 500}`. A missed deadline on
+that path is retained in the take's `:status` alongside its logical time.
 
 ## Verification
 

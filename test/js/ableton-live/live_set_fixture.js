@@ -280,10 +280,15 @@ function liveSet({ tracks = [], host = 0, canCapture = true, slots = 4, joinsGro
   const adapter = new Adapter({ api, session, dictionaryCall: (o, m, d) => o.call(m, d), readDictionary: JSON.parse });
   let n = 0;
   const request = (op, payload = {}) => adapter.handle({ id: "r" + (++n), op, payload });
+  const watchTracks = (payload) => {
+    const layout = request("inspect-set").result;
+    return request("watch-run-tracks", { "parameter-layout-id": layout["parameter-layout-id"],
+      "run-watch-revision": layout["run-watch-revision"], ...payload });
+  };
   const rackOf = (index) => song.tracks[index].props.devices.filter((x, i) => i % 2 === 1).map(id => entities[id]).find(e => e && e.kind === "rack");
   const parameterDevicesOf = (index) => song.tracks[index].props.devices.filter((x, i) => i % 2 === 1).map(id => entities[id])
     .filter(e => e && e.runtime);
-  return { song, device, view, appView, entities, writes, calls, request, adapter, session, api, setDictionary, moveCompanion, rackOf,
+  return { song, device, view, appView, entities, writes, calls, request, watchTracks, adapter, session, api, setDictionary, moveCompanion, rackOf,
     observers, emitted, play, fire, inGroup, relayed, relayTo, automate, turn, parameterDevicesOf };
 }
 

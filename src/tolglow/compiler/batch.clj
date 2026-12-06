@@ -3,7 +3,9 @@
   Compiler plans are immutable; each evaluation owns its new result arrays."
   (:require [afterglow.render.ir :as ir]
             [afterglow.runtime :as runtime]
+            [afterglow.runtime.faults :as faults]
             [afterglow.runtime.keyframes :as keyframes]
+            [afterglow.runtime.reuse :as reuse]
             [afterglow.time :as time]
             [tolglow.compiler :as compiler]
             [tolglow.compiler.blocks :as blocks]
@@ -213,13 +215,21 @@
   (if (vector? value) (every? floating-value? value)
       (or (instance? Double value) (instance? Float value))))
 
+(defn- double-value? [value]
+  (if (vector? value) (every? double-value? value)
+      (instance? Double value)))
+
 (defn- exact-value? [value]
   (if (vector? value) (some exact-value? value)
       (or (ratio? value) (instance? java.math.BigDecimal value)
           (and (integer? value) (not (<= (- 9007199254740992) value 9007199254740992))))))
 
-(defn- needs-scalar? [value arithmetic?]
-  (or (exact-value? value) (and arithmetic? (not (floating-value? value)))))
+(defn- needs-scalar? [value arithmetic? look?]
+  (if look?
+    ;; Even a bare exact 0 or 1 can change a later opacity blend with an exact
+    ;; scalar backdrop when represented as a double before rendering.
+    (not (double-value? value))
+    (or (exact-value? value) (and arithmetic? (not (floating-value? value))))))
 
 (defn- coerces-position? [{:keys [op args]}]
   ;; The scalar IR passes these unary functions through double. For binary
@@ -229,21 +239,21 @@
       (and (#{:add :subtract :multiply :divide} op) (= 2 (count args))
            (some #(and (= :const (:op %)) (number? (:value %)) (floating-value? (:value %))) args))))
 
-(defn- exact-coordinates? [op nodes arithmetic? points]
+(defn- exact-coordinates? [op nodes arithmetic? points look?]
   (let [axis-index {:x 0 :y 1 :z 2 :u 0 :v 1}
         axis #(when (= op (:op %)) (axis-index (:axis %)))
         axes (into #{} (keep axis) nodes)
         exact-axes (when arithmetic?
                      (into #{} (comp (remove coerces-position?) (mapcat :args) (keep axis)) nodes))]
     (and (seq axes)
-         (some (fn [p] (some #(needs-scalar? (nth p %) (contains? exact-axes %)) axes)) points))))
+         (some (fn [p] (some #(needs-scalar? (nth p %) (contains? exact-axes %) look?) axes)) points))))
 
-(defn- exact-position? [{:keys [nodes arithmetic? positions surface-uvs]}]
-  (or (exact-coordinates? :position nodes arithmetic? positions)
+(defn- exact-position? [{:keys [nodes arithmetic? positions surface-uvs]} look?]
+  (or (exact-coordinates? :position nodes arithmetic? positions look?)
       (exact-coordinates? :surface-uv nodes arithmetic?
-                          (if surface-uvs (map #(or %1 %2) surface-uvs positions) positions))))
+                          (if surface-uvs (map #(or %1 %2) surface-uvs positions) positions) look?)))
 
-(defn- numeric-contract [outputs]
+(defn- numeric-contract [outputs look?]
   (let [expressions (mapv (fn [output]
                             (let [nodes (tree-seq #(and (map? %) (vector? (:args %))) :args (:expression output))]
                               {:nodes nodes :positions (:positions output) :surface-uvs (:surface-uvs output)
@@ -259,17 +269,17 @@
                              nil) nodes))
      :reasons (cond-> []
                 (some (fn [{:keys [nodes arithmetic?]}]
-                        (some #(needs-scalar? % arithmetic?)
+                        (some #(needs-scalar? % arithmetic? look?)
                               (map :value (filter #(= :const (:op %)) nodes)))) expressions)
                 (conj :exact-literal)
-                (some exact-position? expressions)
+                (some #(exact-position? % look?) expressions)
                 (conj :exact-position))}))
 
-(defn- exact-environment? [{:keys [arithmetic-parameter-keys parameter-keys clock-keys]} env]
+(defn- exact-environment? [{:keys [arithmetic-parameter-keys parameter-keys clock-keys]} env look?]
   (or (some (fn [key]
               (let [value (get-in env [:params key])]
-                (needs-scalar? value (contains? arithmetic-parameter-keys key)))) parameter-keys)
-      (some #(not (floating-value? (get env %))) clock-keys)))
+                (needs-scalar? value (contains? arithmetic-parameter-keys key) look?))) parameter-keys)
+      (some #(needs-scalar? (get env %) true look?) clock-keys)))
 
 (defn- build-effect
   "Compile definition against a captured rig to the ordinary pure step contract.
@@ -294,7 +304,7 @@
   Responses work unchanged: (comp (compile-effect definition fixtures)
   response-middleware). The canonical model's parameters are not modified."
   ([definition fixtures] (build-effect definition fixtures {}))
-  ([definition fixtures {:keys [enabled? prepare-group bind-pure coordinate-classes?]
+  ([definition fixtures {:keys [enabled? prepare-group bind-pure coordinate-classes? ::look?]
                          :or {enabled? true coordinate-classes? true}}]
    (validate-rig! fixtures)
    (when-not (instance? Boolean enabled?) (fail! [:enabled?] "Batch selection must be boolean"))
@@ -305,7 +315,7 @@
                         definition)
          {:keys [schemas defaults gradients outputs selected block-plan envelope-fn envelope-attributes] :as plan} (compiler/compile-plan definition)
          selected-outputs (into [] (keep (partial select-targets fixtures selected)) outputs)
-         numeric (numeric-contract selected-outputs)
+         numeric (numeric-contract selected-outputs look?)
          reasons (cond-> (:reasons numeric)
                    (matching/active? definition) (conj :matched-chroma)
                    (not enabled?) (conj :disabled)
@@ -313,14 +323,15 @@
                    (some :video outputs) (conj :video)
                    (:shader plan) (conj :shader))]
      (if (seq reasons)
-       (vary-meta (compiler/compile-effect definition bind-pure
-                    (when (matching/active? definition) (matching/prepare fixtures selected))
-                    (when enabled? fixtures))
-         merge {:backend :ordinary :fallback-reasons reasons})
+       (when-not look?
+         (vary-meta (compiler/compile-effect definition bind-pure
+                      (when (matching/active? definition) (matching/prepare fixtures selected))
+                      (when enabled? fixtures))
+           merge {:backend :ordinary :fallback-reasons reasons}))
        (let [groups (output-groups selected-outputs {:prepare-group prepare-group :bind-pure bind-pure
                                                             :coordinate-classes? coordinate-classes?})
              fixture-index (when block-plan (blocks/fixture-index fixtures))
-             scalar-step (compiler/compile-effect definition bind-pure nil fixtures)
+             scalar-step (when-not look? (compiler/compile-effect definition bind-pure nil fixtures))
              expand-gradients (gradient/expander gradients)
              envelope-attributes (set envelope-attributes)]
          (with-meta
@@ -350,10 +361,10 @@
                         :meter (time/normalize-meter (:timing-meter instance))}
                    env (if (and block-plan (not done?))
                          (blocks/sample-inputs block-plan env (or (:transport-clock frame) clock)) env)
-                   exact? (exact-environment? numeric env)
+                   exact? (exact-environment? numeric env look?)
                    blocks (if (or done? exact?) []
                               (mapv #(contribution % env envelope-result envelope-attributes (:hdr? frame)) groups))]
-               (if exact? (scalar-step context)
+               (if exact? (if look? ::scalar-required (scalar-step context))
                    (-> context
                        (blocks/observed block-plan env frame fixture-index)
                        (assoc :state (if done? state (blocks/with-phases state env)) :done? done?)
@@ -386,6 +397,42 @@
                    false))
                outputs)))
 
+(defn pure-bindings
+  "Return the program's binding state, or nil. The lazy predictive CPU
+  sampler can add bindings to this reference on its first evaluation."
+  [step]
+  (::pure-bindings (meta step)))
+
+(defn activate-pure-bindings!
+  "Allow a cached program that has returned to the frame to retain fields."
+  [program]
+  (when (:retired? @program)
+    (locking program (swap! program assoc :retired? false))))
+
+(defn- clear-bindings! [bindings]
+  (doseq [binding bindings] (reuse/clear! binding)))
+
+(defn retire-pure-bindings!
+  "Drop a program's retained fields and mark any in-flight samples as retired."
+  [program]
+  (locking program
+    (clear-bindings! (:bindings (swap! program assoc :retired? true)))))
+
+(defn- clear-retired-sample! [program]
+  ;; A timed-out worker may return from a miss after retirement cleared the cache.
+  (when (and program (:retired? @program))
+    (locking program
+      (let [{:keys [retired? bindings]} @program]
+        (when retired? (clear-bindings! bindings))))))
+
+(defn- with-retirement [program step]
+  (if program
+    (with-meta (fn [ctx]
+                 (try (step ctx)
+                      (finally (clear-retired-sample! program))))
+      (meta step))
+    step))
+
 (defn compile-effect
   "Compile the live backend. Future keyframes retain owned numeric samples. A
   deferred GPU rig uses its equivalent CPU field evaluator for predictive
@@ -396,15 +443,32 @@
    (if (:reactive definition)
      (vary-meta (compiler/compile-effect definition nil nil fixtures)
                 assoc :backend :ordinary :fallback-reasons [:reactive-inputs])
-     (let [step (build-effect definition fixtures options)
-           backend (:backend (meta step))]
-       (cond
-         (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)
-         (not (compiler/predictable-outputs? definition)) step
-         (= :deferred backend)
-         (let [cpu (delay (build-effect definition fixtures (dissoc options :prepare-group)))]
-           (keyframes/predictable step (fn [ctx] (@cpu ctx))))
-         :else (keyframes/predictable step))))))
+     (let [bind-pure (:bind-pure options)
+           program (when bind-pure (atom {:bindings [] :retired? false}))
+           ;; Both the initial build and the lazy CPU sampler close over the
+           ;; same program's collector, wherever their compilation runs.
+           options (cond-> options program
+                     (assoc :bind-pure (fn [declaration calculate]
+                                         (let [bound (bind-pure declaration calculate)]
+                                           (swap! program update :bindings conj bound)
+                                           bound))))
+           built (build-effect definition fixtures options)
+           eager-bindings? (and program (seq (:bindings @program)))
+           step (if eager-bindings? (with-retirement program built) built)
+           backend (:backend (meta step))
+           compiled (cond
+                      (and (= :batch backend) (literal-wash? definition)) (keyframes/time-invariant step)
+                      (not (compiler/predictable-outputs? definition)) step
+                      (= :deferred backend)
+                      (let [cpu (delay (build-effect definition fixtures (dissoc options :prepare-group)))]
+                        (keyframes/predictable step (with-retirement program (fn [ctx] (@cpu ctx)))))
+                      :else (keyframes/predictable step))]
+       ;; Empty eager programs have no fields to retire. Only a deferred
+       ;; sampler can still add bindings after compilation has returned.
+       (cond-> compiled
+         (and program (or eager-bindings?
+                          (and (= :deferred backend) (keyframes/predictable? compiled))))
+         (vary-meta assoc ::pure-bindings program))))))
 
 (defn compiler-for-rig
   "Return definition -> step, suitable for engine/advance and a shell-owned cache.
@@ -414,3 +478,63 @@
   ([fixtures options]
    (validate-rig! fixtures)
    (fn [definition] (compile-effect definition fixtures options))))
+
+(defn- plain-look-expression? [expression]
+  (cond
+    (or (number? expression) (vector? expression)) (double-value? expression)
+    (map? expression)
+    (case (:op expression)
+      :const (double-value? (:value expression))
+      (:param :position :bar) true
+      (:add :multiply :divide :sin :vec3)
+      (and (vector? (:args expression)) (every? plain-look-expression? (:args expression)))
+      false)
+    :else false))
+
+(defn- plain-look-program? [{:keys [outputs] :as definition}]
+  ;; Keep exact world geometry, ordered/duplicate writes, authored samplers
+  ;; and special effect programs on the same compiler as the raw forecast.
+  (and (map? outputs) (seq outputs)
+       (every? #{:color :dimmer :red :green :blue :white} (keys outputs))
+       (not-any? #(contains? definition %) [:blocks :keyframes :layer :reactive :shader :spatial-volume])
+       (not (matching/active? definition))
+       (every? plain-look-expression? (vals outputs))))
+
+(defn- compile-look-program [definition fixtures]
+  (let [scalar (delay (compiler/compile-effect definition))
+        typed (try
+                (build-effect definition fixtures {::look? true})
+                (catch Throwable error
+                  (when-not (faults/recoverable? error) (throw error))))]
+    (if (= :batch (:backend (meta typed)))
+      (let [scalar-sample (fn [context] (@scalar context))
+            step (with-meta
+                   (fn [context]
+                     (let [result (try (typed context)
+                                       (catch Throwable error
+                                         (if (faults/recoverable? error)
+                                           ::scalar-required
+                                           (throw error))))]
+                       (if (= ::scalar-required result) (scalar-sample context) result)))
+                   (meta typed))]
+        (cond-> step
+          (compiler/predictable-outputs? definition) (keyframes/predictable scalar-sample)))
+      @scalar)))
+
+(defn look-compiler
+  "Compiler for one measured-look reader on a captured patch. Reuse plans for
+  eligible admitted programs during this request. The scalar compiler handles
+  other programs and predictive samples with the raw forecast's diagnostics."
+  [fixtures programs]
+  (let [plans (into {} (comp (filter plain-look-program?)
+                            (map (fn [program]
+                                   [program {:program program
+                                             :step (delay (compile-look-program program fixtures))}])))
+                    programs)]
+    (fn [definition]
+      (let [{:keys [program step]} (get plans definition)]
+        ;; Clojure equality can conflate authored Float and Double literals,
+        ;; as well as the two signed zeros. The plan captures the literal bits.
+        (if (and step (.equals ^Object program definition))
+          @step
+          (compiler/compile-effect definition))))))

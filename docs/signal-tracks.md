@@ -21,7 +21,7 @@ source again. Three kinds of source make tracks:
 | --- | --- | --- | --- |
 | Routing ports: audio features, stem levels and onset gates, MIDI, automation and control observations | the port's source ID, e.g. `stem/bass/level`, `audio/rms` | `[:routing :ports]`, one row when a port's capture time changed | none |
 | Audio events the frame consumed, such as stem onsets | `event/<emitter>/<type>`, e.g. `event/stem/kick/onset` | `[:variables :audio :events]`, one row per event | the event's own beat |
-| Parameter writes from human controller surfaces (Push, X-Touch, MPE, MIDI, OSC, Studio, sensors, REPL) | `control/<adapter>/<cue>/<param>@<session>` | accepted `:param/set` commands in the control history | the instance written |
+| Parameter writes from human controller surfaces (Push, X-Touch, MPE, MIDI, OSC, Studio, sensors, REPL) | `control/<adapter>/<cue>/<param>@<session>` | accepted numeric `:param/set` commands and optional operator gesture writes | the instance written |
 
 Each track keeps its ID, kind, unit, calibrated range and address (stem,
 signal, adapter, cue, parameter), then rows of:
@@ -125,6 +125,26 @@ A row left behind at a segment boundary is counted as undelivered. A
 different initial transport or transition leaves the remaining rows
 undelivered. The rehearsal must recreate the recorded instance IDs. `:signal-replay` in the result lists what was delivered.
 
+## Record the next launch in Studio
+
+In **Perform**, open **Signal recording**, choose a cue and select the kinds
+of signals to keep. Press **Arm next launch**, then launch that cue from its
+usual pad in the same window. Other cue launches leave the selection armed.
+With launch quantization enabled, the panel shows when the cue is queued.
+Recording begins when the cue fires and includes the end of its release.
+**Parameter moves** includes accepted scalar touches, turns and drags from the
+operator as well as plain parameter writes. The trace retains each changed
+value and Accent's restored value, even if several writes resolve in one frame.
+
+When the panel shows a completed take ID, choose **Save recording**. **Saved
+recordings** shows which take the signals belong to, row counts and a per-beat
+summary for each track. A cue that misses or is cancelled before launch reports
+the failure in the panel. You can cancel an armed or active capture there.
+
+A stored recording can be loaded by its displayed recording ID with
+`(tracks/bundle runtime recording-id)` for the capture-only rehearsal described
+below. Keep the matching starting show model and passage when preparing replay.
+
 ## Record a selected run take from the REPL
 
 The runtime's run record gives each cue activation its own take ID. Arm the
@@ -133,6 +153,8 @@ cue launch. The worker starts at the launch's committed frame and keeps
 recording until the instance ends, including any release tail. Human
 parameter writes are limited to that instance, even when two runs of the
 same cue overlap. Source observations come from the show's committed inputs.
+Pass `:sources #{:port :event :control}` with any nonempty subset to limit
+capture to routed signals, audio events or human parameter writes.
 
 ```clojure
 (require '[tolglow.show :as show]
@@ -163,6 +185,64 @@ so the passage can describe a take that began later in the show. For example, th
 chorus wash in a normal runtime, records bass pitch and its gate closure,
 then replays those inputs in a rehearsal after restoring the full show backup.
 Live clip playback continues to use the run record's existing parameter moves.
+
+## Replay a rhythmic recording on the beat grid
+
+A capture-only rehearsal can read one recorded normalized audio feature or
+stem level at the target tempo. Select the track and its beat window in
+`:signal-grid` while supplying the existing recorded bundle with
+`:signal-tracks`.
+
+```clojure
+(rehearsal/run-take target-passage
+  {:signal-tracks bundle
+   :signal-grid {:track-id "audio/kick-rms" :from 0 :to 4
+                 :interpolation :hold :loop? true}})
+```
+
+The grid chooses the coarsest supported note division from 1/8, 1/12, 1/16,
+1/24 and 1/32. A candidate keeps at most one attack in each cell and must fit
+the onset quantisation bound (default `:max-error-beats 1/16`). The lane
+keeps one peak per cell and holds across empty cells. Each detected attack
+keeps its signed offset from the grid, so playback retains the recorded
+groove. `:groove? false` places those attacks on the grid lines.
+
+A lane can hold each value or interpolate linearly between ordinary cells.
+In either mode, a marked attack starts at its offset. The loop repeats
+`[from,to)`, so a pickup can land just before its wrapped downbeat. Without
+a loop, playback holds the last recorded level after
+that window. A transport stop holds the current beat, and playback resumes
+from that beat. Inspect `[:signal-replay :grid]` for the chosen division,
+measured pre-offset error, cells and offsets. The source bundle keeps its
+recorded rows and hashes.
+
+## Replay a bounded gesture curve
+
+Pass `:record-gestures? true` to `tracks/attach!` or `tracks/attach-run!` to
+record numeric operator samples and cancellation values. The owner supplies
+the canonical value of each accepted write before a later command can replace
+it. The trace admits changed values from recognized human controller adapters.
+Each row keeps the same position and recording-wide order as other signal rows.
+The track also identifies the gesture and its owner at each gesture row.
+Ordinary undo still records one transaction per completed edit.
+
+```clojure
+(require '[tolglow.signal-tracks.gesture-curve :as curve])
+
+(def raw (tracks/bundle runtime "verse-signals"))
+(def level (signal-tracks/track raw "control/push-3/verse-wash/level@push"))
+(def bounded (curve/compact level 0.002))
+(def replay (curve/replay-bundle raw bounded))
+```
+
+`curve/compact` compares each candidate line against the original sampled
+values. It reports `:max-error` in the parameter's native units. A bounded
+curve preserves the original row timestamps and order and stores fewer
+continuous values when the tolerance allows. Integers, exact ratios, cancellations,
+multiple writes at one timestamp and the endpoints of each section stay exact.
+Use the derived bundle with rehearsal playback to compare against `raw`.
+Show storage keeps the original bundle unless the operator explicitly replaces
+it. Gesture recording currently covers scalar numbers and integers.
 
 ## Backups and sharing
 
@@ -265,12 +345,9 @@ to recover the rows. [Executable archived checkpoint fixture](https://github.com
   of every run, signal-track replay from a Live clip and the command/frame
   recording of show replay (#856) remain separate integration work.
 - Replay rebuilds stem levels, audio features and stem onset events. MIDI,
-  automation and sensor ports are recorded but no harness feeds them back
-  yet, and Push encoder gesture streams (`:gesture/sample`) are not tracked;
-  `:param/set` writes are.
+  automation and sensor ports are recorded but the rehearsal harness does not
+  feed them back yet.
 - Beat-only version 1 has no per-row segment or timing position for a
   stop or a return to an earlier beat.
 - Translating a track to another tempo or rig (#886) and the per-grid summary's
   use there are later work.
-- Studio has no view of stored tracks (see
-  [REPL and Studio parity](repl-studio-parity.md#record-signal-tracks)).

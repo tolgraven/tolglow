@@ -416,6 +416,11 @@
       (let [preposition (submit-at! runtime :command {:op :cue/launch :cue-id :preposition} 0)]
         (doseq [t (range 50 1101 50)] (show/tick! runtime t))
         (is (< (abs (- 190.0 (committed-pan-deg runtime head))) 1.0e-3))
+        (let [before @(:state runtime)
+              forecast (try (show/hypothetical-frame runtime [{:id :wrapped}]) nil
+                            (catch clojure.lang.ExceptionInfo error (ex-data error)))]
+          (is (= [:rejected :start-wrap-mismatch] ((juxt :status :code) (:ack forecast))))
+          (is (identical? before @(:state runtime))))
         (let [refused (submit-at! runtime :command {:op :cue/launch :cue-id :wrapped} 1150)]
           (is (= :rejected (:status refused)))
           (is (= :start-wrap-mismatch (:code refused))))

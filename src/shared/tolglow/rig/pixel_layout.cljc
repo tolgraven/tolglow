@@ -88,6 +88,14 @@
         closed? (choice spec :closed? false)]
     (sample-path (segments (cond-> points' closed? (conj (first points')))) n closed? indices)))
 
+(defn- grid-column [columns snake? row column]
+  (if (and snake? (odd? row)) (- columns 1 column) column))
+
+(defn grid-wire-index
+  "Find a zero-based wire index at a logical row and column of a validated grid."
+  [{:keys [columns serpentine?] :or {serpentine? true}} row column]
+  (+ (* row columns) (grid-column columns serpentine? row column)))
+
 (defn- grid-positions [{:keys [origin columns column-step row-step] :as spec} _ indices]
   (let [base (point origin :origin)
         u (point column-step :column-step)
@@ -98,7 +106,7 @@
     (mapv (fn [i]
             (let [row (quot i columns)
                   col (mod i columns)
-                  x (if (and snake? (odd? row)) (- columns 1 col) col)]
+                  x (grid-column columns snake? row col)]
               (-> base (add-scaled u x) (add-scaled v row))))
           indices)))
 

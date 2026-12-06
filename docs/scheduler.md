@@ -44,6 +44,13 @@ An event becomes eligible on the first frame that reaches or crosses its due
 beat. The 128-action budget can carry eligible work to the next frame. A paused
 transport holds both events and beat ramps.
 
+The local clock measures elapsed time from the start of its current tempo
+segment. At 120 BPM from beat zero, a 25 ms cadence and a sparse tick sequence
+both reach beat 5 at 2,500 ms. A frame before that boundary leaves the action
+pending. Tempo changes and resumed playback take their origin from the latest
+transport position. Restores use the saved position, and a selected external
+clock supplies its own position.
+
 `afterglow.reactive` effect watchers queue semantic actions that the next owner
 cycle applies through the common command reducer. A watcher can return
 `{:op :schedule/post :events [...]}` or a direct `:param/ramp` action like any
@@ -288,6 +295,34 @@ These are operator defaults:
   cancel (`:reason :auto-stopped`), so a change waiting on its line cannot
   start auto again.
 
+### Scheduled agent launch limit
+
+Suppose two agents schedule five cue launches each for beat 16. With the
+default limit of eight, the owner admits the first five and the first three
+from the second batch. A performer's cue on beat 16 can still launch. The
+limit applies to each exact musical position, so beat 16½ has its own eight
+slots. Multiple positions may fall inside one render frame.
+
+Read `:event-ids` and the corresponding `:due-beats` in the post reply for
+accepted events. Each entry in `:refusals` gives the event ID, its original
+due beat and `:reason :over-budget`. A refused event never moves to a later
+beat. Moving an admitted launch onto a full beat fails and keeps its
+original position. Cancelling a pending launch frees its reservation.
+
+Small clock corrections preserve what a beat has already spent. If a
+correction revisits a dense passage whose exact counts have expired, the
+owner conservatively refuses new agent launches at those old positions.
+A transport seek or loop starts a new pass. Human cues remain playable.
+
+Both `:cue/launch` and `:effect/launch` take slots on the shared beat
+scheduler. One cue spanning many fixtures takes one slot. A `:pick :all`
+launch needs to fit all its candidate IDs. Give it explicit IDs when a
+finite limit is active. The separate direct cue-grid queue, macros and
+definition publication have their own execution paths.
+
+See [operator settings and Studio inspection](agent-observation.md#scheduled-agent-launch-limit)
+for changing the limit or opting out.
+
 ### Performer holds and the order of writes on one line
 
 A performer who touches a control keeps it from agents for a musical time
@@ -388,6 +423,41 @@ session posted. It is kept on the event and its outcomes for attribution when
 it is text of 1 to 128 characters, from any source; anything else is dropped. The
 session stays the poster: cancel, move and same-line order compare only the
 adapter and session.
+
+### Agent changes to a running parameter
+
+Two agents share the same allowance when they change the same parameter on the
+same running instance. The default is two changes per transport bar. A direct
+set or nudge that changes the target uses one, as does a scheduled set or the
+start of a scheduled ramp when it fires. An existing ramp can finish all its
+samples. A performer can still change the parameter from Push or the REPL.
+
+A parameter that supplies a lighting-budget ceiling keeps its own admission
+rules. An agent can tighten the ceiling, and its permitted relaxation stays
+within the operator’s limit. Other parameters on that cue retain the per-bar
+allowance. [Lighting-budget authority](https://github.com/tolgraven/tolglow/issues/901)
+
+A refused direct command returns `:code :rate-limited`. A refused scheduled
+action records `:status :cancelled` and `:reason :rate-limited`. If the action
+can still apply to other selected instances, it fires for those instances and
+lists the skipped destinations under `:yielded`. The receipt
+identifies the instance, parameter, zero-based bar and limit. A write to a
+second instance or parameter has its own allowance.
+
+For example, set a limit of four through Studio’s Transit `POST /api/settings`
+or send this payload to the show owner’s `:settings` operation from the REPL.
+
+```clojure
+{:scope :agent-rate-limits :values {:retargets-per-bar 4}}
+```
+
+New bars use the edited allowance. Zero blocks new agent retargets on
+these paths. The show saves the setting and starts with fresh counts on restore.
+A linked-knob move needs an allowance at every running parameter it would
+retarget. If any destination refuses, the whole move is declined and its
+previously admitted envelope can finish. The Perform view shows the current
+and configured allowances and the number of refusals by agent session.
+[Studio and REPL controls](repl-studio-parity.md#limit-agent-changes-to-a-running-parameter)
 
 ## Commands
 

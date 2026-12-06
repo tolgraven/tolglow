@@ -19,7 +19,8 @@
     (:cue-variation-pads?), the pads it shows are lit (knob looks by slot
     state, the other layouts by their colours) and turned off when it closes.
   - :capture-button id (#671): a captured, unbound User Mode button that runs
-    the host's :capture! once per press, outside the session lock.
+    the host's :capture! once per press, outside the session lock. In MPE
+    User Mode the button must be on a fixed channel outside the member channels.
   - :vector-encoders {:encoders [id ...] :buttons [id ...] :linger-ms n
     :leds {...}} (#813): touching an encoder bound ({:param k} in
     :encoder-bindings) to a ring, XY or XY+Z vector spreads its components
@@ -37,7 +38,8 @@
   channel picks the animation, note-off is black, button CC value is the
   brightness). That is unverified on Push 3 (#545 hardware checklist);
   :cue-grid {:leds {...}} and :pad-leds replace any part of default-leds."
-  (:require [afterglow.control.devices.push-3 :as push-3]
+  (:require [afterglow.control.codecs.push-3 :as codec]
+            [afterglow.control.devices.push-3 :as push-3]
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
@@ -45,6 +47,7 @@
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
             [tolglow.surface.push-history :as history]
+            [tolglow.surface.push-period :as period]
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.vector-encoders :as vectors]))
 
@@ -186,12 +189,16 @@
 
 (defn validate-capture!
   "Check :capture-button before any port opens: a captured, unbound User
-  Mode button that no cue grid action uses."
-  [{:keys [capture-button cue-grid] :as options}]
+  Mode button that no cue grid action uses, on a fixed channel in MPE."
+  [{:keys [capture-button cue-grid expression-mode layout zone] :as options}]
   (when-not (and (free-button? options capture-button)
                  (not (contains? (:buttons cue-grid) capture-button)))
     (throw (ex-info "The Push 3 Capture button must be a captured, unbound User Mode button"
                     {:push-3/error :invalid-capture-button :capture-button capture-button})))
+  (let [channel (get-in layout [:buttons capture-button :channel])]
+    (when (and (= :mpe expression-mode) (some #{channel} (:member-channels zone)))
+      (throw (ex-info "The Push 3 Capture button must be on a fixed channel outside MPE member channels"
+                      {:push-3/error :invalid-capture-button :capture-button capture-button :channel channel}))))
   capture-button)
 
 (defn validate-vector-encoders!
@@ -238,8 +245,8 @@
 (defn- view [{:keys [surface-id content]} model]
   (cue-grid/member-view model surface-id viewport geometry content))
 
-(defn- grid-input [{:keys [surface-id buttons] :as options} underlying state event model envelope]
-  (let [{:keys [type control-id pressed?] :as decoded} event
+(defn- grid-input [{:keys [surface-id buttons period-button] :as options} underlying stale-input state event model envelope]
+  (let [{:keys [type control-id pressed? gesture-key] :as decoded} event
         v (view options model)
         state (push/adopt-selection state model v)
         grid (::push/grid state)
@@ -252,6 +259,12 @@
                      {:state (push/select-pressed (assoc state ::push/grid g) model selection)
                       :commands (push/fence model commands)})]
     (cond
+      (and (= :button type) (= period-button control-id) (cue-grid/open? grid))
+      {:state (if stale-input (stale-input state event envelope) state)}
+
+      (and period-button (= :button type) (contains? buttons control-id) (:pad-overlay-host-target state))
+      {:state state}
+
       (and (= :button type) (contains? buttons control-id))
       (if pressed?
         (apply-grid (cue-grid/action grid surface-id viewport (get buttons control-id)))
@@ -259,6 +272,9 @@
 
       (and (= :pad type) (not pressed?) (cue-grid/owns? grid identity))
       (apply-grid (cue-grid/release grid identity))
+
+      (contains? (:pad-overlay-pads state) gesture-key)
+      (underlying state event model envelope)
 
       (and (= :pad type) pressed? (or (cue-grid/open? grid) (cue-grid/owns? grid identity)))
       (apply-grid (cue-grid/press grid model v surface-id viewport normalized))
@@ -334,7 +350,7 @@
            :fence-captured-commands? true
            :unique-command-prefix? true
            :initial-state (assoc (or initial-state {}) ::push/grid cue-grid/initial-state ::sent {})
-           :input (partial grid-input options input)
+           :input (partial grid-input options input stale-input)
            :feedback (partial grid-feedback options feedback)
            :stop (push/guarded-stop stop (partial grid-stop options) reset-grid)
            :reset-model (fn [state]
@@ -405,13 +421,23 @@
 (defn with-capture-button
   "Claim one captured button: a press queues a host capture."
   [profile button]
-  (let [{:keys [input]} profile]
-    (assoc profile
-           :unique-command-prefix? true
-           :input (fn [state {:keys [type control-id pressed?] :as event} model envelope]
-                    (if (and (= :button type) (= button control-id))
-                      {:state (cond-> state pressed? (push/capture-press envelope))}
-                      (input state event model envelope))))))
+  (push/with-capture-button
+   profile
+   (fn [_ {:keys [type control-id pressed?]}]
+     (when (and (= :button type) (= button control-id))
+       pressed?))))
+
+(defn- with-mpe-capture-button [profile button layout]
+  (let [{:keys [channel controller] :as address} (get-in layout [:buttons button])
+        compiled (codec/compile-layout {:buttons {button address}})
+        status (bit-or 0xb0 channel)]
+    ;; The MPE profile receives raw bytes. Decode only the configured fixed
+    ;; button here and leave all other MIDI on the profile's normal path.
+    (push/with-capture-button
+     profile
+     (fn [_ bytes]
+       (when (and (= status (first bytes)) (= controller (second bytes)))
+         (:pressed? (codec/decode compiled bytes)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Vector takeover (#813)
@@ -490,10 +516,11 @@
 (defn- vector-feedback [{:keys [buttons] :as options} underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
-        v (vectors/refresh (::push/vector current vectors/initial-state) #(vector-valid? options current model %)
-                           (:time-ms envelope))
-        current (assoc current ::push/vector v)
         view (or (:display base) (:last-display current))
+        v (cond-> (vectors/refresh (::push/vector current vectors/initial-state) #(vector-valid? options current model %)
+                                   (:time-ms envelope))
+            view (vectors/cache-readout model))
+        current (assoc current ::push/vector v)
         shown (::vector-shown current)
         decorated (when (and view (vectors/open? v)) (vectors/decorate view v model))
         display (cond decorated (when (or (:display base) (not= decorated shown)) decorated)
@@ -613,6 +640,28 @@
             (get-in encoder-bindings [id :param])))
         (sort-by (comp (juxt :channel :controller) val) (:encoders layout))))
 
+(defn period-button!
+  "Use a free captured :right in an aftertouch layout with a receipted display.
+  A session can name another free captured button or disable Period with false."
+  [{:keys [period-button expression-mode display layout encoder-bindings capture-button pad-overlay
+           cue-grid vector-encoders effect-selection? cue-variation-pads? button-bindings] :as options}]
+  (when-not (false? period-button)
+    (let [button (or period-button :right)
+          reserved (into (hash-set capture-button (history-button! options))
+                        (concat (vals (staging-options! options)) (keys (:buttons cue-grid)) (:buttons vector-encoders)))
+          usable? (and (keyword? button) (free-button? options button) (not (reserved button))
+                       (or (false? effect-selection?) (not (#{:solo :mute} button)))
+                       (#{:poly-aftertouch :mono-aftertouch} expression-mode)
+                       (true? (:presentation-receipts? display)) (seq (:pads layout)) (not (:host-button pad-overlay))
+                       (or (some? period-button) (nil? pad-overlay))
+                       (or (not cue-variation-pads?) (some #{:variation/cycle} (vals button-bindings)))
+                       (some #(and (:param (get encoder-bindings %)) (contains? (:encoders layout) %))
+                             (keys (:encoder-touches layout))))]
+      (when (and (some? period-button) (not usable?))
+        (throw (ex-info "Push 3 Period needs a free captured button, parameter encoder and receipted aftertouch display"
+                        {:push-3/error :invalid-period-button :period-button period-button})))
+      (when usable? button))))
+
 (defn profile
   "The Afterglow Push 3 profile for options with this namespace's parts:
   the vector takeover of :vector-encoders, the cue grid of :cue-grid, LEDs
@@ -620,12 +669,22 @@
   [options]
   (let [{:keys [buttons leds]} (when (:cue-grid options) (validate-options! options))
         capture (when (some? (:capture-button options)) (validate-capture! options))
+        mpe? (= :mpe (:expression-mode options))
         _ (validate-pad-leds! options)
         staging-config (staging-options! options)
         vector-encoders (when (some? (:vector-encoders options)) (validate-vector-encoders! options))
         history-button (history-button! options)
         timeline-encoder (timeline-encoder! options)
-        afterglow-options (cond-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder)
+        period-button (period-button! options)
+        host (cond-> (:pad-overlay options)
+               period-button (period/overlay period-button (true? (:cue-variation-pads? options))))
+        reserved (into (hash-set (:capture-button options) history-button
+                                 (:cancel-button staging-config) (:undo-button staging-config) period-button)
+                       (concat (keys buttons) (:buttons vector-encoders)))
+        afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
+                                             :period-button)
+                                      (assoc :effect-selection-reserved-buttons reserved))
+                            host (assoc :pad-overlay host)
                             timeline-encoder (bind-timeline-encoder timeline-encoder))]
     (cond-> (push/isolate own-keys (push-3/profile afterglow-options))
       vector-encoders
@@ -633,15 +692,21 @@
                                    :palette (:palette (merge default-leds (:pad-leds options)))))
       (:cue-grid options)
       (with-cue-grid {:surface-id (:surface-id options (:session-id options)) :content (content options)
-                      :layout (:layout options) :buttons buttons :leds (merge default-leds leds)})
-      (:pad-overlay options)
+                      :layout (:layout options) :buttons buttons :period-button period-button :leds (merge default-leds leds)})
+      host
       (with-overlay-leds {:layout (:layout options) :leds (merge default-leds (:pad-leds options))})
-      capture
+      (and capture mpe?)
+      (with-mpe-capture-button capture (:layout options))
+      (and capture (not mpe?))
       (with-capture-button capture)
       staging-config
       (staging/with-staging (partial staging-event options)
                             {:grid (launch/grid options) :parameter-ids (staged-parameter-ids options)
-                             :requires-held-launch? (:requires-held-launch? options)})
+                             :requires-held-launch? (:requires-held-launch? options)
+                             :period-input? (when period-button
+                                              (fn [{:keys [type control-id]}]
+                                                (and (= :button type) (= period-button control-id))))})
+      period-button push/with-period-outbox
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))
