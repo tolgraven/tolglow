@@ -425,6 +425,7 @@
     (is (= :unknown (operator-owned/source-class {:type :ableton :bridge-id :live})) "A source map with no adapter is unknown")
     (is (= :missing (operator-owned/source-class nil)))
     (is (= :human (operator-owned/source-class {:adapter :live-midi :origin :live-input})))
+    (is (= :automated (operator-owned/source-class {:adapter :live-capture-clip :origin :live-playback})))
     (is (= :automated (operator-owned/source-class {:adapter :live-midi :origin :live-playback})))))
 
 (deftest every-route-to-the-blackout-is-closed-to-automation

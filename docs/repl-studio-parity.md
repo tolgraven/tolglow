@@ -2353,7 +2353,39 @@ Calibrated paired aim arrival uses one host operation from both surfaces. In Stu
 
 In Studio, open **Rig & space → Aim home**, select the head, and enter its measured **Motor rates** in degrees per second. The fields are also available under **Calibrate aim**. Leave an unmeasured axis blank and use **Save rig** to commit the draft. The REPL supplies the same fixture data at `:calibration :motor-rate-deg-per-sec` via `show/submit! :rig`. **Arrive together** needs measured rates for both axes. Studio readout of physical `:minimum-travel-ms` and stale-calibration details remains tracked in [#481](https://github.com/tolgraven/tolglow/issues/481).
 
-Retrospective Capture has a shared operation. The runtime owns the capture buffer. `show/capture-phrase!` at the REPL and **Connections → Capture** in Studio both call `show/capture-action!` with `:capture`. The REPL receives the phrase; Studio receives its summary and a MIDI clip download of the same capture (`:smf`). `(show/capture-action! rt :status {})` reads the buffer and the last capture that both surfaces show. An open Capture panel updates when a take comes from Push, the REPL or another Studio tab. An empty attempt leaves the last take available until the show is reopened or its epoch changes. A Push Capture button runs the same `:capture` operation: `:capture-button` in the connect options (a button CC on Push 2, which has no Capture button of its own, or a captured User Mode button ID on Push 3), once per press, outside the device lock (`tolglow.surface.push-2`, `tolglow.surface.push-3`). `tolglow.surface.push-capture-test` presses it from recorded MIDI and reads the capture back through `:status` and `:smf`. At the REPL, `live-connection/capture!` writes a clip through the configured Live bridge. Draft #817 adds Send and optional handoff for Studio and the REPL. The configured Push button continues to save a local take. Sending that take to Live directly from Push is tracked in [#706](https://github.com/tolgraven/tolglow/issues/706). The Push 3 Capture button's User Mode address still needs a hardware capture. [Capture into Live](live-routing.md#capture-the-last-phrase-into-live) · [Issue #671](https://github.com/tolgraven/tolglow/issues/671) · [Issue #680](https://github.com/tolgraven/tolglow/issues/680)
+Retrospective Capture and capture to Live share `show/capture-action!`
+(#671, #680). The runtime owns the capture buffer, MIDI layout, capture
+tracks and playback decoder. `show/capture-phrase!` at the REPL and
+**Connections → Capture → Capture last bars** in Studio both call
+`:capture`. The REPL receives the phrase and summary. Studio receives the
+same summary over the Connections stream, whether the take came from Push,
+the REPL or another tab. An empty attempt leaves the last take available.
+**Download MIDI clip** uses the displayed summary's `:download-id` with
+`:smf`.
+
+**Capture and send** calls `:send` to record and send a new take.
+**Send take to Live** calls `:send` with `:capture? false` and the same
+`:download-id` as the download. At the REPL, pass those options to `show/send-capture!` for
+the same take. A superseded key returns HTTP 409 before Live setup.
+**Set up capture tracks** and **Open clip in Live** call `:setup` and `:focus`,
+as `show/setup-live-capture!` and `show/focus-capture!` do at the REPL.
+Studio adds the runtime ID and show epoch to all four POSTs. A delayed
+request from a retired show returns HTTP 409.
+
+`(show/capture-action! rt :status {})` and `GET /api/capture` expose the same
+take and Live readout, including the tracks, last setup, sent clip IDs, last
+focus and playback return. The Connections stream updates the open panel
+when that readout changes. Both surfaces use the same decoder for playback
+from Live. They show whether the decoder is bound, whether the binding went
+stale, how many events were dropped and whether playback return is active
+in Live mode. The saved show retains the layout and capture track settings.
+
+A configured Push button runs `:capture` once per press outside the device
+lock. Set `:capture-button` to a button CC on Push 2 or a captured User Mode
+button ID on Push 3. `tolglow.surface.push-capture-test` drives the shared
+operation from MIDI input. Attended Push verification and the single-gesture
+Push send remain open. At the REPL, `:name`, `:slot-index` and `:clip-id` allow
+explicit selection. [Capture into Live](live-routing.md#capture-the-last-phrase-into-live) · [Issue #671](https://github.com/tolgraven/tolglow/issues/671) · [Issue #680](https://github.com/tolgraven/tolglow/issues/680) · [Push send #706](https://github.com/tolgraven/tolglow/issues/706)
 
 Vector widgets send the whole vector. Studio's XY pad, Z fader and ring knobs (#655) edit a `:vector` parameter through the same `param/set` the REPL submits. That command has no component form:
 
