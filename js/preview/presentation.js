@@ -7,3 +7,25 @@ export function presentFrame(message, identity, lastFrame, present) {
     present(message.bitmap); return true;
   } finally {message.bitmap.close();}
 }
+
+// Batch observation reports on page animation frames. A report identifies
+// the worker's presentation, independent of the compositor's current pixels.
+export class CommittedFrames {
+  constructor(read, host = globalThis, limit = 240) {
+    this.read = read; this.host = host; this.limit = limit;
+    this.reported = []; this.committed = []; this.frame = null;
+  }
+  add(report) {
+    if (this.reported.push(report) > this.limit) this.reported.shift();
+    this.frame ??= this.host.requestAnimationFrame(() => this.step());
+  }
+  step() {
+    const ready = this.committed; this.committed = this.reported; this.reported = [];
+    this.frame = this.committed.length ? this.host.requestAnimationFrame(() => this.step()) : null;
+    if (ready.length) this.read(ready);
+  }
+  clear() {
+    if (this.frame !== null) this.host.cancelAnimationFrame(this.frame);
+    this.frame = null; this.reported = []; this.committed = [];
+  }
+}

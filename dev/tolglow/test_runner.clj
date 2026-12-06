@@ -5,7 +5,7 @@
   '[tolglow.visualization.cue-pads-test tolglow.visualization.parameter-views-test tolglow.visualization.musical-grid-test
     tolglow.visualization.vector-space-test tolglow.visualization.control-geometry-test tolglow.visualization.parameter-frames-test
     tolglow.visualization.waveform-shapes-test
-    tolglow.effects.sampling-quality-test tolglow.effects.selection-test tolglow.compute-test tolglow.fixtures.patch-test tolglow.application-test tolglow.desktop-test tolglow.native.resources-test tolglow.build-manifest-test tolglow.utils.iters-test tolglow.registry-test tolglow.effects-test tolglow.signals-test tolglow.modulation-test tolglow.parameter-sources-test
+    tolglow.effects.sampling-quality-test tolglow.effects.selection-test tolglow.compute-test tolglow.fixtures.patch-test tolglow.application-test tolglow.desktop-test tolglow.native.resources-test tolglow.build-manifest-test tolglow.utils.iters-test tolglow.registry-test tolglow.effects-test tolglow.generator-test tolglow.signals-test tolglow.modulation-test tolglow.parameter-sources-test
     tolglow.clock-test tolglow.transport-pause-test tolglow.observations-test tolglow.system-controls-test tolglow.aim-paths-test tolglow.studio.aim-paths-host-test tolglow.position-hold-test
     tolglow.studio.http-transit-test tolglow.transit-test tolglow.studio.state-stream-test tolglow.studio.debug-stream-test
     tolglow.studio.output-isolation-test tolglow.studio.access-test tolglow.studio.origin-test
@@ -49,10 +49,11 @@
     tolglow.integrations.mpv-observations-test tolglow.integrations.mpv-player-test tolglow.studio.section-reference-host-test
     tolglow.integrations.gdtf-test
     tolglow.venue-fog-test tolglow.fog-optics-test tolglow.fog-calibration-test tolglow.venue-performance-test tolglow.perf.beam-admission-test tolglow.perf.independent-effects-test tolglow.perf.weighted-live-test tolglow.perf.weighted-live-report-test tolglow.perf.mixed-rig-test tolglow.stride-break-even-test
-    tolglow.calibration-test tolglow.studio-test tolglow.effects.faults-test tolglow.effects.state-migration-test tolglow.effects.modulation-reload-test tolglow.effects.reload-compile-test tolglow.show.publication-test tolglow.show.rig-edit-test tolglow.launch-burst-test tolglow.launch-admission-test tolglow.studio.web-test tolglow.studio.pretty-test tolglow.guest-admission-test tolglow.composition-test tolglow.agents-test tolglow.agents.forms-test
+    tolglow.calibration-test tolglow.studio-test tolglow.effects.faults-test tolglow.effects.state-migration-test tolglow.effects.modulation-reload-test tolglow.effects.reload-compile-test tolglow.show.publication-test tolglow.show.rig-edit-test tolglow.launch-burst-test tolglow.launch-admission-test tolglow.studio.web-test tolglow.studio.agent-route-test tolglow.studio.pretty-test tolglow.guest-admission-test tolglow.composition-test tolglow.agents-test tolglow.agents.forms-test
     tolglow.agent-observation-test
     tolglow.studio.observation-stream-test
     tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.audio-lfo-knobs-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
+    tolglow.qa.naut-hardware-test tolglow.qa.naut-display-features-test
     tolglow.fixtures.definitions-test tolglow.fixtures.library-test
     tolglow.connections-test tolglow.studio.connections-host-test
     tolglow.studio.output-options-test
@@ -63,7 +64,7 @@
     tolglow.integrations.live-connection-test tolglow.integrations.live-capture-roundtrip-test
     tolglow.integrations.live-companion-contract-test tolglow.integrations.phrase-capture-host-test
     tolglow.integrations.live-runs-test tolglow.integrations.live-devices-test
-    tolglow.integrations.live-launcher-test
+    tolglow.integrations.live-launcher-test tolglow.integrations.live-capture-test
     tolglow.studio.link-pause-test tolglow.studio.sync-host-test tolglow.studio.modulation-host-test
     tolglow.studio.display-test tolglow.integrations.patch-test tolglow.studio.routing-host-test tolglow.studio.stem-routing-host-test
     tolglow.repl-test tolglow.repl.sessions-test tolglow.studio.repl-host-test

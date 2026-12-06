@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PreviewActivity} from '../../../js/preview/preview-activity.js';
+import {SceneRenderer} from '../../../js/preview/scene-renderer.js';
+import {WorkerRoomPreview} from '../../../js/preview/worker-proxy.js';
 
 test('intersection, document visibility, window focus and page lifecycle all gate the preview', () => {
   const doc = new EventTarget(), win = new EventTarget(), changes = [];
@@ -30,7 +32,7 @@ test('intersection, document visibility, window focus and page lifecycle all gat
   gate.dispose(); intersect(0); win.dispatchEvent(new Event('blur'));
   assert.deepEqual(changes, [true, false, true, false, true]);
   assert.equal(disconnected, 1);
-  assert.deepEqual(studioActivity, changes);
+  assert.deepEqual(studioActivity, [...changes, false]);
 });
 
 test('a detached Room needs a visible intersection but can render without focus', () => {
@@ -96,3 +98,29 @@ test('a replacement activity preserves owners and waits for page restoration', (
   assert.equal(replacement.active, false);
   assert.deepEqual(changes, [true, false]);
 });
+
+for (const backend of ['worker', 'direct']) {
+  test(`a terminal ${backend} failure releases active Studio queries before unmount`, t => {
+    const canvas = new EventTarget();
+    const doc = Object.assign(new EventTarget(), {hidden: true, hasFocus: () => false});
+    const win = Object.assign(new EventTarget(), {IntersectionObserver: class {observe() {} disconnect() {}}});
+    const activity = new PreviewActivity(canvas, () => {}, doc, win);
+    const events = [];
+    canvas.addEventListener('tolglow-preview-activity', event => events.push(event.detail));
+    const external = active => canvas.dispatchEvent(new CustomEvent('tolglow-preview-external', {
+      detail: {owner: 'airplay', active}
+    }));
+    external(true);
+
+    t.mock.method(console, 'error', () => {});
+    const renderer = backend === 'worker'
+      ? Object.assign(Object.create(WorkerRoomPreview.prototype), {activity, startedRendering: true,
+          abort: new AbortController(), controls: {dispose() {}}, readers: {clear() {}}, resolveReady() {}})
+      : Object.assign(Object.create(SceneRenderer.prototype), {activity, lighting: {}, displayClock: {cancel() {}}});
+    renderer.fail(new Error('test render failure'));
+    external(false);
+    external(true);
+    activity.dispose();
+    assert.deepEqual(events, [true, false]);
+  });
+}

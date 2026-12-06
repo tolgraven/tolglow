@@ -67,7 +67,10 @@ export async function startVideo(canvas, publish, ready, failed, signal) {
   };
   const stop = () => {
     clearInterval(clock);
-    if (canvas.tolglowCaptureVideo === capture) delete canvas.tolglowCaptureVideo;
+    if (canvas.tolglowCaptureVideo === capture) {
+      delete canvas.tolglowCaptureVideo;
+      canvas.tolglowPreview?.cancelVideo?.();
+    }
     output.cancel().catch(() => {});
   };
   const sample = async () => {

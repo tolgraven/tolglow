@@ -2424,8 +2424,13 @@
       (is (nil? (:missed (control {:draft draft :status :auditioning
                                    :last-outcome {:status :applied :draft-id "scene" :draft-revision 2}})))))))
 
-(deftest the-capture-button-posts-capture-and-shows-the-server-summary
-  (let [db (assoc-in base [:show :runtime-id] "capture-runtime")
+(defn- connections-markup [db]
+  (reset! rf-db/app-db db)
+  (renderToStaticMarkup (r/as-element [connections/connection-view db (connections/state db)])))
+
+(deftest the-capture-button-posts-capture-and-shows-the-streamed-summary
+  (let [view (assoc (:show base) :runtime-id "capture-runtime" :show-id :venue)
+        db (:db (full-frame base view))
         open (:db (transition db [:connections/open]))
         requested (transition open [:connections/capture])
         [effect request] (first (:fx requested))
@@ -2433,31 +2438,113 @@
         summary {:status "captured" :capture-id 2 :download-id "capture-runtime.7.2" :bars 4 :notes 3 :cues ["wash" "aim"] :lane-points 1}
         done (transition (:db requested) [:connections/captured token :capture summary])
         stale (transition (:db requested) [:connections/captured [:other] :capture summary])
-        pushed (fn [db take]
-                 (:db (transition (assoc-in db [:show :connection-status :last-capture] take) [:connections/pushed])))
-        saved (pushed (:db done) (dissoc summary :status))
+        pushed (fn [db take profile-id frame-token]
+                 (let [status {:capture {:enabled? true :last take}
+                               :section-reference {:selected-profile-id profile-id}}
+                       frame (next-full-frame db (assoc view :connection-status status) frame-token)]
+                   (:db (transition (:db frame) [:connections/pushed]))))
+        saved (pushed (:db done) (dissoc summary :status) "original" "captured-phrase")
         empty-take (-> (transition saved [:connections/capture]) :db
                        (transition [:connections/captured token :capture {:status "empty" :message "Nothing ran in the captured bars"}]) :db)
-        external (pushed empty-take (assoc (dissoc summary :status) :capture-id 3 :download-id "capture-runtime.7.3"))
-        markup (fn [db] (renderToStaticMarkup (r/as-element [connections/connection-view db (connections/state db)])))]
+        drafted (:db (transition empty-take [:connections/edit [:profile-choice] "revised"]))
+        profile-changed (pushed drafted (dissoc summary :status) "revised" "profile-changed")
+        external (pushed profile-changed
+                         (assoc (dissoc summary :status) :capture-id 3 :download-id "capture-runtime.7.3")
+                         "revised" "new-capture")]
     (is (= :studio/http effect))
     (is (= "/api/capture/capture" (:path request)))
     (is (= {:runtime-id "capture-runtime" :expected-epoch 7} (:body request)))
     (is (contains? (get-in requested [:db :connections :pending]) :capture))
     (is (not (contains? (get-in done [:db :connections :pending]) :capture)))
+    (is (= "Nothing ran in the captured bars" (get-in empty-take [:connections :capture-attempt :message])))
     (is (nil? stale) "a reply for another show session is ignored")
     (is (= "Capture 2 · 4 bars · 3 activations of wash, aim · 1 parameter move" (connections/capture-text summary)))
     (is (= "Nothing ran in the captured bars" (connections/capture-text {:status "empty" :message "Nothing ran in the captured bars"})))
-    (is (str/includes? (markup saved) "Download MIDI clip"))
-    (is (str/includes? (markup saved) "/api/capture/last.mid?take=capture-runtime.7.2"))
-    (is (str/includes? (markup empty-take) "Nothing ran in the captured bars"))
-    (is (str/includes? (markup empty-take) "Download MIDI clip"))
-    (is (str/includes? (markup external) "Capture 3"))
-    (is (str/includes? (markup external) "/api/capture/last.mid?take=capture-runtime.7.3"))
-    (is (not (str/includes? (markup external) "take=capture-runtime.7.2")))
-    (is (not (str/includes? (markup external) "Nothing ran in the captured bars")))
-    (is (not (str/includes? (markup (pushed external nil)) "Download MIDI clip")))
-    (is (not (str/includes? (markup base) "Download MIDI clip")))))
+    (is (not (str/includes? (connections-markup (:db done)) "Download MIDI clip")))
+    (is (str/includes? (connections-markup saved) "/api/capture/last.mid?take=capture-runtime.7.2"))
+    (is (str/includes? (connections-markup empty-take) "Nothing ran in the captured bars"))
+    (is (str/includes? (connections-markup empty-take) "Download MIDI clip"))
+    (is (= "revised" (get-in profile-changed [:connections :section-reference :selected-profile-id])))
+    (is (nil? (get-in profile-changed [:connections :profile-choice])))
+    (is (str/includes? (connections-markup profile-changed) "Nothing ran in the captured bars"))
+    (is (str/includes? (connections-markup profile-changed) "take=capture-runtime.7.2"))
+    (is (str/includes? (connections-markup external) "Capture 3"))
+    (is (str/includes? (connections-markup external) "/api/capture/last.mid?take=capture-runtime.7.3"))
+    (is (not (str/includes? (connections-markup external) "take=capture-runtime.7.2")))
+    (is (not (str/includes? (connections-markup external) "Nothing ran in the captured bars")))
+    (is (not (str/includes? (connections-markup (pushed external nil "revised" "retired-capture")) "Download MIDI clip")))))
+
+(deftest send-to-live-setup-and-focus-run-the-hosts-capture-command
+  (let [view (assoc (:show base) :runtime-id "host" :show-id :venue)
+        db (assoc-in (:db (full-frame base view)) [:connections :sync :active?] true)
+        session {:runtime-id "host" :expected-epoch 7}
+        send (transition db [:connections/capture-live :send {:capture? true}])
+        [effect request] (first (:fx send))
+        token (connections/token (:db send))
+        result {:status "captured" :capture-id 3 :download-id "host.7.3" :bars 2 :notes 2 :cues ["red" "blue"] :lane-points 1
+                :live {:status "sent" :clips [{:channel 1 :clip-id "clip:4"}] :focus {:status "executed"}}}
+        acted (transition (:db send) [:connections/capture-live-acted token :send result])
+        live {:desired {:route "tolglow-buffer" :tracks [{:channel 1 :name "Tolglow Capture"}]}
+              :setup {:ready? true :tracks [{:channel 1 :track-id "track:2" :name "Tolglow Capture"}] :problems []}
+              :sent {:status "sent" :clips [{:channel 1 :clip-id "clip:4"}]}
+              :focus {:status "executed" :clip-id "clip:4"}
+              :playback {:bound? true :tracks 1}}
+        streamed (next-full-frame (:db acted)
+                                  (assoc view :connection-status {:capture {:enabled? true :live live
+                                                                           :last (dissoc result :status :live)}})
+                                  "sent-phrase")]
+    (testing "Capture and send explicitly requests a fresh take"
+      (is (= :studio/http effect))
+      (is (= ["/api/capture/send" (assoc session :capture? true)] [(:path request) (:body request)]))
+      (is (= 77000 (:timeout-ms request)) "outlasts eight bridge operations at the default 2 s timeout")
+      (is (contains? (get-in send [:db :connections :pending]) :capture-live)))
+    (testing "sending the displayed take keeps its ID even when a newer take is already in app-db"
+      (let [[_ request] (first (:fx (transition (:db streamed) [:connections/capture-live :send
+                                                               {:capture? false :download-id "host.7.2"}])))]
+        (is (= "/api/capture/send" (:path request)))
+        (is (= (assoc session :capture? false :download-id "host.7.2") (:body request))))
+      (is (str/includes? (connections-markup (:db streamed)) "Send take to Live"))
+      (is (str/includes? (connections-markup (:db streamed)) "Capture and send")))
+    (testing "a successful command clears the pending state and the view waits for the push"
+      (is (nil? (:dispatch acted)))
+      (is (not (contains? (get-in acted [:db :connections :pending]) :capture-live)))
+      (is (nil? (:db (transition (assoc-in (:db send) [:show :epoch] 8)
+                                [:connections/capture-live-acted token :send result])))))
+    (testing "setup and focus post their own operations for the observed session"
+      (doseq [operation [:setup :focus]]
+        (let [[_ request] (first (:fx (transition db [:connections/capture-live operation])))]
+          (is (= [(str "/api/capture/" (name operation)) session] [(:path request) (:body request)])))))
+    (testing "the status line names the capture track, the playback return and the last send"
+      (is (= "Capture tracks ready in Live: Tolglow Capture (ch 1) · playback returns to the show · last send wrote 1 clip · clip open in Live"
+             (connections/capture-live-text live)))
+      (is (= "Saved capture tracks Tolglow Capture (ch 1) · set up in Live to bind playback"
+             (connections/capture-live-text (select-keys live [:desired]))))
+      (is (= "Capture tracks not set up in Live" (connections/capture-live-text nil)))
+      (is (= "Capture tracks ready in Live: Tolglow Capture (ch 1) · playback return active in Live mode · 3 playback events dropped"
+             (connections/capture-live-text (-> (select-keys live [:desired :setup])
+                                                (assoc :playback {:bound? true :live-mode-return? true :dropped 2 :unbound-dropped 1})))))
+      (is (= "Capture tracks ready in Live: Tolglow Capture (ch 1) · playback return paused in Live mode: the companion lost its capture track, set up again"
+             (connections/capture-live-text (-> (select-keys live [:desired :setup])
+                                                (assoc :playback {:bound? true :surface-mode "live" :live-mode-return? false
+                                                                  :companion-host? false})))))
+      (is (= "Capture tracks ready in Live: Tolglow Capture (ch 1) · playback return in Live mode: waiting for the companion's status"
+             (connections/capture-live-text (-> (select-keys live [:desired :setup])
+                                                (assoc :playback {:bound? true :surface-mode "live" :live-mode-return? false
+                                                                  :companion-host? nil})))))
+      (is (= "Capture tracks ready in Live: Tolglow Capture (ch 1) · Live's tracks changed: set up again to bind playback"
+             (connections/capture-live-text (-> (select-keys live [:desired :setup])
+                                                (assoc :playback {:bound? false :stale {:reason "track-changed"}})))))
+      (is (= "Capture tracks Tolglow Capture (ch 1) · 1 problem in Live · last send not-ready · clip not opened · not-connected"
+             (connections/capture-live-text {:desired (:desired live) :setup {:ready? false :problems [{:code "not-connected"}]}
+                                             :sent {:status "not-ready"} :focus {:status "rejected" :code "not-connected"}})))
+      (is (str/includes? (connections-markup (:db streamed)) "Open clip in Live"))
+      (is (str/includes? (connections-markup (:db streamed)) "playback returns to the show")))
+    (testing "a failure is shown without replacing the owner projection"
+      (let [failed (transition (:db send) [:connections/capture-live-failed token :capture-live "timeout"])]
+        (is (= "timeout" (get-in failed [:db :connections :errors :capture-live])))
+        (is (nil? (:dispatch failed)))))
+    (testing "without the Live bridge the Live buttons are disabled"
+      (is (str/includes? (connections-markup base) "Connect the Live bridge to send captures")))))
 
 (deftest the-live-runs-panel-reads-the-run-record-projection
   (let [requested (transition base [:connections/live-runs-refresh])

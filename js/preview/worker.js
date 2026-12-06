@@ -1,4 +1,4 @@
-import {nextDisplayDeadline} from './display-clock.js';
+import {DisplayRefresh, nextDisplayDeadline} from './display-clock.js';
 import {showIdentity} from './presentation.js';
 import {SceneRenderer} from './scene-renderer.js';
 
@@ -6,15 +6,35 @@ let engine, canvas, stateId = 0, actionThrough = 0, frameId = 0;
 let state, stopped = false, lastDraw = 0, nextDraw = null, renderOnce = false;
 let active = false, generation = 0, deferredState = null, pendingFrame = null;
 let pendingLoad = null, lastAck = null, pollTimer = null, yielding = false;
+// A transferred presentation surface lets completed frames reach the page
+// without a main-thread task. Until it arrives, bitmaps travel to the proxy.
+let surface = null, presenter = null, expectedIdentity = null;
+let observation = null, video = null;
+let proxyHz = null, workerHz = null;
 const frames = [];
 const send = value => postMessage(value);
 const canDraw = () => active && state?.generation === generation && (!state.paused || renderOnce);
 const gpuPending = () => frames.some(frame => frame.fence);
+const frameIdentity = metadata => showIdentity({'runtime-id': metadata.runtimeId, 'show-id': metadata.showId, epoch: metadata.epoch});
+
+// Animation callbacks on a busy Studio thread arrive at a fraction of the panel
+// rate. Blink delivers this thread's callbacks from the same display, so there
+// neither sample can exceed it. WebKit paces worker callbacks with a 15 ms
+// timer on every panel, which would read as about 66 Hz. Outside Blink the
+// page's sample stays the only measurement of the display.
+const displayDriven = /Chrom(?:e|ium)\//.test(self.navigator?.userAgent ?? '');
+const refresh = new DisplayRefresh(hz => {workerHz = hz; applyDisplayHz();}, displayDriven ? self : {});
+
+function applyDisplayHz() {
+  const hz = Math.max(proxyHz ?? 0, workerHz ?? 0);
+  if (engine && hz) engine.setDisplayHz(hz);
+}
 
 function canSubmit() {
   if (stopped || !engine || engine.lost || deferredState || !canDraw()) return false;
   const limit = engine.softwareRenderer || state.paused ? 1 : 2;
-  return frames.length + Number(pendingFrame !== null) < limit && !(engine.resizePending && gpuPending());
+  return frames.length + Number(pendingFrame !== null) < limit &&
+    !((engine.resizePending || engine.pendingAutoTier) && gpuPending());
 }
 
 function schedule() {
@@ -30,6 +50,8 @@ function closeFrame(frame) {
 }
 
 function retireFrames() {
+  finishObservation();
+  engine?.cancelPendingAutoTier();
   clearTimeout(pollTimer); pollTimer = null;
   for (const frame of frames) closeFrame(frame);
   if (frames.length) {
@@ -40,9 +62,25 @@ function retireFrames() {
 
 function stop() {
   stopped = true; deferredState = pendingLoad = null;
+  refresh.setActive(false);
   engine?.displayClock.cancel();
   retireFrames();
   engine?.dispose();
+}
+
+// A canvas shows what this thread gave it at the display's next frame. Ending
+// the worker before then would leave the previous image on a canvas that no
+// one else can reach.
+function afterCommit(done) {
+  let frame = null, remaining = 2;
+  const finish = () => {clearTimeout(timer); if (frame !== null) cancelAnimationFrame(frame); done();};
+  const timer = setTimeout(finish, 200);
+  const wait = () => {
+    frame = null;
+    if (!remaining--) return finish();
+    try {frame = self.requestAnimationFrame?.(wait) ?? null;} catch {/* The timer ends it. */}
+  };
+  wait();
 }
 
 function fail(error) {
@@ -68,18 +106,99 @@ function pollAgain(frame) {
   }
 }
 
+function completed(frame, now) {
+  if (active && frame.metadata.generation === generation) {
+    engine.lastReadyMs = now - frame.time;
+    // With render-ahead, completed frames can arrive every refresh even
+    // when their individual latency spans two refreshes.
+    pendingLoad = {elapsed: Math.min(engine.lastReadyMs, lastAck === null ? Infinity : now - lastAck), now};
+    lastAck = now;
+    if (engine.softwareRenderer) nextDraw = now + engine.frameInterval;
+  }
+}
+
+function frameMessage(frame) {
+  const {metadata, telemetry, time, started, duration, gpuWait, bitmapMs} = frame;
+  return {type: 'frame', ...metadata, rendering: frames.length > 0,
+    telemetry: {...telemetry, frameIntervalMs: engine.frameInterval,
+      workerFrameMs: duration, rafDeliveryMs: started - time, readyForFrameMs: engine.lastReadyMs,
+      gpuCompletionWaitMs: gpuWait, idleBudgetMs: Math.max(0, engine.frameInterval - duration),
+      bitmapTransferMs: bitmapMs, presentation: presenter ? 'worker' : 'proxy', presentSubmitMs: frame.presentMs,
+      presentedAtMs: frame.presentedAt}};
+}
+
+function finishObservation(metadata, bitmap) {
+  if (!observation) return;
+  const {requestId} = observation;
+  observation = null;
+  const report = {type: 'observation-frame', requestId, ...metadata};
+  if (!bitmap) {send(report); return;}
+  try {postMessage({...report, bitmap}, [bitmap]);}
+  catch {bitmap.close(); send(report);}
+}
+
+// Copy the fenced image before the presenter consumes it. The page's
+// compositor canvas can still hold an older image after presentation.
+function copyImage(bitmap, center = false) {
+  try {
+    const copy = new OffscreenCanvas(center ? 1 : bitmap.width, center ? 1 : bitmap.height);
+    const context = copy.getContext('2d', {alpha: false});
+    if (center) context.drawImage(bitmap, Math.floor(bitmap.width / 2), Math.floor(bitmap.height / 2), 1, 1, 0, 0, 1, 1);
+    else context.drawImage(bitmap, 0, 0);
+    return copy.transferToImageBitmap();
+  } catch {return null;}
+}
+
+// Show the image from this thread. An image from a show the page has already
+// left is closed, exactly as the proxy would refuse it.
+function present(frame) {
+  const {bitmap} = frame, presented = frameIdentity(frame.metadata) === expectedIdentity;
+  const observe = presented && observation && !state?.paused &&
+    frame.metadata.generation === observation.generation && expectedIdentity === observation.identity;
+  const capture = presented && video && frame.metadata.generation === video.generation &&
+    expectedIdentity === video.identity && frame.metadata.actionThrough >= video.actionThrough;
+  const sample = observe ? copyImage(bitmap, observation.center) : null;
+  const videoBitmap = capture ? copyImage(bitmap) : null;
+  frame.bitmap = null;
+  try {
+    if (presented) {
+      if (surface.width !== bitmap.width || surface.height !== bitmap.height) {
+        surface.width = bitmap.width; surface.height = bitmap.height;
+      }
+      const begun = performance.now();
+      presenter.transferFromImageBitmap(bitmap);
+      frame.presentMs = performance.now() - begun;
+      frame.presentedAt = performance.timeOrigin + begun;
+    }
+  } catch (error) {
+    sample?.close();
+    videoBitmap?.close();
+    throw error;
+  } finally {
+    bitmap.close();
+  }
+  completed(frame, performance.now());
+  const report = {...frameMessage(frame), presented};
+  if (capture) {
+    report.video = {requestId: video.requestId};
+    video = null;
+  }
+  if (videoBitmap) {
+    try {postMessage({...report, video: {...report.video, bitmap: videoBitmap}}, [videoBitmap]);}
+    catch {videoBitmap.close(); send(report);}
+  } else send(report);
+  if (observe) finishObservation(frame.metadata, sample);
+}
+
 function publish() {
+  while (presenter && frames[0] && !frames[0].fence) present(frames.shift());
   const frame = frames[0];
-  if (!frame || frame.fence || pendingFrame) return;
+  if (presenter || !frame || frame.fence || pendingFrame) return;
   frames.shift();
   pendingFrame = frame;
-  const {bitmap, metadata, telemetry, time, started, duration, gpuWait, bitmapMs} = frame;
+  const {bitmap} = frame;
   try {
-    postMessage({type: 'frame', ...metadata, bitmap, rendering: frames.length > 0,
-      telemetry: {...telemetry, frameIntervalMs: engine.frameInterval,
-        workerFrameMs: duration, rafDeliveryMs: started - time, readyForFrameMs: engine.lastReadyMs,
-        gpuCompletionWaitMs: gpuWait, idleBudgetMs: Math.max(0, engine.frameInterval - duration),
-        bitmapTransferMs: bitmapMs}}, [bitmap]);
+    postMessage({...frameMessage(frame), bitmap}, [bitmap]);
     frame.bitmap = null;
   } catch (error) {
     bitmap.close();
@@ -116,18 +235,26 @@ function advance() {
     publish();
 
     const waiting = frames.find(frame => frame.fence);
-    if (waiting) pollAgain(waiting);
-    else {
+    if (waiting) {
+      pollAgain(waiting);
+      // A saturated GPU always has a draw outstanding. Auto still has to see
+      // those samples; it only asks for a drain before replacing resources.
+      if (pendingLoad && canDraw() && !engine.resizePending && !engine.pendingAutoTier) {
+        engine.measureLoad(pendingLoad.elapsed, pendingLoad.now, false);
+        pendingLoad = null;
+      }
+    } else {
       clearTimeout(pollTimer); pollTimer = null;
       // Changed projections and quality tiers can replace GPU resources. Their
       // application waits for every submitted draw, even if a bitmap is ready.
-      if (pendingLoad) {
-        if (canDraw()) engine.measureLoad(pendingLoad.elapsed, pendingLoad.now);
-        pendingLoad = null;
-      }
+      if (pendingLoad && canDraw() && !engine.pendingAutoTier) engine.measureLoad(pendingLoad.elapsed, pendingLoad.now);
+      pendingLoad = null;
       if (deferredState) {
         const message = deferredState; deferredState = null; applyState(message);
       }
+      // Deferred settings may have replaced the request. Otherwise the final
+      // fence commits it regardless of how quickly that frame completed.
+      if (engine.pendingAutoTier && canDraw()) engine.applyPendingAutoTier(performance.now());
     }
     schedule();
   } catch (error) {fail(error);}
@@ -187,7 +314,8 @@ function applyState(message, outputOnly = false) {
     }, {signal});
     canvas.addEventListener('webglcontextrestored', () => advance(), {signal});
   }
-  engine.setDisplayHz(state.displayHz);
+  proxyHz = state.displayHz; applyDisplayHz();
+  refresh.setActive(active && !state.paused);
   engine.platform.viewport = state.viewport; engine.visible = true;
   if (engine.restorePending) engine.restoreContext();
   engine.reducedMotion.matches = state.reducedMotion;
@@ -213,6 +341,8 @@ function applyState(message, outputOnly = false) {
   }
   send({type: 'state-ack', id: stateId, actionThrough});
   if (state.paused) {
+    finishObservation();
+    engine.cancelPendingAutoTier();
     lastDraw = 0; nextDraw = null; lastAck = null;
     engine.lighting.previous = null; engine.displayClock.cancel();
   }
@@ -223,12 +353,16 @@ self.onmessage = event => {
   try {
     const message = event.data;
     if (message.type === 'activity') {
+      finishObservation();
+      video = null;
       active = message.active; generation = message.generation;
+      refresh.setActive(active && !!state && !state.paused);
       renderOnce = false; lastDraw = 0; nextDraw = lastAck = pendingLoad = null;
       if (deferredState && deferredState.state.generation !== generation) {
         const stale = deferredState; deferredState = null; applyState(stale);
       }
       if (engine) {
+        engine.cancelPendingAutoTier();
         engine.visible = active; engine.platform.hidden = !active;
         if (!active) engine.fog?.showAtmosphere?.suspend();
         engine.displayClock.cancel(); engine.lighting.latest = engine.lighting.previous = null;
@@ -247,17 +381,45 @@ self.onmessage = event => {
       else applyState(message);
     } else if (message.type === 'frame-ack' && message.frameId === pendingFrame?.metadata.frameId) {
       const acknowledged = pendingFrame; pendingFrame = null;
-      if (active && acknowledged.metadata.generation === generation) {
-        const now = performance.now();
-        engine.lastReadyMs = now - acknowledged.time;
-        // With render-ahead, completed frames can arrive every refresh even
-        // when their individual latency spans two refreshes.
-        pendingLoad = {elapsed: Math.min(engine.lastReadyMs, lastAck === null ? Infinity : now - lastAck), now};
-        lastAck = now;
-        if (engine.softwareRenderer) nextDraw = now + engine.frameInterval;
-      }
+      completed(acknowledged, performance.now());
       advance();
-    } else if (message.type === 'dispose') {stop(); close();}
+    } else if (message.type === 'surface') {
+      // The proxy proved a first frame and handed over the visible canvas.
+      surface = message.canvas;
+      try {
+        presenter = surface.getContext('bitmaprenderer');
+        if (!presenter) throw new Error('No worker bitmap presentation context');
+      } catch (error) {
+        message.bitmap?.close();
+        throw error;
+      }
+      expectedIdentity = message.identity;
+      const first = pendingFrame; pendingFrame = null;
+      if (message.bitmap) {
+        if (first?.metadata.frameId === message.frameId) {first.bitmap = message.bitmap; present(first);}
+        else message.bitmap.close();
+      } else if (first) completed(first, performance.now());
+      advance();
+    } else if (message.type === 'identity') {
+      finishObservation();
+      video = null;
+      expectedIdentity = message.identity;
+      presenter?.transferFromImageBitmap(null);
+    } else if (message.type === 'video-request') {
+      if (active && message.generation === generation) video = message;
+    } else if (message.type === 'video-cancel') {
+      if (video?.requestId === message.requestId) video = null;
+    } else if (message.type === 'observation-request') {
+      if (observation?.requestId === message.requestId) return;
+      if (!observation && active && presenter && !engine?.lost && !state?.paused &&
+          message.generation === generation && message.identity === expectedIdentity) observation = message;
+      else send({type: 'observation-frame', requestId: message.requestId});
+    } else if (message.type === 'observation-cancel') {
+      if (observation?.requestId === message.requestId) observation = null;
+    } else if (message.type === 'dispose') {
+      presenter?.transferFromImageBitmap(null); stop();
+      if (presenter) afterCommit(() => close()); else close();
+    }
   } catch (error) {fail(error);}
 };
 send({type: 'ready'});

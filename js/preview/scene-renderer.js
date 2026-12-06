@@ -13,6 +13,7 @@ import {TIERS, rasterBudget, rasterSizes, supportedSamples, sceneSamples, presen
 import {createMaterials, disposeMaterials} from './materials.js';
 import {createRoom} from './room.js';
 import {createDiffuserTubes} from './diffuser-tubes.js';
+import {diffusedPixel} from './pixel-frame.js';
 import {createMovingHead, createTruss, disposeGeometry} from './geometry.js';
 import {clamp, roomDimensions, fixtureDirection, emittedColor, beamAngle, structuralKey, axisDegrees} from './math.js';
 import {SurfaceReflections} from './reflections.js';
@@ -61,6 +62,7 @@ export class SceneRenderer {
     this.room = [12, 5, 10]; this.snapshot = null; this.key = null; this.fixtures = [];
     this.filmSettings = {bloom: .28, exposure: .85, grain: .0015};
     this.quality = this.autoQuality(); this.options = TIERS[this.quality]; this.qualityChoice = 'auto';
+    this.pendingAutoTier = null;
     this.fogOverride = null; this.workLight = .12; this.visible = Boolean(platform.worker); this.lost = false;
     this.lastFrame = 0; this.renderScale = 1; this.scaleChangedAt = 0; this.clock = 0; this.fogAnimationUntil = 0; this.draws = 0; this.lastCPU = 0;
     this.abort = new AbortController(); this.reducedMotion = platform.worker
@@ -97,6 +99,7 @@ export class SceneRenderer {
   setDisplayHz(hz) {
     if (!hz || hz === this.displayHz) return;
     this.displayHz = hz;
+    this.cancelPendingAutoTier();
     this.overBudget = this.underBudget = 0;
   }
   autoQuality(width = this.platform.viewport?.width ?? this.canvas.getBoundingClientRect().width) {
@@ -192,6 +195,7 @@ export class SceneRenderer {
     if (!['auto', ...Object.keys(TIERS)].includes(value)) throw new Error('Unknown preview quality');
     const choiceChanged = this.qualityChoice !== value;
     if (choiceChanged) {
+      this.cancelPendingAutoTier();
       this.renderScale = 1; this.overBudget = this.underBudget = this.clearlyUnderBudget = 0; this.budgetStepDown = null;
       this.scaleChangedAt = performance.now();
     }
@@ -238,6 +242,7 @@ export class SceneRenderer {
   setLightBudget(value = null) {
     const next = value == null ? null : Math.max(0, Math.min(MAX_LIGHTS, Math.floor(Number(value) || 0)));
     if (next === this.lightBudgetOverride) return;
+    this.cancelPendingAutoTier();
     this.lightBudgetOverride = next;
     // A hidden preview rebuilds its light pool when it resumes.
     if (this.builtLightBudget == null || this.lightBudget !== this.builtLightBudget) this.requestRebuild();
@@ -266,7 +271,7 @@ export class SceneRenderer {
     const key = rig === this.lastRig ? this.key : structuralKey(rig);
     if (rig !== this.lastRig) {
       this.fixtureById = new Map((rig.fixtures || []).map(f => [String(f.id), f]));
-      this.beamById = new Map([...this.fixtureById].filter(([, f]) => !(f['pixel-layout-id'] && f['diffuser-radius-m'])));
+      this.beamById = new Map([...this.fixtureById].filter(([, f]) => !diffusedPixel(f)));
     }
     this.lastRig = rig;
     if (force || this.key !== key) { this.ready = false; this.rebuild(rig); this.key = key; }
@@ -309,8 +314,9 @@ export class SceneRenderer {
       const fixture = this.beamById?.get(id);
       if (fixture && !meshed.has(id)) this.beamOnly.push({id, fixture});
     }
-    this.lightingFixtures = this.fixtureSamples.concat(this.beamOnly);
-    this.applyLighting(this.lighting.values(this.lightingFixtures, receivedAt), castersChanged);
+    const pixels = this.lighting.pixels(this.diffuserPixelCount, receivedAt);
+    this.lightingFixtures = (pixels ? this.fixtures : this.fixtureSamples).concat(this.beamOnly);
+    this.applyLighting(this.lighting.values(this.lightingFixtures, receivedAt), castersChanged, pixels);
   }
   // Rank emitting fixtures by prominence from the current camera and map the
   // most prominent onto the persistent SpotLight slots (#782). Slot handovers
@@ -377,9 +383,10 @@ export class SceneRenderer {
     }
     return beams;
   }
-  applyLighting(output, castersChanged = false) {
+  applyLighting(output, castersChanged = false, pixels = this.displayedPixels) {
     this.displayedValues = output;
-    for (const tube of this.diffuserTubes) tube.update(output);
+    this.displayedPixels = pixels;
+    for (const tube of this.diffuserTubes) tube.update(output, pixels);
     this.lightEntries = [];
     const candidates = [], lit = [];
     const head = new THREE.Quaternion(), inverseRoot = new THREE.Quaternion(), axis = new THREE.Vector3();
@@ -506,8 +513,10 @@ export class SceneRenderer {
     }
     this.spots = []; this.lightIds = [];
     const fixtures = rig.fixtures || [];
-    this.diffuserTubes = createDiffuserTubes(fixtures.filter(f => f['pixel-layout-id'] && f['diffuser-radius-m']), this.content);
-    this.fixtures = fixtures.filter(f => !(f['pixel-layout-id'] && f['diffuser-radius-m']))
+    const diffuserPixels = fixtures.filter(diffusedPixel);
+    this.diffuserPixelCount = diffuserPixels.length;
+    this.diffuserTubes = createDiffuserTubes(diffuserPixels, this.content);
+    this.fixtures = fixtures.filter(f => !diffusedPixel(f))
       .slice(0, this.options.fixtures).map((fixture, index) => {
       const entry = createMovingHead(fixture, this.materials); finiteApertureMaterial(entry.lensMaterial, this.apertureUniform, this.patchRadii); entry.id = String(fixture.id); entry.fixture = fixture;
       const rotation = (fixture['rotation-deg'] || [0, 0, 0]).map(v => (Number(v) || 0) * Math.PI / 180);
@@ -545,10 +554,31 @@ export class SceneRenderer {
     this.totalFixtureCount = (rig.fixtures || []).length;
     this.lightEntries = [];
   }
-  measureLoad(elapsed, now) {
+  cancelPendingAutoTier() {
+    if (!this.pendingAutoTier) return;
+    this.pendingAutoTier = null;
+    this.overBudget = this.underBudget = this.clearlyUnderBudget = 0;
+  }
+  applyPendingAutoTier(now) {
+    if (!this.pendingAutoTier) return;
+    const {tier, direction} = this.pendingAutoTier;
+    this.pendingAutoTier = null;
+    const nextBudget = lightBudget(TIERS[tier], this.lightBudgetOverride, true);
+    if (direction < 0 && nextBudget < this.lightBudget) this.budgetStepDown = now;
+    else if (direction > 0) this.budgetStepDown = null;
+    this.clearlyUnderBudget = 0;
+    const sameRaster = rasterBudget(tier, this.qualityChoice, this.softwareRenderer)
+      === rasterBudget(this.quality, this.qualityChoice, this.softwareRenderer);
+    this.renderScale = direction < 0 ? (sameRaster ? this.renderScale : .65) : .9;
+    this.scaleChangedAt = now; this.overBudget = this.underBudget = 0;
+    this.applyTier(tier);
+  }
+  // A tier changes fog and shadow resources. Keep the decision made under
+  // load while submitted draws drain, and date the budget change at adoption.
+  measureLoad(elapsed, now, drained = true) {
     // Shader compilation is a one-time cost. Use consecutive warm samples and
     // hysteresis so the targets do not resize on every display callback.
-    if (this.qualityChoice !== 'auto' || this.draws < 2 || !this.visible) return;
+    if (this.qualityChoice !== 'auto' || this.draws < 2 || !this.visible || this.pendingAutoTier) return;
     this.measuredFrameMs = elapsed;
     const budget = 1000 / this.targetHz;
     this.overBudget = elapsed > budget * 1.35 ? (this.overBudget || 0) + 1 : 0;
@@ -568,14 +598,8 @@ export class SceneRenderer {
       if (direction > 0 && this.budgetStepDown != null && nextBudget > this.lightBudget &&
           (this.clearlyUnderBudget < STICKY_FRAMES || now - this.budgetStepDown < STICKY_MS)) direction = 0;
       if (direction !== 0 && next !== this.quality) {
-        if (direction < 0 && nextBudget < this.lightBudget) this.budgetStepDown = now;
-        else if (direction > 0) this.budgetStepDown = null;
-        this.clearlyUnderBudget = 0;
-        const sameRaster = rasterBudget(next, this.qualityChoice, this.softwareRenderer)
-          === rasterBudget(this.quality, this.qualityChoice, this.softwareRenderer);
-        this.renderScale = direction < 0 ? (sameRaster ? scale : .65) : .9;
-        this.scaleChangedAt = now; this.overBudget = this.underBudget = 0;
-        this.applyTier(next);
+        this.pendingAutoTier = {tier: next, direction};
+        if (drained) this.applyPendingAutoTier(now);
         return;
       }
     }
@@ -592,6 +616,7 @@ export class SceneRenderer {
     if (this.qualityChoice === 'auto') {
       const layoutTier = this.autoQuality(bounds.width);
       if (layoutTier !== this.autoLayoutTier) {
+        this.cancelPendingAutoTier();
         this.autoLayoutTier = layoutTier;
         this.renderScale = 1; this.overBudget = this.underBudget = 0;
         this.scaleChangedAt = performance.now();
@@ -690,7 +715,10 @@ export class SceneRenderer {
     let relit = false;
     if (this.lighting.latest) {
       const values = this.lighting.values(this.lightingFixtures || this.fixtureSamples, started);
-      if (values !== this.displayedValues) {this.applyLighting(values); relit = true;}
+      const pixels = this.lighting.pixels(this.diffuserPixelCount, started);
+      if (values !== this.displayedValues || pixels !== this.displayedPixels) {
+        this.applyLighting(values, false, pixels); relit = true;
+      }
     }
     // Light detail follows the view: re-rank when the camera moved.
     this.camera.updateMatrixWorld();
@@ -765,7 +793,7 @@ export class SceneRenderer {
   }
   fail(error) {
     this.error = String(error?.message || error); this.ready = false; this.setStatus(`Preview unavailable: ${this.error}`);
-    this.pause(); this.resolveReady?.(false);
+    this.pause(); this.visible = false; this.activity?.dispose(); this.resolveReady?.(false);
     console.error('Tolglow preview', error);
   }
   dispose() {

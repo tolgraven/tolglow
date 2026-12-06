@@ -1389,10 +1389,14 @@ parameter LFO bound to it is the ordinary `:modulation-bind`.
 
 In Studio, **Connections → Audio LFOs** shows the same LFO: status, level,
 confidence, pitch and lateness, the source band's last window and the morph
-from the previous shape to the target. **Apply**, **Remove** and **Add audio
+from the previous shape to the target. **Analysed to** shows the extraction's
+last analysed beat and optional cycle guard from `(:last (lfo-view …))`.
+**Apply**, **Remove** and **Add audio
 LFO** send the commands above; an invalid setting from either side is refused
 with the reason and the previous configuration stays. A REPL configure
-appears in the open panel on the next snapshot.
+appears in the open panel on the next snapshot. Set the guard using
+`:tail-guard {:beats x}` in the REPL. Studio can read the applied guard and
+preserves the setting when it applies other configuration changes.
 
 A linked knob drives an LFO's band and morph time through an `:audio-lfo`
 destination ([Linked knobs](audio-shaped-lfo.md#linked-knobs)). The REPL sends
@@ -1712,8 +1716,13 @@ same projection ([issue #217](https://github.com/tolgraven/tolglow/issues/217)).
 
 Precedence, ownership and agent limits read one field: the command's
 `:source`. The show assigns it from the transport. Studio's HTTP commands are
-`{:adapter :web :session-id <tab>}` whatever the request claims. Agent tool
-calls are `{:adapter :agent :session-id <conversation> :run-id <run>}`. REPL
+`{:adapter :web :session-id <tab>}` whatever the request claims, except that a
+request claiming `{:adapter "agent"}` is downgraded to
+`{:adapter :agent :session-id "http/<session>"}` and loses edit history (other
+routes, such as REPL evaluation, keep the operator's rights). Agent
+tool calls are `{:adapter :agent :session-id <conversation> :run-id <run>}`;
+`POST /api/agent/tool` with the listener's agent credential calls the same
+`show/dispatch-tool!` as `{:adapter :agent :session-id "http-agent/<session>"}`. REPL
 helpers use `{:adapter :repl :session-id "repl"}`. [Who may schedule, cancel
 and move](scheduler.md#who-may-schedule-cancel-and-move)
 
@@ -1751,6 +1760,27 @@ outcomes. Neither surface can switch
 `tolglow.lighting-budget.agent-policy/policy` without code. Close this when
 Studio shows both values and the operator can choose the policy from Studio
 and the REPL ([issue #835](https://github.com/tolgraven/tolglow/issues/835)).
+
+An HTTP agent on the agent route and the REPL use one command and read one
+projection. The REPL form of a route call is
+
+```clojure
+(show/dispatch-tool! runtime "launch_cue" {:cue-id "ember"}
+                     {:conversation-id "http-agent/claude" :run-id "turn-1" :command-id "http-agent/claude/1"})
+```
+
+Its acknowledgement is the route's JSON body; a refusal is HTTP 422 with the
+same `:code`. The agent's scheduled events appear in Studio's scheduled list
+and in `(show/schedule runtime)`, whose entries carry its source, and the
+operator may cancel them from either side. The agent reads operator events with `inspect_schedule`.
+
+**Tracked gap.** Studio's scheduled list does not label who posted an event,
+so an HTTP agent's work looks like anyone else's in Perform; read it
+from the REPL with the history form above. Neither surface lists the HTTP
+agents using the credential or revokes it without restarting the listener.
+Close this when Studio names each command's source and the operator can revoke
+the agent credential from Studio and the REPL
+([issue #930](https://github.com/tolgraven/tolglow/issues/930)).
 
 ## Rehearse a passage with the agent
 
@@ -2403,7 +2433,39 @@ Calibrated paired aim arrival uses one host operation from both surfaces. In Stu
 
 In Studio, open **Rig & space → Aim home**, select the head, and enter its measured **Motor rates** in degrees per second. The fields are also available under **Calibrate aim**. Leave an unmeasured axis blank and use **Save rig** to commit the draft. The REPL supplies the same fixture data at `:calibration :motor-rate-deg-per-sec` via `show/submit! :rig`. **Arrive together** needs measured rates for both axes. Studio readout of physical `:minimum-travel-ms` and stale-calibration details remains tracked in [#481](https://github.com/tolgraven/tolglow/issues/481).
 
-Retrospective Capture has a shared operation. The runtime owns the capture buffer. `show/capture-phrase!` at the REPL and **Connections → Capture** in Studio both call `show/capture-action!` with `:capture`. The REPL receives the phrase; Studio receives its summary and a MIDI clip download of the same capture (`:smf`). `(show/capture-action! rt :status {})` reads the buffer and the last capture that both surfaces show. An open Capture panel updates when a take comes from Push, the REPL or another Studio tab. An empty attempt leaves the last take available until the show is reopened or its epoch changes. A Push Capture button runs the same `:capture` operation: `:capture-button` in the connect options (a button CC on Push 2, which has no Capture button of its own, or a captured User Mode button ID on Push 3), once per press, outside the device lock (`tolglow.surface.push-2`, `tolglow.surface.push-3`). `tolglow.surface.push-capture-test` presses it from recorded MIDI and reads the capture back through `:status` and `:smf`. At the REPL, `live-connection/capture!` writes a clip through the configured Live bridge. Draft #817 adds Send and optional handoff for Studio and the REPL. The configured Push button continues to save a local take. Sending that take to Live directly from Push is tracked in [#706](https://github.com/tolgraven/tolglow/issues/706). The Push 3 Capture button's User Mode address still needs a hardware capture. [Capture into Live](live-routing.md#capture-the-last-phrase-into-live) · [Issue #671](https://github.com/tolgraven/tolglow/issues/671) · [Issue #680](https://github.com/tolgraven/tolglow/issues/680)
+Retrospective Capture and capture to Live share `show/capture-action!`
+(#671, #680). The runtime owns the capture buffer, MIDI layout, capture
+tracks and playback decoder. `show/capture-phrase!` at the REPL and
+**Connections → Capture → Capture last bars** in Studio both call
+`:capture`. The REPL receives the phrase and summary. Studio receives the
+same summary over the Connections stream, whether the take came from Push,
+the REPL or another tab. An empty attempt leaves the last take available.
+**Download MIDI clip** uses the displayed summary's `:download-id` with
+`:smf`.
+
+**Capture and send** calls `:send` to record and send a new take.
+**Send take to Live** calls `:send` with `:capture? false` and the same
+`:download-id` as the download. At the REPL, pass those options to `show/send-capture!` for
+the same take. A superseded key returns HTTP 409 before Live setup.
+**Set up capture tracks** and **Open clip in Live** call `:setup` and `:focus`,
+as `show/setup-live-capture!` and `show/focus-capture!` do at the REPL.
+Studio adds the runtime ID and show epoch to all four POSTs. A delayed
+request from a retired show returns HTTP 409.
+
+`(show/capture-action! rt :status {})` and `GET /api/capture` expose the same
+take and Live readout, including the tracks, last setup, sent clip IDs, last
+focus and playback return. The Connections stream updates the open panel
+when that readout changes. Both surfaces use the same decoder for playback
+from Live. They show whether the decoder is bound, whether the binding went
+stale, how many events were dropped and whether playback return is active
+in Live mode. The saved show retains the layout and capture track settings.
+
+A configured Push button runs `:capture` once per press outside the device
+lock. Set `:capture-button` to a button CC on Push 2 or a captured User Mode
+button ID on Push 3. `tolglow.surface.push-capture-test` drives the shared
+operation from MIDI input. Attended Push verification and the single-gesture
+Push send remain open. At the REPL, `:name`, `:slot-index` and `:clip-id` allow
+explicit selection. [Capture into Live](live-routing.md#capture-the-last-phrase-into-live) · [Issue #671](https://github.com/tolgraven/tolglow/issues/671) · [Issue #680](https://github.com/tolgraven/tolglow/issues/680) · [Push send #706](https://github.com/tolgraven/tolglow/issues/706)
 
 Vector widgets send the whole vector. Studio's XY pad, Z fader and ring knobs (#655) edit a `:vector` parameter through the same `param/set` the REPL submits. That command has no component form:
 
