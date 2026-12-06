@@ -166,42 +166,64 @@
         (when (re-find #"Unable to resolve|not allowed" (message result))
           (is (some :hint (:errors result)) "The refusal says what a generator may use"))))))
 
+(def ^:private kill-grace-ms
+  "How far past its deadline a host kill may be reported. The host measures
+  elapsed time on the monotonic clock after its wait for the answer returns,
+  so a kill at the deadline always reads slightly over it; a loaded CI runner
+  adds scheduling delay on top (500.25 ms against a 500 ms deadline on CI). The bound
+  still separates a stopped worker from one left running."
+  250)
+
+(defn- limit-run
+  "Run source on the loose sandbox with only the limit under test at its
+  default and every other bound at the loose ceiling, so no other limit can
+  stop it first, whatever the runner's load."
+  [source limits]
+  (generate source {:sandbox *loose* :limits (merge {:deadline-ms (:deadline-ms loose-limits)} limits)}))
+
 (deftest runaway-generators-are-stopped-within-the-deadline
-  (let [deadline (:deadline-ms limits/defaults)]
-    (doseq [[label source limit]
-            [["loop/recur" "(loop [] (recur))" :steps]
-             ["an infinite lazy sequence" "(count (range))" :steps]
-             ["a loop that catches the interrupt" "(loop [] (try (loop [] (recur)) (catch Exception _ nil)) (recur))" :steps]
-             ["deep recursion" "(defn f [n] (inc (f n))) (f 1)" :stack]
-             ["unbounded allocation" "(let [big (nth (iterate #(str % %) \"x\") 20)] (dotimes [_ 1000000] (str big big)) {})" :memory]]]
-      (testing label
-        (let [result (generate source)]
-          (refused-with result :sandbox #"steps|recursion|allocated|heap")
-          (is (= limit (:limit result)) (pr-str result))
-          (is (<= (:elapsed-ms result) deadline) (pr-str result))))))
+  (doseq [[label source limit limits]
+          [["loop/recur" "(loop [] (recur))" :steps (select-keys limits/defaults [:steps])]
+           ["an infinite lazy sequence" "(count (range))" :steps (select-keys limits/defaults [:steps])]
+           ["a loop that catches the interrupt" "(loop [] (try (loop [] (recur)) (catch Exception _ nil)) (recur))" :steps
+            (select-keys limits/defaults [:steps])]
+           ["deep recursion" "(defn f [n] (inc (f n))) (f 1)" :stack {}]
+           ["unbounded allocation" "(let [big (nth (iterate #(str % %) \"x\") 20)] (dotimes [_ 1000000] (str big big)) {})" :memory
+            (select-keys limits/defaults [:allocated-bytes])]]]
+    (testing label
+      (let [result (limit-run source limits)]
+        (refused-with result :sandbox #"steps|recursion|allocated|heap")
+        (is (= limit (:limit result)) (pr-str result))
+        (is (< (:elapsed-ms result) (:deadline-ms loose-limits)) "Its own limit stopped it, not the deadline"))))
   (testing "the wall-clock bound stops a generator that does not run out of steps"
-    (let [result (generate "(loop [] (recur))" {:sandbox *loose* :limits {:deadline-ms (:deadline-ms limits/defaults)}})]
-      (refused-with result :sandbox #"deadline")
+    ;; Either the worker's soft deadline (four fifths) or, on a starved
+    ;; runner, the host's kill at the deadline stops it.
+    (let [deadline (:deadline-ms limits/defaults)
+          result (generate "(loop [] (recur))" {:sandbox *loose* :limits {:deadline-ms deadline}})]
+      (refused-with result :sandbox #"deadline|did not finish within")
       (is (= :deadline (:limit result)))
-      (is (<= (:elapsed-ms result) (:deadline-ms limits/defaults)))))
+      (is (<= (:elapsed-ms result) (+ deadline kill-grace-ms)) (pr-str result))))
   (testing "compiled code that never re-enters the interpreter is killed with its process"
     (let [pid (generator/worker-pid *loose*)
           result (generate "(let [v (vec (range 3000000))] (sort-by - (shuffle v)) {})"
                            {:sandbox *loose* :limits {:deadline-ms 1500}})]
       (refused-with result :sandbox #"worker process was stopped")
       (is (= :deadline (:limit result)))
-      (is (<= (:elapsed-ms result) 1600) (pr-str result))
+      (is (<= (:elapsed-ms result) (+ 1500 kill-grace-ms)) (pr-str result))
       (is (not= pid (generator/worker-pid *loose*)) "A fresh worker replaced the killed one")))
   (testing "an allocation that outruns the checks exhausts only the worker's heap"
-    (let [pid (generator/worker-pid *sandbox*)
-          result (generate "(let [s (atom \"x\")] (dotimes [_ 40] (swap! s #(str % %))) {:n (count @s)})")]
+    ;; The allocation budget is at its ceiling and the deadline at 4 s, so
+    ;; only the 384 MB worker heap can stop the doubling string.
+    (let [pid (generator/worker-pid *loose*)
+          result (limit-run "(let [s (atom \"x\")] (dotimes [_ 40] (swap! s #(str % %))) {:n (count @s)})" {})]
       (refused-with result :sandbox #"heap|allocated")
-      (is (= :memory (:limit result)))
-      (is (<= (:elapsed-ms result) (:deadline-ms limits/defaults)) (pr-str result))
+      (is (= :memory (:limit result)) (pr-str result))
+      (is (< (:elapsed-ms result) (:deadline-ms loose-limits)) (pr-str result))
       (when (re-find #"heap" (message result))
-        (is (not= pid (generator/worker-pid *sandbox*)) "The exhausted worker was replaced"))))
-  (testing "the replacement worker serves the next request"
-    (is (= :valid (:status (generate chase-source))))))
+        (is (not= pid (generator/worker-pid *loose*)) "The exhausted worker was replaced"))))
+  (testing "the replacement workers serve the next request"
+    (is (= :valid (:status (generate chase-source))))
+    (is (= :valid (:status (generate chase-source {:sandbox *loose*}))))))
 
 (deftest results-that-are-not-valid-dsl-publish-nothing
   (refused-with (generate "[1 2 3]") :result #"one effect definition map")
@@ -266,5 +288,5 @@
       (is (not (realized? runaway)) "The runaway generator was still running while the show rendered")
       (is (= baseline during) "Frame IDs, sample and send times and bytes are unchanged")
       (let [result (deref runaway 10000 ::blocked)]
-        (refused-with result :sandbox #"deadline")
-        (is (<= (:elapsed-ms result) 4000))))))
+        (refused-with result :sandbox #"deadline|did not finish within")
+        (is (<= (:elapsed-ms result) (+ 4000 kill-grace-ms)) (pr-str result))))))
