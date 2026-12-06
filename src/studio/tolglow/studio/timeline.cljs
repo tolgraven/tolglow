@@ -7,11 +7,15 @@
   centre line between committed transport samples."
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
+            [re-frame.db :as rf-db]
             [reagent.core :as r]
+            [reagent.ratom :as ratom]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.state-socket :as socket]
             [tolglow.studio.timeline-model :as model]
-            [tolglow.studio.view-tabs :as view-tabs]))
+            [tolglow.studio.timeline-pinch :as pinch]
+            [tolglow.studio.view-tabs :as view-tabs]
+            [tolglow.studio.visibility :as visibility]))
 
 (def query-id :timeline/view)
 
@@ -25,7 +29,10 @@
 
 (rf/reg-sub ::settings (fn [db _] (settings db)))
 
-(rf/reg-sub ::connected? (fn [db _] (true? (get-in db [:connection :connected?]))))
+(defn- stream-ready? [db]
+  (and (true? (get-in db [:connection :connected?])) (not (:awaiting-full? db))))
+
+(rf/reg-sub ::stream-ready? (fn [db _] (stream-ready? db)))
 
 ;; On the main page's Perform view or in a detached Perform window (#669).
 (rf/reg-sub ::visible? (fn [db _] (view-tabs/shown? db :perform)))
@@ -64,12 +71,13 @@
 ;; Store and frame loop -----------------------------------------------------------------
 
 (def ^:private parts
-  [:window :meter :grid :events :ramps :sections :audio :audio-status :meters :feel :clock])
+  [:request :window :meter :grid :events :ramps :sections :audio :audio-status :meters :feel :clock])
 
 (defn new-store []
   {:parts (into {} (map (fn [key] [key (r/atom nil)])) parts)
    :width (r/atom nil) :origin (r/atom nil) :status (r/atom :loading) :stale (r/atom nil)
-   :playhead (atom nil) :layers (atom #{}) :canvas (atom nil) :audio-cache (atom nil)
+   :playhead (atom nil) :layers (atom #{}) :canvas (atom nil) :audio-cache (atom {}) :match-clock (atom nil)
+   :match-visible? (r/atom false)
    :drawn (atom nil) :lines (atom {}) :frame (atom nil)})
 
 (defn- part [store key] @(get-in store [:parts key]))
@@ -81,11 +89,21 @@
   (when (map? view)
     (let [position (:position view)
           audio (:audio view)
+          reference (:reference audio)
           derived {:clock {:bar (:bar position) :phrase (:phrase position)
                            :beat (when (number? (:beat position)) (js/Math.floor (:beat position)))
                            :bpm (:bpm view) :playing? (:playing? view)}
-                   :audio-status {:available? (:available? audio) :timing-valid? (:timing-valid? audio)
-                                  :empty? (empty? (:columns audio))}}]
+                   :audio-status (cond-> {:available? (:available? audio) :timing-valid? (:timing-valid? audio)
+                                              :empty? (empty? (:columns audio))}
+                                   (:available? reference) (assoc :confidence (:confidence reference)))}]
+      (if (and (:available? reference) (= :ready @(:status store)))
+        (let [key (:lock-key reference)
+              deadline (+ now (:valid-for-ms reference))]
+          (swap! (:match-clock store)
+                 (fn [previous]
+                   {:key key :deadline (if (= key (:key previous))
+                                         (min deadline (:deadline previous)) deadline)})))
+        (reset! (:match-clock store) nil))
       (doseq [[key cell] (:parts store)]
         (let [value (get derived key (get view key))]
           (when (not= value @cell) (reset! cell value))))
@@ -110,27 +128,54 @@
     (set! (.. el -style -transform) transform)))
 
 (defn- audio-columns
-  "Draw list for the canvas, rebuilt only when new columns arrive."
-  [store]
-  (let [columns (:columns (part store :audio))
-        cache @(:audio-cache store)]
-    (if (identical? columns (:columns cache))
+  "Cache each set of measured colours independently of the animation clock."
+  [store side columns]
+  (let [cache (get @(:audio-cache store) side)]
+    (if (and cache (identical? columns (:columns cache)))
       (:list cache)
-      (let [list (into-array (map (fn [column]
-                                    #js [column (widgets/audio-bin-color {:low (nth column 5) :mid (nth column 6)
-                                                                          :high (nth column 7)})])
-                                  (vals columns)))]
-        (reset! (:audio-cache store) {:columns columns :list list})
+      (let [band (if (= side :future) 3 5)
+            entry (fn [[i row]]
+                    (let [old (get (:entries cache) i)]
+                      [i (if (and old (= row (aget old 1)))
+                           old
+                           #js [i row (widgets/audio-bin-color {:low (nth row band) :mid (nth row (inc band))
+                                                               :high (nth row (+ 2 band))})])]))
+            entries (into {} (map entry) columns)
+            list (into-array (vals entries))]
+        (swap! (:audio-cache store) assoc side {:columns columns :list list :entries entries})
         list))))
 
-(defn- draw-audio!
-  "Redraw the fixed audio canvas for this frame's playhead. Columns keep their
-  measured extrema; nothing is resampled or invented."
-  [store canvas beat]
+(defn- paint-columns! [context list placement beat {:keys [centre width] :as scale} height]
+  (.save context)
+  (.beginPath context)
+  (if placement
+    (do (.rect context centre 0 (- width centre) height)
+        (set! (.-globalAlpha context) 0.46))
+    (.rect context 0 0 centre height))
+  (.clip context)
+  (dotimes [index (alength list)]
+    (let [entry (aget list index)
+          row (aget entry 1)
+          rect (if placement
+                 (model/recording-rect (aget entry 0) row placement beat scale height)
+                 (model/column-rect row beat scale height))]
+      (when-let [[x w y h] rect]
+        (set! (.-fillStyle context) (aget entry 2))
+        (.fillRect context x y (max 1 (- w 0.4)) h))))
+  (.restore context))
+
+(defn- draw-audio! [store canvas beat]
   (let [width (.-clientWidth canvas) height (.-clientHeight canvas)
         ppb (number-attribute canvas "data-ppb") centre (number-attribute canvas "data-centre")
-        list (audio-columns store)
-        key [list beat width height ppb]]
+        audio (part store :audio)
+        visible? (and (= :ready @(:status store))
+                      (boolean (when-let [deadline (:deadline @(:match-clock store))]
+                                 (< (.now js/performance) deadline))))
+        live (audio-columns store :past (:columns audio))
+        future (audio-columns store :future (when visible? (get-in audio [:reference :columns])))
+        placement (when visible? (get-in audio [:reference :placement]))
+        key [live future placement beat width height ppb]]
+    (when (not= visible? @(:match-visible? store)) (reset! (:match-visible? store) visible?))
     (when (and (pos? width) (pos? height) ppb centre (number? beat) (not= key @(:drawn store)))
       (let [ratio (or (.-devicePixelRatio js/window) 1)
             pixel-width (js/Math.round (* width ratio)) pixel-height (js/Math.round (* height ratio))
@@ -141,18 +186,8 @@
           (set! (.-height canvas) pixel-height))
         (.setTransform context ratio 0 0 ratio 0 0)
         (.clearRect context 0 0 width height)
-        ;; The playhead trails the newest committed sample by up to one sample
-        ;; period, so audio stamped after the shown beat waits behind now.
-        (.save context)
-        (.beginPath context)
-        (.rect context 0 0 centre height)
-        (.clip context)
-        (dotimes [index (alength list)]
-          (let [entry (aget list index)]
-            (when-let [[left column-width top column-height] (model/column-rect (aget entry 0) beat scale height)]
-              (set! (.-fillStyle context) (aget entry 1))
-              (.fillRect context left top (max 1 (- column-width 0.4)) column-height))))
-        (.restore context)
+        (paint-columns! context live nil beat scale height)
+        (when placement (paint-columns! context future placement beat scale height))
         (reset! (:drawn store) key)))))
 
 (defn- frame! [store]
@@ -205,13 +240,12 @@
 
 ;; Lanes ---------------------------------------------------------------------------------
 
-(defn- curve [shape falling? fill?]
-  (when-let [points (model/curve-points shape falling?)]
-    (let [last-x (dec (count shape))]
-      [:svg.timeline-curve {:view-box (str "0 -0.15 " last-x " 1.3") :preserve-aspect-ratio "none"
-                            :aria-hidden true :focusable "false"}
-       (when fill? [:polygon {:points (str "0,1.15 " points " " last-x ",1.15")}])
-       [:polyline {:points points :vector-effect "non-scaling-stroke"}]])))
+(defn- curve [{:keys [shape shape-progress stopped-level] :as item} fill?]
+  (when-let [{:keys [end-x points]} (model/curve-path shape (model/falling? item) shape-progress stopped-level)]
+    [:svg.timeline-curve {:view-box (str "0 -0.15 " end-x " 1.3") :preserve-aspect-ratio "none"
+                          :aria-hidden true :focusable "false"}
+     (when fill? [:polygon {:points (str "0,1.15 " points " " end-x ",1.15")}])
+     [:polyline {:points points :vector-effect "non-scaling-stroke"}]]))
 
 (defn- item-style [{:keys [left right line]}]
   {:left (px left) :top (px (* line model/line-height)) :width (px (- right left))})
@@ -228,23 +262,23 @@
      (when (pos? caption) [:span.timeline-caption title])]))
 
 (defn- ramp-button [item selected? select!]
-  (let [{:keys [event-id state title shape span]} item]
+  (let [{:keys [event-id state title span]} item]
     [:button.timeline-ramp
      {:type "button" :style (item-style item) :class (when selected? "selected")
       :data-event-id event-id :data-category "ramp" :data-state (wire state)
       :aria-label (model/item-label item) :aria-pressed selected?
       :title (str title " · " (model/state-label state))
       :on-click #(select! item)}
-     [:span.timeline-ramp-span {:style {:width (px (max 8 span))}}
-      [curve shape (model/falling? item) false]]
+     [:span.timeline-ramp-span {:style {:width (px span)}}
+      [curve item false]]
      [:span.timeline-ramp-label [icon :ramp] title]]))
 
 (defn- ramp-fill
   "The same bar in the past-only half: the part left of now is the progress."
   [item]
-  [:div.timeline-ramp-fill {:style (assoc (item-style item) :width (px (max 8 (:span item))))
+  [:div.timeline-ramp-fill {:style (assoc (item-style item) :width (px (:span item)))
                             :data-state (wire (:state item))}
-   [curve (:shape item) (model/falling? item) true]])
+   [curve item true]])
 
 (defn overflow-picker [{:keys [items] :as group} select!]
   (let [label (str "Choose from " (count items) " overlapping timeline items")]
@@ -262,7 +296,7 @@
 (defn events-lane [store selected select!]
   (when-let [{:keys [scale origin window]} (geometry store)]
     (let [boxes (concat (map #(model/event-box scale origin %) (part store :events))
-                        (map #(model/ramp-box scale origin %) (part store :ramps)))
+                        (keep #(model/ramp-box scale origin %) (part store :ramps)))
           {:keys [items lines assignment]} (model/stack boxes @(:lines store) 4)
           selected-key (:key (model/selected-item items selected))
           choose! (fn [item] (select! (when (not= selected-key (:key item)) item)))
@@ -290,10 +324,14 @@
 (defn audio-lane [store]
   (r/with-let [ref (fn [el] (reset! (:canvas store) el) (reset! (:drawn store) nil))]
     (let [scale (:scale (geometry store))
-          {:keys [available? timing-valid? empty?]} (part store :audio-status)]
+          {:keys [available? timing-valid? empty? confidence]} (part store :audio-status)]
       [:div.timeline-lane-body.timeline-audio
        [:canvas {:ref ref :data-ppb (:ppb scale) :data-centre (:centre scale)
-                 :role "img" :aria-label "Captured audio, scrolling into the past from now"}]
+                 :role "img" :aria-label (if @(:match-visible? store)
+                                          "Captured audio before now and matched recording ahead"
+                                          "Captured audio, scrolling into the past from now")}]
+       (when (and @(:match-visible? store) (number? confidence))
+         [:span.timeline-match.timeline-wave-match (str "Match " (js/Math.round (* 100 confidence)) "%")])
        (cond
          (not available?) [:p.timeline-empty "No captured audio"]
          (false? timing-valid?) [:p.timeline-empty "Capture timing is not valid"]
@@ -415,7 +453,7 @@
     (when-let [{:keys [scale origin]} (geometry store)]
       (model/selected-item
        (concat (map #(model/event-box scale origin %) (part store :events))
-               (map #(model/ramp-box scale origin %) (part store :ramps)))
+               (keep #(model/ramp-box scale origin %) (part store :ramps)))
        selected))))
 
 (defn detail-panel [item connected?]
@@ -439,27 +477,69 @@
 
 (defn- readout [store]
   (let [{:keys [bar beat bpm playing?]} (part store :clock)]
-    [:span.timeline-readout.muted.small {:role "status"}
+    [:span.timeline-readout.muted.small
      (if (number? bar)
        (str "bar " bar " · beat " beat (when (number? bpm) (str " · " (.toFixed bpm 1) " BPM"))
             (when (false? playing?) " · stopped"))
        "Waiting for the show")]))
 
+(defn status-line
+  "The timeline's loading, unavailable or behind-sampling status, if any."
+  [store]
+  (let [status @(:status store)
+        [text compact] (case status
+                         :error ["The timeline is unavailable for this show." "Unavailable"]
+                         :loading (if (part store :window)
+                                    ["Waiting for the current timeline. Showing the previous sample." "Earlier sample"]
+                                    ["Waiting for the timeline…" "Waiting for sample…"])
+                         :stale [@(:stale store) (if (part store :window) "Earlier sample" "Waiting for sample…")]
+                         nil)]
+    (when text
+      [:span.timeline-status.muted {:role "status" :title text :data-stale (when (= :stale status) true)}
+       [:span.timeline-status-full text]
+       [:span.timeline-status-compact {:aria-hidden true} compact]])))
+
+(defn- selected-window [store settings]
+  (or (part store :request) (window-request settings)))
+
+(defn- zoom-ready? [store]
+  (and (= :ready @(:status store)) @(rf/subscribe [::stream-ready?])))
+
+(defn zoom-availability
+  "Keep the native gesture owner informed even when resync completes before React renders."
+  [store]
+  ;; Read both atoms directly. A subscription may batch the lost and restored
+  ;; stream states into one update and keep an old gesture alive.
+  (let [available? (ratom/make-reaction
+                     #(and (= :ready @(:status store)) (stream-ready? @rf-db/app-db))
+                     :auto-run true)]
+    @available?
+    available?))
+
+(defn- zoom! [store steps]
+  (when (zoom-ready? store)
+    (rf/dispatch [:studio/command "timeline/zoom" {:steps steps}])))
+
 (defn- toolbar [store {:keys [open?] :as settings}]
   [:div.panel-top.timeline-top
-   [:div [:span.section-label "TIMELINE"] (when open? [readout store])]
+   [:div.timeline-heading
+    [:div.timeline-title [:span.section-label "TIMELINE"] (when open? [readout store])]
+    (when open? [status-line store])]
    [:div.timeline-tools
     (when open?
-      (let [request (window-request settings)
+      (let [request (selected-window store settings)
+            window-label (model/window-label request)
+            ready? (zoom-ready? store)
             meter (part store :meter)
-            closer (model/zoom request meter :in)
-            wider (model/zoom request meter :out)]
+            closer? (and ready? (some? (model/zoom request meter :in)))
+            wider? (and ready? (some? (model/zoom request meter :out)))]
         [:<>
          [:button.icon-button {:type "button" :aria-label "Zoom in: show fewer bars" :title "Show fewer bars"
-                               :disabled (nil? closer) :on-click #(set-ui! :zoom-window closer)} "+"]
-         [:output.timeline-zoom {:aria-label "Visible window"} (str "±" (model/window-label request))]
+                               :aria-disabled (not closer?) :on-click #(when closer? (zoom! store 1))} "+"]
+         [:span.timeline-zoom {:aria-hidden true} (str "±" window-label)]
+         [:output.sr-only {:aria-label "Visible window"} (str window-label " on each side of the playhead")]
          [:button.icon-button {:type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
-                               :disabled (nil? wider) :on-click #(set-ui! :zoom-window wider)} "−"]]))
+                               :aria-disabled (not wider?) :on-click #(when wider? (zoom! store -1))} "−"]]))
     [:button.text-button {:type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
      (if open? "Hide" "Show")]]])
 
@@ -476,42 +556,48 @@
             (.observe watch el)
             (vreset! observer watch)))))))
 
-(defn status-line
-  "The timeline's loading, unavailable or behind-sampling status, if any."
-  [store]
-  (case @(:status store)
-    :error [:p.timeline-status {:role "status"} "The timeline is unavailable for this show."]
-    :loading (when (nil? (part store :window)) [:p.timeline-status {:role "status"} "Waiting for the timeline…"])
-    :stale [:p.timeline-status {:role "status" :data-stale true} @(:stale store)]
-    nil))
-
 (defn- selection [store selected]
   (when-let [item (selected-item store selected)]
-    [detail-panel item @(rf/subscribe [::connected?])]))
+    [detail-panel item (and (= :ready @(:status store)) @(rf/subscribe [::stream-ready?]))]))
 
-(defn- body [store]
-  (r/with-let [viewport (observe-width store)
-               select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))
-               ;; A zoom change leases a new window. The lanes keep the previous
-               ;; one until the first sample of the new window arrives. The
-               ;; playhead comes from the same samples and never passes the
-               ;; newest one, so it holds still while the old events show.
-               feed (r/track! (fn []
-                                (let [request (window-request @(rf/subscribe [::settings]))
-                                      result @(rf/subscribe [:studio/remote-result [query-id request]])
-                                      ;; A :stale result holds the last completed sample
-                                      ;; while the show's sampler is behind (#906).
-                                      status (cond (socket/behind? result) :stale (:error result) :error
-                                                   (nil? result) :loading :else :ready)
-                                      note (socket/stale-note "The timeline" result)]
-                                  (when (not= note @(:stale store)) (reset! (:stale store) note))
-                                  (when (not= status @(:status store)) (reset! (:status store) status))
-                                  (install! store (:value result) (.now js/performance)))))
+(defn projection-status
+  "A cached result is current only while the show stream is synchronized."
+  [stream-ready? result]
+  (cond (or (not stream-ready?) (nil? result)) :loading
+        (socket/behind? result) :stale
+        (:error result) :error
+        :else :ready))
+
+(defn- track-window! [store]
+  ;; Each visible client follows the same committed operator window. Keep
+  ;; this lease stable when another controller changes magnification.
+  (r/track!
+   (fn []
+     (let [result @(rf/subscribe [:studio/remote-result [query-id {:follow? true}] :fresh])
+           status (projection-status @(rf/subscribe [::stream-ready?]) result)
+           note (socket/stale-note "The timeline" result)]
+       (when (not= note @(:stale store)) (reset! (:stale store) note))
+       (when (not= status @(:status store)) (reset! (:status store) status))
+       (install! store (:value result) (.now js/performance))))))
+
+(defn- live-feed [store]
+  (r/with-let [feed (track-window! store)
                _ (start-loop! store)]
+    nil
+    (finally
+      (stop-loop! store)
+      (r/dispose! feed)
+      (reset! (:status store) :loading))))
+
+(defn- body [store in-view?]
+  (r/with-let [viewport (observe-width store)
+               zoom-available? (zoom-availability store)
+               zoom-ref (pinch/listener-ref zoom-available? #(zoom! store %))
+               select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))]
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
        [:div.timeline-body
-        [:div.timeline-lanes {:role "group" :aria-label (str "Timeline, " (model/window-label (window-request settings)) " either side of now")}
+        [:div.timeline-lanes {:ref zoom-ref :role "group" :aria-label (str "Timeline, " (model/window-label (selected-window store settings)) " either side of now")}
          [:div.timeline-viewport {:ref viewport} [guides store]]
          [lane store collapsed :events "Events" [events-lane store selected select!]]
          [lane store collapsed :audio "Audio" [audio-lane store]]
@@ -519,11 +605,11 @@
          [lane store collapsed :grid "Grid" [grid-lane store]]
          [:div.timeline-now-layer {:aria-hidden true} [:div.timeline-now [:span "NOW"]]]]
         [meters-panel store]]
-       [status-line store]
-       [selection store selected]])
+       [selection store selected]
+       (when in-view? [live-feed store])])
     (finally
-      (stop-loop! store)
-      (r/dispose! feed))))
+      (zoom-ref nil)
+      (r/dispose! zoom-available?))))
 
 (defn panel
   "The timeline panel. Hidden, or on another view, it holds no lease and runs
@@ -533,5 +619,8 @@
     (let [{:keys [open?] :as settings} @(rf/subscribe [::settings])
           visible? @(rf/subscribe [::visible?])]
       [:section#timeline-panel.timeline-panel.panel {:aria-label "Musical timeline" :data-open (boolean open?)}
-       [toolbar store settings]
-       (when (and open? visible?) [body store])])))
+       [visibility/watch-visibility
+        (fn [in-view?]
+          [:<>
+           [toolbar store settings]
+           (when (and open? visible?) [body store in-view?])])]])))

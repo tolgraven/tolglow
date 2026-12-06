@@ -7,6 +7,7 @@
             [afterglow.render.ir :as ir]
             [clojure.test :refer [deftest is testing]]
             [tolglow.audio-lfo :as lfo]
+            [tolglow.audio.capture :as capture]
             [tolglow.audio.fixtures :as fixtures]
             [tolglow.audio.shape :as shape]
             [tolglow.audio.shape-worker :as shape-worker]
@@ -16,7 +17,8 @@
             [tolglow.knobs :as knobs]
             [tolglow.modulation-test :as fixture]
             [tolglow.show :as show]
-            [tolglow.signals :as signals]))
+            [tolglow.signals :as signals])
+  (:import [java.util.concurrent LinkedBlockingQueue]))
 
 (def ^:private settings {:points 8 :morph {:beats 4} :curve :linear})
 
@@ -24,10 +26,12 @@
   ([] (configured settings))
   ([config] (lfo/configure (assoc-in (fixture/model) [:transport :beat] 0.0) {:lfo-id :bass :config config})))
 
-(defn- extraction [lfo-model shape seq & [extra]]
-  (merge {:status :ok :shape shape :seq seq :run-id "run-1" :window {:end-beat 9.9}
-          :spec-digest (lfo/spec-digest (get-in lfo-model [:audio-lfos :lfos :bass :config]))}
-         extra))
+(defn- extracted-shape [spec table seq window]
+  (merge {:status :ok :shape table :seq seq :run-id "run-1" :window window :spec-digest (:digest spec)}
+         (select-keys spec [:extractor-generation])))
+
+(defn- extraction [lfo-model table seq & [extra]]
+  (merge (extracted-shape (get (lfo/extractor-specs lfo-model) :bass) table seq {:end-beat 9.9}) extra))
 
 (defn- at-beat [model beat] (assoc-in model [:transport :beat] beat))
 
@@ -74,11 +78,10 @@
                                     [:audio-lfos :lfos :bass :config])))
         "nil returns to the default")
     (is (= (:audio-lfos guarded) (lfo/validate-state (:audio-lfos guarded))))
-    (is (= {:beats 0.0625}
-           (get-in (lfo/configure guarded {:lfo-id :bass :config {:band :bass :extract :cycle :window {:bars 1} :morph {:bars 1}
-                                                                  :smoothing 0.25 :on-silence :hold}})
-                   [:audio-lfos :lfos :bass :config :tail-guard]))
-        "Studio's Apply, which sends no guard, keeps a guard set from the REPL")
+    (testing "a field-specific Studio edit preserves the REPL guard and its current generation"
+      (let [applied (lfo/configure guarded {:lfo-id :bass :config {:morph {:bars 2}}})]
+        (is (= {:bars 2} (get-in applied [:audio-lfos :lfos :bass :config :morph])))
+        (is (= (lfo/extractor-specs guarded) (lfo/extractor-specs applied)))))
     (let [error (try (lfo/apply-operation model {:op :audio-lfo/configure :lfo-id :bass :config {:tail-guard {:beats 0.5}}})
                      nil (catch clojure.lang.ExceptionInfo e e))]
       (is (= :invalid-audio-lfo (:control/error (ex-data error))))
@@ -102,7 +105,8 @@
 
 (deftest the-shape-worker-finishes-jobs-off-the-calling-thread
   (let [samples (fixtures/passage :dry-sine {:bpm 120.0 :bars 2})
-        specs {:a {:band :bass :extract :cycle :digest 11} :b {:band :sub :extract :cycle :digest 12}}
+        specs {:a {:band :bass :extract :cycle :digest 11 :extractor-generation 3}
+               :b {:band :sub :extract :cycle :digest 12 :extractor-generation 7}}
         jobs (loop [start 0 bank (shape/new-bank 48000.0) jobs []]
                (if (>= start (alength samples)) jobs
                    (let [end (min (alength samples) (+ start 480))
@@ -125,6 +129,7 @@
       (is (every? #(= :ok (:status %)) (mapcat vals @published)))
       (is (= 110 (Math/round (double (some #(get-in % [:a :frequency-hz]) @published)))))
       (is (= #{11 12} (set (map :spec-digest (mapcat vals @published)))))
+      (is (= {:a 3 :b 7} (update-vals (apply merge @published) :extractor-generation)))
       (testing "a cancelled worker drops pending work and accepts no more"
         (let [late (atom 0) worker (shape-worker/start! (fn [_] (swap! late inc)))]
           ((:stop! worker) false 1000)
@@ -200,6 +205,8 @@
     (is (same (lfo/admit model {:bass (extraction (configured) square 5)})) "a sequence already committed")
     (is (same (lfo/admit model {:bass (extraction (configured) square 4)})) "an older sequence")
     (is (same (lfo/admit model {:bass (extraction (configured) square 6 {:spec-digest 1})})) "an older band or window")
+    (is (same (lfo/admit model {:bass (dissoc (extraction model square 6) :extractor-generation)}))
+        "a result with no window provenance")
     (is (same (lfo/admit model {:treble (extraction (configured) square 6)})) "an LFO that does not exist")
     (is (= square (:to (state (lfo/admit model {:bass (extraction (configured) square 1 {:run-id "run-2"})}))))
         "a new capture run starts its own sequence")
@@ -209,6 +216,33 @@
         (is (= (state rebanded) (state (lfo/admit rebanded {:bass (extraction (configured) square 6)})))
             "measured under the old band")
         (is (= square (:to (state (lfo/admit rebanded {:bass (extraction rebanded square 6)})))))))))
+
+(deftest changes-outside-the-extractor-keep-its-pending-work
+  (let [model (configured)
+        pending (extraction model ramp 1)
+        updated (lfo/configure model {:lfo-id :bass :config {:morph {:beats 2} :curve :sine}})]
+    (is (= (lfo/extractor-specs model) (lfo/extractor-specs updated)))
+    (let [lfo (state (lfo/admit (at-beat updated 10.0) {:bass pending}))]
+      (is (= ramp (:to lfo)))
+      (is (= 2.0 (:morph-beats lfo))))))
+
+(deftest recreating-an-lfo-refuses-results-from-its-former-generation
+  (let [model (configured)
+        removed (:model (lfo/apply-operation model {:op :audio-lfo/remove :lfo-id :bass}))
+        recreated (lfo/configure removed {:lfo-id :bass :config settings})]
+    (is (= recreated (lfo/admit recreated {:bass (extraction model ramp 5)})))
+    (is (= ramp (:to (state (lfo/admit recreated {:bass (extraction recreated ramp 1)})))))))
+
+(deftest mailbox-keeps-the-current-generation-when-an-older-window-finishes
+  (let [original (configured (assoc settings :band :full))
+        current (-> original
+                    (lfo/configure {:lfo-id :bass :config {:band :bass}})
+                    (lfo/configure {:lfo-id :bass :config {:band :full}}))
+        stale {:bass (extraction original square 8)}
+        fresh {:bass (extraction current ramp 1)}]
+    (is (= fresh (lfo/collect-extractions current fresh stale)))
+    (is (= fresh (lfo/collect-extractions current stale fresh)) "the new generation restarts the sequence")
+    (is (= fresh (lfo/collect-extractions current fresh {:bass (extraction current square 0)})))))
 
 (deftest a-shape-every-bar-keeps-one-registry-version
   (let [model (reduce (fn [m i]
@@ -276,6 +310,8 @@
         saved (:audio-lfos model)]
     (is (= saved (lfo/validate-state saved)))
     (is (thrown? clojure.lang.ExceptionInfo (lfo/validate-state (assoc-in saved [:lfos :bass :to] [2.0]))))
+    (is (thrown? clojure.lang.ExceptionInfo (lfo/validate-state (assoc saved :extractor-generation 0)))
+        "the allocator cannot reuse generations from this save")
     (let [restored (get-in (lfo/restore saved) [:lfos :bass])]
       (is (= ramp (:from restored) (:to restored)) "a restored LFO resumes at its saved target")
       (is (= :waiting (:status restored))))
@@ -317,10 +353,190 @@
                 (if (zero? n) -1 (do (System/arraycopy bytes @position out offset n) (swap! position + n) n))))
      :close! #(swap! closed inc)}))
 
+(defn- gated-pcm-source [bytes ^LinkedBlockingQueue blocks closed]
+  (let [source (pcm-source bytes 800 closed)]
+    (assoc source :read! (fn [buffer offset length]
+                           (if (= :eof (.take blocks))
+                             -1
+                             ((:read! source) buffer offset length))))))
+
 (def ^:private wash
   {:id :wash :version 1 :category :light
    :params {:level {:type :number :default 0.0 :bounds [0.0 1.0]}}
    :outputs {:dimmer {:op :param :key :level}}})
+
+(defn- capture-runtime
+  ([] (capture-runtime {}))
+  ([options]
+   (show/create-runtime
+    (merge {:model (control/new-show {:show-id :audio-lfo-retune :time-ms 0.0
+                                     :transport {:playing? true :bpm 120.0 :beat 8.0 :time-ms 0.0}
+                                     :registry {:effects {:wash wash} :cues {:wash {:id :wash :effect-id :wash :version 1}}}
+                                     :rig {:fixtures [{:id :head :universe 1 :address 1 :channels {:dimmer 1}}]}})
+            :workspace-options nil :recovery false :workers 1 :sink {:send! (fn [_ _])}}
+           options))))
+
+(defn- at! [rt time kind payload]
+  (let [reply (show/submit! rt kind payload)]
+    (show/tick! rt time)
+    (let [response (deref reply 5000 {:status :timeout})]
+      (is (= :accepted (:status response)) (pr-str [kind response]))
+      response)))
+
+(defn- dimmer-byte [rt]
+  (bit-and 255 (nth (get-in @(:state rt) [:output :universes 1]) 0)))
+
+(defn- retune-replay [deliver-old?]
+  (let [rt (capture-runtime)
+        configure! (fn [ms config] (at! rt ms :command {:op :audio-lfo/configure :lfo-id :bass :config config}))
+        play! (fn [ms playing?] (at! rt ms :command {:op :transport/set :transport {:playing? playing?}}))
+        view #(lfo/lfo-view (:model @(:state rt)) :bass)]
+    (try
+      (configure! 0.0 (assoc settings :band :full :window {:beats 1}))
+      (let [launch (at! rt 0.0 :command {:op :cue/launch :cue-id :wash})]
+        (at! rt 0.0 :modulation-bind {:instance-id (:instance-id launch) :param :level :binding audio-binding}))
+      (let [{:keys [shape-specs! shapes!]} (show/audio-callbacks rt)
+            original (:bass (shape-specs!))
+            result (fn [spec seq start table]
+                     {:bass (extracted-shape spec table seq {:index start :start-beat start :end-beat (inc start)})})
+            delayed (result original 2 8.0 [0.0 1.0 1.0 0.0 0.0 1.0 1.0 0.0])]
+        (shapes! (result original 1 7.0 (vec (repeat 8 1.0))))
+        (show/tick! rt 0.0)
+        (play! 500.0 false)
+        (let [held (dimmer-byte rt)]
+          (configure! 800.0 {:band :bass})
+          (configure! 1000.0 {:band :full})
+          (let [current (:bass (shape-specs!))]
+            (is (= (:digest original) (:digest current)))
+            (when deliver-old? (shapes! delayed))
+            (show/tick! rt 1200.0)
+            (is (= held (dimmer-byte rt)))
+            (let [received (select-keys (view) [:status :commits])]
+              (play! 2000.0 true)
+              (show/tick! rt 2500.0)
+              (let [resumed (dimmer-byte rt)]
+                ;; Capture restarts the per-LFO sequence under the new generation.
+                (shapes! (result current 1 9.0 ramp))
+                (show/tick! rt 2500.0)
+                {:held held :resumed resumed :received received
+                 :fresh (select-keys (view) [:status :commits :to :last])
+                 :fresh-start (dimmer-byte rt)})))))
+      (finally (show/stop! rt)))))
+
+(deftest switching-back-to-an-earlier-band-refuses-its-delayed-window
+  (let [control (retune-replay false)
+        delayed (retune-replay true)]
+    (is (= 159 (:held control) (:held delayed)))
+    (is (= 191 (:resumed control) (:resumed delayed))
+        (pr-str (mapv #(select-keys % [:resumed :received]) [control delayed])))
+    (is (= {:status :waiting :commits 1} (:received control) (:received delayed)))
+    (doseq [result [control delayed]]
+      (is (= 191 (:fresh-start result)) "the fresh morph starts at the value showing")
+      (is (= {:status :ok :commits 2 :to ramp} (dissoc (:fresh result) :last)))
+      (is (= 1 (get-in result [:fresh :last :seq]))))))
+
+(deftest restarting-with-an-active-capture-refuses-the-old-owners-window
+  (let [blocks (LinkedBlockingQueue.)
+        closed (atom 0)
+        bytes (fixtures/pcm16-bytes (fixtures/passage :delay-synth {:sample-rate 8000.0 :bpm 120.0 :bars 2}))
+        model (control/new-show {:time-ms 5000.0
+                                 :rig {:fixtures [{:id :head :universe 1 :address 1 :channels {:dimmer 1}}]}
+                                 :transport {:playing? true :bpm 120.0 :beat 18.0 :time-ms 5000.0}})
+        rt (capture-runtime {:model model
+                             :audio-options {:open-source! (fn [_] (gated-pcm-source bytes blocks closed))}})
+        entered (promise)
+        release (promise)
+        finish-job shape/finish-job]
+    (try
+      (at! rt 5000.0 :command {:op :audio-lfo/configure :lfo-id :bass
+                              :config (assoc settings :band :full :window {:beats 1})})
+      (with-redefs [shape/finish-job (fn [job]
+                                     (deliver entered (:window job))
+                                     (deref release 5000 nil)
+                                     (finish-job job))]
+        (let [owner (connections/audio (:connections rt))
+              handle (connections/start-audio! (:connections rt)
+                                               {:default? true :sample-rate 8000.0 :block-frames 400}
+                                               (show/audio-callbacks rt))]
+          (dotimes [_ 11] (.offer blocks :block))
+          (is (= 8.0 (:start-beat (deref entered 5000 nil))) (pr-str (:error (capture/status owner))))
+          (at! rt 5010.0 :command {:op :show/restart})
+          (is (= 1 (:epoch (show/snapshot rt))))
+          (is (= (:run-id handle) (capture/active-run-id owner)))
+          (deliver release true)
+          (.offer blocks :eof)
+          (let [result (deref (:result handle) 5000 nil)]
+            (is (= :completed (:status result)) (pr-str (select-keys result [:status :error]))))
+          (show/tick! rt 5010.0)
+          (is (= {:status :waiting :commits 0}
+                 (select-keys (lfo/lfo-view (:model @(:state rt)) :bass) [:status :commits])))))
+      (finally
+        (deliver release true)
+        (.offer blocks :eof)
+        (show/stop! rt)))))
+
+(deftest temporarily-fenced-shape-specs-keep-the-same-captures-sequence
+  (let [blocks (LinkedBlockingQueue.)
+        closed (atom 0)
+        bytes (fixtures/pcm16-bytes (fixtures/passage :delay-synth {:sample-rate 8000.0 :bpm 120.0 :bars 2}))
+        manager (capture/create-manager {:now-ms (constantly 2000.0)
+                                         :open-source! (fn [_] (gated-pcm-source bytes blocks closed))})
+        specs (lfo/extractor-specs (configured (assoc settings :band :full :window {:beats 1})))
+        fenced? (atom false)
+        observed-fence (promise)
+        first-shape (promise)
+        results (atom [])
+        handle (capture/start! manager {:default? true :sample-rate 8000.0 :block-frames 400}
+                               {:events! identity
+                                :clock! (constantly {:playing? true :bpm 120.0 :beat 0.0 :time-ms 0.0
+                                                     :source :manual :epoch 0 :confidence 1.0})
+                                :shape-specs! #(if @fenced? (do (deliver observed-fence true) nil) specs)
+                                :shapes! (fn [{:keys [bass]}] (swap! results conj bass) (deliver first-shape bass))})]
+    (try
+      (dotimes [_ 11] (.offer blocks :block))
+      (is (= 1 (:seq (deref first-shape 5000 nil))) (pr-str (:error (capture/status manager))))
+      (reset! fenced? true)
+      (.offer blocks :block)
+      (is (true? (deref observed-fence 5000 nil)))
+      (reset! fenced? false)
+      (dotimes [_ 20] (.offer blocks :block))
+      (.offer blocks :eof)
+      (let [result (deref (:result handle) 5000 nil)]
+        (is (= :completed (:status result)) (pr-str (select-keys result [:status :error]))))
+      (is (= [1 2] (mapv :seq @results)))
+      (is (= [[0.0 1.0] [2.0 3.0]] (mapv (comp (juxt :start-beat :end-beat) :window) @results)))
+      (finally
+        (.offer blocks :eof)
+        (capture/close! manager)))))
+
+(deftest restored-shows-take-the-next-window-from-their-new-capture
+  (doseq [legacy? [false true]]
+    (testing (if legacy? "pre-generation save" "current save")
+      (let [rt (capture-runtime)]
+        (try
+          (at! rt 0.0 :command {:op :audio-lfo/configure :lfo-id :bass :config settings})
+          (let [{:keys [shape-specs! shapes!]} (show/audio-callbacks rt)
+                previous (:bass (shape-specs!))
+                current-view #(lfo/lfo-view (:model @(:state rt)) :bass)]
+            (shapes! {:bass (extracted-shape previous ramp 1 {:end-beat 8.0})})
+            (show/tick! rt 0.0)
+            (let [saved (cond-> (show/export-show rt)
+                          legacy? (-> (update-in [:model :audio-lfos] dissoc :extractor-generation)
+                                      (update-in [:model :audio-lfos :lfos :bass] dissoc :extractor-generation)))]
+              (at! rt 0.0 :import {:source (pr-str saved)}))
+            (is (= ramp (:from (current-view)) (:to (current-view))))
+            (is (= :waiting (:status (current-view))))
+            (shapes! {:bass (extracted-shape previous square 2 {:end-beat 8.0})})
+            (show/tick! rt 0.0)
+            (is (= :waiting (:status (current-view))) "the retired owner callbacks are fenced")
+            (let [callbacks (show/audio-callbacks rt)
+                  spec (:bass ((:shape-specs! callbacks)))]
+              (is (= (if legacy? 0 (:extractor-generation previous)) (:extractor-generation spec)))
+              ((:shapes! callbacks) {:bass (extracted-shape spec square 1 {:end-beat 8.0})})
+              (show/tick! rt 0.0)
+              (is (= :ok (:status (current-view))))
+              (is (= square (:to (current-view))))))
+          (finally (show/stop! rt)))))))
 
 (deftest the-owner-commits-shapes-from-real-capture
   (let [closed (atom 0)

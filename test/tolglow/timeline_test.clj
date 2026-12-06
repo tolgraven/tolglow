@@ -10,9 +10,11 @@
             [tolglow.audio.capture-test :as pcm-test]
             [tolglow.connections :as connections]
             [tolglow.integrations.reference-position :as position]
+            [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.timeline :as timeline]
+            [tolglow.timeline.reference-waveform :as reference-waveform]
             [tolglow.transit :as transit])
   (:import [java.net URI]
            [java.net.http HttpClient WebSocket WebSocket$Listener]
@@ -72,6 +74,76 @@
         (is (thrown? clojure.lang.ExceptionInfo (timeline/options bad)) (pr-str bad)))))
   (doseq [bad [{:bars 4 :phrases 1} {:beats 4} {:bars 8 :extra true} [:bars 8]]]
     (is (thrown? clojure.lang.ExceptionInfo (timeline/options bad)) (pr-str bad))))
+
+(deftest a-runtime-owns-its-timeline-zoom-across-show-restores
+  (let [rt (show/create-runtime {:model (live-model) :timeline-window {:bars 4} :workspace-options nil})
+        zoom (fn [steps] {:op :timeline/zoom :source studio-source :steps steps})]
+    (try
+      (let [backup (show/export-show-source rt)]
+        (is (= {:bars 4} (:request (show/timeline rt))))
+        (is (= 8 (get-in (show/timeline rt {}) [:window :bars])))
+        (is (= 400 (get-in (show/timeline rt {:bars 400}) [:window :bars])))
+        (is (nil? (get-in (show/export-show rt) (into [:model] timeline/window-path))))
+        (doseq [steps [nil 0 0.5 "1"]]
+          (is (= :invalid-steps (:code (at! rt 0 (zoom steps)))))
+          (is (= {:bars 4} (:request (show/timeline rt)))))
+        (let [command (assoc (zoom -3) :command-id "three-stops")
+              receipt (at! rt 0 command)]
+          (is (= :accepted (:status receipt)))
+          (is (= {:bars 32} (:request receipt)))
+          (is (= receipt (at! rt 0 command)))
+          (is (= {:bars 32} (:request (show/timeline rt)))))
+        (let [restore (show/submit! rt :import {:source backup})]
+          (show/tick! rt 0)
+          (is (= :accepted (:status (deref restore 5000 nil))))
+          (is (= {:bars 32} (:request (show/timeline rt)))))
+        (is (= :accepted (:status (at! rt 0 {:op :show/restart :source studio-source}))))
+        (is (= {:bars 32} (:request (show/timeline rt))))
+        (is (= :stale-epoch (:code (at! rt 0 (assoc (zoom 1) :epoch 0)))))
+        (is (= {:bars 32} (:request (show/timeline rt))))
+        (is (= :accepted (:status (at! rt 0 {:op :transport/set
+                                            :transport {:meter {:beats-per-bar 7/2 :bars-per-phrase 8}}
+                                            :source studio-source})))))
+      (is (= {:phrases 8} (:request (at! rt 0 (zoom -1)))))
+      (is (= 64 (get-in (show/timeline rt) [:window :bars])))
+      (is (= {:phrases 256} (:request (at! rt 0 (zoom Long/MIN_VALUE)))))
+      (is (= {:bars 1} (:request (at! rt 0 (zoom Long/MAX_VALUE)))))
+      (is (= {:bars 1} (:request (at! rt 0 (zoom 1)))))
+      (finally (show/stop! rt)))))
+
+(deftest portable-show-exports-omit-zoom-receipts-without-changing-live-history
+  (let [sender (runtime)
+        receiver (show/create-runtime {:model (live-model) :timeline-window {:bars 2} :workspace-options nil})
+        apply! (fn [id payload] (at! sender 0 (assoc payload :command-id id :source studio-source)))
+        closer {:op :timeline/zoom :steps 1}
+        wider {:op :timeline/zoom :steps -2}]
+    (try
+      (is (= :accepted (:status (apply! "master" {:op :master/set :value 0.8}))))
+      (let [edit-history (control/edit-history-snapshot (:model @(:state sender)))
+            closer-receipt (apply! "zoom-closer" closer)]
+        (is (= {:bars 4} (:request closer-receipt)))
+        (is (= :accepted (:status (apply! "variable" {:op :variable/set :variable :timeline-test :value 0.25}))))
+        (is (= {:bars 16} (:request (apply! "zoom-wider" wider))))
+        (is (= :accepted (:status (apply! "blackout" {:op :blackout/set :value false}))))
+        (let [source (show/export-show-source sender)
+              saved (:model (persistence/read-string source))
+              live (:model @(:state sender))
+              other-ids ["master" "variable" "blackout"]]
+          (is (nil? (get-in saved timeline/window-path)))
+          (is (= other-ids (get-in saved [:control :history-order])))
+          (is (= (select-keys (get-in live [:control :history]) other-ids)
+                 (get-in saved [:control :history])))
+          (is (= ["master" "zoom-closer" "variable" "zoom-wider" "blackout"]
+                 (get-in live [:control :history-order])))
+          (is (= edit-history (control/edit-history-snapshot live)))
+          (is (= closer-receipt (apply! "zoom-closer" closer)))
+          (is (= {:bars 16} (:request (show/timeline sender))))
+          (let [restore (show/submit! receiver :import {:source source})]
+            (show/tick! receiver 0)
+            (is (= :accepted (:status (deref restore 5000 nil))))
+            (is (= {:bars 2} (:request (show/timeline receiver))))
+            (is (= 0.8 (:master (show/snapshot receiver)))))))
+      (finally (show/stop! receiver) (show/stop! sender)))))
 
 (deftest phrase-windows-follow-the-committed-meter
   (let [rt (runtime)
@@ -270,7 +342,46 @@
                 stopped (by-id ramps "fade")]
             (is (= 12.0 beat))
             (is (= {:state :cancelled :start-beat 10.0 :end-beat 18.0 :stopped-beat 12.0 :reason :operator-cancel}
-                   (select-keys stopped [:state :start-beat :end-beat :stopped-beat :reason]))))))
+                   (select-keys stopped [:state :start-beat :end-beat :stopped-beat :reason])))
+            (is (= 0.75 (:stopped-value stopped)))
+            (is (= 0.25 (:stopped-level stopped))))))
+      (finally (show/stop! rt)))))
+
+(deftest millisecond-cancellation-keeps-its-stop-and-level-through-zoom-and-tempo-changes
+  (let [rt (runtime)]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
+            history (fn [bars] (by-id (:ramps (show/timeline rt {:bars bars})) "ms"))]
+        (is (= :accepted (:status (at! rt 500 {:op :param/ramp :event-id "ms" :instance-id id :param :level
+                                               :to 1.0 :over {:ms 4000} :curve :ease-in :source agent-source}))))
+        (is (= :accepted (:status (at! rt 1700 {:op :schedule/cancel :event-ids ["ms"] :source studio-source}))))
+        (let [{:keys [stopped-beat stopped-level stopped-value] :as stopped} (history 2)]
+          (is (close? 3.4 stopped-beat))
+          (is (close? 0.09 stopped-value) "1200 of 4000 ms elapsed, eased at the exact stop")
+          (is (= stopped-value stopped-level (get-in @(:state rt) [:model :instances id :params :level])))
+          (is (= stopped (history 8)))
+          (at! rt 1700 {:op :transport/set :transport {:bpm 60.0} :source studio-source})
+          (show/tick! rt 2700)
+          (is (= stopped (history 2)) "a later tempo change does not move the stopped curve")
+          (show/tick! rt 11500)
+          (is (nil? (history 1)) "the elapsed span left the window while its planned end remains inside")
+          (is (= stopped (history 8)))))
+      (finally (show/stop! rt)))))
+
+(deftest overriding-a-ramp-draws-the-ramp-value-at-the-stop-beat
+  (let [rt (runtime)]
+    (try
+      (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))]
+        (is (= :accepted (:status (at! rt 500 {:op :param/ramp :event-id "power" :instance-id id :param :level
+                                               :to 1.0 :over {:beats 8} :curve {:type :power :exponent 100}
+                                               :source agent-source}))))
+        (is (= :accepted (:status (at! rt 4375 {:op :param/set :instance-id id :param :level :value 0.9
+                                                :source studio-source}))))
+        (let [stopped (by-id (:ramps (show/timeline rt {:bars 2})) "power")]
+          (is (= :human-override (:reason stopped)))
+          (is (close? 8.75 (:stopped-beat stopped)))
+          (is (close? (Math/pow (/ 31.0 32) 100) (:stopped-level stopped)))
+          (is (nil? (:stopped-value stopped)) "the replacement write is not a held ramp value")))
       (finally (show/stop! rt)))))
 
 (deftest millisecond-ramps-are-placed-on-the-beat-axis-at-the-current-tempo
@@ -350,19 +461,21 @@
               {:id 2 :family-id 1 :start-position-ms 24000.0 :end-position-ms 44000.0 :start-beat 48.0 :boundary-confidence 0.6}
               {:id 3 :family-id 0 :start-position-ms 44000.0 :end-position-ms 90000.0 :start-beat 88.0 :boundary-confidence 0.9}]})
 
-(defn- lock [rate observations]
+(defn- lock [rate observations & [until-position-ms]]
   (let [provenance {:source-id :deck :session-id "s1" :clock-id :host}
         match (fn [state observed position]
                 (position/advance state observed
                                   {:type :match :provenance provenance :occurrence 0 :observed-at-ms observed
-                                   :match {:reference (:reference profile) :position-ms position :rate rate :score 0.95}}))]
+                                   :match (cond-> {:reference (:reference profile) :position-ms position :rate rate :score 0.95}
+                                            until-position-ms (assoc :until-position-ms until-position-ms))}))]
     (reduce (fn [state [observed position]] (match state observed position))
             (position/new-state provenance) observations)))
 
 (deftest reference-sections-are-predicted-through-the-lock-and-vanish-when-it-breaks
   (let [model (at-beat (live-model) 40.0)
         ;; The recording is 20 s in when the show is at beat 40 (120 BPM: 2 beats a second).
-        locked (lock 1.0 [[19800.0 19800.0] [19900.0 19900.0] [20000.0 20000.0]])
+        observations [[19800.0 19800.0] [19900.0 19900.0] [20000.0 20000.0]]
+        locked (lock 1.0 observations)
         view (fn [state now] (timeline/view {:model model :reference {:profile profile :lock (position/snapshot state now)}}
                                             {:bars 8}))
         {:keys [items match]} (:sections (view locked 20000.0))]
@@ -377,6 +490,15 @@
             items (get-in (view slow 20000.0) [:sections :items])]
         (is (= 0.5 (:rate (position/snapshot slow 20000.0))))
         (is (= [56.0 :predicted] ((juxt :start-beat :state) (second items))))))
+    (testing "a known loop end clips the current section and hides later ones"
+      (doseq [[end-ms end-beat] [[22000.0 44.0] [24000.0 48.0]]]
+        (let [sections (:sections (view (lock 1.0 observations end-ms) 20000.0))]
+          (is (= :locked (get-in sections [:match :status])))
+          (is (= [["reference/1" :matched 16.0 end-beat]]
+                 (mapv (juxt :key :state :start-beat :end-beat) (:items sections))))))
+      (let [slow (lock 0.5 [[19800.0 19900.0] [19900.0 19950.0] [20000.0 20000.0]] 22000.0)
+            items (get-in (view slow 20000.0) [:sections :items])]
+        (is (= [["reference/1" 48.0]] (mapv (juxt :key :end-beat) items)))))
     (testing "an expired lock removes every reference section and says why"
       (let [{:keys [items match]} (:sections (view locked 21000.0))]
         (is (empty? items))
@@ -388,6 +510,87 @@
     (is (nil? (get-in (timeline/view {:model model}) [:sections :match])) "no reference attached")))
 
 ;; Audio ----------------------------------------------------------------------------
+
+(deftest matched-waveform-follows-the-transport-lock-and-zoom
+  (let [quiet [-0.2 0.4 0.1 0.08 0.05 0.01]
+        peak [-0.97 1.0 0.81 0.04 0.03 0.8]
+        recording (assoc profile :duration-ms 90000.0
+                         :provenance {:sample-rate-hz 48000.0 :frames 4320000}
+                         :waveform {:version 1 :frames-per-bin 960
+                                    :bins (assoc (vec (repeat 4500 quiet)) 1005 peak)})
+        prepared (reference-waveform/prepare recording)
+        locked (lock 1.0 [[19800 19800] [19900 19900] [20000 20000]])
+        snapshot (position/snapshot locked 20000)
+        project (fn [lock window]
+                  (-> (timeline/view {:model (at-beat (live-model) 40)
+                                      :reference {:profile profile :waveform prepared :lock lock}} window)
+                      :audio :reference))
+        near (project snapshot {:bars 1})
+        far (project snapshot {:phrases 256})
+        edges (fn [reference] ((juxt :from-beat :to-beat) (:placement reference)))]
+    (is (= [true 0.95 750.0] ((juxt :available? :confidence :valid-for-ms) near)))
+    (is (= [40.0 44.0] (edges near)))
+    (is (= [40.0 180.0] (edges far)) "ends at the final decoded frame")
+    (is (= [0.0 0.04] ((juxt :origin-beat :beats-per-bin) (:placement near))))
+    (is (= peak (get-in near [:columns 1005])))
+    (is (<= 1 (count (:columns far)) 256))
+    (is (= 1.0 (apply max (map second (vals (:columns far))))) "wide zoom retains the transient")
+    (is (= [40.0 40.75] (edges (project (assoc snapshot :rate 0.5 :until-position-ms 20187.5)
+                                        {:bars 1}))))
+    (is (= :expired (:reason (project (position/snapshot locked 20750) {:bars 1}))))
+    (is (= :reference-change (:reason (project (assoc-in snapshot [:reference :version] "changed") {:bars 1}))))
+    (doseq [op [:seek :loop :cut]]
+      (let [moved (position/advance locked 20100 {:type op :occurrence 0 :observed-at-ms 20100
+                                                  :provenance (:provenance snapshot)})]
+        (is (nil? (:columns (project (position/snapshot moved 20100) {:bars 1}))))))
+    (testing "a viewport on the tier threshold keeps rows across small alignment corrections"
+      (let [tempo (/ 127.0 60000.0)
+            future-beats (* 20420.0 tempo)
+            views (mapv (fn [frame]
+                          (let [time (+ 35000.0 (* 25.0 frame))
+                                position-ms (+ time (* 1.6 (Math/sin (/ frame 38.0))))]
+                            (reference-waveform/project
+                              {:profile profile :waveform prepared :lock (assoc snapshot :position-ms position-ms)}
+                              (* time tempo) future-beats tempo)))
+                        (range 16))]
+        (is (= #{(* 160.0 tempo)} (set (map #(get-in % [:placement :beats-per-bin]) views))))
+        (is (every? #(<= 1 (count (:columns %)) 256) views))
+        (is (apply distinct? (map #(get-in % [:placement :origin-beat]) views)))
+        (is (every? (fn [[a b]]
+                      (let [shared (filter #(contains? b %) (keys a))]
+                        (and (seq shared) (every? #(identical? (a %) (b %)) shared))))
+                    (partition 2 1 (map :columns views))))))
+    (is (nil? (reference-waveform/prepare profile)) "legacy section-only profile")))
+
+(deftest a-delayed-timeline-query-keeps-the-committed-recording-position
+  (let [clock (atom 20000.0)
+        provenance {:source-id :deck :session-id "s1" :clock-id :host}
+        recording {:version 1 :reference (:reference profile) :duration-ms 90000.0
+                   :provenance {:sample-rate-hz 8000 :frames 720000}
+                   :sections [{:id 0 :start-position-ms 0 :end-position-ms 90000
+                               :start-beat 0 :boundary-confidence 1 :boundary-kind :file-start}]
+                   :waveform {:version 1 :frames-per-bin 800 :bins (vec (repeat 900 [-1 1 0.5 0.2 0.3 0.1]))}}
+        runtime (show/create-runtime {:model (live-model) :workers 1 :physical-now-ms #(deref clock)
+                                      :section-patterns {:enabled? true :on :bar :patterns [:warm]}
+                                      :section-reference {:profile recording :provenance provenance}})
+        locked (lock 1.0 [[19800 19800] [19900 19900] [20000 20000]])]
+    (try
+      (let [{:keys [publish!]} (show/section-reference-callbacks runtime)]
+        (is (true? (publish! locked)))
+        (show/tick! runtime 1000)
+        (let [frame @(:state runtime)
+              read-wave #(get-in (show/timeline runtime frame {:bars 1}) [:audio :reference])
+              immediate (read-wave)]
+          (is (:available? immediate))
+          (swap! clock + 300.0)
+          (let [late (read-wave)]
+            (is (= (:columns immediate) (:columns late)))
+            (is (= (:placement immediate) (:placement late)))
+            (is (= 450.0 (:valid-for-ms late))))
+          (is (true? (publish! (position/advance locked @clock {:type :loop :occurrence 0
+                                                                 :provenance provenance :observed-at-ms @clock}))))
+          (is (= :loop (:reason (read-wave))))))
+      (finally (show/stop! runtime)))))
 
 (defn- bins [from to width]
   (mapv (fn [start] {:min -0.5 :max 0.5 :rms 0.25 :bands {:low 0.2 :mid 0.1 :high 0.05}
@@ -446,7 +649,7 @@
            (select-keys (:audio (timeline/view {:model paused})) [:available? :columns :timing-valid?])))
     (is (= {:available? false :reason :no-reference-waveform}
            (get-in (timeline/view {:model paused :waveform waveform}) [:audio :reference]))
-        "the matched-recording look-ahead is a named seam on this base"))
+        "legacy shows have no recording waveform"))
   (testing "a loop back keeps only audio captured since the transport restarted"
     (let [markers [{:time-ms 0.0 :beat 62.0} {:time-ms 500.0 :beat 63.0} {:time-ms 1000.0 :beat 0.0} {:time-ms 1500.0 :beat 1.0}]
           model (-> (live-model) (assoc :time-ms 1750.0) (update :transport assoc :beat 1.5 :time-ms 1750.0))
@@ -665,4 +868,31 @@
                       (is (= (show/timeline rt {:phrases 256}) (:value (result view phrases))))
                       (is (= {:error :unavailable} (result view invalid)))))))))
           (finally (.abort ^WebSocket (:socket client)))))
+      (finally (show/stop! rt) (.stop server)))))
+
+(deftest a-single-follow-lease-pushes-each-source-zoom-to-two-clients
+  (let [rt (runtime)
+        server (jetty/run-jetty (studio/handler rt) {:host "127.0.0.1" :port 0 :join? false})
+        follow [timeline/query-id timeline/follow-options]
+        explicit [timeline/query-id {:bars 4}]
+        read-window (fn [view] (get-in view [:subscriptions follow :value :request]))]
+    (try
+      (let [clients [(connect server "follow-a&view=queries") (connect server "follow-b&view=queries")]]
+        (try
+          (let [initial (mapv (fn [client]
+                                (let [base (await-view client nil :baseline (constantly true))]
+                                  (send-control client {:op :queries :queries [follow explicit]})
+                                  (await-view client base :initial #(= {:bars 8} (read-window %)))))
+                              clients)
+                final (reduce (fn [views [steps expected adapter]]
+                                (is (= expected (:request (at! rt 0 {:op :timeline/zoom :steps steps
+                                                                      :source {:adapter adapter :session-id "zoom"}}))))
+                                (mapv (fn [client before]
+                                        (await-view client before :zoom #(= expected (read-window %))))
+                                      clients views))
+                              initial [[1 {:bars 4} :web] [-2 {:bars 16} :push] [1 {:bars 8} :repl]])]
+            (doseq [view final]
+              (is (= (show/timeline rt) (get-in view [:subscriptions follow :value])))
+              (is (= (show/timeline rt {:bars 4}) (get-in view [:subscriptions explicit :value])))))
+          (finally (doseq [client clients] (.abort ^WebSocket (:socket client))))))
       (finally (show/stop! rt) (.stop server)))))

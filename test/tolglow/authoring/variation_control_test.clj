@@ -5,9 +5,12 @@
             [afterglow.control.devices.session :as session]
             [clojure.test :refer [deftest is testing]]
             [tolglow.authoring.variation-control :as variations]
+            [tolglow.controllers.push-xyz :as push-xyz]
             [tolglow.demo :as demo]
+            [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
+            [tolglow.studio.access :as access]
             [tolglow.studio.display :as display]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.transit :as transit])
@@ -48,9 +51,15 @@
   (let [response (while-ticking runtime
                    #(handler {:request-method :post :uri uri
                               :headers {"host" "localhost" "content-type" "application/transit+json"
+                                        "x-tolglow-form" "studio-v1"
                                         "accept" "application/transit+json"}
                               :body (ByteArrayInputStream. (.getBytes (transit/encode payload) "UTF-8"))}))]
     [(:status response) (transit/decode (:body response))]))
+
+(defn- studio-history [handler]
+  (-> (handler {:request-method :get :uri "/api/state"
+                :headers {"host" "localhost" "accept" "application/transit+json"}})
+      :body transit/decode :operator-history))
 
 (defn- capture []
   (let [receive (atom nil) sent (atom []) views (atom []) awaiting? (atom false)
@@ -265,24 +274,27 @@
   (let [runtime (show/create-runtime {:model (fixture-model) :workspace-options nil})
         receive (atom nil)
         transfer (atom nil)
+        display-handle (atom nil)
+        first-presentation (promise)
         staged (LinkedBlockingQueue.)
         image (BufferedImage. 960 160 BufferedImage/TYPE_INT_RGB)
         sink (push-3-display/sink {:backend {:open! (constantly :captured)
                                             :write! (fn [_ _]) :close! (fn [_])}
                                   :schedule! #(do (reset! transfer %) (fn []))})
-        screen (assoc (display/transport
-                        {:presentation-receipts? true :max-fps 60
-                         :capture {:open! (constantly :capture) :capture! (fn [_ view] view) :close! (fn [_])}
-                         :sink (assoc sink :render-with-receipt!
-                                           (fn [handle view receipt]
-                                             ((:render-with-receipt! sink) handle image receipt)
-                                             (.add staged
-                                                   (if-let [overlay (:pad-overlay view)]
-                                                     (assoc overlay :captured-level
-                                                            (some #(when (= :level (:param %)) (:value %))
-                                                                  (:parameters view)))
-                                                     {}))))})
-                      :device :push-3 :input :view)
+        transport (display/transport
+                    {:presentation-receipts? true :max-fps 60
+                     :presented! #(deliver first-presentation %)
+                     :capture {:open! (constantly :capture) :capture! (fn [_ view] view) :close! (fn [_])}
+                     :sink (assoc sink :render-with-receipt!
+                                       (fn [handle view receipt]
+                                         ((:render-with-receipt! sink) handle image receipt)
+                                         (when-let [overlay (:pad-overlay view)]
+                                           (.add staged
+                                                 (assoc overlay :captured-level
+                                                        (some #(when (= :level (:param %)) (:value %))
+                                                              (:parameters view)))))))})
+        screen (assoc transport :device :push-3 :input :view
+                      :open! #(reset! display-handle ((:open! transport))))
         options {:session-id "push3-variation-capture" :user-mode? true :expression-mode :poly-aftertouch
                  :cue-variation-pads? true :schedule! nil :display screen
                  :layout {:pads {[0 0] {:channel 3 :note 12} [0 1] {:channel 3 :note 13}}
@@ -298,13 +310,20 @@
                         :send! (fn [_ batch] (when-not (every? pad-led? batch)
                                                (throw (ex-info "Unexpected Push 3 MIDI output" {:batch batch}))))
                         :close! (fn [_])}}
+        worker-status #(when-let [handle @display-handle]
+                         (select-keys ((:status! transport) handle)
+                                      [:status :submitted :captured :dropped :error]))
         next-frame! (fn [expected?]
                       (loop [attempt 0]
-                        (let [frame (.poll staged 2 TimeUnit/SECONDS)]
+                        (let [started (System/nanoTime)
+                              frame (.poll staged 2 TimeUnit/SECONDS)]
                           (cond
                             (and frame (expected? frame)) frame
                             (or (nil? frame) (= 15 attempt))
-                            (throw (ex-info "Expected captured display projection" {:frame frame}))
+                            (throw (ex-info "Expected captured display projection"
+                                            {:frame frame :poll-attempt (inc attempt)
+                                             :poll-elapsed-ms (/ (- (System/nanoTime) started) 1.0e6)
+                                             :display-worker (worker-status)}))
                             :else (recur (inc attempt))))))]
     (try
       (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
@@ -317,7 +336,14 @@
             button! (fn [button] (cc! button 127) (cc! button 0))
             pad! (fn [note] (packet! [0x93 note 100]) (packet! [0x93 note 0]))
             saved? #(some (fn [cell] (= :saved (:kind cell))) (:cells %))]
-        (next-frame! empty?)
+        ;; The sink transfers its first frame immediately. Establish the live
+        ;; presentation before opening the overlay, whose transfer we control.
+        (let [started (System/nanoTime)
+              live (deref first-presentation 6000 nil)]
+          (when-not (and live (nil? (:pad-overlay live)))
+            (throw (ex-info "Expected initial live Push 3 display presentation"
+                            {:frame live :startup-elapsed-ms (/ (- (System/nanoTime) started) 1.0e6)
+                             :display-worker (worker-status)}))))
         (button! 28)
         (let [full (next-frame! #(= :full (:layout %)))]
           (is (= [[0 1]] (mapv :position (:cells full)))))
@@ -384,7 +410,7 @@
       (finally (show/stop! runtime)))))
 
 (defn- ratio-pad-session [runtime mode pads options]
-  (let [callback (atom nil) surface (atom nil)
+  (let [callback (atom nil) surface (atom nil) midi-packets (atom [])
         captured {:session-id "push3-encoder-chooser" :user-mode? true :schedule! nil :expression-mode mode
                   :cue-variation-pads? true
                   :layout {:pads (update-vals pads #(hash-map :channel 3 :note %))
@@ -397,13 +423,15 @@
                             :open! (constantly :capture) :render! (fn [_ view] (reset! surface view))
                             :close! (fn [_])}
                   :midi {:open! #(do (reset! callback %) :capture) :close! (fn [_])
-                         :send! (fn [_ batch] (when-not (every? pad-led? batch)
-                                                (throw (ex-info "Unexpected Push 3 MIDI output" {:batch batch}))))}}
+                         :send! (fn [_ batch]
+                                  (when-not (every? pad-led? batch)
+                                    (throw (ex-info "Unexpected Push 3 MIDI output" {:batch batch})))
+                                  (swap! midi-packets into batch))}}
         device (show/connect-device! runtime :push-3 (merge captured options))
         receive! #(@callback %)
         packet! #(while-ticking runtime (fn [] (receive! %)))
         overlay #(:pad-overlay @surface)]
-    {:device device :receive! receive! :packet! packet! :view #(deref surface)
+    {:device device :receive! receive! :packet! packet! :view #(deref surface) :midi-packets midi-packets
      :press! #(packet! [0x93 % 100]) :lift! #(packet! [0x83 % 0])
      :present! #(presentation/presented! @surface) :overlay overlay
      :cell (fn [position] (some #(when (= position (:position %)) %) (:cells (overlay))))}))
@@ -477,6 +505,295 @@
   (doseq [mode [:poly-aftertouch :mono-aftertouch]]
     (testing (name mode)
       (exercise-ratio-pads mode))))
+
+(def ^:private initial-gradient
+  [{:position 0.1 :color [1 0 0]} {:position 0.4 :color [0 1 0]} {:position 0.9 :color [0 0 1]}])
+
+(defn- color-pad-model []
+  (assoc-in (fixture-model) [:registry :effects :ember :params :gradient]
+            {:type :gradient :default initial-gradient}))
+
+(deftest push-3-gradient-pads-share-one-presented-palette-and-one-studio-undo
+  (doseq [mode [:poly-aftertouch :mono-aftertouch]]
+    (testing (name mode)
+      (let [runtime (show/create-runtime {:model (color-pad-model) :workspace-options nil})]
+        (try
+          (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
+                {:keys [device packet! press! lift! present! overlay cell midi-packets]}
+                (ratio-pad-session runtime mode {[5 3] 13 [1 0] 14 [2 6] 15}
+                                   {:encoder-bindings {:period {:param :gradient} :level {:param :level}}
+                                    :pad-leds {:palette {21 [0.14 0.14 0.14] 22 [0.86 1 0.72] 23 [0 0.25 1]}}})
+                value #(get-in (model runtime) [:instances id :params :gradient])
+                instance-ids #(set (keys (:instances (model runtime))))
+                history #(get-in (model runtime) [:control :edit-history])
+                before-cursor (:cursor (history))]
+            (packet! [0x92 9 127])
+            (is (= [:color-pads :gradient initial-gradient]
+                   ((juxt :layout :kind :draft) (overlay))))
+            (is (= [[0x90 14 21] [0x90 15 22] [0x90 13 23]] @midi-packets))
+            (press! 13)
+            (present!)
+            (press! 13)
+            (is (= initial-gradient (:draft (overlay))) "Early presses stay consumed until pad lift")
+            (lift! 13)
+            (let [first-color (:color (cell [5 3]))
+                  second-color (:color (cell [1 0]))
+                  draft [{:position 0.0 :color first-color} {:position 1.0 :color second-color}]]
+              (is (not= first-color second-color))
+              (press! 13)
+              (is (= [{:position 0.0 :color first-color}] (:draft (overlay))))
+              (press! 14)
+              (is (= draft (:draft (overlay))) "The second pad can arrive before the first redraw receives a receipt")
+              (is (= [1 2] (mapv #(-> % cell :order) [[5 3] [1 0]])))
+              (is (= 3 (count @midi-packets)) "A draft redraw keeps already sent pad colors")
+              (packet! (if (= mode :mono-aftertouch) [0xd3 127] [0xa3 13 127]))
+              (is (= draft (:draft (overlay))))
+              (lift! 13)
+              (press! 13)
+              (is (= draft (:draft (overlay))) "Re-picking a pad leaves its stop in place")
+              (is (= initial-gradient (value)))
+              (is (= before-cursor (:cursor (history))))
+              (is (= #{id} (instance-ids)))
+              (packet! [0x82 9 0])
+              (is (= draft (value)) (pr-str (:last-ack (session/snapshot device))))
+              (is (nil? (overlay)))
+              (is (= [[0x80 14 0] [0x80 15 0] [0x80 13 0]] (take-last 3 @midi-packets)))
+              (press! 15)
+              (present!)
+              (lift! 15)
+              (lift! 13)
+              (lift! 14)
+              (packet! [0x82 9 0])
+              (is (= #{id} (instance-ids)))
+              (let [{:keys [cursor nodes open]} (history)
+                    node (get nodes cursor)
+                    listener (access/listener-handler (studio/handler runtime) {})
+                    {:keys [identity current-id position] :as projected} (studio-history listener)
+                    saved (persistence/freeze (model runtime))
+                    [http-status undo] (post runtime listener "/api/command"
+                                             {:op :history/undo :runtime-id (first identity)
+                                              :expected-epoch (peek identity) :expected-cursor current-id
+                                              :expected-history-position position})]
+                (is (= [(or before-cursor 0) [:instance-param id :gradient] initial-gradient draft]
+                       ((juxt :parent :target :before :after) node)))
+                (is (empty? open))
+                (is (map? saved))
+                (is (every? #(nil? (:unavailable-reason %)) (:nodes projected)))
+                (is (= [200 :accepted (or before-cursor 0)] [http-status (:status undo) (:history-cursor undo)]))
+                (is (= initial-gradient (value))))
+              (press! 14)
+              (lift! 14)
+              (is (some #(= :merlot (:cue-id %)) (vals (:instances (model runtime)))))
+              (is (empty? (:errors (session/snapshot device))))))
+          (finally (show/stop! runtime)))))))
+
+(deftest push-3-color-pads-commit-the-last-choice-and-respect-a-queued-write
+  (let [runtime (show/create-runtime {:model (color-pad-model) :workspace-options nil})]
+    (try
+      (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
+            {:keys [device packet! press! lift! present! overlay cell]}
+            (ratio-pad-session runtime :poly-aftertouch {[5 3] 13 [1 0] 14}
+                               {:encoder-bindings {:period {:param :tint}}})
+            value #(get-in (model runtime) [:instances id :params :tint])
+            original (value)
+            touch! #(packet! [0x92 9 127])
+            release! #(packet! [0x82 9 0])]
+        (touch!)
+        (is (= [:color-pads :color original] ((juxt :layout :kind :draft) (overlay))))
+        (release!)
+        (present!)
+        (is (nil? (get-in (model runtime) [:control :edit-history :cursor])))
+        (touch!)
+        (present!)
+        (press! 13)
+        (let [choice (:color (cell [1 0]))]
+          (press! 14)
+          (is (= original (value)))
+          (is (= choice (:draft (overlay))))
+          (release!)
+          (is (= choice (value))))
+        (lift! 13)
+        (lift! 14)
+        (present!)
+        (touch!)
+        (present!)
+        (press! 13)
+        (let [cursor (get-in (model runtime) [:control :edit-history :cursor])
+              other [0.2 0.3 0.4]
+              reply (show/submit! runtime {:op :param/set :instance-id id :param :tint :value other})]
+          (release!)
+          (is (= :accepted (:status @reply)))
+          (is (= :stale-color-pad (get-in (session/snapshot device) [:last-ack :code])))
+          (is (= other (value)))
+          (is (= cursor (get-in (model runtime) [:control :edit-history :cursor])))))
+      (finally (show/stop! runtime)))))
+
+(defn- xyz-model []
+  (assoc-in (fixture-model) [:registry :effects :ember :params :xyz]
+            {:type :vector :size 3 :default [0 1 2] :bounds [-20 20]
+             :component-schemas [{:bounds [-14 7]} {:bounds [-6 15]} {:bounds [0 7] :step 1}]}))
+
+(deftest push-3-xyz-keeps-one-draft-until-lift-and-records-one-undoable-edit
+  (doseq [mode [:poly-aftertouch :mono-aftertouch]]
+    (testing (name mode)
+      (let [runtime (show/create-runtime {:model (xyz-model) :workspace-options nil})]
+        (try
+          (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
+                {:keys [device packet! press! lift! present! overlay]}
+                (ratio-pad-session runtime mode {[0 7] 13 [7 0] 14 [0 0] 15}
+                                   {:encoder-bindings {:period {:param :xyz} :level {:param :level}}})
+                parameter #(get-in (model runtime) [:instances id :params %])
+                xyz #(parameter :xyz)
+                history #(get-in (model runtime) [:control :edit-history])]
+            (packet! [0x92 9 127])
+            (is (= :xyz-pads (:layout (overlay))))
+            (is (= [0 1 2] (:coordinates (overlay))))
+            (press! 13)
+            (present!)
+            (press! 13)
+            (is (= [0 1 2] (:coordinates (overlay))))
+            (lift! 13)
+            (packet! [0x92 10 127])
+            (let [level (parameter :level)]
+              (packet! [0xb2 20 1])
+              (is (> (parameter :level) level)))
+            (packet! [0x82 10 0])
+            (is (= :xyz-pads (:layout (overlay))))
+            (let [prior-cursor (:cursor (history))]
+              (press! 13)
+              (is (= [-14 15 2] (:coordinates (overlay))))
+              (packet! [0xb2 19 63])
+              (is (= [-14 15 7] (:coordinates (overlay))))
+              (packet! [0xb2 19 127])
+              (is (== 6 (peek (:coordinates (overlay)))))
+              (press! 14)
+              (is (= [-14 15 6.0] (:coordinates (overlay))))
+              (lift! 14)
+              (present!)
+              (press! 14)
+              (is (= [7 -6 6.0] (:coordinates (overlay))))
+              (is (= [0 1 2] (xyz)))
+              (is (= prior-cursor (:cursor (history))))
+              (packet! [0x82 9 0])
+              (is (nil? (overlay)))
+              (is (= [7 -6 6.0] (xyz)))
+              (is (= #{id} (set (keys (:instances (model runtime))))))
+              (present!)
+              (press! 14)
+              (lift! 14)
+              (lift! 13)
+              (is (nil? (get-in (session/snapshot device) [:local :pad-overlay-generation])))
+              (let [{:keys [cursor nodes open]} (history)
+                    {before :before after :after parent :parent :keys [target]} (get nodes cursor)
+                    listener (access/listener-handler (studio/handler runtime) {})
+                    {:keys [current-id position] :as view} (studio-history listener)
+                    by-id (into {} (map (juxt :id identity) (:nodes view)))
+                    [runtime-id _ epoch] (:identity view)
+                    [http-status undo] (post runtime listener "/api/command"
+                                            {:op :history/undo :runtime-id runtime-id :expected-epoch epoch
+                                             :expected-cursor current-id :expected-history-position position})]
+                (is (= [:instance-param id :xyz] target))
+                (is (= prior-cursor parent))
+                (is (= [[0 1 2] [7 -6 6.0]] [before after]))
+                (is (empty? open))
+                (is (map? (persistence/freeze (model runtime))))
+                (is (nil? (:target-unavailable-reason (by-id cursor))))
+                (is (nil? (:unavailable-reason (by-id prior-cursor))))
+                (is (= [200 :accepted prior-cursor] [http-status (:status undo) (:history-cursor undo)]))
+                (is (= [0 1 2] (xyz)))))
+            (is (empty? (:errors (session/snapshot device)))))
+          (finally (show/stop! runtime)))))))
+
+(deftest push-3-xyz-honors-integer-components-on-pads-and-turns
+  (doseq [[authored-step step increment] [[nil nil 1] [2 nil 2] [2 3 3]]]
+    (let [schema-path [:registry :effects :ember :params :xyz :component-schemas]
+          axes [{:type :integer :bounds [0 10]}
+                {:type :integer :bounds [-3 4]}
+                (cond-> {:type :integer :bounds [0.2 10.8]} authored-step (assoc :step authored-step))]
+          runtime (show/create-runtime {:model (assoc-in (xyz-model) schema-path axes) :workspace-options nil})]
+      (try
+        (let [id (:instance-id (submit! runtime {:op :cue/launch :cue-id :ember}))
+              {:keys [device packet! present! press! lift! overlay]}
+              (ratio-pad-session runtime :poly-aftertouch {[2 5] 13}
+                                 {:encoder-bindings {:period (cond-> {:param :xyz} step (assoc :step step))}})
+              coords #(:coordinates (overlay))
+              selection (push-xyz/open-encoder (model runtime) id :xyz [[2 5]])
+              command {:instance-id id :param :xyz :expected-value [0 1 2] :xyz-basis (:basis selection)}]
+          (doseq [delta [Double/NaN Double/POSITIVE_INFINITY Double/NEGATIVE_INFINITY]]
+            (is (= selection (:state (push-xyz/edit-encoder selection {:type :encoder :delta delta})))))
+          (is (= (update selection :draft assoc 2 (+ 2 increment))
+                 (:state (push-xyz/edit-encoder selection {:type :encoder :delta 1 :step step :fine? true}))))
+          (is (push-xyz/admissible? (model runtime) (assoc command :value [3 2 1])))
+          (is (not (push-xyz/admissible? (model runtime) (assoc command :value [3.5 2 1]))))
+          (packet! [0x92 9 127])
+          (present!)
+          (press! 13)
+          (lift! 13)
+          (is (= [3 2 2] (coords)))
+          (packet! [0xb2 19 1])
+          (is (= [3 2 (+ 2 increment)] (coords)))
+          (packet! [0xb2 19 63])
+          (is (= [3 2 10] (coords)))
+          (packet! [0xb2 19 127])
+          (is (= [3 2 (- 10 increment)] (coords)))
+          (packet! [0xb2 19 65])
+          (is (= [3 2 1] (coords)))
+          (packet! [0x82 9 0])
+          (is (= [3 2 1] (get-in (model runtime) [:instances id :params :xyz])))
+          (is (empty? (:errors (session/snapshot device)))))
+        (finally (show/stop! runtime))))))
+
+(deftest push-3-xyz-lift-refuses-to-overwrite-a-queued-edit
+  (let [runtime (show/create-runtime {:model (xyz-model) :workspace-options nil})]
+    (try
+      (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
+            {:keys [device packet! press! lift! present!]}
+            (ratio-pad-session runtime :poly-aftertouch {[7 0] 14}
+                               {:encoder-bindings {:period {:param :xyz}}})
+            value [1 2 3]]
+        (packet! [0x92 9 127])
+        (present!)
+        (press! 14)
+        (lift! 14)
+        (let [other (show/submit! runtime {:op :param/set :instance-id id :param :xyz :value value})]
+          (packet! [0x82 9 0])
+          (is (= :accepted (:status @other)))
+          (is (= value (get-in (model runtime) [:instances id :params :xyz])))
+          (is (nil? (get-in (model runtime) [:control :edit-history :cursor])))
+          (is (every? #(not= :history/set-vector (:op %))
+                      (map :command (vals (get-in (model runtime) [:control :history])))))
+          (is (empty? (:errors (session/snapshot device))))))
+      (finally (show/stop! runtime)))))
+
+(deftest push-3-browser-receipt-restores-the-cue-grid-after-xyz-lift
+  (let [runtime (show/create-runtime {:model (xyz-model) :workspace-options nil})
+        captures {:open! (constantly :browser) :capture! (fn [_ view] view) :close! (constantly nil)}
+        sink {:open! (constantly :display) :render! (fn [_ _]) :close! (constantly nil)}
+        await (fn [device predicate]
+                (let [deadline (+ (System/nanoTime) 3000000000)]
+                  (loop []
+                    ;; The asynchronous display writes a mailbox. With the test
+                    ;; scheduler disabled, an explicit refresh consumes it.
+                    (session/refresh! device)
+                    (cond (predicate) true
+                          (< (System/nanoTime) deadline) (do (Thread/sleep 5) (recur))
+                          :else false))))]
+    (try
+      (submit! runtime {:op :cue/launch :cue-id :ember})
+      (with-redefs [display/process-capture (constantly captures)]
+        (let [transport (show/push-browser-display runtime {:device :push-3 :sink sink :presentation-receipts? true})
+              {:keys [device packet! press! lift!]}
+              (ratio-pad-session runtime :poly-aftertouch {[1 0] 14}
+                                 {:encoder-bindings {:period {:param :xyz}} :display transport})
+              local #(:local (session/snapshot device))]
+          (packet! [0x92 9 127])
+          (is (await device #(= :xyz-pads (get-in (local) [:pad-overlay-presented :layout]))))
+          (packet! [0x82 9 0])
+          (is (await device #(nil? (:pad-overlay-generation (local)))))
+          (press! 14)
+          (lift! 14)
+          (is (some #(= :merlot (:cue-id %)) (vals (:instances (model runtime)))))))
+      (finally (show/stop! runtime)))))
 
 (deftest push-3-free-ratios-include-the-current-value-at-a-bounded-grid-position
   (let [runtime (show/create-runtime {:model (fixture-model) :workspace-options nil})]

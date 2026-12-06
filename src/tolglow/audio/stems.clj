@@ -406,11 +406,13 @@
   Input: {:blocks {stem-id mono-samples} :sample-rate Hz :started-at-ms
   capture time of the first sample :received-at-ms boundary arrival time
   :clock optional {:time-ms :beat :bpm :playing?}}. All blocks have the same
-  length. A gap, overlap or sample-rate change restarts filters and detectors
-  rather than inventing onsets. :features maps each stem id to its level,
+  length. A gap, overlap, explicit :discontinuity? or sample-rate change restarts
+  filters and detectors. :features maps each stem id to its level,
   envelope, peak and onset counters. Each :audio/onset event carries the hop
-  start time, its stem, flux, gate and, with a clock, its beat."
-  [state {:keys [blocks sample-rate started-at-ms received-at-ms clock]}]
+  start time, its stem, flux, gate and, with a clock, its beat. For
+  :sample-clock :device, each hop uses the corrected start of the block it
+  began in, even when it finishes in a later block."
+  [state {:keys [blocks sample-rate started-at-ms received-at-ms sample-clock clock discontinuity?]}]
   (when-not (and (= 1 (:version state)) (map? blocks) (finite? sample-rate) (<= 8000 sample-rate 192000)
                  (finite? started-at-ms) (<= 0 started-at-ms) (finite? received-at-ms))
     (fail! "Stem block requires state, per-stem samples, sample rate and timestamps" {}))
@@ -423,7 +425,8 @@
             (fail! "Every stem block must contain the same number of samples" {}))
         tolerance (/ 500.0 sample-rate)
         discontinuity? (and (:sample-rate state)
-                            (or (not= (double sample-rate) (double (:sample-rate state)))
+                            (or discontinuity?
+                                (not= (double sample-rate) (double (:sample-rate state)))
                                 (> (Math/abs (double (- started-at-ms (:last-end-ms state)))) tolerance)))
         state (if (or (nil? (:sample-rate state)) discontinuity?)
                 (initialize state (double sample-rate) started-at-ms) state)
@@ -445,7 +448,10 @@
         scratches (mapv #(double-array (:scratch %)) (:stems state))
         attacks (mapv #(one-pole (:attack-ms %) rate) specs)
         releases (mapv #(one-pole (:release-ms %) rate) specs)
-        ms-at (fn [i] (+ (:origin-ms state) (* 1000.0 (/ (double i) rate))))
+        ms-at (fn [offset]
+                (if (= :device sample-clock)
+                  (+ started-at-ms (* 1000.0 (/ (double offset) rate)))
+                  (+ (:origin-ms state) (* 1000.0 (/ (double (+ index offset)) rate)))))
         [stems window hop-n hop-start hop-start-index events]
         (loop [offset 0 stems (mapv #(assoc % :block-peak 0.0) (:stems state)) window (:window state [])
                hop-n (long (:hop-n state)) hop-start (:hop-start state) hop-start-index (:hop-start-index state 0) events []]
@@ -453,7 +459,7 @@
             [stems window hop-n hop-start hop-start-index events]
             (let [end (min n (+ offset (- hop-samples hop-n)))
                   [hop-start hop-start-index] (if hop-start [hop-start hop-start-index]
-                                                  [(ms-at (+ index offset)) (+ index offset)])
+                                                  [(ms-at offset) (+ index offset)])
                   stems (mapv (fn [i stem]
                                 (let [^doubles ring (rings i) ^doubles input (inputs i)]
                                   (loop [k (long offset)]

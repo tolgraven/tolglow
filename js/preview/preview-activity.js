@@ -3,16 +3,25 @@
 export class PreviewActivity {
   constructor(canvas, changed, doc = document, win = window) {
     this.focused = doc.hasFocus(); this.visibleDocument = !doc.hidden;
-    this.external = false; this.externalOwners = new Set(); this.inViewport = false; this.pageActive = true; this.active = false;
+    this.externalOwners = new Set(); this.inViewport = false; this.pageActive = true; this.active = false;
     this.abort = new AbortController();
     const signal = this.abort.signal;
     const refresh = () => {
-      const active = this.pageActive && (this.external || (this.inViewport && this.visibleDocument && this.focused));
+      const roomWindow = this.externalOwners.has('room-window');
+      const visibleCanvas = this.inViewport && this.visibleDocument && (this.focused || roomWindow);
+      const externalOutput = this.externalOwners.size > (roomWindow ? 1 : 0);
+      const active = this.pageActive && (visibleCanvas || externalOutput);
       if (active === this.active) return;
       this.active = active;
       // The Studio leases server-side fields on exactly the same gates as the GPU.
       canvas.dispatchEvent?.(new CustomEvent('tolglow-preview-activity', {detail: active}));
       changed(active);
+    };
+    this.inheritLeases = ({externalOwners, pageActive}) => {
+      if (signal.aborted) return;
+      this.externalOwners = new Set(externalOwners);
+      this.pageActive = pageActive;
+      refresh();
     };
     canvas.addEventListener?.('tolglow-preview-external', event => {
       if (event.detail && typeof event.detail === 'object') {
@@ -20,7 +29,6 @@ export class PreviewActivity {
         if (active) this.externalOwners.add(owner); else this.externalOwners.delete(owner);
       } else if (event.detail === true) this.externalOwners.add('pip');
       else this.externalOwners.delete('pip');
-      this.external = this.externalOwners.size > 0;
       refresh();
     }, {signal});
     const focus = value => {this.focused = value; refresh();};

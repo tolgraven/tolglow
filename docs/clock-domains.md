@@ -99,6 +99,10 @@ host time for a show that has never stopped.
   use. The play frame loses nothing, because that interval was stopped time.
   Observation of delivered light keeps the host clock and, like the rolling
   statistics, counts only intervals that began playing.
+- **HDR rendering.** The running-cues pause look keeps applying standalone or
+  conductor HDR at the held show time. Ambient lighting, blackout, master
+  zero and calibration take precedence. Operator changes such as moving the
+  master fader still apply immediately while stopped.
 - **Output response.** A transport stop no longer bypasses the response. On
   the stop frame it advances over the last playing interval, then stands still,
   and play continues from that level with no jump on either edge. Blackout,
@@ -192,11 +196,18 @@ before merging a discontinuous captured clock, once per source/epoch/backwards
 transition. A selected external source that has not supplied a clock pauses local
 musical progress until its first capture arrives.
 
-A backward beat with the same source is also a discontinuity. A forward seek
-needs the source to change its epoch or explicitly signal that event; a large
-number alone cannot tell whether time genuinely elapsed. The host should invoke
-rebasing before composition, modulation, routing and engine advancement so none
-sees a mixture of old anchors and new global beat.
+A backward beat rebases local anchors and fences output presentation. On the
+same source and epoch, a correction of at most `subscribers/phase-tolerance`
+(1/4 beat) keeps the musical targets of scheduled `:grid` and `:at` events,
+pending grid cue launches and a scheduled Room apply. They fire once when the
+transport reaches their targets (#936). A larger backward jump or an explicit
+source or epoch change re-quantizes `:grid` events and marks pending launches
+and applies as missed. A forward seek needs an epoch change or an explicit
+signal from the source. When tempo-only Link falls back to the local clock, a
+short forward step still fires the scheduler events it crosses. Pending grid
+launches, the Room apply and output presentation still see the clock change.
+The host applies the rebase before composition, modulation, routing and engine
+advancement.
 
 An ordinary delayed frame still follows each subsystem's bounded catch-up policy.
 For example, modulation preserves every missed random sample within its explicit

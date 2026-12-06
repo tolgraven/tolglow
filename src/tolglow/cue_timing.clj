@@ -29,7 +29,7 @@
   (quantization/receipt (get-in model state-path) id))
 
 (defn pending [model]
-  (mapv #(update % :due-beat double) (quantization/pending (get-in model state-path))))
+  (mapv #(update % :due-beat quantization/beat-double) (quantization/pending (get-in model state-path))))
 
 (defn scheduled-commands
   "The launch commands waiting for their grid boundary, in intake order, so
@@ -161,6 +161,22 @@
       {:model model :ack {:command-id command-id :status :rejected
                           :reason (or target-error :unknown-intent)}})))
 
+(defn withdraw
+  "Cancel a pending launch under the queue's current clock, for a host that
+  no longer wants it, such as a cancelled or stale staged cue. Anything but
+  a pending launch is left as it is."
+  [model command-id reason]
+  (let [owner (get-in model (conj path :owner))]
+    (if (and owner (= :pending (:status (receipt model command-id))))
+      (:model (cancel model owner {:command-id command-id :reason reason}))
+      model)))
+
+(defn queued-command
+  "The launch command admitted under a command ID, pending or remembered."
+  [model command-id]
+  (let [state (get-in model state-path)]
+    (get-in (or (get-in state [:pending command-id]) (get-in state [:history command-id])) [:request :command])))
+
 (defn cancel-owned
   "Cancel a source's pending launch, or release its exact fired hold."
   [model identity time-ms {:keys [launch-command-id reason source] :as request} apply-command]
@@ -203,14 +219,18 @@
 
 (defn advance [model identity time-ms leases apply-command]
   (let [model (sync-clock model identity)
-        state (get-in model state-path)]
-    (if (seq (:pending state))
-      (let [model (reduce (fn [model {:keys [command-id mode requested-at source]}]
+        state (get-in model state-path)
+        pending (:pending state)]
+    (if (seq pending)
+      (let [;; Only held launches need the ordered projection for lease expiry.
+            lease-candidates (when (some #(= :held (get-in % [:receipt :mode])) (vals pending))
+                               (quantization/pending state))
+            model (reduce (fn [model {:keys [command-id mode requested-at source]}]
                             (if (and (= :held mode) (web-source? source)
                                      (> (- time-ms (get leases (:session-id source) (:time-ms requested-at))) held-lease-ms))
                               (:model (cancel model identity {:command-id command-id :reason :lease-expired}))
                               model))
-                          model (quantization/pending state))
+                          model lease-candidates)
             state (get-in model state-path)
             clock (clock model state time-ms)
             {:keys [state due]} (quantization/tick state clock)]

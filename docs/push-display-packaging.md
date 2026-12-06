@@ -174,6 +174,12 @@ Choose the MIDI input and output of the device’s User port from the port list.
 
 The offscreen page renders the same CSS parameter widgets, waveform and history views, page grid, simulator and rig controls as Push 2. Bind captured buttons to `:display/parameters`, `:display/pages`, `:display/simulator`, `:display/rig` and `:display/camera` as needed. The bindable actions use the capture’s actual IDs. The display view follows the instance selected by a User Mode or MPE pad. Choosing a different lens or display does not launch a cue. A frame repeatedly sent to USB uses the last packed raster. Only the scheduled display worker asks the browser for new visuals.
 
+### XYZ pad chooser
+
+In Poly or Mono Aftertouch, enable `:cue-variation-pads? true` with a captured `:variation/cycle` button and a display configured with `:presentation-receipts? true`. Bind a captured encoder and its touch to an authored `:vector` parameter with `:size 3` and bounded XYZ components. Bounds can come from the whole vector or each `:component-schemas` entry. Component ranges are limited by the vector's bounds when both are declared. Use the pad chooser on encoders outside a configured `:vector-encoders` takeover.
+
+Touch the encoder to open the chooser once the grid is free. Columns set X, rows set Y, and turning the held encoder adjusts Z within its range. Pad presses apply to the draft after the display confirms the current frame. Lift the encoder to write the three coordinates as one operator-history edit and return to the cue grid. An external write to the vector or a change to the captured cue definition invalidates the draft. Studio's operator history can undo the edit in one step.
+
 ### Display start and refresh rate
 
 Afterglow keeps one libusb context for the whole process. Creating it runs `libusb_init`, which scans every attached USB device. On the qualification Mac (M4 Pro, macOS, libusb 1.0.30) the scan stalled on unrelated hubs and drives and took 25.0 s. macOS cannot skip the scan. Once the context exists, later opens reuse it: listing took 0.81 ms and inspecting the Push took 0.90 ms. [Issue #704](https://github.com/tolgraven/tolglow/issues/704)

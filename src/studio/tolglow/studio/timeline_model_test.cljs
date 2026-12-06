@@ -1,7 +1,8 @@
 (ns tolglow.studio.timeline-model-test
   (:require [cljs.test :refer-macros [deftest is testing]]
             [clojure.string :as str]
-            [tolglow.studio.timeline-model :as model]))
+            [tolglow.studio.timeline-model :as model]
+            [tolglow.transit :as transit]))
 
 (def window {:bars 8 :past-beats 32.0 :future-beats 32.0 :from-beat 60.0 :to-beat 140.0})
 
@@ -96,6 +97,22 @@
     (is (nil? (model/position nil 0)))
     (is (nil? (model/accept nil {:time-ms 5} 0)))))
 
+(deftest transport-transitions-at-the-same-beat-and-timestamp
+  (let [initial (model/accept nil (sample 10 1000) 5000)
+        moving-sample (sample 10.4 1200)
+        moving (model/accept initial moving-sample 5200)]
+    (is (close? 10.1 (model/position moving 5250)))
+    (is (identical? moving (model/accept moving moving-sample 5250)))
+    (doseq [changed [(assoc moving-sample :playing? false)
+                     (assoc moving-sample :epoch 2)]]
+      (let [next (model/accept moving changed 5250)]
+        (is (= changed (:sample next)))
+        (is (= 10.4 (model/position next 5250) (model/position next 5300)))))
+    (let [stopped (model/accept moving (assoc moving-sample :playing? false) 5250)
+          resumed (model/accept stopped moving-sample 5260)]
+      (is (= moving-sample (:sample resumed)))
+      (is (= 10.4 (model/position resumed 5260))))))
+
 (deftest grid-density-follows-pixel-spacing
   (let [lines [{:beat 60.0 :kind :bar :bar 15} {:beat 61.0 :kind :beat} {:beat 62.0 :kind :beat}
                {:beat 63.0 :kind :beat} {:beat 64.0 :kind :phrase :bar 16 :phrase 4}]
@@ -124,6 +141,20 @@
     (is (= (range -192 210 16) (map :phrase sparse)))
     (is (= (filter :label? all) (filter :label? sparse)))))
 
+(deftest exact-transport-meter-spaces-ruler-marks-after-transit
+  (let [meter (transit/decode
+               "[\"^ \",\"~:beats-per-bar\",[\"~#tolglow/ratio.v1\",[\"7\",\"2\"]],\"~:bars-per-phrase\",3]")
+        lines (mapv (fn [phrase]
+                      {:beat (* 10.5 phrase) :kind :phrase :bar (* 3 phrase) :phrase phrase})
+                    (range 248 273))
+        marks (model/grid-marks lines {:ppb (/ 4 10.5)} meter)]
+    (is (transit/fraction? (:beats-per-bar meter)))
+    (is (= (range 248 273 2) (map :phrase marks)))
+    (is (= [256 272] (map :phrase (filter :label? marks))))
+    (is (= [256] (map :phrase (filter :phrase-label? marks))))
+    (is (= {:phrases 256} (model/zoom {:phrases 128} meter :out)))
+    (is (= {:phrases 128} (model/zoom {:phrases 256} meter :in)))))
+
 (deftest events-are-touch-targets-centred-on-their-beat
   (let [scale (model/scale 960 window)
         box (model/event-box scale 60.0 {:event-id "drop" :key "pending/drop/0" :beat 100.0 :title "Drop"})]
@@ -141,8 +172,16 @@
     (testing "a quarter-beat ramp is still a 44 px target, and its drawn span stays true"
       (is (= [540 584 3.75] ((juxt :left :right :span) (model/ramp-box scale 60.0 (assoc ramp :end-beat 96.25))))))
     (testing "a stopped ramp ends where it was cancelled"
-      (is (= [540 660 120] ((juxt :left :right :span)
-                            (model/ramp-box scale 60.0 (assoc ramp :state :cancelled :stopped-beat 104.0))))))))
+      (is (= [540 660 120 0.5] ((juxt :left :right :span :shape-progress)
+                                (model/ramp-box scale 60.0 (assoc ramp :state :cancelled :stopped-beat 104.0))))))
+    (testing "a missing stop uses the planned span, and stops outside it are clamped"
+      (let [stopped (assoc ramp :state :cancelled)
+            progress (fn [item] (:shape-progress (model/ramp-box scale 60.0 item)))]
+        (is (= 0 (progress (assoc stopped :stopped-beat 90))))
+        (is (= 1 (progress (assoc stopped :stopped-beat 120))))
+        (is (= 1 (progress stopped)))
+        (is (= 0 (progress (assoc ramp :end-beat 96))))
+        (is (nil? (model/ramp-box scale 60.0 (dissoc ramp :start-beat))))))))
 
 (defn- box [id left right & {:as extra}]
   (merge {:event-id id :key id :left left :right right} extra))
@@ -217,16 +256,27 @@
     (is (= [190 234] ((juxt :left :right) second-group)))))
 
 (deftest ramp-curves-are-drawn-from-the-projected-easing-samples
-  (let [shape [0 0.125 0.5 0.875 1]]
-    (is (= "0,1.0000 1,0.8750 2,0.5000 3,0.1250 4,0.0000" (model/curve-points shape false)))
-    (is (= "0,0.0000 1,0.1250 2,0.5000 3,0.8750 4,1.0000" (model/curve-points shape true))
+  (let [shape [0 0.125 0.5 0.875 1]
+        points (fn [shape falling?] (:points (model/curve-path shape falling? 1 nil)))]
+    (is (= "0,1.0000 1,0.8750 2,0.5000 3,0.1250 4,0.0000" (points shape false)))
+    (is (= "0,0.0000 1,0.1250 2,0.5000 3,0.8750 4,1.0000" (points shape true))
         "a falling ramp is the same curve mirrored")
-    (is (str/includes? (model/curve-points [0 1.4 1] false) "1,-0.1000") "spring overshoot is kept, clipped to the box")
-    (is (nil? (model/curve-points nil false)))
-    (is (nil? (model/curve-points [0 nil 1] false))))
+    (is (str/includes? (points [0 1.4 1] false) "1,-0.1000") "spring overshoot is kept, clipped to the box")
+    (is (nil? (points nil false)))
+    (is (nil? (points [0 nil 1] false))))
   (is (true? (model/falling? {:from 0.8 :to 0.2})))
   (is (false? (model/falling? {:from 0.2 :to 0.8})))
   (is (false? (model/falling? {:from [1 0 0] :to [0 1 0]})) "colours have no direction; the curve rises"))
+
+(deftest cancelled-ramp-curves-end-at-the-elapsed-progress-and-level
+  (is (= {:end-x 1 :points "0,1.0000 1,0.7500"}
+         (model/curve-path [0 0.25 0.5 0.75 1] false 0.25 nil)))
+  (let [shape [0 0.0625 0.25 0.5625 1]]
+    (is (= {:end-x 1.5 :points "0,1.0000 1,0.9375 1.5,0.8438"}
+           (model/curve-path shape false 0.375 nil)) "older history interpolates between the projected samples")
+    (is (= {:end-x 1.5 :points "0,0.0000 1,0.0625 1.5,0.1406"}
+           (model/curve-path shape true 0.375 0.140625)) "the owner can supply an exact stop level between samples")
+    (is (nil? (model/curve-path shape false 0 0)))))
 
 (deftest sections-and-audio-columns-map-to-screen-pixels
   (let [scale (model/scale 960 window)]
@@ -282,3 +332,12 @@
       (is (= "Cancel event" (model/action-label (assoc ramp :state :pending))))
       (is (nil? (model/action-label stopped)))
       (is (nil? (model/action-label (assoc pending :cancellable? false)))))))
+
+(deftest recording-columns-are-clipped-on-the-future-half
+  (let [grid {:origin-beat 0 :beats-per-bin 1 :from-beat 10.2 :to-beat 12.4}
+        scale {:ppb 10 :centre 50 :width 100}
+        box #(model/recording-rect % [-1 1 0.3 0.2 0.1 0.0] grid 10.5 scale 42)]
+    (is (= [50 5 1 40] (box 10)))
+    (is (= [55 10 1 40] (box 11)))
+    (is (< (js/Math.abs (- 4 (second (box 12)))) 0.00001))
+    (is (nil? (box 13)))))

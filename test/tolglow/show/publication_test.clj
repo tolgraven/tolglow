@@ -19,6 +19,7 @@
             [tolglow.show :as show]
             [tolglow.show.programs :as programs]
             [tolglow.show.scene-draft :as scene-draft]
+            [tolglow.showcase :as showcase]
             [tolglow.surface.link :as surface])
   (:import [java.util.concurrent CountDownLatch TimeUnit]))
 
@@ -200,6 +201,35 @@
         (is (empty? @(:held-messages (:rt s)))))
       (finally (show/stop! (:rt s))))))
 
+(deftest showcase-cleanup-waits-for-a-held-cue-protection-change
+  (let [{:keys [rt] :as s} (show true)
+        timeline {:id :publication-before-stop :bpm 120 :meter showcase/meter :length {:bar 2}
+                  :events [{:at {:bar 0} :op :cue/launch :cue-id :probe}]}]
+    (try
+      (let [player (showcase/play! rt {:timeline timeline :origin 0.0})]
+        (tick! s 0)
+        (let [instance-id (:id (some #(when (= :probe (:cue-id %)) %) (vals (:instances (model s)))))
+              publication (show/submit! rt :definition
+                                        {:kind :cues :source {:adapter :repl :session-id "operator"}
+                                         :definition {:id :probe :version 2 :effect-id :probe :operator-only? true}})]
+          (is (some? instance-id))
+          (showcase/stop! rt player)
+          (tick! s 25)
+          (is (nil? (receipt publication)))
+          (is (= 1 (:pending (showcase/status player))))
+          (is (= [:definition :showcase-stop] (mapv :type @(:held-messages rt))))
+          (is (contains? (:instances (model s)) instance-id))
+          (work! s)
+          (tick! s 50)
+          (is (= :accepted (:status (ack publication))))
+          (is (true? (get-in (model s) [:registry :cues :probe :operator-only?])))
+          (is (contains? (:instances (model s)) instance-id))
+          (let [stop (first (:rejected (showcase/status player)))]
+            (is (= :showcase-cleanup-incomplete (:code stop)))
+            (is (= [{:op :instance/end :instance-id instance-id :code :operator-owned}]
+                   (mapv #(select-keys % [:op :instance-id :code]) (:refusals stop)))))))
+      (finally (show/stop! rt)))))
+
 (defn- source-forms
   "The top-level forms of a source file on the classpath, read as data in
   `ns-name` so its auto-resolved keywords resolve."
@@ -231,18 +261,20 @@
    :modulation-bind :independent :modulation-unbind :independent :modulation-hold :independent
    :modulation-resume :independent
    :spatial-cue :dependent :autopilot-authored :dependent :lighting-scene :dependent :video-mapping :dependent
-   :personality :dependent :event-subscriber :dependent :venue-surface :dependent :fog-calibration :dependent
+   :personality :dependent :signal-tracks :dependent :event-subscriber :dependent :venue-surface :dependent :fog-calibration :dependent
    :photometry :dependent :calibration :dependent :patch-save :dependent :patch-enabled :dependent
    :definition :dependent :material-edit :dependent :agent-cue :dependent :rig :dependent :fixture-patch :dependent
    :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-run :dependent
-   :composition-stop :dependent :response :dependent :response-release :dependent :response-delete :dependent
+   :composition-stop :dependent :showcase-stop :dependent
+   :response :dependent :response-release :dependent :response-delete :dependent
    :page-generate :dependent :modulation-start :dependent :waveform :dependent :modulation-stop :dependent
    :aim-path :dependent :modulation-cue :dependent :variable-block :dependent :audio-return-configure :dependent
-   :settings :dependent :auto :dependent :import :dependent})
+   :settings :dependent :auto :dependent :import :dependent :agent-goal :dependent})
 
 (def ^:private independent-ops
   #{:blackout/set :master/set :transport/set :param/set :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select
+    :holds/clear :holds/release-session
     :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set :group/apply :effect-selection/configure :effect-selection/toggle

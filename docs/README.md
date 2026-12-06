@@ -49,11 +49,13 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Event subscribers and musical actions](event-subscribers.md) | Filter registered cues, launch effects on audio or transport events, sequence musical delays and save custom callbacks |
 | [Beat-clock scheduling and ramps](scheduler.md) | Post events ahead on the beat clock, ramp parameters to a target over musical time, cancel, and read the shared schedule projection |
 | [Showcase show](showcase-show.md) | Run, replay and change the showcase venue, its ported and new cues, its recorded 32-bar scheduler timeline and the 16-bar after-hours timeline |
+| [Fixture roles and reference rigs](fixture-roles.md) | Declare what job each fixture does (`back.beam`), the canonical reference rigs and rig.sig, and retarget agent decisions onto them with a report of what cannot map |
 | [2023 gig rig](gig-2023-venue.md) | Load the last real-venue rig: Cameo Thunder Wash 600 RGB/RGBW and 60 W beam types with sources, the corrected patch and its legacy parity check |
 | [Musical timeline](timeline.md) | See fired and upcoming events, ramps, captured audio, sections, the beat grid and level meters around now, in Studio and from the REPL |
 | [Linked knobs](linked-knobs.md) | Map one normalized knob to several typed destinations with per-link range, curve, direction and exact beat-ratio steps; override, conflict and dangling-target rules |
 | [Generated knobs](generated-knobs.md) | Generate, audition in the Room, reroll, edit and keep a playable knob mapping from the running cues, deterministic under a seed and repeatable from its saved recipe |
 | [Event and DMX inspection](studio-event-stream.md) | Committed typed events, actual handler delivery and raw channel data for a selected universe |
+| [Agent observation](agent-observation.md) | What a show-control agent reads: `tolglow-agent-obs/1` snapshots, deltas, profiles and token caps |
 | [Studio state stream](state-stream.md) | Typed show snapshots, acknowledged deltas, backpressure and reconnect |
 | [Codebase survey](codebase-survey.md) | Historical entry points, behavior and coupling |
 | [Branch compatibility](branch-compatibility.md) | Original fork audit and current merged source baseline |
@@ -87,6 +89,8 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [3D rig editor](rig-editor.md) | Draft fixture/truss placement, direct musical aim paths, explicit cue creation and saved-path editing |
 | [Auto show](auto-show.md) | Seeded cue selection on the beat: typed parameter domains and palettes, musical section plans, quiet and strobe contrast, and handing looks to a performer |
 | [Rehearsal with the agent](rehearsal.md) | Recorded club and Push-led concert passages played by one agent through the real show, reviewed for phrasing, repetition, contrast, stops, anchors kept and what varied between takes; a Room-only real-time path |
+| [Signal tracks](signal-tracks.md) | Stem, audio feature, sensor and controller values recorded beside a performance as bounded, content-hashed, beat-addressed tracks with tempo segments; a rehearsal take replays from them alone; kept in full backups, shared only when selected |
+| [Agent decision log](agent-log.md) | One bounded `tolglow-agent-log/1` record per agent decision, written off the caller's thread with content-addressed blobs and scrubbed secrets, and decision replay that reproduces the commands on the same show epoch without a model |
 | [Agent wire form](agent-wire.md) | Normative schemas a model emits, the static structured-output limit count, and the path from a recorded reply through validation and lowering to the show owner |
 | [Energy autopilot](energy-autopilot.md) | Steer brightness and visual activity over musical time, admit and retire cues, and overdrive or whiten nearby fixtures |
 | [Group lighting scenes](group-lighting-scenes.md) | Match unequal fixtures to a common brightness and cap the number and wattage of active sources |
@@ -104,6 +108,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Modulation](modulation.md) | Seeded typed modulation, targeting and holds |
 | [Compound cues and native layers](native-composition.md) | Ordered color, aim and musical transforms, reusable modifier effects and layer opacity |
 | [Effect recipes](effect-recipes.md) | Declarative musical/spatial construction helpers |
+| [Post-effects](post-effects.md) | Colour guard, shading bloom, darkening sparkle and held group blackout |
 | [Shared variable chains](global-variable-blocks.md) | Authoring and tracing global material chains in Studio, the REPL and Ring |
 | [Effect building blocks](effect-blocks.md) | Shader materials, parameter and variable bindings, stage inspection |
 | [Registered signals](signals.md) | Waveform versions, selectors and derivative units |

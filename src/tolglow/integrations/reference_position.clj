@@ -108,7 +108,7 @@
         (revoke state :ambiguous :identity-ambiguous nil))
 
       :else
-      (acquire state (assoc (select-keys match [:position-ms :rate :until-position-ms])
+      (acquire state (assoc (select-keys match [:position-ms :rate :until-position-ms :score])
                             :reference reference :observed-at-ms observed-at-ms)))))
 
 (defn advance
@@ -155,8 +155,13 @@
     (if (= :locked status)
       (let [{:keys [observed-at-ms rate until-position-ms]} sample
             position-ms (project-position sample now-ms)
-            horizon (min (:max-lookahead-ms options) (- (:max-age-ms options) (- now-ms observed-at-ms)))
-            horizon (if until-position-ms (min horizon (/ (- until-position-ms position-ms) rate)) horizon)]
-        (assoc projection :position-ms position-ms :rate rate :observed-at-ms observed-at-ms
-               :lookahead-ms horizon :lookahead-until-ms (+ now-ms horizon)))
+            age-left (- (:max-age-ms options) (- now-ms observed-at-ms))
+            valid-for-ms (if until-position-ms
+                           (min age-left (/ (- until-position-ms position-ms) rate))
+                           age-left)
+            horizon (min valid-for-ms (:max-lookahead-ms options))]
+        (cond-> (assoc projection :position-ms position-ms :rate rate :observed-at-ms observed-at-ms
+                       :score (:score sample) :valid-for-ms valid-for-ms
+                       :lookahead-ms horizon :lookahead-until-ms (+ now-ms horizon))
+          until-position-ms (assoc :until-position-ms until-position-ms)))
       projection)))

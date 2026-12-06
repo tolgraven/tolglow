@@ -99,7 +99,7 @@
  {:pre [(pos-int? offset) (seq (color-layouts color-layout))]}
  ;; Head offsets are fixture-relative, so a strip can span physical universes.
  {:channels (mapv #(update % :offset + (dec offset)) (colors color-layout 1))
-  :x x :y y :z z})
+  :pixel? true :x x :y y :z z})
 
 (defn pos-for-head "Get position for head given bounds, size and index"
  [pixels index start end]

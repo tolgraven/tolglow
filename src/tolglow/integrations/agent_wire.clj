@@ -18,9 +18,7 @@
             [tolglow.event-subscribers :as subscribers]
             [tolglow.integrations.agent :as agent]
             [tolglow.integrations.providers :as providers])
-  (:import [java.nio.charset StandardCharsets]
-           [java.security MessageDigest]
-           [java.util Locale]))
+  (:import [java.util Locale]))
 
 ;; Schemas ------------------------------------------------------------------
 
@@ -234,7 +232,9 @@
   response_format for OpenAI-compatible providers and OpenRouter. config is a
   providers/request config without sampling parameters or tools and with an
   explicit :max-tokens of at least reply-token-floor; several alternatives
-  come in one reply. An optional :effort sets Anthropic output_config.effort."
+  come in one reply. An optional :effort sets Anthropic output_config.effort
+  where the model accepts that level (providers/effort-levels). The request is
+  not streamed unless :stream? is true; read-reply reads either form."
   [config id messages credential]
   (require-within-limits! (if (= id :proposal) :proposer :translation))
   (when (contains? config :tools)
@@ -284,25 +284,45 @@
   (try {:ok? true :value (json/read-str text :key-fn keyword)}
        (catch Exception _ {:ok? false :code :not-json :errors [{:path [] :message "Reply is not one JSON document"}]})))
 
+(defn- streamed-stop
+  "{:stop :category :refusal :done? :error} from a streamed reply's events:
+  the last finish reason for the first choice (Anthropic message_delta with
+  its refusal category, OpenAI finish_reason), any OpenAI refusal text,
+  whether the completion marker arrived and the first stream error."
+  [events]
+  (let [first-choice? #(contains? #{nil 0} (:choice %))
+        finished (last (filter #(and (= :choice/finished (:type %)) (first-choice? %)) events))
+        refusal (->> events (filter #(and (= :refusal/delta (:type %)) (first-choice? %))) (map :text) (apply str))]
+    {:stop (:reason finished) :category (get-in finished [:stop-details :category]) :refusal (not-empty refusal)
+     :done? (boolean (some #(= :done (:type %)) events))
+     :error (:error (first (filter #(= :error (:type %)) events)))}))
+
 (defn read-reply
-  "Turn a providers/invoke! result for a reply request into reply data. A reply
-  cut off at max_tokens (OpenAI finish_reason length) is :truncated, a safety
-  refusal (Anthropic stop_reason refusal, OpenAI content_filter or a message
-  refusal) is :refused and any other stop is :unexpected-stop, each before
-  parsing: such output need not match the schema. Thinking blocks are not
-  reply text. Returns {:ok? true :value} or {:ok? false :code :errors}."
-  [{:keys [ok? text response error]}]
+  "Turn a providers/invoke! result for a reply request into reply data, from a
+  non-streamed :response or a streamed reply's :events. A reply cut off at
+  max_tokens (OpenAI finish_reason length) is :truncated, a safety refusal
+  (Anthropic stop_reason refusal, OpenAI content_filter or a message refusal)
+  is :refused and any other stop is :unexpected-stop, each before parsing:
+  such output need not match the schema. Thinking blocks are not reply text.
+  Returns {:ok? true :value} or {:ok? false :code :errors}."
+  [{:keys [ok? text response events error] :as result}]
   (let [anthropic? (contains? response :stop_reason)
         choice (get-in response [:choices 0])
-        stop (if anthropic? (:stop_reason response) (:finish_reason choice))
-        refusal (get-in choice [:message :refusal])
+        ;; Only a streamed call's result carries :events.
+        streamed (when (contains? result :events) (streamed-stop events))
+        stop (cond streamed (:stop streamed) anthropic? (:stop_reason response) :else (:finish_reason choice))
+        category (if streamed (:category streamed) (get-in response [:stop_details :category]))
+        refusal (if streamed (:refusal streamed) (get-in choice [:message :refusal]))
         refused (fn [detail] {:ok? false :code :refused
                               :errors [{:path [] :message (str "The provider refused the request" (when detail (str ": " detail)))}]})]
     (cond
-      (not ok?) {:ok? false :code :provider-error :errors [{:path [] :message "The provider call failed"}] :error error}
+      (or (not ok?) (and streamed (or (:error streamed) (not (:done? streamed)))))
+      {:ok? false :code :provider-error :errors [{:path [] :message "The provider call failed"}]
+       :error (or error (:error streamed)
+                  (when streamed {:code :truncated-stream :message "The stream ended before its completion marker"}))}
       (#{"max_tokens" "length"} stop)
       {:ok? false :code :truncated :errors [{:path [] :message "The reply stopped at max_tokens before it was complete"}]}
-      (= "refusal" stop) (refused (get-in response [:stop_details :category]))
+      (= "refusal" stop) (refused category)
       (or (= "content_filter" stop) (string? refusal)) (refused refusal)
       (not (#{"end_turn" "stop"} stop))
       {:ok? false :code :unexpected-stop :errors [{:path [] :message (str "The reply ended with stop reason " (pr-str stop))}]}
@@ -416,7 +436,9 @@
                    :as event}]
   (let [[timing-map timing-errors] (lower-timing timing (conj path :timing))
         {:keys [ids categories pick]} select
-        selector (cond-> {:ids ids :pick pick} (seq categories) (assoc :categories categories))
+        ;; The owner reads a present :ids, even an empty one, as "only these":
+        ;; a categories-only selection omits it or it would match nothing.
+        selector (cond-> {:pick pick} (seq ids) (assoc :ids ids) (seq categories) (assoc :categories categories))
         needs-select? (or (selector-ops op) (and (#{"param/set" "param/ramp"} op) (#{"param" "opacity"} target)))
         [value value-errors] (if (#{"param/set" "param/ramp" "instance/opacity" "variable/set"} op)
                                (slot event path) [nil []])
@@ -498,47 +520,234 @@
 
 (defn- source-key [source] (select-keys source [:adapter :session-id]))
 
-(defn pending-digest
-  "A short digest of source's own pending scheduled events (ID, due beat, op)
-  in one committed model, read through the shared schedule projection."
+(defn- own [source entries]
+  (filter #(= (source-key source) (source-key (:source %))) entries))
+
+(defn- own-plan-outcomes [source recent]
+  ;; Schedule history also includes launches refused before they entered the plan.
+  (remove (fn [{:keys [status reason stage]}]
+            (and (= :rejected status) (= :over-budget reason) (= :admission stage)))
+          (own source recent)))
+
+(def ^:private proceeding
+  "Outcome statuses in the schedule's recent list that mean the plan went on:
+  an event fired (a ramp started) or a ramp completed."
+  #{:fired :completed})
+
+(def ^:private withdrawn
+  "Outcome statuses that end an event without it going on: cancelled (by the
+  operator, an override, a takeover or a cancel), missed at a clock
+  discontinuity, or rejected when it fired."
+  #{:cancelled :missed :rejected})
+
+(defn- plan-entry
+  "What a basis keeps of one pending event: its ID, op, anchor, due beat and
+  the action it was posted with (timing spec, target, value)."
+  [entry]
+  (dissoc entry :step :steps :late-beats :posted-beat :source :category :origin))
+
+(defn- comparable
+  "A plan entry as compared between two models. A relative event's due beat
+  moves with every clock rebase, including a Link phase nudge, without its plan
+  changing, so only an absolute event's due beat counts. The owner's timing
+  revision records explicit moves for either anchor. A yield is checked
+  separately as a withdrawal."
+  [entry]
+  (cond-> (dissoc entry :yielded) (not= :absolute (:anchor entry)) (dissoc :due-beat)))
+
+(defn- posting-key [{:keys [event-id posting-id]}] [event-id posting-id])
+
+(defn- ramp-key [entry] (conj (posting-key entry) (:destination entry)))
+
+(defn- outcome-key [outcome] (conj (ramp-key outcome) (:status outcome)))
+
+(defn pending-plan
+  "source's own plan in one committed model, read through the shared schedule
+  projection, each part in event ID order: :upcoming holds a plan-entry per
+  pending event, :ramps the posting identity and destination of each running
+  ramp, and :settled the identity, destination and status of each own outcome
+  already in the recent list. Each new posting gets its own identity even if
+  it reuses an event ID."
   [model source]
-  (let [mine (->> (:upcoming (subscribers/schedule-view model))
-                  (filter #(= (source-key source) (source-key (:source %))))
-                  (map (juxt :event-id :due-beat :op))
-                  (sort-by pr-str) vec)
-        digest (.digest (MessageDigest/getInstance "SHA-256") (.getBytes (pr-str mine) StandardCharsets/UTF_8))]
-    (apply str (map #(format "%02x" (bit-and 0xff %)) (take 8 digest)))))
+  (let [view (subscribers/schedule-view model)]
+    {:upcoming (vec (sort-by (comp str :event-id) (map plan-entry (own source (:upcoming view)))))
+     :ramps (vec (sort-by (comp str first) (map ramp-key (own source (:ramps view)))))
+     :settled (vec (sort-by (comp str first) (distinct (map outcome-key (own-plan-outcomes source (:recent view))))))}))
+
+(defn- history-overflow?
+  "Whether outcomes newer than requested-ms may have left the schedule's
+  recent list: it is full and its oldest retained outcome is not older than
+  the request, so nothing from before the request is left to show the
+  window reached back that far."
+  [recent requested-ms]
+  (and (>= (count recent) subscribers/recent-limit)
+       (let [oldest (:time-ms (first recent))]
+         (or (not (number? oldest)) (not (number? requested-ms)) (>= oldest requested-ms)))))
+
+(defn- own-takeover?
+  "Whether a withdrawn outcome was caused by source's own plan: a ramp
+  superseded by one of its own events (:by an own event ID), or a ramp ended
+  by its own command (:by naming its source: a write to the destination or
+  the end of the destination's instance)."
+  [source own-ids {:keys [status by]}]
+  (and (= :cancelled status)
+       (cond (string? by) (contains? own-ids by)
+             (map? by) (= (source-key source) (source-key (:source by)))
+             :else false)))
+
+(defn- plan-withdrawn? [source own-ids {:keys [status] :as outcome}]
+  (and (withdrawn status) (not (own-takeover? source own-ids outcome))))
+
+(defn- outcome-timing-changed? [{:keys [anchor due-beat timing-revision]} outcome]
+  (or (not= timing-revision (:timing-revision outcome))
+      (and (= :absolute anchor) (some? (:scheduled-due-beat outcome))
+           (not= due-beat (:scheduled-due-beat outcome)))))
+
+(defn plan-changes
+  "How source's plan in model departs from a recorded pending-plan, ignoring
+  the plan simply proceeding. requested-ms is the model time of the request.
+  Returns [{:event-id :change}] in event ID order, with a :reason where the
+  change is not certain.
+
+  - :removed: a recorded event or running ramp destination that is withdrawn
+    (cancelled, overridden, missed, rejected), or a recorded event yielding a
+    target since the basis was taken. An own takeover still counts as progress.
+  - :added: an own posting that started after the request, even if it already
+    finished or reused an earlier event ID.
+  - :changed: a recorded event with an explicit timing move, a changed
+    pending action or a moved absolute due beat.
+  - :unknown: the recent outcomes cannot account for a recorded event or
+    destination. The reason is :history-overflow if outcomes newer than the
+    request may have left the shared 64-entry list, or :no-outcome otherwise.
+
+  The plan proceeding is not a change: an event firing, a ramp starting or
+  completing, an own takeover, and a relative due beat moving with a clock
+  rebase. A launch refused at admission never enters the plan. An own event
+  posted and finished between request and check whose outcome then left the
+  recent list is not seen as :added."
+  [recorded model source requested-ms]
+  (let [view (subscribers/schedule-view model)
+        recent (:recent view)
+        mine (own-plan-outcomes source recent)
+        now (into {} (map (juxt posting-key plan-entry)) (own source (:upcoming view)))
+        running (into #{} (map ramp-key) (own source (:ramps view)))
+        posting-prefix (juxt first second)
+        running-posts (into #{} (map posting-prefix) running)
+        latest (reduce (fn [m {:keys [status destination] :as entry}]
+                         (cond-> m (or (proceeding status) (withdrawn status))
+                           (assoc-in [(posting-key entry) destination] entry)))
+                       {} mine)
+        settled (set (:settled recorded))
+        known (-> #{}
+                  (into (map posting-key) (:upcoming recorded))
+                  (into (map posting-prefix) (:ramps recorded))
+                  (into (map posting-prefix) settled))
+        current-posts (into #{} (concat (keys now) running-posts (keys latest)))
+        own-ids (into #{} (map first) current-posts)
+        overflow? (delay (history-overflow? recent requested-ms))
+        withdrawn? (partial plan-withdrawn? source own-ids)
+        unknown (fn [event-id] {:event-id event-id :change :unknown
+                                :reason (if @overflow? :history-overflow :no-outcome)})]
+    (->> (concat
+          (for [{:keys [event-id] :as entry} (:upcoming recorded)
+                :let [posting (posting-key entry)
+                      pending (now posting)
+                      outcomes (get latest posting)
+                      event-outcome (get outcomes nil)
+                      known-yields (set (:yielded entry))
+                      newly-yielded? #(some (complement known-yields) (:yielded %))]]
+            (cond
+              (and pending (not= (comparable entry) (comparable pending))) {:event-id event-id :change :changed}
+              (or (newly-yielded? pending) (newly-yielded? event-outcome)
+                  (some #(and (not (settled (outcome-key %))) (withdrawn? %)) (vals outcomes))) {:event-id event-id :change :removed}
+              (and event-outcome (outcome-timing-changed? entry event-outcome)) {:event-id event-id :change :changed}
+              ;; A destination's completion cannot stand in for the missing
+              ;; outcome of a ramp that still had every target pending.
+              (and (= :param/ramp (:op entry)) (nil? pending) (nil? event-outcome) @overflow?) (unknown event-id)
+              (or pending (running-posts posting) (seq outcomes)) nil
+              :else (unknown event-id)))
+          (for [[event-id _ destination :as ramp] (:ramps recorded)
+                :when (not (running ramp))
+                :let [outcome (get-in latest [(posting-prefix ramp) destination])]]
+            (cond
+              (withdrawn? outcome) {:event-id event-id :change :removed}
+              outcome nil
+              :else (unknown event-id)))
+          (for [[event-id :as posting] current-posts :when (not (known posting))]
+            {:event-id event-id :change :added}))
+         (remove nil?) distinct (sort-by (comp str :event-id)) vec)))
 
 (defn request-basis
   "The basis the host records for one proposer request, from the committed
   model the observation was frozen from: the observation token sent to the
-  model, that model's revision, the show epoch, the auto session and a digest
-  of source's own pending events (orchestration.md, \"basis\")."
+  model, that model's revision, the show ID and epoch, the auto session, the
+  transport beat, the model time, the source the request is for and that
+  source's own pending plan (pending-plan; orchestration.md, \"basis\")."
   [model source obs]
-  {:obs obs :revision (:revision model) :epoch (:epoch model)
-   :auto-session (get-in model [:auto :state :owner-id])
-   :pending-digest (pending-digest model source)})
+  (let [source (source-key source)]
+    (when-not (and (keyword? (:adapter source)) (some? (:session-id source)))
+      (throw (ex-info "A request basis needs a source with :adapter and :session-id" {:source source})))
+    {:obs obs :revision (:revision model) :show-id (:show-id model) :epoch (:epoch model)
+     :auto-session (get-in model [:auto :state :owner-id])
+     :beat (double (get-in model [:transport :beat] 0))
+     :time-ms (:time-ms model)
+     :source source
+     :pending (pending-plan model source)}))
 
 (defn request-record
   "What the host keeps for a request it sent, keyed by request-id: the basis
-  is taken from here, never from the model's reply."
-  [request-id basis]
-  (when-not (and (string? request-id) (not (str/blank? request-id)) (map? basis))
-    (throw (ex-info "A request record needs a request ID and a basis" {})))
-  {:request-id request-id :basis basis})
+  (with the source it was taken for) is read from here, never from the model's
+  reply. An optional :deadline-beat is the transport beat by which the answer
+  must be arbitrated; it holds while the transport is stopped, since the beat
+  does. The bounded, expiring store of records belongs to the orchestrator
+  (#826)."
+  ([request-id basis] (request-record request-id basis {}))
+  ([request-id basis {:keys [deadline-beat]}]
+   (when-not (and (string? request-id) (not (str/blank? request-id)) (map? basis) (map? (:source basis)))
+     (throw (ex-info "A request record needs a request ID and a basis taken for a source" {})))
+   (when-not (or (nil? deadline-beat)
+                 (and (number? deadline-beat) (Double/isFinite (double deadline-beat)) (not (neg? deadline-beat))))
+     (throw (ex-info "A request deadline is a nonnegative transport beat" {:deadline-beat deadline-beat})))
+   (cond-> {:request-id request-id :basis basis}
+     deadline-beat (assoc :deadline-beat (double deadline-beat)))))
 
 (defn check-basis
-  "Errors when the show moved past a request's basis in a way that matters to
-  its answer: another epoch, another auto session, or source's own pending
-  events changed. Unrelated commands that only bump the show revision do not
-  make a basis stale (orchestration.md); the arbiter guards the window between
-  arbitration and commit with post-proposal!'s expected revision."
-  [record model source]
-  (let [basis (:basis record)
-        now (request-basis model source (:obs basis))]
-    (vec (for [k [:epoch :auto-session :pending-digest] :when (not= (get basis k) (get now k))]
-           {:path [:basis k] :code :stale-basis
-            :message (str "The " (name k) " changed since request " (:request-id record))}))))
+  "Errors when an answer to record can no longer be used against model: the
+  transport reached the record's :deadline-beat (:late), or the show moved past
+  the basis in a way that matters to the answer (:stale-basis): another show or epoch,
+  another auto session, the transport back behind the request's beat by more
+  than a phase nudge (a backward seek or loop wrap, which would otherwise push
+  a deadline out), or a change to the source's own plan (plan-changes). The
+  plan proceeding, unrelated commands that only bump the show revision and
+  forward clock rebases of relative events do not make a basis stale
+  (orchestration.md); the arbiter guards the window between arbitration and
+  commit with post-proposal!'s expected revision. A backward seek that still
+  lands after the request's beat is not detected here; deadlines spanning
+  discontinuities belong to the orchestrator (#826)."
+  [record model]
+  (let [{:keys [source obs] :as basis} (:basis record)
+        id (:request-id record)
+        now (request-basis model source obs)
+        beat (double (get-in model [:transport :beat] 0))
+        deadline (:deadline-beat record)]
+    (vec (concat
+          (when (and deadline (>= beat deadline))
+            [{:path [:deadline-beat] :code :late
+              :message (str "Request " id " was due by beat " deadline "; the transport is at beat " beat)}])
+          (for [k [:show-id :epoch :auto-session] :when (not= (get basis k) (get now k))]
+            {:path [:basis k] :code :stale-basis
+             :message (str "The " (name k) " changed since request " id)})
+          (when (and (:beat basis) (< beat (- (:beat basis) subscribers/phase-tolerance)))
+            [{:path [:basis :beat] :code :stale-basis
+              :message (str "The transport moved back from beat " (:beat basis) " to beat " beat " since request " id)}])
+          (for [{:keys [event-id change reason]} (plan-changes (:pending basis) model source (:time-ms basis))]
+            (cond-> {:path [:basis :pending] :code :stale-basis :event-id event-id :change change
+                     :message (case change
+                                :unknown (str "Own event " (pr-str event-id) " is gone with no outcome"
+                                              (when (= :history-overflow reason) " left in the recent list")
+                                              " since request " id)
+                                (str "Own event " (pr-str event-id) " was " (name change) " since request " id))}
+              reason (assoc :reason reason)))))))
 
 (defn- id-errors [proposals]
   (concat
@@ -592,13 +801,15 @@
       :else [{:path [:proposals i] :message (:message ack)}])))
 
 (defn post-proposal!
-  "Post lowered proposal i's events as one atomic schedule_events batch through
+  "Post lowered proposal i's events as one schedule_events batch through
   dispatch! [tool arguments metadata] (show/dispatch-tool! on a runtime).
   expected-revision is the revision of the snapshot the arbiter checked the
   basis against (check-basis); the owner refuses the batch as :stale-revision
   if any command committed after it. The owner also refuses unknown IDs and
-  passed positions; a refusal gains :errors with the wire path it names. A
-  reply's :command-id names each alternative's command as
+  passed positions; a rejected batch gains :errors with the wire path it
+  names. For a valid batch, :event-ids and :due-beats name the retained
+  events and :refusals names launches dropped at admission. A reply's
+  :command-id names each alternative's command as
   <command-id>/<proposal id>. A proposal without events posts nothing."
   [dispatch! i proposal expected-revision metadata]
   (when-not (and (integer? expected-revision) (not (neg? expected-revision)))
