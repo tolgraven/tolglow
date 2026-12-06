@@ -480,6 +480,16 @@
   [cue-id lane]
   (str "Tolglow run " (display-id cue-id) (when (pos? lane) (str " · " (inc lane)))))
 
+(defn- channel-lanes [record]
+  (for [cue-id (:channel-order record)
+        lane (range (get-in record [:channels cue-id :lanes]))]
+    [cue-id lane]))
+
+(defn lane-track-names
+  "The track names a run sync resolves for its recorded lanes."
+  [record]
+  (into #{} (map #(apply lane-track-name %)) (channel-lanes record)))
+
 (defn group-track-name [group-id] (str "Tolglow group " (display-id group-id)))
 
 (defn clip-name
@@ -619,10 +629,7 @@
                                                                     group-id (assoc :group-track-id group-id))
                                                     {:binds key :cue-id cue-id :lane lane}])
                                (assoc-in [:bindings key] [::ref key])))))
-                     acc (for [cue-id (:channel-order record)
-                               :let [ch (get-in record [:channels cue-id])]
-                               lane (range (:lanes ch))]
-                           [cue-id lane]))
+                     acc (channel-lanes record))
          ;; One Session clip per released take that the Set does not hold yet.
          ;; Run clips do not loop: a played clip steers its run once.
          acc (reduce (fn [acc {:keys [take-id cue-id lane] :as take}]
@@ -717,15 +724,17 @@
   the run and nothing is retried: the next sync inspects the Set and finds a
   clip or track that was written after all by its name.
   An optional :check-current! runs before every companion request and can
-  abort the rest of the plan when its show has been replaced.
+  abort the rest of the plan when its show has been replaced. An optional
+  :check-tracks! receives the inspected Set before any Live writes.
   Returns {:complete? :applied [{:op :status ..}] :tracks :groups :clips
            :problems :set}."
   ([conn record] (sync! conn record {}))
-  ([conn record {:keys [check-current! parameter-layout-binding] :as options}]
+  ([conn record {:keys [check-current! check-tracks! parameter-layout-binding] :as options}]
    (let [request! (fn [op payload]
                     (when check-current! (check-current!))
                     (live/request! conn op payload))
          before (inspect! request! {})
+         _ (when check-tracks! (check-tracks! before))
          plan (mirror-plan before record options)
          run (reduce (fn [{:keys [bindings parameter-layout-id] :as acc} [op payload {:keys [binds] :as meta}]]
                        (let [resolved (resolve-refs payload bindings)

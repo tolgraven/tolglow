@@ -34,19 +34,32 @@ rows. The stream follows the authored rig's pixel budget. A Room without a
 matching sample or with invalid slot metadata displays the ordinary fixture view.
 
 Where OffscreenCanvas workers are available, the one scene implementation runs
-in a worker. The main thread owns OrbitControls, visibility and bitmap display.
-Only one state message and one transferred bitmap may await acknowledgement.
-Intermediate snapshots coalesce to the latest projection. The hardware worker
-can retain two frames total, with a fence per submitted draw. It publishes in
-order after GPU completion. When the show identity, scene and controls stay
-the same, new light and haze samples feed the next draw while the previous
+in a worker. The main thread owns OrbitControls and visibility. Only one state
+message may await acknowledgement. Intermediate snapshots coalesce to the latest
+projection. The hardware worker can retain two frames total, with a fence per
+submitted draw. It publishes in order after GPU completion. After the first
+worker frame the proxy hands the visible canvas to the worker where a Blink
+browser allows it; WebKit keeps the acknowledged path until it is qualified. The worker then presents each completed frame itself and reports it,
+so page-thread work cannot delay the room. It refuses frames from a show the
+page has left and clears the canvas when told the identity changed. Browsers
+without a transferable canvas keep the acknowledged bitmap path, with one
+transferred bitmap awaiting acknowledgement. Both threads sample the display
+rate. In Blink, where worker animation callbacks follow the display, the worker
+uses the higher value. Elsewhere it uses the page's. Video capture requests
+one fenced image at a time. An explicit draw qualifies that request by its
+action ID, and the worker sends the owned image with its presentation report.
+Frame-numbered observations request one owned sample when due and use the
+identity of the fenced image that supplied it. The worker does not wait for
+an observation acknowledgement or copy an image without a request. When the
+show identity, scene and controls stay the same, new light and haze samples
+feed the next draw while the previous
 frame's fence is pending. Scene or control changes drain submitted work before
 applying the new state.
 Pacing includes this GPU wait, since transfer/command submission alone can still
 build a compositor backlog and starve the UI. Bitmaps from an old show/epoch are
-closed without display. The DOM canvas is never transferred, allowing startup
-failure to use the same scene implementation on the main thread before its
-presentation context is acquired. An error after rendering starts retains the
+closed without display. The DOM canvas stays with the page until a worker frame
+exists, allowing startup failure to use the same scene implementation on the
+main thread before presentation is committed. An error after rendering starts retains the
 last image and reports failure; an active worker stall never switches rendering
 onto the main thread. Worker disposal terminates its complete GPU lifetime.
 Capability fallback is not evidence of Safari support or smooth physical-device

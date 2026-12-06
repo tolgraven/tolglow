@@ -124,11 +124,22 @@
   "Average periods of length period (samples) ending at the array end,
   starting offset cycles into the first, resampled to points values."
   [^doubles values period periods offset points]
-  (let [start (- (alength values) (* (+ periods 1) period))]
+  (let [period (double period)
+        periods (long periods)
+        offset (double offset)
+        point-count (double points)
+        start (- (alength values) (* (+ periods 1) period))
+        sample-at (fn ^double [^long k ^double phase]
+                    (ring-sample values (+ start (* period (+ k offset phase)))))]
     (mapv (fn [j]
-            (/ (reduce + (map (fn [k] (ring-sample values (+ start (* period (+ k offset (/ j (double points)))))))
-                              (range periods)))
-               periods))
+            (let [phase (/ (double j) point-count)]
+              ;; The caller supplies at least one period. Start with its
+              ;; sample to preserve the original order of floating-point sums.
+              (/ (loop [k 1 sum (sample-at 0 phase)]
+                   (if (= k periods)
+                     sum
+                     (recur (unchecked-inc k) (+ sum (sample-at k phase)))))
+                 periods)))
           (range points))))
 
 (defn normalize
@@ -159,13 +170,14 @@
         out))))
 
 (defn- difference
-  "Squared difference of the last span samples against those lag earlier."
+  "Squared difference of the last span samples against those lag earlier.
+  The searches bound span and lag by the sample array."
   ^double [^doubles values ^long span ^long lag]
-  (let [end (alength values) start (- end span)]
+  (let [end (alength values) start (unchecked-subtract end span)]
     (loop [j start sum 0.0]
       (if (= j end) sum
-          (let [delta (- (aget values j) (aget values (- j lag)))]
-            (recur (inc j) (+ sum (* delta delta))))))))
+          (let [delta (- (aget values j) (aget values (unchecked-subtract j lag)))]
+            (recur (unchecked-inc j) (+ sum (* delta delta))))))))
 
 (def yin-threshold
   "A dip in the normalised difference below this picks the period; otherwise
@@ -174,32 +186,38 @@
 
 (defn yin
   "Bounded YIN over the last 2 × max-lag samples of values: the cumulative-mean
-  normalised difference d′ for lags 1..max-lag. Returns {:lag fractional
+  normalised difference d′ through the first qualifying dip or max-lag. Returns {:lag fractional
   :aperiodicity d′} for the first local minimum below `yin-threshold` at or
   above min-lag, else the deepest one in range, or nil when values are too
   short. Confidence is 1 − aperiodicity."
   [^doubles values min-lag max-lag]
   (let [min-lag (long (max 2 min-lag)) max-lag (long max-lag)]
     (when (and (< min-lag max-lag) (>= (alength values) (* 2 max-lag)))
-      (let [cmnd (double-array (+ 2 max-lag))]
-        (aset cmnd 0 1.0)
-        (loop [lag 1 total 0.0]
-          (when (<= lag (inc max-lag))
-            (let [d (if (> lag max-lag) (aget cmnd max-lag) (difference values max-lag lag))
-                  total (+ total d)]
-              (when (<= lag max-lag)
-                (aset cmnd lag (if (zero? total) 1.0 (/ (* d lag) total))))
-              (recur (inc lag) total))))
-        (aset cmnd (inc max-lag) (aget cmnd max-lag))
-        (let [dips (filter #(and (<= (aget cmnd %) (aget cmnd (dec %))) (<= (aget cmnd %) (aget cmnd (inc %))))
-                           (range min-lag max-lag))
-              lag (or (first (filter #(< (aget cmnd %) yin-threshold) dips))
-                      (when (seq dips) (apply min-key #(aget cmnd %) dips)))]
-          (when lag
-            (let [left (aget cmnd (dec lag)) center (aget cmnd lag) right (aget cmnd (inc lag))
-                  divisor (* 2.0 (- (+ left right) (* 2.0 center)))
-                  delta (if (zero? divisor) 0.0 (max -0.5 (min 0.5 (/ (- left right) divisor))))]
-              {:lag (+ lag delta) :aperiodicity (max 0.0 (min 1.0 center))})))))))
+      (let [cmnd (double-array (inc max-lag))
+            dip? (fn [lag]
+                   (let [center (aget cmnd lag)]
+                     (and (<= center (aget cmnd (dec lag))) (<= center (aget cmnd (inc lag))))))
+            qualifying-lag
+            (loop [right-lag 1 total 0.0]
+              (when (<= right-lag max-lag)
+                (let [d (difference values max-lag right-lag)
+                      total (+ total d)
+                      center-lag (dec right-lag)]
+                  (aset cmnd right-lag (if (zero? total) 1.0 (/ (* d right-lag) total)))
+                  ;; A dip and its interpolation both need the right neighbour.
+                  (if (and (>= center-lag min-lag)
+                           (< (aget cmnd center-lag) yin-threshold)
+                           (dip? center-lag))
+                    center-lag
+                    (recur (inc right-lag) total)))))
+            lag (or qualifying-lag
+                    (when-let [dips (seq (filter dip? (range min-lag max-lag)))]
+                      (apply min-key #(aget cmnd %) dips)))]
+        (when lag
+          (let [left (aget cmnd (dec lag)) center (aget cmnd lag) right (aget cmnd (inc lag))
+                divisor (* 2.0 (- (+ left right) (* 2.0 center)))
+                delta (if (zero? divisor) 0.0 (max -0.5 (min 0.5 (/ (- left right) divisor))))]
+            {:lag (+ lag delta) :aperiodicity (max 0.0 (min 1.0 center))}))))))
 
 (defn- refine-period
   "Sharpen a coarse period (in samples of values) by the raw difference over

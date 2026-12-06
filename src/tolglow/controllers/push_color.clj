@@ -15,20 +15,19 @@
        :effect-version effect-version :schema schema :value value
        :title (str (or (:name cue) (name cue-id)) " · " (controls/title param schema))})))
 
-(defn- pad-color [{:keys [bounds]} [x y]]
+(defn- pad-hsl [[x y]]
+  (if (zero? y) [0 0 (/ x 7.0)] [(/ x 8.0) 1 (+ 0.14 (* 0.12 y))]))
+
+(defn- bounded-color [{:keys [bounds]} hsl]
   (let [[low high] (or bounds [0 1])
-        low (max 0 low) high (min 1 high)
-        shade (/ x 7.0)
-        rgb (if (zero? y)
-              [shade shade shade]
-              (colors/hsl->rgb [(/ x 8.0) 1 (+ 0.14 (* 0.12 y))]))]
-    (mapv #(max low (min high (+ low (* (- high low) %)))) rgb)))
+        low (max 0 low) high (min 1 high)]
+    (mapv #(max low (min high (+ low (* (- high low) %)))) (colors/hsl->rgb hsl))))
 
 (defn open-encoder [model instance-id param positions]
   (when (seq positions)
     (when-let [{:keys [schema] :as basis} (target-basis model instance-id param)]
-      {:layout :color-pads :basis basis :draft (:value basis) :picks []
-       :cells (mapv (fn [position] {:position position :color (pad-color schema position)})
+      {:layout :color-pads :basis basis :draft (:value basis) :picks [] :voices {}
+       :cells (mapv (fn [position] {:position position :color (bounded-color schema (pad-hsl position))})
                     (sort positions))})))
 
 (defn project [{:keys [basis cells draft picks layout] :as selection} model prior]
@@ -48,14 +47,45 @@
     (into [] (map-indexed (fn [index {:keys [color]}]
                             {:position (/ index divisor) :color color})) picks)))
 
-(defn input [{:keys [basis picks] :as selection} position presented]
+(defn- draft [{:keys [basis picks] :as selection}]
+  (assoc selection :draft (if (= :gradient (get-in basis [:schema :type]))
+                            (gradient picks)
+                            (:color (first picks)))))
+
+(defn- select-pad [{:keys [basis picks voices] :as selection} {:keys [position] :as cell} voice-id]
+  (let [gradient? (= :gradient (get-in basis [:schema :type]))
+        previous (first (keep-indexed (fn [index pick] (when (= position (:position pick)) index)) picks))
+        index (if gradient? (or previous (count picks)) 0)
+        pick (or (get picks previous) (assoc cell :hsl (pad-hsl position)))]
+    (if (and (some? previous) (some #(= previous (:index %)) (vals voices)))
+      selection
+      (-> selection
+          (assoc :picks (if gradient? (assoc picks index pick) [pick])
+                 :voices (cond-> (if gradient? voices {})
+                           voice-id (assoc voice-id {:index index :base-hue (first (:hsl pick))})))
+          draft))))
+
+(defn- move-pad [{:keys [basis] :as selection} {:keys [voice-id axis value]}]
+  (let [{:keys [index base-hue]} (get-in selection [:voices voice-id])]
+    (when (and (some? index) (params/finite-number? value))
+      (let [path [:picks index]
+            hsl (get-in selection (conj path :hsl))
+            next-hsl (case axis
+                       :glide (assoc hsl 0 (mod (+ base-hue (/ (max -1.0 (min 1.0 value)) 16.0)) 1.0))
+                       :slide (assoc hsl 2 (max 0.0 (min 1.0 value)))
+                       hsl)]
+        (-> selection
+            (update-in path assoc :hsl next-hsl :color (bounded-color (:schema basis) next-hsl))
+            draft)))))
+
+(defn input [{:keys [basis] :as selection} {:keys [type position voice-id] :as event} presented]
   (when (= basis (:basis presented))
-    (when-let [cell (some #(when (= position (:position %)) %) (:cells presented))]
-      (let [gradient? (= :gradient (get-in basis [:schema :type]))
-            picks (if gradient?
-                    (if (some #{cell} picks) picks (conj picks cell))
-                    [cell])]
-        {:state (assoc selection :picks picks :draft (if gradient? (gradient picks) (:color cell)))}))))
+    (case type
+      :pad (when-let [cell (some #(when (= position (:position %)) %) (:cells presented))]
+             {:state (select-pad selection cell voice-id)})
+      :pad-axis (when-let [updated (move-pad selection event)] {:state updated})
+      :pad-lift {:state (update selection :voices dissoc voice-id)}
+      nil)))
 
 (defn edit-encoder [{:keys [basis draft] :as selection} {:keys [type control-id]}]
   (case type

@@ -72,6 +72,44 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
     assert.equal(heartbeat.telemetry.activeLights, 8);
     assert.equal(heartbeat.telemetry.programCount, first.programCount, 'A cue launch must not compile a new light-count shader');
 
+    // Block the page thread outright. A worker that waits for the page to show
+    // each bitmap stops after its bounded queue; one that owns the canvas goes on.
+    // Use the same ten-second window as the warm heartbeat. Messages from the
+    // worker arrive after the spin, so compare the canvas submission clocks.
+    const starved = await page.evaluate(async () => {
+      const now = () => performance.timeOrigin + performance.now();
+      const start = now();
+      let end = Infinity, presented = 0, carriedBitmap = false;
+      await new Promise((resolve, reject) => {
+        const listener = ({data}) => {
+          if (data.type !== 'frame') return;
+          if (data.bitmap) carriedBitmap = true;
+          if (!data.presented) return;
+          const submitted = data.telemetry.presentedAtMs;
+          if (submitted >= end) {
+            clearTimeout(timeout);
+            engine.worker.removeEventListener('message', listener);
+            resolve();
+          } else if (submitted >= start) presented++;
+        };
+        engine.worker.addEventListener('message', listener);
+        while (now() < start + 10000) { /* simulate synchronous page work */ }
+        end = now();
+        const timeout = setTimeout(() => {
+          engine.worker.removeEventListener('message', listener);
+          reject(new Error('Worker did not submit a frame after the page resumed'));
+        }, 10000);
+      });
+      const copy = document.createElement('canvas'); copy.width = copy.height = 16;
+      const context = copy.getContext('2d'); context.drawImage(engine.canvas, 0, 0, 16, 16);
+      return {surface: engine.surface, presentation: engine.getTelemetry().presentation, presented, carriedBitmap,
+        lit: context.getImageData(0, 0, 16, 16).data.some((value, i) => i % 4 !== 3 && value > 0)};
+    });
+    assert.equal(starved.surface, true); assert.equal(starved.presentation, 'worker');
+    assert.ok(starved.presented >= 4, `Only ${starved.presented} frames reached the canvas while the page was blocked`);
+    assert.equal(starved.carriedBitmap, false);
+    assert.equal(starved.lit, true, 'the handed-over canvas still reads back as the presented room');
+
     const fenced = await page.evaluate(async () => {
       engine.setLightingMode('interpolate'); engine.pause(); await engine.draw();
       // Change show epoch after a real render starts, while its shader work is
@@ -102,18 +140,50 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
     assert.equal(atmosphere.fog.atmosphere.referencePathM,5);
     assert.equal(atmosphere.fog.atmosphere.fogLevel,.060587);
     assert.ok(Math.abs(atmosphere.fog.massEstimate - 3.5)<.00001);
+    // Alternate two very different images while paused. The first video read
+    // gets the fenced worker image, since the page compositor may still hold
+    // the previous image when the report arrives.
+    const readers = await page.evaluate(async () => {
+      const probe = document.createElement('canvas'); probe.width = probe.height = 8;
+      const context = probe.getContext('2d', {willReadFrequently: true});
+      window.canvasLevel = source => {
+        context.clearRect(0, 0, 8, 8); context.drawImage(source, 0, 0, 8, 8);
+        return context.getImageData(0, 0, 8, 8).data.reduce((sum, value) => sum + value, 0);
+      };
+      const results = [];
+      for (let trial = 0; trial < 6; trial++) {
+        const captured = new Promise(resolve => {engine.canvas.tolglowCaptureVideo = pixels =>
+          resolve({seen: canvasLevel(pixels), owned: pixels instanceof ImageBitmap});});
+        engine.setWorkLight(trial % 2 ? 0 : 1); await engine.draw();
+        const sample = await captured; delete engine.canvas.tolglowCaptureVideo;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        results.push({...sample, settled: canvasLevel(engine.canvas)});
+      }
+      return results;
+    });
+    assert.ok(readers.every((sample, i) => !i || sample.settled !== readers[i - 1].settled),
+      `the alternating images must differ: ${JSON.stringify(readers)}`);
+    assert.deepEqual(readers.map(sample => sample.seen), readers.map(sample => sample.settled),
+      'a capture reader must see the frame it was called for, not the one before it');
+    assert.ok(readers.every(sample => sample.owned), 'video receives each fenced image independently of the compositor canvas');
     const resized = await page.evaluate(async () => {
       engine.canvas.style.width = '480px'; engine.canvas.style.height = '300px'; engine.resize(); await engine.draw();
-      const telemetry = engine.getTelemetry(); const canvas = engine.canvas; engine.dispose();
-      return {telemetry, disposed: engine.disposed, terminated: engine.worker === null,
+      const telemetry = engine.getTelemetry(); const canvas = engine.canvas;
+      await new Promise(resolve => setTimeout(resolve, 250));
+      const shown = canvasLevel(canvas), backing = [canvas.width, canvas.height]; engine.dispose();
+      await new Promise(resolve => setTimeout(resolve, 500));
+      return {telemetry, disposed: engine.disposed, terminated: engine.worker === null, shown, backing, afterDispose: canvasLevel(canvas),
         channelClosed: engine.channel.closed, ownerRemoved: !canvas.tolglowPreview, drawAfterDispose: await engine.draw()};
     });
     const scale = resized.telemetry.renderScale;
     assert.ok(scale >= .5 && scale <= 1);
     assert.deepEqual(resized.telemetry.displayPixels, [480, 300]);
+    assert.deepEqual(resized.backing, [480, 300], 'page-side readers size themselves from the handed-over canvas');
     assert.equal(resized.telemetry.displayRange, 'sdr');
     assert.deepEqual(resized.telemetry.pixels, [Math.round(360 * scale), Math.round(225 * scale)]);
     assert.ok(resized.disposed && resized.terminated && resized.channelClosed && resized.ownerRemoved);
+    assert.ok(resized.shown > 0, 'the room was on the canvas before disposal');
+    assert.equal(resized.afterDispose, 0, 'disposal leaves a blank canvas, not the last room image');
     assert.equal(resized.drawAfterDispose, false);
     assert.deepEqual(errors, []);
 
@@ -182,6 +252,6 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
     });
     assert.deepEqual(sharedFallback, {activity: [true, false, true, false], active: true, ready: true, pipKeepsDrawing: true, stopped: true, disposed: true});
     assert.deepEqual(errors, []);
-    t.diagnostic(JSON.stringify({scope: 'Chromium SwiftShader, not physical GPU/Safari', first, heartbeat, fenced, resized, fallback}));
+    t.diagnostic(JSON.stringify({scope: 'Chromium SwiftShader, not physical GPU/Safari', first, heartbeat, starved, fenced, readers, resized, fallback}));
   } finally {await browser?.close(); await new Promise(resolve => server.close(resolve));}
 });
