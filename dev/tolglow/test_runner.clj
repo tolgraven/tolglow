@@ -52,6 +52,7 @@
     tolglow.agent-observation-test
     tolglow.studio.observation-stream-test
     tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.audio-lfo-knobs-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
+    tolglow.qa.naut-hardware-test tolglow.qa.naut-display-features-test
     tolglow.fixtures.definitions-test tolglow.fixtures.library-test
     tolglow.connections-test tolglow.studio.connections-host-test
     tolglow.studio.output-options-test

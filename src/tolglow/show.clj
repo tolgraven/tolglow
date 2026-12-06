@@ -5930,7 +5930,9 @@
   "Build a Push display transport using Studio's shared reactive components.
   Capture and waveform projection run on the display worker, not the show clock.
   Supply the browser executable and optional injected sink in options.
-  For Push 3 pad variations, set :presentation-receipts? true."
+  For Push 3 pad variations, set :presentation-receipts? true. Projection
+  keeps the device view's metadata, so the presentation receipt and overlay
+  frame identity reach the session in every display mode."
   [runtime options]
   (let [project-parameters (push-parameter-projector)
         pages (volatile! nil)
