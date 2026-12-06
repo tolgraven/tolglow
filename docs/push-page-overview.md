@@ -83,9 +83,19 @@ Lift the encoder to apply the draft as one Studio Undo step and return to the
 cue grid. Pads that were held through the transition must lift before they can
 trigger cues again. The palette uses fixed swatches in Poly and Mono
 Aftertouch. The screen shows the swatch colors. Pad LED messages use the closest
-color in the connection's `:pad-leds :palette`. Per-pad MPE Glide and Slide and
-physical pad, LED and on-device display verification for these palettes remain
-open in [#529](https://github.com/tolgraven/tolglow/issues/529).
+color in the connection's `:pad-leds :palette`.
+
+In MPE User Mode, use the captured `:zone`, `:mpe-note-cells` and fixed encoder
+and button addresses for that mode. The palette uses MPE Glide (per-note pitch
+bend) for fine hue and Slide (CC74) for HSL lightness. Each finger controls its
+picked stop until that pad lifts. Touch the same stop again to continue from its
+draft color. In MPE mode, palette LEDs require the separate captured
+`:layout :pads` map. [Ableton Push 3 manual](https://www.ableton.com/en/push/manual/) ·
+[MIDI Polyphonic Expression](https://midi.org/midi-ci-profile-for-midi-polyphonic-expression)
+
+The software replay uses synthetic MIDI. Device motion direction, actual
+channel and note addresses, LEDs and on-device display verification remain
+tracked in [#529](https://github.com/tolgraven/tolglow/issues/529).
 
 ```clojure
 (let [options {:instance-id instance-id :layout :full :seed 0}

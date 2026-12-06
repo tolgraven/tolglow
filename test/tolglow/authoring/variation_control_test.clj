@@ -13,7 +13,8 @@
             [tolglow.studio.access :as access]
             [tolglow.studio.display :as display]
             [tolglow.surface.push-2 :as push-2-surface]
-            [tolglow.transit :as transit])
+            [tolglow.transit :as transit]
+            [tolglow.visualization.parameter-views :as colors])
   (:import [java.awt.image BufferedImage]
            [java.io ByteArrayInputStream]
            [java.util.concurrent LinkedBlockingQueue TimeUnit]))
@@ -627,6 +628,102 @@
           (is (= other (value)))
           (is (= cursor (get-in (model runtime) [:control :edit-history :cursor])))))
       (finally (show/stop! runtime)))))
+
+(deftest push-3-mpe-gradient-owns-rotating-pad-voices-until-their-release
+  (doseq [cue-gestures? [false true]]
+    (testing (if cue-gestures? "cue gesture routing" "standard MPE routing")
+      (let [runtime (show/create-runtime {:model (color-pad-model) :workspace-options nil})]
+        (try
+          (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
+                {:keys [device packet! present! overlay]}
+                (ratio-pad-session runtime :mpe {}
+                                   {:zone {:manager-channel 0 :member-channels [1 2 3]}
+                                    :mpe-note-cells {13 [5 3] 14 [1 3] 15 [1 0]}
+                                    :cue-gestures? cue-gestures?
+                                    :layout {:encoder-touches {:gradient {:channel 8 :note 9}}
+                                             :encoders {:gradient {:channel 8 :controller 19}
+                                                        :tempo {:channel 8 :controller 74}}
+                                             :buttons {:cycle {:channel 4 :controller 28}}}
+                                    :encoder-bindings {:gradient {:param :gradient}}})
+                value #(get-in (model runtime) [:instances id :params :gradient])
+                preview #(:draft (overlay))
+                stop-colors #(mapv :color (preview))
+                colors-close? (fn [a b] (every? true? (map #(< (Math/abs (- %1 %2)) 1e-9) a b)))
+                history #(get-in (model runtime) [:control :edit-history])]
+            (packet! [0x98 9 127])
+            (is (= :gradient (:kind (overlay))))
+            (packet! [0x91 13 96])
+            (present!)
+            (packet! [0xe1 127 127])
+            (is (= initial-gradient (preview)))
+            (packet! [0x81 13 0])
+            (packet! [0x91 13 96])
+            (packet! [0x92 14 96])
+            (let [[first-pick second-pick] (stop-colors)]
+              (is (= [0.0 1.0] (mapv :position (preview))))
+              (testing "the free fixed-channel knob zooms while both stops stay held"
+                (is (= {:bars 8} (:request (show/timeline runtime))))
+                (packet! [0xb8 74 1])
+                (is (= {:bars 4} (:request (show/timeline runtime))))
+                (is (= [first-pick second-pick] (stop-colors)))
+                (is (= initial-gradient (value))))
+              (testing "unassigned pad pressure preserves both colors"
+                (packet! [0xd1 86])
+                (packet! [0xd2 42])
+                (is (= [first-pick second-pick] (stop-colors))))
+              (packet! [0xe1 127 127])
+              (is (colors-close? (first (stop-colors)) (colors/hsl->rgb [11/16 1 0.5])))
+              (is (= second-pick (second (stop-colors))))
+              (packet! [0xb1 74 32])
+              (is (colors-close? (first (stop-colors)) (colors/hsl->rgb [11/16 1 (/ 32.0 127)])))
+              (is (= second-pick (second (stop-colors))))
+              (is (not= first-pick (first (stop-colors))))
+              (let [first-moving (first (stop-colors))]
+                (packet! [0xe2 0 0])
+                (is (colors-close? (second (stop-colors)) (colors/hsl->rgb [1/16 1 0.5])))
+                (packet! [0xb2 74 96])
+                (is (colors-close? (second (stop-colors)) (colors/hsl->rgb [1/16 1 (/ 96.0 127)])))
+                (is (= first-moving (first (stop-colors)))))
+              (packet! [0x81 13 0])
+              (let [released (preview)]
+                (packet! [0xb1 74 14])
+                (packet! [0x93 13 96])
+                (packet! [0xe1 0 0])
+                (is (= released (preview)) "Release and reassignment leave the stop intact")
+                (packet! [0xb3 74 64])
+                (is (colors-close? (first (stop-colors)) (colors/hsl->rgb [11/16 1 (/ 64.0 127)])))
+                (is (= (second released) (second (preview))))))
+            (let [draft (preview)]
+              (is (= initial-gradient (value)))
+              (is (nil? (:cursor (history))))
+              (packet! [0x88 9 0])
+              (is (nil? (overlay)))
+              (is (= draft (value)))
+              (present!)
+              (packet! [0xb2 74 10])
+              (packet! [0xe3 0 0])
+              (packet! [0x82 14 0])
+              (packet! [0x83 13 0])
+              (is (= draft (value)))
+              (is (= #{id} (set (keys (:instances (model runtime))))))
+              (let [{:keys [cursor nodes]} (history)
+                    listener (access/listener-handler (studio/handler runtime) {})
+                    {:keys [identity current-id position]} (studio-history listener)
+                    [http-status undo] (post runtime listener "/api/command"
+                                             {:op :history/undo :runtime-id (first identity)
+                                              :expected-epoch (peek identity) :expected-cursor current-id
+                                              :expected-history-position position})]
+                (is (= 2 (count nodes)))
+                (is (= [initial-gradient draft] ((juxt :before :after) (get nodes cursor))))
+                (is (= [200 :accepted 0] [http-status (:status undo) (:history-cursor undo)]))
+                (is (= initial-gradient (value)))
+                (is (= {:bars 4} (:request (show/timeline runtime)))
+                    "Undoing the gradient preserves the knob’s separate timeline zoom"))
+              (packet! [0x91 15 96])
+              (is (some #(= :merlot (:cue-id %)) (vals (:instances (model runtime)))))
+              (packet! [0x81 15 0])
+              (is (empty? (:errors (session/snapshot device))))))
+          (finally (show/stop! runtime)))))))
 
 (defn- xyz-model []
   (assoc-in (fixture-model) [:registry :effects :ember :params :xyz]

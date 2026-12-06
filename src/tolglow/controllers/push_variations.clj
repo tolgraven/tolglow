@@ -260,7 +260,7 @@
             (case (:layout selection)
               :beat-ratios (ratio-input selection (:position event) (:presented context) model)
               :xyz-pads (xyz/input selection (:position event) (:presented context))
-              :color-pads (color/input selection (:position event) (:presented context))
+              :color-pads (color/input selection event (:presented context))
               (input selection event model context)))
    :project (fn [selection model prior]
               (case (:layout selection)
