@@ -160,6 +160,7 @@
             [tolglow.integrations.audio-duplex :as duplex]
             [afterglow.sync :as sync]
             [afterglow.sync.session :as session]
+            [afterglow.control.devices.core-midi :as core-midi]
             [afterglow.control.devices.transports :as midi-ports]
             [tolglow.integrations.live-sync :as live-sync]
             [tolglow.integrations.live-parameters :as live-params]
@@ -913,10 +914,16 @@
          runtime-ref (atom nil)
          browser-inputs (observations/create (get options :browser-observations observations/defaults))
          rdm-state (rdm/session-state)
+         midi-executable (get options :core-midi-bridge (System/getenv "TOLGLOW_MIDI_BRIDGE"))
+         midi-provider (when (and (some? midi-executable) (not= "" midi-executable))
+                         (core-midi/provider midi-executable))
+         sync-options (cond-> (assoc (:sync-options options {}) :now-ms #(clock-time clock))
+                        (and midi-provider (not (contains? (:sync-options options) :midi-factory)))
+                        (assoc :midi-factory (partial core-midi/clock-transport (:transport midi-provider))))
          owned (connections/create model (-> (select-keys options [:agent-options :fixture-options :sensor-options :credential-store :credential-path])
                                              (assoc :repl-options (assoc (:repl-options options {}) :runtime-supplier #(deref runtime-ref)))
                                              (assoc :audio-options (assoc (:audio-options options {}) :now-ms #(clock-time clock)))
-                                             (assoc :sync-options (assoc (:sync-options options {}) :now-ms #(clock-time clock)))
+                                             (assoc :sync-options sync-options)
                                              (assoc :reactive-options (:reactive-options options)
                                                     :register-reactive! #(-> % reactive-clock/register! effect-faults/register!
                                                                              effect-keyframes/register! block-trace/register!
@@ -1032,7 +1039,7 @@
       ;; Shared parameter-visualization frames (#625), started by the first view.
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
-      :connections owned :devices (atom {}) :device-reconnects (atom {}) :surface-refusals (atom {}) :development development
+      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :surface-refusals (atom {}) :development development
       ;; Sessions a restore or epoch change retires close on one serial lane
       ;; per session ID, off the render thread (#226, #905). A lane's thread
       ;; exits once its queue is empty; the monitor wakes stop!'s bounded wait.
@@ -6180,6 +6187,7 @@
                                             {:message "Retired device sessions were still closing when the show stopped"
                                              :details {:pending pending :closing closing}})))))
 
+                              #(when-let [close! (get-in runtime [:midi-provider :close!])] (close!))
                               #(.close ^java.io.Closeable (:executor runtime))
                               #(some-> ^java.io.Closeable (:spatial-sampling runtime) .close)
                               (fn [] (when-let [close! (get-in runtime [:sink :close!])] (close!)))])]
@@ -6526,6 +6534,15 @@
 
 (declare capture-action!)
 
+(defn- midi-device-options [runtime kind options]
+  (if-let [factory (get-in runtime [:midi-provider :transport])]
+    (case kind
+      :push-2 (assoc options :midi (or (:midi options) (:transport options) (factory options)))
+      :push-3 (if (or (:midi options) (:transport options)) options (assoc options :transport (factory options)))
+      (:push-3-midi :seaboard :x-touch :midi) (if (:transport options) options (assoc options :transport (factory options)))
+      options)
+    options))
+
 (defn connect-device!
   "Explicit REPL connection; no devices open at application startup. kind is
   :push-2/:push-3/:push-3-midi/:seaboard/:x-touch/:midi/:osc/:sensor. Options select ports,
@@ -6701,7 +6718,7 @@
                       (assoc :display (push-native-display runtime))
                       (and (= kind :push-2) (not (contains? options :feedback-source)))
                       (assoc :feedback-source (cue-pads/push-feedback (:cue-pad-previews runtime) #(deref (:state runtime)))))
-            device (open! (merge options {:model! #(let [{:keys [model parameter-samples]} @(:state runtime)]
+            device (open! (merge (midi-device-options runtime kind options) {:model! #(let [{:keys [model parameter-samples]} @(:state runtime)]
                                                       (when-not (= epoch (:epoch model))
                                                         (throw (ex-info "Device belongs to a previous show epoch" {})))
                                                       (cond-> model push-period? (period-picker/with-samples (:sources parameter-samples))))
@@ -7319,7 +7336,7 @@
   (case operation
     :status (assoc (audio/status (connections/audio (:connections runtime)))
                    :received-event-count (get-in @(:state runtime) [:model :variables :audio :event-count] 0))
-    :inputs (audio/list-inputs)
+    :inputs (audio/list-inputs (connections/audio (:connections runtime)))
     :return-mixers (duplex/mixers)
     :return-status (duplex/status (:audio-returns runtime))
     :return-start (session-operation! runtime payload
@@ -8147,8 +8164,11 @@
   (let [operation! (fn [payload]
                      (let [manager (connections/sync (:connections runtime))]
                        (case operation
-      :status (assoc (sync/status manager) :clock (session/clock-at manager (now-ms runtime)))
-      :ports (midi-ports/midi-ports)
+      :status (cond-> (assoc (sync/status manager) :clock (session/clock-at manager (now-ms runtime)))
+                (:midi-provider runtime) (assoc :midi-provider ((get-in runtime [:midi-provider :status]))))
+      :ports (if-let [list-ports! (get-in runtime [:midi-provider :list-ports!])]
+               (list-ports!)
+               (midi-ports/midi-ports))
       :configure (let [config (live-sync/validate-config (:config payload payload))
                        model (:model @(:state runtime))
                        config (update config :live ableton/bind-registry-ids (:registry model))

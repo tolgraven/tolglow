@@ -218,14 +218,13 @@
       :state (atom {:closed? false :restoring? false :generation 0 :model model
                     :integrations (:integrations data) :bundle bundle
                     :sync-wanted? (boolean (get-in data [:integrations :sync :wanted?]))
-                    :audio-state (or (get-in data [:integrations :audio-capture])
-                                     {:version 1 :config nil :capture-wanted? false})
+                    :audio-wanted? (boolean (get-in data [:integrations :audio-capture :capture-wanted?]))
                     :cleanup-errors []})})))
 
 (defn restart-requested? [connections resource]
   (let [state @(:state connections)]
     (boolean (case resource
-               :audio (get-in state [:audio-state :capture-wanted?])
+               :audio (:audio-wanted? state)
                :sync (:sync-wanted? state)))))
 
 (defn status [connections]
@@ -252,23 +251,25 @@
   "Capture identities of the mutable owners read by export-state. Compare
   by identity before publishing a proposed save checked outside the host lock."
   [connections]
-  (let [{:keys [bundle audio-state sync-wanted?]} (live-state connections)
+  (let [{:keys [bundle audio-wanted? sync-wanted?]} (live-state connections)
         {:keys [agents fixtures repls reactive sync]} bundle
         agent-state @(:state agents)
         repl-state @(:state repls)]
-    (into [bundle audio-state sync-wanted? (:config @(:state sync)) @(:state fixtures)
+    (into [bundle audio-wanted? sync-wanted? (:config (capture/status (:audio bundle)))
+           (:config @(:state sync)) @(:state fixtures)
            @(:state reactive) @(:sources reactive) agent-state repl-state]
           (concat (mapcat (fn [run] [(some-> (:initial run) deref) (some-> (:ledger run) deref)])
                           (vals (:runs agent-state)))
                   (map (comp deref :state) (vals (:sessions repl-state)))))))
 
-(defn- export-bundle [model {:keys [bundle audio-state sync-wanted?]}]
+(defn- export-bundle [model {:keys [bundle audio-wanted? sync-wanted?]}]
   (let [integrations (assoc (or (:integrations model) {})
                             :agents (agent-manager/export-state (:agents bundle))
                             :fixtures (fixture-manager/export-state (:fixtures bundle))
                             :sync (assoc (sync/export-state (:sync bundle)) :wanted? sync-wanted?)
                             :repl (repl-manager/export-state (:repls bundle))
-                            :audio-capture audio-state)]
+                            :audio-capture {:version 1 :config (:config (capture/status (:audio bundle)))
+                                            :capture-wanted? audio-wanted?})]
     (portable! (cond-> {:integrations integrations :reactive (effect-inputs/export-registry (:reactive bundle))}
                  (contains? model :sensors) (assoc :sensors (sensor-manager/export-state model))))))
 
@@ -325,7 +326,7 @@
       (let [{:keys [bundle generation restoring?]} (live-state connections)]
         (when restoring? (fail! :restoring "Cannot start capture during restoration"))
         (let [handle (capture/start! (:audio bundle) config (guard-callbacks connections generation callbacks))]
-          (swap! (:state connections) assoc :audio-state {:version 1 :config config :capture-wanted? true})
+          (swap! (:state connections) assoc :audio-wanted? true)
           handle)))))
 
 (defn admit-audio-stop!
@@ -339,9 +340,10 @@
                (fail! :stale-generation "Audio operation belongs to retired resources"))
            manager (:audio bundle)
            run-id (capture/active-run-id manager)
-           timeout-ms (get-in connections [:options :audio-stop-timeout-ms])]
-       (swap! (:state connections) assoc-in [:audio-state :capture-wanted?] false)
-       #(capture/stop! manager timeout-ms run-id)))))
+           timeout-ms (get-in connections [:options :audio-stop-timeout-ms])
+           stop! (capture/admit-stop! manager timeout-ms run-id)]
+       (swap! (:state connections) assoc :audio-wanted? false)
+       stop!))))
 
 (defn stop-audio!
   "Stop capture and clear the persisted desire to capture. Closing a source
@@ -355,9 +357,9 @@
   until this call. No saved worker/analyzer sample timestamp is reused."
   [connections callbacks]
   (locking (:lock connections)
-    (let [{:keys [audio-state]} (live-state connections)]
-      (if (:capture-wanted? audio-state)
-        (start-audio! connections (:config audio-state) callbacks)
+    (let [{:keys [bundle audio-wanted?]} (live-state connections)]
+      (if audio-wanted?
+        (start-audio! connections (:config (capture/status (:audio bundle))) callbacks)
         {:started? false :reason :not-requested}))))
 
 (defn- sync-callbacks [connections generation callbacks]
@@ -424,7 +426,7 @@
       (if (or (:closed? state) (not= generation (:generation state)))
         {:rebound? false :reason :retired-generation}
         {:rebound? true
-         :audio (when (get-in state [:audio-state :capture-wanted?])
+         :audio (when (:audio-wanted? state)
                   (let [manager (get-in state [:bundle :audio])]
                     (if (= (get-in state [:restart-inputs :audio-run-id]) (capture/active-run-id manager))
                       (capture/rebind! manager (guard-callbacks connections generation audio-callbacks))
@@ -452,8 +454,7 @@
 (defn- restored-state [{:keys [model bundle data]}]
   {:model model :bundle bundle :integrations (:integrations data)
    :sync-wanted? (boolean (get-in data [:integrations :sync :wanted?]))
-   :audio-state (or (get-in data [:integrations :audio-capture])
-                    {:version 1 :config nil :capture-wanted? false})})
+   :audio-wanted? (boolean (get-in data [:integrations :audio-capture :capture-wanted?]))})
 
 (defn prepared-export-state
   "Export the pending replacement's resources for an off-owner backup check."

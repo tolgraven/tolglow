@@ -2,7 +2,6 @@
   "Configured Tolglow startup for a REPL, a headless show or Studio."
   (:gen-class)
   (:require [clojure.java.io :as io]
-            [afterglow.control.devices.transports :as transports]
             [afterglow.control.devices.repl :as devices]
             [tolglow.data :as data]
             [tolglow.modules :as modules]
@@ -73,20 +72,23 @@
               port-out (assoc :send! (partial devices/send-osc! device)))
      :stop! #(show/disconnect-device! runtime id)}))
 
-(defn- sync-config [{:keys [device type] :as options}]
+(defn- sync-config [runtime {:keys [device type] :as options}]
   (if (and device (= :midi type))
-    (let [matches (filter #(and (:input? %) (= device (:name %))) (transports/midi-ports))]
+    (let [matches (filter #(and (:input? %) (= device (:name %))) (show/sync-action! runtime :ports {}))]
       (when-not (= 1 (count matches))
         (throw (ex-info "Configured MIDI clock input must match one port" {:device device :matches (count matches)})))
-      {:selected-source :midi-clock
-       :midi {:enabled? true :input-index (:index (first matches)) :expected-input-name device}})
+      (let [{:keys [port-id index]} (first matches)]
+        {:selected-source :midi-clock
+         :midi (cond-> {:enabled? true :expected-input-name device}
+                 port-id (assoc :input-port-id port-id)
+                 (nil? port-id) (assoc :input-index index))}))
     options))
 
 (defn- start-sync [context options]
   (let [runtime (need-show context)]
     {:value (if (connections/restart-requested? (:connections runtime) :sync)
               (show/sync-action! runtime :status {})
-              (do (when (seq options) (show/sync-action! runtime :configure {:config (sync-config options)}))
+              (do (when (seq options) (show/sync-action! runtime :configure {:config (sync-config runtime options)}))
                   (show/sync-action! runtime :start {})))
      :stop! #(show/sync-action! runtime :stop {})}))
 

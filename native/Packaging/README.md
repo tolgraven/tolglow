@@ -32,6 +32,8 @@ For example, place this in `show.clj` to start a preview with no physical output
 
 Include `:web-server` in the startup order. The desktop window owns its own loopback listener on an OS-assigned port. Stop Show or quit the window to close the show and run configured shutdown handlers. The command-line equivalent for a packaged app is `open -a "Tolglow Studio" --args --open-show "/path/to/show"`.
 
+Both macOS engines use the bundled Core Audio and CoreMIDI helpers for Connections. Refresh shows the native inventory without starting audio capture or opening MIDI endpoints for control. Start capture explicitly or configure it in the chosen show. macOS may ask for audio input permission on the first capture. The packager builds both helpers from the revisions in the application source archive.
+
 ## Edit the application
 
 Choose **Set Up Editable Application Sources** before starting the show. Studio installs the Tolglow and Afterglow revisions used to build this release under `~/Library/Application Support/Tolglow/Sources/`. The installation works offline. **Reveal Application Sources** opens the revision pair in Finder. Each pair has its own workspaces directory. Existing branch edits survive reruns and app upgrades. The installed repositories have their upstream GitHub remotes and a shallow history. Fetch more history if a development task needs older commits.
@@ -68,7 +70,7 @@ npm run studio:build
 lein uberjar
 native/Packaging/archive-sources build/sources "$PWD" "$PWD/../afterglow"
 native/Packaging/bundle-macos target/uberjar/*-standalone.jar "$PWD/build/apps" build/sources
-python3 native/Tests/check_packaged_studio.py "build/apps/Tolglow Studio.app"
+python3 native/Tests/check_packaged_studio.py --window "build/apps/Tolglow Studio.app"
 ```
 
 The bundled GraalVM JVM executes JVM bytecode, including user namespaces that compile new classes. The compiled Mac host and iOS framework use a fixed Native Image and a separate SCI context for editable show code. GluonFX produces different Mach-O products for the iOS simulator and the iOS device ABI. A physical device requires an appropriately signed app.

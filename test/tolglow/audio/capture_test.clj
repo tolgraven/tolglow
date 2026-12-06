@@ -72,6 +72,18 @@
     (is (thrown? clojure.lang.ExceptionInfo (audio/start! manager config {:events! identity})))
     (is (zero? @opened))))
 
+(deftest stable-input-is-exclusive-and-the-default-source-refuses-it-before-discovery
+  (let [config {:device-id "coreaudio:opaque-input" :channels 2}]
+    (is (= (:device-id config) (:device-id (audio/validate-config config))))
+    (doseq [selection [{:mixer-index 1} {:default? true} {:file "fixture.wav"}]
+            :let [mixed (merge config selection)]]
+      (is (thrown? clojure.lang.ExceptionInfo (audio/validate-config mixed))))
+    (doseq [id ["" " " 1]]
+      (is (thrown? clojure.lang.ExceptionInfo (audio/validate-config {:device-id id}))))
+    (is (= :unsupported-device-id
+           (try (audio/open-java-sound! config)
+                (catch clojure.lang.ExceptionInfo error (:audio/error (ex-data error))))))))
+
 (deftest partial-reads-produce-sample-counter-timestamps-and-close-on-eof
   (let [closed (atom 0) done (atom []) events (atom []) features (atom []) ticks (atom 0)
         values (repeat 1200 8192)
@@ -92,6 +104,42 @@
     (is (false? (:running? status)))
     (audio/close! manager)
     (is (= 1 @closed))))
+
+(deftest a-concurrent-stop-cannot-overwrite-a-terminal-capture-state
+  (let [entered (CountDownLatch. 1)
+        release (CountDownLatch. 1)
+        manager (audio/create-manager {:open-source! (constantly {:read! (constantly -1) :close! (constantly nil)})})
+        run (audio/start! manager config {:events! identity
+                                         :done! (fn [_] (.countDown entered) (.await release))})]
+    (try
+      (is (.await entered 2 TimeUnit/SECONDS))
+      (is (= :completed (:state (audio/status manager))))
+      (audio/stop! manager 0)
+      (is (= :completed (:state (audio/status manager))))
+      (finally (.countDown release) (audio/close! manager)))
+    (is (= :completed (:status (deref (:result run) 1000 ::timeout))))))
+
+(deftest stopping-a-partial-read-is-not-a-natural-eof
+  (let [in-read (CountDownLatch. 1)
+        closed (CountDownLatch. 1)
+        reads (atom 0)
+        source {:started-at-ms 0.0
+                :read! (fn [_ _ _]
+                         (if (= 1 (swap! reads inc))
+                           2
+                           (do
+                             (.countDown in-read)
+                             (try (.await closed) (catch InterruptedException _))
+                             -1)))
+                :close! #(.countDown closed)}
+        manager (audio/create-manager {:open-source! (constantly source) :now-ms (constantly 1000.0)})
+        run (audio/start! manager config {:events! identity})]
+    (try
+      (is (.await in-read 2 TimeUnit/SECONDS))
+      (is (:stopped? (audio/stop! manager)))
+      (is (= :stopped (:status (deref (:result run) 1000 ::timeout))))
+      (is (= :stopped (:state (audio/status manager))))
+      (finally (audio/close! manager)))))
 
 (deftest stereo-capture-mixes-before-analysis
   (let [closed (atom 0) manager (audio/create-manager {:open-source! (fn [_] (memory-source (take 960 (cycle [16384 -16384])) 11 closed))

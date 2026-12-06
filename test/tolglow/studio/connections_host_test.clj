@@ -247,6 +247,31 @@
         (is (= 1 @closed))
         (is (= 500 (:time-ms (show/snapshot r))))))))
 
+(deftest stable-audio-provider-selection-survives-export-and-restore
+  (let [id "coreaudio:opaque-input"
+        inputs [{:device-id id :name "Loopback"}]
+        linked {:device-id id :mixer-name "Loopback" :channels 2}
+        opened (atom [])
+        closed (atom 0)]
+    (with-runtime [r {:audio-options {:list-inputs! (constantly inputs)
+                                    :open-source! (fn [settings]
+                                                    (let [gate (CountDownLatch. 1)]
+                                                      (swap! opened conj (select-keys settings (keys linked)))
+                                                      {:read! (fn [& _] (.await gate 5 TimeUnit/SECONDS) -1)
+                                                       :close! #(do (swap! closed inc) (.countDown gate))}))}}]
+      (is (= inputs (show/audio-action! r :inputs {})))
+      (is (empty? @opened))
+      (show/audio-action! r :start linked)
+      (is (eventually #(= [linked] @opened)))
+      (let [saved (show/export-show r)
+            reply (show/submit! r :import {:source (pr-str saved)})]
+        (is (= id (get-in saved [:model :integrations :audio-capture :config :device-id])))
+        (show/tick! r 0)
+        (is (= :accepted (:status (deref reply 5000 nil))))
+        (is (eventually #(= [linked linked] @opened)))
+        (is (= 1 @closed))
+        (is (= inputs (show/audio-action! r :inputs {})))))))
+
 (deftest restore-disconnects-old-controller-session-and-ignores-late-input
   (let [receive (atom nil) closes (atom 0)]
     (with-runtime [r {}]

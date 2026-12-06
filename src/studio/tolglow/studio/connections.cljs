@@ -45,9 +45,13 @@
 
 (defn current? [db request-token] (= request-token (token db)))
 
+;; Acquiring CoreMIDI can wait for two startup attempts, child cleanup and the list reply.
+(def ^:private midi-inventory-timeout-ms 14000)
+
 (defn- req [db key path body success]
   [:studio/http (cond-> {:path path :on-success [success (token db) key]
-                         :on-failure [:connections/failed (token db) key] :timeout-ms 6000}
+                         :on-failure [:connections/failed (token db) key]
+                         :timeout-ms (if (= key :ports) midi-inventory-timeout-ms 6000)}
                   (= key :configure) (assoc :raw-response? true)
                   (some? body) (assoc :body body))])
 
@@ -65,13 +69,49 @@
     (when-not (and (not (str/blank? (str value))) (js/Number.isFinite n))
       (throw (js/Error. (str label " must be a finite number.")))) n))
 
-(defn- optional-port [ports value direction expected-name]
-  (when-not (or (nil? value) (= "" value))
-    (let [index (integer! value "MIDI port" 0 4096)
-          port (some #(when (and (= index (:index %)) (get % direction)) %) ports)]
-      (when-not port (throw (js/Error. "Refresh ports and choose an available MIDI port.")))
-      (when (and expected-name (not= expected-name (:name port)))
-        (throw (js/Error. "The selected MIDI port name changed. Select the device again."))) port)))
+(def ^:private midi-fields
+  {:input {:id :input-port-id :index :input-index :name :expected-input-name :capability :input?}
+   :output {:id :output-port-id :index :output-index :name :expected-output-name :capability :output?}})
+
+(defn- midi-port-value [{:keys [port-id index]}] (or port-id (str index)))
+
+(defn- midi-selection? [midi {:keys [id index]}]
+  (or (seq (get midi id)) (seq (str (get midi index)))))
+
+(defn- selected-midi-port [ports midi {:keys [id index name capability]}]
+  (let [port-id (get midi id) ordinal (get midi index) expected (get midi name)
+        candidates (filter capability ports)]
+    (cond
+      (seq port-id) (some #(when (= port-id (:port-id %)) %) candidates)
+      (not (seq (str ordinal))) nil
+      (some :port-id candidates)
+      (let [matches (when (seq expected) (filter #(= expected (:name %)) candidates))]
+        (when (= 1 (count matches)) (first matches)))
+      :else (some #(when (and (= (str ordinal) (str (:index %)))
+                              (or (nil? expected) (= expected (:name %)))) %) candidates))))
+
+(defn- set-midi-port [midi {:keys [id index name]} port]
+  (let [midi (dissoc midi id index name)]
+    (cond-> midi
+      port (assoc name (:name port))
+      (:port-id port) (assoc id (:port-id port))
+      (and port (nil? (:port-id port))) (assoc index (:index port)))))
+
+(defn- midi-payload [{:keys [ports sync-form]}]
+  (let [{:keys [enabled?] :as midi} (:midi sync-form)]
+    (if enabled?
+      (let [selected (mapv (fn [fields]
+                             (let [port (selected-midi-port ports midi fields)]
+                               (when (and (nil? port) (midi-selection? midi fields))
+                                 (throw (js/Error. "Refresh ports and choose the saved MIDI port again.")))
+                               [fields port])) [(midi-fields :input) (midi-fields :output)])]
+        (when-not (some second selected)
+          (throw (js/Error. "Choose at least one MIDI input or output before enabling it.")))
+        (reduce (fn [result [fields port]] (set-midi-port result fields port)) midi selected))
+      (reduce (fn [result key]
+                (let [value (get result key)]
+                  (if (seq (str value)) (assoc result key (integer! value "MIDI port" 0 4096)) (dissoc result key))))
+              midi [:input-index :output-index]))))
 
 (defn- duration-parts [mapping]
   (if-let [[unit value] (first (:duration mapping))] [(str value) (name unit)]
@@ -113,15 +153,7 @@
 
 (defn sync-payload [db]
   (let [s (state db) form (:sync-form s)
-        input (when (get-in form [:midi :enabled?])
-                (optional-port (:ports s) (get-in form [:midi :input-index]) :input? (get-in form [:midi :expected-input-name])))
-        output (when (get-in form [:midi :enabled?])
-                 (optional-port (:ports s) (get-in form [:midi :output-index]) :output? (get-in form [:midi :expected-output-name])))
-        midi (cond-> (reduce (fn [m key]
-                                (if (or (nil? (get m key)) (= "" (get m key))) (dissoc m key)
-                                  (update m key #(integer! % "MIDI port" 0 4096)))) (:midi form) [:input-index :output-index])
-               input (assoc :input-index (:index input) :expected-input-name (:name input))
-               output (assoc :output-index (:index output) :expected-output-name (:name output)))
+        midi (midi-payload s)
         live (:live form) pairing (:pairing live)
         pairing (when pairing
                   (cond-> {:track-index (integer! (:track-index pairing 0) "Live track index" 0 9999)
@@ -131,7 +163,6 @@
                     (assoc :rack-device-index (integer! (:rack-device-index pairing) "Rack device index" 0 9999))
                     (seq (:expected-track-name pairing)) (assoc :expected-track-name (:expected-track-name pairing))
                     (seq (:expected-clip-name pairing)) (assoc :expected-clip-name (:expected-clip-name pairing))))]
-    (when (and (:enabled? midi) (nil? input) (nil? output)) (throw (js/Error. "Choose at least one MIDI input or output before enabling it.")))
     (assoc form :midi midi :link (update (:link form) :port #(integer! % "Carabiner port" 1 65535))
            :live (assoc (dissoc live :paired?) :pairing pairing
                                       :channel (integer! (:channel live) "MIDI channel" 1 16)
@@ -141,11 +172,36 @@
                                       :mappings (mappings! (:notes s) :notes)
                                       :parameters (mappings! (:parameters s) :parameters)))))
 
+(defn- audio-input-value [{:keys [device-id mixer-index]}]
+  (cond
+    (seq device-id) (str "device:" device-id)
+    (some? mixer-index) (str mixer-index)
+    :else ""))
+
+(defn- exact-audio-input [inputs value]
+  (when (seq value)
+    (let [[input duplicate] (filter #(= value (audio-input-value %)) inputs)]
+      (when-not duplicate input))))
+
+(defn- changed-audio-name? [input expected-name]
+  (and input (not (:device-id input)) expected-name (not= expected-name (:name input))))
+
+(defn- selected-audio-input [{:keys [audio-form inputs]}]
+  (let [{:keys [input expected-name]} audio-form
+        exact (exact-audio-input inputs input)]
+    (if (and exact (not (changed-audio-name? exact expected-name)))
+      exact
+      (let [[named duplicate] (when (and (seq expected-name) (re-matches #"[0-9]+" (or input "")))
+                                (filter #(and (:device-id %) (= expected-name (:name %))) inputs))]
+        (if (and named (not duplicate))
+          (exact-audio-input inputs (audio-input-value named))
+          exact)))))
+
 (defn audio-payload [db]
   (let [s (state db) form (:audio-form s) selection (:input form)
-        mixer (some #(when (= (str (:mixer-index %)) selection) %) (:inputs s))]
+        mixer (selected-audio-input s)]
     (when-not (or (= "system" selection) mixer) (throw (js/Error. "Choose an audio input explicitly before starting capture.")))
-    (when (and mixer (:expected-name form) (not= (:expected-name form) (:name mixer)))
+    (when (changed-audio-name? mixer (:expected-name form))
       (throw (js/Error. "The audio input name changed. Select the device again.")))
     (let [channels (integer! (:channels form) "PCM channel count" 1 pcm/max-channels)
           input-channel (when-not (str/blank? (str (:input-channel form)))
@@ -157,14 +213,17 @@
                        :block-frames (integer! (:block-frames form) "Block size" 1 16384)
                        :buffer-blocks (integer! (:buffer-blocks form) "Buffer blocks" 2 64)
                        :big-endian? (:big-endian? form false) :analyzer-options (:analyzer-options form {})}
-                      (if mixer {:mixer-index (:mixer-index mixer) :mixer-name (:name mixer)} {:default? true}))
+                      (cond
+                        (:device-id mixer) {:device-id (:device-id mixer) :mixer-name (:name mixer)}
+                        mixer {:mixer-index (:mixer-index mixer) :mixer-name (:name mixer)}
+                        :else {:default? true}))
         input-channel (assoc :input-channel input-channel)
         (seq (:stems form)) (assoc :stems (stems/payload (:stems form) channels))))))
 
 (defn- audio-form [config]
   (merge audio-defaults (select-keys config [:sample-rate :channels :input-channel :block-frames :buffer-blocks :big-endian? :analyzer-options])
          {:expected-name (:mixer-name config) :stems (stems/form-rows config)
-          :input (cond (:default? config) "system" (some? (:mixer-index config)) (str (:mixer-index config)) :else "")}))
+          :input (if (:default? config) "system" (audio-input-value config))}))
 
 (rf/reg-sub :connections/state (fn [db _] (state db)))
 
@@ -199,7 +258,7 @@
 (rf/reg-event-fx :connections/close
   (fn [{:keys [db]} _]
     {:db (update db :connections #(-> (merge defaults %) (assoc :visible? false :pending #{} :sync nil :audio nil :section-reference nil)
-                                      (dissoc :last-capture-download-id :capture-attempt :profile-choice)
+                                      (dissoc :audio-start-from-run :last-capture-download-id :capture-attempt :profile-choice)
                                       (update :generation inc)))
      :studio/connections-interest false}))
 (rf/reg-event-db :connections/runtime-change
@@ -253,6 +312,7 @@
       {:db (-> db (assoc-in [:connections :errors key] (str error))
                (update-in [:connections :pending] disj key)
                (cond-> (= key :pause) (update :connections dissoc :pause-save)
+                       (= key :audio-start) (update :connections dissoc :audio-start-from-run)
                        (= key :lighting-capacity) (update :connections dissoc :capacity-draft)))})))
 (rf/reg-event-fx :connections/configure
   (fn [{:keys [db]} [_ start?]]
@@ -557,26 +617,38 @@
 (rf/reg-event-fx :connections/action-complete
   (fn [{:keys [db]} [_ request-token operation result]]
     (when (current? db request-token)
-      {:db (-> db (update-in [:connections :pending] disj operation)
-                 (cond-> (= operation :audio-start) (update :connections merge {:audio-dirty? false :audio-form-loaded? true})
-                   (and (= operation :reference-select-profile) (= "accepted" (:status result)))
-                   (update :connections dissoc :profile-choice)
-                   (false? (:accepted? result)) (assoc-in [:connections :errors operation] "The connection could not accept that action. Check its current status.")))})))
+      (let [start? (= operation :audio-start)
+            rejected? (false? (:accepted? result))
+            accepted-start? (and start? (not rejected?))
+            {:keys [audio audio-start-from-run]} (state db)
+            current-run (:run-id audio)
+            ;; The status at click time and a push for this receipt are both compatible with it.
+            superseded? (and current-run (not= current-run audio-start-from-run)
+                             (not= current-run (:run-id result)))
+            config (when accepted-start? (:config (if superseded? audio result)))]
+        {:db (cond-> (update-in db [:connections :pending] disj operation)
+               start? (update :connections dissoc :audio-start-from-run)
+               accepted-start? (update :connections assoc :audio-dirty? false :audio-form-loaded? (boolean config))
+               config (assoc-in [:connections :audio-form] (audio-form config))
+               (and (= operation :reference-select-profile) (= "accepted" (:status result)))
+               (update :connections dissoc :profile-choice)
+               rejected? (assoc-in [:connections :errors operation] "The connection could not accept that action. Check its current status."))}))))
 (rf/reg-event-fx :connections/audio-start
   (fn [{:keys [db]} _]
     (try {:db (-> db (update-in [:connections :pending] (fnil conj #{}) :audio-start)
+                  (assoc-in [:connections :audio-start-from-run] (get-in db [:connections :audio :run-id]))
                   (update-in [:connections :errors] dissoc :audio-start))
           :fx [(req db :audio-start "/api/audio/start" (audio-payload db) :connections/action-complete)]}
          (catch :default error {:db (assoc-in db [:connections :errors :audio-start] (events/error-message error))}))))
 (rf/reg-event-db :connections/select-port
   (fn [db [_ direction value]]
-    (let [port (some #(when (= value (str (:index %))) %) (:ports (state db)))]
-      (-> db (assoc-in [:connections :sync-form :midi (if (= direction :input) :input-index :output-index)] value)
-          (assoc-in [:connections :sync-form :midi (if (= direction :input) :expected-input-name :expected-output-name)] (:name port))
+    (let [{:keys [capability] :as fields} (midi-fields direction)
+          port (some #(when (and (capability %) (= value (midi-port-value %))) %) (:ports (state db)))]
+      (-> db (update-in [:connections :sync-form :midi] set-midi-port fields port)
           (assoc-in [:connections :sync-dirty?] true)))))
 (rf/reg-event-db :connections/select-audio-input
   (fn [db [_ value]]
-    (let [mixer (some #(when (= value (str (:mixer-index %))) %) (:inputs (state db)))]
+    (let [mixer (exact-audio-input (:inputs (state db)) value)]
       (-> db (assoc-in [:connections :audio-form :input] value)
           (assoc-in [:connections :audio-form :expected-name] (:name mixer))
           (assoc-in [:connections :audio-dirty?] true)))))
@@ -913,22 +985,28 @@
   [:section.panel
    [:div.panel-top [:span.section-label "MIDI"] [checkbox s [:sync-form :midi :enabled?] "Enabled" disabled?]]
    [:div.form-body
+    (case (get-in s [:sync :midi-connection :state])
+      "connected" [status-chip true "MIDI connected"]
+      "disconnected" [:p.connection-error {:role "status"} "MIDI connection lost. Use Disconnect, then Connect enabled adapters."]
+      nil)
     [:div.form-row
      (for [[direction title capability] [[:input "Input port" :input?] [:output "Output port" :output?]]
-           :let [key (if (= direction :input) :input-index :output-index)
-                 value (str (or (get-in s [:sync-form :midi key]) ""))
-                 expected (get-in s [:sync-form :midi (if (= direction :input) :expected-input-name :expected-output-name)])
-                 port (some #(when (and (= value (str (:index %))) (get % capability)) %) (:ports s))
-                 missing? (and (seq value) (or (nil? port) (and expected (not= expected (:name port)))))]]
+           :let [midi (get-in s [:sync-form :midi])
+                 fields (midi-fields direction)
+                 port (selected-midi-port (:ports s) midi fields)
+                 missing? (and (midi-selection? midi fields) (nil? port))]]
        ^{:key direction} [:label title
-                           [:select {:id (str "midi-" (name direction)) :value (if missing? "missing" value) :disabled disabled?
+                           [:select {:id (str "midi-" (name direction))
+                                     :value (cond missing? "missing" port (midi-port-value port) :else "")
+                                     :disabled disabled?
                                      :on-change #(rf/dispatch-sync [:connections/select-port direction (text %)])}
                             [:option {:value ""} "Not connected"]
                             (when missing? [:option {:value "missing" :disabled true} "Saved port unavailable · choose again"])
                             (for [port (filter capability (:ports s))]
-                              ^{:key (:index port)} [:option {:value (str (:index port))} (str (:index port) " · " (:name port))])]])]
+                              ^{:key (midi-port-value port)} [:option {:value (midi-port-value port)}
+                                                            (str (:index port) " · " (:name port))])]])]
     [checkbox s [:sync-form :midi :control?] "Use mapped notes and controllers to perform cues" disabled?]
-    [:p.small.muted "Port selections include a name guard. If enumeration changes, reconnecting requires choosing the device again."]]])
+    [:p.small.muted "CoreMIDI selections keep their device identity. A missing saved port requires reselection."]]])
 
 (defn- beat-link-panel [s disabled?]
   (let [peers (get-in s [:sync :peers]) selected (get-in s [:sync-form :beat-link :peer])
@@ -1080,10 +1158,11 @@
   (let [audio (:audio s) running? (contains? #{"starting" "running" "stopping"} (:state audio))
         pending? (boolean (some (:pending s) [:audio-start :audio-stop]))
         width (js/Number (get-in s [:audio-form :channels]))
-        selected (get-in s [:audio-form :input]) mixer (some #(when (= selected (str (:mixer-index %))) %) (:inputs s))
-        missing? (and (seq selected) (not= selected "system")
-                      (or (nil? mixer) (and (get-in s [:audio-form :expected-name])
-                                           (not= (:name mixer) (get-in s [:audio-form :expected-name])))))]
+        {:keys [input expected-name]} (:audio-form s)
+        mixer (selected-audio-input s)
+        missing? (and (seq input) (not= input "system")
+                      (or (nil? mixer) (changed-audio-name? mixer expected-name)))
+        selected (if mixer (audio-input-value mixer) input)]
     [:section.panel.audio-connection
      [:div.panel-top [:span.section-label "AUDIO INPUT"] [status-chip (:running? audio) (or (:state audio) "Loading")]]
      [:div.form-body
@@ -1091,8 +1170,8 @@
                                                      :on-change #(rf/dispatch-sync [:connections/select-audio-input (text %)])}
                                 [:option {:value ""} "Choose an input…"] [:option {:value "system"} "System default input"]
                                 (when missing? [:option {:value "missing" :disabled true} "Saved device unavailable · choose again"])
-                                (for [mixer (:inputs s)] ^{:key (:mixer-index mixer)}
-                                  [:option {:value (str (:mixer-index mixer))} (:name mixer)])]]
+                                (for [mixer (:inputs s) :let [value (audio-input-value mixer)]] ^{:key value}
+                                  [:option {:value value} (:name mixer)])]]
       [:div.form-row
        [field s [:audio-form :sample-rate] "Sample rate · Hz" {:id "audio-rate" :input-mode "numeric" :disabled (or running? pending?)}]
        [:label "PCM channels" [:select#audio-channels {:value (str width) :disabled (or running? pending?)

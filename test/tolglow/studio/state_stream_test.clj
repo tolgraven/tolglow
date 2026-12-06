@@ -605,6 +605,55 @@
         (show/stop! runtime)
         (.stop server)))))
 
+(deftest attached-midi-loss-reaches-an-open-connections-stream
+  (let [leases (atom [])
+        connected {:state :connected}
+        lost {:state :disconnected :reason :midi/helper-exited}
+        runtime (show/create-runtime
+                  {:workspace-options nil
+                   :sync-options
+                   {:midi-factory
+                    (fn [_ _]
+                      {:open! (fn [_] (let [lease (atom connected)] (swap! leases conj lease) lease))
+                       :connection-status deref
+                       :observe-connection! (fn [lease invalidate!]
+                                              (let [watch (Object.)]
+                                                (add-watch lease watch
+                                                           (fn [_ _ before after]
+                                                             (when (not= before after) (invalidate!))))
+                                                #(remove-watch lease watch)))
+                       :close! #(reset! % {:state :disconnected :reason :midi/closed-lease})})}})
+        status! #(show/sync-action! runtime :status {})
+        server (jetty/run-jetty (studio/handler runtime) {:host "127.0.0.1" :port 0 :join? false})
+        client (connect server "attached-midi")
+        cursor (atom nil)
+        await-midi! (fn [transition expected]
+                      (await-stream-state! client cursor transition
+                                           #(= expected (get-in % [:view :connection-status :sync :midi-connection]))))]
+    (try
+      (await-stream-state! client cursor :plain #(= :full (:kind %)))
+      (send-control client {:op :connections :enabled? true})
+      (await-stream-state! client cursor :interested #(contains? (:view %) :connection-status))
+      (show/sync-action! runtime :configure {:midi {:enabled? true :input-port-id "coremidi:12"}})
+      (show/sync-action! runtime :start {})
+      (let [initial (await-midi! :connected connected)
+            original (first @leases)]
+        (reset! original lost)
+        (is (= lost (:midi-connection (status!))))
+        (let [disconnected (await-midi! :lost-without-a-show-commit lost)]
+          (is (= (select-keys (:view initial) [:revision :frame-number])
+                 (select-keys (:view disconnected) [:revision :frame-number])))
+          (is (= :running (get-in disconnected [:view :connection-status :sync :state]))))
+        (is (:stopped? (show/sync-action! runtime :stop {})))
+        (await-midi! :stopped nil)
+        (is (empty? (.getWatches ^clojure.lang.IRef original)))
+        (show/sync-action! runtime :start {})
+        (await-midi! :explicit-reconnect connected)
+        (is (= 2 (count @leases)))
+        (is (= connected (:midi-connection (status!)))))
+      (finally (.abort ^WebSocket (:socket client)) (show/stop! runtime) (.stop server)))
+    (is (every? #(empty? (.getWatches ^clojure.lang.IRef %)) @leases))))
+
 (defn- download-take [server client id]
   (let [port (.getLocalPort (first (.getConnectors server)))
         url (str "http://127.0.0.1:" port "/api/capture/last.mid" (when id (str "?take=" id)))

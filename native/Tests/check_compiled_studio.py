@@ -10,6 +10,10 @@ import urllib.error
 import urllib.request
 
 
+# Match the Studio Connections budget for registration retry and listing.
+MIDI_INVENTORY_TIMEOUT_SECONDS = 14
+
+
 def wait_for_origin(process, ready):
     deadline = time.monotonic() + 120
     while not ready.exists():
@@ -54,9 +58,28 @@ def check_restored_session(origin, folder):
     assert evaluate(origin, "restored-rig", "(require 'swing) (swing/range-at 40)") == "[34 46]"
 
 
+def check_device_inventory(origin):
+    def get(route, timeout=10):
+        request = urllib.request.Request(origin + route, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+
+    assert get("/api/sync")["midi-provider"]["state"] == "idle"
+    for route, key, prefix, timeout in [("/api/audio/inputs", "device-id", "coreaudio:", 10),
+                               ("/api/sync/ports", "port-id", "coremidi:", MIDI_INVENTORY_TIMEOUT_SECONDS)]:
+        rows = get(route, timeout)
+        assert isinstance(rows, list) and all(row[key].startswith(prefix) for row in rows), route
+    assert get("/api/sync")["midi-provider"]["leases"] == 0
+    assert get("/api/audio")["state"] == "idle"
+
+
 def check(app):
-    executable = app.resolve() / "Contents/Helpers/TolglowNativeHost"
+    helpers = app.resolve() / "Contents/Helpers"
+    executable = helpers / "TolglowNativeHost"
     assert os.access(executable, os.X_OK)
+    environment = {**os.environ, "PATH": "/usr/bin:/bin", "JAVA_HOME": "/nonexistent",
+                   "TOLGLOW_AUDIO_BRIDGE": str(helpers / "TolglowAudioBridge"),
+                   "TOLGLOW_MIDI_BRIDGE": str(helpers / "AfterglowCoreMIDIBridge")}
     with tempfile.TemporaryDirectory(prefix="Tolglow native ") as temporary:
         root = Path(temporary)
         (root / "rig.cljc").write_text("(ns rig) (defn hz [] (* 20 2))")
@@ -68,7 +91,7 @@ def check(app):
             with (tempfile.TemporaryFile(mode="w+", encoding="utf-8") as log,
                   subprocess.Popen([executable, root, ready], cwd=root, stdin=subprocess.PIPE,
                                    stdout=log, stderr=subprocess.STDOUT,
-                                   env={**os.environ, "PATH": "/usr/bin:/bin", "JAVA_HOME": "/nonexistent"}) as process):
+                                   env=environment) as process):
                 try:
                     origin = wait_for_origin(process, ready)
                     for resource, expected in [("/", b"<html"), ("/studio/js/main.js", b"function")]:
@@ -77,6 +100,7 @@ def check(app):
                     with urllib.request.urlopen(origin + "/api/state", timeout=20) as result:
                         state = json.load(result)
                         assert isinstance(state, dict) and state
+                    check_device_inventory(origin)
                     probe = Path(__file__).resolve().with_name("check-state-stream.mjs")
                     subprocess.run(["node", probe, origin], check=True, timeout=25)
                     check_restored_session(origin, root)
