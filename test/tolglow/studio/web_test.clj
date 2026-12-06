@@ -135,8 +135,7 @@
                       :submit! (fn [type payload]
                                  (swap! received conj [type payload])
                                  (doto (promise) (deliver {:status :accepted})))})
-        claims [{:adapter "agent" :session-id "run-7" :run-id "x"}
-                {:adapter "repl" :session-id "repl"}
+        claims [{:adapter "repl" :session-id "run-7"}
                 {:adapter "auto" :session-id "auto/0/3"}
                 {:adapter "push-3" :session-id "push3-owner" :device-id "p3"}
                 {:adapter "surface" :session-id "xt-main"}
@@ -144,6 +143,7 @@
                 {:adapter "native-ios" :session-id "phone"}]
         bodies {"/api/command" {:op "cue/launch" :cue-id "ember"}
                 "/api/auto" {:enabled? true :at "next-bar"}
+                "/api/auto/plan" {:plan {:max-lit 4}}
                 "/api/settings" {:scope "lighting-budget" :values {:global {:limit 1.0}}}
                 "/api/lighting-scene" {:op "apply" :group-id "front" :fixture-ids ["head-1"]}}
         transit-post (fn [uri data]
@@ -161,10 +161,22 @@
     (testing "a command without a source, or with an unusable session, is still the web surface"
       (reset! received [])
       (app (request :post "/api/command" {:op "cue/launch" :cue-id "ember"}))
-      (app (request :post "/api/command" {:op "cue/launch" :cue-id "ember" :source {:adapter "agent" :session-id 7}}))
+      (app (request :post "/api/command" {:op "cue/launch" :cue-id "ember" :source {:adapter "repl" :session-id 7}}))
       (app (request :post "/api/command" {:op "cue/launch" :cue-id "ember"
-                                          :source {:adapter "agent" :session-id (apply str (repeat 129 "s"))}}))
+                                          :source {:adapter "repl" :session-id (apply str (repeat 129 "s"))}}))
       (is (= (repeat 3 {:adapter :web}) (map (comp :source second) @received))))
+    (testing "a client claiming to be an agent gives up rights: it speaks as an http/ agent session (#903)"
+      (doseq [[uri body] bodies
+              post [#(app (request :post %1 %2)) transit-post]]
+        (reset! received [])
+        (is (= 200 (:status (post uri (assoc body :source {:adapter "agent" :session-id "run-7" :run-id "x"})))))
+        (is (= {:adapter :agent :session-id "http/run-7"} (:source (second (first @received)))) uri))
+      (reset! received [])
+      (app (request :post "/api/command" {:op "cue/launch" :cue-id "ember" :source {:adapter "agent"}}))
+      (app (request :post "/api/command" {:op "cue/launch" :cue-id "ember" :source {:adapter "agent" :session-id 7}}))
+      (let [[a b] (map (comp :source second) @received)]
+        (is (every? #(and (= :agent (:adapter %)) (re-matches #"http/[0-9a-f-]{36}" (:session-id %))) [a b]))
+        (is (not= a b) "Without a usable session, an agent claim owns nothing past its own request")))
     (testing "where :source is request data, it reaches the show unchanged"
       (reset! received [])
       (app (request :post "/api/definition" {:kind "effects" :source "{:id :wash :version 1 :params {} :outputs {}}"}))
@@ -172,6 +184,16 @@
       (is (= [[:definition "{:id :wash :version 1 :params {} :outputs {}}"] [:patch-save "{:stems []}"]]
              (map (fn [[type payload]] [type (:source payload)]) @received))))
     (is (some #{"run-7"} @beats) "The tab's session still renews its lease")))
+
+(deftest rehearsal-arm-keeps-checkpoint-selection-and-waiting-on-the-host
+  (let [received (atom nil)
+        app (web/app {:rehearsal! (fn [op payload]
+                                   (reset! received [op payload])
+                                   {:status :arming})})
+        arm {:mode :club :seed 670 :runtime-id "room" :expected-epoch 4 :replace-show? true}
+        caller-options {:checkpoint-path "another-show.edn" :wait-ms 20000}]
+    (is (= 200 (:status (app (request :post "/api/rehearsal/arm" (merge arm caller-options))))))
+    (is (= [:arm arm] @received))))
 
 (deftest json-and-form-labelled-bodies-use-the-route-size-limit
   (let [app (web/app {:heartbeat! identity :submit! (fn [& _] (throw (AssertionError. "unexpected dispatch")))})

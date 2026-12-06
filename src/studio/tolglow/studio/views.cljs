@@ -63,7 +63,9 @@
             [tolglow.studio.personality :as personality]
             [tolglow.studio.autopilot :as autopilot]
             [tolglow.studio.timeline :as timeline]
-            [tolglow.studio.workspace :as workspace]))
+            [tolglow.studio.workspace :as workspace]
+            [tolglow.studio.auto-plan :as auto-plan]
+            [tolglow.studio.rehearsal :as rehearsal]))
 
 (defn- send! [event] (rf/dispatch event))
 
@@ -708,6 +710,9 @@
 
 (def ^:private auto-paths [[:ui :auto-form] [:show :auto] [:show :transport :meter]])
 
+;; The section plan editor (#217) reads its draft, the auto state, the cue list and the connection.
+(def ^:private auto-plan-paths [[:ui :auto-plan] [:show :auto] [:show :cues] [:connection :connected?]])
+
 (defn- auto-panel [db]
   (let [form (get-in db [:ui :auto-form])
         {:keys [enabled? target]} (events/auto-activity db)
@@ -893,8 +898,9 @@
               [db-slice/view agent-goals/paths agent-goals/view]
               [autopilot/panel] [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]
        :room [:div.performance-room [room-panel as]]
-       :tools [:div.performance-tools [db-slice/view auto-paths auto-panel] [db-slice/view response-paths response-panel]
-               [modulation/panel nil]]}
+       :tools [:div.performance-tools [db-slice/view auto-paths auto-panel] [db-slice/view auto-plan-paths auto-plan/panel]
+                [db-slice/view rehearsal/paths rehearsal/panel] [db-slice/view response-paths response-panel]
+                [modulation/panel nil]]}
       ;; Added tiles of a saved layout still read the whole db.
       {:render (fn [entry tier] [with-db panel-tiles/render parameter-control entry tier])
        :chrome (fn [entry] [with-db panel-tiles/chrome entry])}]]))

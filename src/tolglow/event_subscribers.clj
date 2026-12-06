@@ -17,6 +17,7 @@
             [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.agent-retargets :as retargets]
             [tolglow.automation.random :as random]
+            [tolglow.automation.suggestion :as suggestion]
             [tolglow.composition :as composition]
             [tolglow.composition.handover :as handover]
             [tolglow.composition.step-schedule :as step-schedule]
@@ -1741,6 +1742,9 @@
               (let [before (get-in model [:event-subscribers :last-error])
                     [model next-run remaining remainder?]
                     (try
+                      ;; A suggestion whose session or window has passed since it was posted (#670).
+                      (when-let [refused (some->> (get-in run [:scheduled :suggestion]) (suggestion/refusal model))]
+                        (throw (ex-info (:message refused) {:code suggestion/code})))
                       (if callback?
                         (let [[model updated] (callback-result model run result)] [model (following updated meter) (dec budget) false])
                         (let [[model remainder budget] (perform model run action now budget host)]
@@ -1902,6 +1906,12 @@
     (check (apply distinct? ids) "Event IDs must be unique within a batch" {:event-ids ids})
     (check (not-any? taken ids) "That event ID is already scheduled or recently used; choose a new ID"
            {:event-ids (filterv taken ids)})
+    ;; An agent's window bounds every event it posts (#670): one outside it refuses the batch.
+    (when-let [given (:suggestion command)]
+      (doseq [[index {:keys [due]}] (map-indexed vector prepared)]
+        (when-let [refused (suggestion/refusal model given {:due-beat due})]
+          (throw (ex-info (str "Event " index ": " (:message refused))
+                          {:control/error suggestion/code :details (dissoc refused :message)})))))
     (let [limit (when (and (agent-source? source) (some #(launch-ops (get-in % [:action :op])) prepared))
                   (launch-budget/configured-limit model))
           source (portable-source source)
@@ -1910,7 +1920,9 @@
           counts (when limit (pending-launch-counts model (:runs s) (into #{} (map (comp double :due)) prepared) evicted-through))
           posted (reduce (fn [{:keys [model counts] :as posted} event]
                            (let [serial (inc (get-in model [:event-subscribers :next-run]))
-                                 run (posted-run serial source command-id beat event)
+                                 run (cond-> (posted-run serial source command-id beat event)
+                                       ;; Checked again against the session and window when it fires.
+                                       (:suggestion command) (assoc-in [:scheduled :suggestion] (:suggestion command)))
                                  model (assoc-in model [:event-subscribers :next-run] serial)
                                  reserved (if limit (reserve-launch counts evicted-through limit run) counts)]
                              (if (and limit (nil? reserved))
@@ -2010,15 +2022,18 @@
   reason. A human operator surface, or a requester with no source (the show's
   own REPL call), withdraws them all; any other requester only those it
   posted, as cancel allows. now is the command's time, recorded on each
-  outcome. Returns {:model .. :event-ids [..]}."
-  [model ops reason source now]
+  outcome. keep?, given the pending run, spares an event.
+  Returns {:model .. :event-ids [..]}."
+  ([model ops reason source now] (withdraw model ops reason source now (constantly false)))
+  ([model ops reason source now keep?]
   (let [may? (if (or (nil? source) (human-source? source)) (constantly true) #(owner? source %))
         hit? #(and (:scheduled %) (contains? ops (:op (get (:steps %) (:index %))))
+                   (not (keep? %))
                    (may? (get-in % [:scheduled :source])))
         {gone true kept false} (group-by (comp boolean hit?) (get-in model [:event-subscribers :runs] []))]
     {:model (reduce #(remember %1 (run-entry %1 %2 :cancelled {:reason reason} now))
                     (cond-> model (seq gone) (assoc-in [:event-subscribers :runs] (vec kept))) gone)
-     :event-ids (mapv run-event-id gone)}))
+     :event-ids (mapv run-event-id gone)})))
 
 (defn move
   "Reschedule one pending event to new timing: {:event-id .. :at|:in|:grid ..}.
