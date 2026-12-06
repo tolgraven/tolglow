@@ -17,8 +17,9 @@
 // to TIMELINE_QA_MATCHED_DISPLAY_RECEIPT while the browser is running.
 // TIMELINE_QA_ONLY=zoom runs the Perform zoom round trip and writes its stills.
 // TIMELINE_QA_ONLY=zoom-accessibility checks keyboard focus and the zoom status on a live show.
+// TIMELINE_QA_ONLY=zoom-gestures replays Chromium-synthesized trackpad-style and touch gestures.
 // TIMELINE_QA_ONLY=desktop-diagnostics records acknowledged owner samples,
-// section geometry and raw display-frame motion without changing stock gates.
+// section geometry and raw display-frame motion without running stock scenarios.
 // For TIMELINE_QA_ONLY=waveform,recording, create the waveform-study file in
 // the control directory before starting the fixture host.
 // Headless desktop Chrome is not evidence for a foreground display or iPad Safari.
@@ -30,6 +31,10 @@ import {chromium} from 'playwright-core';
 import {measureRoom} from '../preview/room-cadence.mjs';
 import {compareTimelineBudget, frameCostSummary, installCallbackMeter,
   installTimelineBudgetControls, timelineBudgetOrder} from './timeline-frame-cost.mjs';
+import {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion,
+  checkInitialDesktopMotion, recordDesktopMotion} from './timeline-desktop-diagnostics.mjs';
+
+import {checkZoomGestures} from './timeline-zoom-gestures.mjs';
 
 const [origin = 'http://127.0.0.1:4191', output = 'target/timeline-qa/out', control = 'target/timeline-qa/control'] = process.argv.slice(2);
 const only = process.env.TIMELINE_QA_ONLY;
@@ -53,14 +58,14 @@ async function state() {
   return response.json();
 }
 
-async function launch(name, {width, height, touch = false, scale = 1, headed = false, reducedMotion}) {
+async function launch(name, {width, height, touch = false, mobile = false, scale = 1, headed = false, reducedMotion}) {
   const profile = resolve(output, '..', 'chrome-profile-' + name + '-' + Date.now());
   const context = await chromium.launchPersistentContext(profile, {
     executablePath, headless: !headed,
     args: [...(headed ? [] : ['--headless=new']), ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
            '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars',
            '--autoplay-policy=no-user-gesture-required'],
-    viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: false, reducedMotion,
+    viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch, isMobile: mobile, reducedMotion,
   });
   const page = context.pages()[0] || await context.newPage();
   const problems = [];
@@ -131,27 +136,13 @@ const snapshot = page => page.evaluate(() => {
 const scroll = (page, ms) => page.evaluate(ms => new Promise(done => {
   const layer = document.querySelector('#timeline-panel .timeline-grid .timeline-layer');
   const frames = [];
-  const read = time => {
-    frames.push([time, new DOMMatrixReadOnly(getComputedStyle(layer).transform).m41]);
-    if (time - frames[0][0] < ms) requestAnimationFrame(read); else done(frames);
+  const read = rafAt => {
+    const x = new DOMMatrixReadOnly(getComputedStyle(layer).transform).m41;
+    frames.push({rafAt, x, at: performance.now()});
+    if (rafAt - frames[0].rafAt < ms) requestAnimationFrame(read); else done(frames);
   };
   requestAnimationFrame(read);
 }), ms);
-
-function motion(frames) {
-  const steps = frames.slice(1).map(([time, x], index) => ({dt: time - frames[index][0], dx: x - frames[index][1]}));
-  const moved = steps.filter(step => step.dx !== 0);
-  const sorted = moved.map(step => -step.dx).sort((a, b) => a - b);
-  // Speed per step, so a late display frame is not mistaken for a jump.
-  const speeds = steps.filter(step => step.dt > 0).map(step => -step.dx / step.dt * 1000).sort((a, b) => a - b);
-  const seconds = (frames.at(-1)[0] - frames[0][0]) / 1000;
-  const intervals = steps.map(step => step.dt).sort((a, b) => a - b);
-  return {frames: frames.length, seconds, movedFraction: moved.length / steps.length,
-    forward: steps.every(step => step.dx <= 0.01), pixelsPerSecond: -(frames.at(-1)[1] - frames[0][1]) / seconds,
-    medianStep: sorted[Math.floor(sorted.length / 2)], maxStep: sorted.at(-1),
-    speed: {median: speeds[Math.floor(speeds.length / 2)], p95: speeds[Math.floor(speeds.length * 0.95)], max: speeds.at(-1)},
-    frameMs: {median: intervals[Math.floor(intervals.length / 2)], p95: intervals[Math.floor(intervals.length * 0.95)]}};
-}
 
 // Timeline items move every frame, so Playwright never sees them as "stable".
 // Send a real pointer press at the item's current position instead, after
@@ -289,9 +280,26 @@ function layoutChecks(name, shot) {
     shot.targets.reduce((least, t) => Math.min(least, t.w, t.h), Infinity)};
 }
 
+async function checkSectionPositions(page, observer, bpm) {
+  report.measurements.sectionPositions ??= {};
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    const probe = await captureGeometry(page);
+    await sleep(75);
+    const {samples, faults} = await observer.evidence();
+    const bracket = samples.filter(sample => sample.at >= probe.at - 120 && sample.at <= probe.at + 35);
+    const geometry = compareGeometry(probe, bracket);
+    report.measurements.sectionPositions[bpm] = {attempt, probe, bracket, geometry, faults};
+    assert.deepEqual(faults, [], 'the observer reconstructed the acknowledged Timeline projections');
+    assert.notEqual(geometry.status, 'mismatch', `section or ruler position disagrees with the owner at ${bpm} BPM: ${geometry.mismatches}`);
+    if (geometry.visible?.length && geometry.predictedVisible.length) return geometry;
+  }
+  assert.fail(`no stable owner view with a visible confirmed and predicted section start at ${bpm} BPM`);
+}
+
 async function desktop() {
   const {context, page, problems} = await launch('desktop', {width: 1440, height: 900, scale: 2});
   try {
+    const observer = await observeState(page, context);
     await ready(page);
     await setTempo(page, 120);
     report.measurements.gpu = await page.evaluate(() => {
@@ -331,38 +339,24 @@ async function desktop() {
     const phraseTicks = shot.ticks.filter(t => t.kind === 'phrase').map(t => t.x);
     assert.ok(causal.length >= 1 && causal.every(s => s.x <= shot.now.x), 'confirmed sections are in the past');
     assert.ok(predicted.length >= 1 && predicted.every(s => s.x + s.w >= shot.now.x), 'predicted sections are ahead');
-    // The synthetic music changes its bass pattern every 16 beats, which is one
-    // phrase. A section that began left of the lane has no visible boundary.
-    const boundaries = (sections, lane) => sections.filter(s => s.x >= lane.x + 1).map(s => s.x);
-    const visible = boundaries(causal, shot.viewport);
-    assert.ok(visible.length >= 1, 'a confirmed boundary is on screen');
-    const sectionError = Math.max(...visible.map(x => Math.abs(nearest(phraseTicks, x) - x)));
-    assert.ok(sectionError <= 2, 'confirmed section boundaries sit on phrase lines, error ' + sectionError);
-    const predictedError = Math.max(...boundaries(predicted, shot.viewport).filter(x => x > shot.now.x)
-      .map(x => Math.abs(nearest(phraseTicks, x) - x)));
-    assert.ok(predictedError <= 2, 'predicted boundaries sit on phrase lines, error ' + predictedError);
-    pass('sections: confirmed in the past, predicted ahead, boundaries on the grid',
-      {causal: causal.map(s => s.text), predicted: predicted.map(s => s.text), match: shot.match,
-       confirmedBoundaryErrorPx: sectionError, predictedBoundaryErrorPx: predictedError});
+    const sectionsBefore = await checkSectionPositions(page, observer, 120);
+    pass('confirmed and predicted sections are positioned at their acknowledged owner beats',
+      {confirmed: sectionsBefore.visible, predicted: sectionsBefore.predictedVisible, match: shot.match});
 
     const bars = shot.ticks.filter(t => t.kind !== 'beat');
     assert.ok(shot.ticks.some(t => t.kind === 'beat') && bars.length >= 16 && phraseTicks.length >= 3, 'beats, bars and phrases are ruled');
     assert.ok(shot.meters.length === 5 && shot.meters.slice(0, 3).every(m => !m.unavailable && m.now > 0), 'audio meters read a level');
-    await page.screenshot({path: join(output, 'desktop-1440.png')});
 
     // Display-rate motion between committed samples.
-    const before = motion(await scroll(page, 3000));
-    assert.ok(before.forward, 'the timeline only moves forward while playing');
-    assert.ok(before.movedFraction > 0.9, 'the playhead moves on display frames, not only on committed samples: ' + before.movedFraction);
-    assert.ok(before.speed.p95 < before.speed.median * 2.5 && before.speed.max < before.speed.median * 6,
-      'no jumps: speed in px/s ' + JSON.stringify(before.speed));
     const pixelsPerBeat = shot.viewport.w / 64;
-    const tempoBefore = (await state()).transport.bpm;
-    assert.equal(tempoBefore, 120, 'the run starts at 120 BPM');
-    const measuredTempo = before.pixelsPerSecond / pixelsPerBeat * 60;
-    assert.ok(Math.abs(measuredTempo - tempoBefore) < tempoBefore * 0.03,
-      `scroll speed is the transport tempo: measured ${measuredTempo} BPM at ${pixelsPerBeat} px a beat, transport ${tempoBefore}`);
+    const {before, tempoBefore, measuredTempo} =
+      await checkInitialDesktopMotion(report.measurements, await scroll(page, 3000), pixelsPerBeat,
+        async () => (await state()).transport.bpm);
     pass('the playhead is interpolated at display rate', {...before, measuredTempo, transportTempo: tempoBefore, pixelsPerBeat});
+
+    // Screen capture can delay presentation. Measure motion before taking the still.
+    await snapshotWithRunningRamp(page);
+    await page.screenshot({path: join(output, 'desktop-1440.png')});
 
     const cancelled = await cancelFromTimeline(page, false);
     pass('cancel from the timeline sends schedule/cancel and the projection updates', cancelled);
@@ -374,27 +368,25 @@ async function desktop() {
     const spacing = shot => { const xs = shot.ticks.filter(t => t.kind !== 'beat').map(t => t.x); return xs[1] - xs[0]; };
     await setTempo(page, 96);
     await sleep(1200);
-    const after = motion(await scroll(page, 3000));
+    const {motion: after, endpointBpm: {raf: measuredAfter}} =
+      recordDesktopMotion(report.measurements, 96, await scroll(page, 3000), pixelsPerBeat);
     const gridAfter = await snapshot(page);
     // Positions are written to a hundredth of a pixel.
     assert.ok(Math.abs(spacing(gridAfter) - spacing(gridBefore)) < 0.05,
       `bars keep their width, the axis is beats: ${spacing(gridBefore)} then ${spacing(gridAfter)}`);
     assert.ok(Math.abs(after.pixelsPerSecond / before.pixelsPerSecond - 96 / tempoBefore) < 0.03, 'the scroll slows with the tempo');
     assert.ok(after.movedFraction > 0.9 && after.forward);
-    const causalAfter = gridAfter.sections.filter(s => s.source === 'causal');
-    const phraseAfter = gridAfter.ticks.filter(t => t.kind === 'phrase').map(t => t.x);
-    const errorAfter = Math.max(...boundaries(causalAfter, gridAfter.viewport).map(x => Math.abs(nearest(phraseAfter, x) - x)));
-    assert.ok(errorAfter <= 2, 'sections still sit on phrase lines after the tempo change: ' + errorAfter);
+    const sectionsAfter = await checkSectionPositions(page, observer, 96);
     const pendingAfter = gridAfter.events.filter(e => e.state === 'pending' && /-(wash|period|spot|slow)$/.test(e.id));
     const barXs = gridAfter.ticks.filter(t => t.kind !== 'beat').map(t => t.x);
     const eventError = Math.max(...pendingAfter.map(e => Math.abs(nearest(barXs, e.chip.cx) - e.chip.cx)));
     assert.ok(pendingAfter.length && eventError <= 1.5, 'events posted at bars sit on bar lines: ' + eventError);
     layoutChecks('desktop after tempo change', gridAfter);
-    const measuredAfter = after.pixelsPerSecond / pixelsPerBeat * 60;
     assert.ok(Math.abs(measuredAfter - 96) < 96 * 0.03, 'scroll speed follows the new tempo: ' + measuredAfter);
     pass('grid, sections and events stay aligned to the transport across a tempo change',
       {bpm: [tempoBefore, (await state()).transport.bpm], measuredTempo: [measuredTempo, measuredAfter], barSpacingPx: [spacing(gridBefore), spacing(gridAfter)],
-       pixelsPerSecond: [before.pixelsPerSecond, after.pixelsPerSecond], sectionErrorPx: errorAfter, eventErrorPx: eventError});
+       pixelsPerSecond: [before.pixelsPerSecond, after.pixelsPerSecond], confirmed: sectionsAfter.visible,
+       predicted: sectionsAfter.predictedVisible, eventErrorPx: eventError});
     await sleep(2500);
     await page.screenshot({path: join(output, 'desktop-after-tempo-change.png')});
 
@@ -814,6 +806,13 @@ async function zoomAccessibility() {
   }
 }
 
+async function zoomGestures() {
+  const measurements = {};
+  report.measurements.zoomGestures = measurements;
+  await checkZoomGestures({launch, origin, output, decodeCommand: plain, measurements});
+  pass('Chromium magnification follows the timeline lanes and yields to the browser offline');
+}
+
 async function measureTimelineRoom(page, ms) {
   const {passDiagnostic, ...room} = await page.evaluate(measureRoom, ms);
   const rows = passDiagnostic?.rows ?? [];
@@ -1071,8 +1070,6 @@ async function recording() {
 }
 
 async function desktopDiagnostics() {
-  const {observeState, captureGeometry, captureMotion, compareGeometry, compareMotion} =
-    await import('./timeline-desktop-diagnostics.mjs');
   const {context, page, problems} = await launch('desktop-diagnostics', {width: 1440, height: 900, scale: 2});
   try {
     const observer = await observeState(page, context);
@@ -1109,7 +1106,7 @@ async function desktopDiagnostics() {
       JSON.stringify({probes, frames, sources, faults}, null, 2));
     await page.screenshot({path: join(output, 'desktop-diagnostics.png')});
     assert.deepEqual(faults, [], 'the observer reconstructed the acknowledged projections');
-    assert.ok(geometry.every(row => row.status !== 'mismatch'), 'causal sections and ruler match the owner beat coordinates');
+    assert.ok(geometry.every(row => row.status !== 'mismatch'), 'sections and ruler match the owner beat coordinates');
     assert.ok(geometry.some(row => row.status.startsWith('aligned-with-owner')), 'a stable owner view qualified the section comparison');
     assert.equal(movement.invalidFrames, 0, 'display frames have finite positions and increasing timestamps');
     assert.equal(movement.unpaired, 0, 'display intervals have comparable playing owner samples');
@@ -1122,12 +1119,13 @@ async function desktopDiagnostics() {
 }
 
 const steps = {desktop, ipad: () => tablet('ipad-landscape-1024', 1024, 768), portrait: () => tablet('ipad-portrait-820', 820, 1180),
-  phone, zoom, 'zoom-accessibility': zoomAccessibility, budget: frameBudget, 'matched-budget': matchedFrameBudget, waveform, 'waveform-legacy': waveformLegacy,
+  phone, zoom, 'zoom-gestures': zoomGestures, 'zoom-accessibility': zoomAccessibility,
+  budget: frameBudget, 'matched-budget': matchedFrameBudget, waveform, 'waveform-legacy': waveformLegacy,
   recording, 'desktop-diagnostics': desktopDiagnostics};
 try {
   for (const [name, step] of Object.entries(steps)) {
     const enabled = only ? only.split(',').includes(name) :
-      !['desktop-diagnostics', 'waveform-legacy', 'matched-budget'].includes(name) && (name !== 'waveform' || waveformStudy);
+      !['desktop-diagnostics', 'waveform-legacy', 'matched-budget', 'zoom-gestures'].includes(name) && (name !== 'waveform' || waveformStudy);
     if (enabled) await step();
   }
   report.result ??= 'passed';

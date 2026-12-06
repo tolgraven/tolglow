@@ -3,7 +3,7 @@
 //   lein run -m tolglow.qa.audio-lfo-studio 4550 target/audio-lfo-qa/control
 //   CHROMIUM_PATH=... node dev/studio/audio-lfo-browser-qa.mjs http://127.0.0.1:4550 target/audio-lfo-qa/out target/audio-lfo-qa/control
 //
-// Uses the production Studio build in headless Chrome with the real GPU. It
+// Uses the production Studio build in headless Chromium. It
 // waits for both LFOs to commit shapes from the paced input, checks the panel
 // against /api/state, applies a configuration change through the panel, mutes
 // the input to show the silence policy, and writes stills at desktop and
@@ -44,7 +44,9 @@ async function launch(name, {width, height, scale = 1, touch = false}) {
   const profile = resolve(output, '..', 'chrome-profile-' + name);
   const context = await chromium.launchPersistentContext(profile, {
     executablePath, headless: true,
-    args: ['--headless=new', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars'],
+    args: ['--headless=new', '--hide-scrollbars', ...(process.platform === 'darwin'
+      ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']
+      : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'])],
     viewport: {width, height}, deviceScaleFactor: scale, hasTouch: touch,
   });
   open.push(context);
@@ -91,6 +93,32 @@ try {
   assert.equal(shown[1].metrics.Waveform, 'audio/synth-cycle');
   pass('panel shows both LFOs from the shared projection', shown);
 
+  assert.match(shown[0].metrics['Analysed to'], /^beat [0-9.]+$/, 'the envelope reads its whole window');
+  assert.match(shown[1].metrics['Analysed to'], /^beat [0-9.]+ · guard 15\.6 ms$/);
+  const cycleCard = desktop.page.locator('.audio-lfo-card[data-lfo-id="synth-cycle"]');
+  await cycleCard.screenshot({path: join(output, 'audio-lfo-guard-default.png')});
+  flag('tail-guard', true);
+  const customGuard = await until('the card to show the REPL-set guard', async () => {
+    const cycle = (await state())['audio-lfos'].find(l => l.id === 'synth-cycle');
+    const last = cycle.last;
+    const card = (await cards(desktop.page)).find(c => c.id === 'synth-cycle');
+    const guard = last?.['tail-guard'];
+    return guard?.ms === 31.25 && card?.metrics['Analysed to'] ===
+      `beat ${last['analysed-until-beat'].toFixed(3)} · guard ${guard.ms.toFixed(1)} ms` && last;
+  });
+  pass('the card matches the REPL-set analysed span and guard', customGuard);
+  await cycleCard.screenshot({path: join(output, 'audio-lfo-guard-custom.png')});
+
+  await cycleCard.getByLabel('Morph over').selectOption('bars-1');
+  await cycleCard.getByRole('button', {name: 'Apply'}).click();
+  await until('Studio Apply to preserve the guard', async () => {
+    const cycle = (await state())['audio-lfos'].find(l => l.id === 'synth-cycle');
+    return cycle.config.morph.bars === 1 && cycle.config['tail-guard']?.beats === 0.0625;
+  });
+  pass('Studio Apply preserves the guard set in the REPL');
+  await cycleCard.screenshot({path: join(output, 'audio-lfo-guard-studio-apply.png')});
+  flag('tail-guard', false);
+
   await panel.scrollIntoViewIfNeeded();
   await sleep(400);
   await panel.screenshot({path: join(output, 'audio-lfo-desktop.png')});
@@ -109,6 +137,54 @@ try {
     return lfo.config.morph.bars === 2;
   });
   pass('Apply sends :audio-lfo/configure and the projection follows');
+
+  // Linked knobs (#676): link a new knob to the band from the card, turn it there and from the REPL side.
+  // The link form's selects in order: field, from, to, knob.
+  const knobForm = card.locator('.audio-lfo-knob-form select');
+  const bandOf = async () => (await state())['audio-lfos'].find(l => l.id === 'bass-envelope').config;
+  await knobForm.nth(0).selectOption('band');
+  await knobForm.nth(1).selectOption('sub');
+  await knobForm.nth(2).selectOption('full');
+  await knobForm.nth(3).selectOption('new');
+  await card.getByRole('button', {name: 'Link knob'}).click();
+  const knob = await until('the new knob with a band link', async () => {
+    const knobs = (await state()).knobs?.knobs || [];
+    return knobs.find(k => k.links.some(l => l.destination?.kind === 'audio-lfo' && l.destination?.field === 'band'));
+  });
+  const slider = card.locator('.audio-lfo-knob input[type=range]').first();
+  await slider.waitFor({timeout: 10000});
+  await slider.fill('0.65');
+  await until('the card turn to reach the band', async () => (await bandOf()).band === 'mid');
+  await until('the card to show the new band', async () => (await cards(desktop.page))[0].band === 'mid 800 Hz–2.5 kHz');
+  pass('a knob linked on the card turns the band through :knob/set', {knob: knob.id, band: 'mid'});
+
+  writeFileSync(join(control, 'knob-turn'), '0.2');
+  await until('the REPL turn to reach the band', async () => (await bandOf()).band === 'bass');
+  await until('the open card to follow the REPL turn', async () => {
+    const value = Number(await slider.inputValue());
+    return Math.abs(value - 0.2) < 1e-6 && (await cards(desktop.page))[0].band === 'bass 60 Hz–250 Hz';
+  });
+  pass('a REPL turn moves the open card slider and band');
+
+  await knobForm.nth(0).selectOption('morph');
+  await knobForm.nth(1).selectOption('1');
+  // Two bars is already eight beats, so top the link at four to see it move.
+  await knobForm.nth(2).selectOption('4');
+  await knobForm.nth(3).selectOption('[' + JSON.stringify(knob.id) + ']');
+  await card.getByRole('button', {name: 'Link knob'}).click();
+  await until('the morph link on the same knob', async () =>
+    ((await state()).knobs.knobs.find(k => k.id === knob.id)?.links.length || 0) === 2);
+  await slider.fill('1');
+  await until('band and morph at the top of the knob', async () => {
+    const config = await bandOf();
+    return config.band === 'full' && config.morph.beats === 4;
+  });
+  await until('Morph over to show the knob-set time', async () =>
+    (await card.getByLabel('Morph over').evaluate(select => select.selectedOptions[0]?.textContent)) === '4 beats');
+  await card.scrollIntoViewIfNeeded();
+  await sleep(300);
+  await card.screenshot({path: join(output, 'audio-lfo-knobs.png')});
+  pass('one knob drives band and morph time; the form keeps the knob-set time');
 
   // Silence: the input mutes, the hold policy keeps the shape and says why.
   flag('silence', true);
@@ -149,6 +225,7 @@ try {
 } finally {
   for (const context of open) await context.close().catch(() => {});
   flag('silence', false);
+  flag('tail-guard', false);
   report.finishedAt = new Date().toISOString();
   writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2));
 }

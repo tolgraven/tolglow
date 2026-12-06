@@ -22,7 +22,9 @@
 
 (defn- unit ^double [^double x] (min 1.0 (max 0.0 x)))
 
-(defn- channel-value [universes {:keys [coarse fine inverted-from] :as channel}]
+(defn delivered-channel
+  "Read the raw coarse byte and decoded logical control from a committed packet."
+  [universes {:keys [coarse fine inverted-from] :as channel}]
   (when coarse
     (let [read-byte (fn [[u i]] (bit-and 255 (int (nth (get universes u) i))))
           hi (read-byte coarse)
@@ -34,15 +36,17 @@
 (defn- shutter [fixture universes]
   (let [attr (if (contains? (:compiled-channels fixture) :strobe) :strobe :shutter)
         channel (get-in fixture [:compiled-channels attr])]
-    (if-let [{:keys [byte value]} (channel-value universes channel)]
+    (if-let [{:keys [byte value]} (delivered-channel universes channel)]
       (shutter-profile/response attr channel byte value)
       [true 0.0])))
 
-(defn- emit-direction [fixture universes]
+(defn delivered-direction
+  "Project the delivered pan and tilt through the installed mount calibration."
+  [fixture universes]
   (let [{:keys [pan tilt]} (:compiled-channels fixture)]
     (when (or pan tilt)
-      (:direction (frame/fixture-pose fixture {:pan (get (channel-value universes pan) :value 0.5)
-                                               :tilt (get (channel-value universes tilt) :value 0.5)})))))
+      (:direction (frame/fixture-pose fixture {:pan (get (delivered-channel universes pan) :value 0.5)
+                                               :tilt (get (delivered-channel universes tilt) :value 0.5)})))))
 
 (defn- write-field [by-target id field owner opacity blend]
   (if (and (measured-fields field) (pos? opacity))
@@ -302,24 +306,27 @@
   [patch blocks previous]
   (writer-targets patch blocks previous true))
 
-(defn- layout [patch levels indices]
+(defn- layout [patch levels indices capture-movement?]
   (let [total (reduce + 0.0 (map :global-maximum (vals levels)))
         groups (reduce-kv
                 (fn [groups id meter]
                   (reduce (fn [groups group]
                             (let [[sum n] (groups group [0.0 0])]
                               (assoc groups group [(+ sum (:global-maximum meter)) (inc n)])))
-                          groups (distinct (get-in patch [:by-id id :groups])))) {} levels)]
-    {:groups (keys groups) :count-weight (/ 1.0 (max 1 (count levels)))
-     :rows (mapv (fn [[id {:keys [global-maximum]}]]
-                   (let [fixture (get-in patch [:by-id id])]
-                     {:id id :fixture fixture :index (::frame/index fixture) :meter-index (some-> (get indices id) first)
-                      :moving? (some (:channels fixture) [:pan :tilt])
-                      :shutter? (some (:channels fixture) [:strobe :shutter]) :weight (if (pos? total) (/ global-maximum total) 0.0)
-                      :groups (mapv (fn [id]
-                                      (let [[sum n] (groups id)]
-                                        [id (if (pos? sum) (/ global-maximum sum) 0.0) (/ 1.0 n)]))
-                                    (distinct (:groups fixture)))})) levels)}))
+                          groups (distinct (get-in patch [:by-id id :groups])))) {} levels)
+        rows (mapv (fn [[id {:keys [global-maximum]}]]
+                     (let [fixture (get-in patch [:by-id id])]
+                       {:id id :fixture fixture :index (::frame/index fixture) :meter-index (some-> (get indices id) first)
+                        :moving? (some (:channels fixture) [:pan :tilt])
+                        :shutter? (some (:channels fixture) [:strobe :shutter]) :weight (if (pos? total) (/ global-maximum total) 0.0)
+                        :groups (mapv (fn [id]
+                                        (let [[sum n] (groups id)]
+                                          [id (if (pos? sum) (/ global-maximum sum) 0.0) (/ 1.0 n)]))
+                                      (distinct (:groups fixture)))}))
+                   levels)]
+    (cond-> {:groups (keys groups) :count-weight (/ 1.0 (max 1 (count levels))) :rows rows}
+      (and capture-movement? (not-any? #(seq (:groups %)) (:fixtures patch)))
+      (assoc :movement-indices (zipmap (map :id (filter :moving? rows)) (range))))))
 
 (deftype GroupShare [id ^double weight ^double fraction])
 
@@ -415,6 +422,11 @@
         ^doubles before (:levels prior)
         poses (object-array n)
         ^objects old-poses (:poses prior)
+        ;; The look reader can regroup the movement already measured here.
+        ;; Only the full activity meter on an ungrouped rig needs mover samples.
+        movement-indices (when mixes (:movement-indices layout))
+        ^doubles movement-values (when (seq movement-indices)
+                                   (double-array (count movement-indices)))
         writers (when mixes (object-array n))
         ^objects old-writers (:writers prior)
         fade (if dt (Math/exp (/ (- (double dt)) 0.18)) 0.0)
@@ -446,7 +458,7 @@
             edge (* (max old-light light) (min 1.0 (* change slope-scale)))
             trail (if before (* (aget before (+ j 4)) fade) 0.0)
             flash (max edge (if (< trail 0.0001) 0.0 trail))
-            pose (when moving? (emit-direction fixture (:universes frame)))
+            pose (when moving? (delivered-direction fixture (:universes frame)))
             movement (if moving? (* light (motion pose (when old-poses (aget old-poses i)) dt)) 0.0)
             strobe (* light (double strobing))]
         (aset samples j light)
@@ -455,6 +467,8 @@
         (aset samples (+ j 3) b)
         (aset samples (+ j 4) flash)
         (aset poses i pose)
+        (when (and movement-values moving?)
+          (aset-double movement-values (int (movement-indices id)) movement))
         (add! scene weight count-weight light flash movement strobe)
         (when mixes
           (let [^SourceMix mix (aget mixes (.-recipe row))
@@ -479,7 +493,8 @@
                       (reduce (fn [m [[id version] values]]
                                 (if (and (contains? m id) (< (or version 0) (or (get-in m [id :version]) 0))) m
                                   (assoc m id (assoc (summary values) :version version)))) {} effects))]
-      {:samples {:levels samples :poses poses :writers writers}
+      {:samples (cond-> {:levels samples :poses poses :writers writers}
+                  movement-indices (assoc :movement {:indices movement-indices :values movement-values}))
        :report (cond-> {:scene (summary scene)}
                  mixes (assoc :groups (update-vals group-totals summary) :effects by-effect))})))
 
@@ -499,8 +514,9 @@
              (zero? (get-in before [:scene :movement])) (zero? (get-in before [:scene :flashing]))
              (same-packets? packets (:packets previous)))
       {:state (assoc previous :time-ms time-ms :packets packets) :report before}
-      (let [base (if same-rig? (:layout previous)
-                   (layout patch (or (:source-capacities meter) source-levels) (:writers-by-head meter)))
+      (let [base (if (and same-rig? same-mode?) (:layout previous)
+                   (layout patch (or (:source-capacities meter) source-levels)
+                           (:writers-by-head meter) (not scene-only?)))
             plan (cond
                    (and scene-only? same-rig? same-mode?) (:plan previous)
                    scene-only? (scene-plan base)

@@ -1,7 +1,8 @@
 (ns tolglow.studio.timeline-model-test
   (:require [cljs.test :refer-macros [deftest is testing]]
             [clojure.string :as str]
-            [tolglow.studio.timeline-model :as model]))
+            [tolglow.studio.timeline-model :as model]
+            [tolglow.transit :as transit]))
 
 (def window {:bars 8 :past-beats 32.0 :future-beats 32.0 :from-beat 60.0 :to-beat 140.0})
 
@@ -139,6 +140,20 @@
     (is (= [-128 0 128] (map :phrase (filter :phrase-label? all))))
     (is (= (range -192 210 16) (map :phrase sparse)))
     (is (= (filter :label? all) (filter :label? sparse)))))
+
+(deftest exact-transport-meter-spaces-ruler-marks-after-transit
+  (let [meter (transit/decode
+               "[\"^ \",\"~:beats-per-bar\",[\"~#tolglow/ratio.v1\",[\"7\",\"2\"]],\"~:bars-per-phrase\",3]")
+        lines (mapv (fn [phrase]
+                      {:beat (* 10.5 phrase) :kind :phrase :bar (* 3 phrase) :phrase phrase})
+                    (range 248 273))
+        marks (model/grid-marks lines {:ppb (/ 4 10.5)} meter)]
+    (is (transit/fraction? (:beats-per-bar meter)))
+    (is (= (range 248 273 2) (map :phrase marks)))
+    (is (= [256 272] (map :phrase (filter :label? marks))))
+    (is (= [256] (map :phrase (filter :phrase-label? marks))))
+    (is (= {:phrases 256} (model/zoom {:phrases 128} meter :out)))
+    (is (= {:phrases 128} (model/zoom {:phrases 256} meter :in)))))
 
 (deftest events-are-touch-targets-centred-on-their-beat
   (let [scale (model/scale 960 window)

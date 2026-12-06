@@ -147,9 +147,10 @@ different share of each half-beat slot at each tempo: after a 120 → 96 BPM
 step a boundary could be confirmed one window late, and at 180 BPM none was
 confirmed ([#805](https://github.com/tolgraven/tolglow/issues/805)). When a section reference is attached and
 its lock holds, the matched recording's sections are placed through the lock's
-position and rate and the transport tempo: `:matched` behind now and
-`:predicted` ahead. `:match` reports the lock status. When the lock breaks, the
-reference sections are gone on the next frame.
+position and rate and the transport tempo. Sections are `:matched` behind now
+and `:predicted` ahead. A known loop or cut clips the sections to its playback
+endpoint. `:match` reports the lock status. When the lock breaks, the reference
+sections are gone on the next frame.
 
 **Audio.** Captured columns from the capture worker's 30-second history, each
 placed by the beats the transport reported while that audio arrived. Columns are
@@ -197,10 +198,14 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
 - **Lanes**, top to bottom: **Events**, **Audio**, **Sections** and **Grid**.
   Select a lane's name to collapse it.
 - **Zoom** by spreading two fingers over the lanes to move closer, or pinching them
-  together for a wider view. The header **+** and **−** use the same levels from ±1 bar to ±256
-  phrases around the playhead. The default is ±8 bars. A phrase window
-  follows the show meter when the number of bars per phrase changes. Turn the
-  mapped Push encoder clockwise to zoom in or counterclockwise to zoom out.
+  together for a wider view. On a trackpad, position the pointer over the lanes
+  before pinching. While the timeline reconnects, a fresh pinch can magnify the
+  page. If your fingers were already on the touchscreen when the connection
+  dropped, lift both fingers and start a new gesture. The header **+** and **−**
+  use the same levels from ±1 bar to ±256 phrases around the playhead. The
+  default is ±8 bars. A phrase window follows the show meter when the number of
+  bars per phrase changes. Turn the mapped Push encoder clockwise to zoom in or
+  counterclockwise to zoom out.
   [Push 2 and Push 3 encoder mappings](repl-studio-parity.md#zoom-the-timeline-from-push)
 - **Events** are icons coloured by action category. Overlapping events take
   separate lines, up to six. When those are full (a dense stretch, a narrow

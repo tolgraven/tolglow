@@ -4,7 +4,8 @@
   figure and a registered waveform. A form with no input for a family is
   skipped there, so weights are preferences and never requirements."
   (:require [afterglow.render.ir :as ir]
-            [tolglow.signals :as signals]))
+            [tolglow.signals :as signals]
+            [tolglow.signals.markers :as markers]))
 
 (def order
   "Catalogue order. Seeded selection walks cumulative weights in this order."
@@ -54,10 +55,11 @@
   definition. A declared value jump is drawn as a vertical edge."
   [id params cycles amplitude]
   (let [{:keys [sample discontinuities] :as definition} (get @waveforms id)
-        defaults (update-vals (:params definition) :default)
-        value (fn [phase] (sample {:params (merge defaults params {signals/phase-input phase})}))
-        jumps (keep (fn [{:keys [channel phase phase-param]}]
-                      (when (= :value channel) (or phase (get (merge defaults params) phase-param))))
+        values (merge (update-vals (:params definition) :default) params)
+        value (fn [phase] (sample {:params (assoc values signals/phase-input phase)}))
+        jumps (keep (fn [{:keys [channel phase phase-param] :as marker}]
+                      (when (and (= :value channel) (markers/enabled? marker values))
+                        (or phase (get values phase-param))))
                     discontinuities)
         phases (sort (into (set (map #(/ % 16.0) (range (inc (* 16 cycles)))))
                            (for [cycle (range (inc cycles)) jump jumps

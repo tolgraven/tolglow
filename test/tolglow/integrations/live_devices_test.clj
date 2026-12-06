@@ -457,19 +457,21 @@
       (finally (show/stop! rt)))))
 
 (deftest slot-values-from-another-thread-never-hold-the-owner
-  (let [sent (atom 0)
-        levels (atom [])
-        writers (atom 0)
-        writer-count #(count (filter (fn [^Thread t] (= "tolglow-live-parameter-devices" (.getName t))) (keys (Thread/getAllStackTraces))))
-        rt (show/create-runtime {:model (model-with registry) :sink {:send! (fn [_ _])} :workspace-options nil :phrase-capture false
-                                 :live-runs {:record-id "c"
-                                             :device-send! (fn [payload]
-                                                             (swap! sent inc)
-                                                             (swap! writers max (writer-count))
-                                                             (swap! levels into (map :value (:values payload)))
-                                                             ;; A slow Live: sends take longer than owner cycles.
-                                                             (Thread/sleep (+ 20 (rand-int 60)))
-                                                             {:status :executed})}})
+  (let [writer-started (promise)
+        release-writer (promise)
+        sends (atom [])
+        rt (show/create-runtime
+            {:model (model-with registry) :sink {:send! (fn [_ _])}
+             :workspace-options nil :phrase-capture false
+             :live-runs {:record-id "c"
+                         :device-send! (fn [payload]
+                                         (let [thread (Thread/currentThread)]
+                                           (deliver writer-started thread)
+                                           (if (deref release-writer 30000 false)
+                                             (do
+                                               (swap! sends conj {:thread thread :values (mapv :value (:values payload))})
+                                               {:status :executed})
+                                             {:status :indeterminate :code :test-writer-timeout})))}})
         tick! (fn [beat] (show/tick! rt (long (* 500 beat))))]
     (try
       (tick! 0)
@@ -485,37 +487,61 @@
               _ (fake/add-parameter-device! ls "Tolglow run a · 2")
               result (show/sync-live-runs! rt (live/open (fake/transport ls) {}))
               track-id (get-in result [:tracks [:lane :a 0]])
-              running (atom true)
-              owner (future (loop [beat 4.0 i 0]
-                              (when @running
-                                (when (even? i)
-                                  (show/submit! rt :command {:op :param/set :instance-id a :param :level :value (min 1.0 (* i 0.001))}))
-                                (show/tick! rt (long (* 500 beat)))
-                                (recur (+ beat 0.05) (inc i)))))
-              callback (future (dotimes [i 500]
-                                 (show/live-parameter-device-value! rt {:type :parameter-device-value :track-id track-id :slot (rand-int 13)
-                                                                        :value (rand) :automation-state (rand-int 3)
-                                                                        :watch-session "t" :serial i})
-                                 (when (zero? (mod i 50)) (Thread/sleep 1))))]
+              callback-slots (->> (get-in (show/live-parameter-devices rt) [:channels 0 :slots])
+                                  (remove #(= :level (:param %)))
+                                  (mapv :slot))
+              set-level! (fn [beat level]
+                           (show/submit! rt :command {:op :param/set :instance-id a :param :level :value level})
+                           (tick! beat))
+              first-cycle (future (set-level! 3.5 0.1) :cycled)]
           (try
-            (is (not= ::timeout (deref callback 10000 ::timeout)) "the callback thread finished")
-            (is (wait-for #(zero? (get-in (show/live-parameter-devices rt) [:inbox :queued]))) "the owner drained the inbox")
-            (reset! running false)
-            (is (not= ::timeout (deref owner 10000 ::timeout)) "the owner kept cycling")
-            (is (nil? (.findDeadlockedThreads (java.lang.management.ManagementFactory/getThreadMXBean))))
-            (is (pos? @sent) "Tolglow writes left on their own thread")
-            (is (= 1 @writers) "one writer thread, however slow the sends")
-            (is (apply < @levels) "values reach Live in the order Tolglow accepted them (coalesced, never reordered)")
-            (let [{:keys [counts cost inbox]} (show/live-parameter-devices rt)]
-              (is (= 500 (:values cost)) "every value dequeued once")
-              (is (nil? (:repeat counts)) "no value was handed to the decoder twice")
-              (is (= 500 (reduce + (vals (dissoc counts :mirrored))))
-                  "every value has exactly one outcome (applied, held, echo, invalid ...)")
-              (is (<= (:max-values cost) (:values-per-cycle-cap cost) 256) "no cycle decodes more than the cap")
-              (println (format "live parameter devices under load: %d cycles, mean %.1f us, max %.1f us; %s; inbox %s"
-                               (:cycles cost) (:mean-us cost) (:max-us cost) (pr-str counts) (pr-str inbox))))
-            (finally (reset! running false)))))
-      (finally (show/stop! rt)))))
+            (let [writer (deref writer-started 10000 ::timeout)]
+              (when (is (instance? Thread writer) "the first send reached the capture transport")
+                (is (= "tolglow-live-parameter-devices" (.getName ^Thread writer)))
+                (is (= :cycled (deref first-cycle 10000 ::timeout)) "the first owner cycle returned with the send blocked")
+                (let [callbacks (future
+                                  (dotimes [i 500]
+                                    (show/live-parameter-device-value!
+                                     rt {:type :parameter-device-value :track-id track-id
+                                         :slot (nth callback-slots (mod i (count callback-slots)))
+                                         :value (/ (mod i 97) 96.0) :automation-state (mod i 3)
+                                         :watch-session "t" :serial i}))
+                                  :queued)
+                      owner (future
+                              (set-level! 4 0.2)
+                              (when (= :queued (deref callbacks 10000 ::timeout))
+                                (set-level! 4.05 0.3)
+                                (tick! 4.1)
+                                (tick! 4.15)
+                                :cycled))]
+                  (try
+                    (is (= :queued (deref callbacks 10000 ::timeout)) "the callback thread finished")
+                    (is (= :cycled (deref owner 10000 ::timeout)) "the owner drained callbacks with the send blocked")
+                    (is (empty? @sends) "the transport has yet to complete a send")
+                    (let [{:keys [counts cost inbox]} (show/live-parameter-devices rt)]
+                      (is (zero? (:queued inbox)))
+                      (is (= 500 (:values cost)) "every value dequeued once")
+                      (is (nil? (:repeat counts)) "no value was handed to the decoder twice")
+                      (is (= 500 (reduce + (vals (dissoc counts :mirrored))))
+                          "every value has exactly one outcome")
+                      (is (<= (:max-values cost) (:values-per-cycle-cap cost) 256) "no cycle exceeds the cap"))
+                    (deliver release-writer true)
+                    (is (wait-for #(= 2 (get-in (show/live-parameter-devices rt) [:sends :executed])))
+                        "the initial send and the coalesced send both completed")
+                    (let [completed @sends]
+                      (is (= [[0.1] [0.3]] (mapv :values completed)) "the latest queued value follows the initial send")
+                      (is (= #{writer} (set (map :thread completed))) "the same writer delivered both sends"))
+                    (finally
+                      (deliver release-writer true)
+                      (future-cancel owner)
+                      (future-cancel callbacks))))))
+            (finally
+              (deliver release-writer true)
+              (future-cancel first-cycle)))))
+      (finally (show/stop! rt)))
+    (when (realized? writer-started)
+      (let [^Thread writer @writer-started]
+        (is (wait-for #(not (.isAlive writer))) "runtime shutdown stopped the writer")))))
 
 (deftest a-restarted-show-keeps-automation-on-its-parameter
   ;; Session one syncs Beam with all its parameters. The show restarts with a

@@ -36,7 +36,10 @@
   capture thread and, in cycle mode, a YIN pass per window on the shape worker."
   8)
 
-(def spec-keys [:band :extract :window :points :silence-db :min-confidence])
+(def spec-keys
+  "Extractor settings. `:tail-guard` is optional: without it a cycle ends its
+  analysed tail `shape/default-tail-guard` before the bar line (#912)."
+  [:band :extract :window :points :silence-db :min-confidence :tail-guard])
 
 (def default-config
   (merge shape/default-spec
@@ -176,7 +179,8 @@
                  :silent (when (= :release (:on-silence config)) (rest-shape (:rest-shape config) points))
                  nil)
         lfo (assoc lfo :status (:status extraction)
-                   :last (cond-> (select-keys extraction [:status :seq :level-db :confidence :frequency-hz :periods :window])
+                   :last (cond-> (select-keys extraction [:status :seq :level-db :confidence :frequency-hz :periods :window
+                                                          :analysed-until-beat :tail-guard])
                            (and (time/finite-number? beat) (get-in extraction [:window :end-beat]))
                            (assoc :latency-beats (- beat (get-in extraction [:window :end-beat])) :committed-at-beat beat))
                    :source-seq (select-keys extraction [:run-id :seq]))
@@ -245,9 +249,30 @@
     {:id id :waveform-id (waveform-id id) :config config :from shape :to shape
      :morph-start-beat nil :morph-beats nil :status :waiting :history [] :commits 0}))
 
+(defn- raw-progress [{:keys [morph-start-beat morph-beats]} beat]
+  (when (and (time/finite-number? morph-start-beat) (time/finite-number? beat)
+             (time/finite-number? morph-beats) (pos? morph-beats) (<= morph-start-beat beat))
+    (/ (- beat morph-start-beat) morph-beats)))
+
+(defn- retime
+  "A new morph time applies to a morph already under way: the remaining part
+  runs at the new length from the progress reached at the model's transport
+  beat, so the shape showing does not jump. A settled LFO uses it from the
+  next shape."
+  [lfo model]
+  (let [beat (get-in model [:transport :beat])
+        p (raw-progress lfo beat)]
+    (if (and p (< p 1.0))
+      (let [beats (double (time/duration->beats (get-in lfo [:config :morph]) (meter model)))]
+        (if (== beats (:morph-beats lfo))
+          lfo
+          (assoc lfo :morph-beats beats :morph-start-beat (- (double beat) (* p beats)))))
+      lfo)))
+
 (defn configure
   "Create an LFO or change its configuration. Changing points resamples the
-  current shapes; changing the extractor spec waits for the next window."
+  current shapes; changing the extractor spec waits for the next window;
+  changing the morph time retimes a morph under way without a jump."
   [model {:keys [lfo-id config name]}]
   (check (keyword? lfo-id) "An audio LFO needs a keyword ID")
   (check (or (nil? config) (map? config)) "Configuration must be a map")
@@ -256,10 +281,12 @@
         _ (check (or existing (< (count (:lfos state)) max-lfos))
                  (str "A show can have at most " max-lfos " audio LFOs. Remove one before adding another.")
                  {:max max-lfos})
-        unknown (remove (set (concat (keys default-config) [:name])) (keys config))
+        unknown (remove (set (concat (keys default-config) [:name :tail-guard])) (keys config))
         _ (check (empty? unknown) (str "Unknown audio LFO settings " (vec unknown)) {:keys (vec unknown)})
         config (merge default-config (:config existing) {:name (or name (get-in existing [:config :name]) (clojure.core/name lfo-id))}
                       config)
+        ;; `:tail-guard nil` returns to the default guard.
+        config (cond-> config (nil? (:tail-guard config)) (dissoc :tail-guard))
         errors (config-errors config)
         _ (check (empty? errors) (str "Invalid audio LFO: " (:message (first errors))) {:errors errors})
         ;; Allocate at the show level so removing and recreating an ID also
@@ -270,7 +297,9 @@
               (cond-> (assoc existing :config config)
                 (not= (:points config) (count (:to existing)))
                 (-> (update :from resample (:points config)) (update :to resample (:points config))
-                    (update :history #(mapv (fn [t] (resample t (:points config))) %))))
+                    (update :history #(mapv (fn [t] (resample t (:points config))) %)))
+                (not= (:morph config) (get-in existing [:config :morph]))
+                (retime model))
               (new-lfo lfo-id config))
         lfo (cond-> lfo
               reconfigured? (assoc :extractor-generation (:extractor-generation state)
@@ -297,6 +326,76 @@
     (do (check (get-in model [:audio-lfos :lfos lfo-id]) "Unknown audio LFO" {:lfo-id lfo-id})
         {:model (update-in model [:audio-lfos :lfos] dissoc lfo-id)
          :events [{:type :audio-lfo/removed :lfo-id lfo-id}]})))
+
+;; Linked knob destinations -------------------------------------------------------
+
+(def knob-fields
+  "Configuration fields a linked knob can drive, as {:kind :audio-lfo :lfo-id id
+  :field f} destinations of `tolglow.knobs`."
+  #{:band :morph})
+
+(def band-steps
+  "Named bands from low to high, then the unfiltered range: the steps of a knob
+  link on :band."
+  [:sub :bass :low-mid :mid :high :full])
+
+(def morph-schema
+  "Morph time in beats, quantizable to musical ratios like a waveform period."
+  {:type :number :bounds [1/16 64] :default 4 :unit :beats :semantic/type :beat-ratio :name "Audio LFO morph time"})
+
+(def band-schema
+  {:type :enum :values band-steps :default :bass :name "Audio LFO band"})
+
+(defn knob-destination-errors
+  "Structural errors for an audio LFO knob destination."
+  [{:keys [lfo-id field]}]
+  (cond
+    (not (keyword? lfo-id)) ["Name the audio LFO by its keyword :lfo-id"]
+    (not (knob-fields field)) ["An audio LFO :field is :band or :morph"]
+    :else nil))
+
+(defn knob-schema
+  "Typed schema for a knob destination on a configured LFO, or a reason."
+  [model {:keys [lfo-id field]}]
+  (if (get-in model [:audio-lfos :lfos lfo-id])
+    (case field :band band-schema :morph morph-schema)
+    {:reason :lfo-missing :message (str "No audio LFO " lfo-id)}))
+
+(defn knob-value
+  "The destination's current value: the band, or the morph time in beats."
+  [model {:keys [lfo-id field]}]
+  (when-let [config (get-in model [:audio-lfos :lfos lfo-id :config])]
+    (case field
+      :band (:band config)
+      :morph (let [morph (:morph config)]
+               (if (contains? morph :beats) (:beats morph) (time/duration->beats morph (meter model)))))))
+
+(defn knob-setting?
+  "Whether the LFO already stores this knob value in its authored unit."
+  [model {:keys [lfo-id field]} value]
+  (let [config (get-in model [:audio-lfos :lfos lfo-id :config])]
+    (case field
+      :band (= value (:band config))
+      :morph (= {:beats value} (:morph config)))))
+
+(defn knob-write
+  "Apply a knob's resolved value through `configure`, so it is validated and
+  retimed exactly like an :audio-lfo/configure command."
+  [model {:keys [lfo-id field]} value]
+  (configure model {:lfo-id lfo-id :config (case field :band {:band value} :morph {:morph {:beats value}})}))
+
+(defn- driven-by
+  "Knob links that drive one LFO's configuration, read from the saved knobs."
+  [model lfo-id]
+  (->> (vals (get-in model [:knobs :knobs]))
+       (sort-by :order)
+       (mapcat (fn [knob]
+                 (for [link (:links knob)
+                       :let [{:keys [kind field] :as destination} (:destination link)]
+                       :when (and (= :audio-lfo kind) (= lfo-id (:lfo-id destination)))]
+                   {:knob-id (:id knob) :knob-name (:name knob) :value (:value knob)
+                    :link-id (:id link) :field field :range (:range link)})))
+       vec))
 
 ;; Clock, persistence and projection ---------------------------------------------
 
@@ -344,6 +443,7 @@
                  (assoc (select-keys lfo [:id :waveform-id :config :status :last :input :from :to :history
                                           :morph-start-beat :morph-beats :commits])
                         :band-label (shape/band-label (:band config))
+                        :knobs (driven-by model (:id lfo))
                         :current (shape-at lfo beat)
                         :progress (progress lfo beat)))))))
 
@@ -364,7 +464,10 @@
   live, on a steady transport that starts at beat 0 and time 0. Blocks arrive
   when their last sample has been captured and the owner admits them on the
   next frame. Options: :config (LFO settings), :sample-rate (48000), :bpm (120),
-  :block-frames (480), :fps (60), :scan scan period in beats (1).
+  :block-frames (480), :fps (60), :scan scan period in beats (1) and
+  :clock-offset-ms (0): how late the transport runs against the audio, so a
+  positive offset puts the audio ahead of the transport's bar lines and a
+  negative one behind them (#912).
 
   Returns :commits (each with the frame, beat, latency and the largest table
   change at that frame), :frames [beat value] of the LFO scanned over the scan
@@ -373,10 +476,10 @@
   block on the capture side (`shape/advance-bank`), :finish-us per window-end
   job (`shape/finish-job`, which runs on the shape worker live and inline here)
   and :sample-us per frame."
-  [^doubles samples {:keys [config sample-rate bpm block-frames fps scan]
-                     :or {sample-rate 48000.0 bpm 120.0 block-frames 480 fps 60.0 scan 1.0}}]
-  (let [sample-rate (double sample-rate) bpm (double bpm)
-        beat-at #(* (/ (double %) 60000.0) bpm)
+  [^doubles samples {:keys [config sample-rate bpm block-frames fps scan clock-offset-ms]
+                     :or {sample-rate 48000.0 bpm 120.0 block-frames 480 fps 60.0 scan 1.0 clock-offset-ms 0.0}}]
+  (let [sample-rate (double sample-rate) bpm (double bpm) offset (double clock-offset-ms)
+        beat-at #(* (/ (- (double %) offset) 60000.0) bpm)
         model (configure {:transport {:beat 0.0 :bpm bpm :playing? true :meter {:beats-per-bar 4}}}
                          {:lfo-id :replay :config config})
         spec (get (extractor-specs model) :replay)
@@ -412,7 +515,7 @@
                           (shape/advance-bank extractor {:replay spec}
                                               {:samples chunk :sample-rate sample-rate
                                                :started-at-ms (* 1000.0 (/ start sample-rate))
-                                               :clock {:time-ms 0.0 :beat 0.0 :bpm bpm :playing? true
+                                               :clock {:time-ms offset :beat 0.0 :bpm bpm :playing? true
                                                        :meter {:beats-per-bar 4}}})
                           elapsed (- (System/nanoTime) t0)
                           finished (mapv (fn [job]
@@ -437,8 +540,9 @@
               commit (when pending
                        {:frame frame :beat beat :time-ms time-ms :status (:status pending)
                         :committed? (boolean committed?)
-                        :latency-ms (- time-ms (* 60000.0 (/ (get-in pending [:window :end-beat]) bpm)))
+                        :latency-ms (- time-ms offset (* 60000.0 (/ (get-in pending [:window :end-beat]) bpm)))
                         :window (:window pending) :level-db (:level-db pending)
+                        :analysed-until-beat (:analysed-until-beat pending) :tail-guard (:tail-guard pending)
                         :confidence (:confidence pending) :frequency-hz (:frequency-hz pending)
                         :table-jump (reduce max 0.0 (map #(Math/abs (- (double %1) (double %2)))
                                                          (shape-at before beat) table))})]

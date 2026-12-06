@@ -9,6 +9,7 @@
             [tolglow.perf.native-timing :as native-timing]
             [tolglow.perf.output-deadlines :as deadlines]
             [tolglow.perf.weighted-live.gc-pauses :as gc-pauses]
+            [tolglow.perf.weighted-live.producer-stages :as producer-stages]
             [tolglow.perf.weighted-live.scene :as scene]
             [tolglow.perf.weighted-live.transport :as transport]
             [tolglow.show :as show])
@@ -216,7 +217,7 @@
         (:gpu-budget-ms options) (assoc :native-material-session (compute/status (:compute runtime))))
       (finally (show/stop! runtime)))))
 
-(defn capture [{:keys [pixels warmup slots native-material-budget-ms gc-pauses?]
+(defn capture [{:keys [pixels warmup slots native-material-budget-ms gc-pauses? producer-stages?]
                 :or {pixels 20000 warmup 160 slots 240}}]
   (when-not (and (pos-int? pixels) (pos-int? warmup) (pos-int? slots))
     (throw (ex-info "Pixel and slot counts must be positive integers" {})))
@@ -235,11 +236,13 @@
                                                    :gpu-budget-ms native-material-budget-ms))
         first-slot (inc warmup)
         last-slot (+ warmup slots)
+        window (cond-> {:sink sink :first-slot first-slot :last-slot last-slot}
+                 producer-stages? (assoc :capture-clock-ns clock-ns))
         run! #(capture-runtime pixels options sink
                                (fn [runtime] (record! runtime volume-ids clock wire first-slot last-slot)))
-        capture! (if native-material-budget-ms
-                   #(native-timing/observe {:sink sink :first-slot first-slot :last-slot last-slot} run!)
-                   run!)]
+        capture! (cond->> run!
+                   producer-stages? (partial producer-stages/observe window clock-ns)
+                   native-material-budget-ms (partial native-timing/observe window))]
     (if gc-pauses? (gc-pauses/observe clock-ns capture!) (capture!))))
 
 (defn- successful-native-await? [report]
@@ -257,9 +260,12 @@
         (nil? option) config
         (and (= "--gc-pauses" option) (not (:gc-pauses? config)))
         (recur rest-options (assoc config :gc-pauses? true))
+        (and (= "--producer-stages" option) (not (:producer-stages? config)))
+        (recur rest-options (assoc config :producer-stages? true))
         (and budget (not (:native-material-budget-ms config)))
         (recur (next rest-options) (assoc config :native-material-budget-ms budget))
-        :else (throw (ex-info "Use OUTPUT.edn [pixels warmup slots] [--native-material-timing-ms budget] [--gc-pauses]" {}))))))
+        :else (throw (ex-info (str "Use OUTPUT.edn [pixels warmup slots] [--producer-stages] [--gc-pauses] "
+                                  "[--native-material-timing-ms budget]") {}))))))
 
 (defn -main [path & arguments]
   (let [[positional options] (split-with #(not (.startsWith ^String % "--")) arguments)
@@ -276,5 +282,8 @@
     (when-not (get-in report [:summary :show-output-exercised?])
       (throw (ex-info "Live venue probe did not exercise complete lit and moving output"
                       {:report path})))
+    (when (:producer-stages? config)
+      (when-let [slots (seq (producer-stages/incomplete-slots report))]
+        (throw (ex-info "Ready renders lack complete producer stage receipts" {:report path :slots slots}))))
     (when (and (:native-material-budget-ms config) (not (successful-native-await? report)))
       (throw (ex-info "No ready render recorded a returned native material wait" {:report path})))))

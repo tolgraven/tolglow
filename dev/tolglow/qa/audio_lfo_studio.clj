@@ -8,7 +8,10 @@
   lein run -m tolglow.qa.audio-lfo-studio <port> <control-dir>
 
   A `stop` file in the control directory shuts the show down; `silence` mutes
-  the input so the silence policy shows."
+  the input so the silence policy shows; a `knob-turn` file holding a value
+  turns the first knob linked to an audio LFO from the REPL side (#676), with
+  the same :knob/set Studio sends, and is then deleted. A `tail-guard` file
+  sets an explicit cycle guard from the REPL side."
   (:require [tolglow.application :as app]
             [tolglow.audio.fixtures :as fixtures]
             [tolglow.demo :as demo]
@@ -107,9 +110,25 @@
       (show/audio-action! runtime :start {:default? true :sample-rate sample-rate :channels 1 :block-frames 480})
       (println "audio-lfo-qa ready" (get-in runtime [:application :modules :web-server :port]))
       (flush)
-      (loop []
+      (loop [guard? false]
         (Thread/sleep 200)
-        (when-not (.exists (File. directory "stop")) (recur)))
+        (let [turn (File. directory "knob-turn")]
+          (when (.exists turn)
+            (let [value (Double/parseDouble (.trim ^String (slurp turn)))
+                  knob (some (fn [knob] (when (some #(= :audio-lfo (get-in % [:destination :kind])) (:links knob)) (:id knob)))
+                             (sort-by :order (vals (get-in @(:state runtime) [:model :knobs :knobs]))))]
+              (.delete turn)
+              (when knob
+                (println "knob-turn" knob value (:status (accepted! (show/submit! runtime {:op :knob/set :knob-id knob :value value
+                                                                                         :source operator}))))
+                (flush)))))
+        (when-not (.exists (File. directory "stop"))
+          (let [requested? (.exists (File. directory "tail-guard"))]
+            (when (not= requested? guard?)
+              (accepted! (show/submit! runtime {:op :audio-lfo/configure :lfo-id :synth-cycle
+                                                :config {:tail-guard (when requested? {:beats 0.0625})}
+                                                :source operator})))
+            (recur requested?))))
       (finally
         (app/stop! runtime)
         (shutdown-agents)))))

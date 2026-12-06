@@ -348,59 +348,69 @@
 ;; receipt's revision arrives; afterwards the projection wins, including
 ;; values set from the REPL or Push.
 
-(defn- send-value [db knob-id value]
-  (let [key (events/wire-id knob-id)
-        [effect request] (events/command db :knob/set {:knob-id knob-id :value value} [::value-acked knob-id value] nil)]
-    {:db (-> db (update-in ui-path dissoc :error) (assoc-in (into ui-path [:in-flight key]) value))
-     :fx [[effect (assoc request :on-failure [::value-failed knob-id value])]]}))
+(defn choice-token [id] (pr-str [id]))
+
+(defn options
+  "Select entries from typed knob projections, with distinct tokens and labels."
+  [knobs]
+  (let [choices (mapv (fn [{:keys [id name]}] {:id id :value (choice-token id) :label (or name (events/wire-id id))}) knobs)
+        labels (frequencies (map :label choices))]
+    (mapv (fn [{:keys [id label] :as choice}]
+            (cond-> choice (> (get labels label) 1) (assoc :label (str label " (" (pr-str id) ")"))))
+          choices)))
+
+(defn- slider-owner [db]
+  (projection/identity-of (or (get-in db [:server-projection :view]) (:show db))))
+
+(defn- send-value [db owner knob-id value]
+  (let [fields (cond-> {:knob-id knob-id :value value} (:show-id owner) (assoc :show-id (:show-id owner)))
+        [effect request] (events/command db :knob/set fields [::value-acked owner knob-id value]
+                                        (:epoch owner) nil (:runtime-id owner))]
+    {:db (-> db (update-in ui-path dissoc :error) (assoc-in (into ui-path [:in-flight knob-id]) owner))
+     :fx [[effect (assoc request :typed? true :on-failure [::value-failed owner knob-id value])]]}))
 
 (defn- after-value-receipt
   "Send the newest unsent turn of a knob, if any, after a receipt for sent."
-  [db knob-id sent]
-  (let [key (events/wire-id knob-id)
-        db (update-in db (conj ui-path :in-flight) dissoc key)
-        draft (get-in db (into ui-path [:drafts key]))]
+  [db owner knob-id sent]
+  (let [db (update-in db (conj ui-path :in-flight) dissoc knob-id)
+        draft (get-in db (into ui-path [:drafts knob-id]))]
     (if (and draft (not= sent (:value draft)))
-      (send-value db knob-id (:value draft))
+      (send-value db owner knob-id (:value draft))
       {:db db})))
 
 (defn draft-value
   "The slider position to show for a knob: an unconfirmed local turn, or nil
   once the projection has caught up with it."
   [db knob]
-  (let [{:keys [value revision epoch runtime-id]} (get-in db (into ui-path [:drafts (events/wire-id (:id knob))]))
-        show (:show db)]
-    (when (and (number? value) (= epoch (:epoch show)) (= runtime-id (:runtime-id show))
-               (or (nil? revision) (< (:revision show 0) revision)))
+  (let [{:keys [value revision owner]} (get-in db (into ui-path [:drafts (:id knob)]))]
+    (when (and (number? value) (= owner (slider-owner db))
+               (or (nil? revision) (< (get-in db [:show :revision] 0) revision)))
       value)))
 
 (rf/reg-event-fx ::set-value
-  (fn [{:keys [db]} [_ knob-id value]]
-    (when (and (number? value) (<= 0 value 1))
-      (let [key (events/wire-id knob-id)
-            db (assoc-in db (into ui-path [:drafts key])
-                         {:value value :epoch (get-in db [:show :epoch]) :runtime-id (get-in db [:show :runtime-id])})]
-        (if (contains? (get-in db (conj ui-path :in-flight)) key)
-          {:db db}
-          (send-value db knob-id value))))))
+  (fn [{:keys [db]} [_ knob-id value originating-owner]]
+    (let [owner (slider-owner db)]
+      (when (and (number? value) (<= 0 value 1) (or (nil? originating-owner) (= owner originating-owner)))
+        (let [db (assoc-in db (into ui-path [:drafts knob-id]) {:value value :owner owner})]
+          (if (= owner (get-in db (into ui-path [:in-flight knob-id])))
+            {:db db}
+            (send-value db owner knob-id value)))))))
 
 (rf/reg-event-fx ::value-acked
-  (fn [{:keys [db]} [_ knob-id value ack]]
-    (let [key (events/wire-id knob-id)
-          db (cond-> db
-               (= value (get-in db (into ui-path [:drafts key :value])))
-               (assoc-in (into ui-path [:drafts key :revision]) (:revision ack)))]
-      (after-value-receipt db knob-id value))))
+  (fn [{:keys [db]} [_ owner knob-id value ack]]
+    (when (= owner (slider-owner db) (get-in db (into ui-path [:in-flight knob-id])))
+      (let [path (into ui-path [:drafts knob-id])
+            db (cond-> db (= value (get-in db (conj path :value)))
+                 (assoc-in (conj path :revision) (:revision ack)))]
+        (after-value-receipt db owner knob-id value)))))
 
 (rf/reg-event-fx ::value-failed
-  (fn [{:keys [db]} [_ knob-id value message]]
-    (let [key (events/wire-id knob-id)
-          db (cond-> (assoc-in db (conj ui-path :error) (str message))
-               (= value (get-in db (into ui-path [:drafts key :value])))
-               (update-in (conj ui-path :drafts) dissoc key))
-          next-step (after-value-receipt db knob-id value)]
-      ;; A newer turn that is sent keeps the refusal visible until its own receipt.
-      (update next-step :db assoc-in (conj ui-path :error) (str message)))))
+  (fn [{:keys [db]} [_ owner knob-id value message]]
+    (when (= owner (slider-owner db) (get-in db (into ui-path [:in-flight knob-id])))
+      (let [db (cond-> db (= value (get-in db (into ui-path [:drafts knob-id :value])))
+                 (update-in (conj ui-path :drafts) dissoc knob-id))
+            next-step (after-value-receipt db owner knob-id value)]
+        (update next-step :db assoc-in (conj ui-path :error) (str message))))))
 
 (rf/reg-event-fx ::add-link
   ;; target is {:form-key :op :fields :link-id :error-path :on-failure}: a kept
@@ -711,7 +721,7 @@
                             :on-click #(rf/dispatch [::remove (:id knob)])} "Remove"]]
      [:input.knob-slider {:type "range" :min 0 :max 1 :step 0.001 :value value :disabled (not connected?)
                           :aria-label (str (:name knob) " knob")
-                          :on-change #(rf/dispatch [::set-value (:id knob) (js/parseFloat (input-value %))])}]
+                          :on-change #(rf/dispatch [::set-value (:id knob) (js/parseFloat (input-value %)) (slider-owner db)])}]
      (if (seq (:links knob))
        [:ul.knob-links (for [link (:links knob)] ^{:key (events/wire-id (:id link))} [link-row db knob link connected?])]
        [:p.small.muted "No destinations yet. Add one below."])
@@ -720,7 +730,8 @@
 (def ^:private card-paths
   ;; Destination choices follow the running launches, and a draft is checked
   ;; against the show's identity and revision.
-  [[:show] [:ui :knobs :drafts] [:ui :knobs :forms] envelope-editor-path])
+  [[:show] [:server-projection :view :runtime-id] [:server-projection :view :show-id] [:server-projection :view :epoch]
+   [:ui :knobs :drafts] [:ui :knobs :forms] envelope-editor-path])
 
 (def ^:private panel-paths
   [[:server-projection :view :knobs :knobs] [:connection :connected?] [:ui :knobs :error] [:ui :knobs :new-name]])

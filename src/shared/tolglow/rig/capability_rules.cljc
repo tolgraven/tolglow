@@ -9,7 +9,8 @@
    :rows {:zoom [:preserve-degrees :preserve-footprint :fixed-beam]
           :aim [:travel-to-level :travel-to-colour :static :drop]
           :density [:blocks :sample-point :extrude :sample-row :unroll :project-dominant-axis]
-          :white [:white-to-rgb]}})
+          :white [:white-to-rgb]
+          :strobe [:dimmer-pulse]}})
 
 (def layout-type-ids
   "Tagged pair IDs for density preferences on untyped pixel layouts."
