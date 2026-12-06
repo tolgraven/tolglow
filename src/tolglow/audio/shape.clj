@@ -124,11 +124,22 @@
   "Average periods of length period (samples) ending at the array end,
   starting offset cycles into the first, resampled to points values."
   [^doubles values period periods offset points]
-  (let [start (- (alength values) (* (+ periods 1) period))]
+  (let [period (double period)
+        periods (long periods)
+        offset (double offset)
+        point-count (double points)
+        start (- (alength values) (* (+ periods 1) period))
+        sample-at (fn ^double [^long k ^double phase]
+                    (ring-sample values (+ start (* period (+ k offset phase)))))]
     (mapv (fn [j]
-            (/ (reduce + (map (fn [k] (ring-sample values (+ start (* period (+ k offset (/ j (double points)))))))
-                              (range periods)))
-               periods))
+            (let [phase (/ (double j) point-count)]
+              ;; The caller supplies at least one period. Start with its
+              ;; sample to preserve the original order of floating-point sums.
+              (/ (loop [k 1 sum (sample-at 0 phase)]
+                   (if (= k periods)
+                     sum
+                     (recur (unchecked-inc k) (+ sum (sample-at k phase)))))
+                 periods)))
           (range points))))
 
 (defn normalize
