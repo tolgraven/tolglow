@@ -182,6 +182,15 @@
   [limits]
   (into [] (comp (mapcat leaves) (map #(select-keys % [:cue-id :param :default])) (distinct)) (vals limits)))
 
+(defn bound-parameter?
+  "Whether the bound-budget policy protects this exact running parameter.
+  An older running instance counts even while a newer one masks its value."
+  [model {:keys [target instance-id param]}]
+  (let [{:keys [cue-id phase]} (get-in model [:instances instance-id])]
+    (and (= target :param) (= phase :running) (some? cue-id)
+         (boolean (some #(and (= cue-id (:cue-id %)) (= param (:param %)))
+                        (mapcat leaves (vals (bound-limits model))))))))
+
 (defn bound-cues
   "The cue IDs the model's bound budget limits read."
   [model]

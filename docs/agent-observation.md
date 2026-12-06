@@ -73,10 +73,11 @@ to the latest committed frame without replaying the intervening frames.
 
 The worker projects on bar boundaries and committed wakes for transport,
 rig, catalog, goals, running cues, schedule structure, master, blackout,
-audio sections and flash guard transitions. Ordinary ramp progress rides
-the musical grid. Close the socket to release its lease on pause, leaving
-the view or changing profile. With no leases, frame commits leave the
-observation worker idle. Manual HTTP reads remain available for a fixed capture.
+performer holds, audio sections and flash guard transitions. Ordinary ramp
+progress rides the musical grid. Close the socket to release its lease on
+pause, leaving the view or changing profile. With no leases, frame commits
+leave the observation worker idle. Manual HTTP reads remain available for a
+fixed capture.
 
 ## Sessions and bases
 
@@ -162,8 +163,8 @@ prefix. Tables are `{legend, rows}` with rows keyed by the show's own IDs.
 | `sched` | Upcoming events `[due_beat, id, op, owner]` in due order, ramps `[id, dest, progress, value, to, end_beat, owner, end_ms]`, the last eight outcomes `[id, status, reason]` with a fourth `code` when both a reason and a code are available |
 | `audio` | `ok: false` without fresh analysis (older than two seconds); otherwise energy, RMS, relative energy, bands, breakdown and class with their age in beats |
 | `look` | L0 meters and L1 group rows, below |
-| `budgets` | Frame deadline, instance count, schedule capacity, and the lighting budget when one is set |
-| `humans` | Master (0…1) and blackout |
+| `budgets` | Frame deadline, instance count, schedule capacity, scheduled agent launch limit, lighting budget when set, and the scheduled launch forecast in `compact` and `full` |
+| `humans` | Master (0…1), blackout and [active performer holds](#performer-holds) |
 | `signals`, `agents`, `feedback` | Present and empty |
 
 `owner` is the adapter that launched or posted something (`push`, `studio`,
@@ -184,6 +185,48 @@ validates `:unit`.
 
 Quantisation: normalised values and beats to three decimals, metres and
 colours to two.
+
+### Performer holds
+
+`humans.holds` lists the active holds from the same committed show state as
+`(:holds (show/schedule runtime))` and Studio's **Held from agents** list.
+Rows are ordered by `dest`, then `target` and `instance` when needed.
+A parameter uses `<instance>/<param>`, instance opacity uses
+`<instance>/opacity`, and a show variable uses `var/<variable>`. Each part
+uses the observation's wire ID. `target` distinguishes a parameter named
+`opacity` from instance opacity, and an instance named `var` from a show
+variable. For a parameter, read the instance ID before the first `/`, or
+from `instance` if the ID itself contains `/`.
+
+`by` names the source adapter, such as `push-3` or `studio`, and defaults
+to `unknown`. `since_beat` is the touch beat. For an open gesture,
+`released_beat` and `until_beat` are absent. When a release is known, they
+give its beat and the beat at which the grace ends. A backwards seek or loop
+can put a touch or release anchor before beat zero. Hold beats use the
+canonical JSON precision of up to six decimals. The show owner checks holds
+at full beat precision. [Performer holds in the scheduler](scheduler.md#performer-holds-and-the-order-of-writes-on-one-line)
+
+Touch, release, expiry and clear change `humans.holds` and can wake a live
+reader with `human`. When the array is paged, `humans.more` is `true`,
+`holds_total` counts every active hold, and `holds_source` digests the full
+ordered array. A change to a hold outside the inline slice still changes
+the digest. An empty slice with `more: true` can be continued from offset 0.
+
+Pass the same session, profile and base token to read from the end of the
+inline slice. The page carries hold objects in `rows` with an empty `legend`
+and accepts a `limit` from 1 to 256.
+
+```clojure
+(def snap (show/agent-observation runtime {:profile :compact :session "planner"}))
+(show/agent-observation-page runtime ["humans" "holds"]
+  {:offset (count (get-in snap ["humans" "holds"])) :limit 32
+   :profile :compact :session "planner" :base (get snap "token")})
+```
+
+Use `path=humans.holds` at `/api/agent/observation/page` for the same read
+over HTTP. A page can continue on a later frame in the same show epoch when
+the full hold array matches the base. If the holds change, read a fresh
+observation before appending rows.
 
 ### Rig roles and descriptor
 
@@ -378,14 +421,15 @@ lowering belong to #853.
 | `compact` | Everything, sections paged to their budgets | 4,000, every envelope |
 | `full` | Budgets tripled, L5 fixture rows | 12,000, every envelope |
 
-Section budgets (compact tokens, 3,440 in all, leaving room for the envelope):
+Section budgets (compact tokens, 3,490 in all, leaving room for the envelope):
 rig 800, catalog 1,000, goals 200, clock 90, run 300, sched 250, audio 120,
-look 400, budgets 100, humans 60, signals, agents and feedback 40 each.
-`clock`, `audio`, `budgets` and `humans` are fixed sets of fields. A section
+look 400, budgets 150, humans 60, signals, agents and feedback 40 each.
+`clock` and `audio` are fixed sets of fields. A section
 over budget pages its largest table in ID order (the schedule's arrays in due
 order) and marks it: `more: true` and `total` on a table, `more: true` and
-`upcoming_total`/`ramps_total` on the schedule. Nothing is cut without that
-mark; `inspect` reads the rest.
+`upcoming_total`/`ramps_total` on the schedule. `humans.holds` has at most 64
+inline rows and may page sooner to fit the section budget. `inspect` reads
+rows marked as paged.
 
 Paging encodes each row of a pageable table once and finds the page size by
 summing row sizes, in one pass; a section without pageable tables is a fixed
@@ -405,17 +449,26 @@ Reordering preserves byte size, and every NFC-stable scalar in the pinned
 normalizer uses at most the bytes in its canonical decomposition. These bounds
 can page rows that would fit if counted with the tokenizer directly.
 
-The cap is then checked on the encoded envelope. A delta over its cap is sent
-as a snapshot (`wake: ["overflow"]`); a snapshot over its cap is paged again
-with budgets scaled by 0.7, and below a fifth of the budgets with every
-pageable table cut to nothing. Fixed paging metadata can exceed a scaled
-section budget. A snapshot whose slow blocks still exceed the profile cap
-sends those blocks by digest, as for `have`, with wake `overflow`. The reader
-can recover the tables with `inspect`. If that envelope exceeds the cap, the
-observation is refused.
+The encoded envelope uses the research estimate of UTF-8 bytes divided by
+three. For `tick` snapshots, paging also targets 800 estimated tokens when
+each ASCII digit counts as a whole token. This adds two bytes of weight per
+digit before dividing by three. The runtime ID and token reserve the same
+weight for each hexadecimal character so regenerated identifiers cannot
+change the page for the same show state. The sizing pass reserves the
+longest snapshot wake and selects the same `tick` sections for a snapshot
+or delta. Applying a delta to its base reconstructs those sections. Both
+calculations are estimates. Section budgets and the cap check on emitted
+deltas continue to use the byte estimate.
 
-The profile caps and remaining section budgets still use the research
-estimate of UTF-8 bytes divided by three.
+If a delta exceeds the byte cap, the reader can receive a snapshot with
+wake `overflow`. A snapshot over its sizing target retries with budgets
+scaled by 0.7, and below a fifth of the budgets with every pageable table
+cut to nothing. Fixed paging metadata can exceed a scaled section budget.
+At that floor, `tick` returns a snapshot with its slow blocks by digest if it
+meets the byte cap, even if the digit-weighted estimate still exceeds its
+target. Compact and full can send their slow blocks by digest, as for `have`,
+with wake `overflow`. The reader can recover the tables with `inspect`.
+A snapshot is refused if even its smallest envelope exceeds the byte cap.
 
 A ramp has either an `end_beat` on the musical clock or an `end_ms` on the
 show's millisecond clock. The other value is null.
@@ -430,9 +483,9 @@ with `show/agent-observation` or its HTTP equivalent. To append to a particular
 observation, pass its `base` token, session and profile. The page retains that
 observation's `id`, `token`, `digest` and `blocks`, including when its budgets
 were reduced to fit the wire cap. A successful page refreshes its retained
-base. Rig and catalogue tables and goals can continue across frames while
-their full content is unchanged. A running, schedule or look
-table needs the original committed frame. If a base is unavailable, Studio
+base. Rig and catalogue tables, goals and performer holds can continue
+across frames while their full content is unchanged. A running, schedule or
+look table needs the original committed frame. If a base is unavailable, Studio
 returns HTTP 409 and the REPL raises `:observation-page-stale`. Ask for a new
 observation before appending rows.
 
@@ -546,10 +599,60 @@ Excluded: wire transfer, the consumer, and any tokenizer. Timings come from a
 loaded machine and are not a frame-deadline measurement: the projection never
 runs on the owner.
 
+## Scheduled agent launch limit
+
+Every profile reports `budgets.sched.agent_launches_per_beat`. The default is
+8 across all agent sessions for each due beat. The limit covers scheduled cue
+and effect launches. A first or random selection takes one slot. An explicit
+`all` selection takes one slot per distinct ID and is admitted as a whole.
+An `all` selection without explicit IDs cannot be admitted while the limit is
+enabled. The count is independent of fixture count and launch time estimates.
+
+In Studio, open **Perform → Live → Goals**. Enter **Launches per beat** or
+select **Unlimited**, then choose **Save limit**. The form shows the committed
+value. If another operator changed it during your edit, review the new value
+and edit again or choose **Use configured limit**.
+
+Use the REPL to change and read the same limit on the running show.
+
+```clojure
+@(show/configure-agent-launch-budget! runtime 12)
+(show/agent-launch-limit runtime)
+```
+
+Use `0` to refuse all scheduled agent launches or `:unlimited` to turn off the
+per-beat count limit. Studio reports `null` and the REPL reports `nil` for unlimited.
+In application EDN, configure the initial model with
+`:show {:agent-launch-budget {:launches-per-beat 12}}`. Show files save the
+setting. An older file without the setting uses the default when restored.
+
+## Scheduled launch forecast
+
+In `compact` and `full`, `budgets.forecast` reads committed pending agent
+actions from the same show state as the rest of the observation. Its
+`beats` rows follow the forecast's `legend`. Each due beat has a count of
+supported launches, a count of unestimated events, and an estimated cost for
+the supported launches. A `null` estimate means no applicable cost is
+available. An empty `beats` array without `more` means there are no rows.
+Due beats outside the canonical JSON number range are sent as decimal text.
+
+When the runtime has an explicit `:launch-unit-cost`, `calibration` reports
+its value and unit per supported launch. The runtime configuration and REPL
+retain the measurement provenance. Without a configured cost, `calibration`
+is `null` and counts still appear. The HTTP read takes its calibration from
+the runtime. The forecast estimates supported single-fixture launches using
+the configured measurement. It leaves GPU and other owner costs unestimated
+and has no effect on command admission.
+
+If `more` is true, the view includes the earliest rows that fit and
+`beats_total` counts all due lines. `beats_source` is the digest of the
+complete row list when nonempty, including rows outside this view. Use
+`(show/launch-forecast runtime)` for the full read. [Issue #830](https://github.com/tolgraven/tolglow/issues/830)
+
 ## Not implemented
 
-Projected audio sections and feel, human holds and recent commands,
-`budgets.forecast` ([#830](https://github.com/tolgraven/tolglow/issues/830)),
-L2–L4 look layers, the reserved budget and inspect-reply wake reasons, the
+Projected audio sections and feel, recent human commands, a time-based owner-tick
+forecast and admission policy, L2–L4 look layers, the reserved budget and
+inspect-reply wake reasons, the
 `translation` kind ([#888](https://github.com/tolgraven/tolglow/issues/888)),
 and a catalogue limited per session to the cues that session may use.

@@ -50,6 +50,11 @@
       ;; Receipts of rig saves Studio was told are pending (#811).
       (seq rig-results) (assoc :rig-edit-results rig-results))))
 
+(defn- observe-connections-status! [runtime invalidate!]
+  (let [stop-connections! (connections/observe-status! (:connections runtime) invalidate!)
+        stop-capture! (show/observe-last-capture! runtime invalidate!)]
+    (fn [] (stop-capture!) (stop-connections!))))
+
 (defn- bind! [runtime id]
   (show/attach-observer! runtime id
     (fn []
@@ -80,12 +85,14 @@
                                  cue-pads/query-id (cue-pads/studio-surface (:cue-pad-previews runtime))
                                  run-signals/query-id (partial run-signals/studio-surface runtime)}
                       :client-fault! #(faults/offer! (:effect-logs runtime) [%])
-                      :observe-status! #(connections/observe-status! (:connections runtime) %)
+                      :observe-status! (partial observe-connections-status! runtime)
                       :capture-status (fn []
-                                        (let [status (connections/status-at-commit (:connections runtime))]
+                                        (let [status (connections/status-at-commit (:connections runtime))
+                                              last-capture (show/last-capture-at-commit runtime)]
                                           (fn [committed]
                                             (when-let [view (status committed)]
-                                              (assoc view :section-reference (show/section-reference-status runtime committed))))))})
+                                              (assoc view :section-reference (show/section-reference-status runtime committed)
+                                                          :last-capture (last-capture committed))))))})
             compute (workers/create (get-in runtime [:compute :pool]) (System/getenv "TOLGLOW_COMPUTE_TOKEN")
                                     {:guest-bridge (System/getenv "TOLGLOW_AUDIENCE_COMPUTE_TOKEN")
                                      :verification (keyword (or (System/getenv "TOLGLOW_AUDIENCE_VERIFICATION") "full"))})
@@ -123,7 +130,8 @@
       partial?
       (assoc (select-keys view [:runtime-id :show-id :epoch :revision :time-ms :frame-number :transport
                                 :instances :groups :effect-group-channels :control-surfaces :effect-selection
-                                :output :status :auto :compositions :modulation :patch]) :partial? true)
+                                :output :status :auto :compositions :modulation :patch
+                                :agent-rate-limits :agent-launches-per-beat]) :partial? true)
       :else view))))
 
 (defn client-faults
@@ -281,6 +289,7 @@
                        (if (= :command operation) (run-signals/submit! runtime payload)
                            (show/submit! runtime operation payload)))
             :submit-history! #(show/submit! runtime :command %1 %2)
+            :submit-agent-launch-budget! #(show/submit! runtime :settings %1 %2)
             :submit-staged-action! (fn [_ payload] (show/submit-staged-action! runtime payload))
             :heartbeat! #(show/heartbeat! runtime %)
             :provider-get! #(agents/public-config (show/agent-manager runtime))
@@ -298,6 +307,7 @@
             :section-reference! (fn [op payload]
                                   (case op
                                     :status (show/section-reference-status runtime)
+                                    :select-profile (show/select-section-profile! runtime payload)
                                     :reconnect (show/reconnect-section-reference! runtime payload)))
             :waveform! #(show/waveform-action! runtime %1 %2)
             :expressive! (partial show/expressive-preview runtime)

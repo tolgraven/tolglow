@@ -538,6 +538,9 @@
   [element]
   (or (some-> element .-ownerDocument .-defaultView) js/window))
 
+(defn- fitting-columns [width unit gap]
+  (max 1 (js/Math.floor (/ (+ width gap) (+ unit gap)))))
+
 (defn slot-columns
   "How many slot columns of the element's own --slot-col and --slot-gap fit
   its width."
@@ -545,7 +548,19 @@
   (let [style (.getComputedStyle (element-window node) node)
         unit (or (css-px style "--slot-col") 92)
         gap (or (css-px style "--slot-gap") 6)]
-    (max 1 (js/Math.floor (/ (+ (.-clientWidth node) gap) (+ unit gap))))))
+    (fitting-columns (.-clientWidth node) unit gap)))
+
+(defn- live-slot-measure
+  "Fit the full two-column slot span on a narrow Perform bank. Use the
+  same column unit for every card, including one-column cards."
+  [node]
+  (let [style (.getComputedStyle (element-window node) node)
+        preferred (or (css-px style "--slot-preferred-col") 92)
+        gap (or (css-px style "--slot-gap") 6)
+        width (.-clientWidth node)
+        unit (if (pos? width) (max 1 (min preferred (js/Math.floor (/ (- width gap) 2)))) preferred)]
+    {:columns (fitting-columns width unit gap)
+     :slot-style (when (< unit preferred) {"--slot-col" (str unit "px")})}))
 
 (def fluid-units
   "Smallest track and row:track proportion of a macro card's bank, which
@@ -561,7 +576,7 @@
   (fn [node]
     (let [{:keys [min gap]} (fluid-units surface)
           width (.-clientWidth node)]
-      {:columns (max 1 (js/Math.floor (/ (+ width gap) (+ min gap)))) :width width})))
+      {:columns (fitting-columns width min gap) :width width})))
 
 (defn fluid-stretch
   "How far a stretched bank's tracks may grow over the smallest: further for
@@ -582,13 +597,15 @@
   taller one), and every widget sizes to the smaller side of its slot, so
   pads stay square."
   [surface columns width & [control-count]]
-  (let [{:keys [min ratio gap]} (fluid-units surface)
+  (let [{min-track :min :keys [ratio gap]} (fluid-units surface)
         stretch (fluid-stretch surface control-count)
-        track (js/Math.max min (js/Math.min (* stretch min) (/ (- width (* gap (dec columns))) (max 1 columns))))
+        track (if (pos? width)
+                (max 1 (min (* stretch min-track) (/ (- width (* gap (dec columns))) columns)))
+                min-track)
         ;; Rows keep the surface's usual stretch, so one or two controls widen
         ;; their slot without making it needlessly tall; extra card height
         ;; still reaches them through the grid's 1fr rows.
-        row-track (js/Math.min track (* (:stretch (fluid-units surface)) min))]
+        row-track (min track (* (:stretch (fluid-units surface)) min-track))]
     {"--slot-col" (str (js/Math.floor track) "px") "--slot-row" (str (js/Math.floor (* ratio row-track)) "px")}))
 
 (defn overlay-anchor
@@ -695,6 +712,7 @@
                                 :data-packing (if exact "final" "quick")
                                 :data-slot-scale (when fluid "fluid")
                                 :style (merge (:style attrs) {"--slot-columns" columns "--slot-rows" (max 1 rows)}
+                                              (:slot-style reading)
                                               (when (and fluid (map? reading)) (fluid-style fluid columns (:width reading) control-count)))})]
             (for [{:keys [index col row w h] :as cell} cells
                   :let [{overlay :style covers :covers} (overlay-anchor columns rows cells cell)]]
@@ -729,7 +747,7 @@
               :data-slot-grid surface
               :role "group" :aria-label (if compact? "Parameter strip" "Detailed parameter controls")}
       ;; A macro card's bank stretches its tracks to the card (#795).
-      :measure (if fluid? (fluid-measure surface) slot-columns)
+      :measure (if fluid? (fluid-measure surface) live-slot-measure)
       :fluid (when fluid? surface)
       :control-count (count controls)
       :spans (constantly spans)

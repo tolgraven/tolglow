@@ -15,13 +15,15 @@ of actual instances; releasing instances remain visually distinct until the
 engine retires them.
 
 * **Toggle** launches a persistent instance or releases active instances for that
-  cue. **One-shot** uses the cue's declared duration. **Hold** launches on pointer
-  down and releases its exact instance on pointer up/cancel.
+  cue. **One-shot** uses the cue's declared duration. **Hold** sends a launch on
+  pointer down and releases it on pointer up or cancellation.
 * Touch pointers have independent ownership. Cancellation, lost capture, window
-  blur, hidden visibility and page exit release held instances. If release
-  precedes acknowledgement, the arriving instance ID is immediately ended with
-  the original epoch. The session heartbeat supports the shell's final lease
-  timeout if a browser disappears completely.
+  blur, hidden visibility and page exit release holds. With **Launch grid** off,
+  Studio releases the instance by ID. If release precedes acknowledgement, Studio
+  ends the instance when its ID arrives, using the original show epoch. With a
+  grid selected, Studio releases by the original press command ID. The owner
+  cancels the queued launch or ends that press's running instance. The session
+  heartbeat supports the final lease timeout if a browser disappears completely.
 * A 500 ms long press opens cue actions in toggle/one-shot mode; Edit grid also
   makes ordinary taps open actions. Users can copy a cue,
   paste a new cue into an empty cell, assign an existing library cue, clear a
@@ -273,10 +275,11 @@ context. Show output continues independently. Each document makes
 a fresh canvas; no canvas moves between documents. The engine restarts on each
 move, so the Room shows "Preparing preview" for its first frame again.
 
-While popped out the Room renders whenever its window is visible, although
-Studio has keyboard focus (the canvas announces an external `room-window`
-owner, as PiP and sharing do). If the Studio window itself is hidden, the Room
-window flushes pending Reagent renders from its own animation frames.
+While popped out, the Room renders whenever the canvas intersects its visible
+window, even while Studio has keyboard focus. PiP and AirPlay can keep rendering
+with the source canvas hidden or offscreen. If the Studio window itself is
+hidden, the Room window flushes pending Reagent renders from its own animation
+frames.
 
 Why not the alternatives: Document Picture-in-Picture is Chromium-only, stays
 small and always on top, and cannot be placed on or fill another display. A
@@ -499,10 +502,11 @@ and every command goes over this page's one socket. A view exists in exactly
 one document: while it is detached the main page renders a placeholder where it
 was (**Show window** and **Redock**) and its tab is marked ↗. The window first
 loads the engine loader, so a Room or Rig preview inside the view binds its
-engine to that window, as the Room's own window does; the socket keeps the
-scene query while only that window is visible. Slot grids and the macro board
-re-pack when the window resizes, because they observe the window that holds
-them, and the Perform layout follows that window's own media queries. Redock,
+engine to that window, as the Room's own window does. Scrolling the canvas
+out of the detached viewport pauses rendering and releases the canvas's scene
+query. Slot grids and the macro board re-pack when the window resizes, because
+they observe the window that holds them, and the Perform layout follows that
+window's own media queries. Redock,
 closing the window or leaving the page closes it and docks the view; a late
 event from a closed window changes nothing. Views are detached per page, not
 per tab, and are not reopened on reload. Keyboard shortcuts (Space, the view
@@ -1037,6 +1041,15 @@ After an optimized build, run `lein run -m tolglow.qa.performance-layout target/
 ### Live parameter sources
 
 In **Perform → Live**, each running parameter has a **Source** action. Choose a registered waveform, enter its period in beats, bars or phrases (fractions such as `3/2` work), and set its phase and output range. Color, vector, integer and choice parameters keep their own value types. Grouped XYZ controls share one source editor with an axis selector. Changes apply to the selected running instance.
+
+Open **Beats × Cycles** in the source editor to choose how many cycles fit
+across a span of beats. Select the cell at **4** beats and **3** cycles for a
+period of **4/3 beats per cycle**. On a narrow screen, swipe across the grid
+for more beat columns. With a keyboard, tab into the grid, move with the arrow
+keys and press Enter or Space to select. **Attach LFO** or **Update LFO**
+commits the draft. **Cancel** discards it. You can still type a period and
+select beats, bars or phrases. Fractions such as `1/3` remain exact when you
+reopen the editor. For a Pulse, **Duty** sets the fraction of each cycle spent high.
 
 The knob still edits the base value. Editing the base or choosing **Use base value** temporarily gives it control, **Resume LFO** resumes the generator, and **Detach LFO** removes that binding. Source details also identify random controllers, live patches, Live automation, spatial inputs, response envelopes and fixture blocks when the server reports them.
 

@@ -33,6 +33,44 @@ test('intersection, document visibility, window focus and page lifecycle all gat
   assert.deepEqual(studioActivity, changes);
 });
 
+test('a detached Room needs a visible intersection but can render without focus', () => {
+  const doc = Object.assign(new EventTarget(), {hidden: false, hasFocus: () => false});
+  const win = new EventTarget(), canvas = new EventTarget(), changes = [];
+  let intersect;
+  win.IntersectionObserver = class {
+    constructor(callback) {intersect = (ratio, isIntersecting = ratio > 0) => callback([{intersectionRatio: ratio, isIntersecting}]);}
+    observe() {}
+    disconnect() {}
+  };
+  const gate = new PreviewActivity(canvas, active => changes.push(active), doc, win);
+  const lease = (active, owner = 'room-window') => canvas.dispatchEvent(new CustomEvent('tolglow-preview-external', {
+    detail: {owner, active}
+  }));
+  lease(true);
+  assert.equal(gate.active, false, 'a detached Room awaits its first intersection');
+  intersect(0, true);
+  assert.equal(gate.active, false, 'touching the viewport edge is insufficient');
+  intersect(.25);
+  assert.equal(gate.active, true, 'an unfocused popup still displays the Room');
+  doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange'));
+  intersect(.5);
+  assert.equal(gate.active, false, 'intersection cannot wake a hidden popup');
+  doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange'));
+  intersect(0);
+  assert.equal(gate.active, false, 'scrolling offscreen suspends the detached Room');
+  doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange'));
+  lease(true, 'another-output');
+  assert.equal(gate.active, true, 'another output owner can present from the hidden popup');
+  lease(false, 'another-output');
+  assert.equal(gate.active, false, 'the popup lease alone cannot present while hidden');
+  doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange'));
+  intersect(1);
+  lease(false);
+  assert.equal(gate.active, false, 'releasing the window owner restores the focus requirement');
+  assert.deepEqual(changes, [true, false, true, false, true, false, true, false]);
+  gate.dispose();
+});
+
 test('a replacement activity preserves owners and waits for page restoration', () => {
   const doc = Object.assign(new EventTarget(), {hidden: true, hasFocus: () => false});
   const win = Object.assign(new EventTarget(), {IntersectionObserver: class {observe() {} disconnect() {}}});

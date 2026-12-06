@@ -3,7 +3,8 @@
   orders the zoom choices. Every musical quantity drawn on the timeline arrives
   in the shared [:timeline/view] projection."
   (:require [clojure.string :as str]
-            [tolglow.timeline.zoom :as zoom-scale]))
+            [tolglow.timeline.zoom :as zoom-scale]
+            [tolglow.transit :as transit]))
 
 (def default-bars zoom-scale/default-bars)
 
@@ -113,7 +114,7 @@
   "Choose which projected lines to draw and label at this zoom. Phrase mark
   strides start at phrase zero so labels stay put as the window rolls."
   [lines {:keys [ppb]} {:keys [beats-per-bar bars-per-phrase]}]
-  (let [bar-px (* ppb beats-per-bar)
+  (let [bar-px (* ppb (transit/fraction-value beats-per-bar))
         phrase-px (* bar-px bars-per-phrase)
         phrase-mark (mark-stride phrase-px min-line-px)
         bar-label (mark-stride phrase-px min-label-px)
