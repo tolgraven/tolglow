@@ -152,10 +152,11 @@
           (swap! state #(-> % (dissoc :request :presented)
                             (assoc :choice {:status (rejection result)}))))))))
 
-(defn- advance-restore! [state confirm! {:keys [basis confirmation presented? receipt result]}]
+(defn- advance-restore! [state restore-registered? confirm! {:keys [basis confirmation presented? receipt result]}]
   (cond
     (and receipt (realized? receipt)) (record-restore! state basis @receipt)
-    (and presented? (nil? receipt))
+    ;; The display and input can be live before the owner publishes this lease.
+    (and presented? (nil? receipt) (restore-registered?))
     (let [submission (try (confirm! confirmation result)
                           (catch Exception _ {:status :rejected}))]
       (record-restore! state basis submission))))
@@ -170,8 +171,8 @@
         (swap! state assoc :choice choice)))
     choice))
 
-(defn- catalog-projection! [state {:keys [project! preview! confirm! source-buttons next-kind?]} view]
-  (when-let [request (:request @state)] (advance-restore! state confirm! request))
+(defn- catalog-projection! [state {:keys [project! preview! restore-registered? confirm! source-buttons next-kind?]} view]
+  (when-let [request (:request @state)] (advance-restore! state restore-registered? confirm! request))
   (let [{:keys [navigation midi-generation display-generation catalog-generation request choice result]} @state
         scope [midi-generation display-generation catalog-generation]]
     (cond
@@ -223,8 +224,10 @@
   "Wrap an explicit MIDI transport and build a display around its worker's
   :pre-project! and :presented! hooks. `project!` returns a host catalog page
   and `preview!` receives its runtime ID and exact selection. A checkpoint
-  confirmation is submitted only after the pending view has been presented."
-  [{:keys [midi display! controls project! preview! confirm! result]}]
+  confirmation is submitted only after the pending view has been presented
+  and `restore-registered?` reports that its owner registered this device."
+  [{:keys [midi display! controls project! preview! restore-registered? confirm! result]
+    :or {restore-registered? (constantly true)}}]
   (when-not (every? ifn? [display! project! preview!])
     (throw (ex-info "Catalog needs display, projection and preview callbacks" {})))
   (let [addresses (control-addresses controls)
@@ -236,7 +239,7 @@
             (throw (ex-info "Restore requires checkpoint buttons, Confirm and an owner callback" {})))
         state (atom (cond-> {:navigation closed :held {}}
                       result (assoc :navigation (assoc closed :open? true) :catalog-generation (Object.) :result result)))
-        project-options {:project! project! :preview! preview! :confirm! confirm!
+        project-options {:project! project! :preview! preview! :restore-registered? restore-registered? :confirm! confirm!
                          :source-buttons source-buttons :next-kind? (contains? controls :next-kind)}
         display (display! {:pre-project! (partial catalog-projection! state project-options)
                            :presented! (partial present! state)})]
@@ -286,6 +289,7 @@
                                  :controls catalog-controls :result result
                                  :project! (partial host/project runtime saves)
                                  :preview! (partial host/preview runtime saves)
+                                 :restore-registered? #(show/device-restore-registered? runtime restore-device)
                                  :confirm! (fn [confirmation checkpoint]
                                              (host/confirm-load! runtime saves confirmation
                                                (assoc restore-device :after-restore!

@@ -134,7 +134,8 @@
       partial?
       (assoc (select-keys view [:runtime-id :show-id :epoch :revision :time-ms :frame-number :transport
                                 :instances :groups :effect-group-channels :control-surfaces :effect-selection
-                                :output :status :auto :compositions :modulation :patch :agent-rate-limits]) :partial? true)
+                                :output :status :auto :compositions :modulation :patch
+                                :agent-rate-limits :agent-launches-per-beat]) :partial? true)
       :else view))))
 
 (defn client-faults
@@ -292,6 +293,7 @@
                        (if (= :command operation) (run-signals/submit! runtime payload)
                            (show/submit! runtime operation payload)))
             :submit-history! #(show/submit! runtime :command %1 %2)
+            :submit-agent-launch-budget! #(show/submit! runtime :settings %1 %2)
             :submit-staged-action! (fn [_ payload] (show/submit-staged-action! runtime payload))
             :heartbeat! #(show/heartbeat! runtime %)
             :provider-get! #(agents/public-config (show/agent-manager runtime))

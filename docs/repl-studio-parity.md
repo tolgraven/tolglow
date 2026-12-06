@@ -1038,9 +1038,10 @@ on the timeline. Change the grace for the whole show (whole bars, 0 to 16):
 
 Feedback runs both ways: a hold started from Studio's **Level** control appears
 in the REPL projection, and one started from the REPL or a Push appears in
-Studio's list, because both read the owner's projection. Two agent sessions
-posting to the same parameter on the same beat resolve by admission order; the
-later one's outcome names the winner in `:by`.
+Studio's list, because both read the owner's projection. To check what an
+agent sees at each step, read [the `humans` section](#read-the-show-as-an-agent-sees-it).
+Two agent sessions posting to the same parameter on the same beat resolve by
+admission order. The later one's outcome names the winner in `:by`.
 
 A human's ramp holds its parameter until it ends and then for the grace, and an
 agent cannot end a held instance through a macro stop or a lighting scene
@@ -2194,6 +2195,47 @@ the new token, its base, and the server's wake reasons and change operations.
 The browser shows its session ID. Use it with the displayed profile and token
 in the REPL calls above to continue from the same observation. See the
 [Studio Debug guide](studio-debug.md#agent-observation).
+
+Set the scheduled agent launch limit in **Perform → Live → Goals** under
+**Launches per beat** and choose **Save limit**. The new value appears in
+`(show/agent-launch-limit runtime)`. Change it back with
+`@(show/configure-agent-launch-budget! runtime 8)` and compare the form's
+committed value. **Read delta** in Debug includes the same setting at
+`budgets.sched.agent_launches_per_beat`. [Launch limit](agent-observation.md#scheduled-agent-launch-limit)
+
+To inspect scheduled agent launch costs, choose `compact` or `full`, select
+**Read snapshot**, and choose `budgets` from **Snapshot section**. Match `forecast`
+against the same committed observation in the REPL:
+
+```clojure
+(get-in (show/agent-observation runtime {:profile :compact :session "planner"})
+        ["budgets" "forecast"])
+(show/launch-forecast runtime)
+```
+
+The first call returns Studio's bounded display. The second includes all due
+beats and the configured calibration provenance. `null` in Studio and `nil`
+in the REPL indicate unavailable estimates. After a pending agent event is
+moved or cancelled through the scheduler, **Read delta** and a new REPL read
+show the revised forecast. [Scheduled launch forecast](agent-observation.md#scheduled-launch-forecast)
+
+To compare a performer hold, change a level in Studio. Then read a snapshot,
+choose `humans` from **Snapshot section**, and compare `humans.holds` with
+the REPL and **Perform → Scheduled → Held from agents**. Use the displayed
+observation session and profile in the REPL read.
+
+```clojure
+(get-in (show/agent-observation runtime {:profile :compact :session "planner"})
+        ["humans" "holds"])
+```
+
+For an open gesture, such as a held Push 3 encoder, read a snapshot during
+the touch. After release, choose **Read delta**. Look for `human` in the
+wake reasons and the release and grace beats in the changes. Clear the hold
+from the REPL with `show/clear-holds!` or let the grace expire, then read
+again to see the same destination disappear in the REPL and Studio. If the
+hold array is paged, read more rows from either surface.
+[Observation page request](agent-observation.md#performer-holds)
 
 Observed IDs act through one step (#923). An agent's tool call goes through
 `show/dispatch-tool!` whether it came from Studio's chat, the wire proposer

@@ -4,6 +4,7 @@
   (:require [tolglow.studio.access :as access]
             [tolglow.studio.origin :as origin]
             [clojure.data.json :as json]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.cue-staging :as cue-staging]
             [tolglow.data :as data]
             [tolglow.effects.group-channels :as group-channels]
@@ -312,6 +313,27 @@
                     (assoc :origin (listener-source json-params)))]
       (await-acknowledgement (submit! operation payload) (:receipt-id payload)))))
 
+(defn- agent-launch-budget-handler [submit!]
+  (fn [{:keys [json-params] :as request}]
+    (let [authority (access/operator-authority request)
+          {:keys [runtime-id expected-epoch expected-launches-per-beat launches-per-beat]} json-params]
+      (cond
+        (nil? authority)
+        (acknowledgement {:status :rejected :code :operator-required
+                          :message "The agent launch budget requires a trusted operator"})
+
+        (not (and (string? runtime-id) (not (str/blank? runtime-id)) (nat-int? expected-epoch)
+                  (launch-budget/valid-limit? expected-launches-per-beat) (launch-budget/valid-limit? launches-per-beat)))
+        (acknowledgement {:status :rejected :code :invalid-agent-launch-budget
+                          :message "Share the current show identity, configured limit and requested launch limit"})
+
+        :else
+        (await-acknowledgement
+         (submit! {:scope launch-budget/settings-scope :values {:launches-per-beat launches-per-beat}
+                   :runtime-id runtime-id :expected-epoch expected-epoch :expected-launches-per-beat expected-launches-per-beat
+                   :source (listener-source json-params)}
+                  authority))))))
+
 (def ^:private history-operations #{:history/undo :history/redo :history/select})
 
 (def ^:private history-ack-timeout-ms 5000)
@@ -557,6 +579,7 @@
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
 (defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
+                             submit-agent-launch-budget!
                              app-agent! checkpoint! cue-variation-preview! block-assignment-query! agent-look-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! run-signals! parameter-frames!]
@@ -565,6 +588,9 @@
    (into {} (for [[path op] operations]
               [path (if (= :command op) (command-handler submit! heartbeat! submit-history! submit-staged-action!)
                                       (submit-handler submit! heartbeat! op))]))
+   {"/api/agent/launch-budget"
+    (available submit-agent-launch-budget! "Agent launch budget unavailable"
+               (agent-launch-budget-handler submit-agent-launch-budget!))}
    (post-actions "/api/application-agents/" app-agent! ok
                  {"configure" :configure "start" :start "cancel" :cancel} "Application agents unavailable")
    (post-actions "/api/show/checkpoints/" checkpoint! acknowledgement

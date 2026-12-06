@@ -8,8 +8,10 @@
   (:require [afterglow.control.model :as control]
             [afterglow.sync :as sync]
             [afterglow.sync.session :as sync-session]
+            [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.agents :as agents]
             [tolglow.clock :as clock]
             [tolglow.connections :as connections]
             [tolglow.event-subscribers :as subscribers]
@@ -24,28 +26,33 @@
 
 (defn- runtime
   ([] (runtime :wire-test))
-  ([show-id]
+  ([show-id] (runtime show-id {}))
+  ([show-id options]
    (show/create-runtime
-    {:model (control/new-show
-             {:show-id show-id :transport {:playing? true :beat 0.0 :bpm 120.0}
-              :registry {:effects {:wash effect}
-                         :cues {:wash {:id :wash :effect-id :wash :version 1}
-                                :wash-b {:id :wash-b :effect-id :wash :version 1}}}
-              :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}})
-     ;; Capture sink: frames are dropped, nothing leaves the process.
-     :sink {:send! (fn [_ _])} :workspace-options nil})))
+    (assoc options
+           :model (control/new-show
+                   {:show-id show-id :transport {:playing? true :beat 0.0 :bpm 120.0}
+                    :registry {:effects {:wash effect}
+                               :cues {:wash {:id :wash :effect-id :wash :version 1}
+                                      :wash-b {:id :wash-b :effect-id :wash :version 1}}}
+                    :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}})
+           ;; Drop frames at the output boundary.
+           :sink {:send! (fn [_ _])} :workspace-options nil))))
+
+(defn- await-with-owner-ticks! [rt result]
+  (loop [n 0]
+    (when (and (not (realized? result)) (< n 400))
+      (show/tick! rt (inc (get-in @(:state rt) [:model :time-ms])))
+      (Thread/sleep 5)
+      (recur (inc n))))
+  (deref result 1000 ::timeout))
 
 (defn- dispatcher
   "show/dispatch-tool! on rt, driving owner ticks until it answers, counting calls."
   [rt calls]
   (fn [tool arguments metadata]
     (swap! calls inc)
-    (let [result (future (show/dispatch-tool! rt tool arguments metadata))]
-      (loop [n 0]
-        (when (and (not (realized? result)) (< n 400))
-          (show/tick! rt (inc (get-in @(:state rt) [:model :time-ms])))
-          (Thread/sleep 5) (recur (inc n))))
-      (deref result 1000 ::timeout))))
+    (await-with-owner-ticks! rt (future (show/dispatch-tool! rt tool arguments metadata)))))
 
 (defn- fixture [file] (slurp (io/resource (str "tolglow/integrations/agent_wire/" file))))
 
@@ -228,6 +235,94 @@
 (defn- submit-and-tick! [rt reply]
   (show/tick! rt (+ 20 (:time-ms (model rt))))
   (deref reply 1000 ::missing))
+
+(defn- scheduled-launch [id beat]
+  {:id id :op "cue/launch" :cue-id "wash" :at {:beat beat}})
+
+(deftest chat-replays-a-thinned-schedule-receipt-without-dispatching-again
+  (let [requests (atom [])
+        emitted (atom [])
+        arguments {:events [(scheduled-launch "kept" 16)
+                            (scheduled-launch "drop-one" 16)
+                            {:id "mark" :op "variable/set" :variable "section" :value "drop" :at {:beat 16}}
+                            (scheduled-launch "drop-two" 16)]}
+        call {:index 0 :id "post" :function {:name "schedule_events" :arguments (json/write-str arguments)}}
+        transport (fn [request consume! _]
+                    (let [round (count (swap! requests conj (json/read-str (:body request) :key-fn keyword)))
+                          delta (if (<= round 2) {:tool_calls [call]} {:content "The retained events are scheduled."})]
+                      (consume! (str "data: " (json/write-str {:choices [{:index 0 :delta delta}]}) "\n\ndata: [DONE]\n\n")))
+                    {:status 200})
+        rt (runtime :capped-chat {:agent-launch-budget {:launches-per-beat 1}
+                                 :agent-options {:transport transport}})
+        manager (show/agent-manager rt)
+        expected {:status :accepted :event-ids ["kept" "mark"] :due-beats [16.0 16.0]
+                  :refusals [{:event-id "drop-one" :due-beat 16.0 :reason :over-budget}
+                             {:event-id "drop-two" :due-beat 16.0 :reason :over-budget}]}]
+    (try
+      (agents/configure! manager {:provider :self-hosted :model "local"
+                                  :endpoint "http://127.0.0.1:1/v1/chat/completions"})
+      (let [chat (show/start-chat! rt {:message "Post the events." :conversation-id "capped-chat" :run-id "capped-run"}
+                                   {:emit! #(swap! emitted conj %) :done! identity})
+            result (await-with-owner-ticks! rt (:result chat))
+            tool-results (filter #(= :tool/result (:type %)) @emitted)
+            receipt (:result (first tool-results))
+            receipt-json (json/read-str (json/write-str receipt) :key-fn keyword)
+            history (get-in (agents/export-state manager) [:conversations 0 :messages])
+            tool-content #(mapv :content (filter (fn [message] (= :tool (:role message))) %))
+            serialized (into [] (comp (filter #(= "tool" (:role %)))
+                                      (map #(json/read-str (:content %) :key-fn keyword)))
+                             (:messages (last @requests)))
+            schedule (show/schedule rt)]
+        (is (= :completed (:status result)) (pr-str (select-keys result [:status :error :message])))
+        (is (= expected (select-keys receipt (keys expected))))
+        (is (= [false true] (mapv :replayed? tool-results)))
+        (is (= ["post"] (mapv :id (filter #(= :tool/start (:type %)) @emitted))))
+        (is (= [receipt receipt] (mapv :result tool-results) (tool-content history)))
+        (is (= [receipt-json receipt-json] serialized))
+        (is (= ["kept" "mark"] (mapv :event-id (:upcoming schedule))))
+        (is (= [["drop-one" :over-budget] ["drop-two" :over-budget]]
+               (mapv (juxt :event-id :reason) (:recent schedule)))))
+      (finally (show/stop! rt)))))
+
+(deftest owner-keeps-move-and-cancel-identity-after-a-budget-refusal
+  (let [rt (runtime :capped-proposal {:agent-launch-budget {:launches-per-beat 1}})
+        dispatch! (dispatcher rt (atom 0))
+        other {:conversation-id "other" :run-id "other-run"}
+        mine {:conversation-id "mine" :run-id "first-turn"}
+        source {:adapter :agent :session-id "mine"}
+        post! (fn [id event session]
+                (dispatch! "schedule_events" {:events [event]} (assoc session :command-id id)))
+        move! (fn [id]
+                (submit-and-tick! rt (show/submit! rt {:op :schedule/move :command-id id :event-id "moving"
+                                                       :source (assoc source :run-id "next-turn") :at {:beat 16}})))
+        cancel! (fn [id events session]
+                  (dispatch! "cancel_scheduled" {:event-ids events} (assoc session :command-id id)))]
+    (try
+      (is (= ["occupied"] (:event-ids (post! "other/post" (scheduled-launch "occupied" 16) other))))
+      (is (= ["moving"] (:event-ids (post! "mine/post" (scheduled-launch "moving" 20) mine))))
+      (let [snapshot (model rt)
+            record (wire/request-record "budget-window" (wire/request-basis snapshot source "budget-observation"))
+            proposal {:id "budget"
+                      :events [{:id "refused-effect" :op "effect/launch" :at {:beat 16}
+                                :select {:ids ["wash"] :pick "first"}}]}
+            receipt (wire/post-proposal! dispatch! 0 proposal (:revision snapshot) (assoc mine :command-id "mine/propose"))
+            refused {:status :accepted :event-ids [] :due-beats []
+                     :refusals [{:event-id "refused-effect" :due-beat 16.0 :reason :over-budget}]}]
+        (is (= refused (select-keys receipt (keys refused))))
+        (is (= [] (wire/check-basis record (model rt))))
+        (is (= ["refused-effect" :rejected :over-budget]
+               (vec (take 3 (last (:recent (dispatch! "inspect_schedule" {} mine))))))))
+      (is (= [] (:event-ids (cancel! "other/cannot-cancel" ["moving"] other))))
+      (let [receipt (move! "mine/move-refused")]
+        (is (= [:rejected :over-budget] ((juxt :status :code) receipt)))
+        (is (= {:event-id "moving" :due-beat 16.0 :reason :over-budget} (:details receipt)))
+        (is (= [["occupied" 16.0] ["moving" 20.0]]
+               (mapv (juxt :event-id :due-beat) (:upcoming (show/schedule rt))))))
+      (is (= ["occupied"] (:event-ids (cancel! "other/cancel" ["occupied"] (assoc other :run-id "other-next-turn")))))
+      (is (= [:accepted ["moving"] [16.0]] ((juxt :status :event-ids :due-beats) (move! "mine/move-accepted"))))
+      (is (= ["moving"] (:event-ids (cancel! "mine/cancel" ["refused-effect" "moving"] (assoc mine :run-id "next-turn")))))
+      (is (empty? (:upcoming (show/schedule rt))))
+      (finally (show/stop! rt)))))
 
 (deftest a-basis-taken-with-a-plan-pending-stays-current-while-the-plan-proceeds
   ;; R1 of #924: the source posted a plan earlier; the next request's basis

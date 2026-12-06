@@ -31,12 +31,13 @@
 
 (defn- harness
   ([] (harness (live-model)))
-  ([model]
+  ([model] (harness model nil))
+  ([model options]
    (let [packets (atom [])
          sink {:send! (fn [universes _]
                         ;; ArtDmx data starts at byte 18; capture the wire packet itself.
                         (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}]
-     {:rt (show/create-runtime {:model model :sink sink :workspace-options nil})
+     {:rt (show/create-runtime (assoc options :model model :sink sink :workspace-options nil))
       :packets packets})))
 
 (defn- dimmer [packet] (bit-and 255 (nth packet 18)))
@@ -625,23 +626,26 @@
            (cond-> (assoc event :id (str "e" i) :label (str "Event " i))
              (= i bad-index) (assoc :curve "wobble"))))))
 
+(defn- agent-tool! [rt tool arguments command-id]
+  (let [result (future (show/dispatch-tool! rt tool arguments {:command-id command-id :run-id "agent-run"}))]
+    ;; dispatch-tool! waits for the owner; drive bounded ticks until it answers.
+    (loop [n 0]
+      (when (and (not (realized? result)) (< n 400))
+        (show/tick! rt (inc (get-in @(:state rt) [:model :time-ms])))
+        (Thread/sleep 5)
+        (recur (inc n))))
+    (deref result 1000 ::timeout)))
+
 (deftest a-batch-of-sixteen-agent-events-validates-atomically-and-projects-in-order
   (let [{:keys [rt]} (harness)
-        tool! (fn [_ tool arguments command-id]
-                (let [result (future (show/dispatch-tool! rt tool arguments {:command-id command-id :run-id "agent-run"}))]
-                  ;; dispatch-tool! waits for the owner; drive bounded ticks until it answers.
-                  (loop [n 0]
-                    (when (and (not (realized? result)) (< n 400))
-                      (show/tick! rt (inc (get-in @(:state rt) [:model :time-ms])))
-                      (Thread/sleep 5) (recur (inc n))))
-                  (deref result 1000 ::timeout)))]
+        tool! (partial agent-tool! rt)]
     (try
-      (let [rejected (tool! 100 "schedule_events" {:events (batch-events 13)} "batch-bad")]
+      (let [rejected (tool! "schedule_events" {:events (batch-events 13)} "batch-bad")]
         (is (= :rejected (:status rejected)))
         (is (= :invalid-schedule (:code rejected)))
         (is (re-find #"Event 13" (:message rejected)))
         (is (empty? (get-in (show/snapshot rt) [:schedule :upcoming])) "one bad event rejects all sixteen"))
-      (let [accepted (tool! 200 "schedule_events" {:events (batch-events nil)} "batch-good")
+      (let [accepted (tool! "schedule_events" {:events (batch-events nil)} "batch-good")
             {:keys [upcoming]} (show/schedule rt)
             compact (show/dispatch-tool! rt "inspect_schedule" {} {:run-id "agent-run"})]
         (is (= :accepted (:status accepted)))
@@ -658,15 +662,15 @@
         (testing "REPL and Studio read one projection"
           (is (= (show/schedule rt) (:schedule (show/snapshot rt)))))
         (testing "agents cannot schedule master or blackout, and cannot cancel or move other posters' events"
-          (let [master (tool! 250 "schedule_events" {:events [{:id "m" :op "master/set" :value 0.2 :in {:bars 1}}]} "agent-master")
-                blackout (tool! 250 "schedule_events" {:events [{:id "b" :op "blackout/set" :value true :in {:bars 1}}]} "agent-blackout")]
+          (let [master (tool! "schedule_events" {:events [{:id "m" :op "master/set" :value 0.2 :in {:bars 1}}]} "agent-master")
+                blackout (tool! "schedule_events" {:events [{:id "b" :op "blackout/set" :value true :in {:bars 1}}]} "agent-blackout")]
             (is (= :rejected (:status master)))
             (is (re-find #"authoritative" (:message master)))
             (is (= :rejected (:status blackout))))
           (at! rt (inc (get-in @(:state rt) [:model :time-ms]))
                {:op :schedule/post :source {:adapter :repl :session-id "fod"}
                 :events [{:id "human" :op :cue/launch :cue-id :wash :in {:bars 8}}]})
-          (let [denied (tool! 260 "cancel_scheduled" {:event-ids ["human"]} "agent-cancel-other")
+          (let [denied (tool! "cancel_scheduled" {:event-ids ["human"]} "agent-cancel-other")
                 compact (show/dispatch-tool! rt "inspect_schedule" {} {:run-id "agent-run"})
                 move (at! rt (inc (get-in @(:state rt) [:model :time-ms]))
                           {:op :schedule/move :event-id "human" :at {:bar 20} :source {:adapter :agent :session-id "agent-run"}})]
@@ -677,12 +681,217 @@
             (show/cancel-events! rt {:event-ids ["human"]})
             (show/tick! rt (inc (get-in @(:state rt) [:model :time-ms])))))
         (testing "cancel by source withdraws everything that agent run posted"
-          (let [cancelled (tool! 300 "cancel_scheduled" {:mine? true} "cancel-mine")]
+          (let [cancelled (tool! "cancel_scheduled" {:mine? true} "cancel-mine")]
             (is (= :accepted (:status cancelled)))
             (is (= 16 (count (:event-ids cancelled))))
             (is (empty? (:upcoming (show/schedule rt))))
             (is (= :cancelled (:status (last (:recent (show/schedule rt)))))))))
       (finally (show/stop! rt)))))
+
+(deftest committed-agent-cue-launch-forecast-follows-due-beats-without-playing-the-queue
+  (let [model (-> (live-model)
+                  (assoc-in [:registry :effects :wash :version] 2)
+                  (assoc-in [:registry :versions [:effects :wash 1]] (assoc effect :targets [:left]))
+                  (assoc-in [:registry :cues :pinned] {:id :pinned :version 1 :effect-id :wash :effect-version 1})
+                  (assoc-in [:registry :cues :exact] {:id :exact :version 1 :effect-id :wash
+                                                     :selector {:fixture-ids ["left"]}}))
+        calibration {:value 12.5 :unit :microseconds :provenance {:workload "capture test"}}
+        {:keys [rt packets]} (harness model {:launch-unit-cost calibration})
+        now #(inc (get-in @(:state rt) [:model :time-ms]))
+        row (fn [beat launch-count unestimated-event-count estimated-cost]
+              {:due-beat beat :launch-count launch-count :unestimated-event-count unestimated-event-count
+               :estimated-cost estimated-cost})]
+    (try
+      (is (= [] (:beats (show/launch-forecast rt))))
+      (let [posted (agent-tool! rt "schedule_events"
+                                {:events [{:id "pinned" :op :cue/launch :cue-id "pinned" :at {:bar 2}}
+                                          {:id "exact" :op :cue/launch :select {:ids ["exact"]} :at {:beat 8}
+                                           :launch {:mode :one-shot :duration {:beats 1} :params {:level 0.8}}}
+                                          {:id "move" :op :cue/launch :cue-id "pinned" :at {:beat 12}
+                                           :launch {:params {:level 0.6}}}
+                                          {:id "wide" :op :cue/launch :cue-id "wash" :at {:beat 12}}
+                                          {:id "bad-params" :op :cue/launch :cue-id "exact" :at {:beat 12}
+                                           :launch {:params {:level 2}}}
+                                          {:id "ambiguous" :op :cue/launch :at {:beat 12}
+                                           :select {:ids ["exact" "pinned"] :pick :first}}
+                                          {:id "filtered" :op :cue/launch :at {:beat 12}
+                                           :select {:ids ["pinned"] :categories [:different]}}
+                                          {:id "other" :op :variable/set :variable :section :value 1 :at {:beat 7}}]}
+                                "forecast-post")]
+        (is (= :accepted (:status posted)))
+        (is (= [8.0 8.0 12.0 12.0 12.0 12.0 12.0 7.0] (:due-beats posted))))
+      (is (= :accepted (:status (at! rt (now) {:op :schedule/post :source {:adapter :repl :session-id "human"}
+                                               :events [{:id "human" :op :cue/launch :cue-id :exact :at {:beat 20}}]}))))
+      (testing "read uses only committed state and respects inherited, explicit and filtered targets"
+        (let [uncommitted (show/submit! rt {:op :schedule/post :source agent
+                                          :events [{:id "uncommitted" :op :cue/launch :cue-id :exact :at {:beat 17}}]})
+              before @(:state rt) captured @packets]
+          (is (= {:epoch (get-in before [:model :epoch]) :revision (get-in before [:model :revision]) :unit-cost calibration
+                  :beats [(row 8.0 2 0 25.0) (row 12.0 1 4 12.5)]}
+                 (show/launch-forecast rt)))
+          (is (= [(row 8.0 2 0 nil) (row 12.0 1 4 nil)] (:beats (show/launch-forecast rt nil))))
+          (is (= [(row 8.0 2 0 0) (row 12.0 1 4 0)]
+                 (:beats (show/launch-forecast rt {:value 0 :unit :milliseconds}))))
+          (is (identical? before @(:state rt)))
+          (is (identical? captured @packets))
+          (is (not (realized? uncommitted)))
+          (show/tick! rt (now))
+          (is (= :accepted (:status (deref uncommitted 1000 ::timeout))))))
+      (is (= :accepted (:status (at! rt (now) {:op :schedule/move :event-id "move" :at {:beat 15}
+                                               :source {:adapter :repl :session-id "human"}}))))
+      (is (= ["pinned" "uncommitted"] (:event-ids (agent-tool! rt "cancel_scheduled"
+                                                               {:event-ids ["pinned" "uncommitted"]}
+                                                               "forecast-cancel"))))
+      (is (= [(row 8.0 1 0 12.5) (row 12.0 0 4 nil) (row 15.0 1 0 12.5)] (:beats (show/launch-forecast rt))))
+      (show/tick! rt 4000)
+      (is (= 204 (dimmer (peek @packets))) "the one-shot's explicit selector and level are unchanged")
+      (is (= [(row 12.0 0 4 nil) (row 15.0 1 0 12.5)] (:beats (show/launch-forecast rt))))
+      (show/tick! rt 7500)
+      (is (= 153 (dimmer (peek @packets))) "the moved cue launches at its new line with its pinned effect")
+      (is (= ["human"] (mapv :event-id (:upcoming (show/schedule rt)))))
+      (is (= [] (:beats (show/launch-forecast rt))))
+      (is (thrown? clojure.lang.ExceptionInfo (show/launch-forecast rt {:value Double/NaN :unit :milliseconds})))
+      (finally (show/stop! rt)))))
+
+(deftest agent-launch-cap-is-shared-by-posts-and-moves-on-the-resolved-beat
+  (let [model (-> (live-model)
+                  (assoc-in [:settings :agent-launch-budget :launches-per-beat] 2)
+                  (assoc-in [:registry :cues :wash :selector] {:fixture-ids [:left]})
+                  (assoc-in [:registry :cues :operator] {:id :operator :effect-id :wash :version 1
+                                                        :selector {:fixture-ids [:operator]}})
+                  (update-in [:rig :fixtures] conj {:id :operator :universe 1 :address 2 :channels {:dimmer 1}}))
+        {:keys [rt packets]} (harness model)
+        second-agent {:adapter :agent :session-id "second-agent"}
+        operator {:adapter :repl :session-id "operator"}
+        cue (fn [id] {:id id :op :cue/launch :cue-id :wash :launch {:params {:level 1.0}}})
+        post! (fn [source events] (at! rt 0 {:op :schedule/post :source source :events events}))
+        move! (fn [source id beat] (at! rt 0 {:op :schedule/move :event-id id :source source :at {:beat beat}}))
+        cancel! (fn [source id] (at! rt 0 {:op :schedule/cancel :source source :event-ids [id]}))
+        receipt (fn [id] {:event-id id :due-beat 2.5 :reason :over-budget})]
+    (try
+      (is (= ["first"] (:event-ids (post! agent [(assoc (cue "first") :at {:beat 2.5})]))))
+      (is (= {:event-ids ["second" "future" "variable"] :due-beats [2.5 3.0 2.5]
+              :refusals [(receipt "third")]}
+             (select-keys (post! second-agent [(assoc (cue "second") :in {:beats 2.5})
+                                              (assoc (cue "third") :delay {:beats 2.5})
+                                              (assoc (cue "future") :at {:beat 3.0})
+                                              {:id "variable" :op :variable/set :variable :section :value 1 :at {:beat 2.5}}])
+                          [:event-ids :due-beats :refusals])))
+      (is (= [] (:event-ids (cancel! second-agent "first"))))
+      (is (= {:status :rejected :code :over-budget :details (receipt "future")}
+             (select-keys (move! operator "future" 2.5) [:status :code :details])))
+      (is (= 3.0 (some (fn [event] (when (= "future" (:event-id event)) (:due-beat event)))
+                      (:upcoming (show/schedule rt)))))
+      (is (= ["second"] (:event-ids (cancel! second-agent "second"))))
+      (testing "validation and recent event ID collisions still reject a whole batch"
+        (let [saved (show/schedule rt)]
+          (is (= :invalid-schedule (:code (post! agent [(assoc (cue "new") :at {:beat 2.5})
+                                                       (assoc (cue "invalid") :cue-id :unknown :at {:beat 2.5})]))))
+          (is (= :invalid-schedule (:code (post! agent [(assoc (cue "new") :at {:beat 2.5})
+                                                       (assoc (cue "third") :at {:beat 2.5})]))))
+          (is (= saved (show/schedule rt)))))
+      (is (= [2.5] (:due-beats (move! second-agent "future" 2.5))))
+      (is (= ["operator"] (:event-ids (post! operator [(assoc (cue "operator") :cue-id :operator :at {:beat 2.5})]))))
+      (show/tick! rt 1250)
+      (is (= [255 255] (mapv #(bit-and 255 (nth (peek @packets) %)) [18 19])))
+      (is (= [["first" 2.5] ["future" 2.5] ["variable" 2.5] ["operator" 2.5]]
+             (->> (recent rt) (filter #(= :fired (:status %))) (mapv (juxt :event-id :due-beat)))))
+      (is (= {:event-ids [] :due-beats [] :refusals [(receipt "after-fire")]}
+             (select-keys (at! rt 1250 {:op :schedule/post :source agent
+                                        :events [(assoc (cue "after-fire") :at {:beat 2.5})]})
+                          [:event-ids :due-beats :refusals])))
+      (show/tick! rt 1300)
+      (is (empty? (:upcoming (show/schedule rt))))
+      (is (= [["third" :rejected :admission] ["after-fire" :rejected :admission]]
+             (->> (recent rt) (filter #(= :over-budget (:reason %))) (mapv (juxt :event-id :status :stage)))))
+      (finally (show/stop! rt)))))
+
+(deftest launch-selectors-reserve-their-bounded-fan-out
+  (let [model (assoc-in (live-model) [:registry :cues :another] {:id :another :effect-id :wash :version 1})
+        at {:beat 3}
+        all {:id "all" :op :cue/launch :select {:ids [:wash "wash" :another] :pick :all} :at at}
+        dynamic {:id "dynamic" :op :cue/launch :select {:pick :all} :at at}
+        empty-selection {:id "empty" :op :cue/launch :select {:ids [] :pick :all} :at at}
+        direct-effect {:id "effect" :op :effect/launch :effect-id :wash :at at}
+        post (fn [limit events]
+               (subscribers/post (assoc-in model [:settings :agent-launch-budget :launches-per-beat] limit)
+                                 {:source agent :command-id "selector" :events events}))]
+    (is (= ["all"] (:event-ids (post 2 [all direct-effect dynamic empty-selection]))))
+    (is (= ["effect" "dynamic" "empty"] (mapv :event-id (:refusals (post 2 [all direct-effect dynamic empty-selection])))))
+    (is (= ["effect"] (:event-ids (post 1 [all direct-effect]))))
+    (is (= ["empty"] (:event-ids (post 1 [empty-selection direct-effect]))))
+    (is (= ["empty"] (mapv :event-id (:refusals (post 0 [empty-selection])))))
+    (is (= ["dynamic" "all" "effect" "empty"] (:event-ids (post :unlimited [dynamic all direct-effect empty-selection]))))))
+
+(deftest crossing-a-line-rechecks-previously-committed-agent-launches
+  (let [model (assoc-in (live-model) [:settings :agent-launch-budget :launches-per-beat] 1)
+        planned (:model (subscribers/post model {:source agent :command-id "two-lines"
+                                                  :events [{:id :relative :op :cue/launch :cue-id :wash :in {:beats 2}}
+                                                           {:id :absolute :op :effect/launch :effect-id :wash :at {:beat 4}}]}))
+        shifted (-> planned (assoc-in [:transport :beat] 2.0) (subscribers/rebase-clock 2.0 2.0))
+        advanced (subscribers/advance (assoc-in shifted [:transport :beat] 4.0) 2000 {})
+        {:keys [upcoming recent]} (subscribers/schedule-view advanced)]
+    (is (= ["relative" "absolute"] (mapv :event-id (:upcoming (subscribers/schedule-view shifted)))))
+    (is (empty? upcoming))
+    (is (= [["absolute" :rejected :over-budget :playback 4.0] ["relative" :fired nil nil 4.0]]
+           (mapv (juxt :event-id :status :reason :stage :due-beat) recent)))
+    (is (= 1 (count (:instances advanced))))))
+
+(deftest an-overdue-partial-selection-keeps-its-spent-slots-until-it-finishes
+  (let [model (-> (live-model)
+                  (assoc-in [:settings :agent-launch-budget :launches-per-beat] 2)
+                  (assoc-in [:registry :cues :another] {:id :another :effect-id :wash :version 1}))
+        post (fn [model source id events] (:model (subscribers/post model {:source source :command-id id :events events})))
+        sets (repeat 127 {:op :variable/set :variable :fixture-preparation :value true :at {:beat 1}})
+        prepared (-> model
+                     (post {:adapter :repl} "prepare-a" (vec (take 64 sets)))
+                     (post {:adapter :repl} "prepare-b" (vec (drop 64 sets)))
+                     (post agent "show" [{:id "both" :op :cue/launch :select {:ids [:wash :another] :pick :all}
+                                          :at {:beat 2}}])
+                     (assoc-in [:transport :beat] 3.0))
+        partial (subscribers/advance prepared 1500 {})
+        later (assoc-in partial [:transport :beat] 4.0)
+        finished (subscribers/advance later 2000 {})
+        tightened (subscribers/advance (assoc-in later [:settings :agent-launch-budget :launches-per-beat] 1) 2000 {})]
+    (is (= 1 (count (:instances partial))))
+    (is (some? (subscribers/validate-state (:event-subscribers partial))))
+    (is (= [["both" 2.0]] (mapv (juxt :event-id :due-beat) (:upcoming (subscribers/schedule-view partial)))))
+    (is (= 2 (count (:instances finished))))
+    (is (empty? (:upcoming (subscribers/schedule-view finished))))
+    (is (= ["both" :fired 2.0]
+           ((juxt :event-id :status :due-beat) (last (:recent (subscribers/schedule-view finished))))))
+    (is (= 1 (count (:instances tightened))))
+    (is (= ["both" :rejected :over-budget 2.0]
+           ((juxt :event-id :status :reason :due-beat) (last (:recent (subscribers/schedule-view tightened))))))))
+
+(deftest a-phase-nudge-cannot-reopen-evicted-launch-lines
+  (let [model (assoc-in (live-model) [:settings :agent-launch-budget :launches-per-beat] 1)
+        event (fn [id beat] {:id (str id) :op :cue/launch :cue-id :wash :at {:beat beat}})
+        post (fn [model events] (subscribers/post model {:source agent :command-id "dense-lines" :events (vec events)}))
+        post-batches (fn [model events] (reduce #(:model (post %1 %2)) model (partition-all 64 events)))
+        advance (fn [model beat] (subscribers/advance (assoc-in model [:transport :beat] beat) 1500 {}))
+        dense-lines (map #(event % (/ % 1040.0)) (range 1 261))
+        original (-> model (post [(event "original" 0)]) :model (advance 0.0))
+        churned (-> original
+                    (post-batches (take 128 dense-lines))
+                    (advance (/ 128 1040.0))
+                    (post-batches (drop 128 dense-lines))
+                    (advance 0.25)
+                    (advance 0.25))
+        restored (update churned :event-subscribers #(subscribers/restore (subscribers/validate-state %) {}))
+        rewound (-> restored (assoc-in [:transport :beat] 0.0) (subscribers/rebase-clock -0.25 0.0))
+        replay (fn [model id] (post model [(event id 0)]))
+        first-try (replay rewound "retry-1")
+        second-try (replay (:model first-try) "retry-2")
+        sought (subscribers/rebase-clock (:model second-try) 0.0 0.0 :discontinuity? true)]
+    (is (= 261 (count (:instances churned))))
+    (is (<= (count (get-in churned [:event-subscribers :launch-lines])) 257))
+    (is (not (contains? (get-in rewound [:event-subscribers :launch-lines]) 0.0)))
+    (is (= [[{:event-id "retry-1" :due-beat 0.0 :reason :over-budget}]
+            [{:event-id "retry-2" :due-beat 0.0 :reason :over-budget}]]
+           (mapv :refusals [first-try second-try])))
+    (is (= ["new-a" "new-b"] (:event-ids (post (:model second-try) [(event "new-a" 0.251) (event "new-b" 0.252)]))))
+    (is (= ["after-seek"] (:event-ids (replay sought "after-seek"))))))
 
 (deftest scheduled-events-and-ramps-survive-a-full-backup
   (let [{:keys [rt]} (harness)]

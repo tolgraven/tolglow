@@ -883,6 +883,48 @@
         (is (= 204 (dimmer packets))))
       (finally (show/stop! rt)))))
 
+(deftest an-instance-end-must-clear-every-hold-at-admission
+  (let [model (assoc-in (live-model) [:registry :effects :wash :params :accent]
+                        {:type :number :default 0.0 :bounds [0.0 1.0]})
+        {:keys [rt packets]} (harness {:model model})]
+    (try
+      (let [id (launch! rt)
+            gesture {:instance-id id :param :accent :control-id :encoder-1 :gesture-id :accent :source push}
+            end-event {:op "instance/end" :instance-id id}
+            post! (fn [command-id event]
+                    (tool! rt "schedule_events" {:events [event]}
+                           {:run-id "run-a" :conversation-id (:session-id agent-a) :command-id command-id}))
+            level-hold {:reason :human-held :destination {:target :param :instance-id id :param :level}
+                        :held-by repl :touched? false :until-beat 28.0}]
+        (is (= :accepted (:status (at! rt 500 (assoc gesture :op :gesture/begin) operator))))
+        ;; The ramp starts on beat 4, ends on beat 24 and protects the instance until beat 28.
+        (is (= :accepted (:status (at! rt 2000 (ramp id "human-fade" {:at {:beat 4}} 1.0 {:bars 5} repl)))))
+        (is (= [{:touched? true :until-beat nil} {:touched? false :until-beat 28.0}]
+               (mapv #(select-keys % [:touched? :until-beat]) (:holds (show/schedule rt)))))
+        (testing "an open gesture that could release sooner does not mask the ramp's hold"
+          (let [receipt (post! "try-early-end" (assoc end-event :id "early-end" :at {:beat 12}))]
+            (is (= [:rejected :human-held] ((juxt :status :code) receipt)))
+            (is (= level-hold (select-keys (:details receipt) (keys level-hold))))
+            (is (= 0 (get-in receipt [:details :index])))
+            (is (empty? (:upcoming (show/schedule rt))))))
+        (testing "a refused move preserves the original slot at the ending bar line"
+          (let [posted (post! "post-later-end" (assoc end-event :id "later-end" :at {:beat 28}))
+                moved (at! rt 2250 {:op :schedule/move :event-id "later-end" :source agent-a :at {:beat 12}})]
+            (is (= [:accepted [28.0]] ((juxt :status :due-beats) posted)))
+            (is (= [:rejected :human-held] ((juxt :status :code) moved)))
+            (is (= level-hold (select-keys (:details moved) (keys level-hold))))
+            (is (= [["later-end" 28.0]] (mapv (juxt :event-id :due-beat) (:upcoming (show/schedule rt)))))))
+        (is (= :accepted (:status (at! rt 2500 (assoc gesture :op :gesture/end :last-sequence 0) operator))))
+        (show/tick! rt 6000)
+        (is (= 102 (dimmer packets)))
+        (is (contains? (get-in @(:state rt) [:model :instances]) id))
+        (is (empty? (outcome rt "later-end")))
+        (show/tick! rt 12000)
+        (is (= 255 (dimmer packets)))
+        (show/tick! rt 14000)
+        (is (= :fired (:status (outcome rt "later-end")))))
+      (finally (show/stop! rt)))))
+
 (deftest the-actor-on-a-source-is-bounded-text
   (let [{:keys [rt]} (harness)]
     (try
